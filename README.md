@@ -331,6 +331,8 @@ The loader supports **25 market-data sources**. With `source: "auto"`, it infers
 
 You can also choose a source explicitly. For example, installing `vibe-trading-ai[ashare]` adds the token-free BaoStock loader for daily A-share bars. The [data source reference](guides/capabilities.md#-data-sources--smart-fallback) lists the full chains and credential requirements.
 
+`get_market_data` covers OHLCV. Everything else several vendors carry — news, fundamentals, analyst ratings, earnings and economic calendars, technical indicators, options, short interest, institutional holdings, macro series, prediction markets, corporate actions, sentiment — is served by `get_category_data`, which resolves one **category** per call through an ordered provider chain under the same failover rule: the first provider that answers wins, and a provider that refuses is skipped for that request rather than retried. The [category provider chains](guides/capabilities.md#category-provider-chains-get_category_data) lists them.
+
 Yahoo `4H`/`4h` requests aggregate hourly OHLCV into four-hour bars aligned to UTC midnight. Partial buckets are retained; empty buckets are omitted.
 
 ## 🔩 Detailed Capabilities
