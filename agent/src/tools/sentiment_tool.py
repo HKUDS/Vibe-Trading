@@ -1,18 +1,23 @@
 """Read-only market sentiment analysis tool.
 
 Two capabilities:
-1. ``sentiment_score`` — score arbitrary text [-1, 1] with a lexicon-based scorer
+1. ``sentiment_score`` — score arbitrary text [-1, 1] with a lexicon-based scorer,
+   or with FinBERT (``scorer="finbert"``) when the ``sentiment`` extra is installed
 2. ``fear_greed_index`` — fetch the current crypto Fear & Greed Index
 
-All computation is pure Python; the Fear & Greed call is a single HTTP GET
-to the free, no-auth alternative.me API.
+The default lexicon path is pure Python; the Fear & Greed call is a single HTTP GET
+to the free, no-auth alternative.me API. The FinBERT path lazy-imports
+``transformers`` (``pip install "vibe-trading-ai[sentiment]"``) and loads
+ProsusAI/finbert at a pinned revision.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 import urllib.request
+from functools import lru_cache
 from typing import Any
 
 from src.data_gateway.reads import public_data_read
@@ -81,6 +86,133 @@ def _score_text(text: str) -> dict[str, Any]:
     return {"score": round((pos - neg) / hits, 4), "positive": pos, "negative": neg}
 
 
+def _label_of(score: float) -> str:
+    """Sign of a [-1, 1] score as positive / negative / neutral."""
+    if score > 0:
+        return "positive"
+    return "negative" if score < 0 else "neutral"
+
+
+# ── FinBERT (optional ``sentiment`` extra) ──────────────────────────────────
+SCORERS: tuple[str, ...] = ("lexicon", "finbert")
+FINBERT_MODEL_ID = "ProsusAI/finbert"
+# Pinned Hugging Face commit, so scores do not change when the model repo does.
+FINBERT_REVISION = "0bc2ac10dda6929bcb1f77ccc43c7ec5c424f031"
+FINBERT_BATCH_SIZE = 32
+FINBERT_MAX_TOKENS = 512  # BERT input limit; longer text is truncated
+_FINBERT_LABELS: tuple[str, ...] = ("positive", "negative", "neutral")
+_INSTALL_HINT = 'pip install "vibe-trading-ai[sentiment]"'
+_SPACE = re.compile(r"\s+")
+
+
+class SentimentDependencyError(RuntimeError):
+    """Raised when ``scorer="finbert"`` is requested without the ``sentiment`` extra."""
+
+
+def prepare_text(title: str | None, body: str | None = None) -> str:
+    """Join a title and body into one scorer input, whitespace collapsed and trimmed.
+
+    Args:
+        title: Headline or post title (may be empty or None).
+        body: Body text (may be empty or None).
+
+    Returns:
+        ``title + " " + body`` with runs of whitespace collapsed to one space.
+    """
+    parts = [p for p in (title, body) if isinstance(p, str) and p.strip()]
+    return _SPACE.sub(" ", " ".join(parts)).strip()
+
+
+@lru_cache(maxsize=1)
+def _load_finbert() -> Any:
+    """The FinBERT text-classification pipeline at the pinned revision, loaded once.
+
+    Raises:
+        SentimentDependencyError: ``transformers`` (or its torch backend) is not installed.
+    """
+    try:
+        from transformers import pipeline  # type: ignore[import-not-found]
+    except ImportError as exc:  # optional dependency
+        raise SentimentDependencyError(
+            f"FinBERT scoring needs the optional 'sentiment' extra: install with `{_INSTALL_HINT}`"
+        ) from exc
+    return pipeline(
+        "text-classification",
+        model=FINBERT_MODEL_ID,
+        revision=FINBERT_REVISION,
+        top_k=None,
+    )
+
+
+def _finbert_result(probs: dict[str, float]) -> dict[str, Any]:
+    """FinBERT class probabilities as a result with the same keys as the lexicon scorer."""
+    score = round(probs["positive"] - probs["negative"], 4)
+    return {
+        "scorer": "finbert",
+        "score": score,
+        "label": max(_FINBERT_LABELS, key=lambda k: probs[k]),
+        "probabilities": {k: round(probs[k], 4) for k in _FINBERT_LABELS},
+        "model": f"{FINBERT_MODEL_ID}@{FINBERT_REVISION[:7]}",
+    }
+
+
+def _score_finbert(
+    texts: list[str], batch_size: int = FINBERT_BATCH_SIZE
+) -> list[dict[str, Any]]:
+    """Score texts with FinBERT in batches; identical texts are scored once, shortest first."""
+    unique = sorted({t for t in texts if t}, key=len)
+    by_text: dict[str, dict[str, Any]] = {}
+    if unique:
+        classifier = _load_finbert()
+        outputs = classifier(
+            unique,
+            batch_size=batch_size,
+            truncation=True,
+            max_length=FINBERT_MAX_TOKENS,
+        )
+        for text, out in zip(unique, outputs, strict=True):
+            probs = {d["label"].lower(): float(d["score"]) for d in out}
+            by_text[text] = _finbert_result(probs)
+    empty = {
+        "scorer": "finbert",
+        "score": 0.0,
+        "label": "neutral",
+        "probabilities": {k: None for k in _FINBERT_LABELS},
+        "model": None,
+    }
+    return [dict(by_text[t]) if t in by_text else dict(empty) for t in texts]
+
+
+def score_texts(texts: list[str], scorer: str = "lexicon") -> list[dict[str, Any]]:
+    """Score several texts at once; one result per text, in input order.
+
+    Every result has ``scorer``, ``score`` (in [-1, 1]) and ``label``. The lexicon adds
+    ``positive``/``negative`` word counts; FinBERT adds ``probabilities`` and ``model``,
+    and its score is P(positive) - P(negative).
+
+    Args:
+        texts: Texts to score (use :func:`prepare_text` for a title and body).
+        scorer: ``"lexicon"`` (default, no extra dependencies) or ``"finbert"``.
+
+    Returns:
+        A list of result dicts, aligned with ``texts``.
+
+    Raises:
+        ValueError: Unknown scorer.
+        SentimentDependencyError: ``"finbert"`` without the ``sentiment`` extra.
+    """
+    if scorer not in SCORERS:
+        raise ValueError(f"unknown scorer {scorer!r}; choose one of {list(SCORERS)}")
+    cleaned = [prepare_text(t) for t in texts]
+    if scorer == "finbert":
+        return _score_finbert(cleaned)
+    out = []
+    for text in cleaned:
+        r = _score_text(text)
+        out.append({"scorer": "lexicon", **r, "label": _label_of(r["score"])})
+    return out
+
+
 def _fetch_fear_greed() -> dict[str, Any] | None:
     """Fetch the latest crypto Fear & Greed Index from alternative.me."""
     url = "https://api.alternative.me/fng/?limit=1"
@@ -112,7 +244,8 @@ class SentimentTool(BaseTool):
     name = "sentiment"
     description = (
         "Analyze market sentiment. Two modes: (1) 'sentiment_score' scores "
-        "arbitrary text on -1 (bearish) to 1 (bullish); (2) 'fear_greed_index' "
+        "arbitrary text on -1 (bearish) to 1 (bullish), with an optional "
+        "'scorer' of 'lexicon' (default) or 'finbert'; (2) 'fear_greed_index' "
         "returns the crypto Fear & Greed Index (0-100, lower = more fear). "
         'Example: {"mode": "sentiment_score", "text": "Tesla beats earnings estimates"}'
     )
@@ -130,6 +263,15 @@ class SentimentTool(BaseTool):
             "text": {
                 "type": "string",
                 "description": "Text to analyze (required when mode='sentiment_score').",
+            },
+            "scorer": {
+                "type": "string",
+                "enum": list(SCORERS),
+                "default": "lexicon",
+                "description": (
+                    "'lexicon' (default, word list) or 'finbert' (finance-tuned model; "
+                    "needs the 'sentiment' extra)."
+                ),
             },
         },
         "required": ["mode"],
@@ -151,7 +293,11 @@ class SentimentTool(BaseTool):
             text = str(kwargs.get("text", "")).strip()
             if not text:
                 return json.dumps({"ok": False, "error": "text is required for mode 'sentiment_score'"})
-            result = _score_text(text)
+            scorer = str(kwargs.get("scorer") or "lexicon").strip().lower()
+            try:
+                result = score_texts([text], scorer)[0]
+            except (ValueError, SentimentDependencyError) as exc:
+                return json.dumps({"ok": False, "error": str(exc)})
             return json.dumps({"ok": True, "mode": mode, "text": text[:500], **result})
 
         return json.dumps({"ok": False, "error": f"Unknown mode: {mode!r}"})

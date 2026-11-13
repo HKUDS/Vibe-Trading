@@ -1,8 +1,13 @@
 """Tests for the sentiment analysis tool."""
 
 import json
+import sys
+import types
 from unittest.mock import patch
 
+import pytest
+
+from src.tools import sentiment_tool as st
 from src.tools.sentiment_tool import (
     SentimentTool,
     _score_text,
@@ -209,3 +214,176 @@ class TestSentimentTool:
         tool = SentimentTool()
         result = json.loads(tool.execute(mode=999))
         assert result["ok"] is False
+
+
+# ── Optional FinBERT scorer (Hugging Face pipeline stubbed; nothing is downloaded) ──
+
+
+class _FakeFinbert:
+    """Stands in for the transformers pipeline: records calls, answers from a fixed table."""
+
+    PROBS = {
+        "Shares plunge after the profit warning": {
+            "positive": 0.02,
+            "negative": 0.95,
+            "neutral": 0.03,
+        },
+        "Revenue beat estimates": {"positive": 0.90, "negative": 0.04, "neutral": 0.06},
+    }
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, texts, **kwargs):
+        self.calls.append((list(texts), kwargs))
+        default = {"positive": 0.1, "negative": 0.1, "neutral": 0.8}
+        return [
+            [{"label": k, "score": v} for k, v in self.PROBS.get(t, default).items()]
+            for t in texts
+        ]
+
+
+@pytest.fixture
+def fake_finbert(monkeypatch):
+    fake = _FakeFinbert()
+    monkeypatch.setattr(st, "_load_finbert", lambda: fake)
+    return fake
+
+
+class TestFinbertScorer:
+    def test_default_is_still_the_lexicon_and_never_loads_finbert(self, monkeypatch):
+        def boom():
+            raise AssertionError("FinBERT must not load for the default scorer")
+
+        monkeypatch.setattr(st, "_load_finbert", boom)
+        result = json.loads(
+            SentimentTool().execute(mode="sentiment_score", text="profit surge")
+        )
+        assert (
+            result["ok"] is True
+            and result["scorer"] == "lexicon"
+            and result["score"] == 1.0
+        )
+
+    def test_finbert_returns_net_score_and_all_three_probabilities(self, fake_finbert):
+        result = json.loads(
+            SentimentTool().execute(
+                mode="sentiment_score",
+                text="Shares plunge after the profit warning",
+                scorer="finbert",
+            )
+        )
+        assert result["ok"] is True and result["scorer"] == "finbert"
+        assert result["score"] == pytest.approx(0.02 - 0.95)
+        assert result["label"] == "negative"
+        assert result["probabilities"] == {
+            "positive": 0.02,
+            "negative": 0.95,
+            "neutral": 0.03,
+        }
+        assert result["model"] == "ProsusAI/finbert@0bc2ac1"
+
+    def test_finbert_output_has_every_shared_key_of_the_lexicon_output(
+        self, fake_finbert
+    ):
+        lex = json.loads(
+            SentimentTool().execute(
+                mode="sentiment_score", text="Revenue beat estimates"
+            )
+        )
+        fin = json.loads(
+            SentimentTool().execute(
+                mode="sentiment_score", text="Revenue beat estimates", scorer="finbert"
+            )
+        )
+        shared = {"ok", "mode", "text", "scorer", "score", "label"}
+        assert shared <= set(lex) and shared <= set(fin)
+        for key in ("score",):
+            assert isinstance(lex[key], float) and isinstance(fin[key], float)
+            assert -1.0 <= fin[key] <= 1.0
+        assert lex["label"] in st._FINBERT_LABELS and fin["label"] in st._FINBERT_LABELS
+
+    def test_batching_scores_unique_texts_once_shortest_first_with_the_pinned_limits(
+        self, fake_finbert
+    ):
+        texts = [
+            "Revenue beat estimates",
+            "Shares plunge after the profit warning",
+            "Revenue beat estimates",
+            "",
+        ]
+        out = st.score_texts(texts, scorer="finbert")
+        assert len(fake_finbert.calls) == 1
+        sent, kwargs = fake_finbert.calls[0]
+        assert sent == [
+            "Revenue beat estimates",
+            "Shares plunge after the profit warning",
+        ]
+        assert kwargs == {
+            "batch_size": st.FINBERT_BATCH_SIZE,
+            "truncation": True,
+            "max_length": st.FINBERT_MAX_TOKENS,
+        }
+        assert [r["label"] for r in out] == [
+            "positive",
+            "negative",
+            "positive",
+            "neutral",
+        ]
+        assert out[3]["probabilities"] == {
+            "positive": None,
+            "negative": None,
+            "neutral": None,
+        }
+
+    def test_missing_extra_gives_a_named_error_naming_the_install_command(
+        self, monkeypatch
+    ):
+        st._load_finbert.cache_clear()
+        monkeypatch.setitem(
+            sys.modules, "transformers", None
+        )  # import fails as if not installed
+        result = json.loads(
+            SentimentTool().execute(
+                mode="sentiment_score", text="Revenue beat", scorer="finbert"
+            )
+        )
+        assert result["ok"] is False
+        assert 'pip install "vibe-trading-ai[sentiment]"' in result["error"]
+        with pytest.raises(st.SentimentDependencyError):
+            st.score_texts(["Revenue beat"], scorer="finbert")
+        st._load_finbert.cache_clear()
+
+    def test_pipeline_is_loaded_at_the_pinned_revision(self, monkeypatch):
+        st._load_finbert.cache_clear()
+        seen = {}
+
+        def fake_pipeline(task, **kwargs):
+            seen.update(task=task, **kwargs)
+            return _FakeFinbert()
+
+        monkeypatch.setitem(
+            sys.modules, "transformers", types.SimpleNamespace(pipeline=fake_pipeline)
+        )
+        st._load_finbert()
+        assert seen == {
+            "task": "text-classification",
+            "model": "ProsusAI/finbert",
+            "revision": st.FINBERT_REVISION,
+            "top_k": None,
+        }
+        st._load_finbert.cache_clear()
+
+    def test_unknown_scorer_is_rejected(self):
+        result = json.loads(
+            SentimentTool().execute(mode="sentiment_score", text="x y", scorer="vader")
+        )
+        assert result["ok"] is False and "unknown scorer" in result["error"]
+
+    def test_prepare_text_joins_title_and_body(self):
+        assert (
+            st.prepare_text("  Apple  beats ", "\nstrong   iPhone sales ")
+            == "Apple beats strong iPhone sales"
+        )
+        assert st.prepare_text(None, "body only") == "body only"
+        assert st.prepare_text("", None) == ""
