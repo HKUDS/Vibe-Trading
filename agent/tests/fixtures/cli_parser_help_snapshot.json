@@ -601,7 +601,7 @@
     "const": "None",
     "default": "'csi300'",
     "dest": "universe",
-    "help": "Universe (NIFTY 100: nifty100; default: csi300; one of csi300, sp500, nifty100)",
+    "help": "Universe (NIFTY 100: nifty100; default: csi300; one of csi300, sp500, nifty100). A comma list (e.g. csi300,sp500) benches each universe in its own process and prints one JSON covering all of them",
     "kind": "_StoreAction",
     "metavar": null,
     "nargs": null,
@@ -640,6 +640,21 @@
     ],
     "required": false,
     "type": "int"
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "out",
+    "help": "Comma-list runs only: also write the JSON to PATH",
+    "kind": "_StoreAction",
+    "metavar": "PATH",
+    "nargs": null,
+    "option_strings": [
+     "--out"
+    ],
+    "required": false,
+    "type": null
    },
    {
     "choices": null,
@@ -791,6 +806,7 @@
      "universe",
      "period",
      "top",
+     "out",
      "horizon",
      "strict",
      "oos_split",
