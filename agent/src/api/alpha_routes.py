@@ -163,7 +163,10 @@ class BenchRequest(BaseModel):
         ...,
         min_length=1,
         max_length=64,
-        description="Benchmark panel: csi300, sp500, nifty100 (NIFTY 100, NSE), or btc-usdt",
+        description=(
+            "Benchmark panel: csi300, sp500, or nifty100 (NIFTY 100, NSE). "
+            "btc-usdt is single-asset and rejected."
+        ),
     )
     period: str = Field(..., min_length=4, max_length=32)
     top: int = Field(20, ge=1, le=500)
@@ -197,7 +200,10 @@ class CompareRequest(BaseModel):
         ...,
         min_length=1,
         max_length=64,
-        description="Benchmark panel: csi300, sp500, nifty100 (NIFTY 100, NSE), or btc-usdt",
+        description=(
+            "Benchmark panel: csi300, sp500, or nifty100 (NIFTY 100, NSE). "
+            "btc-usdt is single-asset and rejected."
+        ),
     )
     period: str = Field(..., min_length=4, max_length=32)
     sort: str = Field("ir", min_length=1, max_length=32)

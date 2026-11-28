@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from src.api.alpha_routes import BenchRequest, CompareRequest
 from src.factors import bench_runner, bench_runner_strict
 from src.factors.compare_runner import compare_alphas
 from src.tools import alpha_bench_tool
@@ -36,6 +37,15 @@ def test_tool_schema_describes_actual_universe_limits(tool_class: type) -> None:
         assert universe in description
     assert "btc-usdt is single-asset" in description
     assert "fund:*" in description
+
+
+@pytest.mark.parametrize("request_model", [BenchRequest, CompareRequest])
+def test_api_schema_does_not_advertise_btc_usdt_as_benchable(request_model: type) -> None:
+    description = request_model.model_fields["universe"].description or ""
+
+    if "btc-usdt" in description:
+        assert "single-asset" in description
+        assert "rejected" in description
 
 
 def test_alpha_zoo_skill_describes_actual_universe_limits() -> None:
