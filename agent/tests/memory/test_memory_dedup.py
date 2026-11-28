@@ -168,3 +168,17 @@ class TestAddDedup:
         with patch("src.memory.persistent._time.time", return_value=1031.0):
             r3 = pm.add("Retry Note", "body", description="retry desc")
         assert r3 is not None
+
+
+class TestRejectedWriteDoesNotPoisonDedup:
+    """A call that fails validation must not block the corrected retry."""
+
+    def test_corrected_retry_after_invalid_type_is_saved(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("VT_MEMORY_QUALITY", "1")
+        pm = PersistentMemory(memory_dir=tmp_path)
+        with pytest.raises(ValueError):
+            pm.add("Prefer concise summaries", "Keep answers short.", memory_type="user_pref")
+
+        result = pm.add("Prefer concise summaries", "Keep answers short.", memory_type="user")
+
+        assert isinstance(result, Path)

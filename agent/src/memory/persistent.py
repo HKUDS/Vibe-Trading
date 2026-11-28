@@ -520,6 +520,12 @@ class PersistentMemory:
         description: str = "",
     ) -> Optional[Path]:
         """Save a new memory entry and update the index."""
+        stripped_name = name.strip()
+        if not stripped_name:
+            raise ValueError("memory name must not be empty or whitespace-only")
+        if memory_type not in MEMORY_TYPES:
+            raise ValueError(f"memory_type must be one of: {', '.join(MEMORY_TYPES)}")
+
         if _is_quality_enabled() and self.is_duplicate(name, description, content):
             logger.debug(
                 "Duplicate memory write blocked within %.0fs window: %s",
@@ -527,12 +533,6 @@ class PersistentMemory:
                 name,
             )
             return None
-
-        stripped_name = name.strip()
-        if not stripped_name:
-            raise ValueError("memory name must not be empty or whitespace-only")
-        if memory_type not in MEMORY_TYPES:
-            raise ValueError(f"memory_type must be one of: {', '.join(MEMORY_TYPES)}")
 
         slug = _SLUG_DISALLOWED_RE.sub("_", stripped_name.lower())[:60]
         if slug.strip("_") == "":
