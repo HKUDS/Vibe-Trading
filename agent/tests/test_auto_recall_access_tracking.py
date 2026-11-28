@@ -1,0 +1,65 @@
+"""Regression: auto-recalled memories must count as accessed.
+
+Auto-recall injects memories into every turn's prompt without a tool call.
+Importance decay and GC read ``access_count``/``last_accessed``, so recall
+that skips access tracking lets used memories decay as if untouched. The
+explicit ``remember(action="recall")`` path already tracks access.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from src.product.context import ContextBuilder
+from src.product.resources.memory import WorkspaceMemory
+from src.agent.tools import ToolRegistry
+from src.config.accessor import get_env_config, reset_env_config
+from src.memory.persistent import PersistentMemory
+from src.product.tool_policy import ToolPolicy
+
+
+@pytest.fixture(autouse=True)
+def _reset_config_cache():
+    reset_env_config()
+    yield
+    reset_env_config()
+
+
+def _memory_with_risk_entry(tmp_path: Path) -> PersistentMemory:
+    mem = PersistentMemory(memory_dir=tmp_path)
+    mem.add(
+        "User risk preference",
+        "User prefers conservative 2% risk per trade and avoids leverage.",
+        "user",
+        description="User risk preference",
+    )
+    return mem
+
+
+def test_auto_recall_increments_access_count(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VT_MEMORY_QUALITY", "on")
+    reset_env_config()
+    mem = _memory_with_risk_entry(tmp_path)
+    builder = ContextBuilder(ToolRegistry(policy=ToolPolicy.from_config(get_env_config())), WorkspaceMemory(), persistent_memory=mem)
+
+    messages = builder.build_messages("What is my risk tolerance for this trade?")
+
+    assert "User risk preference" in messages[-1]["content"]
+    entry = mem.find("User risk preference")
+    assert entry.access_count == 1
+    assert entry.last_accessed > 0
+
+
+def test_auto_recall_leaves_access_untouched_when_quality_disabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VT_MEMORY_QUALITY", "off")
+    reset_env_config()
+    mem = _memory_with_risk_entry(tmp_path)
+    builder = ContextBuilder(ToolRegistry(policy=ToolPolicy.from_config(get_env_config())), WorkspaceMemory(), persistent_memory=mem)
+
+    builder.build_messages("What is my risk tolerance for this trade?")
+
+    assert mem.find("User risk preference").access_count == 0

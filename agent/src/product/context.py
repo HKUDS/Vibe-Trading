@@ -216,6 +216,16 @@ class ContextBuilder:
             strategy_discovery_routing=routing,
         )
 
+    def _track_recall_access(self, recalls: list[Any]) -> None:
+        from src.memory.lifecycle import MemoryLifecycle
+
+        lifecycle = MemoryLifecycle(self._persistent_memory)
+        for entry in recalls:
+            try:
+                lifecycle.track_access(entry)
+            except Exception as exc:
+                logger.debug("Auto-recall access tracking failed: %s", exc)
+
     def build_messages(self, user_message: str, history: Optional[list[ModelMessage]] = None) -> list[ModelMessage]:
         """Put volatile workspace state and memory recall in the user message to preserve the prompt cache.
 
@@ -237,7 +247,8 @@ class ContextBuilder:
             try:
                 recalls = self._persistent_memory.find_relevant(user_message, max_results=3)
                 if recalls:
-                    lines = [f"- **{r.title}** ({r.memory_type}): {r.body[:500]}" for r in recalls]
+                    self._track_recall_access(recalls)
+                    lines =[f"- **{r.title}** ({r.memory_type}): {r.body[:500]}" for r in recalls]
                     recall_block = "\n".join(lines)
                     enriched = (
                         f"<recalled-memories>\n{recall_block}\n</recalled-memories>\n\n"
