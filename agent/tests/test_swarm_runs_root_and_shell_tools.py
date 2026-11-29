@@ -65,10 +65,13 @@ def test_filtered_registry_warns_when_requested_tool_dropped(caplog):
 def test_execute_run_propagates_include_shell_tools(tmp_path, monkeypatch):
     """mcp_server now passes include_shell_tools into start_run; pin that the
     runtime forwards it all the way to run_node."""
-    captured: dict[str, object] = {}
+    task_id = "include-shell-tools-task"
+    captured: list[object] = []
 
     def fake_worker(*args, **kwargs):
-        captured["include_shell_tools"] = kwargs.get("include_shell_tools")
+        worker_task = kwargs.get("task")
+        if getattr(worker_task, "id", None) == task_id:
+            captured.append(kwargs.get("include_shell_tools"))
         return WorkerResult(status="completed", summary="real deliverable: ok")
 
     monkeypatch.setattr(rt, "run_node", fake_worker)
@@ -76,9 +79,9 @@ def test_execute_run_propagates_include_shell_tools(tmp_path, monkeypatch):
     store = SwarmStore(base_dir=tmp_path)
     runtime = rt.SwarmRuntime(policy=ToolPolicy.from_config(get_env_config()), store=store)
     agent = SwarmAgentSpec(id="analyst", role="Analyst", system_prompt="x", max_retries=0)
-    task = SwarmTask(id="t1", agent_id="analyst", prompt_template="do x")
+    task = SwarmTask(id=task_id, agent_id="analyst", prompt_template="do x")
     run = SwarmRun(id="r", preset_name="demo", created_at="2026-01-01T00:00:00Z", agents=[agent], tasks=[task])
     store.create_run(run)
     runtime._execute_run(run, threading.Event(), include_shell_tools=True)
 
-    assert captured.get("include_shell_tools") is True
+    assert captured == [True]
