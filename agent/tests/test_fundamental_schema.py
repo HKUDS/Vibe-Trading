@@ -198,3 +198,6 @@ def test_resolve_field_and_list_supported_fields() -> None:
 
     with pytest.raises(ValueError, match="unknown fundamental field"):
         resolve_field("earnings_yield")
+
+    with pytest.raises(ValueError, match=r"diluted_eps \(derive as net_income / shares_diluted\)\. Supported fields: .*total_equity"):
+        resolve_field("diluted_eps")

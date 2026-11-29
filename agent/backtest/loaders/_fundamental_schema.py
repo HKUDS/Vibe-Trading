@@ -8,6 +8,7 @@ fabricate fallback values.
 
 from __future__ import annotations
 
+import difflib
 from collections.abc import Callable
 from typing import Literal
 
@@ -239,6 +240,78 @@ DERIVED_FIELDS: dict[str, DerivedFieldSpec] = {
 # Do not add earnings_yield or book_to_market to DERIVED_FIELDS here.
 
 
+# Names callers commonly reach for that are not schema fields. Each maps to
+# the supported field to use instead, or to how to build it from supported
+# fields. Price-dependent ratios are not computable here at all (see the note
+# above about market_cap), so their hint says so instead of pointing nowhere.
+_FIELD_HINTS: dict[str, str] = {
+    "equity": "use total_equity",
+    "shareholders_equity": "use total_equity",
+    "stockholders_equity": "use total_equity",
+    "book_value": "use total_equity",
+    "assets": "use total_assets",
+    "debt": "use total_debt",
+    "sales": "use revenue",
+    "net_sales": "use revenue",
+    "total_revenue": "use revenue",
+    "cost_of_revenue": "use cogs",
+    "operating_profit": "use operating_income",
+    "ebit": "use operating_income",
+    "net_profit": "use net_income",
+    "operating_cash_flow": "use cfo",
+    "cash_from_operations": "use cfo",
+    "capital_expenditure": "use capex",
+    "cash_and_equivalents": "use cash",
+    "shares_outstanding": "use shares_diluted",
+    "diluted_shares": "use shares_diluted",
+    "free_cash_flow": "derive as cfo - capex",
+    "fcf": "derive as cfo - capex",
+    "eps": "derive as net_income / shares_diluted",
+    "diluted_eps": "derive as net_income / shares_diluted",
+    "book_value_per_share": "derive as total_equity / shares_diluted",
+    "bvps": "derive as total_equity / shares_diluted",
+    "gross_margin": "derive as gross_profit / revenue",
+    "operating_margin": "derive as operating_income / revenue",
+    "net_margin": "derive as net_income / revenue",
+    "debt_to_equity": "use leverage",
+}
+_PRICE_DEPENDENT = (
+    "pe_ratio", "pe", "pb_ratio", "pb", "ps_ratio", "peg", "peg_ratio",
+    "dividend_yield", "market_cap", "earnings_yield", "book_to_market", "ev_ebitda",
+)
+for _name in _PRICE_DEPENDENT:
+    _FIELD_HINTS[_name] = (
+        "price-dependent, not a filed fundamental; combine market data with "
+        "net_income / total_equity / shares_diluted, or read it from a stock profile"
+    )
+
+
+def suggest_field(field: str) -> str | None:
+    """Return a hint for an unsupported field name, or None if none applies.
+
+    Args:
+        field: A field name that ``resolve_field`` does not recognize.
+
+    Returns:
+        A short hint such as ``"use total_equity"``, or None.
+    """
+    key = field.strip().lower().removeprefix("fund:")
+    if key in _FIELD_HINTS:
+        return _FIELD_HINTS[key]
+    close = difflib.get_close_matches(key, list_supported_fields(), n=1, cutoff=0.75)
+    return f"use {close[0]}" if close else None
+
+
+def unknown_field_message(field: str) -> str:
+    """Build the error text for an unsupported field, with a hint and the valid names."""
+    hint = suggest_field(field)
+    hint_text = f" ({hint})" if hint else ""
+    return (
+        f"unknown fundamental field: {field}{hint_text}. "
+        f"Supported fields: {', '.join(list_supported_fields())}"
+    )
+
+
 def resolve_field(field: str) -> tuple[FieldKind, RawFieldSpec | DerivedFieldSpec]:
     """Resolve a supported fundamental field to its schema entry.
 
@@ -255,7 +328,7 @@ def resolve_field(field: str) -> tuple[FieldKind, RawFieldSpec | DerivedFieldSpe
         return "raw", RAW_FIELDS[field]
     if field in DERIVED_FIELDS:
         return "derived", DERIVED_FIELDS[field]
-    raise ValueError(f"unknown fundamental field: {field}")
+    raise ValueError(unknown_field_message(field))
 
 
 def list_supported_fields() -> list[str]:
@@ -269,4 +342,6 @@ __all__ = [
     "SEC_CONCEPT_MAP",
     "list_supported_fields",
     "resolve_field",
+    "suggest_field",
+    "unknown_field_message",
 ]
