@@ -80,7 +80,10 @@ Each DataFrame has observation times as rows and assets as columns; one row is
 one independent cross-section, whether observations are daily, weekly, monthly or
 irregular. No resampling, forward filling or full-period fitting occurs. The
 first panel defines output axes; other panels align by exact time/asset labels,
-and labels missing from the first panel are appended in first-seen order.
+and labels missing from the first panel are appended in first-seen order. IC,
+IC-IR and table weights process observations in ascending label order before
+restoring that output order. Use comparable time labels; for string dates, use
+a format that sorts chronologically, such as `YYYY-MM-DD`.
 
 - `panels` maps factor name -> panel. A name must be a non-empty string.
 - `returns` is a forward-return panel aligned the same way: the value at row `t`

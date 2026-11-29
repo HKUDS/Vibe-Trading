@@ -391,7 +391,16 @@ def combine_factors(
         raise ValueError("insufficient must be 'skip' or 'equal'")
 
     names = list(panels)
-    index = _ordered_union([panels[name].index for name in names])
+    output_index = _ordered_union([panels[name].index for name in names])
+    index = output_index
+    time_dependent = method in _WEIGHTED_METHODS or isinstance(weights, pd.DataFrame)
+    if time_dependent and not index.is_monotonic_increasing:
+        try:
+            index = index.sort_values()
+        except TypeError as exc:
+            raise ValueError(
+                "observation times must be comparable for time-dependent weights"
+            ) from exc
     columns = _ordered_union([panels[name].columns for name in names])
     aligned = {
         name: _numeric(panels[name], f"panels[{name!r}]").reindex(index=index, columns=columns) for name in names
@@ -492,8 +501,12 @@ def combine_factors(
         ],
     }
 
+    composite_frame = pd.DataFrame(composite, index=index, columns=columns)
+    if index is not output_index:
+        composite_frame = composite_frame.reindex(output_index)
+        weights_frame = weights_frame.reindex(output_index)
     return CombinationResult(
-        composite=pd.DataFrame(composite, index=index, columns=columns),
+        composite=composite_frame,
         weights=weights_frame,
         diagnostics=diagnostics,
         method=method,
