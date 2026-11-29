@@ -140,6 +140,42 @@ class _StubLLMCancelMidStream:
         return _StubLLMResponse()
 
 
+class _StubLLMEmptyOnForcedText:
+    """Tool call on the regular iteration, then an empty text-only reply on the
+    forced last iteration; the retry after the nudge gets a real answer."""
+
+    def __init__(self) -> None:
+        self._text_calls = 0
+
+    def stream_chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[Any] | None = None,
+        on_text_chunk: Callable[[str], None] | None = None,
+        on_reasoning_chunk: Callable[[str], None] | None = None,
+        timeout: int | None = None,
+        idle_timeout_s: float | None = None,
+        should_cancel: Callable[[], bool] | None = None,
+        on_waiting_chunk=None,
+    ) -> _StubLLMResponse:
+        resp = _StubLLMResponse()
+        if tools is not None:
+            resp.has_tool_calls = True
+            resp.tool_calls = [
+                type("TC", (), {"id": "tc_1", "name": "compact", "arguments": {}})()
+            ]
+            return resp
+        self._text_calls += 1
+        if self._text_calls == 1:
+            return resp
+        resp.content = "Final answer after the nudge."
+        resp.has_tool_calls = False
+        return resp
+
+    def chat(self, messages: list[dict[str, Any]], **_: Any) -> _StubLLMResponse:
+        return _StubLLMResponse()
+
+
 def _build_agent(llm: Any, max_iter: int = 3, tmp_run_dir: Path | None = None) -> AgentRuntime:
     """Build an AgentRuntime with a real (but empty) registry and a stub LLM."""
     from src.tools import build_registry
@@ -425,3 +461,15 @@ def test_force_text_only_on_last_iteration(tmp_path: Path) -> None:
     assert result["status"] == "success"
     assert "Final answer" in result["content"]
     assert result["iterations"] == 5
+
+
+def test_empty_reply_on_forced_last_iteration_gets_the_final_answer_retry(tmp_path: Path) -> None:
+    """An empty reply on the forced text-only last iteration is nudged and
+    retried, the same as the tool-call syntax recovery path."""
+    agent = _build_agent(
+        _StubLLMEmptyOnForcedText(), max_iter=2, tmp_run_dir=tmp_path / "run"
+    )
+    result = agent.run(user_message="do something")
+
+    assert result["status"] == "success"
+    assert "Final answer after the nudge." in result["content"]
