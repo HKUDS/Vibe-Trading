@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from src.tools.path_utils import FileRoots
+from src.config.accessor import get_env_config
+
+
 import json
 
 import numpy as np
@@ -120,6 +124,23 @@ def test_static_weights_are_normalised_and_must_cover_every_factor():
         combine_factors({"a": first, "b": second}, method="explicit", weights={"a": 0.0, "b": 0.0})
 
 
+def test_weights_source_names_the_kind_of_weights_supplied():
+    first, second = sample(rows=6)
+    mapping = combine_factors(
+        {"a": first, "b": second}, method="explicit", weights={"a": 3.0, "b": 1.0}
+    )
+    table = combine_factors(
+        {"a": first, "b": second},
+        method="explicit",
+        weights=pd.DataFrame({"a": [3.0], "b": [1.0]}, index=first.index[:1]),
+    )
+    equal = combine_factors({"a": first, "b": second}, method="equal")
+
+    assert mapping.diagnostics["weights_source"] == "caller_mapping"
+    assert table.diagnostics["weights_source"] == "caller_table"
+    assert equal.diagnostics["weights_source"] == "equal"
+
+
 @pytest.mark.parametrize("weight_kind", ["mapping", "table"])
 def test_large_finite_explicit_weights_are_normalised_without_overflow(weight_kind):
     first, second = sample(rows=5)
@@ -221,7 +242,7 @@ def test_rebalance_holds_weights_between_estimates():
 
 def test_combination_is_allowlisted_and_dispatchable():
     assert ALLOWED_MODULES["combination"] == "src.quantlib.combination"
-    tool = QuantlibCallTool()
+    tool = QuantlibCallTool(roots=FileRoots.from_config(get_env_config().api))
     listed = json.loads(tool.execute(action="list", module="combination"))
     names = {entry["name"] for entry in listed["functions"]}
     assert "combine_factors" in names

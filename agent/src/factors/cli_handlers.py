@@ -77,12 +77,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 def _load_cli_env() -> None:
-    """Load dotenv values before a CLI path reads configuration.
-
-    The ``alpha`` dispatch path skips ``cli._legacy._ensure_cli_env``, so
-    ``alpha bench`` / ``alpha compare`` must load ``~/.vibe-trading/.env``
-    themselves before reading credentials.
-    """
+    'Load dotenv values before a CLI path reads configuration.\n\n    The ``alpha`` dispatch path skips ``cli.commands.execution._ensure_cli_env``, so\n    ``alpha bench`` / ``alpha compare`` must load ``~/.vibe-trading/.env``\n    themselves before reading credentials.\n    '
     try:
         from src.providers.settings import _ensure_dotenv
 
@@ -91,7 +86,7 @@ def _load_cli_env() -> None:
         pass
 
 # Cross-sectional benchmark universes with a panel loader.
-_UNIVERSE_CHOICES = ["csi300", "sp500"]
+_UNIVERSE_CHOICES = ["csi300", "sp500", "nifty100"]
 
 # Per-row fields that only ``bench_runner_strict`` produces. They are the
 # statistics ``categorise_strict`` actually gates on, so a strict run that
@@ -119,6 +114,7 @@ _LIST_UNIVERSE_CHOICES = [
 _LIST_UNIVERSE_ALIASES = {
     "csi300": "equity_cn",
     "sp500": "equity_us",
+    "nifty100": "equity_in",
     "btc-usdt": "crypto",
 }
 
@@ -1086,7 +1082,7 @@ def add_subparser(subparsers: Any) -> argparse.ArgumentParser:
         "--universe",
         default="csi300",
         choices=_UNIVERSE_CHOICES,
-        help=f"Universe (default: csi300; one of {', '.join(_UNIVERSE_CHOICES)})",
+        help=f"Universe (NIFTY 100: nifty100; default: csi300; one of {', '.join(_UNIVERSE_CHOICES)})",
     )
     p_bench.add_argument(
         "--period",
@@ -1164,7 +1160,7 @@ def add_subparser(subparsers: Any) -> argparse.ArgumentParser:
         "--universe",
         default="csi300",
         choices=_UNIVERSE_CHOICES,
-        help=f"Universe (default: csi300; one of {', '.join(_UNIVERSE_CHOICES)})",
+        help=f"Universe (NIFTY 100: nifty100; default: csi300; one of {', '.join(_UNIVERSE_CHOICES)})",
     )
     p_compare.add_argument(
         "--period",
