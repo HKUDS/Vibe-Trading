@@ -110,9 +110,11 @@ def _extract_series(
     return normalized.sort_index(kind="stable")
 
 
-def _extract_close_series(payload: Any) -> pd.Series | None:
+def _extract_close_series(
+    payload: Any, *, keep_missing: bool = False
+) -> pd.Series | None:
     """Extract the close-price series from a loader payload."""
-    return _extract_series(payload, _CLOSE_KEYS)
+    return _extract_series(payload, _CLOSE_KEYS, keep_missing=keep_missing)
 
 
 def _extract_volume_series(payload: Any) -> pd.Series | None:
@@ -405,6 +407,12 @@ class TechnicalIndicatorTool(BaseTool):
         if close is None or close.empty:
             return json.dumps({"ok": False, "error": "No close price column in data"})
         close = close.sort_index(kind="stable").tail(lookback)
+        close_with_gaps = _extract_close_series(df, keep_missing=True)
+        close_with_gaps = (
+            close_with_gaps.sort_index(kind="stable").tail(lookback)
+            if close_with_gaps is not None and not close_with_gaps.empty
+            else close
+        )
 
         volume = _extract_volume_series(df)
         if volume is not None:
@@ -427,9 +435,9 @@ class TechnicalIndicatorTool(BaseTool):
 
         # ── Compute indicators ────────────────────────────────────────────
         indicators: dict[str, Any] = {
-            "rsi_14": _compute_rsi(close),
+            "rsi_14": _compute_rsi(close_with_gaps),
             "macd": _compute_macd(close),
-            "bollinger": _compute_bollinger(close),
+            "bollinger": _compute_bollinger(close_with_gaps),
             "volume": volume_stats,
         }
         for period in _SMA_PERIODS:

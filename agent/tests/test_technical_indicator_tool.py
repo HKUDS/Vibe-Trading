@@ -647,3 +647,100 @@ class TestLoaderPayloadShapes:
         )
         assert ctx.rsi(close) == pytest.approx(result["indicators"]["rsi_14"], abs=1e-9)
         assert ctx.bollinger(close) == expected_bb
+
+    def test_tool_and_strategy_match_when_penultimate_close_is_missing(self, monkeypatch):
+        """Retain dated NaN gaps for RSI/Bollinger without altering other response fields."""
+        from src.tools.paper_trade.strategy_exec import StrategyContext
+
+        prices = [float(i) for i in range(1, 23)]
+        prices[-2] = float("nan")
+        frame = pd.DataFrame(
+            {"close": prices},
+            index=pd.date_range("2026-01-01", periods=len(prices), freq="D"),
+        )
+        monkeypatch.setattr(
+            "src.tools.technical_indicator_tool.fetch_market_data",
+            lambda **kw: {"AAPL": frame},
+        )
+
+        result = json.loads(TechnicalIndicatorTool().execute(symbol="AAPL"))
+        assert result["ok"] is True
+        assert result["latest_close"] == 22.0
+        assert result["latest_date"] == "2026-01-22"
+        assert result["read_identity"]["bar_count"] == 21
+        assert result["indicators"]["sma_20"] == pytest.approx(
+            (sum(range(2, 21)) + 22) / 20
+        )
+        assert result["indicators"]["rsi_14"] is None
+        assert result["indicators"]["bollinger"] is None
+
+        ctx = StrategyContext(
+            account_state=None,  # type: ignore[arg-type]
+            trade_date="2026-01-23",
+            symbols=("AAPL",),
+            _frames={"AAPL": frame},
+        )
+        hist_close = ctx.history("AAPL")["close"]
+        assert ctx.rsi(hist_close) is None
+        assert ctx.bollinger(hist_close) is None
+
+    def test_tool_gap_handling_for_interior_gap_and_missing_final_close(self, monkeypatch):
+        """Interior gap past warmup computes parity values; missing final close nulls RSI/BB."""
+        from src.tools.paper_trade.strategy_exec import StrategyContext
+
+        # Early interior gap with 23 valid trailing bars after it
+        interior_prices = [float(i) for i in range(1, 26)]
+        interior_prices[1] = float("nan")
+        interior_frame = pd.DataFrame(
+            {"close": interior_prices},
+            index=pd.date_range("2026-01-01", periods=len(interior_prices), freq="D"),
+        )
+        monkeypatch.setattr(
+            "src.tools.technical_indicator_tool.fetch_market_data",
+            lambda **kw: {"AAPL": interior_frame},
+        )
+        interior_result = json.loads(TechnicalIndicatorTool().execute(symbol="AAPL"))
+        assert interior_result["ok"] is True
+        assert interior_result["latest_close"] == 25.0
+        assert interior_result["latest_date"] == "2026-01-25"
+        assert interior_result["indicators"]["rsi_14"] == pytest.approx(100.0)
+        assert interior_result["indicators"]["bollinger"] is not None
+
+        ctx = StrategyContext(
+            account_state=None,  # type: ignore[arg-type]
+            trade_date="2026-01-26",
+            symbols=("AAPL",),
+            _frames={"AAPL": interior_frame},
+        )
+        hist_close = ctx.history("AAPL")["close"]
+        assert ctx.rsi(hist_close) == pytest.approx(
+            interior_result["indicators"]["rsi_14"], abs=1e-9
+        )
+        assert ctx.bollinger(hist_close) == interior_result["indicators"]["bollinger"]
+
+        # Missing final close: latest_close/latest_date reflect last valid bar while RSI/BB are None
+        trailing_prices = [float(i) for i in range(1, 22)] + [float("nan")]
+        trailing_frame = pd.DataFrame(
+            {"close": trailing_prices},
+            index=pd.date_range("2026-01-01", periods=len(trailing_prices), freq="D"),
+        )
+        monkeypatch.setattr(
+            "src.tools.technical_indicator_tool.fetch_market_data",
+            lambda **kw: {"AAPL": trailing_frame},
+        )
+        trailing_result = json.loads(TechnicalIndicatorTool().execute(symbol="AAPL"))
+        assert trailing_result["ok"] is True
+        assert trailing_result["latest_close"] == 21.0
+        assert trailing_result["latest_date"] == "2026-01-21"
+        assert trailing_result["indicators"]["rsi_14"] is None
+        assert trailing_result["indicators"]["bollinger"] is None
+
+        trailing_ctx = StrategyContext(
+            account_state=None,  # type: ignore[arg-type]
+            trade_date="2026-01-23",
+            symbols=("AAPL",),
+            _frames={"AAPL": trailing_frame},
+        )
+        trailing_hist_close = trailing_ctx.history("AAPL")["close"]
+        assert trailing_ctx.rsi(trailing_hist_close) is None
+        assert trailing_ctx.bollinger(trailing_hist_close) is None
