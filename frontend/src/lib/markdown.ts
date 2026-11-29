@@ -8,7 +8,7 @@
  */
 
 // Fences begin on their own line; inline code uses matching backtick runs.
-const CODE_START = /^ {0,3}(?:`{3,}[^`\n]*|~{3,}[^\n]*)(?:\n|$)|`+/gm;
+const CODE_START = /^ {0,3}(`{3,}[^`\n]*|~{3,}[^\n]*)(?:\n|$)|`+/gm;
 
 function normalizeSegment(segment: string): string {
   return segment
@@ -23,7 +23,7 @@ export function normalizeMathDelimiters(content: string): string {
   let start: RegExpExecArray | null;
 
   while ((start = starts.exec(content)) !== null) {
-    const fence = /^ {0,3}(`{3,}|~{3,})/.exec(start[0]);
+    const fence = start[1] ? /^(`{3,}|~{3,})/.exec(start[1]) : null;
     let codeEnd: number;
     if (fence) {
       // A shorter run or backticks inside a code line cannot close a fence.

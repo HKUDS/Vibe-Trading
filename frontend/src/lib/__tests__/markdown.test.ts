@@ -42,6 +42,12 @@ describe("normalizeMathDelimiters", () => {
     expect(normalizeMathDelimiters(`\\(a\\) ${code} \\(b\\)`)).toBe(`$$a$$ ${code} $$b$$`);
   });
 
+  it("treats mid-line triple backticks as inline code, not a fence", () => {
+    expect(normalizeMathDelimiters("use ```\\(x\\)``` then \\(y\\)")).toBe(
+      "use ```\\(x\\)``` then $$y$$",
+    );
+  });
+
   it("leaves multiline inline code untouched", () => {
     const text = "use `first line\n\\(x\\)` in code";
     expect(normalizeMathDelimiters(text)).toBe(text);
