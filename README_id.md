@@ -66,6 +66,9 @@
 
 ## 📰 Berita
 
+- **2026-11-29** **Perlindungan kode chat dan perbaikan label metrik** — Normalisasi LaTeX tidak lagi mengubah kode inline dengan beberapa backtick atau baris baru. Blok kode mengikuti panjang penanda pembuka dan hanya ditutup oleh penanda pada baris tersendiri; blok yang belum ditutup saat streaming tetap dilindungi.
+  Label metrik bahasa Inggris dan Mandarin hanya membaca entri yang dideklarasikan, sehingga kunci tidak dikenal seperti `constructor` dan `toString` tetap berupa string yang terbaca. Logika perdagangan dan eksekusi tidak berubah. **Direncanakan untuk rilis pip berikutnya.** [#2425](https://github.com/HKUDS/Vibe-Trading/pull/2425)
+
 - **2026-11-28** 🛠️ **Kernel agen dibangun ulang dan sesi replay yang lebih aman** — Vibe-Trading kini memisahkan loop kernel generik dan runner alat dari aturan produk serta persistensi sesi. Sesi memakai satu `thread.jsonl` kanonis, mendukung input antrean, kompaksi, replay, migrasi sesi lama, pemulihan setelah restart, dan node Swarm berjalan sebagai giliran agen anak. CLI dipecah menjadi subperintah, sedangkan perilaku provider digerakkan oleh katalog. [#2398](https://github.com/HKUDS/Vibe-Trading/pull/2398)
   Shell Swarm dan backtest berjalan dalam pembatasan sistem operasi — Seatbelt di macOS, serta bwrap atau Landlock di Linux — sehingga kode yang dihasilkan tidak dapat membaca root runtime, kredensial, atau sesi. Jawaban yang terpotong ditandai sebagai pengiriman parsial, pembatalan menghentikan percobaan ulang saat tenggat, dan handoff Swarm hanya meneruskan berkas yang berhasil ditulis oleh semua kandidat penulis. **Sudah digabung ke `main`.** Sesi lama dimigrasikan saat pertama kali dibuka, jadi buat cadangan `~/.vibe-trading/sessions` sebelum melakukan upgrade.
 
@@ -73,13 +76,12 @@
   Pesan pengguna kini bisa disalin dari chat web. Jika beberapa simbol broker MT5 cocok, backtest memakai akhiran yang dikonfigurasi untuk memilih kecocokan persis. [#2383](https://github.com/HKUDS/Vibe-Trading/pull/2383) · [#2387](https://github.com/HKUDS/Vibe-Trading/pull/2387)
   Jika perhitungan imbal hasil tahunan melampaui batas numerik, pratinjau backtest menampilkan `null`. Studi sensitivitas biaya di Research Lab melewati metrik itu dan tetap melaporkan hasil lainnya. **Sudah digabungkan ke `main`.** [#2386](https://github.com/HKUDS/Vibe-Trading/pull/2386) · [#2390](https://github.com/HKUDS/Vibe-Trading/pull/2390)
 
+<details>
+<summary>Berita sebelumnya</summary>
+
 - **2026-11-26** 🛠️ **Ekspor perbandingan opsi dan perbaikan pemutaran ulang di Research Lab** — Options Lab dapat mengekspor perbandingan dua strategi tersimpan ke JSON atau CSV, termasuk laba rugi masing-masing dan selisih terhadap strategi acuan. [#2349](https://github.com/HKUDS/Vibe-Trading/pull/2349)
   Research Lab mempertahankan presisi harga tersimpan saat memutar ulang seluruh data yang dibekukan atau rentang yang lebih pendek. Konfigurasi run yang rusak tidak lagi menghalangi run lain muncul di katalog. [#2377](https://github.com/HKUDS/Vibe-Trading/pull/2377) · [#2374](https://github.com/HKUDS/Vibe-Trading/pull/2374)
   Pemutaran ulang secara batch membedakan bukti yang belum lengkap dari pemeriksaan yang gagal, serta mengembalikan galat JSON jika berkas `--bindings` tidak valid. Kunci API disamarkan dalam pesan galat permintaan FRED. **Sudah digabung ke `main`.** [#2371](https://github.com/HKUDS/Vibe-Trading/pull/2371) · [#2384](https://github.com/HKUDS/Vibe-Trading/pull/2384) · [#2363](https://github.com/HKUDS/Vibe-Trading/pull/2363)
-
-
-<details>
-<summary>Berita sebelumnya</summary>
 
 - **2026-11-25** 🛠️ **Audit walk-forward dan pembatalan terjadwal dalam simulasi perdagangan** — Research Lab dapat mengekspor setiap jendela validasi walk-forward dan periode uji akhir opsional ke CSV, lengkap dengan parameter terpilih dan metrik pengujian. Dalam simulasi ulang perdagangan saham kelas A Tiongkok dengan bar 5 menit, sisa pesanan dapat dibatalkan pada waktu yang ditentukan, dengan transaksi dan biaya sebelumnya tetap tercatat. [#2365](https://github.com/HKUDS/Vibe-Trading/pull/2365) · [#2210](https://github.com/HKUDS/Vibe-Trading/pull/2210)
   Saat Gemini mengembalikan galat batas token masukan, agen dapat meringkas konteks dan mencoba lagi. Menyimpan memori mempertahankan cache hasil baca yang tidak terkait. Analisis sentimen judul mengenali kata sentimen di dekat tanda kutip tipografis, tanda pisah panjang dan pendek, serta elipsis. **Sudah digabungkan ke `main`.** [#2360](https://github.com/HKUDS/Vibe-Trading/pull/2360) · [#2310](https://github.com/HKUDS/Vibe-Trading/pull/2310) · [#2362](https://github.com/HKUDS/Vibe-Trading/pull/2362)

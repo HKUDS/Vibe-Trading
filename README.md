@@ -73,6 +73,9 @@
 
 ## 📰 News
 
+- **2026-11-29** **Chat code preservation and metric-label fixes** — LaTeX normalization now leaves multi-backtick and multiline inline code unchanged. Fenced code respects the opening marker length and closes only on a standalone fence line, while unclosed streaming fences remain protected.
+  English and Chinese metric labels use only declared entries, so unknown keys such as `constructor` and `toString` stay readable strings. Trading and execution logic are unchanged. **For the next pip release.** [#2425](https://github.com/HKUDS/Vibe-Trading/pull/2425)
+
 - **2026-11-28** 🛠️ **A rebuilt agent kernel and safer replayable sessions** — Vibe-Trading now separates a generic kernel loop and tool runner from product rules and session persistence. Sessions use one canonical `thread.jsonl`, support queued input, compaction, replay, migration of older sessions, restart recovery, and Swarm nodes run as child agent turns. The CLI is split into subcommands, and provider behavior is catalog-driven. [#2398](https://github.com/HKUDS/Vibe-Trading/pull/2398)
   Swarm shells and backtests run under OS confinement — Seatbelt on macOS, and bwrap or Landlock on Linux — so generated code cannot read the runtime root, credentials or sessions. Truncated answers are marked as partial deliveries, cancellation stops retries at deadlines, and swarm handoff passes only files every candidate writer produced successfully. **Merged into `main`.** Older sessions migrate on first open, so back up `~/.vibe-trading/sessions` before upgrading.
 
@@ -80,13 +83,12 @@
   Web chat can copy user prompts. When several MT5 broker symbols match, the backtest loader uses the configured suffix to pick an exact match. [#2383](https://github.com/HKUDS/Vibe-Trading/pull/2383) · [#2387](https://github.com/HKUDS/Vibe-Trading/pull/2387)
   Backtest previews show an overflowed annual return as `null`. Research Lab cost-sensitivity studies omit that metric and still report the other results. **Merged into `main`.** [#2386](https://github.com/HKUDS/Vibe-Trading/pull/2386) · [#2390](https://github.com/HKUDS/Vibe-Trading/pull/2390)
 
+<details>
+<summary>Earlier news</summary>
+
 - **2026-11-26** 🛠️ **Options comparison exports and Research Lab replay fixes** — Options Lab can export a comparison of two saved strategies as JSON or CSV, including both P&L series and the difference from the baseline strategy. [#2349](https://github.com/HKUDS/Vibe-Trading/pull/2349)
   Research Lab preserves saved price precision when replaying the full frozen dataset or a shorter window. A malformed run configuration no longer prevents other runs from appearing in the catalog. [#2377](https://github.com/HKUDS/Vibe-Trading/pull/2377) · [#2374](https://github.com/HKUDS/Vibe-Trading/pull/2374)
   Batch replay distinguishes incomplete evidence from failed checks and returns a JSON error for malformed `--bindings` files. FRED request errors redact the API key. **Merged into `main`.** [#2371](https://github.com/HKUDS/Vibe-Trading/pull/2371) · [#2384](https://github.com/HKUDS/Vibe-Trading/pull/2384) · [#2363](https://github.com/HKUDS/Vibe-Trading/pull/2363)
-
-
-<details>
-<summary>Earlier news</summary>
 
 - **2026-11-25** 🛠️ **Walk-forward audits and scheduled paper-trade cancellations** — Research Lab can export each walk-forward validation fold and the optional holdout to CSV with the selected parameters and test metrics. In the 5-minute China A-share paper replay, a scheduled cancellation stops the remaining quantity from matching while preserving earlier fills and fees. [#2365](https://github.com/HKUDS/Vibe-Trading/pull/2365) · [#2210](https://github.com/HKUDS/Vibe-Trading/pull/2210)
   When Gemini reports an input token limit error, the agent can compact its context and retry. Saving a memory preserves unrelated cached reads. Headline scoring recognizes sentiment words next to typographic quotes, em and en dashes, and ellipses. **Merged into `main`.** [#2360](https://github.com/HKUDS/Vibe-Trading/pull/2360) · [#2310](https://github.com/HKUDS/Vibe-Trading/pull/2310) · [#2362](https://github.com/HKUDS/Vibe-Trading/pull/2362)
