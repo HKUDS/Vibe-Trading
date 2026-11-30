@@ -64,8 +64,42 @@ def test_unheld_symbol_does_not_change_risk_sample(held_weights, watch_has_price
     )
     assert baseline["status"] == "ok", baseline
     assert baseline["data"]["inputs"]["return_observations"] == 63
-    assert actual == baseline
+    assert baseline["meta"]["excluded_zero_weight_symbols"] == []
+    assert actual["data"] == baseline["data"]
+    assert actual["meta"] == {
+        **baseline["meta"],
+        "excluded_zero_weight_symbols": ["WATCH"],
+    }
     assert fetched == [symbols, symbols]
+
+
+def test_zero_weight_exclusion_is_reported_even_when_symbol_is_unavailable():
+    dates = pd.bdate_range("2026-01-01", periods=40).strftime("%Y-%m-%d")
+    fetched = []
+
+    def fetch(*, codes, **kwargs):
+        fetched.append(list(codes))
+        return {
+            "A": [{"date": date, "close": 100 + i} for i, date in enumerate(dates)],
+            "_unresolved": [symbol for symbol in codes if symbol != "A"],
+        }
+
+    tool = PortfolioRiskXrayTool(data_fetcher=fetch)
+    actual = json.loads(
+        tool.execute(
+            symbols=["A", "TYPO"],
+            weights={"A": 1.0, "TYPO": 0.0},
+            start_date=dates[0],
+            end_date=dates[-1],
+        )
+    )
+
+    assert actual["status"] == "ok", actual
+    assert actual["data"]["inputs"]["symbols"] == ["A"]
+    assert actual["data"]["skipped"] == []
+    assert actual["meta"]["unresolved_symbols"] == []
+    assert actual["meta"]["excluded_zero_weight_symbols"] == ["TYPO"]
+    assert fetched == [["A"]]
 
 
 def test_risk_tool_rejects_an_all_zero_basket_before_fetch():
