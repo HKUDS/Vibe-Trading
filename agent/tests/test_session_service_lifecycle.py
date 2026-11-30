@@ -474,10 +474,12 @@ def test_completed_reply_and_terminal_event_carry_attempt_timing(tmp_path, monke
         reply = service.store.get_messages(session.session_id)[-1]
 
         assert reply.role == "assistant"
-        assert abs(reply.metadata["started_at"] - started["started_at"]) < 0.01
+        # Two clocks: Attempt.mark_running() and the turn_start item ts; a loaded
+        # runner puts tens of ms between them (0.0226s on CI run 46364974388).
+        assert abs(reply.metadata["started_at"] - started["started_at"]) < 0.5
         assert before <= reply.metadata["started_at"] <= after
         assert reply.metadata["elapsed_ms"] >= 0
-        assert abs(completed["started_at"] - started["started_at"]) < 0.01
+        assert abs(completed["started_at"] - started["started_at"]) < 0.5
         assert completed["started_at"] <= completed["ended_at"] <= after
         assert completed["elapsed_ms"] == reply.metadata["elapsed_ms"]
 
