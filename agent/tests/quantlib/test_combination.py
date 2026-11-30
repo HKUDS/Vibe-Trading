@@ -131,6 +131,50 @@ def test_staggered_panels_use_past_observations_but_keep_output_labels(method, a
     )
 
 
+def test_non_iso_string_dates_use_chronology_not_lexical_order():
+    full = panel(np.tile(np.arange(1.0, 7.0), (13, 1)), columns=6)
+    full.index = pd.Index([f"2024/1/{day}" for day in range(1, 14)])
+    returns = full * 0.01 + pd.DataFrame(
+        np.random.default_rng(17).normal(0, 0.02, full.shape),
+        index=full.index,
+        columns=full.columns,
+    )
+    changed = returns.copy()
+    changed.iloc[-2:] *= -3
+    early = full.index[2:6]
+    other = full.copy()
+    other.iloc[:] = other.to_numpy()[:, [1, 2, 0, 4, 5, 3]]
+    panels = {"factor": full, "permuted": other}
+
+    result = combine_factors(
+        panels, returns, method="ic", min_periods=2, standardize=False
+    )
+    altered = combine_factors(
+        panels, changed, method="ic", min_periods=2, standardize=False
+    )
+
+    assert result.weights.index.equals(full.index)
+    pd.testing.assert_frame_equal(result.weights.loc[early], altered.weights.loc[early])
+    pd.testing.assert_frame_equal(
+        result.composite.loc[early], altered.composite.loc[early]
+    )
+    assert not result.weights.iloc[-1:].equals(altered.weights.iloc[-1:])
+
+
+def test_unparseable_reordered_labels_fail_instead_of_sorting_lexically():
+    full = panel(np.tile(np.arange(1.0, 7.0), (3, 1)), columns=6)
+    full.index = ["later", "earlier", "middle"]
+
+    with pytest.raises(ValueError, match="observation times must be parseable dates"):
+        combine_factors(
+            {"factor": full},
+            full * 0.01,
+            method="ic",
+            min_periods=2,
+            standardize=False,
+        )
+
+
 def test_sparse_weight_table_holds_only_in_observation_time():
     full = panel(np.tile(np.arange(1.0, 7.0), (4, 1)), columns=6)
     late = full.iloc[2:]
