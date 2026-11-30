@@ -2,13 +2,16 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { AlphaZoo } from "../AlphaZoo";
 import { clearAnalysisState } from "@/hooks/useAnalysisState";
+import { api, type AlphaReadiness } from "@/lib/api";
 const mock = vi.hoisted(() => ({ job: vi.fn(), submit: vi.fn(), list: vi.fn(), detail: vi.fn() }));
+const defaultReadiness: AlphaReadiness = { universes: { csi300: { ready: false, reason: "tushare_token_missing" }, sp500: { ready: true, reason: "public_data" }, nifty100: { ready: true, reason: "public_data" }, "btc-usdt": { ready: false, reason: "single_asset" } }, zoo_counts: { alpha101: 101 } };
 vi.mock("@/hooks/useAlphaJob", () => ({ useAlphaJob: mock.job }));
 vi.mock("@/hooks/useChartLifecycle", () => ({ useChartLifecycle: vi.fn() }));
-vi.mock("@/lib/api", () => ({ api: { getAlphaReadiness: vi.fn().mockResolvedValue({ universes: { csi300: { ready: false, reason: "tushare_token_missing" }, sp500: { ready: true, reason: "public_data" }, nifty100: { ready: true, reason: "public_data" }, "btc-usdt": { ready: false, reason: "single_asset" } }, zoo_counts: { alpha101: 101 } }), listAlphas: mock.list, getAlpha: mock.detail } }));
+vi.mock("@/lib/api", () => ({ api: { getAlphaReadiness: vi.fn(), listAlphas: mock.list, getAlpha: mock.detail } }));
 beforeEach(() => {
   for (const key of ["alpha-bench:alpha101:alpha101_001", "alpha-bench:alpha101:", "alpha-browse", "alpha-compare:alpha101_001, alpha101_002"]) clearAnalysisState(key);
   vi.clearAllMocks();
+  vi.mocked(api.getAlphaReadiness).mockResolvedValue(defaultReadiness);
   mock.list.mockResolvedValue({ status: "ok", alphas: [], total: 0, returned: 0, truncated: false });
   mock.job.mockReturnValue({ status: "idle", jobId: null, progress: null, result: null, formError: null, busy: false, submit: mock.submit, reconnect: vi.fn(), setFormError: vi.fn() });
 });
@@ -43,11 +46,11 @@ it("offers NIFTY 100 alongside existing benchmarks and submits the selected univ
   renderAt("/alpha-zoo/bench");
   const universe = screen.getByLabelText("Universe");
   expect(universe).toHaveValue("csi300");
+  expect(await screen.findByRole("option", { name: "NIFTY 100 (India)" })).toHaveValue("nifty100");
   expect([...universe.querySelectorAll("option")].map((option) => option.value)).toEqual(["csi300", "sp500", "nifty100", "btc-usdt"]);
   expect(screen.getByRole("option", { name: "BTC-USDT (Crypto)" })).toBeDisabled();
   fireEvent.change(universe, { target: { value: "nifty100" } });
   await screen.findByText("Uses public data. Availability is checked when the task runs.");
-  expect(screen.getByRole("option", { name: "NIFTY 100 (India)" })).toHaveValue("nifty100");
   fireEvent.click(screen.getByRole("button", { name: "Run benchmark" }));
   expect(mock.submit).toHaveBeenCalledWith({ zoo: "alpha101", universe: "nifty100", period: "2020-2025", top: 5 });
 });
@@ -63,6 +66,7 @@ it("prefills NIFTY 100 links and retains the selected factor in the request", as
 it("submits NIFTY 100 comparisons without changing existing comparison defaults", async () => {
   renderAt("/alpha-zoo/compare?ids=alpha101_001,alpha101_002");
   expect(screen.getByLabelText("Universe")).toHaveValue("csi300");
+  await screen.findByRole("option", { name: "NIFTY 100 (India)" });
   fireEvent.change(screen.getByLabelText("Universe"), { target: { value: "nifty100" } });
   await screen.findByText("Uses public data. Availability is checked when the task runs.");
   fireEvent.click(screen.getByRole("button", { name: "Compare" }));
@@ -100,4 +104,35 @@ it("uses the translated NIFTY 100 label in completed benchmark results", async (
   renderAt("/alpha-zoo/bench?universe=nifty100");
   expect(screen.getByText(/NIFTY 100 \(India\).*2024-2025/)).toBeInTheDocument();
   await screen.findByText("Uses public data. Availability is checked when the task runs.");
+});
+
+it("derives benchmark options and fallback labels from readiness", async () => {
+  vi.mocked(api.getAlphaReadiness).mockResolvedValue({
+    ...defaultReadiness,
+    universes: {
+      csi300: defaultReadiness.universes.csi300,
+      hsi: { ready: true, reason: "public_data" },
+    },
+  });
+  renderAt("/alpha-zoo/bench");
+  const added = await screen.findByRole("option", { name: "hsi" });
+  expect(added).toHaveValue("hsi");
+  const universe = screen.getByLabelText("Universe");
+  expect([...universe.querySelectorAll("option")].map((option) => option.value)).toEqual(["csi300", "hsi"]);
+  expect(screen.queryByRole("option", { name: "NIFTY 100 (India)" })).not.toBeInTheDocument();
+  fireEvent.change(universe, { target: { value: "hsi" } });
+  fireEvent.click(screen.getByRole("button", { name: "Run benchmark" }));
+  expect(mock.submit).toHaveBeenCalledWith({ zoo: "alpha101", universe: "hsi", period: "2020-2025", top: 5 });
+});
+
+it("uses a newly reported single_asset reason to disable new options", async () => {
+  vi.mocked(api.getAlphaReadiness).mockResolvedValue({
+    ...defaultReadiness,
+    universes: {
+      csi300: defaultReadiness.universes.csi300,
+      "eth-usdt": { ready: false, reason: "single_asset" },
+    },
+  });
+  renderAt("/alpha-zoo/bench");
+  expect(await screen.findByRole("option", { name: "eth-usdt" })).toBeDisabled();
 });

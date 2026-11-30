@@ -73,14 +73,24 @@ const ZOO_CARDS: ZooCard[] = [
   },
 ];
 
-// Benchmarkable data universes (bench + compare): each one needs a panel loader
-// on the backend. NIFTY 100 represents NSE equities; Korea remains metadata-only.
-const UNIVERSE_OPTIONS = [
-  { value: "csi300" },
-  { value: "sp500" },
-  { value: "nifty100" },
-  { value: "btc-usdt" },
-];
+// Benchmark options come from the same readiness response that reports their
+// availability. The selected value remains visible while that response loads.
+function benchUniverseOptions(readiness: ReturnType<typeof useReadiness>, selected: string): string[] {
+  const values = Object.keys(readiness.data?.universes ?? {});
+  return values.includes(selected) ? values : [selected, ...values];
+}
+
+function universeOptionLabel(value: string): string {
+  const key = "alphaZoo.universeOption." + value as any;
+  return i18n.exists(key) ? i18n.t(key) : value;
+}
+
+function isSingleAsset(readiness: ReturnType<typeof useReadiness>, value: string): boolean {
+  const info = readiness.data?.universes[value];
+  // Preserve the existing guard until the first response arrives, then let the
+  // backend's reason cover newly registered single-asset universes as well.
+  return info ? info.reason === "single_asset" : value === "btc-usdt";
+}
 
 // Metadata universe -> the benchmark universe whose panel represents it. Markets
 // without a panel (equity_hk, equity_kr, futures) are intentionally absent.
@@ -668,6 +678,7 @@ function BenchView() {
   const job = useAlphaJob<AlphaBenchResult>("bench", `${initial.zoo}:${initial.alphaId}`);
   const { status, jobId, progress, result, formError, busy } = job;
   const readiness = useReadiness();
+  const universeOptions = benchUniverseOptions(readiness, universe);
   const startBench = async (event: FormEvent) => {
     event.preventDefault();
     if (universe === "btc-usdt") { job.setFormError(i18n.t("analysis.ready_single_asset")); return; }
@@ -725,9 +736,9 @@ function BenchView() {
             disabled={busy}
             className="w-full px-3 py-2 rounded-lg border border-border/60 bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-50"
           >
-            {UNIVERSE_OPTIONS.map((u) => (
-              <option key={u.value} value={u.value} disabled={u.value === "btc-usdt"}>
-                {i18n.t("alphaZoo.universeOption." + u.value as any)}
+            {universeOptions.map((value) => (
+              <option key={value} value={value} disabled={isSingleAsset(readiness, value)}>
+                {universeOptionLabel(value)}
               </option>
             ))}
           </select>
@@ -1047,6 +1058,7 @@ function CompareView() {
   const job = useAlphaJob<AlphaCompareResult>("compare", initialIds || "default");
   const { status, jobId, progress, result, formError, busy } = job;
   const readiness = useReadiness();
+  const universeOptions = benchUniverseOptions(readiness, universe);
   const ids = useMemo(() => parseAlphaIds(idsText), [idsText]);
   const startCompare = async (event: FormEvent) => {
     event.preventDefault();
@@ -1105,9 +1117,9 @@ function CompareView() {
               disabled={busy}
               className="w-full px-3 py-2 rounded-lg border border-border/60 bg-background text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 disabled:opacity-50"
             >
-              {UNIVERSE_OPTIONS.map((u) => (
-                <option key={u.value} value={u.value} disabled={u.value === "btc-usdt"}>
-                  {i18n.t("alphaZoo.universeOption." + u.value as any)}
+              {universeOptions.map((value) => (
+                <option key={value} value={value} disabled={isSingleAsset(readiness, value)}>
+                  {universeOptionLabel(value)}
                 </option>
               ))}
             </select>
