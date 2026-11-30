@@ -129,3 +129,15 @@ This records local checks, not remote CI or maintainer acceptance.
 ```bash
 PYTHONPATH=agent VIBE_TRADING_HOME=/tmp/hsi-smoke-review python -m src.tools.hsi_smoke --start 2016-01-01 --end 2026-10-31 --output /tmp/hsi-smoke-review-full-period.json
 ```
+
+## Availability registration refresh: November 30, 2026
+
+Integrated upstream `93e85147`, retaining its new `nifty100` availability adapter
+alongside `hsi`. Both markets keep their own venue, currency, timezone and calendar
+identity. The conflict resolution changes only the shared registration map and
+adds an explicit India/HK coexistence regression. Strict roster eligibility,
+price semantics and the dated real-data evidence above remain unchanged.
+
+Local refresh checks passed 1,261 backend regressions with 23 skips, 17 HSI
+selector frontend tests, TypeScript and the production build. Remote platform
+and hash-lock checks still require their own CI verdicts.

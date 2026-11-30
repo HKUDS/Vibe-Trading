@@ -66,18 +66,22 @@
 
 ## 📰 新闻
 
+- **2026-11-30** 🛠️ **Stooq 移出美股默认数据源，另有回测、期权与 Agent 修复** — stooq.com 现在对所有脚本请求返回 JavaScript 验证页而不是 CSV，因此美股数据在 Yahoo 之后直接回落到 Sina，每周的数据源健康检查也不再探测 Stooq。显式指定 `source="stooq"` 仍然可用。[#2442](https://github.com/HKUDS/Vibe-Trading/pull/2442)
+  运行详情的因子归因保留基准的开盘 bar 收益，期权实验室的策略对比保留共享的股票持仓。NIFTY 100 的数据可用性契约现在报告 NSE、INR 和 Asia/Kolkata。`get_sec_filings` 遵守请求的分页大小，RSSHub 事件打分能识别紧挨弯引号和破折号的情绪词。[#2432](https://github.com/HKUDS/Vibe-Trading/pull/2432) · [#2434](https://github.com/HKUDS/Vibe-Trading/pull/2434) · [#2397](https://github.com/HKUDS/Vibe-Trading/pull/2397) · [#2405](https://github.com/HKUDS/Vibe-Trading/pull/2405) · [#2392](https://github.com/HKUDS/Vibe-Trading/pull/2392)
+  开启 FTS 索引时，记忆搜索会保留西里尔、阿拉伯和希伯来文查询词。只读工具在写入之后会重新执行，不再返回过期结果；最后一轮的空回复会多获得一次给出最终答案的机会。**已合入 `main`。** [#2424](https://github.com/HKUDS/Vibe-Trading/pull/2424) · [#2411](https://github.com/HKUDS/Vibe-Trading/pull/2411) · [#2423](https://github.com/HKUDS/Vibe-Trading/pull/2423)
+
 - **2026-11-29** **聊天代码保留与指标标签修复** — LaTeX 归一化不再改写多反引号或跨行的行内代码。代码围栏按起始标记的长度匹配，只有独占一行的结束围栏才能闭合；流式输出中尚未闭合的代码围栏仍会得到保护。
   中英文指标标签只读取已声明的条目，`constructor`、`toString` 等未知键保持为可读字符串。交易与执行逻辑未改动。**计划随下一次 pip 版本发布。** [#2425](https://github.com/HKUDS/Vibe-Trading/pull/2425)
 
 - **2026-11-28** 🛠️ **重建 Agent 内核，让可回放会话更安全** — Vibe-Trading 现在将通用内核循环和工具运行器，与产品规则及会话持久化分离。会话统一使用一个规范的 `thread.jsonl`，支持排队输入、上下文压缩、回放、旧会话迁移和重启恢复，Swarm 节点则作为子 Agent 轮次运行。CLI 已拆分为多个子命令，Provider 行为改由目录定义。 [#2398](https://github.com/HKUDS/Vibe-Trading/pull/2398)
   Swarm Shell 和回测运行在操作系统隔离环境中，macOS 使用 Seatbelt，Linux 使用 bwrap 或 Landlock，因此生成的代码无法读取运行时根目录、凭据或会话。被截断的回答会标记为部分交付，取消操作会在截止时间停止重试，Swarm 交接只会传递所有候选写入者都成功写入的文件。**已合并到 `main`。** 旧会话会在首次打开时迁移，升级前请先备份 `~/.vibe-trading/sessions`。
 
+<details>
+<summary>更早的新闻</summary>
+
 - **2026-11-27** 🛠️ **NIFTY 100 基准测试与回测修复** — Alpha Zoo 新增 NIFTY 100 基准测试和因子对比。历史测试使用当前成分股，结果存在幸存者偏差。 [#2352](https://github.com/HKUDS/Vibe-Trading/pull/2352)
   网页聊天支持复制用户消息。当多个 MT5 券商代码匹配同一标的时，回测会按配置的后缀精确选取代码。 [#2383](https://github.com/HKUDS/Vibe-Trading/pull/2383) · [#2387](https://github.com/HKUDS/Vibe-Trading/pull/2387)
   年化收益溢出时，回测预览将该指标显示为 `null`。研究实验室的成本敏感性分析会省略该指标，并继续输出其余结果。**已合入 `main`。** [#2386](https://github.com/HKUDS/Vibe-Trading/pull/2386) · [#2390](https://github.com/HKUDS/Vibe-Trading/pull/2390)
-
-<details>
-<summary>更早的新闻</summary>
 
 - **2026-11-26** 🛠️ **期权对比导出与研究回放修复** — 期权实验室可将两个已保存策略的对比结果导出为 JSON 或 CSV，包含两套策略的盈亏及相对基准策略的差值。 [#2349](https://github.com/HKUDS/Vibe-Trading/pull/2349)
   研究实验室在整段或缩短区间的冻结回放中保留原始价格精度，单条损坏的运行配置也不会影响其他运行的显示。 [#2377](https://github.com/HKUDS/Vibe-Trading/pull/2377) · [#2374](https://github.com/HKUDS/Vibe-Trading/pull/2374)
@@ -217,7 +221,7 @@ vibe-trading alpha bench --zoo gtja191 --universe csi300 --period 2018-2025 --to
 | 市场 | 取数顺序 |
 |---|---|
 | A 股与港股 | 先试腾讯，缺少 K 线时尝试东方财富及该市场的后续来源。 |
-| 美股 | 依次尝试 Yahoo、Stooq、Sina。 |
+| 美股 | 依次尝试 Yahoo、Sina。 |
 | 加密资产 | 先试 OKX、Binance、CCXT，再使用其他来源。 |
 | 期货 | 国内合约可用 AKShare 或本地 K 线，海外合约需提供本地数据。 |
 

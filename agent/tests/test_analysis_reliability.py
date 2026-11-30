@@ -27,15 +27,15 @@ def test_empty_primary_falls_through_only_for_missing_symbols():
         def fetch(self, codes, *_args, **_kw):
             return {code: _frame() if code == "AAPL.US" else pd.DataFrame() for code in codes}
     class Secondary:
-        name = "stooq"
+        name = "sina"
         def fetch(self, codes, *_args, **_kw):
             calls.append(codes)
             return {code: _frame(2) for code in codes}
     result = fetch_market_data(codes=["AAPL.US", "MSFT.US"], start_date="2025-01-01", end_date="2026-01-01", include_provenance=True,
-        loader_resolver=lambda name: {"yahoo": Primary, "stooq": Secondary}[name])
+        loader_resolver=lambda name: {"yahoo": Primary, "sina": Secondary}[name])
     assert calls == [["MSFT.US"]]
     assert "_unresolved" not in result
-    assert result["_provenance"]["MSFT.US"]["source"] == "stooq"
+    assert result["_provenance"]["MSFT.US"]["source"] == "sina"
     assert result["_provenance"]["AAPL.US"]["source"] == "yahoo"
 
 
@@ -57,10 +57,10 @@ def test_failed_chat_data_names_attempts_without_raw_exception():
         def fetch(self, *_args, **_kw):
             raise RuntimeError("private /path and credentials")
     output = json.loads(fetch_market_data_json(codes=["AAPL.US"], start_date="2025-01-01", end_date="2026-01-01",
-        loader_resolver=lambda _: Broken, fallback_chain_provider=lambda _: ["yahoo", "stooq"]))
+        loader_resolver=lambda _: Broken, fallback_chain_provider=lambda _: ["yahoo", "sina"]))
     assert output["error_code"] == "no_market_data"
     assert output["_diagnostics"]["AAPL.US"]["attempts"] == [
-        {"source": "yahoo", "reason": "fetch_failed"}, {"source": "stooq", "reason": "fetch_failed"}]
+        {"source": "yahoo", "reason": "fetch_failed"}, {"source": "sina", "reason": "fetch_failed"}]
     assert "private" not in json.dumps(output)
 
 
@@ -186,16 +186,16 @@ def test_factor_data_falls_back_and_names_unserved_members(monkeypatch):
         def fetch(self, codes, *_args, **_kw):
             return {code: pd.DataFrame() for code in codes}
     class Secondary:
-        name = "stooq"
+        name = "sina"
         def fetch(self, codes, *_args, **_kw):
             return {code: _frame() for code in codes if code != "MISSING.US"}
     def resolve(name):
-        return {"yahoo": Primary, "stooq": Secondary}.get(name, Primary)
+        return {"yahoo": Primary, "sina": Secondary}.get(name, Primary)
     monkeypatch.setattr("src.market_data.get_loader", resolve)
     panel = tool._load_sp500_panel("2025-01-01", "2026-01-01")
     assert set(panel["close"].columns) == {"AAPL.US", "MSFT.US"}
     assert panel["_meta"]["missing_instruments"] == ["MISSING.US"]
-    assert panel["_meta"]["price_sources"] == ["stooq"]
+    assert panel["_meta"]["price_sources"] == ["sina"]
     assert panel["_meta"]["survivorship_bias"] is True
 
 
@@ -236,17 +236,17 @@ def test_substituted_loader_is_not_repeated_or_misnamed():
         def fetch(self, *_args, **_kw):
             calls.append("yahoo")
             raise RuntimeError("network failure")
-    class Stooq:
-        name = "stooq"
+    class Sina:
+        name = "sina"
         def fetch(self, *_args, **_kw):
-            calls.append("stooq")
+            calls.append("sina")
             return {}
     result = fetch_market_data(codes=["005930.KS"], start_date="2025-01-01", end_date="2026-01-01",
-        loader_resolver=lambda name: Stooq if name == "stooq" else Yahoo,
-        fallback_chain_provider=lambda _: ["pykrx", "yahoo", "stooq"])
-    assert calls == ["yahoo", "stooq"]
+        loader_resolver=lambda name: Sina if name == "sina" else Yahoo,
+        fallback_chain_provider=lambda _: ["pykrx", "yahoo", "sina"])
+    assert calls == ["yahoo", "sina"]
     assert result["_diagnostics"]["005930.KS"]["attempts"] == [
-        {"source": "yahoo", "reason": "fetch_failed"}, {"source": "stooq", "reason": "no_data"}]
+        {"source": "yahoo", "reason": "fetch_failed"}, {"source": "sina", "reason": "no_data"}]
 
 
 def test_correlation_honors_the_configured_source_order(monkeypatch):
@@ -288,6 +288,6 @@ def test_empty_after_resampling_does_not_stop_fallback(monkeypatch):
     primary_value = _frame(1).iloc[0, 0]
     monkeypatch.setattr("backtest.loaders.base.resample_bars", lambda frame, _: pd.DataFrame() if frame.iloc[0, 0] == primary_value else frame)
     result = fetch_market_data(codes=["AAPL.US"], start_date="2025-01-01", end_date="2026-01-01", interval="1M",
-        loader_resolver=lambda name: Primary if name == "yahoo" else Secondary, fallback_chain_provider=lambda _: ["yahoo", "stooq"])
+        loader_resolver=lambda name: Primary if name == "yahoo" else Secondary, fallback_chain_provider=lambda _: ["yahoo", "sina"])
     assert result["AAPL.US"]
     assert "_unresolved" not in result

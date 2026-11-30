@@ -139,6 +139,7 @@ export interface OptionsStrategyCompareRequest {
   risk_free_rate?: number;
   volatility?: number;
   multiplier?: number;
+  underlying_qty?: number;
   commission_rate?: number;
   spot_min?: number;
   spot_max?: number;

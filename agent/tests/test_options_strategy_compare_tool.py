@@ -168,6 +168,111 @@ def test_mcp_wrapper_delegates_the_same_comparison() -> None:
     assert payload["expiry_curve"]["delta_to_baseline"]["bull_spread"][-1] == -7
 
 
+def _covered_calls() -> list[dict]:
+    return [
+        {
+            "name": "A",
+            "legs": [{"option_type": "call", "strike": 110, "qty": -1, "premium": 4}],
+        },
+        {
+            "name": "B",
+            "legs": [{"option_type": "call", "strike": 120, "qty": -1, "premium": 2}],
+        },
+    ]
+
+
+@pytest.mark.parametrize("underlying_qty", [1.0, -0.5])
+@pytest.mark.parametrize("days", [0, 30])
+def test_comparison_keeps_stock_in_raw_pnl_but_not_deltas(
+    underlying_qty: float, days: int
+) -> None:
+    kwargs = dict(
+        strategies=_covered_calls(),
+        multiplier=100,
+        spot_max=150,
+        expiry_days=days,
+        scenario_iv_values=[0.25, 0.4],
+    )
+    options_only = _execute(**kwargs)
+    result = _execute(**kwargs, underlying_qty=underlying_qty)
+
+    for key in ("expiry_curve", "scenario_grid"):
+        grid = result[key]
+        stock_pnl = [underlying_qty * 100 * (spot - 100) for spot in grid["spot"]]
+        for name in ("A", "B"):
+            actual = [grid["pnl"][name]] if key == "expiry_curve" else grid["pnl"][name]
+            bare = options_only[key]["pnl"][name]
+            expected = [bare] if key == "expiry_curve" else bare
+            for row, base_row in zip(actual, expected, strict=True):
+                assert row == pytest.approx(
+                    [
+                        pnl + stock
+                        for pnl, stock in zip(base_row, stock_pnl, strict=True)
+                    ],
+                    abs=1e-6,
+                )
+        assert grid["delta_to_baseline"] == options_only[key]["delta_to_baseline"]
+
+    a = result["strategies"][0]["summary"]
+    assert a["loss_unbounded"] is (underlying_qty < 0)
+    assert a["max_loss"] == (-9600 if underlying_qty > 0 else None)
+    assert a["max_profit"] == (1400 if underlying_qty > 0 else 5400)
+    assert a["net_premium"] == -400
+    assert result["inputs"]["underlying_qty"] == underlying_qty
+
+
+def test_zero_stock_uses_the_options_only_response() -> None:
+    assert _execute(underlying_qty=0) == _execute()
+    assert "underlying_qty" not in _execute()["inputs"]
+
+
+@pytest.mark.parametrize("transport", ["http", "mcp"])
+def test_comparison_accepts_stock_position_on_the_wire(transport: str) -> None:
+    request = {
+        "strategies": _covered_calls(),
+        "entry_spot": 100,
+        "expiry_days": 0,
+        "underlying_qty": 1,
+        "multiplier": 100,
+        "commission_rate": 0,
+        "spot_min": 70,
+        "spot_max": 150,
+        "spot_points": 21,
+        "scenario_iv_values": [0.3],
+    }
+    if transport == "http":
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        from src.api.options_routes import register_options_routes
+
+        app = FastAPI()
+        register_options_routes(app, require_auth=lambda: None)
+        response = TestClient(app, client=("127.0.0.1", 50000)).post(
+            "/options/strategy-compare", json=request
+        )
+        assert response.status_code == 200, response.text
+        result = response.json()
+    else:
+        import asyncio
+
+        import mcp_server
+        from fastmcp import Client
+
+        async def compare():
+            async with Client(mcp_server.mcp) as client:
+                output = await client.call_tool("compare_options_strategies", request)
+                return json.loads(output.content[0].text)
+
+        result = asyncio.run(compare())
+
+    assert result["expiry_curve"]["pnl"]["A"][-1] == 1400
+    assert result["scenario_grid"]["pnl"]["B"][0][-1] == 2200
+    assert result["expiry_curve"]["delta_to_baseline"]["B"][-1] == 800
+    assert result["strategies"][0]["summary"]["loss_unbounded"] is False
+    assert result["inputs"]["underlying_qty"] == 1
+
+
 def test_extreme_finite_inputs_return_error_instead_of_nonstandard_json() -> None:
     payload = _execute(multiplier=1e308)
 

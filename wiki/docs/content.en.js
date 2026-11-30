@@ -579,7 +579,7 @@ vibe-trading --swarm-retry RUN_ID --swarm-resume   # keep finished tasks</code><
                 <thead><tr><th>Market</th><th>Chain, in order</th></tr></thead>
                 <tbody>
                   <tr><td>China A-shares</td><td>tencent, eastmoney, baostock, akshare, tushare, local</td></tr>
-                  <tr><td>US equities</td><td>yahoo, stooq, sina, eastmoney, yfinance, tiingo, fmp, finnhub, alphavantage, longbridge, akshare, local</td></tr>
+                  <tr><td>US equities</td><td>yahoo, sina, eastmoney, yfinance, tiingo, fmp, finnhub, alphavantage, longbridge, akshare, local</td></tr>
                   <tr><td>Hong Kong</td><td>tencent, eastmoney, yahoo, futu, akshare, yfinance, tushare, longbridge, local</td></tr>
                   <tr><td>India</td><td>yahoo, yfinance, india_broker, local</td></tr>
                   <tr><td>Korea</td><td>pykrx, yahoo, yfinance, local</td></tr>

@@ -174,3 +174,23 @@ def test_smoke_does_not_turn_reference_prices_into_benchmark_success(monkeypatch
     assert report["primary"]["prices"]["status"] == "not_attempted"
     assert report["reference_price_diagnostic"]["status"] == "loaded"
     assert report["reference_price_diagnostic"]["benchmark_eligible"] is False
+
+
+@pytest.mark.parametrize(
+    "universe,expected",
+    [
+        ("hsi", ("hk_equity", "XHKG", "HKD", "Asia/Hong_Kong", "XHKG")),
+        ("nifty100", ("in_equity", "XNSE", "INR", "Asia/Kolkata", "NSE")),
+    ],
+)
+def test_hk_and_india_availability_registrations_coexist(universe, expected):
+    """A current-main merge must retain both markets' independent identities."""
+    from src.factors.data_availability import build_availability_contract
+
+    panel = {
+        "close": pd.DataFrame({"synthetic": [10.0, 10.1]}),
+        "_meta": {"price_sources": ["synthetic fixture"]},
+    }
+    contract = build_availability_contract(panel, universe=universe)
+    fields = ("adapter", "venue", "currency", "timezone", "calendar")
+    assert tuple(contract[key] for key in fields) == expected

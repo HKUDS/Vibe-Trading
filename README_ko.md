@@ -66,18 +66,22 @@
 
 ## 📰 뉴스
 
+- **2026-11-30** 🛠️ **Stooq를 미국 주식 기본 경로에서 제외, 백테스트·옵션·Agent 수정** — stooq.com이 모든 스크립트 요청에 CSV 대신 JavaScript 확인 페이지를 반환하므로, 미국 주식은 Yahoo 다음에 바로 Sina로 넘어가고 주간 데이터 소스 상태 점검도 더 이상 Stooq를 확인하지 않습니다. `source="stooq"`를 명시하면 계속 사용할 수 있습니다. [#2442](https://github.com/HKUDS/Vibe-Trading/pull/2442)
+  Run Detail의 팩터 기여도 분석은 벤치마크의 시가 bar 수익률을 유지하고, Options Lab 비교는 공유 주식 포지션을 유지합니다. NIFTY 100 데이터 가용성 계약은 NSE, INR, Asia/Kolkata를 보고합니다. `get_sec_filings`는 요청한 페이지 크기를 따르고, RSSHub 이벤트 점수는 둥근 따옴표와 대시 옆의 감성 단어도 셉니다. [#2432](https://github.com/HKUDS/Vibe-Trading/pull/2432) · [#2434](https://github.com/HKUDS/Vibe-Trading/pull/2434) · [#2397](https://github.com/HKUDS/Vibe-Trading/pull/2397) · [#2405](https://github.com/HKUDS/Vibe-Trading/pull/2405) · [#2392](https://github.com/HKUDS/Vibe-Trading/pull/2392)
+  FTS 인덱스를 쓰는 메모리 검색은 키릴·아랍·히브리 문자 검색어를 유지합니다. 읽기 전용 도구는 쓰기 이후 다시 실행되어 오래된 결과를 반환하지 않으며, 마지막 반복의 빈 응답에는 최종 답변을 위한 기회가 한 번 더 주어집니다. **`main`에 병합되었습니다.** [#2424](https://github.com/HKUDS/Vibe-Trading/pull/2424) · [#2411](https://github.com/HKUDS/Vibe-Trading/pull/2411) · [#2423](https://github.com/HKUDS/Vibe-Trading/pull/2423)
+
 - **2026-11-29** **채팅 코드 보존 및 지표 라벨 수정** — LaTeX 정규화가 여러 백틱이나 줄바꿈을 포함한 인라인 코드를 변경하지 않습니다. 코드 펜스는 시작 표시의 길이를 따르며 독립된 줄의 종료 펜스에서만 닫힙니다. 스트리밍 중 아직 닫히지 않은 펜스도 보호됩니다.
   영어와 중국어 지표 라벨은 정의된 항목만 조회하므로 `constructor`, `toString` 같은 알 수 없는 키는 읽을 수 있는 문자열로 유지됩니다. 거래 및 실행 로직은 변경하지 않았습니다. **다음 pip 릴리스에 포함할 예정입니다.** [#2425](https://github.com/HKUDS/Vibe-Trading/pull/2425)
 
 - **2026-11-28** 🛠️ **에이전트 커널 재구축과 더 안전한 재생 가능 세션** — Vibe-Trading이 이제 범용 커널 루프와 도구 실행기를 제품 규칙 및 세션 영속성에서 분리합니다. 세션은 하나의 정규 `thread.jsonl`을 사용하고 대기 입력, 압축, 재생, 이전 세션 마이그레이션과 재시작 복구를 지원합니다. Swarm 노드는 자식 에이전트 턴으로 실행되며 CLI는 하위 명령으로 나뉘고 프로바이더 동작은 카탈로그로 정의됩니다. [#2398](https://github.com/HKUDS/Vibe-Trading/pull/2398)
   Swarm 셸과 백테스트는 운영체제 격리 환경에서 실행됩니다. macOS에서는 Seatbelt, Linux에서는 bwrap 또는 Landlock을 사용하므로 생성된 코드는 런타임 루트, 자격 증명 또는 세션을 읽을 수 없습니다. 잘린 응답은 부분 전달로 기록되고 취소 시 기한에 맞춰 재시도가 중단되며, Swarm 인계에는 모든 후보 작성자가 성공적으로 만든 파일만 전달됩니다. **`main`에 병합되었습니다.** 이전 세션은 처음 열 때 마이그레이션되므로 업그레이드 전에 `~/.vibe-trading/sessions`를 백업하세요.
 
+<details>
+<summary>이전 뉴스</summary>
+
 - **2026-11-27** 🛠️ **NIFTY 100 벤치마크와 백테스트 수정** — Alpha Zoo에서 NIFTY 100을 대상으로 팩터를 검증하고 비교할 수 있습니다. 과거 데이터를 검증할 때 현재 구성 종목을 사용하므로 생존 편향이 생깁니다. [#2352](https://github.com/HKUDS/Vibe-Trading/pull/2352)
   웹 채팅에서 사용자 메시지를 복사할 수 있습니다. 여러 MT5 브로커 종목 코드가 후보인 경우 백테스트는 설정된 접미사와 정확히 일치하는 코드를 선택합니다. [#2383](https://github.com/HKUDS/Vibe-Trading/pull/2383) · [#2387](https://github.com/HKUDS/Vibe-Trading/pull/2387)
   연환산 수익률이 계산 범위를 벗어나면 백테스트 미리보기에는 `null`이 표시됩니다. 리서치 랩의 비용 민감도 분석은 그 지표를 제외하고 나머지 결과를 표시합니다. **`main`에 병합되었습니다.** [#2386](https://github.com/HKUDS/Vibe-Trading/pull/2386) · [#2390](https://github.com/HKUDS/Vibe-Trading/pull/2390)
-
-<details>
-<summary>이전 뉴스</summary>
 
 - **2026-11-26** 🛠️ **옵션 전략 비교 내보내기와 리서치 랩 리플레이 수정** — 옵션 랩에서 저장한 두 전략의 비교 결과를 JSON 또는 CSV로 내보낼 수 있습니다. 두 전략의 손익과 기준 전략 대비 차이가 포함됩니다. [#2349](https://github.com/HKUDS/Vibe-Trading/pull/2349)
   리서치 랩은 고정된 데이터의 전체 구간이나 더 짧은 구간을 리플레이할 때 저장된 가격의 정밀도를 유지합니다. 한 실행의 설정이 잘못되어도 다른 실행은 목록에 표시됩니다. [#2377](https://github.com/HKUDS/Vibe-Trading/pull/2377) · [#2374](https://github.com/HKUDS/Vibe-Trading/pull/2374)
@@ -209,7 +213,7 @@ vibe-trading alpha bench --zoo gtja191 --universe csi300 --period 2018-2025 --to
 | 시장 | 조회 순서 |
 |---|---|
 | 중국 A주 및 홍콩 | Tencent에서 봉을 구하지 못하면 Eastmoney와 해당 시장의 다음 소스를 사용합니다. |
-| 미국 주식 | Yahoo, Stooq, Sina 순으로 조회합니다. |
+| 미국 주식 | Yahoo, Sina 순으로 조회합니다. |
 | 가상자산 | OKX, Binance, CCXT를 먼저 사용합니다. |
 | 선물 | 중국 계약은 AKShare 또는 로컬 봉을 사용합니다. 해외 계약은 로컬 봉을 제공합니다. |
 
