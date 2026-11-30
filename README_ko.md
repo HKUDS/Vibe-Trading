@@ -209,7 +209,7 @@ vibe-trading alpha bench --zoo gtja191 --universe csi300 --period 2018-2025 --to
 | 시장 | 조회 순서 |
 |---|---|
 | 중국 A주 및 홍콩 | Tencent에서 봉을 구하지 못하면 Eastmoney와 해당 시장의 다음 소스를 사용합니다. |
-| 미국 주식 | Yahoo, Stooq, Sina 순으로 조회합니다. |
+| 미국 주식 | Yahoo, Sina 순으로 조회합니다. |
 | 가상자산 | OKX, Binance, CCXT를 먼저 사용합니다. |
 | 선물 | 중국 계약은 AKShare 또는 로컬 봉을 사용합니다. 해외 계약은 로컬 봉을 제공합니다. |
 

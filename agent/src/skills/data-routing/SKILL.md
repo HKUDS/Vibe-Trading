@@ -115,7 +115,7 @@ per-source skill.
 | local | User CSV/parquet on disk | No | Offline | data-routing (runner-internal) |
 | eastmoney | A-shares, HK, US equities | No (IP-throttled) | Unrestricted | data-routing |
 | sina | US equities (daily OHLCV) | No (IP-throttled) | Unrestricted | data-routing |
-| stooq | US equities (daily OHLCV) | No | Unrestricted | data-routing |
+| stooq | US equities (retired 2026-11: stooq.com serves scripted clients a JavaScript bot challenge instead of CSV; explicit `source="stooq"` only) | No | Blocked for scripted clients | data-routing |
 | yahoo | US, HK, Canada (TSX/TSXV) equities | No (IP-throttled) | Needs Yahoo access | data-routing |
 | finnhub | US equities | Yes (`FINNHUB_API_KEY`) | Unrestricted | data-routing |
 | alphavantage | US equities | Yes (`ALPHAVANTAGE_API_KEY`) | Unrestricted | data-routing |
