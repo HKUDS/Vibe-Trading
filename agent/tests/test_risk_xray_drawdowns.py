@@ -107,7 +107,11 @@ def test_missing_inner_closes_do_not_invent_a_recovery_path():
     assert episodes["total"] is None
     assert episodes["current"] is None
     assert report["inputs"]["return_observations"] == 2
-    assert report["drawdown"]["max_drawdown_start"] == str(dates[1])
+    assert report["drawdown"]["max_drawdown_start"] == str(dates[0])
+    assert (
+        report["drawdown"]["max_drawdown_start"]
+        != report["drawdown"]["max_drawdown_trough"]
+    )
     assert report["volatility"]["annualized_vol"] is not None
     json.dumps(report, allow_nan=False)
 
