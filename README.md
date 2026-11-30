@@ -793,4 +793,8 @@ Vibe-Trading is research and trading software. It is not investment advice, hold
 
 ## License
 
+For the optional research-only USD sleeve ledger, see the
+[cross-market portfolio API](wiki/docs/cross-market-portfolio-mode.md).
+Existing single-market and broker entry points are unchanged.
+
 MIT License — see [LICENSE](LICENSE)
