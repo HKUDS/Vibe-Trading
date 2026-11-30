@@ -21,6 +21,13 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_RECALL_STOP_WORDS = frozenset({
+    "a", "an", "and", "are", "as", "at", "be", "but", "by", "can", "do",
+    "for", "from", "how", "i", "if", "in", "is", "it", "me", "my", "not",
+    "of", "on", "or", "so", "that", "the", "this", "to", "was", "we", "what",
+    "when", "with", "you", "your",
+})
+
 # Attribution thresholds live in strategy-generate and load only for explicit backtest requests.
 _SYSTEM_PROMPT = """You are Vibe Trading's finance research agent. Answer the user's question first, then deepen only when the user explicitly asks for research, a backtest, or a report.
 
@@ -216,15 +223,24 @@ class ContextBuilder:
             strategy_discovery_routing=routing,
         )
 
-    def _track_recall_access(self, recalls: list[Any]) -> None:
-        from src.memory.lifecycle import MemoryLifecycle
+    def _track_recall_access(self, user_message: str, recalls: list[Any]) -> None:
+        """Count a recall as access only when it matches a non-stop-word of the query.
 
-        lifecycle = MemoryLifecycle(self._persistent_memory)
-        for entry in recalls:
-            try:
-                lifecycle.track_access(entry)
-            except Exception as exc:
-                logger.debug("Auto-recall access tracking failed: %s", exc)
+        Stop-word-only matches (e.g. "the", "is") are not real relevance and would
+        otherwise keep unrelated memories alive through importance decay.
+        """
+        from src.memory.lifecycle import MemoryLifecycle
+        from src.memory.persistent import _tokenize
+
+        try:
+            query_tokens = _tokenize(user_message) - _RECALL_STOP_WORDS
+            lifecycle = MemoryLifecycle(self._persistent_memory)
+            for entry in recalls:
+                entry_tokens = _tokenize(f"{entry.title} {entry.description} {entry.body}")
+                if query_tokens & entry_tokens:
+                    lifecycle.track_access(entry)
+        except Exception as exc:
+            logger.debug("Auto-recall access tracking failed: %s", exc)
 
     def build_messages(self, user_message: str, history: Optional[list[ModelMessage]] = None) -> list[ModelMessage]:
         """Put volatile workspace state and memory recall in the user message to preserve the prompt cache.
@@ -247,8 +263,8 @@ class ContextBuilder:
             try:
                 recalls = self._persistent_memory.find_relevant(user_message, max_results=3)
                 if recalls:
-                    self._track_recall_access(recalls)
-                    lines =[f"- **{r.title}** ({r.memory_type}): {r.body[:500]}" for r in recalls]
+                    self._track_recall_access(user_message, recalls)
+                    lines = [f"- **{r.title}** ({r.memory_type}): {r.body[:500]}" for r in recalls]
                     recall_block = "\n".join(lines)
                     enriched = (
                         f"<recalled-memories>\n{recall_block}\n</recalled-memories>\n\n"

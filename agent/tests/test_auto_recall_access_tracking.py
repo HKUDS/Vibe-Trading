@@ -63,3 +63,18 @@ def test_auto_recall_leaves_access_untouched_when_quality_disabled(
     builder.build_messages("What is my risk tolerance for this trade?")
 
     assert mem.find("User risk preference").access_count == 0
+
+
+def test_recall_through_stop_words_only_does_not_count_as_access(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VT_MEMORY_QUALITY", "on")
+    reset_env_config()
+    mem = PersistentMemory(memory_dir=tmp_path)
+    mem.add("Old trip note", "The plan is to visit the coast of Spain.", "user", description="Old trip note")
+    builder = ContextBuilder(ToolRegistry(policy=ToolPolicy.from_config(get_env_config())), WorkspaceMemory(), persistent_memory=mem)
+
+    messages = builder.build_messages("what is the price of AAPL")
+
+    assert "Old trip note" in messages[-1]["content"]
+    assert mem.find("Old trip note").access_count == 0
