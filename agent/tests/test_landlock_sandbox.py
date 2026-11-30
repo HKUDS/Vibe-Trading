@@ -11,6 +11,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
@@ -28,6 +29,31 @@ def linux(monkeypatch):
 
 def _node(tmp_path: Path, **overrides) -> SandboxSettings:
     return SandboxSettings(runtime_root=tmp_path / "home", **{"swarm_mode": "auto", **overrides})
+
+
+def test_discovery_reuses_source_declarations_and_refreshes_runtime_paths(tmp_path, monkeypatch):
+    source = tmp_path / "src" / "connector.py"
+    source.parent.mkdir()
+    source.write_text('CONFIG_FILENAME = "broker.json"')
+    monkeypatch.setattr(sandbox, "__file__", str(source.parent / "tools" / "sandbox.py"))
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+
+    parse = Mock(wraps=sandbox.ast.parse)
+    monkeypatch.setattr(sandbox.ast, "parse", parse)
+    assert sandbox.enumerate_protected_runtime_paths(first) == (first / "broker.json",)
+    extra = first / "new-token.json"
+    extra.touch()
+    assert sandbox.enumerate_protected_runtime_paths(first) == (first / "broker.json", extra)
+    assert sandbox.enumerate_protected_runtime_paths(second) == (second / "broker.json",)
+    assert parse.call_count == 1
+
+    extra.unlink()
+    source.write_text('CONFIG_FILENAME = "updated-broker.json"')
+    assert sandbox.enumerate_protected_runtime_paths(first) == (first / "updated-broker.json",)
+    assert parse.call_count == 2
 
 
 def test_grants_hide_only_the_hidden_paths_and_list_the_way_to_them(tmp_path):

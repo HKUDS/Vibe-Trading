@@ -174,6 +174,41 @@ def landlock_grants(hidden: set[Path], top: Path = Path("/")) -> tuple[list[str]
     return read, listed
 
 
+@functools.lru_cache(maxsize=4096)
+def _declared_runtime_names(source: Path, _revision: tuple[int, int, int, int]) -> frozenset[str]:
+    """Cache declarations by file revision so edits to installed source take effect."""
+    text = source.read_text(encoding="utf-8")
+    tree = ast.parse(text)
+    names: set[str] = set()
+    config_files: set[str] = set()
+    if "get_runtime_root" in text:
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.BinOp)
+                and isinstance(node.op, ast.Div)
+                and isinstance(node.left, ast.Call)
+                and getattr(node.left.func, "id", getattr(node.left.func, "attr", None)) == "get_runtime_root"
+                and isinstance(node.right, ast.Constant)
+                and isinstance(node.right.value, str)
+            ):
+                names.add(node.right.value.split("/", 1)[0])
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+            if isinstance(target, ast.Name) and re.search(r"(^|_)(CONFIG_FILENAME|DB_FILENAME)$", target.id):
+                if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+                    config_files.add(node.value.value)
+            if isinstance(target, ast.Name) and re.search(r"(^|_)FILENAMES$", target.id):
+                if isinstance(node.value, (ast.Tuple, ast.List)):
+                    config_files.update(
+                        element.value for element in node.value.elts
+                        if isinstance(element, ast.Constant) and isinstance(element.value, str)
+                    )
+    return frozenset(
+        (names & {"connectors", "auth", "live"}) | {name for name in config_files if name.endswith(".json")}
+    )
+
+
 def enumerate_protected_runtime_paths(runtime_root: Path) -> tuple[Path, ...]:
     """Find broker/auth runtime paths from the source's path declarations.
 
@@ -190,44 +225,14 @@ def enumerate_protected_runtime_paths(runtime_root: Path) -> tuple[Path, ...]:
     """
     root = Path(runtime_root).expanduser().resolve()
     source_root = Path(__file__).resolve().parents[1]
-    names: set[str] = set()
-    config_files: set[str] = set()
+    protected: set[Path] = set()
     for source in source_root.rglob("*.py"):
         try:
-            text = source.read_text(encoding="utf-8")
-            tree = ast.parse(text)
+            stat = source.stat()
+            revision = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+            protected.update(root / name for name in _declared_runtime_names(source, revision))
         except (OSError, SyntaxError):
             continue
-        if "get_runtime_root" in text:
-            for node in ast.walk(tree):
-                if (
-                    isinstance(node, ast.BinOp)
-                    and isinstance(node.op, ast.Div)
-                    and isinstance(node.left, ast.Call)
-                    and getattr(node.left.func, "id", getattr(node.left.func, "attr", None)) == "get_runtime_root"
-                    and isinstance(node.right, ast.Constant)
-                    and isinstance(node.right.value, str)
-                ):
-                    names.add(node.right.value.split("/", 1)[0])
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Assign) and len(node.targets) == 1:
-                target = node.targets[0]
-                if isinstance(target, ast.Name) and re.search(r"(^|_)(CONFIG_FILENAME|DB_FILENAME)$", target.id):
-                    if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
-                        config_files.add(node.value.value)
-                if isinstance(target, ast.Name) and re.search(r"(^|_)FILENAMES$", target.id):
-                    if isinstance(node.value, (ast.Tuple, ast.List)):
-                        config_files.update(
-                            element.value for element in node.value.elts
-                            if isinstance(element, ast.Constant) and isinstance(element.value, str)
-                        )
-    # These are only selected when the codebase actually declares the matching
-    # runtime path.  They cover the credential-bearing containers used by the
-    # live connector and auth code.
-    protected: set[Path] = {
-        root / name for name in names if name in {"connectors", "auth", "live"}
-    }
-    protected.update(root / name for name in config_files if name.endswith(".json"))
     protected.update(root.glob("*.json"))
     return tuple(sorted(protected, key=lambda path: str(path)))
 
