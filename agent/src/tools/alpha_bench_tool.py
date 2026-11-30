@@ -161,14 +161,9 @@ def _load_universe_panel(
             logger.info("universe %s: loaded from cache %s", universe, cache_path)
             return cached
 
-    if universe == "csi300":
-        panel = _load_csi300_panel(start, end)
-    elif universe == "sp500":
-        panel = _load_sp500_panel(start, end)
-    elif universe == "nifty100":
-        panel = _load_nifty100_panel(start, end)
-    else:  # pragma: no cover — guarded above
-        raise ValueError(f"unhandled universe {universe!r}")
+    from src.factors.universes import get_bench_universe
+
+    panel = get_bench_universe(universe).load_panel(start, end)
 
     if not panel or "close" not in panel or panel["close"].empty:
         raise RuntimeError(

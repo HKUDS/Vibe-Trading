@@ -37,7 +37,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import importlib.util
 import re
 import threading
 import time
@@ -53,7 +52,7 @@ from src.factors.universes import (
     ALL_BENCH_UNIVERSE_KEYS,
     ALL_UNIVERSE_ALIASES,
     BENCH_UNIVERSES,
-    get_bench_universe,
+    readiness_map,
 )
 
 logger = logging.getLogger(__name__)
@@ -426,34 +425,11 @@ def register_alpha_routes(
     @app.get("/alpha/readiness", dependencies=[Depends(require_auth)])
     async def alpha_readiness():
         """Report configuration and mathematical prerequisites without network probes."""
-        from src.config.accessor import get_env_config
         from src.factors.registry import get_default_registry
 
         registry = get_default_registry()
-        configured = bool(get_env_config().data.tushare_token.strip())
-        installed = importlib.util.find_spec("tushare") is not None
         return {
-            "universes": {
-                "csi300": {
-                    "ready": configured and installed,
-                    "reason": (
-                        "tushare_ready"
-                        if configured and installed
-                        else (
-                            "tushare_token_missing"
-                            if not configured
-                            else "tushare_dependency_missing"
-                        )
-                    ),
-                },
-                "sp500": {"ready": True, "reason": "public_data"},
-                "nifty100": {
-                    "ready": True,
-                    "reason": "public_data",
-                    "description": get_bench_universe("nifty100").description,
-                },
-                "btc-usdt": {"ready": False, "reason": "single_asset"},
-            },
+            "universes": readiness_map(),
             "zoo_counts": {
                 zoo: len(registry.list(zoo=zoo)) for zoo in sorted(_VALID_ZOOS)
             },

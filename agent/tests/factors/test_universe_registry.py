@@ -53,3 +53,36 @@ def test_tool_api_and_cli_derive_from_registry() -> None:
     assert alpha_routes._BENCH_UNIVERSES == set(ALL_BENCH_UNIVERSE_KEYS)
     assert cli_handlers._UNIVERSE_CHOICES == list(PANEL_BENCH_UNIVERSE_KEYS)
     assert cli_handlers._LIST_UNIVERSE_ALIASES == ALL_UNIVERSE_ALIASES
+
+
+def test_readiness_map_and_universe_readiness(monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.factors.universes import readiness_map
+
+    monkeypatch.setattr(
+        "src.factors.universes.registry._csi300_readiness",
+        lambda: {"ready": False, "reason": "tushare_token_missing"},
+    )
+    payload = readiness_map()
+    assert payload == {
+        "csi300": {"ready": False, "reason": "tushare_token_missing"},
+        "sp500": {"ready": True, "reason": "public_data"},
+        "nifty100": {
+            "ready": True,
+            "reason": "public_data",
+            "description": get_bench_universe("nifty100").description,
+        },
+        "btc-usdt": {"ready": False, "reason": "single_asset"},
+    }
+
+
+def test_load_panel_dispatches_to_configured_loader_and_rejects_single_asset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sentinel = {"close": "ok"}
+    monkeypatch.setattr(alpha_bench_tool, "_load_sp500_panel", lambda s, e: {"dates": (s, e), **sentinel})
+
+    loaded = get_bench_universe("sp500").load_panel("2024-01-01", "2024-01-31")
+    assert loaded == {"dates": ("2024-01-01", "2024-01-31"), **sentinel}
+
+    with pytest.raises(ValueError, match="does not have a panel loader"):
+        get_bench_universe("btc-usdt").load_panel("2024-01-01", "2024-01-31")
