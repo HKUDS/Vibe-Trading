@@ -55,6 +55,18 @@ it("offers NIFTY 100 alongside existing benchmarks and submits the selected univ
   expect(mock.submit).toHaveBeenCalledWith({ zoo: "alpha101", universe: "nifty100", period: "2020-2025", top: 5 });
 });
 
+it.each(["/alpha-zoo/bench", "/alpha-zoo/compare?ids=alpha101_001,alpha101_002"])("keeps the ordered benchmark options while readiness is pending for %s", async (route) => {
+  let resolveReadiness!: (value: AlphaReadiness) => void;
+  vi.mocked(api.getAlphaReadiness).mockReturnValue(new Promise<AlphaReadiness>((resolve) => { resolveReadiness = resolve; }));
+  renderAt(route);
+  const universe = screen.getByLabelText("Universe");
+  expect([...universe.querySelectorAll("option")].map((option) => option.value)).toEqual(["csi300", "sp500", "nifty100", "btc-usdt"]);
+  expect(screen.getByRole("option", { name: "NIFTY 100 (India)" })).toBeInTheDocument();
+  resolveReadiness(defaultReadiness);
+  fireEvent.change(universe, { target: { value: "sp500" } });
+  await screen.findByText("Uses public data. Availability is checked when the task runs.");
+});
+
 it("prefills NIFTY 100 links and retains the selected factor in the request", async () => {
   renderAt("/alpha-zoo/bench?zoo=alpha101&alpha_id=alpha101_001&universe=nifty100");
   expect(screen.getByLabelText("Universe")).toHaveValue("nifty100");

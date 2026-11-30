@@ -73,10 +73,12 @@ const ZOO_CARDS: ZooCard[] = [
   },
 ];
 
+const DEFAULT_BENCH_UNIVERSES = ["csi300", "sp500", "nifty100", "btc-usdt"];
+
 // Benchmark options come from the same readiness response that reports their
-// availability. The selected value remains visible while that response loads.
+// availability. Until it arrives, retain the existing ordered list and selection.
 function benchUniverseOptions(readiness: ReturnType<typeof useReadiness>, selected: string): string[] {
-  const values = Object.keys(readiness.data?.universes ?? {});
+  const values = readiness.data === null ? DEFAULT_BENCH_UNIVERSES : Object.keys(readiness.data.universes);
   return values.includes(selected) ? values : [selected, ...values];
 }
 
