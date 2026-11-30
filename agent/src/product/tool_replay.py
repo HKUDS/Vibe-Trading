@@ -265,3 +265,6 @@ class ToolReplay:
             self._readonly_replay_cache.clear()
             self._readonly_replay_ready.clear()
             self._readonly_replay_protected.clear()
+            self._called_ok = {
+                key for key in self._called_ok if not self._is_tool_readonly(key[0])
+            }

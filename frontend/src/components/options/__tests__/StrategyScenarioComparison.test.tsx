@@ -57,6 +57,7 @@ it("maps a reversed pair to its original order and baseline without truncating s
   vi.mocked(api.compareOptionsStrategies).mockImplementation(async (body) => output(body));
   const many = {
     ...request,
+    underlying_qty: 0,
     alternatives: Array.from({ length: 5 }, (_, index) => ({ label: `Strategy ${index + 1}`, legs })),
   };
   render(<StrategyScenarioComparison request={many} />);
@@ -76,6 +77,7 @@ it("maps a reversed pair to its original order and baseline without truncating s
   expect(sent.baseline_index).toBe(1);
   expect(sent.entry_spot).toBe(100);
   expect(sent.spot_min).toBe(80);
+  expect(sent).not.toHaveProperty("underlying_qty");
   await waitFor(() => expect(screen.getByTestId("scenario-delta")).toHaveTextContent("5,6"));
   expect(screen.getByTestId("scenario-raw")).toHaveTextContent("0,1");
 });
@@ -101,6 +103,19 @@ it("aborts the previous comparison and ignores its stale grid", async () => {
   await waitFor(() => expect(screen.queryByText(/999/)).not.toBeInTheDocument());
   resolveSecond(output(secondBody));
   await waitFor(() => expect(screen.getByTestId("scenario-delta")).toHaveTextContent("5,6"));
+});
+
+it("refetches when only the shared stock position changes", async () => {
+  vi.mocked(api.compareOptionsStrategies).mockImplementation(async (body) => output(body));
+  const { rerender } = render(<StrategyScenarioComparison request={{ ...request, underlying_qty: 1 }} />);
+  openComparison();
+  await screen.findByTestId("comparison-export");
+  expect(vi.mocked(api.compareOptionsStrategies).mock.calls[0][0].underlying_qty).toBe(1);
+
+  rerender(<StrategyScenarioComparison request={{ ...request, underlying_qty: -0.5 }} />);
+  await waitFor(() => expect(api.compareOptionsStrategies).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(api.compareOptionsStrategies).mock.calls[1][0].underlying_qty).toBe(-0.5);
+  await screen.findByTestId("comparison-export");
 });
 
 it("compares saved strategies with labels longer than the API key limit", async () => {
@@ -150,8 +165,9 @@ it("exports only the accepted comparison snapshot with its reversed pair labels"
   });
   Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: vi.fn() });
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const covered = { ...request, underlying_qty: 1 };
 
-  render(<StrategyScenarioComparison request={request} />);
+  render(<StrategyScenarioComparison request={covered} />);
   openComparison();
   await screen.findByTestId("comparison-export");
   fireEvent.change(screen.getByLabelText("Base"), { target: { value: "2" } });
@@ -167,8 +183,9 @@ it("exports only the accepted comparison snapshot with its reversed pair labels"
   const document = JSON.parse(await blobs[0].text());
   expect(document.format).toBe("vibe-options-strategy-comparison-v1");
   expect(document.request).toEqual(secondBody);
+  expect(document.request.underlying_qty).toBe(1);
   expect(document.result).toEqual(output(secondBody));
-  expect(document.source_request).toEqual(request);
+  expect(document.source_request).toEqual(covered);
   expect(document.pair).toEqual({
     baseline_label: "Strategy 2",
     target_label: "Strategy 1",

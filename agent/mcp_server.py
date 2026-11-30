@@ -1361,13 +1361,15 @@ def compare_options_strategies(
     spot_max: float | None = None,
     spot_points: int = 121,
     scenario_iv_values: _lenient_float_list_opt = None,
+    underlying_qty: float = 0.0,
 ) -> str:
     """Compare up to four option strategies on one deterministic spot/IV grid.
 
     Each strategy has a unique ``name`` and ``legs`` in the same form as
-    ``analyze_options_payoff``. Returns analytic summaries plus expiry and
-    scenario P&L deltas against ``baseline_index``. Research only; no strategy
-    ranking, recommendation or order path is provided.
+    ``analyze_options_payoff``. Every strategy includes the same signed stock
+    position of ``underlying_qty * multiplier`` shares. Returns analytic
+    summaries plus expiry and scenario P&L deltas against ``baseline_index``.
+    Research only; no strategy ranking, recommendation or order path is provided.
     """
     params: dict[str, Any] = {
         "strategies": strategies,
@@ -1386,6 +1388,8 @@ def compare_options_strategies(
         params["spot_max"] = spot_max
     if scenario_iv_values is not None:
         params["scenario_iv_values"] = scenario_iv_values
+    if underlying_qty:
+        params["underlying_qty"] = underlying_qty
     registry = _get_registry()
     return registry.execute("options_strategy_compare", params)
 
