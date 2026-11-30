@@ -209,7 +209,7 @@ Tersedia **27 sumber data pasar**. Dengan `source: "auto"`, sistem mengenali pas
 | Pasar | Urutan sumber |
 |---|---|
 | Saham A dan Hong Kong | Mulai dari Tencent. Jika kandil tidak tersedia, coba Eastmoney lalu sumber lain untuk pasar tersebut. |
-| Saham AS | Mulai dari Yahoo, kemudian Stooq dan Sina. |
+| Saham AS | Mulai dari Yahoo, kemudian Sina. |
 | Kripto | Coba OKX, Binance, dan CCXT sebelum sumber lain. |
 | Kontrak berjangka | Gunakan AKShare atau data lokal untuk kontrak Tiongkok. Sediakan data lokal untuk kontrak global. |
 

@@ -209,7 +209,7 @@ Hay **27 fuentes de datos de mercado**. Con `source: "auto"` se identifica el me
 | Mercado | Orden de consulta |
 |---|---|
 | Acciones A y Hong Kong | Primero Tencent. Si faltan velas, se prueba Eastmoney y después las fuentes restantes. |
-| Acciones de EE. UU. | Yahoo, seguido de Stooq y Sina. |
+| Acciones de EE. UU. | Yahoo, seguido de Sina. |
 | Criptoactivos | Primero OKX, Binance y CCXT, antes de pasar a otras fuentes. |
 | Futuros | Los contratos chinos admiten AKShare o velas locales. Para contratos internacionales, aporta datos locales. |
 
