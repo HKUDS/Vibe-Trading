@@ -590,3 +590,18 @@ def test_an_unrelated_remember_call_does_not_force_a_readonly_result_to_rerun() 
 
     assert registry.execute_calls == 2  # factor_analysis once, remember once -- no second factor_analysis run
     assert "_vibe_replay" in messages[-1]["content"]
+
+
+def test_a_write_lets_a_nonrepeatable_readonly_call_run_again_without_compaction() -> None:
+    """Without compaction, a read after a write must not be skipped as a duplicate."""
+    registry = _ReadAndWriteRegistry()
+    loop = _loop(registry)
+    read = {"factor_csv": "factor.csv"}
+    loop.tools.process([SimpleNamespace(name="factor_analysis", arguments=read, id="f1")], _Context(), [], _Trace(), 1)
+    loop.tools.process([SimpleNamespace(name="bash", arguments={"command": "python make_factor.py"}, id="w1")], _Context(), [], _Trace(), 2)
+
+    messages = []
+    loop.tools.process([SimpleNamespace(name="factor_analysis", arguments=read, id="f2")], _Context(), messages, _Trace(), 3)
+
+    assert registry.execute_calls == 3
+    assert json.loads(messages[-1]["content"])["version"] == "v2"
