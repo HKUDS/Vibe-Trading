@@ -45,6 +45,27 @@ def _catalog() -> dict[str, Any]:
     return json.loads(_CATALOG_PATH.read_text(encoding="utf-8"))
 
 
+_CJK_CHAR_RE = re.compile(
+    r"[\u3000-\u303f\u3040-\u309f\u30a0-\u30ff\u3400-\u4dbf"
+    r"\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]"
+)
+
+
+def estimate_text_tokens(text: str) -> int:
+    """Estimate tokens for raw text using script-aware weighting.
+
+    CJK, Kana, Hangul, and fullwidth characters are counted at ~1 token per
+    character, while all other characters remain at 1 token per 4 characters.
+    """
+    if not text:
+        return 0
+    if text.isascii():
+        return len(text) // 4
+    cjk_chars = len(_CJK_CHAR_RE.findall(text))
+    other_chars = len(text) - cjk_chars
+    return cjk_chars + (other_chars // 4)
+
+
 def estimate_tokens(value: Any) -> int:
     """Estimate tokens from the JSON representation of a value.
 
@@ -52,9 +73,10 @@ def estimate_tokens(value: Any) -> int:
         value: Value to serialize, with unsupported objects converted to strings.
 
     Returns:
-        One token per four serialized characters, rounded down.
+        Script-aware token estimate: ~1 token per CJK character and 1 token per
+        4 non-CJK characters, rounded down.
     """
-    return len(json.dumps(value, default=str, ensure_ascii=False)) // 4
+    return estimate_text_tokens(json.dumps(value, default=str, ensure_ascii=False))
 
 
 def resolve_window(

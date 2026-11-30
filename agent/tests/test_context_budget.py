@@ -417,3 +417,31 @@ def test_a_window_too_small_for_the_summary_tail_does_not_resummarise_every_turn
     assert result["status"] == "success", result.get("reason")
     assert compacts
     assert len(compacts) <= len(CODES) // 2
+
+
+def test_estimate_tokens_is_script_aware_for_cjk_and_keeps_ascii_unchanged() -> None:
+    from src.session.context_budget import estimate_text_tokens
+
+    assert estimate_text_tokens("") == 0
+    assert estimate_text_tokens("a" * 400) == 100
+    assert estimate_tokens([]) == len("[]") // 4
+
+    cjk_msg = [{"role": "user", "content": "中" * 4_000}]
+    tokens = estimate_tokens(cjk_msg)
+    assert 4_000 <= tokens < 4_050
+
+    mixed_tokens = estimate_text_tokens("你好hello世界")
+    assert mixed_tokens == 4 + (5 // 4)
+
+
+def test_tail_cut_index_respects_budget_for_cjk_messages() -> None:
+    from src.session.compaction_ops import _tail_cut_index
+
+    body = [
+        {"role": "user", "content": "甲" * 100},
+        {"role": "assistant", "content": "乙" * 100},
+        {"role": "user", "content": "丙" * 100},
+    ]
+    # Each message is ~110 tokens (100 CJK chars + 10 overhead); a 250-token
+    # budget should keep only the last two messages.
+    assert _tail_cut_index(body, budget=250) == 1
