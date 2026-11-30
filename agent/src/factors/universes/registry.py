@@ -93,12 +93,9 @@ class BenchUniverse:
             }
         )
         if columns and not self.supports_column_prefix("fund:"):
-            supported = [
-                u.label for u in BENCH_UNIVERSES.values() if u.supports_column_prefix("fund:")
-            ]
-            target = ", ".join(supported) if supported else "S&P 500"
             raise ValueError(
-                f"Fundamental factor evaluation currently uses SEC US filings. Choose the {target} universe."
+                f"Fundamental factor evaluation currently uses SEC US filings. "
+                f"Choose the {fundamental_universe_labels()} universe."
             )
         return columns
 
@@ -193,3 +190,15 @@ def get_bench_universe(key: str) -> BenchUniverse:
 def readiness_map() -> dict[str, dict[str, Any]]:
     """Return the ``universes`` readiness mapping for all registered universes."""
     return {key: universe.readiness() for key, universe in BENCH_UNIVERSES.items()}
+
+
+def fundamental_universe_keys() -> str:
+    """Comma-separated universe keys supporting ``fund:*`` inputs."""
+    keys = [u.key for u in BENCH_UNIVERSES.values() if u.supports_column_prefix("fund:")]
+    return ", ".join(keys) if keys else "sp500"
+
+
+def fundamental_universe_labels() -> str:
+    """Comma-separated human labels of universes supporting ``fund:*`` inputs."""
+    labels = [u.label for u in BENCH_UNIVERSES.values() if u.supports_column_prefix("fund:")]
+    return ", ".join(labels) if labels else "S&P 500"

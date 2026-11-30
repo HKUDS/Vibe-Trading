@@ -166,11 +166,9 @@ def compare_alphas(
                 row.setdefault("zoo", zoo)
                 rows.append(row)
             skipped.extend(sub.get("skipped", []) or [])
-            from src.factors.universes import BENCH_UNIVERSES
+            from src.factors.universes import fundamental_universe_keys
 
-            fund_keys = ", ".join(
-                u.key for u in BENCH_UNIVERSES.values() if u.supports_column_prefix("fund:")
-            ) or "sp500"
+            fund_keys = fundamental_universe_keys()
             skipped.extend(
                 {
                     "id": aid,

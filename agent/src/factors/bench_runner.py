@@ -237,19 +237,24 @@ def run_bench(
 
     alpha_ids, universe_excluded = _split_alphas_by_universe_support(reg, alpha_ids, universe)
     if universe_excluded:
+        from src.factors.universes import fundamental_universe_keys
+
         entry["universe_excluded"] = universe_excluded
         logger.info(
-            "bench: %d alpha(s) excluded on %s — fund:* inputs need SEC US filings (sp500): %s",
+            "bench: %d alpha(s) excluded on %s — fund:* inputs need SEC US filings (%s): %s",
             len(universe_excluded),
             universe,
+            fundamental_universe_keys(),
             ", ".join(universe_excluded[:10]),
         )
     if not alpha_ids:
+        from src.factors.universes import fundamental_universe_labels
+
         entry["status"] = "error"
         entry["error"] = (
             f"all {len(universe_excluded)} selected alphas require SEC US filings "
             f"(fund:* inputs); the {universe!r} universe cannot serve them. "
-            "Choose the S&P 500 universe."
+            f"Choose the {fundamental_universe_labels()} universe."
         )
         entry["wall_seconds"] = round(time.monotonic() - start, 2)
         return entry

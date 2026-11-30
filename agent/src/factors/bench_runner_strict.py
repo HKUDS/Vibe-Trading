@@ -483,10 +483,12 @@ def run_bench_strict(
     if universe_excluded:
         entry["universe_excluded"] = universe_excluded
     if not alpha_ids:
+        from src.factors.universes import fundamental_universe_labels
+
         return _finish_error(
             f"all {len(universe_excluded)} selected alphas require SEC US filings "
             f"(fund:* inputs); the {universe!r} universe cannot serve them. "
-            "Choose the S&P 500 universe."
+            f"Choose the {fundamental_universe_labels()} universe."
         )
 
     try:

@@ -140,3 +140,7 @@ def test_universe_split_validate_and_enrich_capabilities() -> None:
         enricher=lambda u, r, ids, p, per: {**p, "enriched_for": u.key},
     )
     assert enriched == {**panel, "enriched_for": "sp500"}
+    from src.factors.universes import fundamental_universe_keys, fundamental_universe_labels
+
+    assert fundamental_universe_keys() == "sp500"
+    assert fundamental_universe_labels() == "S&P 500"
