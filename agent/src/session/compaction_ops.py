@@ -178,19 +178,6 @@ def _context_collapse(messages: list, *, preserve_tool_call_ids: Optional[set[st
                 fn["arguments"] = "{}"
 
 
-def _msg_estimate_chars(msg: dict) -> int:
-    """Rough character size of a message for token budgeting."""
-    size = len(str(msg.get("content", "")))
-    reasoning_content = msg.get("reasoning_content")
-    if reasoning_content is not None:
-        size += len(str(reasoning_content))
-    for tc in msg.get("tool_calls") or []:
-        fn = tc.get("function")
-        if isinstance(fn, dict) and fn.get("arguments") is not None:
-            size += len(str(fn["arguments"]))
-    return size
-
-
 def _msg_estimate_tokens(msg: dict) -> int:
     """Rough token size of a message for tail-preservation budgeting."""
     tokens = estimate_text_tokens(str(msg.get("content", "")))

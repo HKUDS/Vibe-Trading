@@ -900,10 +900,10 @@ def test_context_collapse_stubs_args_for_fix_tool_pairs_stub_result() -> None:
     assert call_msg["tool_calls"][0]["function"]["arguments"] == "{}"
 
 
-def test_msg_estimate_chars_counts_dict_arguments() -> None:
+def test_msg_estimate_tokens_counts_dict_arguments() -> None:
     """#adversarial: dict (non-string) arguments must count toward sizing,
     consistent with ``estimate_tokens``' full serialization gate."""
-    from src.session.compaction_ops import _msg_estimate_chars
+    from src.session.compaction_ops import _msg_estimate_tokens
 
     big_dict = {"q": "X" * 4000}
     msg = {
@@ -911,22 +911,22 @@ def test_msg_estimate_chars_counts_dict_arguments() -> None:
         "content": "",
         "tool_calls": [{"function": {"name": "f", "arguments": big_dict}}],
     }
-    assert _msg_estimate_chars(msg) >= 4000
-    assert _msg_estimate_chars({"role": "user", "content": "hi"}) >= 2
+    assert _msg_estimate_tokens(msg) >= 1000
+    assert _msg_estimate_tokens({"role": "user", "content": "hello world"}) >= 2
 
 
-def test_msg_estimate_chars_counts_reasoning_content() -> None:
+def test_msg_estimate_tokens_counts_reasoning_content() -> None:
     """#adversarial: reasoning_content must count toward sizing too, consistent
     with ``estimate_tokens``' full serialization gate."""
-    from src.session.compaction_ops import _msg_estimate_chars
+    from src.session.compaction_ops import _msg_estimate_tokens
 
     msg = {
         "role": "assistant",
         "content": "final answer",
         "reasoning_content": "X" * 4000,
     }
-    assert _msg_estimate_chars(msg) >= 4000
-    assert _msg_estimate_chars({"role": "user", "content": "hi"}) < 4000
+    assert _msg_estimate_tokens(msg) >= 1000
+    assert _msg_estimate_tokens({"role": "user", "content": "hi"}) < 1000
 
 
 class TestMicrocompactMarkerIsStable:
