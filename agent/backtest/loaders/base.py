@@ -66,6 +66,7 @@ _SINGLE_CURRENCY_VENUES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"^[A-Z0-9&.\-]+\.(?:DE|PA|AS|MI)$", re.I), "EUR"),
     (re.compile(r"^[A-Z0-9&.\-]+\.SW$", re.I), "CHF"),
     (re.compile(r"^[A-Z0-9&.\-]+\.WA$", re.I), "PLN"),
+    (re.compile(r"^[A-Z0-9&.\-]+\.IS$", re.I), "TRY"),
 )
 
 

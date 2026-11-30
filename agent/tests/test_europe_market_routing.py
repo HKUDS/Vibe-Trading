@@ -48,6 +48,8 @@ _LISTINGS: dict[str, tuple[str, str]] = {
     "ENI.MI": ("EUR", "borsa_italiana"),
     "NESN.SW": ("CHF", "six"),
     "PKO.WA": ("PLN", "gpw"),
+    "TUPRS.IS": ("TRY", "borsa_istanbul"),
+    "THYAO.IS": ("TRY", "borsa_istanbul"),
 }
 
 
@@ -123,7 +125,8 @@ def test_both_yahoo_loaders_take_the_symbol_verbatim(symbol: str) -> None:
 
 @pytest.mark.parametrize(
     ("symbol", "wrong"),
-    [("SXR8.DE", "USD"), ("MC.PA", None), ("NESN.SW", "EUR"), ("PKO.WA", "EUR")],
+    [("SXR8.DE", "USD"), ("MC.PA", None), ("NESN.SW", "EUR"), ("PKO.WA", "EUR"),
+     ("TUPRS.IS", "USD")],
 )
 def test_a_line_outside_the_venue_currency_is_refused(
     symbol: str, wrong: str | None
@@ -136,7 +139,7 @@ def test_a_line_outside_the_venue_currency_is_refused(
         normalize_declared_quote_currency(frame.copy(), symbol, wrong)
 
 
-@pytest.mark.parametrize("symbol", ["SAP.DE", "NESN.SW", "PKO.WA"])
+@pytest.mark.parametrize("symbol", ["SAP.DE", "NESN.SW", "PKO.WA", "TUPRS.IS"])
 def test_get_market_data_serves_european_bars_with_their_currency(symbol: str) -> None:
     currency = _LISTINGS[symbol][0]
     with patch(
