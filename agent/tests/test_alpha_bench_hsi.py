@@ -38,10 +38,14 @@ def patch_panel(monkeypatch, *, sectors=None):
         "constituent_source_date": "2026-10-01",
         "degraded": False,
     }
-    monkeypatch.setattr(hsi, "fetch_benchmark_constituents", lambda: (codes, sectors or {}, metadata))
+    monkeypatch.setattr(
+        hsi, "fetch_benchmark_constituents", lambda: (codes, sectors or {}, metadata)
+    )
     monkeypatch.setattr(
         "backtest.loaders.registry.resolve_loader",
-        lambda market: SimpleNamespace(name="tencent") if market == "hk_equity" else None,
+        lambda market: (
+            SimpleNamespace(name="tencent") if market == "hk_equity" else None
+        ),
     )
     frame = pd.DataFrame(
         {
@@ -90,7 +94,9 @@ def test_panel_metadata_missing_names_and_currency(monkeypatch):
     assert panel["_meta"]["volume_units"]["0700.HK"] == "shares"
     assert "700.HK" in panel["_meta"]["raw_price_provenance"]
     assert "sector" not in panel
-    pd.testing.assert_frame_equal(panel["vwap"], sum(panel[k] for k in ("open", "high", "low", "close")) / 4)
+    pd.testing.assert_frame_equal(
+        panel["vwap"], sum(panel[k] for k in ("open", "high", "low", "close")) / 4
+    )
 
 
 @pytest.mark.parametrize(
@@ -110,7 +116,9 @@ def test_cache_keeps_hsi_metadata_without_refetch(monkeypatch, tmp_path):
     patch_panel(monkeypatch)
     monkeypatch.setattr(tool, "get_runtime_root", lambda: tmp_path)
     first = tool._load_universe_panel("hsi", "2024-01-01/2024-01-02")
-    monkeypatch.setattr(tool, "_load_hsi_panel", lambda *a: pytest.fail("cache was not used"))
+    monkeypatch.setattr(
+        tool, "_load_hsi_panel", lambda *a: pytest.fail("cache was not used")
+    )
     second = tool._load_universe_panel("hsi", "2024-01-01/2024-01-02")
     assert second["_meta"] == first["_meta"]
 
@@ -119,7 +127,10 @@ def test_api_cli_universe_wiring():
     from src.api.alpha_routes import BenchRequest, CompareRequest
     from src.factors.cli_handlers import _LIST_UNIVERSE_ALIASES, _UNIVERSE_CHOICES
 
-    assert BenchRequest(zoo="alpha101", universe="hsi", period="2024-2024").universe == "hsi"
+    assert (
+        BenchRequest(zoo="alpha101", universe="hsi", period="2024-2024").universe
+        == "hsi"
+    )
     assert (
         CompareRequest(
             alpha_ids=["alpha101_001", "alpha101_002"],
@@ -132,7 +143,9 @@ def test_api_cli_universe_wiring():
     assert _LIST_UNIVERSE_ALIASES["hsi"] == "equity_hk"
 
 
-def test_legacy_hsi_cache_cannot_hide_reconciliation_and_provenance_fix(monkeypatch, tmp_path):
+def test_legacy_hsi_cache_cannot_hide_reconciliation_and_provenance_fix(
+    monkeypatch, tmp_path
+):
     patch_panel(monkeypatch)
     monkeypatch.setattr(tool, "get_runtime_root", lambda: tmp_path)
     cache = tmp_path / "cache"
@@ -155,7 +168,9 @@ def test_observed_panel_gaps_are_not_filled_by_hsi_layer(monkeypatch):
     assert panel["_meta"]["missing_observations"]["volume"] == 2
     assert panel["_meta"]["universe_tag"] == "equity_hk"
     assert panel["_meta"]["point_in_time_membership"] is False
-    assert "shared upstream adapters may already" in panel["_meta"]["missing_data_policy"]
+    assert (
+        "shared upstream adapters may already" in panel["_meta"]["missing_data_policy"]
+    )
 
 
 def test_equal_alias_frames_deduplicate_but_conflicting_metadata_is_visible(
@@ -214,10 +229,14 @@ def test_ambiguous_provenance_is_unknown_and_all_alias_diagnostics_survive():
             "volume_unit": "shares",
         },
     }
-    canonical, conflicts = canonical_symbol_metadata(raw, ["0700.HK"], {"0700.HK": "00700.HK"})
+    canonical, conflicts = canonical_symbol_metadata(
+        raw, ["0700.HK"], {"0700.HK": "00700.HK"}
+    )
     assert canonical["0700.HK"].get("source") is None
     assert conflicts["0700.HK"] == raw
-    assert provenance_summary(["0700.HK"], canonical)["price_adjustments"] == {"0700.HK": "unknown"}
+    assert provenance_summary(["0700.HK"], canonical)["price_adjustments"] == {
+        "0700.HK": "unknown"
+    }
     diagnostics, _ = canonical_symbol_metadata(
         {"700": {"attempts": ["first"]}, "0700.HK": {"attempts": ["second"]}},
         ["0700.HK"],
@@ -231,14 +250,18 @@ def test_real_hsi_panel_uses_hk_identity_without_claiming_pit_data(monkeypatch):
     from src.factors.data_availability import build_availability_contract
 
     patch_panel(monkeypatch)
-    contract = build_availability_contract(tool._load_hsi_panel("2024-01-01", "2024-01-02"), universe="hsi")
+    contract = build_availability_contract(
+        tool._load_hsi_panel("2024-01-01", "2024-01-02"), universe="hsi"
+    )
     assert (
         contract["venue"],
         contract["currency"],
         contract["timezone"],
         contract["calendar"],
     ) == ("XHKG", "HKD", "Asia/Hong_Kong", "XHKG")
-    membership = next(item for item in contract["fields"] if item["field"] == "universe:membership")
+    membership = next(
+        item for item in contract["fields"] if item["field"] == "universe:membership"
+    )
     assert membership["status"] == "unknown" and membership["pit_safe"] is False
 
 
@@ -262,12 +285,19 @@ def test_fewer_than_two_usable_prices_fail_clearly(monkeypatch, available):
 
 
 @pytest.mark.parametrize("omit_last", [False, True])
-def test_gateway_batches_preserve_per_symbol_metadata_and_partial_coverage(monkeypatch, omit_last):
+def test_gateway_batches_preserve_per_symbol_metadata_and_partial_coverage(
+    monkeypatch, omit_last
+):
     from src import market_data
 
     codes = hsi.REFERENCE_CODES[:7]
-    monkeypatch.setattr(hsi, "fetch_benchmark_constituents", lambda: (codes, {}, {"degraded": False}))
-    monkeypatch.setattr("backtest.loaders.registry.resolve_loader", lambda market: SimpleNamespace(name="tencent"))
+    monkeypatch.setattr(
+        hsi, "fetch_benchmark_constituents", lambda: (codes, {}, {"degraded": False})
+    )
+    monkeypatch.setattr(
+        "backtest.loaders.registry.resolve_loader",
+        lambda market: SimpleNamespace(name="tencent"),
+    )
     calls = []
     frame = pd.DataFrame(
         {field: [1.0, 2.0] for field in ["open", "high", "low", "close", "volume"]},
@@ -279,7 +309,10 @@ def test_gateway_batches_preserve_per_symbol_metadata_and_partial_coverage(monke
         actual = [c for c in kwargs["codes"] if not omit_last or c != codes[-1]]
         return {
             **{c: frame for c in actual},
-            "_provenance": {c: {"source": "tencent", "adjustment": "raw", "volume_unit": "shares"} for c in actual},
+            "_provenance": {
+                c: {"source": "tencent", "adjustment": "raw", "volume_unit": "shares"}
+                for c in actual
+            },
         }
 
     monkeypatch.setattr(market_data, "fetch_market_data", fetch)

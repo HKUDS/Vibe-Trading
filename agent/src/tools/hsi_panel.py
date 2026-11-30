@@ -70,18 +70,30 @@ def load_hsi_panel(
             if key in {"_provenance", "_diagnostics"} and isinstance(value, dict):
                 response.setdefault(key, {}).update(value)
             elif not str(key).startswith("_"):
-                if key in response and isinstance(value, pd.DataFrame) and not response[key].equals(value):
-                    raise ValueError("Conflicting HSI frames across acquisition batches")
+                if (
+                    key in response
+                    and isinstance(value, pd.DataFrame)
+                    and not response[key].equals(value)
+                ):
+                    raise ValueError(
+                        "Conflicting HSI frames across acquisition batches"
+                    )
                 response[key] = value
     fetched, chosen_aliases = {}, {}
     for code, frame in response.items():
-        if str(code).startswith("_") or not isinstance(frame, pd.DataFrame) or frame.empty:
+        if (
+            str(code).startswith("_")
+            or not isinstance(frame, pd.DataFrame)
+            or frame.empty
+        ):
             continue
         canonical = normalize_hk_symbol(code)
         if canonical in codes:
             bounded = frame.loc[start:end]
             if canonical in fetched and not fetched[canonical].equals(bounded):
-                raise ValueError(f"Conflicting HSI price frames for aliases of {canonical}")
+                raise ValueError(
+                    f"Conflicting HSI price frames for aliases of {canonical}"
+                )
             if canonical not in fetched:
                 fetched[canonical] = bounded
                 chosen_aliases[canonical] = str(code)
@@ -91,15 +103,21 @@ def load_hsi_panel(
         if not frame.empty and "close" in frame and frame["close"].notna().any()
     }
     if len(fetched) < 2:
-        raise RuntimeError("HSI prices unavailable: fewer than two instruments with observed close prices")
+        raise RuntimeError(
+            "HSI prices unavailable: fewer than two instruments with observed close prices"
+        )
     raw_provenance = response.get("_provenance", {})
-    provenance, provenance_conflicts = canonical_symbol_metadata(raw_provenance, codes, chosen_aliases)
+    provenance, provenance_conflicts = canonical_symbol_metadata(
+        raw_provenance, codes, chosen_aliases
+    )
     diagnostics, diagnostic_conflicts = canonical_symbol_metadata(
         response.get("_diagnostics", {}), codes, chosen_aliases, diagnostics=True
     )
     panel = wide_builder(fetched, include_amount=False)
     if all(key in panel for key in ("open", "high", "low", "close")):
-        panel["vwap"] = sum(panel[key] for key in ("open", "high", "low", "close")) / 4.0
+        panel["vwap"] = (
+            sum(panel[key] for key in ("open", "high", "low", "close")) / 4.0
+        )
     coverage = 0.0
     if "close" in panel and len(panel["close"].columns):
         close = panel["close"]
@@ -108,7 +126,9 @@ def load_hsi_panel(
         if coverage >= min_sector_coverage:
             panel["sector"] = pd.DataFrame(
                 np.repeat(
-                    np.array([label or "UNKNOWN" for label in labels], dtype=object)[None, :],
+                    np.array([label or "UNKNOWN" for label in labels], dtype=object)[
+                        None, :
+                    ],
                     len(close.index),
                     axis=0,
                 ),
@@ -132,7 +152,11 @@ def load_hsi_panel(
             if isinstance(frame, pd.DataFrame) and field != "sector"
         },
         "missing_observation_policy": "count missing cells on provider-observed union of dates; not absent whole sessions",
-        "degraded": bool(metadata.get("degraded") or provenance_conflicts or len(fetched) != len(codes)),
+        "degraded": bool(
+            metadata.get("degraded")
+            or provenance_conflicts
+            or len(fetched) != len(codes)
+        ),
         "price_coverage": len(fetched) / len(codes) if codes else 0,
         "requested_instruments": len(codes),
         "fetched_instruments": len(fetched),
@@ -145,7 +169,11 @@ def load_hsi_panel(
         "raw_price_provenance": raw_provenance,
         "provenance_alias_conflicts": provenance_conflicts,
         "price_sources": sorted(
-            {value["source"] for code, value in provenance.items() if code in fetched and value.get("source")}
+            {
+                value["source"]
+                for code, value in provenance.items()
+                if code in fetched and value.get("source")
+            }
         ),
         **provenance_summary(fetched, provenance),
         "missing_data_policy": (
@@ -153,7 +181,9 @@ def load_hsi_panel(
             "shared upstream adapters may already drop incomplete OHLC or fill missing volume with zero"
         ),
         "vwap_method": "OHLC arithmetic mean proxy; not traded VWAP",
-        "sector_source": ("Wikipedia sector/industry/sub-index" if "sector" in panel else None),
+        "sector_source": (
+            "Wikipedia sector/industry/sub-index" if "sector" in panel else None
+        ),
         "sector_coverage": round(coverage, 4),
         "sector_coverage_threshold": min_sector_coverage,
         "sector_note": (

@@ -14,7 +14,7 @@ is not an effective membership date. Requests fail rather than substitute a
 frozen roster, prices, another source or previously cached membership.
 
 The explicit audit reference contains 95 securities, effective September 7,
-2026, from [Hang Seng Indexes' August 21 review, Appendix 1](https://www.hsi.com.hk/content/dam/wpb/hsil/en_hk/press_releases/content/20260821_press_release_e.pdf).
+2026, from [Hang Seng Indexes' August 21 review, Appendix 1](https://www.hsi.com.hk/static/uploads/contents/en/news/pressRelease/20260821T174500.pdf).
 November 4, 2026 is the retained snapshot date, not the review effective date.
 The source/ref dates are separately reported. The reference must be reviewed
 after index changes; a mismatch alone does not prove which source is current.
@@ -101,3 +101,31 @@ The earlier quote/market-layer implementation, including Monday's
 separately before the HSI-only split. It should be reviewed in another PR.
 No history rewrite or force-push is needed to update the existing PR: merging
 current main and narrowing the final diff preserves all earlier commits.
+
+## Current-main refresh: November 29, 2026, America/Los_Angeles
+
+Merged upstream `2c4f208e` locally, preserving its NIFTY 100 loader, registration,
+UI and tests. The PR remains HSI universe/registration only; quote collectors,
+MCP quote tools, FX and market engines are not part of its final diff.
+
+The new [real-data smoke](hsi-universe-smoke-2026-11-29.json) requests
+2016-01-01 through 2026-10-31. Wikipedia still returned 85 names, 84 matching
+the dated 95-name reference, with 11 missing and unexpected `0881.HK`.
+Production rejected that universe **before prices were requested**; constituent
+coverage is 85/95 by count and 84/95 by reference overlap, while historical price
+coverage is **not measured**, rather than zero or 95/95. The nonzero exit is the
+expected eligibility rejection. No real full-period HSI benchmark is claimed.
+
+The separate November 25 diagnostic retains its actual 95/95 price coverage
+only for November 2–24. It is not a substitute for a successful full-period run.
+A same-count changed set is also rejected under the unchanged strict v4 policy;
+it cannot silently proceed as a degraded benchmark. Source reconciliation needs
+a maintainer decision, not automatic replacement by the frozen reference.
+
+Refresh verification: 1,248 backend tests passed with 23 skips; all 1,089
+frontend tests, TypeScript and the production frontend build passed locally.
+This records local checks, not remote CI or maintainer acceptance.
+
+```bash
+PYTHONPATH=agent VIBE_TRADING_HOME=/tmp/hsi-smoke-review python -m src.tools.hsi_smoke --start 2016-01-01 --end 2026-10-31 --output /tmp/hsi-smoke-review-full-period.json
+```

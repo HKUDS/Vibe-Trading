@@ -29,7 +29,9 @@ def coverage(panel: dict) -> dict:
         "first_date": str(close.index.min().date()),
         "last_date": str(close.index.max().date()),
         "close_observations": int(close.notna().sum().sum()),
-        "per_symbol_close_observations": {str(c): int(close[c].notna().sum()) for c in close},
+        "per_symbol_close_observations": {
+            str(c): int(close[c].notna().sum()) for c in close
+        },
         "missing_cells": meta["missing_observations"],
         "sources": meta["price_sources"],
         "price_adjustments": meta["price_adjustments"],
@@ -62,7 +64,9 @@ def run(start: str, end: str, *, reference_diagnostic: bool = False) -> dict:
         prices = coverage(panel)
         report["primary"] = {
             "status": "loaded",
-            "constituents": {k: v for k, v in panel["_meta"].items() if k.startswith("constituent_")},
+            "constituents": {
+                k: v for k, v in panel["_meta"].items() if k.startswith("constituent_")
+            },
             "prices": prices,
         }
         report["benchmark_usable"] = True
@@ -72,7 +76,10 @@ def run(start: str, end: str, *, reference_diagnostic: bool = False) -> dict:
             "status": "blocked",
             "error": str(exc),
             "constituents": exc.metadata,
-            "prices": {"status": "not_attempted", "reason": "Constituent validation failed before price access"},
+            "prices": {
+                "status": "not_attempted",
+                "reason": "Constituent validation failed before price access",
+            },
         }
     except (ValueError, RuntimeError):
         report["primary"] = {
@@ -88,7 +95,9 @@ def run(start: str, end: str, *, reference_diagnostic: bool = False) -> dict:
             "inspection_only": True,
         }
         try:
-            panel = bench._load_hsi_panel(start, end, constituents=(list(REFERENCE_CODES), {}, metadata))
+            panel = bench._load_hsi_panel(
+                start, end, constituents=(list(REFERENCE_CODES), {}, metadata)
+            )
             report["reference_price_diagnostic"] = {
                 "status": "loaded",
                 "benchmark_eligible": False,
@@ -116,7 +125,15 @@ def main() -> None:
     result = run(args.start, args.end, reference_diagnostic=args.reference_diagnostic)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
-    print(json.dumps({"benchmark_usable": result["benchmark_usable"], "report": str(args.output)}, indent=2))
+    print(
+        json.dumps(
+            {
+                "benchmark_usable": result["benchmark_usable"],
+                "report": str(args.output),
+            },
+            indent=2,
+        )
+    )
     raise SystemExit(0 if result["benchmark_usable"] else 1)
 
 

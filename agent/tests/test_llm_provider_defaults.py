@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import cli.commands.common as _cmd_common
+
 import json
 
 import pytest
 from pathlib import Path
 
-import cli
 from cli.onboard import PROVIDERS as ONBOARD_PROVIDERS
 from src.providers.settings import get_llm_credentials
 from src.providers.registry import get_provider_capabilities
@@ -30,7 +31,6 @@ EXPECTED_PROVIDER_DEFAULTS = {
     "nvidia": "nvidia/nemotron-3-ultra-550b-a55b",
     "gemini": "gemini-3.5-flash",
     "groq": "meta-llama/llama-4-maverick-17b-128e-instruct",
-    "novita": "moonshotai/kimi-k3",
     "dashscope": "qwen-plus-latest",
     "qwen": "qwen-plus-latest",
     "zhipu": "glm-5.1",
@@ -38,7 +38,6 @@ EXPECTED_PROVIDER_DEFAULTS = {
     "moonshot": "kimi-k2.6",
     "minimax": "MiniMax-M3.1-Flash",
     "mimo": "MiMo-72B-A27B",
-    "spark": "4.0Ultra",
     "zai": "glm-5.1",
     "modelscope": "Qwen/Qwen3.5-27B",
 }
@@ -57,7 +56,7 @@ def test_catalog_defaults_and_connections_reach_every_surface():
         if name == "ollama":
             endpoint += "/v1"
         assert get_llm_credentials(name, row["default_model"], environment={})["base_url"] == endpoint
-    legacy = {p["provider"]: p for p in cli._PROVIDER_CHOICES}
+    legacy = {p["provider"]: p for p in _cmd_common._PROVIDER_CHOICES}
     onboard = {p.key: p for p in ONBOARD_PROVIDERS}
     assert set(onboard) == {
         "openrouter", "openai", "anthropic", "openai-codex", "deepseek", "opencode",

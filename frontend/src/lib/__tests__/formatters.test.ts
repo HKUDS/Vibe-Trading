@@ -1,3 +1,4 @@
+import i18n from "@/i18n";
 import {
   getMetricLabel,
   formatMetricVal,
@@ -9,6 +10,16 @@ import {
 } from "../formatters";
 
 describe("getMetricLabel", () => {
+  afterEach(async () => { await i18n.changeLanguage("en"); });
+
+  it.each(["en", "zh-CN"])("only uses own labels in %s", async (language) => {
+    await i18n.changeLanguage(language);
+    for (const key of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
+      expect(getMetricLabel(key)).toBe(key);
+    }
+    expect(getMetricLabel("sharpe")).toBe(language === "en" ? "Sharpe" : "夏普比率");
+  });
+
   it("returns human label for known keys", () => {
     expect(getMetricLabel("sharpe")).toBe("Sharpe");
     expect(getMetricLabel("max_drawdown")).toBe("Max DD");

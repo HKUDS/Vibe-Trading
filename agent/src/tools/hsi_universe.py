@@ -11,7 +11,6 @@ import re
 import pandas as pd
 import requests
 
-
 LOG = logging.getLogger(__name__)
 WIKIPEDIA_URL = "https://en.wikipedia.org/wiki/Hang_Seng_Index"
 # Dated 95-member audit reference retained on 2026-11-04 from the review below.
@@ -86,24 +85,38 @@ def parse_constituents(html: str) -> tuple[list[str], dict[str, str]]:
     for table in pd.read_html(io.StringIO(html)):
         columns = {str(column).strip().lower(): column for column in table.columns}
         ticker = next(
-            (columns[key] for key in ("ticker", "stock code", "symbol") if key in columns),
+            (
+                columns[key]
+                for key in ("ticker", "stock code", "symbol")
+                if key in columns
+            ),
             None,
         )
         if ticker is None:
             continue
         sector = next(
-            (columns[key] for key in ("sector", "industry", "sub-index") if key in columns),
+            (
+                columns[key]
+                for key in ("sector", "industry", "sub-index")
+                if key in columns
+            ),
             None,
         )
         codes, sectors = [], {}
         for _, row in table.iterrows():
-            match = re.fullmatch(r"(?:SEHK\s*:\s*)?(\d{1,5})(?:\.HK)?", str(row[ticker]).strip(), re.I)
+            match = re.fullmatch(
+                r"(?:SEHK\s*:\s*)?(\d{1,5})(?:\.HK)?", str(row[ticker]).strip(), re.I
+            )
             if not match:
                 continue
             code = normalize_hk_symbol(match.group(1))
             if code not in codes:
                 codes.append(code)
-            if sector is not None and pd.notna(row[sector]) and str(row[sector]).strip():
+            if (
+                sector is not None
+                and pd.notna(row[sector])
+                and str(row[sector]).strip()
+            ):
                 sectors[code] = str(row[sector]).strip()
         if codes:
             return codes, sectors
@@ -113,10 +126,15 @@ def parse_constituents(html: str) -> tuple[list[str], dict[str, str]]:
 class HSIConstituentError(ValueError):
     """A stable, sanitized benchmark roster failure safe to expose to users."""
 
-    def __init__(self, reason: str, detail: str = "", *, metadata: dict | None = None) -> None:
+    def __init__(
+        self, reason: str, detail: str = "", *, metadata: dict | None = None
+    ) -> None:
         self.reason = reason
         self.metadata = metadata or {}
-        super().__init__(f"HSI constituent load failed: {reason}" + (f" ({detail})" if detail else ""))
+        super().__init__(
+            f"HSI constituent load failed: {reason}"
+            + (f" ({detail})" if detail else "")
+        )
 
 
 def inspect_constituents() -> tuple[list[str], dict[str, str], dict]:
@@ -129,7 +147,9 @@ def inspect_constituents() -> tuple[list[str], dict[str, str], dict]:
     try:
         response = requests.get(
             WIKIPEDIA_URL,
-            headers={"User-Agent": "Vibe-Trading/0.1 (research bench; https://github.com/HKUDS/Vibe-Trading)"},
+            headers={
+                "User-Agent": "Vibe-Trading/0.1 (research bench; https://github.com/HKUDS/Vibe-Trading)"
+            },
             timeout=20,
         )
         response.raise_for_status()
@@ -153,7 +173,11 @@ def inspect_constituents() -> tuple[list[str], dict[str, str], dict]:
         for table in tables:
             columns = {str(column).strip().lower(): column for column in table.columns}
             ticker = next(
-                (columns[key] for key in ("ticker", "stock code", "symbol") if key in columns),
+                (
+                    columns[key]
+                    for key in ("ticker", "stock code", "symbol")
+                    if key in columns
+                ),
                 None,
             )
             if ticker is not None:
@@ -163,7 +187,9 @@ def inspect_constituents() -> tuple[list[str], dict[str, str], dict]:
         table, ticker = candidates[0]
         raw_codes = []
         for value in table[ticker]:
-            match = re.fullmatch(r"(?:SEHK\s*:\s*)?(\d{1,5})(?:\.HK)?", str(value).strip(), re.I)
+            match = re.fullmatch(
+                r"(?:SEHK\s*:\s*)?(\d{1,5})(?:\.HK)?", str(value).strip(), re.I
+            )
             if not match:
                 raise HSIConstituentError("invalid constituent data", "invalid_symbols")
             code = normalize_hk_symbol(match.group(1))
@@ -183,7 +209,11 @@ def inspect_constituents() -> tuple[list[str], dict[str, str], dict]:
     except HSIConstituentError:
         raise
     except Exception as exc:  # noqa: BLE001 — untrusted parser boundary
-        reason = "invalid constituent data" if isinstance(exc, ValueError) else "constituent source failed"
+        reason = (
+            "invalid constituent data"
+            if isinstance(exc, ValueError)
+            else "constituent source failed"
+        )
         raise HSIConstituentError(reason) from None
     return (
         codes,
@@ -194,7 +224,9 @@ def inspect_constituents() -> tuple[list[str], dict[str, str], dict]:
                 "constituent_source": WIKIPEDIA_URL,
                 "constituent_source_date": timestamp.date().isoformat(),
                 "constituent_source_timestamp": timestamp.isoformat(),
-                "constituent_sha256": hashlib.sha256(response.text.encode("utf-8")).hexdigest(),
+                "constituent_sha256": hashlib.sha256(
+                    response.text.encode("utf-8")
+                ).hexdigest(),
                 "constituent_source_date_kind": "wikipedia_revision_date",
                 "constituent_revision_id": revision.group(1),
                 "constituent_retrieved_at": fetched_at,
@@ -214,8 +246,14 @@ def fetch_benchmark_constituents() -> tuple[list[str], dict[str, str], dict]:
     Neither a frozen roster nor cached prices substitute for a rejected source.
     """
     codes, sectors, metadata = inspect_constituents()
-    eligible = len(codes) == PUBLISHED_CONSTITUENT_COUNT and metadata["constituent_reference_matches"]
-    metadata = metadata | {"benchmark_membership_policy": "strict_dated_reference_v4", "benchmark_eligible": eligible}
+    eligible = (
+        len(codes) == PUBLISHED_CONSTITUENT_COUNT
+        and metadata["constituent_reference_matches"]
+    )
+    metadata = metadata | {
+        "benchmark_membership_policy": "strict_dated_reference_v4",
+        "benchmark_eligible": eligible,
+    }
     if len(codes) != PUBLISHED_CONSTITUENT_COUNT:
         raise HSIConstituentError(
             "invalid constituent data",
