@@ -548,48 +548,12 @@ def test_a_region_refusal_on_one_source_does_not_hide_another_failure(monkeypatc
     assert health.main() == 1
 
 
-def test_sources_sharing_a_host_are_one_batch_in_group_order(monkeypatch):
-    monkeypatch.setattr(health, "CANARY_SYMBOLS", {"akshare": "A", "eastmoney": "E", "okx": "O", "baostock": "B"})
-    assert health.probe_batches() == [["eastmoney", "akshare"], ["baostock"], ["okx"]]
+def test_akshare_is_canaried_where_it_is_the_only_network_source():
+    """akshare's A-share path is Eastmoney push2his, which the eastmoney canary
+    already probes and which rate-limits the runner IP after one request; the
+    akshare canary must stay on its Sina futures path instead."""
+    from backtest.engines._market_hooks import _is_china_futures
+    from backtest.loaders.registry import FALLBACK_CHAINS
 
-
-def test_a_group_member_without_a_canary_leaves_the_rest_of_its_group(monkeypatch):
-    monkeypatch.setattr(health, "CANARY_SYMBOLS", {"akshare": "A", "okx": "O"})
-    assert health.probe_batches() == [["akshare"], ["okx"]]
-
-
-def test_eastmoney_and_akshare_are_never_probed_at_once():
-    assert any({"eastmoney", "akshare"} <= set(group) for group in health.SHARED_HOST_GROUPS)
-    assert health.DEFAULT_HOST_GAP_S >= 300
-
-
-def test_a_batch_waits_the_gap_between_sources_and_not_before_the_first(monkeypatch):
-    events = []
-    monkeypatch.setattr(health.time, "sleep", lambda seconds: events.append(("sleep", seconds)))
-    monkeypatch.setattr(health, "run_source", lambda source, *args: events.append(("probe", source)) or {"source": source})
-    rows = health.run_batch(["eastmoney", "akshare"], TODAY, 1, 300)
-    assert events == [("probe", "eastmoney"), ("sleep", 300), ("probe", "akshare")]
-    assert [row["source"] for row in rows] == ["eastmoney", "akshare"]
-    events.clear()
-    health.run_batch(["okx"], TODAY, 1, 300)
-    assert events == [("probe", "okx")]
-
-
-def test_lane_reports_every_source_sorted_and_passes_the_gap(monkeypatch, tmp_path):
-    output = tmp_path / "report.json"
-    monkeypatch.setattr(health.sys, "argv", ["health", "--output", str(output), "--host-gap", "7"])
-    monkeypatch.setattr(health, "CANARY_SYMBOLS", {"akshare": "A", "eastmoney": "E", "okx": "O"})
-    monkeypatch.setattr(health, "coverage_errors", lambda: [])
-    gaps = []
-    monkeypatch.setattr(health.time, "sleep", gaps.append)
-    monkeypatch.setattr(health, "run_source", lambda source, *args: {"source": source, "status": "healthy"})
-    assert health.main() == 0
-    assert [row["source"] for row in json.loads(output.read_text())["sources"]] == ["akshare", "eastmoney", "okx"]
-    assert gaps == [7.0]
-
-
-@pytest.mark.parametrize("gap", ["-1", "nan", "inf"])
-def test_host_gap_must_be_finite_and_non_negative(monkeypatch, tmp_path, gap):
-    monkeypatch.setattr(health.sys, "argv", ["health", "--output", str(tmp_path / "r.json"), "--host-gap", gap])
-    with pytest.raises(SystemExit):
-        health.main()
+    assert _is_china_futures(health.CANARY_SYMBOLS["akshare"])
+    assert [s for s in FALLBACK_CHAINS["futures"] if s != "local"] == ["akshare"]

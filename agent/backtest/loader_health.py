@@ -22,10 +22,15 @@ import re
 import subprocess
 import sys
 import tempfile
-import time
 
 CANARY_SYMBOLS = {
-    "akshare": "601398.SH",
+    # akshare's A-share history is Eastmoney push2his, the host the eastmoney
+    # canary already probes, and push2his rate-limits the runner IP after a
+    # single request ("当前 IP 被临时限流", akshare's message on 2026-11-23 and
+    # 2026-11-30, 5 minutes after eastmoney's probe). Probe akshare where it is
+    # the only network source instead: Chinese futures, via Sina
+    # (FALLBACK_CHAINS["futures"] is akshare then local).
+    "akshare": "RB0.SHFE",
     "baostock": "sh.601398",
     "binance": "BTC-USDT",
     "ccxt": "BTC-USDT",
@@ -63,14 +68,6 @@ DEPENDENCIES = {
     "pykrx": "pykrx",
     "yfinance": "yfinance",
 }
-#: Sources that reach the same rate-limited host. They are probed one after
-#: another in a single worker, ``--host-gap`` seconds apart, never at once:
-#: Eastmoney's push2his throttles an IP that bursts, and the lane used to probe
-#: eastmoney and akshare (whose A-share history is push2his) from one runner IP
-#: at the same moment. akshare's own message on 2026-11-23 named the limit and
-#: its recovery: "当前 IP 被临时限流。首次限流一般约 5 分钟后恢复".
-SHARED_HOST_GROUPS = (("eastmoney", "akshare"),)
-DEFAULT_HOST_GAP_S = 300.0
 FRESHNESS_DAYS = 14
 #: A venue that refuses the runner's region answers HTTP 451 and says so
 #: (Binance: "Service unavailable from a restricted location"). Both parts are
@@ -321,51 +318,16 @@ def run_source(source: str, today: date, timeout: float) -> dict:
             return row | {"status": "error", "reason": "child_report_failed"}
 
 
-def probe_batches() -> list[list[str]]:
-    """Group canary sources so that sources sharing a host run in one batch.
-
-    Returns:
-        One batch per entry of ``SHARED_HOST_GROUPS`` (its canaried members, in
-        the group's order), then every other source alone, sorted.
-    """
-    grouped = [[s for s in group if s in CANARY_SYMBOLS] for group in SHARED_HOST_GROUPS]
-    grouped = [batch for batch in grouped if batch]
-    taken = {s for batch in grouped for s in batch}
-    return grouped + [[s] for s in sorted(CANARY_SYMBOLS) if s not in taken]
-
-
-def run_batch(batch: list[str], today: date, timeout: float, gap: float) -> list[dict]:
-    """Probe a batch's sources in order, waiting ``gap`` seconds between them.
-
-    Args:
-        batch: Source names that share a host, or a single source.
-        today: UTC date used to judge freshness.
-        timeout: Per-source subprocess deadline in seconds.
-        gap: Seconds to wait before each source after the first.
-
-    Returns:
-        One report row per source, in batch order.
-    """
-    rows = []
-    for index, source in enumerate(batch):
-        if index:
-            time.sleep(gap)
-        rows.append(run_source(source, today, timeout))
-    return rows
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--timeout", type=float, default=120)
     parser.add_argument("--workers", type=int, default=3)
-    parser.add_argument("--host-gap", type=float, default=DEFAULT_HOST_GAP_S)
     parser.add_argument("--source", choices=sorted(CANARY_SYMBOLS), help=argparse.SUPPRESS)
     parser.add_argument("--today", type=date.fromisoformat, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not math.isfinite(args.timeout) or args.timeout <= 0 or not 1 <= args.workers <= 4:
         parser.error("timeout must be finite and positive; workers must be 1..4")
-    if not math.isfinite(args.host_gap) or args.host_gap < 0:
-        parser.error("host-gap must be finite and non-negative")
     today = args.today or datetime.now(timezone.utc).date()
     if args.source:
         with open(os.devnull, "w") as sink, redirect_stdout(sink), redirect_stderr(sink):
@@ -374,8 +336,7 @@ def main() -> int:
     else:
         errors = coverage_errors()
         with ThreadPoolExecutor(max_workers=args.workers) as pool:
-            batches = pool.map(lambda batch: run_batch(batch, today, args.timeout, args.host_gap), probe_batches())
-            rows = sorted((row for batch in batches for row in batch), key=lambda row: row["source"])
+            rows = list(pool.map(lambda source: run_source(source, today, args.timeout), sorted(CANARY_SYMBOLS)))
         report = {
             "date": today.isoformat(),
             "coverage_errors": errors,
