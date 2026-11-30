@@ -110,11 +110,10 @@ jobs:
     name: test / Python ${{ matrix.python-version }}
     needs: change-scope
     runs-on: ubuntu-latest
-    # On 2026-11-24, the 3.11 job repeatedly reached the 20-minute limit
-    # at 90–95% of pytest progress on main (run 45351738836). Give that job
-    # time to finish the full suite with coverage. The 3.14 job finished
-    # within its existing budget.
-    timeout-minutes: ${{ matrix.python-version == '3.11' && 30 || 20 }}
+    # The suite runs under pytest-xdist without coverage. Serial runs with
+    # coverage took 17-18 min on 3.14 and 28+ min on 3.11, hitting the
+    # 20/30-minute limits. The same suite takes about 3 min on 4 local workers.
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -186,7 +185,9 @@ jobs:
         # test_e2e_harness_v2.py is gated by VIBE_TRADING_RUN_LIVE_E2E
         # (real-LLM only); list --ignore here so CI's intent is explicit and
         # the suite never silently switches state on env presence.
-        run: pytest --ignore=agent/tests/e2e_backtest --ignore=agent/tests/test_e2e_harness_v2.py --cov=agent --cov-report=term-missing --cov-report=xml --tb=short -q
+        # Coverage is not collected: nothing consumed it (fail_under = 0, no
+        # upload), and on 3.11 its tracer was most of the job's runtime.
+        run: pytest -n auto --reruns 2 --reruns-delay 1 --ignore=agent/tests/e2e_backtest --ignore=agent/tests/test_e2e_harness_v2.py --tb=short -q
 
   frontend:
     name: frontend

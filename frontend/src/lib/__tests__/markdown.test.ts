@@ -37,6 +37,41 @@ describe("normalizeMathDelimiters", () => {
     expect(normalizeMathDelimiters(text)).toBe(text);
   });
 
+  it("leaves multi-backtick inline code untouched", () => {
+    const code = "``\\(x\\)``";
+    expect(normalizeMathDelimiters(`\\(a\\) ${code} \\(b\\)`)).toBe(`$$a$$ ${code} $$b$$`);
+  });
+
+  it("treats mid-line triple backticks as inline code, not a fence", () => {
+    expect(normalizeMathDelimiters("use ```\\(x\\)``` then \\(y\\)")).toBe(
+      "use ```\\(x\\)``` then $$y$$",
+    );
+  });
+
+  it("leaves multiline inline code untouched", () => {
+    const text = "use `first line\n\\(x\\)` in code";
+    expect(normalizeMathDelimiters(text)).toBe(text);
+  });
+
+  it.each(["`", "~"])("does not close a long %s fence with a shorter run", (marker) => {
+    const text = `${marker.repeat(4)}text\n${marker.repeat(3)}\n\\(x\\)\n${marker.repeat(4)}`;
+    expect(normalizeMathDelimiters(`${text}\n\\(y\\)`)).toBe(`${text}\n$$y$$`);
+  });
+
+  it("does not close a fence on inline backticks", () => {
+    const text = "```text\ninner ``` \\(x\\)\n```";
+    expect(normalizeMathDelimiters(text)).toBe(text);
+  });
+
+  it("accepts longer closing fences", () => {
+    const text = "```text\n\\(x\\)\n````";
+    expect(normalizeMathDelimiters(`${text}\n\\(y\\)`)).toBe(`${text}\n$$y$$`);
+  });
+
+  it("still normalizes math after an unmatched inline backtick", () => {
+    expect(normalizeMathDelimiters("a ` then \\(x\\)")).toBe("a ` then $$x$$");
+  });
+
   it("still transforms text around code segments", () => {
     expect(normalizeMathDelimiters("\\(x\\) `\\(y\\)` \\(z\\)")).toBe("$$x$$ `\\(y\\)` $$z$$");
   });
