@@ -28,6 +28,7 @@ def test_smoothing_does_not_enter_on_unknown_density():
     assert entering["fused"].tolist() == [0, 0, 0, 1]
     assert pd.isna(entering["smoothed"].iloc[2])
 
+
 def test_smoothing_does_not_exit_on_unknown_density():
     exiting = detect_regimes(pd.Series([1.0, 0.0, np.nan, 0.0]), smooth_window=2)
     assert exiting["fused"].tolist() == [1, 1, 1, 0]
