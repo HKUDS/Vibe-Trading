@@ -240,11 +240,22 @@ class TestFallbackChains:
         """mootdx left the default a_share chain (#1729: TDX servers stopped
         answering the mootdx/tdxpy protocol, upstream dormant), but the loader
         stays registered so explicit source="mootdx" keeps working."""
+        _ensure_registered()
         assert "mootdx" not in FALLBACK_CHAINS["a_share"]
         assert "mootdx" in LOADER_REGISTRY
         # An override naming it is no longer a permutation of the default.
         order = get_default_source_order("a_share") + ["mootdx"]
         assert not is_valid_source_order("a_share", order)
+
+    def test_stooq_retired_from_chain_but_still_registered(self) -> None:
+        """stooq left the default us_equity chain (2026-11-30: every scripted
+        request gets a JavaScript proof-of-work page instead of CSV), but the
+        loader stays registered so explicit source="stooq" keeps working."""
+        _ensure_registered()
+        assert all("stooq" not in chain for chain in FALLBACK_CHAINS.values())
+        assert "stooq" in LOADER_REGISTRY
+        order = get_default_source_order("us_equity") + ["stooq"]
+        assert not is_valid_source_order("us_equity", order)
 
     def test_crypto_chain_includes_yfinance_fallback(self) -> None:
         """yfinance is a fallback for crypto when OKX, Binance and CCXT fail."""
@@ -266,7 +277,6 @@ class TestFallbackChains:
         ]
         assert FALLBACK_CHAINS["us_equity"] == [
             "yahoo",
-            "stooq",
             "sina",
             "eastmoney",
             "yfinance",
@@ -291,12 +301,11 @@ class TestFallbackChains:
         ]
 
     def test_us_equity_includes_sina_fallback(self) -> None:
-        """'sina' must be reachable for US equities (after yahoo/stooq) so it is
+        """'sina' must be reachable for US equities (after yahoo) so it is
         not a dead config source that no chain can ever select."""
         chain = FALLBACK_CHAINS["us_equity"]
         assert "sina" in chain
         assert chain.index("sina") > chain.index("yahoo")
-        assert chain.index("sina") > chain.index("stooq")
 
     def test_a_share_includes_baostock(self) -> None:
         """'baostock' must remain a reachable A-share fallback."""

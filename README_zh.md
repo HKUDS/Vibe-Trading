@@ -217,7 +217,7 @@ vibe-trading alpha bench --zoo gtja191 --universe csi300 --period 2018-2025 --to
 | 市场 | 取数顺序 |
 |---|---|
 | A 股与港股 | 先试腾讯，缺少 K 线时尝试东方财富及该市场的后续来源。 |
-| 美股 | 依次尝试 Yahoo、Stooq、Sina。 |
+| 美股 | 依次尝试 Yahoo、Sina。 |
 | 加密资产 | 先试 OKX、Binance、CCXT，再使用其他来源。 |
 | 期货 | 国内合约可用 AKShare 或本地 K 线，海外合约需提供本地数据。 |
 
