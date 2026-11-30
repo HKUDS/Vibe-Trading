@@ -7,6 +7,8 @@ from collections.abc import Iterator
 from html.parser import HTMLParser
 from typing import Any
 
+from src.tools._result_paging import page_metadata
+
 _ITEM_NUMBER = r"[0-9]{1,2}(?:\.[0-9]{2}|[a-z])?"
 _ITEM_HEADING = re.compile(
     rf"^(?i:item\s+({_ITEM_NUMBER}))\b(?=\s*[.:–—-]|\s*$|\s+[A-Z])"
@@ -48,10 +50,25 @@ _MAX_HEADING = 160
 _MAX_EXCERPTS = 4
 _PASSAGE_CHARS = 700
 _CONTROLS = str.maketrans({i: " " for i in range(32)})
+_PAGE_FOOTER = re.compile(
+    r"(?:[^|]+\|\s*(?:\d{4}\s+)?(?:Form\s+[\w ./-]+|(?:10-[KQ]|8-K|20-F|40-F)(?:/A)?)"
+    r"\s*\|\s*(?:Page\s+)?|Page\s+)\d+(?:\s+of\s+\d+)?",
+    re.I,
+)
 
 
 def item_number(value: str) -> str:
-    """Normalize an SEC item selector such as 'Item 1A' or '2.02'."""
+    """Normalize an SEC item selector.
+
+    Args:
+        value: Item number with an optional "Item" prefix, e.g. "Item 1A" or "2.02".
+
+    Returns:
+        The uppercase item number without the prefix or trailing period.
+
+    Raises:
+        ValueError: The selector is not a valid SEC item number.
+    """
     match = _ITEM_SELECTOR.fullmatch(value.strip()) if isinstance(value, str) else None
     if match is None:
         raise ValueError("item must be an SEC item number such as '1A' or '2.02'")
@@ -69,11 +86,27 @@ class _FilingHTML(HTMLParser):
         self._inside_link = False
         self._linked = False
         self._row_depth = 0
+        self._body_depth = 0
 
     def flush(self) -> None:
         text = " ".join("".join(self._parts).translate(_CONTROLS).split())
-        if text:
-            self.blocks.append((text, self._heading, self._linked))
+        short = len(text) <= _MAX_HEADING
+        boilerplate = short and (
+            _PAGE_FOOTER.fullmatch(text)
+            or (self._linked and text.casefold() == "table of contents")
+        )
+        if text and not boilerplate:
+            # Filers often use a styled div or span for a subheading. Keep
+            # table values and short answers to disclosure items as body text.
+            subheading = (
+                short
+                and not self._row_depth
+                and not self._body_depth
+                and any(c.isalpha() for c in text)
+                and text.casefold() not in {"none", "not applicable", "n/a"}
+                and not text.rstrip("\"'”’)]").endswith((".", "!", "?", "…", ";", ","))
+            )
+            self.blocks.append((text, self._heading or subheading, self._linked))
         self._parts.clear()
         self._linked = False
 
@@ -102,6 +135,8 @@ class _FilingHTML(HTMLParser):
                 self.flush()
         if tag in _HEADINGS:
             self._heading = True
+        elif tag in {"li", "pre"}:
+            self._body_depth += 1
         elif tag in {"td", "th"}:
             self._parts.append(" ")
         elif tag == "a":
@@ -122,6 +157,8 @@ class _FilingHTML(HTMLParser):
                 self.flush()
         if tag in _HEADINGS:
             self._heading = False
+        elif tag in {"li", "pre"}:
+            self._body_depth = max(0, self._body_depth - 1)
         elif tag == "a":
             self._inside_link = False
 
@@ -144,15 +181,34 @@ def _blocks(html: str) -> Iterator[tuple[str, bool, bool]]:
     yield from parser.blocks
 
 
-def extract_excerpts(html: str, item: str | None = None) -> dict[str, Any]:
+def _passages(text: str) -> Iterator[str]:
+    """Split a normalized body block at word boundaries when possible."""
+    start = 0
+    while len(text) - start > _PASSAGE_CHARS:
+        end = start + _PASSAGE_CHARS
+        space = text.rfind(" ", start, end + 1)
+        if space < 0:
+            yield text[start:end]
+            start = end
+        else:
+            yield text[start:space]
+            start = space + 1
+    yield text[start:]
+
+
+def extract_excerpts(
+    html: str, item: str | None = None, *, offset: int = 0, limit: int = _MAX_EXCERPTS
+) -> dict[str, Any]:
     """Return ordered, bounded passages for the document or its first matching item.
 
     Args:
         html: Decoded primary-document HTML.
         item: Normalized SEC item number, if a specific item was requested.
+        offset: Zero-based passage index within the selected document or item.
+        limit: Maximum passages on this page, capped at four.
 
     Returns:
-        Excerpts with the nearest heading and a truncation flag for the selection.
+        Excerpts with their headings, page counts, and a continuation offset.
 
     Raises:
         ValueError: The requested item or its visible body text was unavailable.
@@ -160,7 +216,8 @@ def extract_excerpts(html: str, item: str | None = None) -> dict[str, Any]:
     selected = item is None
     heading = None
     excerpts = []
-    truncated = False
+    total = 0
+    page_end = offset + min(limit, _MAX_EXCERPTS)
     for text, heading_tag, linked in _blocks(html):
         match = _ITEM_HEADING.match(text) if len(text) <= _MAX_HEADING else None
         # EDGAR contents tables often repeat the exact heading as a fragment link.
@@ -177,13 +234,13 @@ def extract_excerpts(html: str, item: str | None = None) -> dict[str, Any]:
         elif selected and heading_tag and len(text) <= _MAX_HEADING:
             heading = text
         elif selected:
-            if len(excerpts) == _MAX_EXCERPTS:
-                truncated = True
-                break
-            excerpts.append({"heading": heading, "text": text[:_PASSAGE_CHARS]})
-            truncated |= len(text) > _PASSAGE_CHARS
-    if not excerpts:
+            for passage in _passages(text):
+                if offset <= total < page_end:
+                    excerpts.append({"heading": heading, "text": passage})
+                total += 1
+    if total == 0:
         if item and not selected:
             raise ValueError(f"Could not locate Item {item} in the primary document")
         raise ValueError("The selected filing or item contains no readable body text")
-    return {"excerpts": excerpts, "truncated": truncated}
+    paging = page_metadata(total, offset, len(excerpts))
+    return {"excerpts": excerpts, "truncated": not paging["complete"], "paging": paging}

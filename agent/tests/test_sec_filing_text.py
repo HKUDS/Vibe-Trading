@@ -78,6 +78,72 @@ def test_output_is_bounded_and_discloses_truncation(index):
     assert len(data["excerpts"][0]["text"]) == 700
 
 
+def test_footer_and_bold_div_subheading_do_not_consume_excerpt_slots(index):
+    html = """
+        <h2>Item 1A. Risk Factors</h2>
+        <p>First disclosure.</p><p>Second disclosure.</p>
+        <div>Example Corp. | 2026 Form 10-K | 5</div>
+        <div><span style="font-weight:700">Macroeconomic and Industry Risks</span></div>
+        <p>Orders may decline.</p>
+        <div>Example Corp. | 2026 Form 10-K | 6</div>
+        <p>Credit costs may rise.</p>
+        <h2>Item 1B. Staff Comments</h2><p>Later item.</p>
+    """
+    with patch.object(tool, "get_primary_document", return_value=html):
+        result = json.loads(
+            tool.SecFilingsTool().execute(
+                ticker="AAPL", accession_number=ACCESSION, item="1A"
+            )
+        )
+    assert result["ok"]
+    assert [(e["heading"], e["text"]) for e in result["data"]["excerpts"]] == [
+        ("Item 1A. Risk Factors", "First disclosure."),
+        ("Item 1A. Risk Factors", "Second disclosure."),
+        ("Macroeconomic and Industry Risks", "Orders may decline."),
+        ("Macroeconomic and Industry Risks", "Credit costs may rise."),
+    ]
+    assert not result["data"]["truncated"]
+
+
+@pytest.mark.parametrize("item", [None, "1A"])
+def test_document_offsets_recover_every_word_and_stop_at_the_end(index, item):
+    words = [f"exposure{i}" for i in range(250)]
+    paragraph = " ".join(words) + "."
+    html = f"<h2>Item 1A. Risk Factors</h2><p>{paragraph}</p><p>Last disclosure.</p>"
+    html += "<h2>Item 1B. Staff Comments</h2><p>Later item.</p>"
+    expected = paragraph + " Last disclosure." + ("" if item else " Later item.")
+    params = {"ticker": "AAPL", "accession_number": ACCESSION, "item": item, "limit": 2}
+    agent_tool = tool.SecFilingsTool()
+    texts = []
+    offset = 0
+    totals = set()
+    with patch.object(tool, "get_primary_document", return_value=html):
+        while True:
+            result = json.loads(agent_tool.execute(**params, offset=offset))
+            assert result["ok"]
+            records = result["data"]["excerpts"]
+            paging = result["paging"]
+            totals.add(paging["total"])
+            assert len(totals) == 1
+            assert paging["offset"] == offset
+            assert paging["returned"] == len(records)
+            assert 0 < len(records) <= 2
+            assert all(len(entry["text"]) <= 700 for entry in records)
+            assert result["data"]["truncated"] is (not paging["complete"])
+            texts.extend(entry["text"] for entry in records)
+            if paging["complete"]:
+                assert paging["next_offset"] is None
+                break
+            assert paging["next_offset"] == offset + len(records)
+            assert paging["next_offset"] < paging["total"]
+            offset = paging["next_offset"]
+        assert totals == {len(texts)}
+        assert " ".join(texts) == expected
+        empty = json.loads(agent_tool.execute(**params, offset=len(texts) + 1))
+        assert empty["ok"] and empty["data"]["excerpts"] == []
+        assert empty["paging"]["complete"] and empty["paging"]["next_offset"] is None
+
+
 @pytest.mark.parametrize(
     "kwargs",
     [
@@ -85,6 +151,7 @@ def test_output_is_bounded_and_discloses_truncation(index):
         {"item": "1A"},
         {"accession_number": ACCESSION, "item": "any section"},
         {"accession_number": ACCESSION, "metric": "Revenues"},
+        {"accession_number": ACCESSION, "offset": "unknown"},
         {"accession_number": "1111111111-23-000000"},
         {"accession_number": ACCESSION, "form": "10-Q"},
     ],
@@ -117,6 +184,29 @@ def test_missing_document_or_text_is_explicit_and_preserves_citation(index):
 def test_missing_item_does_not_silently_return_the_cover():
     with pytest.raises(ValueError, match="Could not locate Item 7"):
         extract_excerpts(HTML, "7")
+
+
+def test_short_disclosures_and_unpunctuated_list_and_table_entries_remain_body_text():
+    html = (
+        "<h2>Item 1A. Risks</h2><div>Funding and Cash</div><p>None</p>"
+        "<ul><li>Credit facilities</li></ul><table><tr><td>Net cash</td><td>42</td></tr></table>"
+    )
+    page = extract_excerpts(html, "1A")
+    assert [e["text"] for e in page["excerpts"]] == [
+        "None",
+        "Credit facilities",
+        "Net cash 42",
+    ]
+    assert {e["heading"] for e in page["excerpts"]} == {"Funding and Cash"}
+
+
+def test_long_unbroken_text_can_be_reassembled_across_pages():
+    text = "x" * 2817
+    html = f"<p>{text}</p>"
+    first = extract_excerpts(html)
+    last = extract_excerpts(html, offset=first["paging"]["next_offset"])
+    assert last["paging"]["complete"]
+    assert "".join(e["text"] for e in first["excerpts"] + last["excerpts"]) == text
 
 
 def test_unlinked_contents_row_and_inline_item_reference_are_not_body_headings():

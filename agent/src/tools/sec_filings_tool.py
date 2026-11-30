@@ -96,17 +96,17 @@ class SecFilingsTool(BaseTool):
             "offset": {
                 "type": "integer",
                 "description": (
-                    "Index of the first filing to return, newest first; "
-                    "defaults to 0. Filings are returned whole and only as many "
-                    "as fit one result — read paging.total and paging.next_offset "
-                    "and call again to continue."
+                    "Zero-based index of the first filing, or the first passage "
+                    "within the selected document or item. Pass paging.next_offset "
+                    "with the same selection to continue."
                 ),
             },
             "limit": {
                 "type": "integer",
                 "description": (
                     f"Maximum number of most-recent filings and metric points to "
-                    f"return (1-{_MAX_LIMIT}). Defaults to {_DEFAULT_LIMIT}."
+                    f"return (1-{_MAX_LIMIT}). Defaults to {_DEFAULT_LIMIT}. "
+                    "Document pages return up to four passages."
                 ),
                 "default": _DEFAULT_LIMIT,
             },
@@ -131,7 +131,8 @@ class SecFilingsTool(BaseTool):
             "metric": {...}}}`` (``metric`` present only when requested).
             ``filings`` is paged: read ``paging.next_offset`` to continue.
             Document results carry ``data.filing``, ``data.excerpts`` and
-            ``data.truncated`` for the selected document or item.
+            ``data.truncated`` for the selected document or item. Continue with
+            the top-level ``paging.next_offset``.
             On failure:
             ``{"ok": false, "error": str}``.
         """
@@ -168,6 +169,10 @@ class SecFilingsTool(BaseTool):
                 return _error(str(exc))
 
         limit = _clamp_limit(kwargs.get("limit", _DEFAULT_LIMIT))
+        try:
+            offset = max(int(kwargs.get("offset") or 0), 0)
+        except (TypeError, ValueError, OverflowError):
+            return _error("offset must be an integer")
 
         try:
             cik = cik_for(ticker)
@@ -205,8 +210,13 @@ class SecFilingsTool(BaseTool):
                         "The submissions index lacks the form or filing date required for a citation"
                     )
                 html = get_primary_document(citation["document_url"])
-                data.update(extract_excerpts(html, item))
-            except Exception as exc:
+                document = extract_excerpts(html, item, offset=offset, limit=limit)
+                data.update(
+                    excerpts=document["excerpts"], truncated=document["truncated"]
+                )
+            except (
+                Exception
+            ) as exc:  # noqa: BLE001 - preserve the filing citation on read failure
                 return json.dumps(
                     {
                         "ok": False,
@@ -216,7 +226,13 @@ class SecFilingsTool(BaseTool):
                     }
                 )
             return json.dumps(
-                {"ok": True, "market": "US", "source": "sec_edgar", "data": data},
+                {
+                    "ok": True,
+                    "market": "US",
+                    "source": "sec_edgar",
+                    "paging": document["paging"],
+                    "data": data,
+                },
                 ensure_ascii=False,
             )
 
@@ -227,11 +243,6 @@ class SecFilingsTool(BaseTool):
             except Exception as exc:  # noqa: BLE001 - surface any fetch failure as envelope
                 return _error(f"SEC companyfacts request failed: {exc}")
             metric_block = _parse_metric(facts, metric_name, limit)
-
-        try:
-            offset = max(int(kwargs.get("offset") or 0), 0)
-        except (TypeError, ValueError):
-            return _error("offset must be an integer")
 
         # The filing index is the bulk of this envelope — 12,077 of 12,190
         # characters for a bare AAPL call, i.e. the default request already

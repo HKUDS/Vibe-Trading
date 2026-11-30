@@ -11,6 +11,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ticker", default="AAPL")
     parser.add_argument("--accession", help="Use this exact recent accession")
+    parser.add_argument(
+        "--offset", type=int, default=0, help="Start at this passage index"
+    )
     args = parser.parse_args()
     tool = SecFilingsTool()
     accession = args.accession
@@ -24,12 +27,16 @@ def main() -> None:
         accession = filings[0]["accession_number"]
     result = json.loads(
         tool.execute(
-            ticker=args.ticker, form="10-K", accession_number=accession, item="1A"
+            ticker=args.ticker,
+            form="10-K",
+            accession_number=accession,
+            item="1A",
+            offset=args.offset,
         )
     )
     if not result["ok"]:
         raise SystemExit(result["error"])
-    print(json.dumps(result["data"], indent=2))
+    print(json.dumps({**result["data"], "paging": result["paging"]}, indent=2))
 
 
 if __name__ == "__main__":
