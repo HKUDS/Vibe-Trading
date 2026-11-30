@@ -66,9 +66,18 @@
 
 ## 📰 ニュース
 
+- **2026-11-29** **チャットのコード保持と指標ラベルの修正** — LaTeX の正規化で、複数のバッククォートや改行を含むインラインコードを変更しなくなりました。コードフェンスは開始記号の長さを尊重し、独立した行の終了フェンスだけで閉じます。ストリーミング中の未閉鎖フェンスも保護されます。
+  英語と中国語の指標ラベルは定義済みの項目だけを参照し、`constructor` や `toString` などの未知のキーは文字列のまま表示します。取引・実行ロジックは変更していません。**次回の pip リリースに向けた変更です。** [#2425](https://github.com/HKUDS/Vibe-Trading/pull/2425)
+
+- **2026-11-28** 🛠️ **エージェントカーネルを再構築し、再生可能なセッションをより安全に** — Vibe-Trading は汎用カーネルループとツールランナーを、プロダクトルールおよびセッション永続化から分離しました。セッションは単一の正規 `thread.jsonl` を使い、キュー入力、コンパクション、リプレイ、旧セッションの移行、再起動後の復旧に対応します。Swarm の各ノードは子エージェントのターンとして実行され、CLI はサブコマンドに分割され、プロバイダーの挙動はカタログで定義されます。 [#2398](https://github.com/HKUDS/Vibe-Trading/pull/2398)
+  Swarm のシェルとバックテストは OS のサンドボックス内で実行されます。macOS では Seatbelt、Linux では bwrap または Landlock を使うため、生成コードはランタイムルート、認証情報、セッションを読めません。途中で切れた回答は部分配信として記録され、キャンセル時には期限でリトライを停止し、Swarm の引き継ぎでは候補となる全ライターが正常に作成したファイルだけを渡します。**`main` にマージ済みです。** 旧セッションは初回オープン時に移行されるため、アップグレード前に `~/.vibe-trading/sessions` をバックアップしてください。
+
 - **2026-11-27** 🛠️ **NIFTY 100 のベンチマークとバックテストの修正** — Alpha Zoo で NIFTY 100 を対象にファクターを検証・比較できるようになりました。過去期間の検証には現在の構成銘柄を使うため、生存者バイアスがあります。 [#2352](https://github.com/HKUDS/Vibe-Trading/pull/2352)
   ウェブチャットでユーザーのメッセージをコピーできます。MT5 で複数のブローカー銘柄コードが候補になった場合、バックテストは設定した接尾辞で完全一致するコードを選びます。 [#2383](https://github.com/HKUDS/Vibe-Trading/pull/2383) · [#2387](https://github.com/HKUDS/Vibe-Trading/pull/2387)
   年率リターンがオーバーフローした場合、バックテストのプレビューでは `null` と表示します。研究ラボのコスト感応度分析では、その指標を省略してほかの結果を表示します。**`main` にマージ済み。** [#2386](https://github.com/HKUDS/Vibe-Trading/pull/2386) · [#2390](https://github.com/HKUDS/Vibe-Trading/pull/2390)
+
+<details>
+<summary>過去のニュース</summary>
 
 - **2026-11-26** 🛠️ **オプション戦略の比較結果のエクスポートと研究ラボのリプレイ修正** — オプションラボでは、保存済みの2つの戦略の比較結果を JSON または CSV で出力できます。両方の損益と基準戦略との差分が含まれます。 [#2349](https://github.com/HKUDS/Vibe-Trading/pull/2349)
   研究ラボでは、固定したデータの全期間を再生する場合も、期間を短くして再生する場合も、保存済みの価格精度が維持されます。実行設定が1件壊れていても、他の実行は一覧に表示されます。 [#2377](https://github.com/HKUDS/Vibe-Trading/pull/2377) · [#2374](https://github.com/HKUDS/Vibe-Trading/pull/2374)
@@ -76,9 +85,6 @@
 
 - **2026-11-25** 🛠️ **ウォークフォワード検証の監査とペーパートレードの取消予約** — 研究ラボでは、ウォークフォワード検証の各フォールドと任意のホールドアウト期間を、選択したパラメーターとテスト指標を含む CSV に出力できます。中国 A 株の 5 分足ペーパートレードの再生では、指定した時刻に注文の未約定分を取り消し、それ以前の約定と手数料を保持します。 [#2365](https://github.com/HKUDS/Vibe-Trading/pull/2365) · [#2210](https://github.com/HKUDS/Vibe-Trading/pull/2210)
   Gemini で入力トークンの上限エラーが発生すると、エージェントはコンテキストを圧縮して再試行できます。メモリを保存しても、無関係な読み取り結果はキャッシュに残ります。見出しのセンチメント分析では、曲線型の引用符、長短のダッシュ、省略記号に隣接する感情語も認識します。 **`main` にマージ済みです。** [#2360](https://github.com/HKUDS/Vibe-Trading/pull/2360) · [#2310](https://github.com/HKUDS/Vibe-Trading/pull/2310) · [#2362](https://github.com/HKUDS/Vibe-Trading/pull/2362)
-
-<details>
-<summary>過去のニュース</summary>
 
 - **2026-11-24** 🛠️ **Claude CLI の互換性とバックテストの精度向上** — Claude CLI プロバイダーは詳細モードの JSON 出力から最終結果を読み取れるようになりました。Yahoo Finance の 1 時間足を 4 時間足に集約し、OHLC の検証では無限大の価格を無効と判定します。 [#2324](https://github.com/HKUDS/Vibe-Trading/pull/2324) · [#2344](https://github.com/HKUDS/Vibe-Trading/pull/2344) · [#2332](https://github.com/HKUDS/Vibe-Trading/pull/2332)
   Risk X-Ray は相関係数を推定できる組み合わせだけを集計します。リターンのばらつきが実質的にゼロの場合、ブートストラップ、ウォークフォワード、モンテカルロの各検証で、未定義のシャープレシオを既存の規約に従って 0 と表示します。**`main` に反映済み。** [#2343](https://github.com/HKUDS/Vibe-Trading/pull/2343) · [#2333](https://github.com/HKUDS/Vibe-Trading/pull/2333)
@@ -203,7 +209,7 @@ vibe-trading alpha bench --zoo gtja191 --universe csi300 --period 2018-2025 --to
 | 市場 | 取得順 |
 |---|---|
 | 中国A株・香港株 | まず Tencent、足が欠けていれば Eastmoney、その後は市場別の設定順です。 |
-| 米国株 | Yahoo、Stooq、Sina の順に試します。 |
+| 米国株 | Yahoo、Sina の順に試します。 |
 | 暗号資産 | まず OKX、Binance、CCXT を試します。 |
 | 先物 | 中国の銘柄は AKShare またはローカルの足を使用。その他の国の先物はローカルデータを用意します。 |
 

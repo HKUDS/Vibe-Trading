@@ -367,13 +367,21 @@ reason; mootdx remains available through explicit source selection. Adding a pub
 canary catalog, enforced by the offline test suite. Probes bypass the loader
 cache and run with a temporary home and no inherited credentials. Each source
 has a 120-second total subprocess deadline, including two attempts, and the
-workflow has its own job deadline. Reports contain only source identifiers and
+workflow has its own job deadline. Each canary probes one host once: `akshare` is
+probed on Chinese futures (its Sina path, where it is the only network
+source), because its A-share path is the Eastmoney host `eastmoney` already
+probes and that host rate-limits a runner IP after one request. Reports contain only source identifiers and
 validation metadata, never returned bars, raw exceptions, or account settings.
 
 Missing dependencies, unavailable endpoints, connection failures, malformed
 OHLCV, and bars older than 14 days fail the health lane; none become passing
-skips. A failed lane is an investigation signal, not proof the provider itself
-is broken: runner geography, holidays and upstream changes need checking.
+skips. The one exception is a venue that refuses the runner's region: a
+loader warning carrying both HTTP 451 and "restricted location" (Binance and
+the ccxt probe, which reaches Binance, from GitHub's US runners) reports
+`region_blocked` with that evidence and does not fail the lane. Any other
+failure from the same source still does. A failed lane is an investigation
+signal, not proof the provider itself is broken: holidays and upstream changes
+need checking.
 The 14-day window is a coarse freshness alarm, not a market-calendar guarantee.
 Reports are retained for 30 days. No authenticated source or broker order path
 is exercised.
