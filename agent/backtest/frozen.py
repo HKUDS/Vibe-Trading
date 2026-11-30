@@ -42,8 +42,23 @@ def read_frozen_input(snapshot: Path, entry: dict, label: str) -> bytes:
     return raw
 
 
+class _MissingCalendarTimezone(Exception):
+    """A legacy mixed-offset calendar lacks its original timezone."""
+
+
 def read_calendar_csv(raw: bytes, timezone: str | None = None) -> pd.DataFrame:
-    """Read a saved calendar without losing floats or inventing a source zone."""
+    """Read a saved calendar without losing floats or inventing a source zone.
+
+    Args:
+        raw: CSV bytes containing a timestamp index.
+        timezone: Original timezone, if recorded.
+
+    Returns:
+        The frame with its original calendar when recoverable.
+
+    Raises:
+        ValueError: If the calendar is invalid or its timezone cannot be recovered.
+    """
     frame = pd.read_csv(io.BytesIO(raw), index_col=0, parse_dates=True, float_precision="round_trip")
     index = frame.index
     try:
@@ -58,7 +73,14 @@ def read_calendar_csv(raw: bytes, timezone: str | None = None) -> pd.DataFrame:
             )
             if not all(isinstance(value, str) and iso_aware.fullmatch(value) for value in text_index):
                 raise ValueError("invalid calendar")
+            timestamps = [pd.Timestamp(value) for value in text_index]
+            offsets = {value.utcoffset() for value in timestamps}
+            if timezone is None and len(offsets) > 1:
+                raise _MissingCalendarTimezone
             index = pd.DatetimeIndex(pd.to_datetime(text_index, format="ISO8601", utc=True))
+            if timezone is None:
+                index = index.tz_convert(timestamps[0].tz)
+
         if index.hasnans or not index.is_unique:
             raise ValueError("invalid calendar")
         if timezone is not None:
@@ -66,13 +88,22 @@ def read_calendar_csv(raw: bytes, timezone: str | None = None) -> pd.DataFrame:
                 raise ValueError("calendar timezone does not match its input")
             index = index.tz_convert(timezone)
         frame.index = index
+    except _MissingCalendarTimezone as exc:
+        raise ValueError("calendar timezone cannot be recovered; rerun the baseline backtest") from exc
     except (TypeError, ValueError, OverflowError, KeyError) as exc:
         raise ValueError("invalid calendar or timezone") from exc
     return frame
 
 
 def serialize_calendar_timezone(tz) -> str | None:
-    """Record a named zone or a portable representation of a fixed offset."""
+    """Record a named zone or a portable representation of a fixed offset.
+
+    Args:
+        tz: Source timezone object.
+
+    Returns:
+        A timezone identifier, or None for an unsupported sub-minute offset.
+    """
     zone = getattr(tz, "zone", None) or getattr(tz, "key", None)
     if zone:
         return str(zone)
@@ -93,7 +124,14 @@ def serialize_calendar_timezone(tz) -> str | None:
 
 
 def calendar_timezone_groups(frames: dict) -> dict[str, int]:
-    """Preserve the engine's original timezone equality decisions."""
+    """Preserve the engine's original timezone equality decisions.
+
+    Args:
+        frames: Price frames keyed by symbol.
+
+    Returns:
+        Group identifiers for symbols whose timezones compare equal.
+    """
     zones = []
     groups = {}
     for code, frame in frames.items():
@@ -109,7 +147,18 @@ def calendar_timezone_groups(frames: dict) -> dict[str, int]:
 
 
 def validate_calendar_groups(groups, codes):
-    """Validate optional source timezone groups before applying them."""
+    """Validate optional source timezone groups before applying them.
+
+    Args:
+        groups: Optional mapping of symbols to timezone group identifiers.
+        codes: Symbols required in the mapping.
+
+    Returns:
+        The validated mapping, or None if it was absent.
+
+    Raises:
+        ValueError: If a required group is missing or invalid.
+    """
     if groups is None:
         return None
     if not isinstance(groups, dict) or any(
@@ -120,7 +169,18 @@ def validate_calendar_groups(groups, codes):
 
 
 def calendar_timezone(entry: dict, key: str = "timezone") -> str | None:
-    """Return optional metadata, rejecting invalid declarations."""
+    """Return optional metadata, rejecting invalid declarations.
+
+    Args:
+        entry: Mapping containing optional timezone metadata.
+        key: Metadata key to inspect.
+
+    Returns:
+        The timezone identifier, or None when absent.
+
+    Raises:
+        ValueError: If the declared timezone is invalid.
+    """
     if key not in entry:
         return None
     value = entry[key]
@@ -130,7 +190,16 @@ def calendar_timezone(entry: dict, key: str = "timezone") -> str | None:
 
 
 def slice_calendar(frame: pd.DataFrame, start: str, end: str) -> pd.DataFrame:
-    """Apply bounds separately so offset-bearing endpoints can cross DST."""
+    """Apply bounds separately so offset-bearing endpoints can cross DST.
+
+    Args:
+        frame: Frame indexed by calendar timestamps.
+        start: Inclusive lower bound.
+        end: Inclusive upper bound.
+
+    Returns:
+        The frame restricted to the requested calendar window.
+    """
     return frame.loc[start:].loc[:end]
 
 

@@ -275,12 +275,14 @@ class BacktestConfigSchema(BaseModel):
             # Walk-forward keeps a date-only input start and uses an exact,
             # offset-bearing bar for its cutoff. Compare that date in the
             # cutoff's local calendar, without discarding an instant boundary.
-            if start.tz is None and len(self.start_date) == 10:
+            if start.tz is None and re.fullmatch(r"\d{4}-\d{2}-\d{2}", self.start_date):
                 start = start.tz_localize(end.tz)
-            elif end.tz is None and len(self.end_date) == 10:
+            elif end.tz is None and re.fullmatch(r"\d{4}-\d{2}-\d{2}", self.end_date):
                 end = (end + pd.Timedelta(days=1) - pd.Timedelta(nanoseconds=1)).tz_localize(
                     start.tz
                 )
+        if (start.tz is None) != (end.tz is None):
+            raise ValueError("start_date and end_date must both have timezones when using timed bounds")
         if start > end:
             raise ValueError(
                 f"start_date ({self.start_date}) must be <= end_date ({self.end_date})"

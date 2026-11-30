@@ -26,6 +26,13 @@ def test_engine_price_snapshot_can_be_frozen_across_dst(tmp_path, timezone):
     _, manifest, calendar, _ = freeze_run(root, tmp_path / "study")
     assert manifest.is_file()
     assert calendar.tolist() == dates.tolist()
+    if timezone == "America/New_York":
+        card_path = root / "run_card.json"
+        card = json.loads(card_path.read_text())
+        card.pop("calendar_timezones")
+        card_path.write_text(json.dumps(card))
+        with pytest.raises(ValueError, match="rerun.*baseline"):
+            freeze_run(root, tmp_path / "legacy-study")
 
 @pytest.mark.parametrize("start", ["2026-03-08 01:55", "2026-11-01 01:55"])
 def test_hourly_strategy_replays_across_dst(tmp_path, monkeypatch, start):
@@ -91,8 +98,10 @@ def test_calendar_reader_legacy_and_metadata_validation():
     from backtest.frozen import read_calendar_csv
 
     raw = b"timestamp,value\n2026-03-08 01:55:00-05:00,0.12345678901234566\n2026-03-08 03:00:00-04:00,0.2\n"
-    frame = read_calendar_csv(raw)
-    assert str(frame.index.tz) == "UTC"
+    with pytest.raises(ValueError, match="rerun.*baseline"):
+        read_calendar_csv(raw)
+    frame = read_calendar_csv(raw, "America/New_York")
+    assert str(frame.index.tz) == "America/New_York"
     assert frame.iloc[0, 0] == 0.12345678901234566
     for zone in ("invalid/zone", "America/New_York"):
         with pytest.raises(ValueError):
@@ -101,6 +110,11 @@ def test_calendar_reader_legacy_and_metadata_validation():
         read_calendar_csv(raw, "invalid/zone")
     assert read_calendar_csv(b"timestamp,value\n2026-01-01,1\n").index.tz is None
     assert read_calendar_csv(b"timestamp,value\n2026-01-01 00:00:00+08:00,1\n").index[0].hour == 0
+    fixed = read_calendar_csv(
+        b"timestamp,value\n2026-01-01 00:00:00+08:00,1\n2026-01-01 00:00:00.123456789+08:00,2\n"
+    )
+    assert fixed.index[0].hour == 0
+    assert fixed.index[1].nanosecond == 789
 
 
 @pytest.mark.parametrize("zones", [(None, None), ("America/New_York", "America/New_York"), ("America/New_York", "Asia/Hong_Kong"), (None, "America/New_York")])
@@ -175,6 +189,11 @@ def test_fixed_offset_engine_freeze_replay(tmp_path, monkeypatch, kind):
     ("2026-03-09T00:00:00-04:00", "2026-03-08", False),
     ("2026-11-01T01:55:00-04:00", "2026-11-01T01:00:00-05:00", True),
     ("2026-11-01T01:00:00-05:00", "2026-11-01T01:55:00-04:00", False),
+    ("2026-03-08 01:00", "2026-03-08T03:00:00-04:00", False),
+    ("2026-03-08T01:00:00-05:00", "2026-03-08 03:00", False),
+    ("2026-03-08", "2026-03-08 03:00", True),
+    ("2026-13-01", "2026-03-08T03:00:00-04:00", False),
+    ("2026-03-08T03:00:00-04:00", "2026-02-30", False),
 ])
 def test_frozen_config_date_boundaries(start, end, valid):
     from backtest.runner import BacktestConfigSchema
@@ -185,6 +204,17 @@ def test_frozen_config_date_boundaries(start, end, valid):
     else:
         with pytest.raises(ValueError):
             BacktestConfigSchema(**config)
+
+
+@pytest.mark.parametrize("start,end", [
+    ("2026-03-08 01:00", "2026-03-08T03:00:00-04:00"),
+    ("2026-03-08T01:00:00-05:00", "2026-03-08 03:00"),
+])
+def test_non_frozen_mixed_timed_bounds_raise_value_error(start, end):
+    from backtest.runner import BacktestConfigSchema
+
+    with pytest.raises(ValueError, match="timezones"):
+        BacktestConfigSchema(codes=["AAPL.US"], start_date=start, end_date=end)
 
 
 def test_equal_offsets_with_distinct_zone_objects_replay_engine_calendar(tmp_path, monkeypatch):

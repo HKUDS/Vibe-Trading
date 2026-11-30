@@ -1053,8 +1053,7 @@ class BaseEngine(ABC):
         opt_fn = _load_optimizer(config)
         from backtest.frozen import calendar_timezone_groups, validate_calendar_groups
         groups = validate_calendar_groups(getattr(loader, "calendar_timezone_groups", None), data_map)
-        if groups is None:
-            groups = calendar_timezone_groups(data_map)
+        saved_groups = groups if groups is not None else calendar_timezone_groups(data_map)
         dates, close_df, close_val_df, target_pos, ret_df = _align(
             data_map, signal_map, valid_codes, optimizer=opt_fn, calendar_groups=groups,
         )
@@ -1326,7 +1325,7 @@ class BaseEngine(ABC):
             unsupported_calendar_timezones=[
                 path for path, zone in serialized_zones.items() if zone is None
             ],
-            calendar_timezone_groups=groups,
+            calendar_timezone_groups=saved_groups,
             tool_traces=[
                 {
                     "tool": "backtest",
