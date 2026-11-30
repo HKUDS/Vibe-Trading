@@ -158,6 +158,8 @@ def test_real_child_is_killed_at_deadline():
     "status,coverage,exit_code",
     [
         ("healthy", [], 0),
+        ("region_blocked", [], 0),
+        ("unreachable", [], 1),
         ("unavailable", [], 1),
         ("missing_dependency", [], 1),
         ("healthy", ["unmapped:new"], 1),
@@ -181,6 +183,7 @@ def test_lane_exit_and_report(monkeypatch, tmp_path, status, coverage, exit_code
     "payload,status",
     [
         ('{"status":"healthy","rows":2}', "healthy"),
+        ('{"status":"region_blocked","reason":"http_451_restricted_location"}', "region_blocked"),
         ('{"status":"stale","reason":"last_bar_too_old"}', "stale"),
         ('{"status":"unavailable","reason":"availability_probe_failed"}', "unavailable"),
         ('{"status":"unreachable","reason":"network_error"}', "unreachable"),
@@ -481,3 +484,56 @@ def test_real_tencent_warning_path_redacts_a_structured_exception(monkeypatch, m
     assert result["attempts"] == 2
     assert "synthetic" not in json.dumps(result)
     assert "<redacted>" in result["evidence"][0]
+
+
+# Binance's reply to a GitHub-hosted runner on 2026-11-30 (run 46353320615).
+_BINANCE_451 = (
+    "CCXT failed for BTC-USDT: ccxt fetch for BTC/USDT failed after 4 attempt(s): binance GET "
+    "https://api.binance.com/api/v3/klines 451 { \"code\": 0, \"msg\": \"Service unavailable from a "
+    "restricted location according to 'b. Eligibility' in https://www.binance.com/en/terms\" }"
+)
+
+
+def _failing_fetch(message):
+    def fetch(self, codes, start, end, *, interval):
+        logging.getLogger("backtest.loaders.ccxt_loader").warning(message)
+        raise requests.exceptions.ConnectionError("boom")
+
+    return fetch
+
+
+def test_a_region_refusal_is_reported_without_failing_the_lane(monkeypatch):
+    _stub_loader(monkeypatch, "binance", fetch=_failing_fetch(_BINANCE_451))
+    result = health.probe("binance", TODAY)
+    assert result["status"] == "region_blocked"
+    assert result["reason"] == "http_451_restricted_location"
+    assert result["attempts"] == 2
+    assert "restricted location" in result["evidence"][0]
+    assert result["status"] in health.PASSING_STATUSES
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "binance GET <url> 451 Unavailable For Legal Reasons",
+        "binance GET <url> 403 Service unavailable from a restricted location",
+        "binance GET <url> 4510 restricted location",
+        "binance GET <url> 503 Service Unavailable",
+    ],
+    ids=["451-without-phrase", "phrase-without-451", "451-inside-a-number", "plain-outage"],
+)
+def test_anything_short_of_a_region_refusal_still_fails(monkeypatch, message):
+    _stub_loader(monkeypatch, "binance", fetch=_failing_fetch(message))
+    result = health.probe("binance", TODAY)
+    assert result["status"] == "unreachable"
+    assert result["status"] not in health.PASSING_STATUSES
+
+
+def test_a_region_refusal_on_one_source_does_not_hide_another_failure(monkeypatch, tmp_path):
+    output = tmp_path / "report.json"
+    monkeypatch.setattr(health.sys, "argv", ["health", "--output", str(output)])
+    monkeypatch.setattr(health, "CANARY_SYMBOLS", {"binance": "BTC-USDT", "stooq": "AAPL.US"})
+    monkeypatch.setattr(health, "coverage_errors", lambda: [])
+    statuses = {"binance": "region_blocked", "stooq": "invalid"}
+    monkeypatch.setattr(health, "run_source", lambda source, *args: {"source": source, "status": statuses[source]})
+    assert health.main() == 1

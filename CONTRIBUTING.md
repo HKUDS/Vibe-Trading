@@ -372,8 +372,13 @@ validation metadata, never returned bars, raw exceptions, or account settings.
 
 Missing dependencies, unavailable endpoints, connection failures, malformed
 OHLCV, and bars older than 14 days fail the health lane; none become passing
-skips. A failed lane is an investigation signal, not proof the provider itself
-is broken: runner geography, holidays and upstream changes need checking.
+skips. The one exception is a venue that refuses the runner's region: a
+loader warning carrying both HTTP 451 and "restricted location" (Binance and
+the ccxt probe, which reaches Binance, from GitHub's US runners) reports
+`region_blocked` with that evidence and does not fail the lane. Any other
+failure from the same source still does. A failed lane is an investigation
+signal, not proof the provider itself is broken: holidays and upstream changes
+need checking.
 The 14-day window is a coarse freshness alarm, not a market-calendar guarantee.
 Reports are retained for 30 days. No authenticated source or broker order path
 is exercised.
