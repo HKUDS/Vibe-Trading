@@ -57,7 +57,8 @@ def read_calendar_csv(raw: bytes, timezone: str | None = None) -> pd.DataFrame:
         The frame with its original calendar when recoverable.
 
     Raises:
-        ValueError: If the calendar is invalid or its timezone cannot be recovered.
+        ValueError: If the calendar is invalid, or mixed offsets lack timezone
+            metadata. Rerun the baseline backtest to record that metadata.
     """
     frame = pd.read_csv(io.BytesIO(raw), index_col=0, parse_dates=True, float_precision="round_trip")
     index = frame.index
@@ -78,7 +79,7 @@ def read_calendar_csv(raw: bytes, timezone: str | None = None) -> pd.DataFrame:
             if timezone is None and len(offsets) > 1:
                 raise _MissingCalendarTimezone
             index = pd.DatetimeIndex(pd.to_datetime(text_index, format="ISO8601", utc=True))
-            if timezone is None:
+            if timezone is None and timestamps:
                 index = index.tz_convert(timestamps[0].tz)
 
         if index.hasnans or not index.is_unique:

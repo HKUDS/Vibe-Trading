@@ -94,6 +94,15 @@ def test_calendar_reader_rejects_invalid_calendars(index):
         read_calendar_csv(raw)
 
 
+def test_calendar_reader_accepts_empty_legacy_calendar_for_caller_validation():
+    from backtest.frozen import read_calendar_csv
+
+    frame = read_calendar_csv(b"timestamp,value\n")
+
+    assert frame.empty
+    assert isinstance(frame.index, pd.DatetimeIndex)
+
+
 def test_calendar_reader_legacy_and_metadata_validation():
     from backtest.frozen import read_calendar_csv
 
