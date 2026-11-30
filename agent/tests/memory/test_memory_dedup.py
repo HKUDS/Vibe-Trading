@@ -182,3 +182,27 @@ class TestRejectedWriteDoesNotPoisonDedup:
         result = pm.add("Prefer concise summaries", "Keep answers short.", memory_type="user")
 
         assert isinstance(result, Path)
+
+
+class TestFailedWriteDoesNotPoisonDedup:
+    """A write that fails on disk must not block the retry."""
+
+    def test_retry_after_failed_write_is_saved(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("VT_MEMORY_QUALITY", "1")
+        pm = PersistentMemory(memory_dir=tmp_path)
+        original_write_text = Path.write_text
+        calls = {"n": 0}
+
+        def flaky_write_text(self, *args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise OSError("disk full")
+            return original_write_text(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "write_text", flaky_write_text)
+        with pytest.raises(Exception):
+            pm.add("Retry Note", "body", description="retry desc")
+
+        result = pm.add("Retry Note", "body", description="retry desc")
+
+        assert isinstance(result, Path)

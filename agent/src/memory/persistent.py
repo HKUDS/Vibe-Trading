@@ -581,69 +581,74 @@ class PersistentMemory:
             f"---\n\n"
             f"{clean_content}"
         )
-        with memory_lock(self._dir) as acquired:
-            if not acquired:
-                logger.warning(
-                    "add(%s): lock timeout, best-effort write", stripped_name
-                )
-            path.write_text(frontmatter, encoding="utf-8")
-            # path.relative_to(self._dir), not path.name: under
-            # VT_MEMORY_HIERARCHY the file lives at
-            # "{memory_type}/{slug}.md", so path.name alone is just
-            # "{slug}.md" -- identical for two entries sharing a title but
-            # different memory_type. That collapsed _update_index's match
-            # key, so the second add() silently overwrote the first
-            # entry's row instead of keeping both, per #1525's intent.
-            index_key = path.relative_to(self._dir).as_posix()
-            self._update_index(stripped_name, index_key, description or stripped_name)
-
-            if get_env_config().memory.links_enabled:
-                try:
-                    from src.memory.semantic_links import SemanticLinker, _tokenize_for_bm25
-                    linker = SemanticLinker(self._dir)
-                    all_entries = self._scan_entries()
-                    new_entry = next((e for e in all_entries if e.path == path), None)
-                    if new_entry:
-                        entry_tokens = _tokenize_for_bm25(
-                            f"{new_entry.title} {new_entry.description} {new_entry.body}"
-                        )
-                        # Same key as the index row above, for the same
-                        # reason: under hierarchy mode two entries sharing a
-                        # title have the same path.name, so keying the link
-                        # graph by it made discover_links() drop the OTHER
-                        # entry as "self" and mint an ambiguous target.
-                        all_entries_data = [
-                            (e.path.relative_to(self._dir).as_posix(),
-                             _tokenize_for_bm25(
-                                 f"{e.title} {e.description} {e.body}"
-                             ))
-                            for e in all_entries if e.path != path
-                        ]
-                        links = linker.discover_links(
-                            entry_title=new_entry.path.relative_to(
-                                self._dir
-                            ).as_posix(),
-                            entry_tokens=entry_tokens,
-                            all_entries_data=all_entries_data,
-                        )
-                        if links:
-                            linker.save_relations(path, links)
-                except Exception:
-                    logger.debug("semantic link discovery failed", exc_info=True)
-
-            if get_env_config().memory.fts_index_enabled:
-                try:
-                    from src.memory.search_index import get_shared_index
-                    index = get_shared_index()
-                    index.index_entry(
-                        entry_id=entry_id,
-                        title=safe_name,
-                        description=safe_desc,
-                        keywords="",
-                        body=clean_content,
+        recorded_hash = content_hash(name, description, content)
+        try:
+            with memory_lock(self._dir) as acquired:
+                if not acquired:
+                    logger.warning(
+                        "add(%s): lock timeout, best-effort write", stripped_name
                     )
-                except Exception:
-                    logger.debug("FTS5 index_entry failed", exc_info=True)
+                path.write_text(frontmatter, encoding="utf-8")
+                # path.relative_to(self._dir), not path.name: under
+                # VT_MEMORY_HIERARCHY the file lives at
+                # "{memory_type}/{slug}.md", so path.name alone is just
+                # "{slug}.md" -- identical for two entries sharing a title but
+                # different memory_type. That collapsed _update_index's match
+                # key, so the second add() silently overwrote the first
+                # entry's row instead of keeping both, per #1525's intent.
+                index_key = path.relative_to(self._dir).as_posix()
+                self._update_index(stripped_name, index_key, description or stripped_name)
+
+                if get_env_config().memory.links_enabled:
+                    try:
+                        from src.memory.semantic_links import SemanticLinker, _tokenize_for_bm25
+                        linker = SemanticLinker(self._dir)
+                        all_entries = self._scan_entries()
+                        new_entry = next((e for e in all_entries if e.path == path), None)
+                        if new_entry:
+                            entry_tokens = _tokenize_for_bm25(
+                                f"{new_entry.title} {new_entry.description} {new_entry.body}"
+                            )
+                            # Same key as the index row above, for the same
+                            # reason: under hierarchy mode two entries sharing a
+                            # title have the same path.name, so keying the link
+                            # graph by it made discover_links() drop the OTHER
+                            # entry as "self" and mint an ambiguous target.
+                            all_entries_data = [
+                                (e.path.relative_to(self._dir).as_posix(),
+                                 _tokenize_for_bm25(
+                                     f"{e.title} {e.description} {e.body}"
+                                 ))
+                                for e in all_entries if e.path != path
+                            ]
+                            links = linker.discover_links(
+                                entry_title=new_entry.path.relative_to(
+                                    self._dir
+                                ).as_posix(),
+                                entry_tokens=entry_tokens,
+                                all_entries_data=all_entries_data,
+                            )
+                            if links:
+                                linker.save_relations(path, links)
+                    except Exception:
+                        logger.debug("semantic link discovery failed", exc_info=True)
+
+                if get_env_config().memory.fts_index_enabled:
+                    try:
+                        from src.memory.search_index import get_shared_index
+                        index = get_shared_index()
+                        index.index_entry(
+                            entry_id=entry_id,
+                            title=safe_name,
+                            description=safe_desc,
+                            keywords="",
+                            body=clean_content,
+                        )
+                    except Exception:
+                        logger.debug("FTS5 index_entry failed", exc_info=True)
+        except BaseException:
+            self._recent_hashes.pop(recorded_hash, None)
+            raise
         return path
 
     def remove(self, name: str, memory_type: str | None = None) -> bool:
