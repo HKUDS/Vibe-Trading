@@ -272,11 +272,13 @@ def test_strict_perpetual_fetch_without_artifact_fails_closed_before_any_call(mo
 
     from backtest.loaders.ccxt_loader import DataLoader
 
-    with pytest.raises(ValueError, match="requires a maintenance-bracket artifact"):
+    with pytest.raises(ValueError, match="requires a maintenance-bracket artifact") as exc_info:
         DataLoader().fetch(
             ["BTC-USDT-PERP"], "2024-01-01", "2024-01-01", interval="1H",
             require_brackets=True,
         )
+    assert "does not fetch authenticated brackets live" in str(exc_info.value)
+    assert "DataLoader.fetch(bracket_artifacts={code: artifact})" in str(exc_info.value)
     assert exchange.calls == []
 
 

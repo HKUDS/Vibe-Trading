@@ -300,7 +300,11 @@ class DataLoader:
                     if require_brackets and artifact is None:
                         raise ValueError(
                             f"strict margin-risk fetch for {ccxt_symbol} requires a "
-                            "maintenance-bracket artifact"
+                            "maintenance-bracket artifact, but none was supplied. This loader "
+                            "does not fetch authenticated brackets live: "
+                            "binanceusdm.fetch_leverage_tiers requires a Binance API key "
+                            "this backtest path does not carry. Pass a validated artifact via "
+                            "DataLoader.fetch(bracket_artifacts={code: artifact})."
                         )
                     if artifact is not None:
                         brackets = _validate_bracket_artifact(
@@ -346,24 +350,8 @@ class DataLoader:
     @classmethod
     def _fetch_perpetual(
         cls, exchange, symbol: str, timeframe: str, since_ms: int, end_ms: int,
-        *, bracket_artifact: dict | None = None, require_brackets: bool = False,
     ) -> pd.DataFrame:
-        """Fetch aligned trade-price and mark-price candles for one USD-M swap.
-
-        Maintenance brackets are never fetched live (see
-        ``_validate_bracket_artifact``): they're attached only when the caller
-        supplies a validated artifact. A strict caller (``require_brackets``)
-        fails closed before any network call when no artifact is supplied.
-        """
-        if require_brackets and bracket_artifact is None:
-            raise ValueError(
-                f"strict margin-risk fetch for {symbol} requires a maintenance-bracket "
-                "artifact, but none was supplied. This loader does not perform a live "
-                "authenticated bracket fetch (binanceusdm.fetch_leverage_tiers requires "
-                "a Binance API key this backtest path does not carry) — pass a validated "
-                "artifact via DataLoader.fetch(bracket_artifacts={code: artifact})."
-            )
-
+        """Fetch aligned trade-price, mark-price and funding data for one USD-M swap."""
         trade = cls._fetch_one(exchange, symbol, timeframe, since_ms, end_ms)
         mark = cls._fetch_one(
             exchange,
@@ -399,12 +387,6 @@ class DataLoader:
             result.loc[aligned, "funding_rate"] = funding.loc[aligned, "funding_rate"]
             result.loc[aligned, "funding_settlement_time"] = aligned
 
-        if bracket_artifact is not None:
-            brackets, version = _validate_bracket_artifact(
-                bracket_artifact, expected_symbol=symbol
-            )
-            result["maintenance_brackets"] = json.dumps(brackets)
-            result["maintenance_bracket_version"] = version
         return result
 
     @staticmethod
