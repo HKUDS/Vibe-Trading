@@ -209,7 +209,7 @@ vibe-trading alpha bench --zoo gtja191 --universe csi300 --period 2018-2025 --to
 | 市場 | 取得順 |
 |---|---|
 | 中国A株・香港株 | まず Tencent、足が欠けていれば Eastmoney、その後は市場別の設定順です。 |
-| 米国株 | Yahoo、Stooq、Sina の順に試します。 |
+| 米国株 | Yahoo、Sina の順に試します。 |
 | 暗号資産 | まず OKX、Binance、CCXT を試します。 |
 | 先物 | 中国の銘柄は AKShare またはローカルの足を使用。その他の国の先物はローカルデータを用意します。 |
 

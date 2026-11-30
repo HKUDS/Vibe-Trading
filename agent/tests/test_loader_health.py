@@ -49,6 +49,15 @@ def test_retired_mootdx_is_excluded_with_reason_not_canaried():
     assert health.coverage_errors() == []
 
 
+def test_retired_stooq_is_excluded_with_reason_not_canaried():
+    """stooq left the canary set when stooq.com began answering every scripted
+    client with a JavaScript bot challenge; it stays visible as an exclusion."""
+    assert "stooq" not in health.CANARY_SYMBOLS
+    reason = health.EXCLUDED_PUBLIC_SOURCES.get("stooq")
+    assert reason and "bot challenge" in reason
+    assert health.coverage_errors() == []
+
+
 def test_new_loader_cannot_silently_disappear(monkeypatch):
     from backtest.loaders.registry import LOADER_REGISTRY
 
@@ -250,31 +259,31 @@ def test_empty_frame_carries_the_loaders_own_reason(monkeypatch):
     """A blocked source must not report as a bare broken loader (#1621 item 2)."""
 
     def fetch(self, codes, start, end, *, interval):
-        logging.getLogger("backtest.loaders.stooq_loader").warning(
-            "stooq is serving an anti-bot challenge page instead of CSV data; "
+        logging.getLogger("backtest.loaders.sina_loader").warning(
+            "sina is serving an anti-bot challenge page instead of CSV data; "
             "treating it as unavailable for the rest of this process."
         )
         return {}
 
-    _stub_loader(monkeypatch, "stooq", fetch=fetch)
-    result = health.probe("stooq", TODAY)
+    _stub_loader(monkeypatch, "sina", fetch=fetch)
+    result = health.probe("sina", TODAY)
     assert result["status"] == "invalid" and result["reason"] == "empty_frame"
     assert result["evidence"] == [
-        "stooq is serving an anti-bot challenge page instead of CSV data; "
+        "sina is serving an anti-bot challenge page instead of CSV data; "
         "treating it as unavailable for the rest of this process."
     ]
 
 
 def test_loader_evidence_is_sanitized(monkeypatch):
     def fetch(self, codes, start, end, *, interval):
-        logging.getLogger("backtest.loaders.stooq_loader").warning(
+        logging.getLogger("backtest.loaders.sina_loader").warning(
             "GET https://api.example.com/v3/klines failed for /home/runner/.cache/vibe "
             "with api_key=abc123 from \\\\fileserver\\share"
         )
         return {}
 
-    _stub_loader(monkeypatch, "stooq", fetch=fetch)
-    result = health.probe("stooq", TODAY)
+    _stub_loader(monkeypatch, "sina", fetch=fetch)
+    result = health.probe("sina", TODAY)
     report = json.dumps(result)
     assert "evidence" not in result
     assert (
@@ -351,14 +360,14 @@ def test_sanitizer_drops_a_body_it_cannot_classify():
 
 def test_evidence_is_capped_and_deduplicated(monkeypatch):
     def fetch(self, codes, start, end, *, interval):
-        logger = logging.getLogger("backtest.loaders.stooq_loader")
+        logger = logging.getLogger("backtest.loaders.sina_loader")
         for index in range(5):
             logger.warning("attempt %s failed", index)
         logger.warning("attempt 0 failed")
         return {}
 
-    _stub_loader(monkeypatch, "stooq", fetch=fetch)
-    evidence = health.probe("stooq", TODAY)["evidence"]
+    _stub_loader(monkeypatch, "sina", fetch=fetch)
+    evidence = health.probe("sina", TODAY)["evidence"]
     assert evidence == ["attempt 0 failed", "attempt 1 failed", "attempt 2 failed"]
     assert len(evidence) == health.MAX_EVIDENCE
 
@@ -372,8 +381,8 @@ def test_healthy_probe_carries_no_evidence_even_when_the_loader_warns(monkeypatc
         )
         return {codes[0]: frame()}
 
-    _stub_loader(monkeypatch, "stooq", fetch=fetch)
-    result = health.probe("stooq", TODAY)
+    _stub_loader(monkeypatch, "sina", fetch=fetch)
+    result = health.probe("sina", TODAY)
     assert result["status"] == "healthy" and result["attempts"] == 1
     assert "evidence" not in result
 
@@ -390,8 +399,8 @@ def test_another_loggers_warning_is_not_evidence(monkeypatch):
         logging.getLogger("urllib3.connectionpool").warning("Retrying after connection break")
         return {}
 
-    _stub_loader(monkeypatch, "stooq", fetch=fetch)
-    assert "evidence" not in health.probe("stooq", TODAY)
+    _stub_loader(monkeypatch, "sina", fetch=fetch)
+    assert "evidence" not in health.probe("sina", TODAY)
 
 
 def test_evidence_survives_the_parent_report(monkeypatch):
@@ -400,7 +409,7 @@ def test_evidence_survives_the_parent_report(monkeypatch):
 
     payload = (
         '{"status":"invalid","reason":"empty_frame","attempts":2,'
-        '"evidence":["stooq is serving an anti-bot challenge page instead of CSV data"]}'
+        '"evidence":["sina is serving an anti-bot challenge page instead of CSV data"]}'
     )
 
     def child(command, **kwargs):
@@ -408,13 +417,13 @@ def test_evidence_survives_the_parent_report(monkeypatch):
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(health.subprocess, "run", child)
-    assert health.run_source("stooq", TODAY, 1) == {
-        "source": "stooq",
+    assert health.run_source("sina", TODAY, 1) == {
+        "source": "sina",
         "symbol": "AAPL.US",
         "status": "invalid",
         "reason": "empty_frame",
         "attempts": 2,
-        "evidence": ["stooq is serving an anti-bot challenge page instead of CSV data"],
+        "evidence": ["sina is serving an anti-bot challenge page instead of CSV data"],
     }
 
 
@@ -532,8 +541,8 @@ def test_anything_short_of_a_region_refusal_still_fails(monkeypatch, message):
 def test_a_region_refusal_on_one_source_does_not_hide_another_failure(monkeypatch, tmp_path):
     output = tmp_path / "report.json"
     monkeypatch.setattr(health.sys, "argv", ["health", "--output", str(output)])
-    monkeypatch.setattr(health, "CANARY_SYMBOLS", {"binance": "BTC-USDT", "stooq": "AAPL.US"})
+    monkeypatch.setattr(health, "CANARY_SYMBOLS", {"binance": "BTC-USDT", "sina": "AAPL.US"})
     monkeypatch.setattr(health, "coverage_errors", lambda: [])
-    statuses = {"binance": "region_blocked", "stooq": "invalid"}
+    statuses = {"binance": "region_blocked", "sina": "invalid"}
     monkeypatch.setattr(health, "run_source", lambda source, *args: {"source": source, "status": statuses[source]})
     assert health.main() == 1
