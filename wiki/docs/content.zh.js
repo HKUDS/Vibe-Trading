@@ -578,7 +578,7 @@ vibe-trading --swarm-retry RUN_ID --swarm-resume   # 保留已完成的任务</c
                 <thead><tr><th>市场</th><th>回退顺序</th></tr></thead>
                 <tbody>
                   <tr><td>A 股</td><td>tencent、eastmoney、baostock、akshare、tushare、local</td></tr>
-                  <tr><td>美股</td><td>yahoo、stooq、sina、eastmoney、yfinance、tiingo、fmp、finnhub、alphavantage、longbridge、akshare、local</td></tr>
+                  <tr><td>美股</td><td>yahoo、sina、eastmoney、yfinance、tiingo、fmp、finnhub、alphavantage、longbridge、akshare、local</td></tr>
                   <tr><td>港股</td><td>tencent、eastmoney、yahoo、futu、akshare、yfinance、tushare、longbridge、local</td></tr>
                   <tr><td>印度</td><td>yahoo、yfinance、india_broker、local</td></tr>
                   <tr><td>韩国</td><td>pykrx、yahoo、yfinance、local</td></tr>

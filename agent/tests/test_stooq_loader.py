@@ -325,14 +325,13 @@ class TestChallengePageDetection:
         assert not stooq_loader._looks_like_challenge_page("N/D\n")
 
 
-class TestChallengeWarningNamesRealOverride:
+class TestChallengeWarningAdviceIsExecutable:
     """The remediation advice must be executable as written (#1315 follow-up).
 
-    The warning tells the operator how to route around a challenge-blocked
-    stooq. Both halves of that advice are load-bearing: the env var has to be
-    the one ``registry`` actually reads, and the suggested edit has to survive
-    ``is_valid_source_order``. Pin them to the registry so the message cannot
-    drift away from the code again.
+    It once named an env var nothing read, then a reordering the registry
+    rejected. Since stooq left the default chain (2026-11-30) a request reaches
+    it only by naming it, so the advice is to name another source; pin those
+    names to the chain so the message cannot drift away from the code again.
     """
 
     _CHALLENGE_HTML = (
@@ -351,38 +350,27 @@ class TestChallengeWarningNamesRealOverride:
             stooq_loader.DataLoader().fetch(["AAPL.US"], "2024-01-01", "2024-01-31")
         return next(r.message for r in caplog.records if "anti-bot challenge" in r.message)
 
-    def test_warning_names_the_env_var_registry_reads(self, monkeypatch, caplog):
-        """A substring check would pass on ``VIBE_TRADING_MARKET_DATA_ORDER_*``.
-
-        That name is not read anywhere, so following the advice is a silent
-        no-op. Compare whole tokens: any env-var-shaped word mentioning the
-        override must *be* the prefix, not merely contain it.
-        """
-        import re
-
-        from backtest.loaders.registry import source_order_env_var
-
-        message = self._warning(monkeypatch, caplog)
-        prefix = source_order_env_var("us_equity").rsplit("US_EQUITY", 1)[0]
-
-        named = [t for t in re.findall(r"[A-Z][A-Z0-9_]*", message) if "MARKET_DATA_ORDER" in t]
-        assert named, f"warning names no override variable at all: {message!r}"
-        for token in named:
-            assert token.startswith(prefix), (
-                f"{token!r} is not read by the config layer; the real prefix is {prefix!r}"
-            )
-
-    def test_warning_does_not_advise_dropping_a_source(self, monkeypatch, caplog):
-        """``is_valid_source_order`` rejects a chain with a source removed."""
+    def test_warning_does_not_advise_an_override_the_registry_rejects(self, monkeypatch, caplog):
+        """stooq is in no default chain, so an override naming it is not a
+        permutation and ``is_valid_source_order`` rejects it; the warning must
+        not send the operator there."""
         from backtest.loaders.registry import get_default_source_order, is_valid_source_order
 
-        without_stooq = [s for s in get_default_source_order("us_equity") if s != "stooq"]
-        assert not is_valid_source_order("us_equity", without_stooq)
+        assert not is_valid_source_order("us_equity", get_default_source_order("us_equity") + ["stooq"])
+        message = self._warning(monkeypatch, caplog)
+        assert "MARKET_DATA_ORDER" not in message, message
+
+    def test_warning_names_sources_a_request_can_use_instead(self, monkeypatch, caplog):
+        """The alternatives it names must be ones the US chain actually walks."""
+        import re
+
+        from backtest.loaders.registry import get_default_source_order
 
         message = self._warning(monkeypatch, caplog)
-        assert "drop stooq" not in message.lower(), (
-            f"advice is rejected by is_valid_source_order: {message!r}"
-        )
+        named = re.findall(r'source="([a-z_]+)"', message)
+        assert named, message
+        chain = get_default_source_order("us_equity")
+        assert all(name == "auto" or name in chain for name in named), (named, chain)
 
 
 # ---------------------------------------------------------------------------
