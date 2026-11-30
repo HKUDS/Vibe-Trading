@@ -94,7 +94,8 @@ filing. Add `item` to select the first matching SEC item, such as `1A` or
 The response's `data.filing` holds the form, filing date, accession number
 and original SEC document URL. Each entry in `data.excerpts` contains visible
 body text and the nearest recognized heading. Printed form-and-page footers
-are skipped. Long paragraphs continue in passages of up to 700 characters.
+are skipped. Long paragraphs continue in passages of up to 700 characters,
+with sentence and word boundaries preserved where possible.
 
 Each page contains up to four passages in document order. When
 `data.truncated` is true, call the tool again with the same ticker, accession

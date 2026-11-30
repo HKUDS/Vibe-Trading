@@ -209,6 +209,15 @@ def test_long_unbroken_text_can_be_reassembled_across_pages():
     assert "".join(e["text"] for e in first["excerpts"] + last["excerpts"]) == text
 
 
+def test_near_limit_paragraph_breaks_between_sentences():
+    first = "Earlier " + "orders " * 48 + "declined."
+    second = "Later " + "deliveries " * 31 + "recovered in the future."
+    paragraph = f"{first} {second}"
+    assert 700 < len(paragraph) < 740
+    page = extract_excerpts(f"<p>{paragraph}</p>")
+    assert [e["text"] for e in page["excerpts"]] == [first, second]
+
+
 def test_unlinked_contents_row_and_inline_item_reference_are_not_body_headings():
     html = (
         "<table><tr><td><div>Item 1A.</div></td><td>Risk Factors</td><td>12</td></tr></table>"

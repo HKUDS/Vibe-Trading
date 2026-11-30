@@ -49,6 +49,7 @@ _HIDDEN_STYLE = re.compile(
 _MAX_HEADING = 160
 _MAX_EXCERPTS = 4
 _PASSAGE_CHARS = 700
+_SENTENCE_BREAK = re.compile(r"""[.!?]["'”’)\]]* (?=[A-Z0-9"'“‘(])""")
 _CONTROLS = str.maketrans({i: " " for i in range(32)})
 _PAGE_FOOTER = re.compile(
     r"(?:[^|]+\|\s*(?:\d{4}\s+)?(?:Form\s+[\w ./-]+|(?:10-[KQ]|8-K|20-F|40-F)(?:/A)?)"
@@ -182,11 +183,22 @@ def _blocks(html: str) -> Iterator[tuple[str, bool, bool]]:
 
 
 def _passages(text: str) -> Iterator[str]:
-    """Split a normalized body block at word boundaries when possible."""
+    """Split long paragraphs into citable passages, preferring complete sentences."""
     start = 0
     while len(text) - start > _PASSAGE_CHARS:
         end = start + _PASSAGE_CHARS
-        space = text.rfind(" ", start, end + 1)
+        # Balance the final pair so a few trailing words do not consume a slot.
+        target = min(end, start + (len(text) - start) // 2)
+        breaks = _SENTENCE_BREAK.finditer(text, (start + target) // 2, end + 2)
+        space = min(
+            (match.end() - 1 for match in breaks),
+            key=lambda position: abs(position - target),
+            default=-1,
+        )
+        if space < 0:
+            space = text.find(" ", target, end + 1)
+        if space < 0:
+            space = text.rfind(" ", start, end + 1)
         if space < 0:
             yield text[start:end]
             start = end
