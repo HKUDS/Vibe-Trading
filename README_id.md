@@ -66,18 +66,22 @@
 
 ## 📰 Berita
 
+- **2026-11-30** 🛠️ **Stooq keluar dari rantai default saham AS, plus perbaikan backtest, opsi, dan agen** — stooq.com kini membalas setiap permintaan skrip dengan halaman verifikasi JavaScript, bukan CSV, sehingga saham AS langsung beralih dari Yahoo ke Sina dan pemeriksaan kesehatan sumber data mingguan tidak lagi memeriksa Stooq. `source="stooq"` tetap bisa dipakai jika disebut secara eksplisit. [#2442](https://github.com/HKUDS/Vibe-Trading/pull/2442)
+  Atribusi faktor di Run Detail mempertahankan imbal hasil bar pembukaan benchmark, dan perbandingan Options Lab mempertahankan posisi saham bersama. Kontrak ketersediaan data NIFTY 100 kini melaporkan NSE, INR, dan Asia/Kolkata. `get_sec_filings` mematuhi ukuran halaman yang diminta, dan penilaian event RSSHub menghitung kata sentimen di samping tanda kutip melengkung dan tanda pisah. [#2432](https://github.com/HKUDS/Vibe-Trading/pull/2432) · [#2434](https://github.com/HKUDS/Vibe-Trading/pull/2434) · [#2397](https://github.com/HKUDS/Vibe-Trading/pull/2397) · [#2405](https://github.com/HKUDS/Vibe-Trading/pull/2405) · [#2392](https://github.com/HKUDS/Vibe-Trading/pull/2392)
+  Pencarian memori dengan indeks FTS mempertahankan kata kueri berhuruf Kiril, Arab, dan Ibrani. Alat baca-saja dijalankan lagi setelah penulisan alih-alih mengembalikan hasil usang, dan balasan kosong pada iterasi terakhir mendapat satu kesempatan lagi untuk memberikan jawaban akhir. **Sudah digabung ke `main`.** [#2424](https://github.com/HKUDS/Vibe-Trading/pull/2424) · [#2411](https://github.com/HKUDS/Vibe-Trading/pull/2411) · [#2423](https://github.com/HKUDS/Vibe-Trading/pull/2423)
+
 - **2026-11-29** **Perlindungan kode chat dan perbaikan label metrik** — Normalisasi LaTeX tidak lagi mengubah kode inline dengan beberapa backtick atau baris baru. Blok kode mengikuti panjang penanda pembuka dan hanya ditutup oleh penanda pada baris tersendiri; blok yang belum ditutup saat streaming tetap dilindungi.
   Label metrik bahasa Inggris dan Mandarin hanya membaca entri yang dideklarasikan, sehingga kunci tidak dikenal seperti `constructor` dan `toString` tetap berupa string yang terbaca. Logika perdagangan dan eksekusi tidak berubah. **Direncanakan untuk rilis pip berikutnya.** [#2425](https://github.com/HKUDS/Vibe-Trading/pull/2425)
 
 - **2026-11-28** 🛠️ **Kernel agen dibangun ulang dan sesi replay yang lebih aman** — Vibe-Trading kini memisahkan loop kernel generik dan runner alat dari aturan produk serta persistensi sesi. Sesi memakai satu `thread.jsonl` kanonis, mendukung input antrean, kompaksi, replay, migrasi sesi lama, pemulihan setelah restart, dan node Swarm berjalan sebagai giliran agen anak. CLI dipecah menjadi subperintah, sedangkan perilaku provider digerakkan oleh katalog. [#2398](https://github.com/HKUDS/Vibe-Trading/pull/2398)
   Shell Swarm dan backtest berjalan dalam pembatasan sistem operasi — Seatbelt di macOS, serta bwrap atau Landlock di Linux — sehingga kode yang dihasilkan tidak dapat membaca root runtime, kredensial, atau sesi. Jawaban yang terpotong ditandai sebagai pengiriman parsial, pembatalan menghentikan percobaan ulang saat tenggat, dan handoff Swarm hanya meneruskan berkas yang berhasil ditulis oleh semua kandidat penulis. **Sudah digabung ke `main`.** Sesi lama dimigrasikan saat pertama kali dibuka, jadi buat cadangan `~/.vibe-trading/sessions` sebelum melakukan upgrade.
 
+<details>
+<summary>Berita sebelumnya</summary>
+
 - **2026-11-27** 🛠️ **Benchmark NIFTY 100 dan perbaikan backtest** — Alpha Zoo dapat menguji dan membandingkan faktor pada NIFTY 100. Pengujian historis memakai konstituen saat ini sehingga hasilnya mengandung bias penyintas. [#2352](https://github.com/HKUDS/Vibe-Trading/pull/2352)
   Pesan pengguna kini bisa disalin dari chat web. Jika beberapa simbol broker MT5 cocok, backtest memakai akhiran yang dikonfigurasi untuk memilih kecocokan persis. [#2383](https://github.com/HKUDS/Vibe-Trading/pull/2383) · [#2387](https://github.com/HKUDS/Vibe-Trading/pull/2387)
   Jika perhitungan imbal hasil tahunan melampaui batas numerik, pratinjau backtest menampilkan `null`. Studi sensitivitas biaya di Research Lab melewati metrik itu dan tetap melaporkan hasil lainnya. **Sudah digabungkan ke `main`.** [#2386](https://github.com/HKUDS/Vibe-Trading/pull/2386) · [#2390](https://github.com/HKUDS/Vibe-Trading/pull/2390)
-
-<details>
-<summary>Berita sebelumnya</summary>
 
 - **2026-11-26** 🛠️ **Ekspor perbandingan opsi dan perbaikan pemutaran ulang di Research Lab** — Options Lab dapat mengekspor perbandingan dua strategi tersimpan ke JSON atau CSV, termasuk laba rugi masing-masing dan selisih terhadap strategi acuan. [#2349](https://github.com/HKUDS/Vibe-Trading/pull/2349)
   Research Lab mempertahankan presisi harga tersimpan saat memutar ulang seluruh data yang dibekukan atau rentang yang lebih pendek. Konfigurasi run yang rusak tidak lagi menghalangi run lain muncul di katalog. [#2377](https://github.com/HKUDS/Vibe-Trading/pull/2377) · [#2374](https://github.com/HKUDS/Vibe-Trading/pull/2374)
