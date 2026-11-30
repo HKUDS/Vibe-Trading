@@ -1,8 +1,8 @@
 """Central registry of benchmark universes (keys, metadata tags, and labels).
 
 Provides a single source of truth for universe keys, factor-metadata tags,
-human labels, and readiness descriptions so tool, API, and CLI lists stay
-in sync without duplicating literals across modules.
+human labels, readiness, panel loading, and enrichment capabilities so tool,
+API, and CLI layers stay in sync without duplicating literals across modules.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ def _csi300_readiness() -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class BenchUniverse:
-    """Metadata descriptor for a benchmark universe."""
+    """Metadata and capability descriptor for a benchmark universe."""
 
     key: str
     metadata_tag: str
@@ -43,6 +43,9 @@ class BenchUniverse:
     loader_fn: Callable[[str, str], dict[str, Any]] | None = None
     readiness_fn: Callable[[], dict[str, Any]] | None = None
     cache_key_fn: Callable[[str, str], str] | None = None
+    supported_column_prefixes: tuple[str, ...] = ()
+    supports_sector: bool = False
+    enrich_fn: Callable[..., dict[str, Any]] | None = None
 
     def readiness(self) -> dict[str, Any]:
         """Return readiness status payload matching ``/alpha/readiness``."""
@@ -75,6 +78,62 @@ class BenchUniverse:
             raise ValueError(f"universe {self.key!r} does not have a panel loader")
         return fn(start, end)
 
+    def supports_column_prefix(self, prefix: str) -> bool:
+        """Return whether this universe supports columns starting with ``prefix``."""
+        return prefix in self.supported_column_prefixes
+
+    def validate_data_requirements(self, registry: Any, alpha_ids: list[str]) -> list[str]:
+        """Validate universe-level fundamental data constraints and return ``fund:*`` columns."""
+        columns = sorted(
+            {
+                column
+                for aid in alpha_ids
+                for column in (registry.get(aid).meta or {}).get("columns_required", [])
+                if column.startswith("fund:")
+            }
+        )
+        if columns and not self.supports_column_prefix("fund:"):
+            supported = [
+                u.label for u in BENCH_UNIVERSES.values() if u.supports_column_prefix("fund:")
+            ]
+            target = ", ".join(supported) if supported else "S&P 500"
+            raise ValueError(
+                f"Fundamental factor evaluation currently uses SEC US filings. Choose the {target} universe."
+            )
+        return columns
+
+    def split_supported_alphas(
+        self, registry: Any, alpha_ids: list[str]
+    ) -> tuple[list[str], list[str]]:
+        """Split ``alpha_ids`` into ``(kept, excluded)`` for this universe."""
+        if self.supports_column_prefix("fund:"):
+            return list(alpha_ids), []
+        kept: list[str] = []
+        excluded: list[str] = []
+        for aid in alpha_ids:
+            columns = (registry.get(aid).meta or {}).get("columns_required", [])
+            if any(str(column).startswith("fund:") for column in columns):
+                excluded.append(aid)
+            else:
+                kept.append(aid)
+        return kept, excluded
+
+    def enrich(
+        self,
+        registry: Any,
+        alpha_ids: list[str],
+        panel: dict[str, Any],
+        period: str,
+        *,
+        enricher: Callable[[BenchUniverse, Any, list[str], dict[str, Any], str], dict[str, Any]]
+        | None = None,
+    ) -> dict[str, Any]:
+        """Enrich ``panel`` using the injected ``enricher`` or ``self.enrich_fn``."""
+        fn = enricher if enricher is not None else self.enrich_fn
+        if fn is None:
+            return panel
+        return fn(self, registry, alpha_ids, panel, period)
+
 
 _UNIVERSES: tuple[BenchUniverse, ...] = (
     BenchUniverse(
@@ -82,11 +141,14 @@ _UNIVERSES: tuple[BenchUniverse, ...] = (
         metadata_tag="equity_cn",
         label="CSI 300",
         readiness_fn=_csi300_readiness,
+        supported_column_prefixes=("val:",),
+        supports_sector=True,
     ),
     BenchUniverse(
         key="sp500",
         metadata_tag="equity_us",
         label="S&P 500",
+        supported_column_prefixes=("fund:",),
     ),
     BenchUniverse(
         key="nifty100",

@@ -92,3 +92,51 @@ def test_load_panel_and_cache_key_dispatch() -> None:
 
     with pytest.raises(ValueError, match="does not have a panel loader"):
         get_bench_universe("btc-usdt").load_panel("2024-01-01", "2024-01-31")
+
+
+def test_universe_split_validate_and_enrich_capabilities() -> None:
+    class _Factor:
+        def __init__(self, meta: dict) -> None:
+            self.meta = meta
+
+    class _Reg:
+        def __init__(self) -> None:
+            self._items = {
+                "price_only": _Factor({"columns_required": ["close"]}),
+                "sec_fund": _Factor({"columns_required": ["close", "fund:net_income"]}),
+            }
+
+        def get(self, aid: str) -> _Factor:
+            return self._items[aid]
+
+    reg = _Reg()
+    sp500 = get_bench_universe("sp500")
+    csi300 = get_bench_universe("csi300")
+
+    assert sp500.split_supported_alphas(reg, ["price_only", "sec_fund"]) == (
+        ["price_only", "sec_fund"],
+        [],
+    )
+    assert csi300.split_supported_alphas(reg, ["price_only", "sec_fund"]) == (
+        ["price_only"],
+        ["sec_fund"],
+    )
+    assert sp500.validate_data_requirements(reg, ["price_only", "sec_fund"]) == [
+        "fund:net_income"
+    ]
+    with pytest.raises(ValueError, match="SEC US filings"):
+        csi300.validate_data_requirements(reg, ["price_only", "sec_fund"])
+
+    panel = {"close": "unchanged"}
+    assert csi300.enrich(reg, ["price_only"], panel, "2024-01-01/2024-01-31") is panel
+    assert sp500.supports_column_prefix("fund:") is True
+    assert csi300.supports_column_prefix("val:") is True
+    assert csi300.supports_sector is True
+    enriched = sp500.enrich(
+        reg,
+        ["sec_fund"],
+        panel,
+        "2024-01-01/2024-01-31",
+        enricher=lambda u, r, ids, p, per: {**p, "enriched_for": u.key},
+    )
+    assert enriched == {**panel, "enriched_for": "sp500"}

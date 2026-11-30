@@ -970,6 +970,14 @@ def _retry(fn, *, tries: int = 3, base_delay: float = 1.0):
 # ---------------------------------------------------------------------------
 
 
+def _universe_spec(universe: str):
+    from src.factors.universes import BENCH_UNIVERSES, BenchUniverse
+
+    return BENCH_UNIVERSES.get(universe) or BenchUniverse(
+        key=universe, metadata_tag="", label=universe
+    )
+
+
 def _validate_bench_data_requirements(registry: Any, alpha_ids: list[str], universe: str) -> list[str]:
     """Validate known universe constraints before making data requests.
 
@@ -984,12 +992,7 @@ def _validate_bench_data_requirements(registry: Any, alpha_ids: list[str], unive
     Raises:
         ValueError: If US-only SEC inputs are requested from another universe.
     """
-    columns = sorted({column for aid in alpha_ids
-                      for column in (registry.get(aid).meta or {}).get("columns_required", [])
-                      if column.startswith("fund:")})
-    if columns and universe != "sp500":
-        raise ValueError("Fundamental factor evaluation currently uses SEC US filings. Choose the S&P 500 universe.")
-    return columns
+    return _universe_spec(universe).validate_data_requirements(registry, alpha_ids)
 
 
 def _split_alphas_by_universe_support(
@@ -1013,17 +1016,7 @@ def _split_alphas_by_universe_support(
         ``(kept, excluded)`` — alphas benchable on this universe, and alphas
         excluded because they declare ``fund:*`` columns off sp500.
     """
-    if universe == "sp500":
-        return list(alpha_ids), []
-    kept: list[str] = []
-    excluded: list[str] = []
-    for aid in alpha_ids:
-        columns = (registry.get(aid).meta or {}).get("columns_required", [])
-        if any(str(column).startswith("fund:") for column in columns):
-            excluded.append(aid)
-        else:
-            kept.append(aid)
-    return kept, excluded
+    return _universe_spec(universe).split_supported_alphas(registry, alpha_ids)
 
 
 def _val_columns_required(registry: Any, alpha_ids: list[str], panel: dict) -> list[str]:
@@ -1150,6 +1143,64 @@ def _attach_sector_column(enriched: dict, panel: dict, start: str, end: str) -> 
     return enriched
 
 
+def _enrich_bench_panel(
+    spec: Any, registry: Any, alpha_ids: list[str], panel: dict, period: str
+) -> dict:
+    columns = [
+        column
+        for column in spec.validate_data_requirements(registry, alpha_ids)
+        if column not in panel
+    ]
+    val_columns = (
+        _val_columns_required(registry, alpha_ids, panel)
+        if spec.supports_column_prefix("val:")
+        else []
+    )
+    needs_sector = (
+        spec.supports_sector
+        and "sector" not in panel
+        and any((registry.get(aid).meta or {}).get("requires_sector") for aid in alpha_ids)
+    )
+    if not columns and not val_columns and not needs_sector:
+        return panel
+
+    start, end = _parse_period(period)
+    close = panel["close"]
+    enriched = dict(panel)
+    if columns:
+        from backtest.loaders.fundamentals_loader import load_fundamental_panel
+
+        fields = [column.removeprefix("fund:") for column in columns]
+        loaded = load_fundamental_panel(
+            symbols=list(close.columns),
+            fields=fields,
+            start=start,
+            end=end,
+            pit=True,
+            index=close.index,
+        )
+        for column, field in zip(columns, fields):
+            frame = loaded.get(field)
+            if frame is None or frame.notna().any().sum() < 2:
+                raise RuntimeError(
+                    f"SEC field {field!r} has data for fewer than two stocks. Check SEC connectivity and filing coverage for this period."
+                )
+            # Date-only SEC filings can arrive after close(t). IC uses them
+            # on t+1; the engine's separate next-bar execution is unchanged.
+            enriched[column] = frame.reindex(index=close.index, columns=close.columns).shift(1)
+        enriched["_meta"] = {
+            **enriched.get("_meta", {}),
+            "fundamental_source": "sec",
+            "fundamental_pit": True,
+            "fundamental_pit_lag_bars": 1,
+        }
+    if val_columns:
+        enriched = _attach_valuation_columns(enriched, panel, val_columns, start, end)
+    if needs_sector:
+        enriched = _attach_sector_column(enriched, panel, start, end)
+    return enriched
+
+
 def _prepare_bench_panel(registry: Any, alpha_ids: list[str], panel: dict, universe: str, period: str) -> dict:
     """Load only the declared PIT fundamental inputs for the selected factors.
 
@@ -1173,37 +1224,9 @@ def _prepare_bench_panel(registry: Any, alpha_ids: list[str], panel: dict, unive
             ``val:`` field is outside the daily_basic whitelist.
         RuntimeError: If fewer than two stocks have the required financial inputs.
     """
-    columns = [column for column in _validate_bench_data_requirements(registry, alpha_ids, universe) if column not in panel]
-    val_columns = _val_columns_required(registry, alpha_ids, panel) if universe == "csi300" else []
-    needs_sector = (
-        universe == "csi300"
-        and "sector" not in panel
-        and any((registry.get(aid).meta or {}).get("requires_sector") for aid in alpha_ids)
+    return _universe_spec(universe).enrich(
+        registry, alpha_ids, panel, period, enricher=_enrich_bench_panel
     )
-    if not columns and not val_columns and not needs_sector:
-        return panel
-
-    start, end = _parse_period(period)
-    close = panel["close"]
-    enriched = dict(panel)
-    if columns:
-        from backtest.loaders.fundamentals_loader import load_fundamental_panel
-
-        fields = [column.removeprefix("fund:") for column in columns]
-        loaded = load_fundamental_panel(symbols=list(close.columns), fields=fields, start=start, end=end, pit=True, index=close.index)
-        for column, field in zip(columns, fields):
-            frame = loaded.get(field)
-            if frame is None or frame.notna().any().sum() < 2:
-                raise RuntimeError(f"SEC field {field!r} has data for fewer than two stocks. Check SEC connectivity and filing coverage for this period.")
-            # Date-only SEC filings can arrive after close(t). IC uses them
-            # on t+1; the engine's separate next-bar execution is unchanged.
-            enriched[column] = frame.reindex(index=close.index, columns=close.columns).shift(1)
-        enriched["_meta"] = {**enriched.get("_meta", {}), "fundamental_source": "sec", "fundamental_pit": True, "fundamental_pit_lag_bars": 1}
-    if val_columns:
-        enriched = _attach_valuation_columns(enriched, panel, val_columns, start, end)
-    if needs_sector:
-        enriched = _attach_sector_column(enriched, panel, start, end)
-    return enriched
 
 
 # Cap for the tool-level bench horizon parameter: 252 bars ≈ one trading year.

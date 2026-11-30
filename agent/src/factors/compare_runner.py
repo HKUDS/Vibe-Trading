@@ -166,10 +166,15 @@ def compare_alphas(
                 row.setdefault("zoo", zoo)
                 rows.append(row)
             skipped.extend(sub.get("skipped", []) or [])
+            from src.factors.universes import BENCH_UNIVERSES
+
+            fund_keys = ", ".join(
+                u.key for u in BENCH_UNIVERSES.values() if u.supports_column_prefix("fund:")
+            ) or "sp500"
             skipped.extend(
                 {
                     "id": aid,
-                    "reason": f"excluded on {universe}: fund:* inputs need SEC US filings (sp500)",
+                    "reason": f"excluded on {universe}: fund:* inputs need SEC US filings ({fund_keys})",
                 }
                 for aid in sub.get("universe_excluded", []) or []
             )
