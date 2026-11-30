@@ -367,7 +367,9 @@ reason; mootdx remains available through explicit source selection. Adding a pub
 canary catalog, enforced by the offline test suite. Probes bypass the loader
 cache and run with a temporary home and no inherited credentials. Each source
 has a 120-second total subprocess deadline, including two attempts, and the
-workflow has its own job deadline. Reports contain only source identifiers and
+workflow has its own job deadline. Sources that reach the same rate-limited host
+(`eastmoney` and `akshare`, both on Eastmoney's push2his) are probed one after
+another with a 300-second gap (`--host-gap`), never at once. Reports contain only source identifiers and
 validation metadata, never returned bars, raw exceptions, or account settings.
 
 Missing dependencies, unavailable endpoints, connection failures, malformed
