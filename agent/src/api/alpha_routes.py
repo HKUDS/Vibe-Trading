@@ -52,10 +52,16 @@ from pydantic import BaseModel, Field, field_validator
 from src.factors.universes import (
     ALL_BENCH_UNIVERSE_KEYS,
     ALL_UNIVERSE_ALIASES,
+    BENCH_UNIVERSES,
     get_bench_universe,
 )
 
 logger = logging.getLogger(__name__)
+
+_UNIVERSE_FIELD_DESC = (
+    "Benchmark panel: "
+    + ", ".join(f"{u.key} ({u.label})" for u in BENCH_UNIVERSES.values())
+)
 
 # ---------------------------------------------------------------------------
 # Job store (in-memory, process-local)
@@ -169,7 +175,7 @@ class BenchRequest(BaseModel):
         ...,
         min_length=1,
         max_length=64,
-        description="Benchmark panel: csi300, sp500, nifty100 (NIFTY 100, NSE), or btc-usdt",
+        description=_UNIVERSE_FIELD_DESC,
     )
     period: str = Field(..., min_length=4, max_length=32)
     top: int = Field(20, ge=1, le=500)
@@ -203,7 +209,7 @@ class CompareRequest(BaseModel):
         ...,
         min_length=1,
         max_length=64,
-        description="Benchmark panel: csi300, sp500, nifty100 (NIFTY 100, NSE), or btc-usdt",
+        description=_UNIVERSE_FIELD_DESC,
     )
     period: str = Field(..., min_length=4, max_length=32)
     sort: str = Field("ir", min_length=1, max_length=32)

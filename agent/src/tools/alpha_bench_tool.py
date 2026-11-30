@@ -141,9 +141,11 @@ def _load_universe_panel(
         RuntimeError: ``TUSHARE_TOKEN`` unset when csi300 is requested.
     """
     if universe == "btc-usdt":
+        from src.factors.universes import PANEL_BENCH_UNIVERSE_KEYS
+
         raise ValueError(
             "btc-usdt is single-asset; cross-sectional IC needs >=2 instruments. "
-            "Supported bench universes: csi300, sp500, nifty100."
+            f"Supported bench universes: {', '.join(PANEL_BENCH_UNIVERSE_KEYS)}."
         )
     if universe not in _UNIVERSE_TAG:
         raise ValueError(
@@ -1780,7 +1782,7 @@ class AlphaBenchTool(FileBoundTool, BaseTool):
             "universe": {
                 "type": "string",
                 "description": (
-                    "csi300 | sp500 | nifty100. btc-usdt is single-asset and is rejected before "
+                    f"{' | '.join(PANEL_UNIVERSE_TAGS)}. btc-usdt is single-asset and is rejected before "
                     "data loading. Alphas requiring fund:* SEC filings need sp500; "
                     "elsewhere they are excluded."
                 ),
