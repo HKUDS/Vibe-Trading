@@ -181,7 +181,7 @@ def run_portfolio(
         if stamp <= last:
             timeline.setdefault(stamp, []).append(("", "report"))
     reserve = initial_usd
-    desired = {market: initial_usd * weight for market, weight in weights.items()}
+    pending = {market: initial_usd * weight for market, weight in weights.items()}
     transfers, records = [], []
     flow = {market: 0.0 for market in sleeves}
     previous_values = {market: 0.0 for market in sleeves}
@@ -199,6 +199,7 @@ def run_portfolio(
         sleeve.transfer(usd * rate)
         reserve -= usd
         flow[market] += usd
+        pending[market] -= usd
         transfers.append(
             {
                 "timestamp": stamp.isoformat(),
@@ -216,29 +217,31 @@ def run_portfolio(
                 sleeves[market].observe(stamp, kind)
         current_week = stamp.isocalendar()[:2]
         if current_week != week:
-            total = reserve + sum(values(stamp).values())
-            desired = {m: total * w for m, w in weights.items()}
+            current_values = values(stamp)
+            total = reserve + sum(current_values.values())
+            pending = {m: total * w - current_values[m] for m, w in weights.items()}
             week = current_week
         for market, kind in sorted(events):
             if kind != "open":
                 continue
             sleeve = sleeves[market]
             rate = fx.rate(sleeve.currency, stamp)
-            current = sleeve.value() / rate
-            surplus = min(
-                max(0.0, current - desired[market]), max(0.0, sleeve.cash / rate)
-            )
+            surplus = min(max(0.0, -pending[market]), max(0.0, sleeve.cash / rate))
             if surplus:
                 move(market, -surplus, stamp)
-            deficit = max(0.0, desired[market] - sleeve.value() / rate)
+            deficit = max(0.0, pending[market])
             funding = min(max(0.0, reserve), deficit)
             if funding:
                 move(market, funding, stamp)
             current = sleeve.value() / rate
-            scale = min(1.0, desired[market] / current) if current > 0 else 0.0
+            scale = (
+                max(0.0, min(1.0, (current + min(0.0, pending[market])) / current))
+                if current > 0
+                else 0.0
+            )
             sleeve.execute(stamp, scale)
             surplus = min(
-                max(0.0, sleeve.value() / rate - desired[market]),
+                max(0.0, -pending[market]),
                 max(0.0, sleeve.cash / rate),
             )
             if surplus:

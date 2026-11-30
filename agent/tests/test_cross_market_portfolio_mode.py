@@ -198,3 +198,36 @@ def test_unknown_future_target_not_used_and_borrowing_rejected():
     assert np.allclose(result.equity.equity_usd, 100000)
     with pytest.raises(ValueError, match="available"):
         native.transfer(-200000)
+
+
+def test_weekly_budget_does_not_trim_midweek_profits_or_transfer_daily():
+    native = sleeve(
+        "us", prices=(100, 110, 121), days=("2024-01-02", "2024-01-03", "2024-01-04")
+    )
+    frame = native.frames["AAPL"]
+    frame.iloc[2, frame.columns.get_loc("open")] = 110
+    result = run_portfolio(
+        config({"us": 1}),
+        {"us": native},
+        FXBook({}),
+        100000,
+        "2024-01-02T00:00Z",
+        "2024-01-04T23:59:59.999999Z",
+    )
+    assert len(result.transfers) == 1
+    assert len(native.engine.fill_records) == 1
+    assert result.equity.equity_usd.iloc[-1] == pytest.approx(110500)
+
+
+def test_flat_local_book_follows_inverse_fx_path_without_future_fill():
+    native = sleeve("us", prices=(100, 100))
+    native.currency = "HKD"
+    rates = {
+        "HKD": pd.Series(
+            [7.8, 7.9], index=pd.to_datetime(["2024-01-01T00:00Z", "2024-01-03T00:00Z"])
+        )
+    }
+    result = run({"us": native}, rates)
+    assert result.equity.equity_usd.tolist() == pytest.approx(
+        [100000, 100000 * 7.8 / 7.9]
+    )

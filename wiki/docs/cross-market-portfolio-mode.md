@@ -63,3 +63,27 @@ separate research handoff and must disclose universe, adjustment and FX inputs.
 Rollback consists of removing the additive modules and this documentation;
 existing entry points remain intact. Contributions require DCO sign-off and
 maintainer review before merge.
+
+## Dated illustrative sample: November 29, 2026
+
+The separate IndicatorLab research handoff uses 40% US / 30% India / 30% HK,
+weekly funding, native engine costs and forward-only USD conversion. It contains
+ten US names, ten NSE names and a dated 95-name HK snapshot, not historical full
+S&P 500/NIFTY 100/HSI membership. With USD 1,000,000 initial capital, the
+2016-01-01 through 2026-10-31 sample produced USD Sharpe 1.293 and total return
+480.43%. The separate 2022-01-01 through 2026-10-31 sample produced Sharpe 0.918
+and return 71.63%. Both are **provisional illustrations**, not the team's final
+strategy or evidence of an investable edge.
+
+The published India live-calendar map covers November 24 through December 31,
+2026, outside this sample. The sample therefore uses observed vendor weekdays
+at regular hours and excludes unverified weekend sessions. A reviewed historical
+NSE session map and Jamal's interface acceptance remain necessary for joint B3/B6
+acceptance. The caller's calendar hook supports explicit special sessions and
+must reject dates outside reviewed coverage. India total-return-adjusted OHLC,
+US split-adjusted OHLC plus dividend cash, HK cached nominal prices, current
+historical lots and assumed next-UTC-day FX availability further limit direct
+comparability. FX conversion spreads and personal taxes are not modeled.
+
+Only aggregate derived results belong in the separate research handoff; no
+vendor prices or private target arrays are included in this upstream patch.
