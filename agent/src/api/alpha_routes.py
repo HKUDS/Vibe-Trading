@@ -49,6 +49,12 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
+from src.factors.universes import (
+    ALL_BENCH_UNIVERSE_KEYS,
+    ALL_UNIVERSE_ALIASES,
+    get_bench_universe,
+)
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -118,7 +124,7 @@ _VALID_UNIVERSES = {
 # Ranking metrics for /alpha/compare — keep in sync with
 # ``src.factors.compare_runner.SORT_KEYS`` (kept local to avoid a heavy import).
 _VALID_SORTS = {"ir", "ic_mean", "ic_positive_ratio", "ic_count"}
-_BENCH_UNIVERSES = {"csi300", "sp500", "nifty100", "btc-usdt"}
+_BENCH_UNIVERSES = set(ALL_BENCH_UNIVERSE_KEYS)
 
 
 def _now_iso() -> str:
@@ -438,7 +444,7 @@ def register_alpha_routes(
                 "nifty100": {
                     "ready": True,
                     "reason": "public_data",
-                    "description": "NIFTY 100 (NSE), current constituents; survivorship-biased. Source availability is checked at run time.",
+                    "description": get_bench_universe("nifty100").description,
                 },
                 "btc-usdt": {"ready": False, "reason": "single_asset"},
             },
@@ -474,13 +480,7 @@ def register_alpha_routes(
                 detail=f"unknown theme {theme!r}; expected one of {sorted(_VALID_THEMES)}",
             )
         if universe is not None:
-            _ALIAS = {
-                "csi300": "equity_cn",
-                "sp500": "equity_us",
-                "nifty100": "equity_in",
-                "btc-usdt": "crypto",
-            }
-            universe = _ALIAS.get(universe, universe)
+            universe = ALL_UNIVERSE_ALIASES.get(universe, universe)
         if universe is not None and universe not in _VALID_UNIVERSES:
             raise HTTPException(
                 status_code=400,

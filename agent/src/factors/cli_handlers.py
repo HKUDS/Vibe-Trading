@@ -68,6 +68,7 @@ except Exception:  # pragma: no cover — rich is a project dep, fallback only
 from src.factors.compare_runner import SORT_KEYS as _COMPARE_SORT_KEYS, compare_alphas
 from src.factors.registry import Registry, RegistryError
 from src.factors.research_contract import RESEARCH_MODES, RESEARCH_STAGES
+from src.factors.universes import ALL_UNIVERSE_ALIASES, PANEL_BENCH_UNIVERSE_KEYS
 
 
 # Resolve repo root once: this file lives at
@@ -86,7 +87,7 @@ def _load_cli_env() -> None:
         pass
 
 # Cross-sectional benchmark universes with a panel loader.
-_UNIVERSE_CHOICES = ["csi300", "sp500", "nifty100"]
+_UNIVERSE_CHOICES = list(PANEL_BENCH_UNIVERSE_KEYS)
 
 # Per-row fields that only ``bench_runner_strict`` produces. They are the
 # statistics ``categorise_strict`` actually gates on, so a strict run that
@@ -111,12 +112,7 @@ _LIST_UNIVERSE_CHOICES = [
 # Benchmark universe -> the metadata universe its panel represents, so
 # ``alpha list --universe csi300`` keeps working (it used to filter on a name no
 # alpha carries and silently listed nothing). Mirrors the REST alias map.
-_LIST_UNIVERSE_ALIASES = {
-    "csi300": "equity_cn",
-    "sp500": "equity_us",
-    "nifty100": "equity_in",
-    "btc-usdt": "crypto",
-}
+_LIST_UNIVERSE_ALIASES = dict(ALL_UNIVERSE_ALIASES)
 
 
 def _print(msg: str) -> None:

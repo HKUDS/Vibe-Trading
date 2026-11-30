@@ -53,6 +53,7 @@ from src.factors.research_contract import (
     RESEARCH_STAGES,
     build_bench_research_contract,
 )
+from src.factors.universes import PANEL_UNIVERSE_TAGS
 
 logger = logging.getLogger(__name__)
 
@@ -94,11 +95,7 @@ _PERIOD_DATE = re.compile(r"^(\d{4}-\d{2}-\d{2})/(\d{4}-\d{2}-\d{2})$")
 
 # Universe → (market_key, universe_meta_tag). Only the listed universes have a
 # defined contract; everything else returns "not yet implemented".
-_UNIVERSE_TAG = {
-    "csi300": "equity_cn",
-    "sp500": "equity_us",
-    "nifty100": "equity_in",
-}
+_UNIVERSE_TAG = dict(PANEL_UNIVERSE_TAGS)
 
 
 def _parse_period(period: str) -> tuple[str, str]:

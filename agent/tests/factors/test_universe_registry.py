@@ -1,0 +1,55 @@
+"""Tests for the central benchmark universe registry (Step 1)."""
+
+from __future__ import annotations
+
+import pytest
+
+from src.api import alpha_routes
+from src.factors import cli_handlers
+from src.factors.universes import (
+    ALL_BENCH_UNIVERSE_KEYS,
+    ALL_UNIVERSE_ALIASES,
+    BENCH_UNIVERSES,
+    PANEL_BENCH_UNIVERSE_KEYS,
+    PANEL_UNIVERSE_TAGS,
+    BenchUniverse,
+    get_bench_universe,
+)
+from src.tools import alpha_bench_tool
+
+
+def test_registry_entries_and_derived_collections() -> None:
+    assert PANEL_BENCH_UNIVERSE_KEYS == ("csi300", "sp500", "nifty100")
+    assert ALL_BENCH_UNIVERSE_KEYS == ("csi300", "sp500", "nifty100", "btc-usdt")
+    assert PANEL_UNIVERSE_TAGS == {
+        "csi300": "equity_cn",
+        "sp500": "equity_us",
+        "nifty100": "equity_in",
+    }
+    assert ALL_UNIVERSE_ALIASES == {
+        "csi300": "equity_cn",
+        "sp500": "equity_us",
+        "nifty100": "equity_in",
+        "btc-usdt": "crypto",
+    }
+    assert set(BENCH_UNIVERSES) == set(ALL_BENCH_UNIVERSE_KEYS)
+    assert all(isinstance(u, BenchUniverse) for u in BENCH_UNIVERSES.values())
+    assert BENCH_UNIVERSES["btc-usdt"].supports_panel_bench is False
+
+
+def test_get_bench_universe_known_and_unknown() -> None:
+    nifty = get_bench_universe("nifty100")
+    assert nifty.metadata_tag == "equity_in"
+    assert nifty.label == "NIFTY 100 (NSE)"
+    assert nifty.description is not None
+    assert "Source availability is checked at run time." in nifty.description
+
+    with pytest.raises(KeyError, match="unknown bench universe"):
+        get_bench_universe("unknown_universe")
+
+
+def test_tool_api_and_cli_derive_from_registry() -> None:
+    assert alpha_bench_tool._UNIVERSE_TAG == PANEL_UNIVERSE_TAGS
+    assert alpha_routes._BENCH_UNIVERSES == set(ALL_BENCH_UNIVERSE_KEYS)
+    assert cli_handlers._UNIVERSE_CHOICES == list(PANEL_BENCH_UNIVERSE_KEYS)
+    assert cli_handlers._LIST_UNIVERSE_ALIASES == ALL_UNIVERSE_ALIASES
