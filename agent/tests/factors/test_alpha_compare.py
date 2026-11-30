@@ -376,3 +376,29 @@ def test_compare_discloses_universe_excluded_alphas(monkeypatch, capsys) -> None
     assert env["n_skipped"] == 1
     assert env["skipped"][0]["id"] == "fund_us"
     assert "SEC US filings" in env["skipped"][0]["reason"]
+
+
+def test_compare_coerces_nonfinite_sort_values_without_corrupting_ranking(monkeypatch) -> None:
+    """NaN/Inf/bool metrics must not break sorting, winner selection, or delta_*_vs_best."""
+    import math
+
+    id_to_zoo = {"bad_nan": "alpha101", "bad_inf": "alpha101", "good": "alpha101"}
+    metrics = {
+        "bad_nan": _metrics(0.0, 0.0, float("nan")),
+        "bad_inf": _metrics(0.0, 0.0, float("inf")),
+        "good": _metrics(0.03, 0.05, 0.60),
+    }
+    monkeypatch.setattr("src.factors.bench_runner.run_bench", _fake_run_bench(metrics))
+    env = compare_runner.compare_alphas(
+        ["bad_nan", "bad_inf", "good"],
+        "csi300",
+        "2020-2025",
+        sort="ir",
+        registry=_FakeRegistry(id_to_zoo),
+    )
+    assert env["status"] == "ok"
+    assert env["winner"] == "good"
+    assert [r["id"] for r in env["ranking"]] == ["good", "bad_nan", "bad_inf"]
+    assert all(math.isfinite(r["delta_ir_vs_best"]) for r in env["ranking"])
+    assert env["ranking"][0]["delta_ir_vs_best"] == 0.0
+    assert compare_runner._sort_value({"ir": True}, "ir") == 0.0
