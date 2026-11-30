@@ -669,6 +669,13 @@ def _message_chunks_from_events(events: Iterable[dict[str, Any]]) -> Iterable[Co
         elif event_type in {"response.completed", "response.incomplete"}:
             response = event.get("response") or {}
             status = "incomplete" if event_type == "response.incomplete" else response.get("status")
+            if status == "incomplete":
+                incomplete_details = response.get("incomplete_details")
+                if (
+                    isinstance(incomplete_details, dict)
+                    and incomplete_details.get("reason") == "content_filter"
+                ):
+                    status = "content_filter"
             response_metadata = {"finish_reason": _map_finish_reason(status)}
             model = response.get("model")
             if isinstance(model, str) and model.strip():
