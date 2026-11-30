@@ -56,11 +56,17 @@ def test_tool_api_and_cli_derive_from_registry() -> None:
 
 
 def test_readiness_map_and_universe_readiness(monkeypatch: pytest.MonkeyPatch) -> None:
+    from dataclasses import replace
+
     from src.factors.universes import readiness_map
 
-    monkeypatch.setattr(
-        "src.factors.universes.registry._csi300_readiness",
-        lambda: {"ready": False, "reason": "tushare_token_missing"},
+    monkeypatch.setitem(
+        BENCH_UNIVERSES,
+        "csi300",
+        replace(
+            BENCH_UNIVERSES["csi300"],
+            readiness_fn=lambda: {"ready": False, "reason": "tushare_token_missing"},
+        ),
     )
     payload = readiness_map()
     assert payload == {
@@ -75,13 +81,13 @@ def test_readiness_map_and_universe_readiness(monkeypatch: pytest.MonkeyPatch) -
     }
 
 
-def test_load_panel_dispatches_to_configured_loader_and_rejects_single_asset(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_load_panel_and_cache_key_dispatch() -> None:
     sentinel = {"close": "ok"}
-    monkeypatch.setattr(alpha_bench_tool, "_load_sp500_panel", lambda s, e: {"dates": (s, e), **sentinel})
-
-    loaded = get_bench_universe("sp500").load_panel("2024-01-01", "2024-01-31")
+    sp500 = get_bench_universe("sp500")
+    assert sp500.cache_key("2024-01-01", "2024-01-31") == "sp500_2024-01-01_2024-01-31"
+    loaded = sp500.load_panel(
+        "2024-01-01", "2024-01-31", loader=lambda s, e: {"dates": (s, e), **sentinel}
+    )
     assert loaded == {"dates": ("2024-01-01", "2024-01-31"), **sentinel}
 
     with pytest.raises(ValueError, match="does not have a panel loader"):

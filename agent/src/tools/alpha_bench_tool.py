@@ -153,17 +153,23 @@ def _load_universe_panel(
         )
     start, end = _parse_period(period)
 
+    from src.factors.universes import get_bench_universe
+
+    universe_spec = get_bench_universe(universe)
     cache_dir = get_runtime_root() / "cache"
-    cache_path = cache_dir / f"{universe}_{start}_{end}.pkl"
+    cache_path = cache_dir / f"{universe_spec.cache_key(start, end)}.pkl"
     if use_cache and cache_path.is_file():
         cached = _read_pickle_cache(cache_path)
         if cached is not None:
             logger.info("universe %s: loaded from cache %s", universe, cache_path)
             return cached
 
-    from src.factors.universes import get_bench_universe
-
-    panel = get_bench_universe(universe).load_panel(start, end)
+    loaders = {
+        "csi300": _load_csi300_panel,
+        "sp500": _load_sp500_panel,
+        "nifty100": _load_nifty100_panel,
+    }
+    panel = universe_spec.load_panel(start, end, loader=loaders.get(universe))
 
     if not panel or "close" not in panel or panel["close"].empty:
         raise RuntimeError(
