@@ -66,6 +66,11 @@
 
 ## 📰 ニュース
 
+- **2026-12-01** 🛠️ **SEC 提出書類の本文抜粋とリサーチの信頼性向上** — `get_sec_filings` は、指定した EDGAR 提出書類や項目から本文を抜粋し、原文へのリンク付きでページ分割して返します。`get_fundamentals` は対応する項目のデータを返し、認識できない項目名も知らせます。 [#2406](https://github.com/HKUDS/Vibe-Trading/pull/2406) · [#2414](https://github.com/HKUDS/Vibe-Trading/pull/2414)
+  コンテキスト圧縮後も、エージェントはキャッシュから最新の読み取り結果を復元できます。トークン推計では中日韓の文字を考慮し、Codex はコンテンツフィルターと出力長の上限を区別します。メモリーの品質追跡を有効にすると、保存に失敗した後で再試行でき、自動想起では一致する箇所がプロンプトに含まれた場合にアクセスを記録します。 [#2452](https://github.com/HKUDS/Vibe-Trading/pull/2452) · [#2437](https://github.com/HKUDS/Vibe-Trading/pull/2437) · [#2439](https://github.com/HKUDS/Vibe-Trading/pull/2439) · [#2413](https://github.com/HKUDS/Vibe-Trading/pull/2413) · [#2409](https://github.com/HKUDS/Vibe-Trading/pull/2409)
+  Research Lab は、夏時間の切り替えをまたいで凍結データを再生する際に元のタイムゾーンを保持します。オプションのバックテストで日付だけを指定した満期日は、原資産の取引カレンダーに従います。ローカル CSV ではタイムスタンプの精度が混在していてもバーを保持し、CCXT の無期限先物ではキャッシュヒット時も現在のリクエストの維持証拠金ブラケットを検証します。 [#2402](https://github.com/HKUDS/Vibe-Trading/pull/2402) · [#2444](https://github.com/HKUDS/Vibe-Trading/pull/2444) · [#2331](https://github.com/HKUDS/Vibe-Trading/pull/2331) · [#2399](https://github.com/HKUDS/Vibe-Trading/pull/2399)
+  時変ファクターのウェイトは観測時刻順に計算します。Risk X-Ray は最初の共通終値を初期ドローダウンの起点にし、ウェイトがゼロの銘柄をリターンのサンプルから除外します。RSI は Wilder の単純平均を初期値とし、ボリンジャーバンドには母標準偏差を使います。密度を観測できないバーではレジームを維持します。Alpha Zoo は NIFTY 100 が現時点の構成銘柄を使うことを明示します。**`main` にマージ済み。** [#2418](https://github.com/HKUDS/Vibe-Trading/pull/2418) · [#2415](https://github.com/HKUDS/Vibe-Trading/pull/2415) · [#2429](https://github.com/HKUDS/Vibe-Trading/pull/2429) · [#2393](https://github.com/HKUDS/Vibe-Trading/pull/2393) · [#2395](https://github.com/HKUDS/Vibe-Trading/pull/2395) · [#2407](https://github.com/HKUDS/Vibe-Trading/pull/2407)
+
 - **2026-11-30** 🛠️ **Stooq を米国株のデフォルト経路から除外、バックテスト・オプション・Agent の修正** — stooq.com はスクリプトからのリクエストすべてに CSV ではなく JavaScript の確認ページを返すようになったため、米国株は Yahoo の次に直接 Sina へフォールバックし、週次のデータソース健全性チェックも Stooq を確認しなくなりました。`source="stooq"` を明示すれば引き続き使えます。[#2442](https://github.com/HKUDS/Vibe-Trading/pull/2442)
   Run Detail のファクター寄与分析はベンチマークの始値バーのリターンを保持し、Options Lab の比較は共通の株式ポジションを保持します。NIFTY 100 のデータ可用性コントラクトは NSE、INR、Asia/Kolkata を報告します。`get_sec_filings` は要求されたページサイズを守り、RSSHub イベントのスコアリングは曲がった引用符やダッシュの隣の感情語も数えます。[#2432](https://github.com/HKUDS/Vibe-Trading/pull/2432) · [#2434](https://github.com/HKUDS/Vibe-Trading/pull/2434) · [#2397](https://github.com/HKUDS/Vibe-Trading/pull/2397) · [#2405](https://github.com/HKUDS/Vibe-Trading/pull/2405) · [#2392](https://github.com/HKUDS/Vibe-Trading/pull/2392)
   FTS インデックス使用時のメモリ検索は、キリル文字・アラビア文字・ヘブライ文字の検索語を保持します。読み取り専用ツールは書き込み後に再実行され、古い結果を返さなくなりました。最終イテレーションの空の応答には、最終回答のための再試行が 1 回与えられます。**`main` にマージ済み。** [#2424](https://github.com/HKUDS/Vibe-Trading/pull/2424) · [#2411](https://github.com/HKUDS/Vibe-Trading/pull/2411) · [#2423](https://github.com/HKUDS/Vibe-Trading/pull/2423)
@@ -73,11 +78,11 @@
 - **2026-11-29** **チャットのコード保持と指標ラベルの修正** — LaTeX の正規化で、複数のバッククォートや改行を含むインラインコードを変更しなくなりました。コードフェンスは開始記号の長さを尊重し、独立した行の終了フェンスだけで閉じます。ストリーミング中の未閉鎖フェンスも保護されます。
   英語と中国語の指標ラベルは定義済みの項目だけを参照し、`constructor` や `toString` などの未知のキーは文字列のまま表示します。取引・実行ロジックは変更していません。**次回の pip リリースに向けた変更です。** [#2425](https://github.com/HKUDS/Vibe-Trading/pull/2425)
 
-- **2026-11-28** 🛠️ **エージェントカーネルを再構築し、再生可能なセッションをより安全に** — Vibe-Trading は汎用カーネルループとツールランナーを、プロダクトルールおよびセッション永続化から分離しました。セッションは単一の正規 `thread.jsonl` を使い、キュー入力、コンパクション、リプレイ、旧セッションの移行、再起動後の復旧に対応します。Swarm の各ノードは子エージェントのターンとして実行され、CLI はサブコマンドに分割され、プロバイダーの挙動はカタログで定義されます。 [#2398](https://github.com/HKUDS/Vibe-Trading/pull/2398)
-  Swarm のシェルとバックテストは OS のサンドボックス内で実行されます。macOS では Seatbelt、Linux では bwrap または Landlock を使うため、生成コードはランタイムルート、認証情報、セッションを読めません。途中で切れた回答は部分配信として記録され、キャンセル時には期限でリトライを停止し、Swarm の引き継ぎでは候補となる全ライターが正常に作成したファイルだけを渡します。**`main` にマージ済みです。** 旧セッションは初回オープン時に移行されるため、アップグレード前に `~/.vibe-trading/sessions` をバックアップしてください。
-
 <details>
 <summary>過去のニュース</summary>
+
+- **2026-11-28** 🛠️ **エージェントカーネルを再構築し、再生可能なセッションをより安全に** — Vibe-Trading は汎用カーネルループとツールランナーを、プロダクトルールおよびセッション永続化から分離しました。セッションは単一の正規 `thread.jsonl` を使い、キュー入力、コンパクション、リプレイ、旧セッションの移行、再起動後の復旧に対応します。Swarm の各ノードは子エージェントのターンとして実行され、CLI はサブコマンドに分割され、プロバイダーの挙動はカタログで定義されます。 [#2398](https://github.com/HKUDS/Vibe-Trading/pull/2398)
+  Swarm のシェルとバックテストは OS のサンドボックス内で実行されます。macOS では Seatbelt、Linux では bwrap または Landlock を使うため、生成コードはランタイムルート、認証情報、セッションを読めません。途中で切れた回答は部分配信として記録され、キャンセル時には期限でリトライを停止し、Swarm の引き継ぎでは候補となる全ライターが正常に作成したファイルだけを渡します。**`main` にマージ済みです。** 旧セッションは初回オープン時に移行されるため、アップグレード前に `~/.vibe-trading/sessions` をバックアップしてください。
 
 - **2026-11-27** 🛠️ **NIFTY 100 のベンチマークとバックテストの修正** — Alpha Zoo で NIFTY 100 を対象にファクターを検証・比較できるようになりました。過去期間の検証には現在の構成銘柄を使うため、生存者バイアスがあります。 [#2352](https://github.com/HKUDS/Vibe-Trading/pull/2352)
   ウェブチャットでユーザーのメッセージをコピーできます。MT5 で複数のブローカー銘柄コードが候補になった場合、バックテストは設定した接尾辞で完全一致するコードを選びます。 [#2383](https://github.com/HKUDS/Vibe-Trading/pull/2383) · [#2387](https://github.com/HKUDS/Vibe-Trading/pull/2387)
