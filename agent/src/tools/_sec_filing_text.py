@@ -10,8 +10,9 @@ from typing import Any
 from src.tools._result_paging import page_metadata
 
 _ITEM_NUMBER = r"[0-9]{1,2}(?:\.[0-9]{2}|[a-z])?"
+# A decimal point inside an 8-K item number cannot also end an integer heading.
 _ITEM_HEADING = re.compile(
-    rf"^(?i:item\s+({_ITEM_NUMBER}))\b(?=\s*[.:–—-]|\s*$|\s+[A-Z])"
+    rf"^(?i:item\s+({_ITEM_NUMBER}))\b(?!\.[0-9])(?=\s*[.:–—-]|\s*$|\s+[A-Z])"
 )
 _ITEM_SELECTOR = re.compile(rf"(?:item\s+)?({_ITEM_NUMBER})\.?", re.IGNORECASE)
 _HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
