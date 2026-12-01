@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -21,8 +22,11 @@ from src.tools.paper_trade.portfolio.data import (
     PriceBar,
     prepare_portfolio_data,
 )
+from src.tools.paper_trade.portfolio.fx import FxConversionPlan, plan_conversions
+from src.tools.paper_trade.portfolio.ledger import PortfolioLedger, apply_conversions
 from src.tools.paper_trade.portfolio.models import (
     FeeModel,
+    FxConversion,
     FxSnapshot,
     MarketSession,
     PortfolioBucket,
@@ -260,3 +264,80 @@ def test_planning_snapshot_at_or_before_the_session_keeps_current_behavior(plann
 
     # Then the planning snapshot passes through unchanged.
     assert prepared.buckets[0].planning.price_date == planning_date
+
+
+# ── A3: FX residuals stay per currency ──
+
+
+def _two_conversion_request() -> PortfolioRequest:
+    return PortfolioRequest(
+        tool="paper_trade_step", schema_version="pt-v2.0", mode="portfolio",
+        account_id="residuals", base_currency="USD", trade_date=DAY,
+        planning_at=AS_OF, valuation_at=VALUATION,
+        portfolio_state=PortfolioState(buckets=(
+            PortfolioBucket(bucket_id="cn", market="cn_a", currency="CNY", cash="10000.00", positions=()),
+            PortfolioBucket(bucket_id="hk", market="hk", currency="HKD", cash="5000.00", positions=()),
+            PortfolioBucket(bucket_id="us", market="us", currency="USD", cash="0.00", positions=()),
+        )),
+        sessions=(
+            MarketSession(market="cn_a", status="open", source="fixture", as_of=AS_OF),
+            MarketSession(market="hk", status="open", source="fixture", as_of=AS_OF),
+            MarketSession(market="us", status="open", source="fixture", as_of=AS_OF),
+        ),
+        fx_snapshots=(
+            FxSnapshot(
+                rate_id="cny-hkd", from_currency="CNY", to_currency="HKD",
+                rate="1.128333", as_of=AS_OF, source="fixture.fx",
+            ),
+            FxSnapshot(
+                rate_id="hkd-usd", from_currency="HKD", to_currency="USD",
+                rate="0.128399", as_of=AS_OF, source="fixture.fx",
+            ),
+        ),
+        fx_conversions=(
+            FxConversion(rate_id="cny-hkd", from_bucket_id="cn", to_bucket_id="hk", amount="5000.00"),
+            FxConversion(rate_id="hkd-usd", from_bucket_id="hk", to_bucket_id="us", amount="5000.00"),
+        ),
+    )
+
+
+def test_fx_residuals_stay_per_currency_and_cannot_cancel_across_currencies() -> None:
+    # Given two conversions with equal-and-opposite residuals in different
+    # target currencies: +0.005 HKD and -0.005 USD. A scalar sum hides both.
+    request = _two_conversion_request()
+
+    # When the verified plan is replayed against opening cash.
+    replay = apply_conversions(
+        PortfolioLedger.from_state(request.portfolio_state), plan_conversions(request)
+    )
+
+    # Then each target currency keeps its own exact residual.
+    assert replay.residuals_by_currency == {"HKD": Decimal("0.005"), "USD": Decimal("-0.005")}
+    assert replay.events[0].residual == Decimal("0.005")
+    assert replay.events[1].residual == Decimal("-0.005")
+
+    # And the unitless cross-currency total is gone, not merely supplemented.
+    assert not hasattr(replay, "total_residual")
+
+
+def test_same_currency_residuals_accumulate_and_empty_plans_carry_none() -> None:
+    # Given two same-pair conversions, each leaving +0.005 HKD.
+    request = _two_conversion_request().model_copy(
+        update={
+            "fx_conversions": (
+                FxConversion(rate_id="cny-hkd", from_bucket_id="cn", to_bucket_id="hk", amount="5000.00"),
+                FxConversion(rate_id="cny-hkd", from_bucket_id="cn", to_bucket_id="hk", amount="5000.00"),
+            )
+        }
+    )
+    ledger = PortfolioLedger.from_state(request.portfolio_state)
+
+    # When both conversions are replayed.
+    replay = apply_conversions(ledger, plan_conversions(request))
+
+    # Then the HKD residuals accumulate exactly instead of overwriting.
+    assert replay.residuals_by_currency == {"HKD": Decimal("0.01")}
+
+    # And a conversion-free plan carries no residual entries.
+    empty = apply_conversions(ledger, FxConversionPlan())
+    assert empty.residuals_by_currency == {}

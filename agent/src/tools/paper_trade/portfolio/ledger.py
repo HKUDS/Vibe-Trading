@@ -420,14 +420,19 @@ LedgerEvent: TypeAlias = CashMovement | PositionMovement
 
 @dataclass(frozen=True, slots=True)
 class ConversionReplay:
-    """The exact opening and post-conversion ledgers around one settled plan."""
+    """The exact opening and post-conversion ledgers around one settled plan.
+
+    Residuals accumulate per event target currency; they are never summed
+    across currencies, which would add unlike monetary units and could
+    conceal discrepancies through cross-currency cancellation.
+    """
 
     opening: PortfolioLedger
     events: tuple[FxConversionEvent, ...]
     post_conversion: PortfolioLedger
     opening_cash: tuple[tuple[str, Decimal], ...]
     post_conversion_cash: tuple[tuple[str, Decimal], ...]
-    total_residual: Decimal
+    residuals_by_currency: Mapping[Currency, Decimal]
 
     def opening_cash_map(self) -> Mapping[str, Decimal]:
         return MappingProxyType(dict(self.opening_cash))
@@ -465,7 +470,7 @@ def apply_conversions(
             post_conversion=ledger,
             opening_cash=frozen,
             post_conversion_cash=frozen,
-            total_residual=Decimal(0),
+            residuals_by_currency=MappingProxyType({}),
         )
     if set(plan_cash) != set(opening_cash):
         _reject(
@@ -475,7 +480,7 @@ def apply_conversions(
         )
     available = dict(opening_cash)
     balances = dict(opening_cash)
-    total_residual = Decimal(0)
+    residuals: dict[Currency, Decimal] = {}
     for index, event in enumerate(plan.events):
         path = f"fx_conversions[{index}]"
         if event.from_bucket_id == event.to_bucket_id:
@@ -544,7 +549,7 @@ def apply_conversions(
             available[source.bucket_id] -= amount
             balances[source.bucket_id] -= amount
             balances[target.bucket_id] += converted
-            total_residual += expected_residual
+            residuals[event.to_currency] = residuals.get(event.to_currency, Decimal(0)) + expected_residual
     for bucket_id, expected in plan_cash.items():
         if balances[bucket_id] != expected:
             _reject(
@@ -565,7 +570,7 @@ def apply_conversions(
         post_conversion=post_conversion,
         opening_cash=tuple(opening_cash.items()),
         post_conversion_cash=tuple(balances.items()),
-        total_residual=total_residual,
+        residuals_by_currency=MappingProxyType(residuals),
     )
 
 

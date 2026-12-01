@@ -227,11 +227,12 @@ def test_replay_applies_caller_conversions_with_exact_cash_conservation() -> Non
     assert replay.post_conversion.bucket("hk").cash == Decimal("40159.33")
     assert replay.post_conversion.bucket("us").cash == Decimal("2584.36")
 
-    # And the event residual is the exact difference between exact and credited.
+    # And the event residual is the exact difference between exact and credited,
+    # accumulated per target currency rather than summed across currencies.
     assert replay.events[1].exact_converted == Decimal("1584.35686811")
     assert replay.events[1].converted_amount == Decimal("1584.36")
     assert replay.events[1].residual == Decimal("-0.00313189")
-    assert replay.total_residual == Decimal("-0.00313189")
+    assert replay.residuals_by_currency == {"HKD": Decimal("0"), "USD": Decimal("-0.00313189")}
     assert all(
         event.exact_converted == event.converted_amount + event.residual
         for event in replay.events
