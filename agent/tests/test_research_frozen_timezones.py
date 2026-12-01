@@ -332,24 +332,25 @@ def test_options_replay_preserves_local_calendar_and_trades(tmp_path, monkeypatc
         )
 
 
-def test_frozen_loader_rejects_mixed_bounds_with_no_bars(tmp_path, monkeypatch):
-    from backtest.frozen import load_frozen_frames
-    from src.config.accessor import get_env_config, reset_env_config
-    from src.tools.path_utils import FileRoots
+def test_frozen_loader_rejects_mixed_bounds_with_no_bars(tmp_path):
+    from dataclasses import replace
     from hashlib import sha256
 
-    monkeypatch.setenv("VIBE_TRADING_ALLOWED_RUN_ROOTS", str(tmp_path))
-    reset_env_config()
+    from backtest.frozen import load_frozen_frames
+    from src.config.accessor import get_env_config
+    from src.tools.path_utils import FileRoots
+
+    roots = replace(FileRoots.from_config(get_env_config().api), runs=str(tmp_path))
     dates = pd.date_range("2026-03-08 23:55", periods=2, freq="5min", tz="America/New_York")
     frame = pd.DataFrame({"open": 100., "high": 102., "low": 98., "close": 101.}, index=dates)
     raw = frame.to_csv().encode()
     (tmp_path / "frame.csv").write_bytes(raw)
     manifest = tmp_path / "manifest.json"
-    manifest.write_text(json.dumps({"frames": {"AAPL.US": {
+    manifest.write_text(json.dumps({"schema_version": 1, "interval": "1D", "frames": {"AAPL.US": {
         "path": "frame.csv", "sha256": sha256(raw).hexdigest(), "timezone": "America/New_York"
     }}}))
     config = {
         "codes": ["AAPL.US"], "start_date": "2026-03-09", "end_date": "2026-03-08T23:59:59-04:00"
     }
     with pytest.raises(ValueError, match="no bars"):
-        load_frozen_frames(str(manifest), config, roots=FileRoots.from_config(get_env_config().api))
+        load_frozen_frames(str(manifest), config, roots=roots)
