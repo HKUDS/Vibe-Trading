@@ -143,8 +143,7 @@ bands at the first live bar; if unblocked, its residual is canceled there
 without a zero-quantity fill or cash/position gate. A limit order caps per bar,
 waits through zero-cap bars, keeps the residual resting while `filled` (active),
 and its day-end cancel still reports `canceled_after_failed_match`. A
-zero-volume bar never fills. Each fill is booked and charged separately, so a
-two-fill order pays two minimum commissions.
+zero-volume bar never fills. The default applies the minimum commission to each fill.
 
 A pt-v1.3 result adds `order_states`: one row per submitted order, in
 submission order, with exactly `order_id`, `status`, `add_time`, `amount`,
@@ -285,20 +284,41 @@ Four platform gaps remain, plus one disclosed fee divergence:
 3. **Platform-generated order IDs.** Default IDs remain `pt-0`, `pt-1`, ...; v1.4 also honours caller IDs. Neither is a persistent platform-wide order registry.
 4. **Venue `pending_cancel`.** v1.4 exposes the model's pending state in `cancel_results` and confirms it through day-end settlement. It does not model a real venue acknowledgement or an observable live pending interval.
 
-Disclosed fee divergence: the cited PDF charges one commission per completed
-order, while this engine books and charges every fill separately, so a two-fill
-order pays two minimum commissions. The per-fill charge keeps cash and position
-accounting exact. Under `fill_model="volume_share"`, a sell is rejected
-`insufficient_cash` before booking when its quantized notional minus that fill's
-fee would make cash negative; projected cash exactly zero is allowed. Legacy
-`all_or_none` behavior is unchanged.
+### Order-level minimum commission (pt-v1.5)
+
+Pass `commission_basis="per_order"` to a single-day, 5m `cn_a` orders replay
+with `fill_model="volume_share"`. The default `per_fill` continues to apply a
+minimum on each execution. Order-level charging uses the caller's `order_id`
+or the engine's positional ID, so two orders for the same symbol have separate
+minimums. The result echoes the basis and the ID on every fill.
+
+Before the first fill the order owes zero. After each accepted fill, commission
+owed is the greater of the minimum and the rate times cumulative executed
+notional, rounded to cents with `ROUND_HALF_UP`. The fill pays the increase
+in commission plus its own transfer fee and sell stamp tax. Those two levies
+are summed and rounded to cents per fill. The cash gate uses the same fee
+that is booked. Cancellation and rejection of the remaining quantity retain
+fees on actual executions. An order with zero executions pays zero.
+
+For a buy of 200 shares at ¥10, start with ¥2,005 cash, a 0.025% commission,
+a ¥5 minimum and zero transfer fee. Each bar can fill 100 shares.
+
+| Event | Newly charged | Cash | Shares |
+| --- | ---: | ---: | ---: |
+| First 100 execute | ¥5 | ¥1,000 | 100 |
+| Remaining 100 execute | ¥0 | ¥0 | 200 |
+| Alternatively, cancel the remaining 100 after the first fill | ¥0 | ¥1,000 | 100 |
+
+With `per_fill`, the second fill needs ¥1,005 and fails the cash check in this
+example. In the order-level model, a later fill that takes cumulative notional
+above the minimum threshold pays the additional percentage commission.
 
 ## Independent ledger reconciliation
 
 The `paper_trade_reconcile` agent and MCP tool accepts the initial
 `{cash, positions}` ledger and a successful `paper_trade_step` document. It
 replays the returned fills with Decimal arithmetic, independently checks the
-per-fill fee schedule, cash, position quantities and fee-exclusive average
+fee schedule selected by the document, cash, position quantities and fee-exclusive average
 costs, cn_a T+1 availability, `end_state`, and each NAV row's cash and
 `nav = cash + position_value` identity. A valid result with discrepancies returns
 `reconciled: false` and field-level issues; malformed input returns a stable
