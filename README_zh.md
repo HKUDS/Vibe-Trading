@@ -66,6 +66,11 @@
 
 ## 📰 新闻
 
+- **2026-12-01** 🛠️ **SEC 披露文件摘录与研究可靠性修复** — `get_sec_filings` 可以按指定文件或章节分页读取 EDGAR 正文摘录，并附原文链接。`get_fundamentals` 会返回支持的字段，并指出无法识别的字段。 [#2406](https://github.com/HKUDS/Vibe-Trading/pull/2406) · [#2414](https://github.com/HKUDS/Vibe-Trading/pull/2414)
+  压缩上下文后，Agent 能恢复最新的缓存读取结果。上下文估算会考虑中日韩文字，Codex 能区分内容过滤与输出长度截断。启用记忆质量跟踪时，保存失败后可以重试，自动召回只在匹配内容实际进入提示词时计入访问。 [#2452](https://github.com/HKUDS/Vibe-Trading/pull/2452) · [#2437](https://github.com/HKUDS/Vibe-Trading/pull/2437) · [#2439](https://github.com/HKUDS/Vibe-Trading/pull/2439) · [#2413](https://github.com/HKUDS/Vibe-Trading/pull/2413) · [#2409](https://github.com/HKUDS/Vibe-Trading/pull/2409)
+  研究实验室跨夏令时回放冻结数据时保留源时区，期权回测按标的交易日历解释只填了日期的到期日。本地 CSV 保留时间戳精度不同的 K 线，CCXT 永续合约命中缓存时仍会校验本次请求的维持保证金档位。 [#2402](https://github.com/HKUDS/Vibe-Trading/pull/2402) · [#2444](https://github.com/HKUDS/Vibe-Trading/pull/2444) · [#2331](https://github.com/HKUDS/Vibe-Trading/pull/2331) · [#2399](https://github.com/HKUDS/Vibe-Trading/pull/2399)
+  时变因子权重按观测时间计算。Risk X-Ray 将首个共同收盘日作为初始回撤的起点，并从收益样本中排除零权重标的。RSI 使用 Wilder 的简单均值作为初始值，布林带使用总体标准差，相关密度缺失时保留原有状态。Alpha Zoo 的可用性报告会标明 NIFTY 100 使用当前成分股名单。**已合入 `main`。** [#2418](https://github.com/HKUDS/Vibe-Trading/pull/2418) · [#2415](https://github.com/HKUDS/Vibe-Trading/pull/2415) · [#2429](https://github.com/HKUDS/Vibe-Trading/pull/2429) · [#2393](https://github.com/HKUDS/Vibe-Trading/pull/2393) · [#2395](https://github.com/HKUDS/Vibe-Trading/pull/2395) · [#2407](https://github.com/HKUDS/Vibe-Trading/pull/2407)
+
 - **2026-11-30** 🛠️ **Stooq 移出美股默认数据源，另有回测、期权与 Agent 修复** — stooq.com 现在对所有脚本请求返回 JavaScript 验证页而不是 CSV，因此美股数据在 Yahoo 之后直接回落到 Sina，每周的数据源健康检查也不再探测 Stooq。显式指定 `source="stooq"` 仍然可用。[#2442](https://github.com/HKUDS/Vibe-Trading/pull/2442)
   运行详情的因子归因保留基准的开盘 bar 收益，期权实验室的策略对比保留共享的股票持仓。NIFTY 100 的数据可用性契约现在报告 NSE、INR 和 Asia/Kolkata。`get_sec_filings` 遵守请求的分页大小，RSSHub 事件打分能识别紧挨弯引号和破折号的情绪词。[#2432](https://github.com/HKUDS/Vibe-Trading/pull/2432) · [#2434](https://github.com/HKUDS/Vibe-Trading/pull/2434) · [#2397](https://github.com/HKUDS/Vibe-Trading/pull/2397) · [#2405](https://github.com/HKUDS/Vibe-Trading/pull/2405) · [#2392](https://github.com/HKUDS/Vibe-Trading/pull/2392)
   开启 FTS 索引时，记忆搜索会保留西里尔、阿拉伯和希伯来文查询词。只读工具在写入之后会重新执行，不再返回过期结果；最后一轮的空回复会多获得一次给出最终答案的机会。**已合入 `main`。** [#2424](https://github.com/HKUDS/Vibe-Trading/pull/2424) · [#2411](https://github.com/HKUDS/Vibe-Trading/pull/2411) · [#2423](https://github.com/HKUDS/Vibe-Trading/pull/2423)
@@ -73,11 +78,11 @@
 - **2026-11-29** **聊天代码保留与指标标签修复** — LaTeX 归一化不再改写多反引号或跨行的行内代码。代码围栏按起始标记的长度匹配，只有独占一行的结束围栏才能闭合；流式输出中尚未闭合的代码围栏仍会得到保护。
   中英文指标标签只读取已声明的条目，`constructor`、`toString` 等未知键保持为可读字符串。交易与执行逻辑未改动。**计划随下一次 pip 版本发布。** [#2425](https://github.com/HKUDS/Vibe-Trading/pull/2425)
 
-- **2026-11-28** 🛠️ **重建 Agent 内核，让可回放会话更安全** — Vibe-Trading 现在将通用内核循环和工具运行器，与产品规则及会话持久化分离。会话统一使用一个规范的 `thread.jsonl`，支持排队输入、上下文压缩、回放、旧会话迁移和重启恢复，Swarm 节点则作为子 Agent 轮次运行。CLI 已拆分为多个子命令，Provider 行为改由目录定义。 [#2398](https://github.com/HKUDS/Vibe-Trading/pull/2398)
-  Swarm Shell 和回测运行在操作系统隔离环境中，macOS 使用 Seatbelt，Linux 使用 bwrap 或 Landlock，因此生成的代码无法读取运行时根目录、凭据或会话。被截断的回答会标记为部分交付，取消操作会在截止时间停止重试，Swarm 交接只会传递所有候选写入者都成功写入的文件。**已合并到 `main`。** 旧会话会在首次打开时迁移，升级前请先备份 `~/.vibe-trading/sessions`。
-
 <details>
 <summary>更早的新闻</summary>
+
+- **2026-11-28** 🛠️ **重建 Agent 内核，让可回放会话更安全** — Vibe-Trading 现在将通用内核循环和工具运行器，与产品规则及会话持久化分离。会话统一使用一个规范的 `thread.jsonl`，支持排队输入、上下文压缩、回放、旧会话迁移和重启恢复，Swarm 节点则作为子 Agent 轮次运行。CLI 已拆分为多个子命令，Provider 行为改由目录定义。 [#2398](https://github.com/HKUDS/Vibe-Trading/pull/2398)
+  Swarm Shell 和回测运行在操作系统隔离环境中，macOS 使用 Seatbelt，Linux 使用 bwrap 或 Landlock，因此生成的代码无法读取运行时根目录、凭据或会话。被截断的回答会标记为部分交付，取消操作会在截止时间停止重试，Swarm 交接只会传递所有候选写入者都成功写入的文件。**已合并到 `main`。** 旧会话会在首次打开时迁移，升级前请先备份 `~/.vibe-trading/sessions`。
 
 - **2026-11-27** 🛠️ **NIFTY 100 基准测试与回测修复** — Alpha Zoo 新增 NIFTY 100 基准测试和因子对比。历史测试使用当前成分股，结果存在幸存者偏差。 [#2352](https://github.com/HKUDS/Vibe-Trading/pull/2352)
   网页聊天支持复制用户消息。当多个 MT5 券商代码匹配同一标的时，回测会按配置的后缀精确选取代码。 [#2383](https://github.com/HKUDS/Vibe-Trading/pull/2383) · [#2387](https://github.com/HKUDS/Vibe-Trading/pull/2387)
