@@ -34,6 +34,7 @@ from src.tools.paper_trade.limits_cn_a import (
     PROV_ST_ROW,
     ClickHouseLimitsClient,
 )
+from src.tools.paper_trade.portfolio.execution_limits import RecordingCnALimitsClient
 from src.tools.paper_trade.portfolio.schema import load_portfolio_contract_schema
 from src.tools.paper_trade.tool import run_paper_trade_step
 from tests.test_paper_trade_portfolio_limits import (
@@ -137,8 +138,11 @@ def test_public_st_connector_gives_five_percent_table_first_band(
     )
 
     # Then only cn_a received a ClickHouseLimitsClient; hk/us stay None.
+    # The planner's execution fingerprint (B4) wraps the cn_a client in a
+    # transparent recording delegate; the resolved client is its delegate.
     by_market = {record["market"]: record["limits_client"] for record in records}
-    assert isinstance(by_market["cn_a"], ClickHouseLimitsClient)
+    assert isinstance(by_market["cn_a"], RecordingCnALimitsClient)
+    assert isinstance(by_market["cn_a"].delegate, ClickHouseLimitsClient)
     assert by_market["hk"] is None
     assert by_market["us"] is None
 
@@ -211,10 +215,13 @@ def test_public_injected_limits_client_passes_through_without_a_connector(
     document = json.loads(_run_public(limits_client=fake))
 
     # Then the injected client passes through to cn_a only, is consulted, and
-    # narrows the band to ±5% — no connector was ever built.
-    assert {record["market"]: record["limits_client"] for record in records} == {
-        "cn_a": fake, "hk": None, "us": None
-    }
+    # narrows the band to ±5% — no connector was ever built. The B4 recording
+    # delegate wraps it transparently; the injected client is its delegate.
+    by_market = {record["market"]: record["limits_client"] for record in records}
+    assert isinstance(by_market["cn_a"], RecordingCnALimitsClient)
+    assert by_market["cn_a"].delegate is fake
+    assert by_market["hk"] is None
+    assert by_market["us"] is None
     assert fake.calls
     assert document["complete"] is False
     assert [
