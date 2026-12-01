@@ -21,9 +21,10 @@ from src.tools.paper_trade.portfolio.data import (
     BucketMarketData,
     DataSnapshot,
     PriceBar,
+    PriorMark,
     prepare_portfolio_data,
 )
-from src.tools.paper_trade.portfolio.fx import FxConversionPlan, plan_conversions
+from src.tools.paper_trade.portfolio.fx import FxConversionPlan, FxRateBook, plan_conversions
 from src.tools.paper_trade.portfolio.hash import (
     PortfolioHashInput,
     execution_canonical_bytes,
@@ -36,6 +37,7 @@ from src.tools.paper_trade.portfolio.ledger import (
     PortfolioLedger,
     PositionMovement,
     apply_conversions,
+    value_ledger,
 )
 from src.tools.paper_trade.portfolio.models import (
     FeeModel,
@@ -481,3 +483,104 @@ def test_rules_versions_still_change_the_execution_fingerprint() -> None:
 
     # When / Then opacity does not drop the map from the fingerprint material.
     assert execution_data_fingerprint(material) != execution_data_fingerprint(changed)
+
+
+# ── A6: zero-quantity positions need no marks ──
+
+
+def _closed_hk_request(positions: tuple[PortfolioPosition, ...]) -> PortfolioRequest:
+    return PortfolioRequest(
+        tool="paper_trade_step", schema_version="pt-v2.0", mode="portfolio",
+        account_id="zero-qty", base_currency="USD", trade_date=DAY,
+        planning_at=AS_OF, valuation_at=VALUATION,
+        portfolio_state=PortfolioState(buckets=(
+            PortfolioBucket(bucket_id="hk", market="hk", currency="HKD", cash="1000.00", positions=positions),
+        )),
+        sessions=(MarketSession(market="hk", status="closed", source="caller-calendar", as_of=AS_OF),),
+        orders=(),
+    )
+
+
+def _closed_hk_data() -> BucketMarketData:
+    return BucketMarketData(
+        bucket_id="hk", market="hk", price_date=DAY,
+        planning=DataSnapshot(price_date=DAY - timedelta(days=1), source="hk-prior", as_of=AS_OF),
+        execution=DataSnapshot(price_date=DAY, source="hk-target", as_of=AS_OF),
+        valuation=DataSnapshot(price_date=DAY, source="hk-value", as_of=AS_OF),
+    )
+
+
+def test_closed_market_preparation_ignores_zero_quantity_holdings() -> None:
+    # Given a closed HK bucket whose only holding row has zero quantity.
+    request = _closed_hk_request(
+        (PortfolioPosition(symbol="0700.HK", qty=0, avg_cost="300.00", currency="HKD"),)
+    )
+
+    # When sessions resolve and preparation runs without any prior mark.
+    sessions = resolve_portfolio_sessions(request, price_dates={"hk": DAY})
+    prepared = prepare_portfolio_data(sessions, (_closed_hk_data(),))
+
+    # Then the zero-quantity row is not a holding and needs no valuation mark.
+    assert sessions.buckets[0].position_symbols == ()
+    assert sessions.buckets[0].has_holdings is False
+    assert prepared.closed[0].valuation.kind == "prior_marks"
+    assert prepared.closed[0].valuation.marks == ()
+
+
+def test_closed_market_preparation_still_requires_marks_for_positive_holdings() -> None:
+    # Given a closed HK bucket with one zero-quantity and one positive row.
+    request = _closed_hk_request((
+        PortfolioPosition(symbol="0700.HK", qty=0, avg_cost="300.00", currency="HKD"),
+        PortfolioPosition(symbol="0005.HK", qty=100, avg_cost="100.00", currency="HKD"),
+    ))
+    sessions = resolve_portfolio_sessions(request, price_dates={"hk": DAY})
+
+    # Then only the positive row is a holding.
+    assert sessions.buckets[0].position_symbols == ("0005.HK",)
+
+    # And its missing mark is still reported at its own path.
+    with pytest.raises(PortfolioSessionError) as caught:
+        prepare_portfolio_data(sessions, (_closed_hk_data(),))
+    assert caught.value.reason == "missing_prior_mark"
+    assert caught.value.path == "market_data.hk.prior_marks.0005.HK"
+
+    # And supplying that one mark prepares the bucket without the zero row.
+    data = replace(_closed_hk_data(), prior_marks=(
+        PriorMark(
+            symbol="0005.HK", price_date=DAY - timedelta(days=1),
+            close="100.00", source="prior-close", as_of=AS_OF,
+        ),
+    ))
+    prepared = prepare_portfolio_data(sessions, (data,))
+    assert [mark.symbol for mark in prepared.closed[0].valuation.marks] == ["0005.HK"]
+
+
+def test_valuation_skips_zero_quantity_rows_before_mark_lookup() -> None:
+    # Given a USD ledger whose only position row has zero quantity.
+    ledger = PortfolioLedger.from_state(PortfolioState(buckets=(
+        PortfolioBucket(
+            bucket_id="us", market="us", currency="USD", cash="1000.00",
+            positions=(PortfolioPosition(symbol="AAPL.US", qty=0, avg_cost="200.00", currency="USD"),),
+        ),
+    )))
+
+    # When it is valued with no mark for the zero-quantity symbol.
+    bridge = value_ledger(ledger, {}, FxRateBook.from_snapshots(()), base_currency="USD")
+
+    # Then the row contributes nothing and no missing_valuation_mark is raised.
+    assert bridge.rows[0].position_value == Decimal("0")
+    assert bridge.rows[0].local_nav == Decimal("1000.00")
+    assert bridge.total.balanced is True
+
+    # And a mixed ledger still values its positive row from the supplied mark.
+    mixed = PortfolioLedger.from_state(PortfolioState(buckets=(
+        PortfolioBucket(
+            bucket_id="us", market="us", currency="USD", cash="1000.00",
+            positions=(
+                PortfolioPosition(symbol="AAPL.US", qty=0, avg_cost="200.00", currency="USD"),
+                PortfolioPosition(symbol="MSFT.US", qty=2, avg_cost="410.25", currency="USD"),
+            ),
+        ),
+    )))
+    mixed_bridge = value_ledger(mixed, {"MSFT.US": "410.00"}, FxRateBook.from_snapshots(()), base_currency="USD")
+    assert mixed_bridge.rows[0].position_value == Decimal("820.00")

@@ -661,6 +661,8 @@ def value_ledger(
             exact_position_value = Decimal(0)
             position_value = Decimal(0)
             for position in bucket.positions:
+                if position.qty == 0:
+                    continue
                 price = _mark(marks, position.symbol, path, bucket.bucket_id)
                 exact = _exact_product(Decimal(position.qty), price)
                 exact_position_value += exact

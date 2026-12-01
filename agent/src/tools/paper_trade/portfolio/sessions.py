@@ -108,7 +108,9 @@ def resolve_portfolio_sessions(
             market=bucket.market,
             price_date=price_date,
             required=bucket.bucket_id in required,
-            position_symbols=tuple(position.symbol for position in bucket.positions),
+            position_symbols=tuple(
+                position.symbol for position in bucket.positions if position.qty > 0
+            ),
             session=sessions[bucket.market],
         )
         if resolved.required and not resolved.matchable:
