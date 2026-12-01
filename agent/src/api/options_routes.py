@@ -150,6 +150,7 @@ class StrategyCompareRequest(BaseModel):
     risk_free_rate: float = Field(0.05)
     volatility: float = Field(0.3, gt=0)
     multiplier: float = Field(1.0, gt=0)
+    underlying_qty: float = Field(0.0, allow_inf_nan=False)
     commission_rate: float = Field(0.001, ge=0, lt=1)
     spot_min: float | None = Field(None, ge=0)
     spot_max: float | None = Field(None, gt=0)

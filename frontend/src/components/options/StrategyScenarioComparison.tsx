@@ -60,6 +60,7 @@ function ComparisonPairs({ request }: { request: OptionsPayoffRequest }) {
       risk_free_rate: request.risk_free_rate,
       volatility: request.volatility,
       multiplier: request.multiplier,
+      ...(request.underlying_qty ? { underlying_qty: request.underlying_qty } : {}),
       commission_rate: request.commission_rate,
       spot_min: request.spot_min,
       spot_max: request.spot_max,

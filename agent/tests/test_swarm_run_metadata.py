@@ -26,6 +26,13 @@ from src.swarm.runtime import SwarmRuntime
 from src.swarm.store import SwarmStore
 
 
+class _MetadataRuntime(SwarmRuntime):
+    """Persist launch metadata and release the run without dispatching any preset workers."""
+
+    def _run_with_cleanup(self, run, *_):
+        self._forget_run(run.id)
+
+
 def _base_kwargs() -> dict:
     """Required-only kwargs for a SwarmRun instance."""
     return {
@@ -33,13 +40,6 @@ def _base_kwargs() -> dict:
         "preset_name": "dummy_preset",
         "created_at": "2026-05-09T00:00:00+00:00",
     }
-
-
-def _stub_run_thread(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Bind a no-op thread body so metadata-only runs cannot leak into later tests."""
-    # Patching _execute_run is too late: the daemon may reach it after monkeypatch
-    # has restored the real method, leaving a live risk_committee run behind.
-    monkeypatch.setattr(SwarmRuntime, "_run_with_cleanup", lambda *_: None)
 
 
 def test_provider_and_model_persist_on_construction() -> None:
@@ -92,8 +92,7 @@ def test_runtime_loads_dotenv_before_capturing_provider_model(
     monkeypatch.setattr(_provider_configuration, "_ENV_CANDIDATES", [env_file])
     monkeypatch.setattr(_provider_configuration, "_dotenv_loaded", False)
     reset_env_config()
-    _stub_run_thread(monkeypatch)
-    runtime = SwarmRuntime(policy=ToolPolicy.from_config(get_env_config()), store=SwarmStore(tmp_path / "runs"))
+    runtime = _MetadataRuntime(policy=ToolPolicy.from_config(get_env_config()), store=SwarmStore(tmp_path / "runs"))
 
     run = runtime.start_run("risk_committee", {"goal": "smoke test"})
 
@@ -114,8 +113,7 @@ def test_runtime_resolves_unset_responses_api_to_false(
     monkeypatch.setattr(_provider_configuration, "_ENV_CANDIDATES", [env_file])
     monkeypatch.setattr(_provider_configuration, "_dotenv_loaded", False)
     reset_env_config()
-    _stub_run_thread(monkeypatch)
-    runtime = SwarmRuntime(policy=ToolPolicy.from_config(get_env_config()), store=SwarmStore(tmp_path / "runs"))
+    runtime = _MetadataRuntime(policy=ToolPolicy.from_config(get_env_config()), store=SwarmStore(tmp_path / "runs"))
 
     run = runtime.start_run("risk_committee", {"goal": "smoke test"})
 
@@ -147,9 +145,8 @@ def test_runtime_redacts_non_public_llm_model_metadata_before_persistence(
     monkeypatch.setattr(_provider_configuration, "_ENV_CANDIDATES", [env_file])
     monkeypatch.setattr(_provider_configuration, "_dotenv_loaded", False)
     reset_env_config()
-    _stub_run_thread(monkeypatch)
     store = SwarmStore(tmp_path / "runs")
-    runtime = SwarmRuntime(policy=ToolPolicy.from_config(get_env_config()), store=store)
+    runtime = _MetadataRuntime(policy=ToolPolicy.from_config(get_env_config()), store=store)
 
     run = runtime.start_run("risk_committee", {"goal": "smoke test"})
 
@@ -170,9 +167,8 @@ def test_runtime_bounds_llm_metadata_before_persistence(
     monkeypatch.setattr(_provider_configuration, "_ENV_CANDIDATES", [env_file])
     monkeypatch.setattr(_provider_configuration, "_dotenv_loaded", False)
     reset_env_config()
-    _stub_run_thread(monkeypatch)
     store = SwarmStore(tmp_path / "runs")
-    runtime = SwarmRuntime(policy=ToolPolicy.from_config(get_env_config()), store=store)
+    runtime = _MetadataRuntime(policy=ToolPolicy.from_config(get_env_config()), store=store)
 
     run = runtime.start_run("risk_committee", {"goal": "smoke test"})
 
@@ -193,9 +189,8 @@ def test_runtime_redacts_unsupported_reasoning_effort_before_persistence(
     monkeypatch.setattr(_provider_configuration, "_ENV_CANDIDATES", [env_file])
     monkeypatch.setattr(_provider_configuration, "_dotenv_loaded", False)
     reset_env_config()
-    _stub_run_thread(monkeypatch)
     store = SwarmStore(tmp_path / "runs")
-    runtime = SwarmRuntime(policy=ToolPolicy.from_config(get_env_config()), store=store)
+    runtime = _MetadataRuntime(policy=ToolPolicy.from_config(get_env_config()), store=store)
 
     run = runtime.start_run("risk_committee", {"goal": "smoke test"})
 
@@ -310,8 +305,7 @@ def test_runtime_records_effective_responses_transport(
         lambda: native_available,
     )
     reset_env_config()
-    _stub_run_thread(monkeypatch)
-    runtime = SwarmRuntime(policy=ToolPolicy.from_config(get_env_config()), store=SwarmStore(tmp_path / "runs"))
+    runtime = _MetadataRuntime(policy=ToolPolicy.from_config(get_env_config()), store=SwarmStore(tmp_path / "runs"))
 
     run = runtime.start_run("risk_committee", {"goal": "smoke test"})
 

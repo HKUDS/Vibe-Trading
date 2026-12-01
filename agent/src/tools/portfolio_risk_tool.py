@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping
 
@@ -107,7 +108,10 @@ class PortfolioRiskXrayTool(BaseTool):
         if len(symbols) > _MAX_SYMBOLS:
             raise ValueError(f"too many symbols ({len(symbols)}); cap is {_MAX_SYMBOLS}")
 
-        weights = self._parse_weights(kwargs.get("weights"), symbols)
+        weights, excluded_zero_weight_symbols = self._parse_weights(
+            kwargs.get("weights"), symbols
+        )
+        symbols = [symbol for symbol in symbols if symbol in weights]
         source = str(kwargs.get("source") or "auto")
         interval = str(kwargs.get("interval") or "1D").strip()
         start_date, end_date = self._parse_dates(
@@ -145,15 +149,18 @@ class PortfolioRiskXrayTool(BaseTool):
                 "interval": interval,
                 "source": source,
                 "unresolved_symbols": list(unresolved or []),
+                "excluded_zero_weight_symbols": excluded_zero_weight_symbols,
             },
         }
         return json.dumps(envelope, ensure_ascii=False, indent=2, allow_nan=False)
 
     # ------------------------------------------------------------------
     @staticmethod
-    def _parse_weights(raw: Any, symbols: list[str]) -> dict[str, float]:
+    def _parse_weights(
+        raw: Any, symbols: list[str]
+    ) -> tuple[dict[str, float], list[str]]:
         if raw is None:
-            return {sym: 1.0 / len(symbols) for sym in symbols}
+            return {sym: 1.0 / len(symbols) for sym in symbols}, []
         if not isinstance(raw, Mapping):
             raise ValueError("weights must be an object mapping symbol → number")
         unknown = [sym for sym in raw if sym not in symbols]
@@ -162,7 +169,22 @@ class PortfolioRiskXrayTool(BaseTool):
         missing = [sym for sym in symbols if sym not in raw]
         if missing:
             raise ValueError(f"weights missing basket symbols: {sorted(missing)}")
-        return {sym: raw[sym] for sym in symbols}
+        weights = {}
+        excluded = []
+        for symbol in symbols:
+            try:
+                weight = float(raw[symbol])
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"weight for {symbol!r} is not a number") from exc
+            if not math.isfinite(weight):
+                raise ValueError(f"weight for {symbol!r} is not finite")
+            if weight == 0:
+                excluded.append(symbol)
+            else:
+                weights[symbol] = weight
+        if not weights:
+            raise ValueError("weights must include at least one nonzero position")
+        return weights, excluded
 
     @staticmethod
     def _parse_dates(

@@ -100,21 +100,42 @@ class ToolReplay:
             self._readonly_replay_visibility_pending.discard(call_id)
             trace.write({"type": "replay_visibility_consumed", "iter": iteration, "call_id": call_id})
 
-    def _readable_success_keys(self, messages: list) -> set[tuple[str, str]]:
-        """Identify surviving successful results, not synthetic skip/stub calls."""
+    def _readable_success_call_ids(self, messages: list) -> set[str]:
+        """Identify readable result messages by their successful provider call."""
         return {
-            self._successful_call_keys[msg["tool_call_id"]]
+            msg["tool_call_id"]
             for msg in messages
             if msg.get("role") == "tool"
             and msg.get("tool_call_id") in self._successful_call_keys
             and not _result_data_gone(msg.get("content"))
         }
 
+    def _readable_success_keys(self, messages: list) -> set[tuple[str, str]]:
+        """Identify surviving successful results, not synthetic skip/stub calls."""
+        return {
+            self._successful_call_keys[call_id]
+            for call_id in self._readable_success_call_ids(messages)
+        }
+
     def _unblock_lost_readonly_results(
         self, messages: list, readable_before: set[tuple[str, str]]
     ) -> list[str]:
         """Recover only lost exact queries; context loss cannot replay writes."""
-        lost = readable_before - self._readable_success_keys(messages)
+        readable_call_ids = self._readable_success_call_ids(messages)
+        lost = readable_before - {
+            self._successful_call_keys[call_id] for call_id in readable_call_ids
+        }
+        latest_success = {}
+        for call_id, key in self._successful_call_keys.items():
+            if key in readable_before:
+                latest_success[key] = call_id
+        # An older result for the same key can survive a write. It must not
+        # mask loss of the latest post-write result or become the only evidence.
+        lost.update(
+            key
+            for key, call_id in latest_success.items()
+            if call_id not in readable_call_ids
+        )
         reopened = {
             key for key in lost & self._called_ok if self._is_tool_readonly(key[0])
         }
@@ -265,3 +286,6 @@ class ToolReplay:
             self._readonly_replay_cache.clear()
             self._readonly_replay_ready.clear()
             self._readonly_replay_protected.clear()
+            self._called_ok = {
+                key for key in self._called_ok if not self._is_tool_readonly(key[0])
+            }
