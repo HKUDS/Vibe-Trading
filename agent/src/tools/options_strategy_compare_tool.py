@@ -83,6 +83,11 @@ class OptionsStrategyCompareTool(BaseTool):
             "risk_free_rate": {"type": "number", "default": 0.05},
             "volatility": {"type": "number", "exclusiveMinimum": 0, "default": 0.3},
             "multiplier": {"type": "number", "exclusiveMinimum": 0, "default": 1.0},
+            "underlying_qty": {
+                "type": "number",
+                "default": 0,
+                "description": "Shared signed stock units per multiplier. With multiplier 100, 1 means 100 shares.",
+            },
             "commission_rate": {
                 "type": "number",
                 "minimum": 0,
@@ -119,6 +124,7 @@ class OptionsStrategyCompareTool(BaseTool):
             rate = _optional_float(kwargs, "risk_free_rate", 0.05)
             volatility = _optional_float(kwargs, "volatility", 0.3)
             multiplier = _optional_float(kwargs, "multiplier", 1.0)
+            underlying_qty = _optional_float(kwargs, "underlying_qty", 0.0)
             commission_rate = _optional_float(kwargs, "commission_rate", 0.001)
             spot_points = _spot_points(kwargs.get("spot_points"))
             if spot_points > _MAX_SPOT_POINTS:
@@ -140,6 +146,7 @@ class OptionsStrategyCompareTool(BaseTool):
                     iv=volatility,
                     multiplier=multiplier,
                     commission_rate=commission_rate,
+                    underlying_qty=underlying_qty,
                 )
                 for _, legs in strategies
             ]
@@ -154,6 +161,7 @@ class OptionsStrategyCompareTool(BaseTool):
                     entry_iv=volatility,
                     multiplier=multiplier,
                     commission_rate=commission_rate,
+                    underlying_qty=underlying_qty,
                 )
                 for _, legs in strategies
             ]
@@ -238,6 +246,8 @@ class OptionsStrategyCompareTool(BaseTool):
                 "Comparison is descriptive and does not rank or recommend a strategy.",
             ],
         }
+        if underlying_qty:
+            payload["inputs"]["underlying_qty"] = underlying_qty
         try:
             return json.dumps(
                 payload, sort_keys=True, ensure_ascii=False, allow_nan=False

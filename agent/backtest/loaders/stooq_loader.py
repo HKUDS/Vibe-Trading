@@ -1,4 +1,11 @@
-"""Stooq loader: free, no-auth US-equity EOD OHLCV via CSV download.
+"""Status (2026-11-30): RETIRED from the default fallback chain. Stooq answers
+every non-browser request with a JavaScript proof-of-work challenge page ("This
+site requires JavaScript to verify your browser") instead of CSV, from GitHub-
+hosted runners and from a second network alike. The loader remains registered
+for explicit ``source="stooq"`` use and its challenge latch still names the
+refusal.
+
+Stooq loader: free, no-auth US-equity EOD OHLCV via CSV download.
 
 Stooq publishes free end-of-day bars from a plain CSV endpoint
 (``https://stooq.com/q/d/l/``) with no API key. Like other free quote
@@ -107,9 +114,8 @@ def _latch(reason: str) -> None:
     _challenge_until = time.monotonic() + _LATCH_COOLDOWN_S
     logger.warning(
         "stooq is unavailable to this process (%s); skipping it for %g seconds. "
-        "Move stooq to the end of the chain via MARKET_DATA_ORDER_* (e.g. "
-        "MARKET_DATA_ORDER_US_EQUITY); the override must be a permutation of the "
-        "default chain, so a source can be reordered but not removed.",
+        "stooq is out of the default chain, so this request named it explicitly; "
+        "use source=\"auto\" or another US source such as source=\"yahoo\" instead.",
         reason,
         _LATCH_COOLDOWN_S,
     )
