@@ -23,7 +23,14 @@ from src.tools.paper_trade.portfolio.data import (
     prepare_portfolio_data,
 )
 from src.tools.paper_trade.portfolio.fx import FxConversionPlan, plan_conversions
-from src.tools.paper_trade.portfolio.ledger import PortfolioLedger, apply_conversions
+from src.tools.paper_trade.portfolio.hash import PortfolioHashInput, plan_canonical_bytes
+from src.tools.paper_trade.portfolio.ledger import (
+    BucketLedger,
+    LedgerPosition,
+    PortfolioLedger,
+    PositionMovement,
+    apply_conversions,
+)
 from src.tools.paper_trade.portfolio.models import (
     FeeModel,
     FxConversion,
@@ -31,9 +38,11 @@ from src.tools.paper_trade.portfolio.models import (
     MarketSession,
     PortfolioBucket,
     PortfolioOrder,
+    PortfolioPosition,
     PortfolioRequest,
     PortfolioState,
 )
+from src.tools.paper_trade.portfolio.numeric import parse_effective_fee_model
 from src.tools.paper_trade.portfolio.schema import (
     CONTRACT_PATH,
     PortfolioRequestError,
@@ -341,3 +350,102 @@ def test_same_currency_residuals_accumulate_and_empty_plans_carry_none() -> None
     # And a conversion-free plan carries no residual entries.
     empty = apply_conversions(ledger, FxConversionPlan())
     assert empty.residuals_by_currency == {}
+
+
+# ── A4: one shared average-cost scale ──
+
+
+def _avg_cost_request(avg_cost: str) -> PortfolioRequest:
+    return _us_session_request().model_copy(
+        update={
+            "portfolio_state": PortfolioState(buckets=(
+                PortfolioBucket(
+                    bucket_id="us", market="us", currency="USD", cash="1000.00",
+                    positions=(
+                        PortfolioPosition(symbol="AAPL.US", qty=5, avg_cost=avg_cost, currency="USD"),
+                    ),
+                ),
+            ))
+        }
+    )
+
+
+def _avg_cost_material(avg_cost: str) -> PortfolioHashInput:
+    request = _avg_cost_request(avg_cost)
+    sessions = resolve_portfolio_sessions(request, price_dates={"us": DAY})
+    data = prepare_portfolio_data(sessions, (_us_market_data(DAY - timedelta(days=1)),))
+    return PortfolioHashInput(
+        request=request,
+        effective_fee_models=tuple(
+            parse_effective_fee_model(bucket) for bucket in request.portfolio_state.buckets
+        ),
+        sessions=sessions, data=data, planner_version="pt-planner-v1",
+        rules_versions={"us": "pt-rules-v5"},
+    )
+
+
+def test_six_decimal_average_cost_survives_ledger_parsing_and_hashing_identically() -> None:
+    # Given an opening average cost with six fractional digits.
+    request = _avg_cost_request("10.123456")
+
+    # When the opening ledger parses it and the plan layer canonicalizes it.
+    ledger = PortfolioLedger.from_state(request.portfolio_state)
+    plan_bytes = plan_canonical_bytes(_avg_cost_material("10.123456"))
+
+    # Then both seams keep the exact six-decimal value, with no money rounding.
+    assert ledger.bucket("us").positions[0].avg_cost == Decimal("10.123456")
+    assert b'"avg_cost":"10.123456"' in plan_bytes
+
+
+def test_zero_average_cost_is_rejected_identically_in_ledger_and_hash() -> None:
+    # Given a zero average cost, outside the shared positive price-derived domain.
+    request = _avg_cost_request("0.00")
+
+    # When / Then the opening ledger rejects it at the exact position path.
+    with pytest.raises(PortfolioRequestError) as ledger_error:
+        PortfolioLedger.from_state(request.portfolio_state)
+    assert ledger_error.value.reason == "decimal_out_of_range"
+    assert ledger_error.value.path == "portfolio_state.buckets[0].positions[0].avg_cost"
+
+    # And hash canonicalization rejects the same value with the same reason.
+    with pytest.raises(PortfolioRequestError) as hash_error:
+        plan_canonical_bytes(_avg_cost_material("0.00"))
+    assert hash_error.value.reason == "decimal_out_of_range"
+
+
+def test_position_movements_use_the_shared_average_cost_scale() -> None:
+    # Given an empty USD bucket and movements carrying six-decimal costs.
+    ledger = PortfolioLedger.from_state(PortfolioState(buckets=(
+        PortfolioBucket(bucket_id="us", market="us", currency="USD", cash="1000.00", positions=()),
+    )))
+
+    # When a new position and then an existing position are updated.
+    opened = ledger.apply((PositionMovement("us", "MSFT.US", 2, "10.123456"),))
+    updated = opened.apply((PositionMovement("us", "MSFT.US", 1, "10.123457"),))
+
+    # Then both movement branches keep the exact six-decimal cost.
+    assert opened.bucket("us").positions[0].avg_cost == Decimal("10.123456")
+    assert updated.bucket("us").positions[0].avg_cost == Decimal("10.123457")
+
+    # And a zero cost is refused on the movement path as on the opening path.
+    with pytest.raises(PortfolioRequestError) as caught:
+        ledger.apply((PositionMovement("us", "MSFT.US", 2, Decimal("0.00")),))
+    assert caught.value.reason == "decimal_out_of_range"
+
+
+def test_direct_position_validation_uses_the_shared_scale() -> None:
+    # Given native LedgerPosition rows constructed without the wire parser.
+    position = LedgerPosition(
+        symbol="AAPL.US", qty=5, avg_cost=Decimal("10.123456"), market="us", currency="USD"
+    )
+
+    # When the bucket ledger validates them directly.
+    ledger = BucketLedger("us", "us", "USD", Decimal("1000.00"), (position,))
+
+    # Then the six-decimal cost survives and a zero cost is refused.
+    assert ledger.positions[0].avg_cost == Decimal("10.123456")
+    with pytest.raises(PortfolioRequestError) as caught:
+        BucketLedger("us", "us", "USD", Decimal("1000.00"), (
+            LedgerPosition(symbol="AAPL.US", qty=5, avg_cost=Decimal("0.00"), market="us", currency="USD"),
+        ))
+    assert caught.value.reason == "decimal_out_of_range"

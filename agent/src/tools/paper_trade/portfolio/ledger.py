@@ -168,7 +168,7 @@ class BucketLedger:
             for index, position in enumerate(bucket.positions):
                 position_path = f"{path}.positions[{index}]"
                 qty = _validate_position_qty(position.qty, f"{position_path}.qty", bucket.bucket_id)
-                avg_cost = _money(position.avg_cost, f"{position_path}.avg_cost")
+                avg_cost = _price(position.avg_cost, f"{position_path}.avg_cost")
                 positions.append(
                     LedgerPosition(
                         symbol=position.symbol,
@@ -213,7 +213,7 @@ def _validate_position(position: LedgerPosition, bucket: BucketLedger, path: str
     if position.currency != bucket.currency:
         _reject("instrument_currency_mismatch", f"{path}.currency", bucket_id=bucket.bucket_id)
     _validate_position_qty(position.qty, f"{path}.qty", bucket.bucket_id)
-    _money(position.avg_cost, f"{path}.avg_cost")
+    _price(position.avg_cost, f"{path}.avg_cost")
 
 
 @dataclass(frozen=True, slots=True)
@@ -368,7 +368,7 @@ class PortfolioLedger:
                 LedgerPosition(
                     symbol=event.symbol,
                     qty=event.qty_delta,
-                    avg_cost=_money(event.avg_cost, f"{path}.avg_cost"),
+                    avg_cost=_price(event.avg_cost, f"{path}.avg_cost"),
                     market=bucket.market,
                     currency=bucket.currency,
                 )
@@ -380,7 +380,7 @@ class PortfolioLedger:
         if new_qty < 0:
             _reject("negative_position", f"{path}.qty_delta", bucket_id=bucket.bucket_id)
         avg_cost = (
-            _money(event.avg_cost, f"{path}.avg_cost")
+            _price(event.avg_cost, f"{path}.avg_cost")
             if event.avg_cost is not None
             else position.avg_cost
         )
