@@ -136,6 +136,8 @@ def _portfolio_payload(**overrides: Any) -> dict[str, Any]:
         "trade_date": _PORTFOLIO_DAY,
         "planning_at": "2026-11-13T12:00:00+00:00",
         "valuation_at": "2026-11-13T21:00:00+00:00",
+        "interval": "1d",
+        "fill_model": "all_or_none",
         "portfolio_state": {
             "buckets": [
                 {
