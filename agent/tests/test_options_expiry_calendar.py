@@ -113,3 +113,15 @@ def test_partial_position_expiry_does_not_depend_on_source_order(tmp_path, first
     # The residual contract must wait for the last bar and settle at 120.
     assert trades.iloc[-1]["price"] == 20.
     assert trades.iloc[-1]["qty"] == 1
+
+
+@pytest.mark.parametrize("calendar_tz", [None, "America/New_York"])
+def test_zoned_expiry_against_unzoned_bars_reads_the_bar_as_local_time(calendar_tz):
+    from backtest.engines.options_portfolio import _time_until_expiry
+
+    expiry = pd.Timestamp("2026-03-10T16:00", tz="America/New_York")
+    remaining = _time_until_expiry(expiry, pd.Timestamp("2026-03-06"), calendar_tz)
+
+    # Midnight New York on 03-06 to 16:00 New York on 03-10 (the DST change on
+    # 03-08 makes it one hour shorter in absolute time).
+    assert remaining == pd.Timedelta(days=4, hours=15)
