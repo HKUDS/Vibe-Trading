@@ -184,3 +184,60 @@ def test_compaction_reattaches_verified_result_from_folded_head(tmp_path):
     assert [message["content"] for message in messages[2:]] == [
         "The calculation is complete.", "Continue the analysis.",
     ]
+
+
+class _FailAfterFirstLLM:
+    """Returns one summary, then fails every later summary call."""
+
+    def __init__(self) -> None:
+        self.prompts: list[str] = []
+
+    def chat(self, messages: list[dict[str, Any]], **_: Any) -> Any:
+        self.prompts.append(messages[0]["content"])
+        if len(self.prompts) == 1:
+            return SimpleNamespace(content="summary-0")
+        raise RuntimeError("provider 500")
+
+
+def _six_chunk_messages() -> list[dict[str, Any]]:
+    head_messages = [
+        {"role": "user", "content": f"__HEAD_MESSAGE_{index:02d}__ " + ("x" * 29_900)}
+        for index in range(6)
+    ]
+    tail_messages = [
+        {"role": "user", "content": "tail filler " + ("t" * 29_900)},
+        {"role": "assistant", "content": "tail filler " + ("u" * 29_900)},
+    ]
+    return [{"role": "system", "content": "system prompt"}, *head_messages, *tail_messages]
+
+
+def test_partial_fold_failure_marks_summary_as_degraded(tmp_path: Path) -> None:
+    """A failed later chunk must be disclosed even though an earlier chunk folded."""
+    messages = _six_chunk_messages()
+    agent = _build_agent(_FailAfterFirstLLM())
+    trace = recorder_at(tmp_path / "trace")
+
+    try:
+        agent._context_compactor.auto_compact(messages, tmp_path / "run", trace, iteration=1)
+    finally:
+        trace.close()
+
+    summary = messages[1]["content"]
+    assert "summary-0" in summary
+    assert "compaction degraded" in summary
+
+
+def test_failed_fold_after_previous_summary_keeps_it_and_marks_degraded(tmp_path: Path) -> None:
+    messages = _six_chunk_messages()
+    llm = _FailAfterFirstLLM()
+    agent = _build_agent(llm)
+    agent._context_compactor.previous_summary = "S1: earlier summary"
+    trace = recorder_at(tmp_path / "trace")
+
+    try:
+        agent._context_compactor.auto_compact(messages, tmp_path / "run", trace, iteration=2)
+    finally:
+        trace.close()
+
+    assert "S1: earlier summary" in llm.prompts[0]
+    assert "compaction degraded" in messages[1]["content"]
