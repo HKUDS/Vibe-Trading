@@ -127,7 +127,7 @@ def run_portfolio_orchestration(
                 detail="post-conversion cash must equal the declared replay",
                 completed=completed,
             )
-        if replay.total_residual != expected.total_residual:
+        if replay.residuals_by_currency != expected.residuals_by_currency:
             _abort(
                 "apply_caller_conversions",
                 "conversion_residual_mismatch",
