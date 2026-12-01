@@ -78,3 +78,29 @@ def test_recall_through_stop_words_only_does_not_count_as_access(
 
     assert "Old trip note" in messages[-1]["content"]
     assert mem.find("Old trip note").access_count == 0
+
+
+@pytest.mark.parametrize(("title", "body", "query", "match"), [
+    ("出门备忘", "今天出门记得带伞。", "今天苹果股价如何", False),
+    ("出门备忘", "今天出门记得带伞。", "今天的苹果股价如何", False),
+    ("指数偏好", "主要看沪深三百的周线。", "沪深三百今天怎么样", True),
+    ("Stored note", "unrelated filler " * 38 + " zirconium metric applies", "zirconium metric", False),
+])
+def test_prompt_recall_access_uses_visible_relevance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, title, body, query, match,
+) -> None:
+    monkeypatch.setenv("VT_MEMORY_QUALITY", "on")
+    reset_env_config()
+    mem = PersistentMemory(memory_dir=tmp_path)
+    mem.add(title, body, "user")
+    builder = ContextBuilder(
+        ToolRegistry(policy=ToolPolicy.from_config(get_env_config())),
+        WorkspaceMemory(),
+        persistent_memory=mem,
+    )
+
+    messages = builder.build_messages(query)
+    recalled = messages[-1]["content"].split("<recalled-memories>")[1].split("</recalled-memories>")[0]
+
+    assert title in recalled
+    assert mem.find(title).access_count == int(match)
