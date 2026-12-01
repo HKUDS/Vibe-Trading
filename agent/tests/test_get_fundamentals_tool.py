@@ -80,69 +80,6 @@ def test_get_fundamentals_tool_loader_error_envelope(
     assert "fixture loader exploded" in parsed["error"]
 
 
-def test_unknown_fields_are_reported_while_known_fields_still_load(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """One guessed name used to fail the whole call, so the agent retried
-    field by field and never learned which names exist."""
-
-    def load_fundamental_panel(**kwargs):
-        assert kwargs["fields"] == ["net_income", "cfo"]
-        idx = pd.to_datetime(["2026-01-02"])
-        return {f: pd.DataFrame({"AAPL.US": [1.0]}, index=idx) for f in kwargs["fields"]}
-
-    _install_loader(monkeypatch, load_fundamental_panel)
-
-    parsed = json.loads(
-        GetFundamentalsTool().execute(
-            symbols=["AAPL.US"],
-            fields=["net_income", "diluted_eps", "cfo", "free_cash_flow", "pe_ratio"],
-            start="2026-01-01",
-            end="2026-01-31",
-        )
-    )
-
-    assert parsed["ok"] is True
-    assert parsed["fields"] == ["net_income", "cfo"]
-    assert set(parsed["data"]) == {"net_income", "cfo"}
-    hints = parsed["unknown_fields"]
-    assert hints["diluted_eps"] == "derive as net_income / shares_diluted"
-    assert hints["free_cash_flow"] == "derive as cfo - capex"
-    assert "price-dependent" in hints["pe_ratio"]
-    assert "total_equity" in parsed["supported_fields"]
-
-
-def test_all_unknown_fields_error_names_hints_and_supported_fields(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def load_fundamental_panel(**kwargs):  # pragma: no cover - must not be reached
-        raise AssertionError("loader called with no supported fields")
-
-    _install_loader(monkeypatch, load_fundamental_panel)
-
-    parsed = json.loads(
-        GetFundamentalsTool().execute(
-            symbols=["AAPL.US"],
-            fields=["equity", "revnue"],
-            start="2026-01-01",
-            end="2026-01-31",
-        )
-    )
-
-    assert parsed["ok"] is False
-    assert "equity (use total_equity)" in parsed["error"]
-    assert "revnue (use revenue)" in parsed["error"]
-    assert "Supported fields:" in parsed["error"] and "shares_diluted" in parsed["error"]
-
-
-def test_fields_schema_enumerates_supported_fields() -> None:
-    from backtest.loaders._fundamental_schema import list_supported_fields
-
-    items = GetFundamentalsTool.parameters["properties"]["fields"]["items"]
-    assert items["enum"] == list_supported_fields()
-    assert "cfo - capex" in GetFundamentalsTool.description
-
-
 def _panel(values: list[list[float]], columns: list[str] | None = None) -> pd.DataFrame:
     return pd.DataFrame(
         values,
@@ -202,3 +139,39 @@ def test_fund_earnings_yield_compute_hybrid_zscore_and_safe_division() -> None:
     _assert_row_zscore_properties(result)
     assert np.allclose(result.iloc[0], [-1.0, 0.0, 1.0], atol=1e-12)
     assert np.isnan(result.loc[pd.Timestamp("2026-01-03"), "A"])
+
+
+def test_fundamentals_request_keeps_known_prefixed_fields(monkeypatch):
+    def load_fundamental_panel(**kwargs):
+        assert kwargs["fields"] == ["fund:roe"]
+        return {"roe": pd.DataFrame(
+            {"AAPL.US": [0.21]}, index=pd.to_datetime(["2026-01-02"])
+        )}
+
+    _install_loader(monkeypatch, load_fundamental_panel)
+    assert GetFundamentalsTool.parameters["properties"]["fields"]["items"] == {"type": "string"}
+    result = json.loads(GetFundamentalsTool().execute(
+        symbols=["AAPL.US"], fields=["fund:roe", "diluted_eps"],
+        start="2026-01-01", end="2026-01-31",
+    ))
+
+    assert result["ok"]
+    assert result["fields"] == ["fund:roe"]
+    assert result["data"]["roe"][0]["AAPL.US"] == 0.21
+    assert result["unknown_fields"] == ["diluted_eps"]
+    assert "roe" in result["supported_fields"]
+
+
+def test_fundamentals_request_with_only_unknown_fields_skips_loader(monkeypatch):
+    def load_fundamental_panel(**kwargs):
+        pytest.fail("all-unknown fields must be rejected before loading data")
+
+    _install_loader(monkeypatch, load_fundamental_panel)
+    result = json.loads(GetFundamentalsTool().execute(
+        symbols=["AAPL.US"], fields=["diluted_eps", "dividend_yield"],
+        start="2026-01-01", end="2026-01-31",
+    ))
+
+    assert not result["ok"]
+    assert "diluted_eps, dividend_yield" in result["error"]
+    assert "Supported fields:" in result["error"]

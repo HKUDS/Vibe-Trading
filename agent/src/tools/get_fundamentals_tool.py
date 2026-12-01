@@ -9,11 +9,7 @@ from typing import Any
 
 import pandas as pd
 
-from backtest.loaders._fundamental_schema import (
-    list_supported_fields,
-    resolve_field,
-    suggest_field,
-)
+from backtest.loaders._fundamental_schema import list_supported_fields, resolve_field
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
 
@@ -25,15 +21,6 @@ _VALID_FREQS = ("annual", "quarterly", "ttm")
 # at runtime.
 _VALID_SOURCES = ("auto", "sec")
 _SUPPORTED_FIELDS = list_supported_fields()
-
-
-def _is_supported(field: str) -> bool:
-    """Return whether ``field`` (optionally ``fund:``-prefixed) is in the schema."""
-    try:
-        resolve_field(field.removeprefix("fund:"))
-    except ValueError:
-        return False
-    return True
 
 
 def _error(message: str) -> str:
@@ -83,13 +70,8 @@ class GetFundamentalsTool(BaseTool):
     name = "get_fundamentals"
     description = (
         "Fetch PIT-safe fundamental fields as daily wide panels aligned by filed "
-        "date. Returns {field: date x symbol records}. Only these unified "
-        f"schema fields exist: {', '.join(_SUPPORTED_FIELDS)}. There is no "
-        "EPS, free cash flow, book value per share or valuation ratio field: "
-        "derive EPS as net_income / shares_diluted, free cash flow as "
-        "cfo - capex, and price ratios from market data. Unknown fields are "
-        "reported in unknown_fields while the known ones still load. Default "
-        "freq is ttm and PIT mode is on."
+        "date. Returns {field: date x symbol records}. Unknown fields are reported "
+        "while supported fields still load. Default freq is ttm and PIT mode is on."
     )
     parameters = {
         "type": "object",
@@ -105,8 +87,11 @@ class GetFundamentalsTool(BaseTool):
             },
             "fields": {
                 "type": "array",
-                "items": {"type": "string", "enum": list(_SUPPORTED_FIELDS)},
-                "description": 'Unified schema fields, e.g. ["roe", "net_income"].',
+                "items": {"type": "string"},
+                "description": (
+                    f"Supported fields: {', '.join(_SUPPORTED_FIELDS)}. "
+                    "An optional fund: prefix is accepted."
+                ),
             },
             "start": {
                 "type": "string",
@@ -166,21 +151,20 @@ class GetFundamentalsTool(BaseTool):
             return _error("fields must be a non-empty list of strings")
         if any(not isinstance(field, str) or not field.strip() for field in fields):
             return _error("every field must be a non-empty string")
-        fields = list(dict.fromkeys(field.strip() for field in fields))
-        unknown_fields = {
-            field: suggest_field(field) for field in fields if not _is_supported(field)
-        }
-        fields = [field for field in fields if field not in unknown_fields]
-        if not fields:
-            # Every name was wrong: one message that lists the valid names, so
-            # the next call can be right instead of guessing field by field.
-            named = ", ".join(
-                f"{field} ({hint})" if hint else field
-                for field, hint in unknown_fields.items()
-            )
+        known_fields = []
+        unknown_fields = []
+        for value in fields:
+            field = value.strip()
+            try:
+                resolve_field(field.removeprefix("fund:"))
+            except ValueError:
+                unknown_fields.append(field)
+            else:
+                known_fields.append(field)
+        if not known_fields:
             return _error(
-                f"unknown fundamental field: {named}. "
-                f"Supported fields: {', '.join(_SUPPORTED_FIELDS)}"
+                f"Unknown fundamental fields: {', '.join(unknown_fields)}. "
+                f"Supported fields: {', '.join(_SUPPORTED_FIELDS)}."
             )
 
         start = kwargs.get("start")
@@ -215,7 +199,7 @@ class GetFundamentalsTool(BaseTool):
 
             panel = load_fundamental_panel(
                 symbols=symbols,
-                fields=fields,
+                fields=known_fields,
                 start=start.strip(),
                 end=end.strip(),
                 freq=freq,
@@ -240,7 +224,7 @@ class GetFundamentalsTool(BaseTool):
             "freq": freq,
             "pit": pit,
             "symbols": symbols,
-            "fields": fields,
+            "fields": known_fields,
             "data": data,
         }
         if unknown_fields:
