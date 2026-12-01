@@ -211,16 +211,17 @@ class CodexAIMessage:
     content: str = ""
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     additional_kwargs: dict[str, Any] = field(default_factory=dict)
-    response_metadata: dict[str, Any] = field(default_factory=lambda: {"finish_reason": "stop"})
+    response_metadata: dict[str, Any] = field(default_factory=dict)
     usage_metadata: dict[str, Any] | None = None
 
     def __add__(self, other: "CodexAIMessage") -> "CodexAIMessage":
         finish_reason = other.response_metadata.get(
             "finish_reason",
-            self.response_metadata.get("finish_reason", "stop"),
+            self.response_metadata.get("finish_reason"),
         )
         response_metadata = {**self.response_metadata, **other.response_metadata}
-        response_metadata["finish_reason"] = finish_reason
+        if finish_reason is not None:
+            response_metadata["finish_reason"] = finish_reason
         reasoning = self.additional_kwargs.get("reasoning_content", "") + other.additional_kwargs.get(
             "reasoning_content", ""
         )
@@ -702,6 +703,8 @@ class OpenAICodexLLM:
         RuntimeError: If httpx is unavailable.
         ValueError: If the Codex endpoint is unsupported.
     """
+
+    _llm_type = "openai-codex"
 
     def __init__(
         self,
