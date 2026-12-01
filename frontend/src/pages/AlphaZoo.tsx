@@ -683,7 +683,7 @@ function BenchView() {
   const universeOptions = benchUniverseOptions(readiness, universe);
   const startBench = async (event: FormEvent) => {
     event.preventDefault();
-    if (universe === "btc-usdt") { job.setFormError(i18n.t("analysis.ready_single_asset")); return; }
+    if (isSingleAsset(readiness, universe)) { job.setFormError(i18n.t("analysis.ready_single_asset")); return; }
     await job.submit({ zoo, universe, period, top: Number.isFinite(top) && top > 0 ? Math.min(5, top) : 5, ...(alphaId ? { alpha_id: alphaId } : {}) });
   };
 
@@ -1065,7 +1065,7 @@ function CompareView() {
   const startCompare = async (event: FormEvent) => {
     event.preventDefault();
     if (ids.length < 2) { job.setFormError(i18n.t("alphaZoo.enterAtLeast2")); return; }
-    if (universe === "btc-usdt") { job.setFormError(i18n.t("analysis.ready_single_asset")); return; }
+    if (isSingleAsset(readiness, universe)) { job.setFormError(i18n.t("analysis.ready_single_asset")); return; }
     await job.submit({ alpha_ids: ids, universe, period, sort });
   };
 

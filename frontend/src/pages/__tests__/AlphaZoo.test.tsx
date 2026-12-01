@@ -148,3 +148,31 @@ it("uses a newly reported single_asset reason to disable new options", async () 
   renderAt("/alpha-zoo/bench");
   expect(await screen.findByRole("option", { name: "eth-usdt" })).toBeDisabled();
 });
+
+it.each(["bench", "compare"])("does not submit a preselected single-asset universe for %s", async (view) => {
+  vi.mocked(api.getAlphaReadiness).mockResolvedValue({
+    ...defaultReadiness,
+    universes: {
+      csi300: defaultReadiness.universes.csi300,
+      "eth-usdt": { ready: false, reason: "single_asset" },
+    },
+  });
+  if (view === "compare") {
+    sessionStorage.setItem("vibe-analysis-v1:alpha-compare:alpha101_001, alpha101_002", JSON.stringify({
+      idsText: "alpha101_001, alpha101_002",
+      universe: "eth-usdt",
+      period: "2020-2025",
+      sort: "ir",
+    }));
+  }
+  renderAt(view === "bench"
+    ? "/alpha-zoo/bench?zoo=alpha101&alpha_id=alpha101_001&universe=eth-usdt"
+    : "/alpha-zoo/compare?ids=alpha101_001,alpha101_002");
+
+  expect(await screen.findByRole("option", { name: "eth-usdt" })).toBeDisabled();
+  expect(screen.getByLabelText("Universe")).toHaveValue("eth-usdt");
+  fireEvent.click(screen.getByRole("button", { name: view === "bench" ? "Run benchmark" : "Compare" }));
+
+  expect(mock.submit).not.toHaveBeenCalled();
+  expect(mock.job.mock.results[0].value.setFormError).toHaveBeenCalled();
+});
