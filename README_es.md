@@ -66,8 +66,18 @@
 
 ## 📰 Noticias
 
+- **2026-11-30** 🛠️ **Stooq sale de la cadena predeterminada de EE. UU., más correcciones de backtest, opciones y agente** — stooq.com ahora responde a toda solicitud automatizada con una verificación JavaScript en lugar de CSV, así que las acciones de EE. UU. pasan de Yahoo directamente a Sina y la comprobación semanal de fuentes de datos ya no consulta Stooq. `source="stooq"` sigue funcionando si se indica explícitamente. [#2442](https://github.com/HKUDS/Vibe-Trading/pull/2442)
+  La atribución de factores de Run Detail conserva el rendimiento de la barra de apertura del índice de referencia, y las comparaciones de Options Lab conservan la posición en acciones compartida. El contrato de disponibilidad de datos de NIFTY 100 informa NSE, INR y Asia/Kolkata. `get_sec_filings` respeta el tamaño de página solicitado y la puntuación de eventos de RSSHub cuenta las palabras de sentimiento junto a comillas tipográficas y guiones. [#2432](https://github.com/HKUDS/Vibe-Trading/pull/2432) · [#2434](https://github.com/HKUDS/Vibe-Trading/pull/2434) · [#2397](https://github.com/HKUDS/Vibe-Trading/pull/2397) · [#2405](https://github.com/HKUDS/Vibe-Trading/pull/2405) · [#2392](https://github.com/HKUDS/Vibe-Trading/pull/2392)
+  La búsqueda en memoria con el índice FTS conserva las palabras de consulta en cirílico, árabe y hebreo. Una herramienta de solo lectura vuelve a ejecutarse tras una escritura en lugar de devolver un resultado obsoleto, y una respuesta vacía en la última iteración recibe otra oportunidad de dar la respuesta final. **Integrado en `main`.** [#2424](https://github.com/HKUDS/Vibe-Trading/pull/2424) · [#2411](https://github.com/HKUDS/Vibe-Trading/pull/2411) · [#2423](https://github.com/HKUDS/Vibe-Trading/pull/2423)
+
+- **2026-11-29** **Conservación del código en el chat y corrección de etiquetas** — La normalización de LaTeX ya no modifica el código en línea con varios acentos graves o saltos de línea. Los bloques respetan la longitud del delimitador de apertura y solo se cierran con un delimitador en su propia línea; los bloques aún abiertos durante la transmisión siguen protegidos.
+  Las etiquetas de métricas en inglés y chino consultan solo las entradas declaradas, por lo que claves desconocidas como `constructor` y `toString` siguen siendo cadenas legibles. La lógica de negociación y ejecución no cambia. **Previsto para la próxima versión de pip.** [#2425](https://github.com/HKUDS/Vibe-Trading/pull/2425)
+
 - **2026-11-28** 🛠️ **Nuevo núcleo del agente y sesiones reproducibles más seguras** — Vibe-Trading separa ahora el bucle genérico del núcleo y el ejecutor de herramientas de las reglas del producto y la persistencia de sesiones. Las sesiones usan un único `thread.jsonl`, admiten entradas en cola, compactación, reproducción, migración de sesiones antiguas y recuperación tras reinicios, y los nodos de Swarm se ejecutan como turnos de agentes hijos. La CLI está dividida en subcomandos y el comportamiento de los proveedores se define mediante un catálogo. [#2398](https://github.com/HKUDS/Vibe-Trading/pull/2398)
   Los shells de Swarm y los backtests se ejecutan bajo el aislamiento del sistema operativo — Seatbelt en macOS y bwrap o Landlock en Linux — para impedir que el código generado lea la raíz de ejecución, las credenciales o las sesiones. Las respuestas truncadas se marcan como entregas parciales, la cancelación detiene los reintentos al llegar al plazo y la transferencia de Swarm solo pasa archivos escritos correctamente por todos los candidatos. **Integrado en `main`.** Las sesiones antiguas se migran al abrirse por primera vez, así que conviene hacer una copia de seguridad de `~/.vibe-trading/sessions` antes de actualizar.
+
+<details>
+<summary>Noticias anteriores</summary>
 
 - **2026-11-27** 🛠️ **Evaluación de factores con el NIFTY 100 y correcciones de backtest** — Alpha Zoo permite evaluar y comparar factores con el NIFTY 100. Las pruebas históricas usan los componentes actuales, lo que introduce un sesgo de supervivencia. [#2352](https://github.com/HKUDS/Vibe-Trading/pull/2352)
   El chat web permite copiar los mensajes del usuario. Si coinciden varios símbolos del bróker en MT5, el backtest usa el sufijo configurado para elegir la coincidencia exacta. [#2383](https://github.com/HKUDS/Vibe-Trading/pull/2383) · [#2387](https://github.com/HKUDS/Vibe-Trading/pull/2387)
@@ -76,10 +86,6 @@
 - **2026-11-26** 🛠️ **Exportación de comparaciones de opciones y mejoras en la reproducción de Research Lab** — Options Lab permite exportar la comparación de dos estrategias guardadas en JSON o CSV, con las ganancias y pérdidas de ambas y la diferencia frente a la estrategia de referencia. [#2349](https://github.com/HKUDS/Vibe-Trading/pull/2349)
   Research Lab conserva la precisión de los precios guardados al reproducir todo el conjunto de datos congelados o un intervalo más corto. Una configuración malformada ya no impide que el catálogo muestre las demás ejecuciones. [#2377](https://github.com/HKUDS/Vibe-Trading/pull/2377) · [#2374](https://github.com/HKUDS/Vibe-Trading/pull/2374)
   La reproducción por lotes distingue la falta de evidencia de las comprobaciones fallidas y devuelve un error en JSON si el archivo `--bindings` es inválido. Los mensajes de error de las solicitudes a FRED ocultan la clave de la API. **Integrado en `main`.** [#2371](https://github.com/HKUDS/Vibe-Trading/pull/2371) · [#2384](https://github.com/HKUDS/Vibe-Trading/pull/2384) · [#2363](https://github.com/HKUDS/Vibe-Trading/pull/2363)
-
-
-<details>
-<summary>Noticias anteriores</summary>
 
 - **2026-11-25** 🛠️ **Auditoría walk-forward y cancelaciones programadas en simulación** — Research Lab permite exportar a CSV cada ventana de validación walk-forward y el período de prueba reservado opcional, con los parámetros seleccionados y las métricas de prueba. En la simulación de acciones A chinas con velas de 5 minutos, una cancelación programada retira la cantidad pendiente y conserva las ejecuciones y comisiones anteriores. [#2365](https://github.com/HKUDS/Vibe-Trading/pull/2365) · [#2210](https://github.com/HKUDS/Vibe-Trading/pull/2210)
   Cuando Gemini devuelve un error de límite de tokens de entrada, el agente puede compactar el contexto y reintentar. Guardar una memoria conserva en caché las lecturas ajenas al cambio. El análisis de sentimiento detecta las palabras junto a comillas tipográficas, rayas, semirrayas y puntos suspensivos. **Integrado en `main`.** [#2360](https://github.com/HKUDS/Vibe-Trading/pull/2360) · [#2310](https://github.com/HKUDS/Vibe-Trading/pull/2310) · [#2362](https://github.com/HKUDS/Vibe-Trading/pull/2362)
@@ -207,7 +213,7 @@ Hay **27 fuentes de datos de mercado**. Con `source: "auto"` se identifica el me
 | Mercado | Orden de consulta |
 |---|---|
 | Acciones A y Hong Kong | Primero Tencent. Si faltan velas, se prueba Eastmoney y después las fuentes restantes. |
-| Acciones de EE. UU. | Yahoo, seguido de Stooq y Sina. |
+| Acciones de EE. UU. | Yahoo, seguido de Sina. |
 | Criptoactivos | Primero OKX, Binance y CCXT, antes de pasar a otras fuentes. |
 | Futuros | Los contratos chinos admiten AKShare o velas locales. Para contratos internacionales, aporta datos locales. |
 

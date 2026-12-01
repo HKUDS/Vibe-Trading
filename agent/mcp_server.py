@@ -1361,13 +1361,15 @@ def compare_options_strategies(
     spot_max: float | None = None,
     spot_points: int = 121,
     scenario_iv_values: _lenient_float_list_opt = None,
+    underlying_qty: float = 0.0,
 ) -> str:
     """Compare up to four option strategies on one deterministic spot/IV grid.
 
     Each strategy has a unique ``name`` and ``legs`` in the same form as
-    ``analyze_options_payoff``. Returns analytic summaries plus expiry and
-    scenario P&L deltas against ``baseline_index``. Research only; no strategy
-    ranking, recommendation or order path is provided.
+    ``analyze_options_payoff``. Every strategy includes the same signed stock
+    position of ``underlying_qty * multiplier`` shares. Returns analytic
+    summaries plus expiry and scenario P&L deltas against ``baseline_index``.
+    Research only; no strategy ranking, recommendation or order path is provided.
     """
     params: dict[str, Any] = {
         "strategies": strategies,
@@ -1386,6 +1388,8 @@ def compare_options_strategies(
         params["spot_max"] = spot_max
     if scenario_iv_values is not None:
         params["scenario_iv_values"] = scenario_iv_values
+    if underlying_qty:
+        params["underlying_qty"] = underlying_qty
     registry = _get_registry()
     return registry.execute("options_strategy_compare", params)
 
@@ -2607,6 +2611,8 @@ def get_sec_filings(
     metric: str | None = None,
     limit: int = 20,
     offset: int = 0,
+    accession_number: str | None = None,
+    item: str | None = None,
 ) -> str:
     """Fetch U.S. SEC EDGAR filings or reported XBRL financials for a company.
 
@@ -2619,17 +2625,21 @@ def get_sec_filings(
         ticker: U.S. equity ticker, case-insensitive (e.g. "AAPL").
         form: Optional SEC form type filter (e.g. "10-K", "10-Q", "8-K").
         metric: Optional XBRL us-gaap concept name (e.g. "Revenues").
-        limit: Maximum number of most-recent filings and metric points to return.
-        offset: Index of the first filing to return, newest first; defaults
-            to 0. Results are returned whole and only as many as fit one
-            response — read paging.total and paging.next_offset and call
-            again with that offset to continue.
+        limit: Maximum filings or metric points, or up to four passages per document page.
+        offset: Zero-based index in the filing list or in the selected document's
+            passages. Follow paging.next_offset with the same accession and item.
+        accession_number: Select one recent filing and read citable HTML excerpts.
+        item: Within the selected filing, read a specific SEC item such as "1A".
     """
     params: dict[str, Any] = {"ticker": ticker, "limit": limit, "offset": offset}
     if form:
         params["form"] = form
     if metric:
         params["metric"] = metric
+    if accession_number is not None:
+        params["accession_number"] = accession_number
+    if item is not None:
+        params["item"] = item
     registry = _get_registry()
     return registry.execute("get_sec_filings", params)
 

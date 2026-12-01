@@ -383,3 +383,24 @@ def test_bigram_only_snippet_retains_highlights_and_truncation():
     assert snippet.startswith("...") and snippet.endswith("...")
     assert ">>>" in snippet and "<<<" in snippet
     assert snippet.replace(">>>", "").replace("<<<", "") == "...使用移动..."
+
+
+class TestNonLatinQueryWords:
+    """Non-Latin words in a query must reach the FTS MATCH expression."""
+
+    def test_cyrillic_word_is_kept_in_mixed_query(self) -> None:
+        result = MemorySearchIndex._sanitize_fts_query("bitcoin Биткоин")
+
+        assert '"Биткоин"' in result
+
+    def test_mixed_query_finds_the_non_latin_only_entry(self, tmp_path: Path) -> None:
+        idx = MemorySearchIndex(db_path=tmp_path / "nonlatin.db")
+        try:
+            idx.index_entry("ru1", "note A", "", "", "Биткоин price rally")
+            idx.index_entry("en1", "note B", "", "", "bitcoin dominance")
+
+            ids = {r.entry_id for r in idx.search("bitcoin Биткоин")}
+        finally:
+            idx.close()
+
+        assert ids == {"ru1", "en1"}

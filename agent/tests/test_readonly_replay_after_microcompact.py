@@ -590,3 +590,61 @@ def test_an_unrelated_remember_call_does_not_force_a_readonly_result_to_rerun() 
 
     assert registry.execute_calls == 2  # factor_analysis once, remember once -- no second factor_analysis run
     assert "_vibe_replay" in messages[-1]["content"]
+
+
+def test_a_write_lets_a_nonrepeatable_readonly_call_run_again_without_compaction() -> None:
+    """Without compaction, a read after a write must not be skipped as a duplicate."""
+    registry = _ReadAndWriteRegistry()
+    loop = _loop(registry)
+    read = {"factor_csv": "factor.csv"}
+    loop.tools.process([SimpleNamespace(name="factor_analysis", arguments=read, id="f1")], _Context(), [], _Trace(), 1)
+    loop.tools.process([SimpleNamespace(name="bash", arguments={"command": "python make_factor.py"}, id="w1")], _Context(), [], _Trace(), 2)
+
+    messages = []
+    loop.tools.process([SimpleNamespace(name="factor_analysis", arguments=read, id="f2")], _Context(), messages, _Trace(), 3)
+
+    assert registry.execute_calls == 3
+    assert json.loads(messages[-1]["content"])["version"] == "v2"
+
+
+def test_compaction_restores_the_latest_read_when_an_older_result_survives() -> None:
+    """A small pre-write result must not hide loss of the larger post-write read."""
+    registry = _ReadAndWriteRegistry()
+    original_execute = registry.execute
+
+    def execute(name, args):
+        result = original_execute(name, args)
+        if name == "factor_analysis" and registry.version == "v2":
+            payload = json.loads(result)
+            payload["detail"] = "x" * 240
+            return json.dumps(payload)
+        return result
+
+    registry.execute = execute
+    loop = _loop(registry)
+    read = {"factor_csv": "factor.csv"}
+    messages = []
+    loop.tools.process([SimpleNamespace(name="factor_analysis", arguments=read, id="f1")], _Context(), messages, _Trace(), 1)
+    loop.tools.process([SimpleNamespace(name="bash", arguments={"command": "python make_factor.py"}, id="w1")], _Context(), messages, _Trace(), 2)
+    loop.tools.process([SimpleNamespace(name="factor_analysis", arguments=read, id="f2")], _Context(), messages, _Trace(), 3)
+    for index in range(3):
+        loop.tools.process(
+            [SimpleNamespace(
+                name="factor_analysis",
+                arguments={"factor_csv": f"later-{index}.csv"},
+                id=f"later-{index}",
+            )],
+            _Context(), messages, _Trace(), 4 + index,
+        )
+
+    loop._context_compactor._microcompact_and_unblock(messages, _Trace(), 7)
+    by_id = {message.get("tool_call_id"): message for message in messages}
+    assert json.loads(by_id["f1"]["content"])["version"] == "v1"
+    assert by_id["f2"]["content"].startswith("[CLEARED FROM CONTEXT:")
+
+    loop.tools.process([SimpleNamespace(name="factor_analysis", arguments=read, id="f3")], _Context(), messages, _Trace(), 8)
+
+    restored = json.loads(messages[-1]["content"])
+    assert restored["version"] == "v2"
+    assert restored["_vibe_replay"]["restored"] is True
+    assert registry.execute_calls == 6
