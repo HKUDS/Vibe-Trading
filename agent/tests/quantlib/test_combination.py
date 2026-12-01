@@ -161,6 +161,43 @@ def test_non_iso_string_dates_use_chronology_not_lexical_order():
     assert not result.weights.iloc[-1:].equals(altered.weights.iloc[-1:])
 
 
+def test_lexically_sorted_non_iso_dates_still_use_chronology():
+    full = panel(np.tile(np.arange(1.0, 7.0), (6, 1)), columns=6)
+    full.index = pd.Index([
+        "01 Apr 2024",
+        "02 Jan 2024",
+        "03 Feb 2024",
+        "04 Mar 2024",
+        "05 May 2024",
+        "06 Jun 2024",
+    ])
+    assert full.index.is_monotonic_increasing
+    returns = full * 0.01 + pd.DataFrame(
+        np.random.default_rng(23).normal(0, 0.02, full.shape),
+        index=full.index,
+        columns=full.columns,
+    )
+    future = full.index[[0, 4, 5]]
+    changed = returns.copy()
+    changed.loc[future] += np.linspace(-0.4, 0.4, full.shape[1])
+    early = full.index[1:4]
+    other = full.copy()
+    other.iloc[:] = other.to_numpy()[:, [1, 2, 0, 4, 5, 3]]
+    panels = {"factor": full, "permuted": other}
+    opts = {"method": "ic", "min_periods": 2, "standardize": False}
+
+    result = combine_factors(panels, returns, **opts)
+    altered = combine_factors(panels, changed, **opts)
+
+    assert result.weights.index.equals(full.index)
+    assert result.weights.loc[early[:2]].isna().all().all()
+    assert result.weights.loc[early[2]].notna().all()
+    pd.testing.assert_frame_equal(result.weights.loc[early], altered.weights.loc[early])
+    pd.testing.assert_frame_equal(
+        result.composite.loc[early], altered.composite.loc[early]
+    )
+
+
 def test_unparseable_reordered_labels_fail_instead_of_sorting_lexically():
     full = panel(np.tile(np.arange(1.0, 7.0), (3, 1)), columns=6)
     full.index = ["later", "earlier", "middle"]

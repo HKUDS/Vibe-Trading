@@ -82,9 +82,10 @@ irregular. No resampling, forward filling or full-period fitting occurs. The
 first panel defines output axes; other panels align by exact time/asset labels,
 and labels missing from the first panel are appended in first-seen order. IC,
 IC-IR and table weights process observations in ascending time order before
-restoring that output order. Labels that need reordering must be parseable as
-dates; parsing only determines the calculation order and never changes the
-returned labels. Labels already in monotonic order are used as-is.
+restoring that output order. Labels must be parseable as dates unless they are
+already a monotonic `DatetimeIndex`; parsing determines the calculation order
+and never changes the returned labels. String labels are parsed even when their
+lexical order is increasing, since that order need not match chronology.
 
 - `panels` maps factor name -> panel. A name must be a non-empty string.
 - `returns` is a forward-return panel aligned the same way: the value at row `t`

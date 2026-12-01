@@ -104,7 +104,7 @@ def _ordered_union(labels: list[pd.Index]) -> pd.Index:
 
 
 def _time_ordered_index(index: pd.Index) -> pd.Index:
-    if index.is_monotonic_increasing:
+    if isinstance(index, pd.DatetimeIndex) and index.is_monotonic_increasing:
         return index
     message = "observation times must be parseable dates for time-dependent weights"
     try:
@@ -113,6 +113,8 @@ def _time_ordered_index(index: pd.Index) -> pd.Index:
         raise ValueError(message) from exc
     if parsed.hasnans:
         raise ValueError(message)
+    if parsed.is_monotonic_increasing:
+        return index
     # Sort the original labels by time, never by their string representation.
     return index.take(np.argsort(parsed.asi8, kind="stable"))
 
