@@ -7,6 +7,7 @@ import logging
 import math
 import re
 import sys
+from threading import Lock
 import time as _time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -56,14 +57,15 @@ def memory_lock(memory_dir: Path) -> Generator[bool, None, None]:
         while True:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                yield True
-                return
-            except (OSError, BlockingIOError):
+            except OSError:
                 if _time.monotonic() >= deadline:
                     logger.warning("memory_lock: timeout after %.1fs", _LOCK_TIMEOUT_S)
                     yield False
                     return
                 _time.sleep(0.1)
+            else:
+                yield True
+                return
     finally:
         if fd:
             try:
@@ -210,6 +212,7 @@ class PersistentMemory:
         self._index_path = self._dir / "MEMORY.md"
         self._snapshot: str = ""
         self._recent_hashes: dict[str, float] = {}  # hash -> epoch timestamp
+        self._recent_hashes_lock = Lock()
         self._load_snapshot()
 
     def _load_snapshot(self) -> None:
@@ -496,14 +499,17 @@ class PersistentMemory:
         Uses a 30-second sliding window to catch rapid-fire duplicates
         from retry loops or parallel agent calls.
         """
-        new_hash = content_hash(name, description, content)
-        now = _time.time()
-        self._cleanup_expired_hashes(now)
-        if new_hash in self._recent_hashes:
-            if now - self._recent_hashes[new_hash] < DEDUP_WINDOW_SECONDS:
+        return self._reserve_recent_hash(content_hash(name, description, content), _time.time())
+
+    def _reserve_recent_hash(self, key: str, now: float) -> bool:
+        """Return whether the key is already reserved, reserving it otherwise."""
+        with self._recent_hashes_lock:
+            self._cleanup_expired_hashes(now)
+            previous = self._recent_hashes.get(key)
+            if previous is not None and now - previous < DEDUP_WINDOW_SECONDS:
                 return True
-        self._recent_hashes[new_hash] = now
-        return False
+            self._recent_hashes[key] = now
+            return False
 
     def _cleanup_expired_hashes(self, now: float) -> None:
         """Remove hash entries older than the dedup window to bound memory use."""
@@ -525,14 +531,6 @@ class PersistentMemory:
             raise ValueError("memory name must not be empty or whitespace-only")
         if memory_type not in MEMORY_TYPES:
             raise ValueError(f"memory_type must be one of: {', '.join(MEMORY_TYPES)}")
-
-        if _is_quality_enabled() and self.is_duplicate(name, description, content):
-            logger.debug(
-                "Duplicate memory write blocked within %.0fs window: %s",
-                DEDUP_WINDOW_SECONDS,
-                name,
-            )
-            return None
 
         slug = _SLUG_DISALLOWED_RE.sub("_", stripped_name.lower())[:60]
         if slug.strip("_") == "":
@@ -581,7 +579,15 @@ class PersistentMemory:
             f"---\n\n"
             f"{clean_content}"
         )
-        recorded_hash = content_hash(name, description, content)
+        recorded_hash = content_hash(name, description, content) if _is_quality_enabled() else None
+        recorded_at = _time.time()
+        if recorded_hash is not None and self._reserve_recent_hash(recorded_hash, recorded_at):
+            logger.debug(
+                "Duplicate memory write blocked within %.0fs window: %s",
+                DEDUP_WINDOW_SECONDS,
+                name,
+            )
+            return None
         try:
             with memory_lock(self._dir) as acquired:
                 if not acquired:
@@ -647,7 +653,10 @@ class PersistentMemory:
                     except Exception:
                         logger.debug("FTS5 index_entry failed", exc_info=True)
         except BaseException:
-            self._recent_hashes.pop(recorded_hash, None)
+            if recorded_hash is not None:
+                with self._recent_hashes_lock:
+                    if self._recent_hashes.get(recorded_hash) == recorded_at:
+                        del self._recent_hashes[recorded_hash]
             raise
         return path
 

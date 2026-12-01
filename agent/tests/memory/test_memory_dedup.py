@@ -200,9 +200,23 @@ class TestFailedWriteDoesNotPoisonDedup:
             return original_write_text(self, *args, **kwargs)
 
         monkeypatch.setattr(Path, "write_text", flaky_write_text)
-        with pytest.raises(Exception):
+        with pytest.raises(OSError, match="disk full"):
             pm.add("Retry Note", "body", description="retry desc")
 
         result = pm.add("Retry Note", "body", description="retry desc")
 
         assert isinstance(result, Path)
+
+
+    def test_retry_after_hierarchy_preparation_fails(self, tmp_path: Path, monkeypatch) -> None:
+        from src.memory.hierarchy import MemoryHierarchy
+
+        monkeypatch.setenv("VT_MEMORY_QUALITY", "1")
+        monkeypatch.setenv("VT_MEMORY_HIERARCHY", "1")
+        pm = PersistentMemory(memory_dir=tmp_path)
+        with patch.object(MemoryHierarchy, "route_entry", side_effect=PermissionError("cannot create category")):
+            with pytest.raises(PermissionError, match="cannot create category"):
+                pm.add("Retry route", "body")
+
+        assert pm.add("Retry route", "body") is not None
+        assert pm.add("Retry route", "body") is None
