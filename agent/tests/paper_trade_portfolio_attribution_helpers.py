@@ -53,9 +53,11 @@ _LEGACY_EXPLICIT_GOLDEN = (
     / "golden"
     / "portfolio_explicit_cn_hk_us.json"
 )
-# Frozen document hash of an archived pre-attribution golden.
+# Frozen document hash of an archived pre-attribution golden, re-measured
+# after the plan hash gained effective lot sizes and the execution
+# fingerprint gained applied cn_a limits (the layer hashes it covers changed).
 _ARCHIVED_PRE_ATTRIBUTION_HASH = (
-    "da38f7f6ea84cf7b9eeba0dfa4d3a4cf90f8f746422052eacfcfceb6fc996206"
+    "81502dbefc83b596669c9b86c567c0f1013b665d8f1d5b96c439f7a9a39e6e0d"
 )
 
 

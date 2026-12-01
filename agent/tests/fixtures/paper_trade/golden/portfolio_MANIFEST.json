@@ -5,30 +5,30 @@
   "goldens": [
     {
       "file": "portfolio_explicit_cn_hk_us.json",
-      "sha256": "9b81b69091ae0cbc89141b58c163ccf85b57e74722912b0d2e52607ac86ae507",
+      "sha256": "a5bad50bd14cbc4a56db90d0c7bb1b620ce680bc9d13c950962d727549a1bd16",
       "bytes": 26775,
-      "document_hash": "3d34d4840f77b271e52408ac9215435978085198eea1e5107faca40cd5ef47a4",
+      "document_hash": "d7a0000d4863ddd3cd96a57cb0d062fe171531349cc05ed946272fbf2e2064c1",
       "scenario": "explicit cn_a+hk+us buys on 2026-11-13: cn 600519.SH 100, hk 00700.HK 100, us AAPL.US 10; cn cash 200000.00 CNY, hk fee override commission_rate 0.0003 / commission_min 20.00, no FX conversions"
     },
     {
       "file": "portfolio_target_weights_conversion.json",
-      "sha256": "6cd7ef3235387e259fc02475c024aa100c26cadad50a8aec2d2595e280f3a6b9",
+      "sha256": "bae74fbb4729df631a7efdb913b13cd0ea0cadec7c31d319a8d32210bd1ac6dd",
       "bytes": 27225,
-      "document_hash": "c4887571fb68bbd0e40f854b9f4b9b1211d1746e2b8779a7d1c7567eff0bff27",
+      "document_hash": "5b76b6d922b5aa3161d1f32b172cde7195398cfeb2d24248e069d07ffce6ba9e",
       "scenario": "target weights on 2026-11-13 (cn 0.00, hk 0.16, us 0.20) with one caller-declared pre-fill CNY->USD conversion of 1000.00 at 0.14"
     },
     {
       "file": "portfolio_cn_open_hk_closed_us_open.json",
-      "sha256": "ad0fa461de1ce88d3ad870ab5c2180c954cfa83a1c94068e17410f7ba33a43ae",
+      "sha256": "1ffac76ceb0055996f983322b55efbdf74554144816c643c9ac68e88396cd8cb",
       "bytes": 25663,
-      "document_hash": "721009bb25a0efd0b27bb2f4db362314e3f996db734790fdc3dc56190d5f4bd6",
+      "document_hash": "eb66c1f3a507a8332547a047265912e46eda6a81325f95d1f22eaa9c97bd2d15",
       "scenario": "CN-open/HK-closed/US-open on 2026-11-13: cn buy 100 and us buy 10; closed HK holdings carried at the 2026-11-12 prior mark 410.00 with no matcher run"
     },
     {
       "file": "portfolio_per_order_rejection.json",
-      "sha256": "945ee7e0b9bd44b358368ff2bfd2ca8021604e7b5a6c447dd05a9ef96669e155",
+      "sha256": "d5e07bf4ed2a48405e7d4b598eb1cdb0b930b25dce76f4e08e0515a3c00ba6bb",
       "bytes": 22657,
-      "document_hash": "aaee91ec2ddac852fbeb2c0ad6a3fe70ad5595b58a7f11ebcf0df7008bd30fe6",
+      "document_hash": "3aa3bae861397e30102c06a2edb0683410fc1734da218bca04e8ebf5ca62c7bc",
       "scenario": "per-order rejection on 2026-11-13: cn sell 100 fills while the us buy 10 with limit 300.00 is rejected as limit_not_marketable and forces complete=false"
     }
   ]
