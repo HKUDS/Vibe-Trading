@@ -114,9 +114,12 @@ class PreparedPortfolioData:
 
 
 def _validate_identity(session: BucketSession, data: BucketMarketData) -> None:
+    # Planning may carry at-or-prior information, never future prices; execution
+    # and valuation must match the session date exactly.
     mismatches = (
         (data.market != session.market, "market"),
         (data.price_date != session.price_date, "price_date"),
+        (data.planning.price_date > session.price_date, "planning.price_date"),
         (data.execution.price_date != session.price_date, "execution.price_date"),
         (data.valuation.price_date != session.price_date, "valuation.price_date"),
     )

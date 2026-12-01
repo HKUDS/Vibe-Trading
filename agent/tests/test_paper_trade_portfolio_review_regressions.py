@@ -9,12 +9,18 @@ zero-quantity mark lookup (A6).
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 
+from src.tools.paper_trade.portfolio.data import (
+    BucketMarketData,
+    DataSnapshot,
+    PriceBar,
+    prepare_portfolio_data,
+)
 from src.tools.paper_trade.portfolio.models import (
     FeeModel,
     FxSnapshot,
@@ -29,6 +35,7 @@ from src.tools.paper_trade.portfolio.schema import (
     PortfolioRequestError,
     parse_portfolio_request,
 )
+from src.tools.paper_trade.portfolio.sessions import PortfolioSessionError, resolve_portfolio_sessions
 from tests.paper_trade_portfolio_fixture import valid_portfolio_payload
 
 MIRROR_CONTRACT_PATH = (
@@ -197,3 +204,59 @@ def test_native_constructor_forms_remain_accepted_for_internal_callers() -> None
     assert request.portfolio_state.buckets[0].fee_model.parameters[0].value == "0.0003"
     assert request.orders[0].limit is None
     assert request.benchmark is None
+
+
+# ── A2: future-dated planning snapshots ──
+
+
+def _us_session_request() -> PortfolioRequest:
+    return PortfolioRequest(
+        tool="paper_trade_step", schema_version="pt-v2.0", mode="portfolio",
+        account_id="review-regressions", base_currency="USD", trade_date=DAY,
+        planning_at=AS_OF, valuation_at=VALUATION,
+        portfolio_state=PortfolioState(buckets=(
+            PortfolioBucket(bucket_id="us", market="us", currency="USD", cash="1000.00", positions=()),
+        )),
+        sessions=(MarketSession(market="us", status="open", source="caller-calendar", as_of=AS_OF),),
+        orders=(
+            PortfolioOrder(order_id="us-1", bucket_id="us", symbol="AAPL.US", currency="USD", side="buy", qty=1),
+        ),
+    )
+
+
+def _us_market_data(planning_date: date) -> BucketMarketData:
+    bars = (PriceBar(symbol="AAPL.US", close="200.00"),)
+    return BucketMarketData(
+        bucket_id="us", market="us", price_date=DAY,
+        planning=DataSnapshot(price_date=planning_date, source="planning", as_of=AS_OF, bars=bars),
+        execution=DataSnapshot(price_date=DAY, source="execution", as_of=AS_OF, bars=bars),
+        valuation=DataSnapshot(price_date=DAY, source="valuation", as_of=AS_OF, bars=bars),
+    )
+
+
+def test_future_dated_planning_snapshot_is_rejected_before_preparation() -> None:
+    # Given a planning snapshot dated one day after the requested session.
+    request = _us_session_request()
+    sessions = resolve_portfolio_sessions(request, price_dates={"us": DAY})
+
+    # When / Then preparation refuses the future-dated planning identity.
+    with pytest.raises(PortfolioSessionError) as caught:
+        prepare_portfolio_data(sessions, (_us_market_data(DAY + timedelta(days=1)),))
+    error = caught.value
+    assert error.code == "PAPER_DATA_NOT_READY"
+    assert error.reason == "session_data_disagreement"
+    assert error.path == "market_data.us.planning.price_date"
+    assert error.bucket_id == "us"
+
+
+@pytest.mark.parametrize("planning_date", [DAY - timedelta(days=1), DAY])
+def test_planning_snapshot_at_or_before_the_session_keeps_current_behavior(planning_date: date) -> None:
+    # Given planning data dated at or before the requested session.
+    request = _us_session_request()
+    sessions = resolve_portfolio_sessions(request, price_dates={"us": DAY})
+
+    # When the descriptors are prepared.
+    prepared = prepare_portfolio_data(sessions, (_us_market_data(planning_date),))
+
+    # Then the planning snapshot passes through unchanged.
+    assert prepared.buckets[0].planning.price_date == planning_date
