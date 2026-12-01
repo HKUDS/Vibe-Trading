@@ -31,6 +31,106 @@ def _csi300_readiness() -> dict[str, Any]:
     }
 
 
+def _load_csi300(start: str, end: str) -> dict[str, Any]:
+    from src.tools import alpha_bench_tool
+
+    return alpha_bench_tool._load_csi300_panel(start, end)
+
+
+def _load_sp500(start: str, end: str) -> dict[str, Any]:
+    from src.tools import alpha_bench_tool
+
+    return alpha_bench_tool._load_sp500_panel(start, end)
+
+
+def _load_nifty100(start: str, end: str) -> dict[str, Any]:
+    from src.tools import alpha_bench_tool
+
+    return alpha_bench_tool._load_nifty100_panel(start, end)
+
+
+def _enrich_sp500(
+    spec: BenchUniverse,
+    registry: Any,
+    alpha_ids: list[str],
+    panel: dict[str, Any],
+    period: str,
+) -> dict[str, Any]:
+    from src.tools import alpha_bench_tool
+
+    columns = [
+        column
+        for column in spec.validate_data_requirements(registry, alpha_ids)
+        if column not in panel
+    ]
+    if not columns:
+        return panel
+
+    start, end = alpha_bench_tool._parse_period(period)
+    close = panel["close"]
+    enriched = dict(panel)
+    from backtest.loaders.fundamentals_loader import load_fundamental_panel
+
+    fields = [column.removeprefix("fund:") for column in columns]
+    loaded = load_fundamental_panel(
+        symbols=list(close.columns),
+        fields=fields,
+        start=start,
+        end=end,
+        pit=True,
+        index=close.index,
+    )
+    for column, field in zip(columns, fields):
+        frame = loaded.get(field)
+        if frame is None or frame.notna().any().sum() < 2:
+            raise RuntimeError(
+                f"SEC field {field!r} has data for fewer than two stocks. Check SEC connectivity and filing coverage for this period."
+            )
+        # Date-only SEC filings can arrive after close(t). IC uses them
+        # on t+1; the engine's separate next-bar execution is unchanged.
+        enriched[column] = frame.reindex(index=close.index, columns=close.columns).shift(1)
+    enriched["_meta"] = {
+        **enriched.get("_meta", {}),
+        "fundamental_source": "sec",
+        "fundamental_pit": True,
+        "fundamental_pit_lag_bars": 1,
+    }
+    return enriched
+
+
+def _enrich_csi300(
+    spec: BenchUniverse,
+    registry: Any,
+    alpha_ids: list[str],
+    panel: dict[str, Any],
+    period: str,
+) -> dict[str, Any]:
+    from src.tools import alpha_bench_tool
+
+    val_columns = (
+        alpha_bench_tool._val_columns_required(registry, alpha_ids, panel)
+        if spec.supports_column_prefix("val:")
+        else []
+    )
+    needs_sector = (
+        spec.supports_sector
+        and "sector" not in panel
+        and any((registry.get(aid).meta or {}).get("requires_sector") for aid in alpha_ids)
+    )
+    if not val_columns and not needs_sector:
+        return panel
+
+    start, end = alpha_bench_tool._parse_period(period)
+    enriched = dict(panel)
+    if val_columns:
+        enriched = alpha_bench_tool._attach_valuation_columns(
+            enriched, panel, val_columns, start, end
+        )
+    if needs_sector:
+        enriched = alpha_bench_tool._attach_sector_column(enriched, panel, start, end)
+    return enriched
+
+
 @dataclass(frozen=True)
 class BenchUniverse:
     """Metadata and capability descriptor for a benchmark universe."""
@@ -125,7 +225,8 @@ class BenchUniverse:
         enricher: Callable[[BenchUniverse, Any, list[str], dict[str, Any], str], dict[str, Any]]
         | None = None,
     ) -> dict[str, Any]:
-        """Enrich ``panel`` using the injected ``enricher`` or ``self.enrich_fn``."""
+        """Validate data requirements and enrich ``panel`` via ``enricher`` or ``self.enrich_fn``."""
+        self.validate_data_requirements(registry, alpha_ids)
         fn = enricher if enricher is not None else self.enrich_fn
         if fn is None:
             return panel
@@ -137,15 +238,19 @@ _UNIVERSES: tuple[BenchUniverse, ...] = (
         key="csi300",
         metadata_tag="equity_cn",
         label="CSI 300",
+        loader_fn=_load_csi300,
         readiness_fn=_csi300_readiness,
         supported_column_prefixes=("val:",),
         supports_sector=True,
+        enrich_fn=_enrich_csi300,
     ),
     BenchUniverse(
         key="sp500",
         metadata_tag="equity_us",
         label="S&P 500",
+        loader_fn=_load_sp500,
         supported_column_prefixes=("fund:",),
+        enrich_fn=_enrich_sp500,
     ),
     BenchUniverse(
         key="nifty100",
@@ -155,6 +260,7 @@ _UNIVERSES: tuple[BenchUniverse, ...] = (
             "NIFTY 100 (NSE), current constituents; survivorship-biased. "
             "Source availability is checked at run time."
         ),
+        loader_fn=_load_nifty100,
     ),
     BenchUniverse(
         key="btc-usdt",

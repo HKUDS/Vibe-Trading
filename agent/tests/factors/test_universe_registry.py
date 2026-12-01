@@ -144,3 +144,26 @@ def test_universe_split_validate_and_enrich_capabilities() -> None:
 
     assert fundamental_universe_keys() == "sp500"
     assert fundamental_universe_labels() == "S&P 500"
+    assert sp500.loader_fn is not None and sp500.enrich_fn is not None
+    assert csi300.loader_fn is not None and csi300.enrich_fn is not None
+    assert get_bench_universe("nifty100").loader_fn is not None
+
+    # A new bridge-backed universe can bring its own loader_fn and enrich_fn
+    # as a single BenchUniverse entry without touching alpha_bench_tool.
+    hk = BenchUniverse(
+        key="hsi",
+        metadata_tag="equity_hk",
+        label="HSI",
+        loader_fn=lambda s, e: {"close": f"hk:{s}..{e}"},
+        supported_column_prefixes=("fund:",),
+        enrich_fn=lambda u, r, ids, p, per: {**p, "fund:net_income": "hk_bridge"},
+    )
+    assert hk.load_panel("2024-01-01", "2024-01-31") == {"close": "hk:2024-01-01..2024-01-31"}
+    assert hk.split_supported_alphas(reg, ["price_only", "sec_fund"]) == (
+        ["price_only", "sec_fund"],
+        [],
+    )
+    assert hk.enrich(reg, ["sec_fund"], panel, "2024-01-01/2024-01-31") == {
+        **panel,
+        "fund:net_income": "hk_bridge",
+    }

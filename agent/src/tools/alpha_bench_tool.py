@@ -164,12 +164,7 @@ def _load_universe_panel(
             logger.info("universe %s: loaded from cache %s", universe, cache_path)
             return cached
 
-    loaders = {
-        "csi300": _load_csi300_panel,
-        "sp500": _load_sp500_panel,
-        "nifty100": _load_nifty100_panel,
-    }
-    panel = universe_spec.load_panel(start, end, loader=loaders.get(universe))
+    panel = universe_spec.load_panel(start, end)
 
     if not panel or "close" not in panel or panel["close"].empty:
         raise RuntimeError(
@@ -1143,64 +1138,6 @@ def _attach_sector_column(enriched: dict, panel: dict, start: str, end: str) -> 
     return enriched
 
 
-def _enrich_bench_panel(
-    spec: Any, registry: Any, alpha_ids: list[str], panel: dict, period: str
-) -> dict:
-    columns = [
-        column
-        for column in spec.validate_data_requirements(registry, alpha_ids)
-        if column not in panel
-    ]
-    val_columns = (
-        _val_columns_required(registry, alpha_ids, panel)
-        if spec.supports_column_prefix("val:")
-        else []
-    )
-    needs_sector = (
-        spec.supports_sector
-        and "sector" not in panel
-        and any((registry.get(aid).meta or {}).get("requires_sector") for aid in alpha_ids)
-    )
-    if not columns and not val_columns and not needs_sector:
-        return panel
-
-    start, end = _parse_period(period)
-    close = panel["close"]
-    enriched = dict(panel)
-    if columns:
-        from backtest.loaders.fundamentals_loader import load_fundamental_panel
-
-        fields = [column.removeprefix("fund:") for column in columns]
-        loaded = load_fundamental_panel(
-            symbols=list(close.columns),
-            fields=fields,
-            start=start,
-            end=end,
-            pit=True,
-            index=close.index,
-        )
-        for column, field in zip(columns, fields):
-            frame = loaded.get(field)
-            if frame is None or frame.notna().any().sum() < 2:
-                raise RuntimeError(
-                    f"SEC field {field!r} has data for fewer than two stocks. Check SEC connectivity and filing coverage for this period."
-                )
-            # Date-only SEC filings can arrive after close(t). IC uses them
-            # on t+1; the engine's separate next-bar execution is unchanged.
-            enriched[column] = frame.reindex(index=close.index, columns=close.columns).shift(1)
-        enriched["_meta"] = {
-            **enriched.get("_meta", {}),
-            "fundamental_source": "sec",
-            "fundamental_pit": True,
-            "fundamental_pit_lag_bars": 1,
-        }
-    if val_columns:
-        enriched = _attach_valuation_columns(enriched, panel, val_columns, start, end)
-    if needs_sector:
-        enriched = _attach_sector_column(enriched, panel, start, end)
-    return enriched
-
-
 def _prepare_bench_panel(registry: Any, alpha_ids: list[str], panel: dict, universe: str, period: str) -> dict:
     """Load only the declared PIT fundamental inputs for the selected factors.
 
@@ -1224,9 +1161,7 @@ def _prepare_bench_panel(registry: Any, alpha_ids: list[str], panel: dict, unive
             ``val:`` field is outside the daily_basic whitelist.
         RuntimeError: If fewer than two stocks have the required financial inputs.
     """
-    return _universe_spec(universe).enrich(
-        registry, alpha_ids, panel, period, enricher=_enrich_bench_panel
-    )
+    return _universe_spec(universe).enrich(registry, alpha_ids, panel, period)
 
 
 # Cap for the tool-level bench horizon parameter: 252 bars ≈ one trading year.
