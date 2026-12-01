@@ -114,3 +114,51 @@ def test_hrp_rejects_covariance_rows_labelled_differently_from_columns() -> None
     cov = pd.DataFrame(np.eye(2) * 0.04, index=["A", "C"], columns=["A", "B"])
     with pytest.raises(ValueError, match="row labels must match"):
         hierarchical_risk_parity(cov)
+
+
+def test_hrp_and_correlation_distance_reject_nonfinite_off_diagonals() -> None:
+    cov_nan = np.array([[0.04, np.nan], [np.nan, 0.04]])
+    corr_valid = np.eye(2)
+    with pytest.raises(ValueError, match="finite"):
+        hierarchical_risk_parity(cov_nan, corr=corr_valid)
+
+    corr_nan = np.array([[1.0, np.nan], [np.nan, 1.0]])
+    with pytest.raises(ValueError, match="finite"):
+        correlation_distance(corr_nan)
+    with pytest.raises(ValueError, match="finite"):
+        hierarchical_risk_parity(np.eye(2) * 0.04, corr=corr_nan)
+
+
+def test_hrp_rejects_non_psd_negative_subcluster_variance() -> None:
+    # Off-diagonal covariance exceeds diagonal variance -> negative sub-cluster variance
+    # used to produce alpha > 1 and negative long-only HRP weights.
+    non_psd = np.array([
+        [0.04, -0.05, 0.0],
+        [-0.05, 0.04, 0.0],
+        [0.0, 0.0, 0.04],
+    ])
+    corr = np.array([
+        [1.0, 0.9, 0.0],
+        [0.9, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ])
+    with pytest.raises(ValueError, match="positive semidefinite"):
+        hierarchical_risk_parity(non_psd, corr=corr)
+
+
+def test_hrp_clamps_roundoff_zero_subcluster_variance_to_nonnegative_weights() -> None:
+    # Tiny numerical negative variance (-1e-15) on a perfectly hedged pair must
+    # stay non-negative (alpha clamped to 1.0, not > 1.0).
+    cov = np.array([
+        [0.04, -0.04 - 1e-15, 0.0],
+        [-0.04 - 1e-15, 0.04, 0.0],
+        [0.0, 0.0, 0.04],
+    ])
+    corr = np.array([
+        [1.0, 0.9, 0.0],
+        [0.9, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ])
+    weights = hierarchical_risk_parity(cov, corr=corr)
+    assert np.all(weights >= 0.0)
+    assert np.sum(weights) == pytest.approx(1.0)
