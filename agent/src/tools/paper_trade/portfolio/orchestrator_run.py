@@ -236,6 +236,7 @@ def run_portfolio_orchestration(
             outcome,
             plan_stage.plan,
             request,
+            conversion_replay.post_conversion,
             completed,
         )
         return outcome

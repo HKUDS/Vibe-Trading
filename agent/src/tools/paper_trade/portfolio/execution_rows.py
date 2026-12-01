@@ -23,7 +23,11 @@ from .execution_common import (
 )
 from .ledger import BucketLedger, CashMovement, LedgerEvent, PositionMovement
 from .numeric import MONEY_SPEC, canonical_decimal
-from .orchestrator import ExecutionCancellation, ExecutionFill, ExecutionRejection
+from .orchestrator_types import (
+    ExecutionCancellation,
+    ExecutionFill,
+    ExecutionRejection,
+)
 from .order_plan import PlannedOrder
 
 
@@ -82,11 +86,12 @@ def _terminal_rows(
 
 def _post_buy_avg_cost(
     bucket: BucketLedger,
-    order: PlannedOrder,
+    symbol: str,
+    qty: int,
     price: Decimal,
 ) -> Decimal:
     current = next(
-        (position for position in bucket.positions if position.symbol == order.symbol),
+        (position for position in bucket.positions if position.symbol == symbol),
         None,
     )
     if current is None:
@@ -94,9 +99,9 @@ def _post_buy_avg_cost(
     else:
         with localcontext() as context:
             context.prec = _EXACT_PRECISION
-            total_qty = current.qty + order.qty
+            total_qty = current.qty + qty
             basis = (
-                Decimal(current.qty) * current.avg_cost + Decimal(order.qty) * price
+                Decimal(current.qty) * current.avg_cost + Decimal(qty) * price
             ) / Decimal(total_qty)
     # The Decimal ledger stores fee-exclusive average cost at the money scale;
     # canonical_decimal applies the ledger's ROUND_HALF_EVEN canonicalisation.
@@ -104,7 +109,7 @@ def _post_buy_avg_cost(
         canonical_decimal(
             basis,
             MONEY_SPEC,
-            f"execution.{bucket.bucket_id}.{order.symbol}.avg_cost",
+            f"execution.{bucket.bucket_id}.{symbol}.avg_cost",
         )
     )
 
@@ -118,6 +123,36 @@ def _check_fee(fee: Decimal, bucket_id: str, order: PlannedOrder) -> None:
             bucket_id=bucket_id,
             detail="fees may not reduce a fill's cash effect",
         )
+
+
+def fill_ledger_events(
+    fill: ExecutionFill,
+    bucket: BucketLedger,
+) -> tuple[CashMovement, PositionMovement]:
+    """The exact cash and position movements one accepted fill settles.
+
+    The notional uses the execution settlement rounding (2dp ROUND_HALF_UP)
+    and the buy average cost is the fee-exclusive post-move basis, so the
+    orchestrator can reconcile reported ledger events against reported fills
+    with the same primitives the adapter used to produce them.
+    """
+    notional = quantize_money(_exact_product(Decimal(fill.qty), fill.price))
+    if fill.side == "sell":
+        cash_amount = notional - fill.fee
+        position = PositionMovement(
+            bucket_id=fill.bucket_id,
+            symbol=fill.symbol,
+            qty_delta=-fill.qty,
+        )
+    else:
+        cash_amount = -(notional + fill.fee)
+        position = PositionMovement(
+            bucket_id=fill.bucket_id,
+            symbol=fill.symbol,
+            qty_delta=fill.qty,
+            avg_cost=_post_buy_avg_cost(bucket, fill.symbol, fill.qty, fill.price),
+        )
+    return CashMovement(bucket_id=fill.bucket_id, amount=cash_amount), position
 
 
 def _fill_row(
@@ -139,26 +174,29 @@ def _fill_row(
             bucket_id=bucket.bucket_id,
             detail=f"legacy qty {legacy_qty} != planned {order.qty}",
         )
-    if order.side == "sell":
-        try:
-            notional = quantize_money(_exact_product(Decimal(order.qty), price))
-        except ArithmeticError:
-            _abort("nonfinite_execution_value", f"{day_path}.notional", bucket_id=bucket.bucket_id)
-        proceeds = notional - fee
-        if not proceeds.is_finite() or proceeds <= 0:
-            _abort(
-                "nonpositive_sale_proceeds",
-                f"{day_path}.proceeds",
-                bucket_id=bucket.bucket_id,
-                detail=f"net proceeds {proceeds} must be positive",
-            )
-        cash_amount = proceeds
-    else:
-        try:
-            notional = quantize_money(_exact_product(Decimal(order.qty), price))
-        except ArithmeticError:
-            _abort("nonfinite_execution_value", f"{day_path}.notional", bucket_id=bucket.bucket_id)
-        cash_amount = -(notional + fee)
+    fill = ExecutionFill(
+        plan_order_id=order.plan_order_id,
+        bucket_id=bucket.bucket_id,
+        symbol=order.symbol,
+        currency=order.currency,
+        side=order.side,
+        qty=order.qty,
+        price=price,
+        fee=fee,
+        trade_date=trade_date,
+    )
+    try:
+        cash_event, position_event = fill_ledger_events(fill, bucket)
+    except ArithmeticError:
+        _abort("nonfinite_execution_value", f"{day_path}.notional", bucket_id=bucket.bucket_id)
+    cash_amount = cash_event.amount
+    if order.side == "sell" and (not cash_amount.is_finite() or cash_amount <= 0):
+        _abort(
+            "nonpositive_sale_proceeds",
+            f"{day_path}.proceeds",
+            bucket_id=bucket.bucket_id,
+            detail=f"net proceeds {cash_amount} must be positive",
+        )
 
     legacy_price = _legacy_decimal(row.price, f"{day_path}.price", bucket.bucket_id)
     if legacy_price != price:
@@ -190,39 +228,7 @@ def _fill_row(
             detail=f"cash {next_cash} would go negative",
         )
     running_cash[bucket.bucket_id] = next_cash
-
-    events: list[LedgerEvent] = [
-        CashMovement(bucket_id=bucket.bucket_id, amount=cash_amount)
-    ]
-    if order.side == "buy":
-        events.append(
-            PositionMovement(
-                bucket_id=bucket.bucket_id,
-                symbol=order.symbol,
-                qty_delta=order.qty,
-                avg_cost=_post_buy_avg_cost(bucket, order, price),
-            )
-        )
-    else:
-        events.append(
-            PositionMovement(
-                bucket_id=bucket.bucket_id,
-                symbol=order.symbol,
-                qty_delta=-order.qty,
-            )
-        )
-    fill = ExecutionFill(
-        plan_order_id=order.plan_order_id,
-        bucket_id=bucket.bucket_id,
-        symbol=order.symbol,
-        currency=order.currency,
-        side=order.side,
-        qty=order.qty,
-        price=price,
-        fee=fee,
-        trade_date=trade_date,
-    )
-    return fill, tuple(events)
+    return fill, (cash_event, position_event)
 
 
 def _nonfill_row(

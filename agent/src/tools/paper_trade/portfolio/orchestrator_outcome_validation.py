@@ -1,9 +1,17 @@
-"""Execution-outcome validation for pt-v2.0 orchestration (match_orders stage)."""
+"""Execution-outcome validation for pt-v2.0 orchestration (match_orders stage).
+
+Accepted fills are reconciled against the reported cash and position
+movements before any Decimal replay: the movements must equal, event for
+event, what the fills settle under the shared execution primitives. Missing
+or additional movements — including any effect attributed to a rejected or
+canceled order — discard the whole document.
+"""
 
 from __future__ import annotations
 
+from .execution_rows import fill_ledger_events
 from .fx import FxConversionEvent
-from .ledger import CashMovement, PositionMovement
+from .ledger import CashMovement, LedgerEvent, PortfolioLedger, PositionMovement
 from .models import PortfolioRequest
 from .orchestrator_plan_validation import (
     _abort,
@@ -18,6 +26,7 @@ def _validate_outcome(
     outcome: ExecutionOutcome,
     plan: OrderPlan,
     request: PortfolioRequest,
+    ledger: PortfolioLedger,
     completed: list[StageName],
 ) -> None:
     for attribute in ("conversions", "fx_conversions", "conversion_requests"):
@@ -147,6 +156,7 @@ def _validate_outcome(
             f"execution.fills.{fill.plan_order_id}.fee",
             completed,
         )
+    _reconcile_fill_events(outcome, ledger, completed)
     for field, rows in (
         ("rejected_orders", outcome.rejected_orders),
         ("canceled_orders", outcome.canceled_orders),
@@ -160,3 +170,35 @@ def _validate_outcome(
                     bucket_id=row.bucket_id,
                     completed=completed,
                 )
+
+
+def _reconcile_fill_events(
+    outcome: ExecutionOutcome,
+    ledger: PortfolioLedger,
+    completed: list[StageName],
+) -> None:
+    """The reported movements must equal what the accepted fills settle."""
+    buckets = {bucket.bucket_id: bucket for bucket in ledger.buckets}
+    expected: list[LedgerEvent] = []
+    for fill in outcome.fills:
+        try:
+            expected.extend(fill_ledger_events(fill, buckets[fill.bucket_id]))
+        except ArithmeticError:
+            _abort(
+                "match_orders",
+                "nonfinite_fill_settlement",
+                path=f"execution.fills.{fill.plan_order_id}.notional",
+                bucket_id=fill.bucket_id,
+                completed=completed,
+            )
+    if tuple(expected) != outcome.ledger_events:
+        _abort(
+            "match_orders",
+            "ledger_events_fill_mismatch",
+            path="execution.ledger_events",
+            detail=(
+                "ledger movements must reconcile exactly with the accepted"
+                " fills; rejected and canceled orders settle nothing"
+            ),
+            completed=completed,
+        )
