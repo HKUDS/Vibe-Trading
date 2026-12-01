@@ -2611,6 +2611,8 @@ def get_sec_filings(
     metric: str | None = None,
     limit: int = 20,
     offset: int = 0,
+    accession_number: str | None = None,
+    item: str | None = None,
 ) -> str:
     """Fetch U.S. SEC EDGAR filings or reported XBRL financials for a company.
 
@@ -2623,17 +2625,21 @@ def get_sec_filings(
         ticker: U.S. equity ticker, case-insensitive (e.g. "AAPL").
         form: Optional SEC form type filter (e.g. "10-K", "10-Q", "8-K").
         metric: Optional XBRL us-gaap concept name (e.g. "Revenues").
-        limit: Maximum number of most-recent filings and metric points to return.
-        offset: Index of the first filing to return, newest first; defaults
-            to 0. Results are returned whole and only as many as fit one
-            response — read paging.total and paging.next_offset and call
-            again with that offset to continue.
+        limit: Maximum filings or metric points, or up to four passages per document page.
+        offset: Zero-based index in the filing list or in the selected document's
+            passages. Follow paging.next_offset with the same accession and item.
+        accession_number: Select one recent filing and read citable HTML excerpts.
+        item: Within the selected filing, read a specific SEC item such as "1A".
     """
     params: dict[str, Any] = {"ticker": ticker, "limit": limit, "offset": offset}
     if form:
         params["form"] = form
     if metric:
         params["metric"] = metric
+    if accession_number is not None:
+        params["accession_number"] = accession_number
+    if item is not None:
+        params["item"] = item
     registry = _get_registry()
     return registry.execute("get_sec_filings", params)
 

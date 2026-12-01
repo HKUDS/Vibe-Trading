@@ -20,6 +20,27 @@ from typing import Any, Callable
 from src.config.limits import TOOL_RESULT_LIMIT
 
 
+def page_metadata(total: int, offset: int, returned: int) -> dict[str, Any]:
+    """Describe a page of a stable, ordered result set.
+
+    Args:
+        total: Number of records in the full selection.
+        offset: Zero-based index requested by the caller.
+        returned: Number of records returned on this page.
+
+    Returns:
+        Page counts and the next record index, or None at the end.
+    """
+    end = offset + returned
+    return {
+        "total": total,
+        "offset": offset,
+        "returned": returned,
+        "next_offset": end if end < total else None,
+        "complete": end >= total,
+    }
+
+
 def fit_records(
     records: list[Any],
     offset: int,
@@ -50,14 +71,7 @@ def fit_records(
 
     while True:
         page = remaining[:count]
-        next_offset = offset + len(page)
-        meta = {
-            "total": len(records),
-            "offset": offset,
-            "returned": len(page),
-            "next_offset": None if next_offset >= len(records) else next_offset,
-            "complete": next_offset >= len(records),
-        }
+        meta = page_metadata(len(records), offset, len(page))
         payload = json.dumps(build(page, meta), ensure_ascii=False)
         if len(payload) <= limit or count <= 1:
             return payload
