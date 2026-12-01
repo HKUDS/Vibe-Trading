@@ -72,3 +72,9 @@ it("shows a durable waiting job as queued and pauses it rather than starting it 
   fireEvent.click(screen.getByRole("button", { name: "Pause", exact: true }));
   await waitFor(() => expect(api.historyAction).toHaveBeenCalledWith("waiting-slot", "cancel"));
 });
+it("names every market with a translated label instead of its key", async () => {
+  vi.mocked(api.dataCapabilities).mockResolvedValue({history_datasets: {markets: ["taiwan_equity", "jp_equity"], intervals: ["1D"], sources: []}});
+  render(<HistoryStorageSettings />);
+  expect(await screen.findByText("Taiwan Equities · Japan equities")).toBeInTheDocument();
+  expect(screen.queryByText(/taiwan_equity|jp_equity/)).toBeNull();
+});
