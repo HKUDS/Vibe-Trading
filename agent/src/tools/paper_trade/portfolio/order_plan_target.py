@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence, Set
 from datetime import date, datetime
 from decimal import Decimal
 
-from ..rules import MarketRules
+from ..rules import MarketRules, quantize_money
 from .order_plan_models import (
     BucketCashPlan,
     PlannedOrder,
@@ -127,7 +127,10 @@ def _make_order(
     rules: MarketRules,
     path: str,
 ) -> PlannedOrder:
-    notional_local = _money(_exact_product(Decimal(qty), price), f"{path}.notional_local")
+    notional_local = _money(
+        quantize_money(_exact_product(Decimal(qty), price)),
+        f"{path}.notional_local",
+    )
     fee_local = _money(rules.fee(side, qty, price), f"{path}.fee")
     if fee_local < 0:
         _reject("negative_fee", f"{path}.fee", bucket_id=spec.bucket_id)

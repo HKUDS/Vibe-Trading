@@ -16,9 +16,21 @@ import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 
 from src.tools.paper_trade.portfolio import run_portfolio_step
-from src.tools.paper_trade.portfolio.ledger import CashMovement, PositionMovement
+from src.tools.paper_trade.portfolio.ledger import (
+    BucketLedger,
+    CashMovement,
+    PortfolioLedger,
+    PositionMovement,
+)
+from src.tools.paper_trade.portfolio.models import PortfolioBucket, PortfolioOrder
+from src.tools.paper_trade.portfolio.numeric import parse_effective_fee_model
+from src.tools.paper_trade.portfolio.order_plan import build_explicit_order_plan
 from src.tools.paper_trade.portfolio.orchestrator import run_portfolio_orchestration
-from src.tools.paper_trade.portfolio.schema import load_portfolio_contract_schema
+from src.tools.paper_trade.portfolio.schema import (
+    PortfolioRequestError,
+    load_portfolio_contract_schema,
+)
+from src.tools.paper_trade.rules import MarketRules
 from tests.paper_trade_portfolio_orchestrator_helpers import (
     EXECUTION_FEES,
     EXECUTION_PRICES,
@@ -40,6 +52,7 @@ from tests.test_paper_trade_portfolio_limits import (
     _payload as _limits_payload,
     _st_client,
 )
+from tests.test_paper_trade_portfolio_planner import PLANNING_AT, TRADE_DATE, _mark
 
 
 def test_empty_ledger_events_with_accepted_fills_discards_the_document() -> None:
@@ -316,3 +329,60 @@ def test_distinct_applied_bands_give_distinct_fingerprints() -> None:
         narrow.document.hashes.execution_data_fingerprint
         != wider.document.hashes.execution_data_fingerprint
     )
+
+
+def _us_half_cent_plan(cash: str):
+    """One US share at 1.005 with the default 0.99 minimum commission."""
+    ledger = PortfolioLedger(
+        buckets=(
+            BucketLedger(
+                bucket_id="us",
+                market="us",
+                currency="USD",
+                cash=Decimal(cash),
+                positions=(),
+            ),
+        )
+    )
+    fee = parse_effective_fee_model(
+        PortfolioBucket(
+            bucket_id="us", market="us", currency="USD", cash="0.00", positions=()
+        )
+    )
+    order = PortfolioOrder(
+        order_id="us-buy-1",
+        bucket_id="us",
+        symbol="TEST.US",
+        currency="USD",
+        side="buy",
+        qty=1,
+    )
+    return build_explicit_order_plan(
+        (order,),
+        ledger=ledger,
+        trade_date=TRADE_DATE,
+        planning_at=PLANNING_AT,
+        base_currency="USD",
+        marks=(_mark("TEST.US", "1.005"),),
+        fx_snapshots=(),
+        fee_models=(fee,),
+    )
+
+
+def test_planned_notional_uses_execution_settlement_rounding() -> None:
+    """B5: 1.005 settles HALF_UP to 1.01 in planning, exactly as execution."""
+    plan = _us_half_cent_plan("2.00")
+    order = plan.orders[0]
+    assert order.notional_local == Decimal("1.01")
+    assert order.estimated_cash_delta_local == Decimal("-2.00")
+    rules = MarketRules("us", {})
+    assert order.estimated_cash_delta_local == -rules.buy_cost(1, Decimal("1.005"))
+
+
+def test_planning_cash_requirement_matches_execution_settlement() -> None:
+    """B5: 1.99 cash no longer passes planning for a 2.00 settled buy."""
+    with pytest.raises(PortfolioRequestError) as caught:
+        _us_half_cent_plan("1.99")
+    assert caught.value.reason == "insufficient_planning_cash"
+    plan = _us_half_cent_plan("2.00")
+    assert plan.buckets[0].planned_cash == Decimal("0.00")
