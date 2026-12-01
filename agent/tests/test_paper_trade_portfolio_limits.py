@@ -210,9 +210,11 @@ def test_st_table_client_gives_five_percent_band_and_engine_internal_tokens(
     }
     assert all((day, symbol) == (DAY, CN_SYMBOL) for _, day, symbol in fake.calls)
 
-    # Then only the cn_a bucket received the client; hk/us stay None.
+    # Then only the cn_a bucket received the client (via the recording proxy
+    # that captures applied limits); hk/us stay None.
     by_market = {record["market"]: record["limits_client"] for record in records}
-    assert by_market == {"cn_a": fake, "hk": None, "us": None}
+    assert by_market["cn_a"].delegate is fake
+    assert by_market["hk"] is None and by_market["us"] is None
 
     # Then the ST ±5% table band (not main-board ±10%) rejected the buy:
     # 10.00 × 1.05 = 10.50, and the engine detail names that exact band.
@@ -317,5 +319,6 @@ def test_hk_us_mapping_entries_never_receive_a_limits_client(
 
     # Then cn_a-only semantics hold: hk/us never look up cn_a limits.
     by_market = {record["market"]: record["limits_client"] for record in records}
-    assert by_market == {"cn_a": fake, "hk": None, "us": None}
+    assert by_market["cn_a"].delegate is fake
+    assert by_market["hk"] is None and by_market["us"] is None
     assert all(symbol == CN_SYMBOL for _, _, symbol in fake.calls)

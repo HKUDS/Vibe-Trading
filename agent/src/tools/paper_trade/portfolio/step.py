@@ -38,6 +38,7 @@ from .data import (
     preflight_portfolio_data,
 )
 from .execution import DecimalExecutionAdapter
+from .execution_limits import RecordingCnALimitsClient, applied_limit_snapshot
 from .fx import plan_conversions
 from .hash import PortfolioHashInput, compute_portfolio_hashes
 from .ledger import PortfolioLedger
@@ -336,6 +337,7 @@ def _hash_material(
     prepared: PreparedPortfolioData,
     fee_models: tuple[EffectiveFeeModel, ...],
     lot_sizes: tuple[tuple[str, int], ...],
+    applied_limits: tuple[Mapping[str, Any], ...],
 ) -> PortfolioHashInput:
     return PortfolioHashInput(
         request=request,
@@ -348,6 +350,7 @@ def _hash_material(
             for bucket in request.portfolio_state.buckets
         },
         lot_sizes=lot_sizes,
+        applied_limits=applied_limits,
     )
 
 
@@ -506,6 +509,12 @@ def run_portfolio_step(
     )
     planning_marks = _planning_marks(prepared)
 
+    recorder: RecordingCnALimitsClient | None = None
+    effective_limits = limits_clients
+    if limits_clients is not None and limits_clients.get("cn_a") is not None:
+        recorder = RecordingCnALimitsClient(limits_clients["cn_a"])
+        effective_limits = {**limits_clients, "cn_a": recorder}
+
     orchestration = run_portfolio_orchestration(
         request,
         adapters=OrchestrationAdapters(
@@ -520,7 +529,7 @@ def run_portfolio_step(
             execution=DecimalExecutionAdapter(
                 fee_models=fee_models,
                 hk_lot_sizes=hk_lot_sizes,
-                limits_clients=limits_clients,
+                limits_clients=effective_limits,
             ),
             valuation=MarksValuation(marks=_valuation_marks(prepared)),
         ),
@@ -532,6 +541,7 @@ def run_portfolio_step(
         prepared,
         fee_models,
         _effective_lot_sizes(request, fee_models, hk_lot_sizes),
+        applied_limit_snapshot(recorder, prepared, request.trade_date),
     )
     document = _document(request, orchestration, material)
     return PortfolioStepResult(

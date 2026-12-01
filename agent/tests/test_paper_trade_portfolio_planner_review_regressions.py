@@ -34,6 +34,12 @@ from tests.test_paper_trade_portfolio_golden import (
     _payload,
     _target_payload,
 )
+from tests.test_paper_trade_portfolio_limits import (
+    FakeCnALimitsClient,
+    _loaders as _limits_loaders,
+    _payload as _limits_payload,
+    _st_client,
+)
 
 
 def test_empty_ledger_events_with_accepted_fills_discards_the_document() -> None:
@@ -246,4 +252,67 @@ def test_identical_effective_lot_table_keeps_plan_hash_stable() -> None:
     assert (
         default.document.hashes.planning_data_hash
         == explicit.document.hashes.planning_data_hash
+    )
+
+
+def _run_limits(payload: dict[str, Any], limits_clients: Any = None):
+    return run_portfolio_step(
+        payload,
+        loaders=_limits_loaders(),
+        calendar_client=OpenCalendar(),
+        limits_clients=limits_clients,
+    )
+
+
+def test_injected_st_band_changes_execution_fingerprint_only() -> None:
+    """B4: applied cn_a limits enter the execution fingerprint, not other layers."""
+    payload = _limits_payload()
+    default = _run_limits(payload)
+    st = _run_limits(payload, {"cn_a": _st_client()})
+    assert (
+        default.document.hashes.execution_data_fingerprint
+        != st.document.hashes.execution_data_fingerprint
+    )
+    assert default.document.hashes.plan_hash == st.document.hashes.plan_hash
+    assert (
+        default.document.hashes.planning_data_hash
+        == st.document.hashes.planning_data_hash
+    )
+    raw = st.document.model_dump_json(by_alias=True, exclude_none=True)
+    assert "limits:stk_limit" not in raw
+    assert "st:stk_st_daily" not in raw
+
+
+def test_default_none_limits_fingerprint_is_stable() -> None:
+    """B4: the default no-client path adds no applied-limit rows and is stable."""
+    payload = _limits_payload()
+    first = _run_limits(payload)
+    second = _run_limits(payload)
+    assert (
+        first.document.hashes.execution_data_fingerprint
+        == second.document.hashes.execution_data_fingerprint
+    )
+    assert first.document.complete is True
+
+
+def test_distinct_applied_bands_give_distinct_fingerprints() -> None:
+    """B4: the fingerprint covers the resolved band values, not mere presence."""
+    payload = _limits_payload()
+    narrow = _run_limits(
+        payload,
+        {"cn_a": FakeCnALimitsClient(
+            st=[{"type": "ST", "type_name": "ST"}],
+            stk_limit=[{"up_limit": 10.5, "down_limit": 9.5}],
+        )},
+    )
+    wider = _run_limits(
+        payload,
+        {"cn_a": FakeCnALimitsClient(
+            st=[{"type": "ST", "type_name": "ST"}],
+            stk_limit=[{"up_limit": 10.6, "down_limit": 9.4}],
+        )},
+    )
+    assert (
+        narrow.document.hashes.execution_data_fingerprint
+        != wider.document.hashes.execution_data_fingerprint
     )

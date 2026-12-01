@@ -75,6 +75,8 @@ class PortfolioHashInput:
     rules_versions: Mapping[str, str]
     #: Canonical effective per-symbol board lots the plan sizes orders on.
     lot_sizes: tuple[tuple[str, int], ...] = ()
+    #: Resolved cn_a limit/ST/suspension values the execution engine applied.
+    applied_limits: tuple[Mapping[str, JsonValue], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,6 +236,7 @@ def _execution_payload(material: PortfolioHashInput) -> JsonObject:
         "trade_date": material.request.trade_date,
         "effective_fee_models": material.effective_fee_models,
         "rules_versions": material.rules_versions,
+        "applied_limits": material.applied_limits,
         "buckets": tuple(_execution_bucket(bucket) for bucket in material.data.buckets),
     }
 
