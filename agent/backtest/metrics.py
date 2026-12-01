@@ -864,6 +864,7 @@ def _empty_metrics(initial_cash: float) -> Dict[str, Any]:
         "benchmark_return": 0, "excess_return": 0, "information_ratio": 0,
         "tracking_error": 0.0, "benchmark_beta": 0.0,
         "avg_turnover": 0.0, "total_turnover": 0.0,
-        "omega_ratio": 0, "tail_ratio": 0,
+        # No return sample: the ratios are undefined, as in _tail_shape.
+        "omega_ratio": None, "tail_ratio": None,
         "return_skew": 0.0, "return_kurtosis": 0.0,
     }
