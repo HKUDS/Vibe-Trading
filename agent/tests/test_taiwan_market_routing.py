@@ -12,9 +12,11 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import pandas as pd
 import pytest
 
 from backtest.loaders import yahoo_loader, yfinance_loader
+from backtest.loaders.base import normalize_declared_quote_currency
 from backtest.loaders.registry import FALLBACK_CHAINS, source_order_env_var
 from backtest.loaders.yahoo_client import map_symbol
 from backtest.loaders.yahoo_loader import _is_supported as yahoo_is_supported
@@ -92,3 +94,30 @@ def test_yahoo_fetch_skips_unsupported_suffix_without_a_request() -> None:
 
     assert out == {}
     mock_chart.assert_not_called()
+
+
+@pytest.mark.parametrize("symbol", _TW_SYMBOLS)
+def test_a_twd_line_keeps_its_declared_currency(symbol: str) -> None:
+    frame = normalize_declared_quote_currency(pd.DataFrame({"close": [593.0]}), symbol, "TWD")
+    assert frame.attrs["quote_currency"] == "TWD"
+
+
+# Yahoo declares TWSE's foreign-currency ETF lines in their own currency
+# (2026-12-02: 00625K.TW CNY, 00636K.TW USD); the Taiwan engine prices in TWD.
+@pytest.mark.parametrize(
+    ("symbol", "declared"),
+    [("00625K.TW", "CNY"), ("00636K.TW", "USD"), ("6488.TWO", "USD"), ("2330.TW", None)],
+)
+def test_a_line_outside_twd_is_refused(symbol: str, declared: str | None) -> None:
+    with pytest.raises(ValueError, match="TWD"):
+        normalize_declared_quote_currency(pd.DataFrame({"close": [8.17]}), symbol, declared)
+
+
+def test_yahoo_fetch_does_not_serve_a_cny_line_as_taiwan_bars() -> None:
+    with patch(
+        "backtest.loaders.yahoo_loader.yahoo_client.get_chart",
+        return_value=(_rows(), "CNY"),
+    ):
+        out = yahoo_loader.DataLoader().fetch(["00625K.TW"], "2024-01-01", "2024-01-31")
+
+    assert "00625K.TW" not in out
