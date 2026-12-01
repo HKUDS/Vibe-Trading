@@ -20,6 +20,7 @@ import numpy as np
 import pytest
 
 from src.quantlib.options import (
+    BARRIER_TYPES,
     barrier_greeks,
     barrier_option_price,
     bs_greeks,
@@ -580,3 +581,34 @@ class TestBarrierOptions:
             barrier_option_price(100.0, 100.0, -90.0, 1.0, 0.05, 0.2, "down-and-out")
         with pytest.raises(ValueError, match="unknown barrier type"):
             barrier_option_price(100.0, 100.0, 90.0, 1.0, 0.05, 0.2, "invalid-barrier")
+
+    @pytest.mark.parametrize("sigma", [1e-3, 1e-4, 1e-5])
+    @pytest.mark.parametrize("barrier_type", BARRIER_TYPES)
+    @pytest.mark.parametrize("option_type", ["call", "put"])
+    def test_small_positive_sigma_matches_zero_volatility_limit(
+        self, sigma, barrier_type, option_type
+    ):
+        args = (100.0, 100.0, 110.0, 1.0, 0.05, sigma, barrier_type, option_type)
+        actual = barrier_option_price(*args, q=0.02, rebate=5.0)
+        expected = barrier_option_price(
+            100.0, 100.0, 110.0, 1.0, 0.05, 0.0, barrier_type, option_type, q=0.02, rebate=5.0
+        )
+        assert np.isfinite(actual)
+        assert actual == pytest.approx(expected, abs=5e-3)
+
+    @pytest.mark.parametrize("option_type", ["call", "put"])
+    def test_small_positive_sigma_preserves_in_out_parity_with_rebate(self, option_type):
+        vanilla = bs_price(100.0, 100.0, 1.0, 0.05, 1e-4, option_type, q=0.02)
+        rebate_pv = 5.0 * np.exp(-0.05)
+        for direction, barrier in (("down", 90.0), ("up", 110.0)):
+            knocked_out = barrier_option_price(
+                100.0, 100.0, barrier, 1.0, 0.05, 1e-4,
+                f"{direction}-and-out", option_type, q=0.02, rebate=5.0,
+            )
+            knocked_in = barrier_option_price(
+                100.0, 100.0, barrier, 1.0, 0.05, 1e-4,
+                f"{direction}-and-in", option_type, q=0.02, rebate=5.0,
+            )
+            assert knocked_out + knocked_in == pytest.approx(
+                vanilla + rebate_pv, rel=1e-8, abs=1e-8
+            )
