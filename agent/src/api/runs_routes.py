@@ -27,6 +27,7 @@ from src.api.run_artifacts import (
     equity_curve_from_rows,
     load_backtest_metrics,
 )
+from src.tools.redaction import redact_text
 from src.ui_services import load_csv_records, load_json_file
 
 
@@ -629,7 +630,10 @@ def _build_positions_sector_map(run_dir: Path, run_id: str, *, refresh: bool) ->
 
 def _run_response_payload(response: Any) -> Dict[str, Any]:
     """Return a JSON-ready payload for opt-in run response variants."""
-    return response.model_dump(mode="json")
+    # model_dump(mode="json") keeps an infinite metric (calc_metrics reports
+    # one for an explosive annualized return), which JSONResponse rejects.
+    # The JSON encoder writes it as null, as the default response does.
+    return json.loads(response.model_dump_json())
 
 
 def _render_run_result(
@@ -710,7 +714,8 @@ def _build_response_from_run_dir(
             response.status = "success"
         elif state_status in {"failed", "cancelled"}:
             response.status = state_status
-            response.reason = state_data.get("reason", "")
+            reason = state_data.get("reason", "")
+            response.reason = redact_text(reason) if reason else reason
         else:
             response.status = state_status or "unknown"
     else:

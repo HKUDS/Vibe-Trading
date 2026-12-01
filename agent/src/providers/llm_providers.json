@@ -41,7 +41,11 @@
     "default_base_url": "https://api.openai.com/v1",
     "api_key_required": true,
     "capabilities": {
-      "top_level_reasoning_effort": true
+      "top_level_reasoning_effort": true,
+      "official_hosts": [
+        "api.openai.com",
+        "openai.com"
+      ]
     },
     "setup": {
       "order": 7,
@@ -146,6 +150,9 @@
     "model_options": [
       "deepseek-v4-pro",
       "deepseek-flash"
+    ],
+    "infer_model_prefixes": [
+      "deepseek"
     ]
   },
   {
@@ -288,6 +295,9 @@
     },
     "model_options": [
       "nvidia/nemotron-3-ultra-550b-a55b"
+    ],
+    "infer_model_prefixes": [
+      "nvidia/"
     ]
   },
   {
@@ -304,7 +314,10 @@
     "setup": {
       "order": 8,
       "key_placeholder": "api-key..."
-    }
+    },
+    "infer_model_prefixes": [
+      "gemini"
+    ]
   },
   {
     "name": "groq",
@@ -318,20 +331,6 @@
       "order": 9,
       "key_prefix": "gsk_",
       "key_placeholder": "gsk_..."
-    }
-  },
-  {
-    "name": "novita",
-    "label": "Novita AI",
-    "api_key_env": "NOVITA_API_KEY",
-    "base_url_env": "NOVITA_BASE_URL",
-    "default_model": "moonshotai/kimi-k3",
-    "default_base_url": "https://api.novita.ai/openai",
-    "api_key_required": true,
-    "setup": {
-      "order": 15,
-      "key_prefix": "sk_",
-      "key_placeholder": "sk_..."
     }
   },
   {
@@ -371,7 +370,10 @@
     "setup": {
       "order": 11,
       "key_placeholder": "api-key..."
-    }
+    },
+    "infer_model_prefixes": [
+      "glm"
+    ]
   },
   {
     "name": "glm",
@@ -404,7 +406,13 @@
       ],
       "default_headers": {
         "User-Agent": "{user_agent}"
-      }
+      },
+      "official_hosts": [
+        "api.moonshot.ai"
+      ],
+      "forced_temperature": 1.0,
+      "forced_temperature_models": "kimi-(k\\d+|for-coding)",
+      "moonshot_user_agent": true
     },
     "aliases": [
       "kimi"
@@ -413,7 +421,11 @@
       "order": 12,
       "key_prefix": "sk-",
       "key_placeholder": "sk-..."
-    }
+    },
+    "infer_model_substrings": [
+      "kimi",
+      "moonshot"
+    ]
   },
   {
     "name": "kimi-coding",
@@ -429,7 +441,10 @@
       "normalize_assistant_content": true,
       "default_headers": {
         "User-Agent": "{user_agent}"
-      }
+      },
+      "forced_temperature": 1.0,
+      "forced_temperature_models": "kimi-(k\\d+|for-coding)",
+      "moonshot_user_agent": true
     }
   },
   {
@@ -451,6 +466,15 @@
     "setup": {
       "order": 13,
       "key_placeholder": "api-key..."
+    },
+    "capabilities": {
+      "min_temperature": 0.01
+    },
+    "model_capabilities": {
+      "MiniMax-M3.1-Flash": {
+        "capture_reasoning": true,
+        "send_reasoning_content": true
+      }
     }
   },
   {
@@ -464,22 +488,6 @@
     "setup": {
       "order": 14,
       "key_placeholder": "api-key..."
-    }
-  },
-  {
-    "name": "spark",
-    "label": "iFlytek Spark",
-    "api_key_env": "SPARK_API_KEY",
-    "base_url_env": "SPARK_BASE_URL",
-    "default_model": "4.0Ultra",
-    "default_base_url": "https://spark-api-open.xf-yun.com/v1",
-    "api_key_required": true,
-    "aliases": [
-      "iflytek"
-    ],
-    "setup": {
-      "order": 16,
-      "key_placeholder": "api-password..."
     }
   },
   {

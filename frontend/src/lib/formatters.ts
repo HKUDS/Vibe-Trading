@@ -42,8 +42,10 @@ export const METRIC_LABELS = METRIC_LABELS_EN;
 
 export function getMetricLabel(k: string): string {
   const lang = i18n.language;
-  if (lang.startsWith('zh')) return METRIC_LABELS_ZH[k] || METRIC_LABELS_EN[k] || k;
-  return METRIC_LABELS_EN[k] || k;
+  if (lang.startsWith('zh') && Object.prototype.hasOwnProperty.call(METRIC_LABELS_ZH, k)) {
+    return METRIC_LABELS_ZH[k];
+  }
+  return Object.prototype.hasOwnProperty.call(METRIC_LABELS_EN, k) ? METRIC_LABELS_EN[k] : k;
 }
 
 const PCT_KEYS = ["total_return", "annual_return", "win_rate", "max_drawdown", "benchmark_return", "excess_return"];

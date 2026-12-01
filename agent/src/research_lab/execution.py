@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from src.tools.path_utils import FileRoots
+
 import ast
 import hashlib
 import io
 import json
+import math
 import os
 import shutil
 from pathlib import Path
@@ -36,12 +39,12 @@ def digest(path: Path) -> str:
     return hasher.hexdigest()
 
 
-def source_run(value: str) -> Path:
+def source_run(value: str, *, roots: FileRoots) -> Path:
     """Resolve a run identifier or an explicitly allowed run directory."""
     path = Path(value).expanduser()
     if not path.is_absolute():
         path = get_runs_dir() / path
-    return safe_run_dir(str(path))
+    return safe_run_dir(str(path), roots=roots)
 
 
 def constructor_defaults(source: str) -> dict[str, Any]:
@@ -290,7 +293,9 @@ def trial(study: Path, name: str, config: dict, manifest: Path, *, parameters: d
             "trade_count",
             "total_turnover",
         )
-        if name in raw_metrics and pd.notna(raw_metrics[name])
+        # calc_metrics reports an annualisation that overflows as inf, which the
+        # report cannot store (allow_nan=False), so it is dropped like a NaN.
+        if name in raw_metrics and math.isfinite(float(raw_metrics[name]))
     }
     if not metrics:
         raise ValueError(f"trial {name} produced no structured metrics")
