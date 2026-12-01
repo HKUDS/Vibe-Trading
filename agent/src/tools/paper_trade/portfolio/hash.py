@@ -57,6 +57,10 @@ _FIELD_SPECS: Final[Mapping[str, DecimalSpec]] = {
     "rebalance_band": WEIGHT_SPEC,
     "weight": WEIGHT_SPEC,
 }
+# rules_versions is keyed by caller-defined bucket ids, not numeric field
+# names: a bucket literally named "cash" must not route its version token
+# through money parsing. Its whole subtree stays opaque to spec selection.
+_OPAQUE_VERSION_FIELD: Final = "rules_versions"
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,7 +92,9 @@ def _dataclass_payload(value: _DataclassValue) -> JsonObject:
     return {field.name: getattr(value, field.name) for field in fields(value)}
 
 
-def _json_value(value: _HashValue, *, canonical_numbers: bool, path: str) -> JsonValue:
+def _json_value(
+    value: _HashValue, *, canonical_numbers: bool, path: str, opaque_map: bool = False
+) -> JsonValue:
     """Convert typed values to strict JSON, rejecting every float and Decimal leak."""
     match value:
         case None | bool() | str():
@@ -110,11 +116,12 @@ def _json_value(value: _HashValue, *, canonical_numbers: bool, path: str) -> Jso
             }
         case PortfolioModel():
             dumped = value.model_dump(mode="json", by_alias=True)
-            return _json_value(dumped, canonical_numbers=canonical_numbers, path=path)
+            return _json_value(dumped, canonical_numbers=canonical_numbers, path=path, opaque_map=opaque_map)
         case PortfolioSessions() | BucketSession() | DataSnapshot() | PriceBar() | PriorMark() \
                 | CalendarCoverage() | TargetBarValuation() | PriorMarkValuation():
             return _json_value(
                 _dataclass_payload(value), canonical_numbers=canonical_numbers, path=path,
+                opaque_map=opaque_map,
             )
         case Mapping():
             converted: JsonObject = {}
@@ -122,18 +129,22 @@ def _json_value(value: _HashValue, *, canonical_numbers: bool, path: str) -> Jso
                 if not isinstance(key, str):
                     _reject(path, "JCS object keys must be strings")
                 item_path = f"{path}.{key}"
-                spec = _FIELD_SPECS.get(key) if canonical_numbers else None
+                spec = _FIELD_SPECS.get(key) if canonical_numbers and not opaque_map else None
                 if spec is not None and isinstance(item, str):
                     parsed = parse_decimal(item, spec, item_path)
                     converted[key] = canonical_decimal(parsed, spec, item_path)
                 else:
                     converted[key] = _json_value(
                         item, canonical_numbers=canonical_numbers, path=item_path,
+                        opaque_map=opaque_map or key == _OPAQUE_VERSION_FIELD,
                     )
             return converted
         case tuple() | list():
             return [
-                _json_value(item, canonical_numbers=canonical_numbers, path=f"{path}[{index}]")
+                _json_value(
+                    item, canonical_numbers=canonical_numbers, path=f"{path}[{index}]",
+                    opaque_map=opaque_map,
+                )
                 for index, item in enumerate(value)
             ]
         case unreachable:

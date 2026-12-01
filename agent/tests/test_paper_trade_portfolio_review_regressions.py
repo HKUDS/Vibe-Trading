@@ -9,6 +9,7 @@ zero-quantity mark lookup (A6).
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -23,7 +24,12 @@ from src.tools.paper_trade.portfolio.data import (
     prepare_portfolio_data,
 )
 from src.tools.paper_trade.portfolio.fx import FxConversionPlan, plan_conversions
-from src.tools.paper_trade.portfolio.hash import PortfolioHashInput, plan_canonical_bytes
+from src.tools.paper_trade.portfolio.hash import (
+    PortfolioHashInput,
+    execution_canonical_bytes,
+    execution_data_fingerprint,
+    plan_canonical_bytes,
+)
 from src.tools.paper_trade.portfolio.ledger import (
     BucketLedger,
     LedgerPosition,
@@ -449,3 +455,29 @@ def test_direct_position_validation_uses_the_shared_scale() -> None:
             LedgerPosition(symbol="AAPL.US", qty=5, avg_cost=Decimal("0.00"), market="us", currency="USD"),
         ))
     assert caught.value.reason == "decimal_out_of_range"
+
+
+# ── A5: rules_versions stays opaque ──
+
+
+@pytest.mark.parametrize("bucket_id", ["cash", "avg_cost", "rate", "weight"])
+def test_money_named_bucket_ids_in_rules_versions_fingerprint_successfully(bucket_id: str) -> None:
+    # Given a caller-defined bucket id that collides with a numeric field name.
+    material = replace(_avg_cost_material("200.00"), rules_versions={bucket_id: "pt-rules-v5"})
+
+    # When the execution layer is fingerprinted.
+    fingerprint = execution_data_fingerprint(material)
+
+    # Then the version token stays opaque and the canonical bytes keep it verbatim.
+    assert len(fingerprint) == 64
+    expected = f'"rules_versions":{{"{bucket_id}":"pt-rules-v5"}}'.encode()
+    assert expected in execution_canonical_bytes(material)
+
+
+def test_rules_versions_still_change_the_execution_fingerprint() -> None:
+    # Given two version maps differing only in one opaque version token.
+    material = replace(_avg_cost_material("200.00"), rules_versions={"cash": "pt-rules-v5"})
+    changed = replace(material, rules_versions={"cash": "pt-rules-v6"})
+
+    # When / Then opacity does not drop the map from the fingerprint material.
+    assert execution_data_fingerprint(material) != execution_data_fingerprint(changed)
