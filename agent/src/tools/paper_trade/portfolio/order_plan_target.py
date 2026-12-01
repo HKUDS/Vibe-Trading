@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -175,6 +175,7 @@ def _target_decisions(
     lines: Mapping[tuple[str, str], PlannerLine],
     specs: Sequence[_BucketSpec],
     rules: Mapping[str, MarketRules],
+    closed_buckets: Set[str] = frozenset(),
 ) -> tuple[_Decision, ...]:
     rank = {spec.bucket_id: _MARKET_ORDER[spec.market] for spec in specs}
     decisions: list[_Decision] = []
@@ -190,8 +191,13 @@ def _target_decisions(
         )
         intended = line.target_quantity - line.current_qty
         side = _side(intended)
-        if line.within_band:
-            reason: str | None = "within_rebalance_band"
+        if bucket_id in closed_buckets:
+            # A closed bucket never produces orders: its holdings stay at the
+            # prior mark, and a zero or omitted target is not a liquidation.
+            reason: str | None = "bucket_closed"
+            planned_qty = 0
+        elif line.within_band:
+            reason = "within_rebalance_band"
             planned_qty = 0
         elif intended == 0:
             reason = "no_target_change"

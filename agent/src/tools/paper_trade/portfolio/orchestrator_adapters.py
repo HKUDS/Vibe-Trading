@@ -72,10 +72,17 @@ class PurePlanBuilder:
                 rebalance_band=request.rebalance_band,
                 max_fx_age=self.max_fx_age,
             )
+            sessions = {session.market: session for session in request.sessions}
+            closed_buckets = frozenset(
+                bucket.bucket_id
+                for bucket in request.portfolio_state.buckets
+                if sessions[bucket.market].status != "open"
+            )
             plan = build_target_weight_order_plan(
                 allocation,
                 fee_models=fee_models,
                 hk_lot_sizes=self.hk_lot_sizes,
+                closed_buckets=closed_buckets,
             )
         return PlanStageResult(plan=plan)
 

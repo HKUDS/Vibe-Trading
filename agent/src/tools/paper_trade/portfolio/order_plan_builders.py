@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
@@ -57,6 +57,7 @@ def build_target_weight_order_plan(
     *,
     fee_models: Sequence[EffectiveFeeModel] = (),
     hk_lot_sizes: Mapping[str, int] | None = None,
+    closed_buckets: Set[str] = frozenset(),
 ) -> OrderPlan:
     """Turn one pure target-weight allocation into canonical whole-lot orders.
 
@@ -64,6 +65,10 @@ def build_target_weight_order_plan(
     before buys and symbols sort lexicographically. Every target line yields
     either one whole-lot order, an explicit skipped row or a lot-floor residual.
     Residual lot cash stays in its own bucket; no cross-bucket funding exists.
+
+    Closed buckets never produce orders: their lines are skipped with reason
+    ``bucket_closed`` and their holdings remain valued at the prior mark, so a
+    zero or omitted target on a closed bucket is not a forced liquidation.
     """
     _validate_allocation(allocation)
     specs = _target_buckets(allocation)
@@ -74,7 +79,7 @@ def build_target_weight_order_plan(
         for spec in specs
     }
     lines = _validate_target_lines(allocation, specs)
-    decisions = _target_decisions(allocation, lines, specs, rules)
+    decisions = _target_decisions(allocation, lines, specs, rules, closed_buckets)
 
     orders = tuple(
         sorted(

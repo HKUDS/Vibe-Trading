@@ -7,11 +7,18 @@ outcome, and well-formed requests must never reach an INTERNAL stage fault.
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from decimal import Decimal
+from typing import Any
 
+import pytest
+from jsonschema import Draft202012Validator, FormatChecker
+
+from src.tools.paper_trade.portfolio import run_portfolio_step
 from src.tools.paper_trade.portfolio.ledger import CashMovement, PositionMovement
 from src.tools.paper_trade.portfolio.orchestrator import run_portfolio_orchestration
+from src.tools.paper_trade.portfolio.schema import load_portfolio_contract_schema
 from tests.paper_trade_portfolio_orchestrator_helpers import (
     EXECUTION_FEES,
     EXECUTION_PRICES,
@@ -21,6 +28,7 @@ from tests.paper_trade_portfolio_orchestrator_helpers import (
     _assert_outcome_abort,
     _explicit_request,
 )
+from tests.test_paper_trade_portfolio_golden import OpenCalendar, _loaders, _payload
 
 
 def test_empty_ledger_events_with_accepted_fills_discards_the_document() -> None:
@@ -140,3 +148,66 @@ def test_ledger_effects_for_a_canceled_order_discards_the_document() -> None:
         execution,
         reason="ledger_events_fill_mismatch",
     )
+
+
+def _closed_hk_target_payload(*, omit_hk_target: bool) -> dict[str, Any]:
+    """Whole-lot HK holding, HK session closed, zero (or omitted) HK target."""
+    payload = _payload()
+    payload["fx_conversions"] = []
+    payload.pop("orders")
+    targets = [
+        {"bucket_id": "cn", "symbol": "600519.SH", "currency": "CNY", "weight": "0.00"},
+        {"bucket_id": "us", "symbol": "AAPL.US", "currency": "USD", "weight": "0.20"},
+    ]
+    if not omit_hk_target:
+        targets.insert(
+            1,
+            {"bucket_id": "hk", "symbol": "00700.HK", "currency": "HKD", "weight": "0.00"},
+        )
+    payload["target_weights"] = targets
+    payload["rebalance_band"] = "0"
+    for session in payload["sessions"]:
+        if session["market"] == "hk":
+            session["status"] = "closed"
+    return payload
+
+
+def _run_closed_hk_target(payload: dict[str, Any]):
+    return run_portfolio_step(
+        payload, loaders=_loaders(), calendar_client=OpenCalendar()
+    )
+
+
+def _assert_closed_hk_retained(step: Any) -> None:
+    document = step.document
+    assert document.complete is True
+    assert all(fill.bucket_id != "hk" for fill in document.fills)
+    hk = next(
+        bucket
+        for bucket in document.end_portfolio.buckets
+        if bucket.bucket_id == "hk"
+    )
+    assert [(p.symbol, p.qty) for p in hk.positions] == [("00700.HK", 100)]
+    hk_row = next(
+        row for row in document.bucket_results if row.bucket_id == "hk"
+    )
+    assert hk_row.position_value == "41000.00"
+    assert any("hk: market closed" in warning for warning in document.warnings)
+    parsed = json.loads(
+        document.model_dump_json(by_alias=True, exclude_none=True)
+    )
+    schema = load_portfolio_contract_schema("result")
+    assert list(
+        Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(parsed)
+    ) == []
+
+
+@pytest.mark.parametrize("omit_hk_target", [False, True])
+def test_closed_hk_whole_lot_holding_is_retained_without_internal(
+    omit_hk_target: bool,
+) -> None:
+    """B2: a closed bucket never produces orders or an INTERNAL stage fault."""
+    payload = _closed_hk_target_payload(omit_hk_target=omit_hk_target)
+    step = _run_closed_hk_target(payload)
+    _assert_closed_hk_retained(step)
+    assert all(order.bucket_id != "hk" for order in step.order_plan.orders)
