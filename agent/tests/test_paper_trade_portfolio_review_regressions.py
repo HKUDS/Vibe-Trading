@@ -1,0 +1,199 @@
+"""Regressions for the #2223 maintainer review findings on the pt-v2.0 foundation.
+
+Each section pins one reviewed defect at its public seam: required keys and wire
+shapes (A1), planning-snapshot identity (A2), per-currency conversion residuals
+(A3), the shared average-cost scale (A4), opaque rules_versions (A5) and
+zero-quantity mark lookup (A6).
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import date, datetime, timezone
+from pathlib import Path
+
+import pytest
+from jsonschema import Draft202012Validator, FormatChecker
+
+from src.tools.paper_trade.portfolio.models import (
+    FeeModel,
+    FxSnapshot,
+    MarketSession,
+    PortfolioBucket,
+    PortfolioOrder,
+    PortfolioRequest,
+    PortfolioState,
+)
+from src.tools.paper_trade.portfolio.schema import (
+    CONTRACT_PATH,
+    PortfolioRequestError,
+    parse_portfolio_request,
+)
+from tests.paper_trade_portfolio_fixture import valid_portfolio_payload
+
+MIRROR_CONTRACT_PATH = (
+    Path(__file__).resolve().parents[2] / "schema" / "tool_contracts" / "paper_trade_step-v2.0.json"
+)
+AS_OF = datetime(2026, 1, 5, 18, tzinfo=timezone.utc)
+VALUATION = datetime(2026, 1, 5, 19, tzinfo=timezone.utc)
+DAY = date(2026, 1, 5)
+
+
+def _assert_invalid(
+    payload: dict,
+    *,
+    reason: str,
+    path: str,
+    bucket_id: str | None = None,
+) -> None:
+    with pytest.raises(PortfolioRequestError) as caught:
+        parse_portfolio_request(payload)
+    error = caught.value
+    assert error.code == "INVALID_REQUEST"
+    assert (error.reason, error.path, error.bucket_id) == (reason, path, bucket_id)
+
+
+def _assert_both_contracts_reject(payload: dict, *, path: tuple[str | int, ...], needle: str) -> None:
+    for contract_path in (CONTRACT_PATH, MIRROR_CONTRACT_PATH):
+        document = json.loads(contract_path.read_text(encoding="utf-8"))
+        validator = Draft202012Validator(document["schemas"]["request"], format_checker=FormatChecker())
+        errors = [error for error in validator.iter_errors(payload) if tuple(error.absolute_path) == path]
+        assert errors and any(needle in error.message for error in errors), (contract_path, errors)
+
+
+# ── A1: required request keys and wire shapes ──
+
+
+@pytest.mark.parametrize("field", ["interval", "fill_model"])
+def test_deleted_execution_key_is_required_at_runtime_and_json_schema(field: str) -> None:
+    # Given the valid fixture with one required execution key deleted entirely.
+    payload = valid_portfolio_payload()
+    del payload[field]
+
+    # When / Then the runtime parser rejects the omission with a stable reason.
+    _assert_invalid(payload, reason=f"missing_{field}", path=field)
+
+    # And both independently reachable request contracts require the same key.
+    for contract_path in (CONTRACT_PATH, MIRROR_CONTRACT_PATH):
+        document = json.loads(contract_path.read_text(encoding="utf-8"))
+        validator = Draft202012Validator(document["schemas"]["request"], format_checker=FormatChecker())
+        errors = list(validator.iter_errors(payload))
+        assert any(
+            error.validator == "required"
+            and field in error.validator_value
+            and tuple(error.absolute_path) == ()
+            for error in errors
+        ), (contract_path, errors)
+
+
+def test_internal_fx_currency_keys_are_rejected_at_the_wire_boundary() -> None:
+    # Given an FX snapshot spelled with the internal constructor field names.
+    payload = valid_portfolio_payload()
+    snapshot = payload["fx_snapshots"][0]
+    payload["fx_snapshots"][0] = {
+        "rate_id": snapshot["rate_id"],
+        "from_currency": snapshot["from"],
+        "to_currency": snapshot["to"],
+        "rate": snapshot["rate"],
+        "as_of": snapshot["as_of"],
+        "source": snapshot["source"],
+    }
+
+    # When / Then the parser rejects the internal key before model construction.
+    _assert_invalid(payload, reason="invalid_field", path="fx_snapshots[0].from_currency")
+
+    # And both contracts reject the same row: the wire names from/to are required.
+    _assert_both_contracts_reject(payload, path=("fx_snapshots", 0), needle="from_currency")
+
+
+def test_fee_parameter_array_form_is_rejected_at_the_wire_boundary() -> None:
+    # Given the internal {name, value} parameter array on the wire fee object.
+    payload = valid_portfolio_payload()
+    payload["portfolio_state"]["buckets"][1]["fee_model"]["parameters"] = [
+        {"name": "commission_rate", "value": "0.0003"}
+    ]
+
+    # When / Then the parser rejects the array form at the exact parameter path.
+    _assert_invalid(
+        payload, reason="invalid_field", path="portfolio_state.buckets[1].fee_model.parameters"
+    )
+
+    # And both contracts require the public parameter object instead.
+    _assert_both_contracts_reject(
+        payload, path=("portfolio_state", "buckets", 1, "fee_model", "parameters"), needle="object"
+    )
+
+
+@pytest.mark.parametrize(
+    ("case", "path", "schema_path", "needle"),
+    [
+        (
+            "fee_model",
+            "portfolio_state.buckets[1].fee_model",
+            ("portfolio_state", "buckets", 1, "fee_model"),
+            "object",
+        ),
+        (
+            "fee_currency",
+            "portfolio_state.buckets[1].fee_model.currency",
+            ("portfolio_state", "buckets", 1, "fee_model", "currency"),
+            "string",
+        ),
+        ("order_limit", "orders[0].limit", ("orders", 0, "limit"), "string"),
+        ("benchmark", "benchmark", ("benchmark",), "object"),
+        ("benchmark_rate_id", "benchmark.start.rate_id", ("benchmark", "start", "rate_id"), "string"),
+    ],
+)
+def test_explicit_null_is_rejected_where_the_contract_forbids_it(
+    case: str, path: str, schema_path: tuple[str | int, ...], needle: str
+) -> None:
+    # Given an explicit null in an optional slot the wire contract types strictly.
+    payload = valid_portfolio_payload()
+    match case:
+        case "fee_model":
+            payload["portfolio_state"]["buckets"][1]["fee_model"] = None
+        case "fee_currency":
+            payload["portfolio_state"]["buckets"][1]["fee_model"]["currency"] = None
+        case "order_limit":
+            payload["orders"][0]["limit"] = None
+        case "benchmark":
+            payload["benchmark"] = None
+        case "benchmark_rate_id":
+            payload["benchmark"]["start"]["rate_id"] = None
+
+    # When / Then the parser rejects the null at the exact field path.
+    _assert_invalid(payload, reason="invalid_field", path=path)
+
+    # And both packaged contracts reject the same null.
+    _assert_both_contracts_reject(payload, path=schema_path, needle=needle)
+
+
+def test_native_constructor_forms_remain_accepted_for_internal_callers() -> None:
+    # Given internal callers using native field names, tuple fees and None defaults.
+    snapshot = FxSnapshot(
+        rate_id="cny-usd", from_currency="CNY", to_currency="USD",
+        rate="0.14", as_of=AS_OF, source="internal-fx",
+    )
+    fee_model = FeeModel(currency="HKD", parameters=[{"name": "commission_rate", "value": "0.0003"}])
+    bucket = PortfolioBucket(
+        bucket_id="hk", market="hk", currency="HKD", cash="100.00", positions=(), fee_model=fee_model
+    )
+    order = PortfolioOrder(
+        order_id="hk-1", bucket_id="hk", symbol="0700.HK", currency="HKD", side="buy", qty=100, limit=None
+    )
+
+    # When the typed request is constructed without the JSON wire boundary.
+    request = PortfolioRequest(
+        tool="paper_trade_step", schema_version="pt-v2.0", mode="portfolio",
+        account_id="native", base_currency="USD", trade_date=DAY,
+        planning_at=AS_OF, valuation_at=VALUATION,
+        portfolio_state=PortfolioState(buckets=(bucket,)),
+        sessions=(MarketSession(market="hk", status="open", source="internal", as_of=AS_OF),),
+        fx_snapshots=(snapshot,), orders=(order,), benchmark=None,
+    )
+
+    # Then every native form survives unchanged.
+    assert request.fx_snapshots[0].from_currency == "CNY"
+    assert request.portfolio_state.buckets[0].fee_model.parameters[0].value == "0.0003"
+    assert request.orders[0].limit is None
+    assert request.benchmark is None

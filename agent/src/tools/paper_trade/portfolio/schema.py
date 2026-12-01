@@ -92,6 +92,50 @@ def _check_plan_counters(payload: JsonObject, field: str, buckets: dict[str, Jso
         _check_counter_currency(row, buckets[bucket_id], f"{field}[{index}]")
 
 
+def _check_wire_shapes(request: JsonObject) -> None:
+    """Enforce published wire keys, shapes and nullability before model construction.
+
+    Native constructor forms (internal FX field names, fee parameter tuples,
+    ``None`` defaults) stay legal on the models; only the JSON boundary is strict.
+    """
+    for index, raw_snapshot in enumerate(_items(request.get("fx_snapshots")) or []):
+        snapshot = _object(raw_snapshot)
+        if snapshot is None:
+            continue
+        for key in ("from_currency", "to_currency"):
+            if key in snapshot:
+                _reject("invalid_field", f"fx_snapshots[{index}].{key}")
+    state = _object(request.get("portfolio_state"))
+    raw_buckets = _items(state.get("buckets")) if state is not None else None
+    for index, raw_bucket in enumerate(raw_buckets or []):
+        bucket = _object(raw_bucket)
+        if bucket is None or "fee_model" not in bucket:
+            continue
+        path = f"portfolio_state.buckets[{index}].fee_model"
+        if bucket["fee_model"] is None:
+            _reject("invalid_field", path)
+        fee_model = _object(bucket["fee_model"])
+        if fee_model is None:
+            continue
+        if "currency" in fee_model and fee_model["currency"] is None:
+            _reject("invalid_field", f"{path}.currency")
+        if "parameters" in fee_model and not isinstance(fee_model["parameters"], dict):
+            _reject("invalid_field", f"{path}.parameters")
+    for index, raw_order in enumerate(_items(request.get("orders")) or []):
+        order = _object(raw_order)
+        if order is not None and "limit" in order and order["limit"] is None:
+            _reject("invalid_field", f"orders[{index}].limit")
+    if "benchmark" in request:
+        if request["benchmark"] is None:
+            _reject("invalid_field", "benchmark")
+        benchmark = _object(request["benchmark"])
+        if benchmark is not None:
+            for side in ("start", "end"):
+                observation = _object(benchmark.get(side))
+                if observation is not None and "rate_id" in observation and observation["rate_id"] is None:
+                    _reject("invalid_field", f"benchmark.{side}.rate_id")
+
+
 def _preflight(payload: JsonValue) -> None:
     request = _object(payload)
     if request is None:
@@ -109,9 +153,12 @@ def _preflight(payload: JsonValue) -> None:
     for field in _LEGACY_FIELDS:
         if field in request:
             _reject("legacy_field_forbidden", field)
-    if request.get("interval", "1d") != "1d":
+    for field in ("interval", "fill_model"):
+        if field not in request:
+            _reject(f"missing_{field}", field)
+    if request["interval"] != "1d":
         _reject("unsupported_interval", "interval")
-    if request.get("fill_model", "all_or_none") != "all_or_none":
+    if request["fill_model"] != "all_or_none":
         _reject("unsupported_fill_model", "fill_model")
     has_orders = request.get("orders") is not None
     has_targets = request.get("target_weights") is not None
@@ -132,6 +179,7 @@ def _preflight(payload: JsonValue) -> None:
             buckets[bucket_id] = bucket
     for field in ("orders", "target_weights"):
         _check_plan_counters(request, field, buckets)
+    _check_wire_shapes(request)
 
 
 def _location_path(location: tuple[str | int, ...]) -> str:
