@@ -103,6 +103,22 @@ def _ordered_union(labels: list[pd.Index]) -> pd.Index:
     return pd.Index(list(seen))
 
 
+def _time_ordered_index(index: pd.Index) -> pd.Index:
+    if isinstance(index, pd.DatetimeIndex) and index.is_monotonic_increasing:
+        return index
+    message = "observation times must be parseable dates for time-dependent weights"
+    try:
+        parsed = pd.to_datetime(index, errors="raise")
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(message) from exc
+    if parsed.hasnans:
+        raise ValueError(message)
+    if parsed.is_monotonic_increasing:
+        return index
+    # Sort the original labels by time, never by their string representation.
+    return index.take(np.argsort(parsed.asi8, kind="stable"))
+
+
 def _bounded(values: np.ndarray) -> np.ndarray:
     """Scale each row by its largest magnitude.
 
@@ -391,7 +407,11 @@ def combine_factors(
         raise ValueError("insufficient must be 'skip' or 'equal'")
 
     names = list(panels)
-    index = _ordered_union([panels[name].index for name in names])
+    output_index = _ordered_union([panels[name].index for name in names])
+    index = output_index
+    time_dependent = method in _WEIGHTED_METHODS or isinstance(weights, pd.DataFrame)
+    if time_dependent:
+        index = _time_ordered_index(index)
     columns = _ordered_union([panels[name].columns for name in names])
     aligned = {
         name: _numeric(panels[name], f"panels[{name!r}]").reindex(index=index, columns=columns) for name in names
@@ -492,8 +512,12 @@ def combine_factors(
         ],
     }
 
+    composite_frame = pd.DataFrame(composite, index=index, columns=columns)
+    if index is not output_index:
+        composite_frame = composite_frame.reindex(output_index)
+        weights_frame = weights_frame.reindex(output_index)
     return CombinationResult(
-        composite=pd.DataFrame(composite, index=index, columns=columns),
+        composite=composite_frame,
         weights=weights_frame,
         diagnostics=diagnostics,
         method=method,
