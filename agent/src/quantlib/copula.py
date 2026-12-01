@@ -24,6 +24,11 @@ __all__ = [
 ]
 
 
+def _require_finite(value: float, name: str) -> None:
+    if not math.isfinite(value):
+        raise ValueError(f"{name} must be finite, got {value}")
+
+
 def pseudo_observations(data: np.ndarray) -> np.ndarray:
     """Transform empirical data to uniform [0, 1] pseudo-observations via rank transformation.
 
@@ -70,6 +75,7 @@ def clayton_copula_cdf(u: float | np.ndarray, v: float | np.ndarray, theta: floa
     Returns:
         Copula CDF value in [0, 1].
     """
+    _require_finite(theta, "theta")
     if theta <= 0.0:
         raise ValueError(f"Clayton parameter theta must be strictly positive, got {theta}")
     u_arr = np.asarray(u, dtype=float)
@@ -77,12 +83,16 @@ def clayton_copula_cdf(u: float | np.ndarray, v: float | np.ndarray, theta: floa
     if np.any((u_arr <= 0.0) | (u_arr > 1.0) | (v_arr <= 0.0) | (v_arr > 1.0)):
         raise ValueError("u and v marginals must be in (0, 1]")
 
-    # Compute in log space so u^{-theta} never overflows for large theta:
-    # log(u^{-theta} + v^{-theta} - 1) = logaddexp(a, b) + log1p(-exp(-logaddexp(a, b)))
+    # With a = -theta*log(u) and b = -theta*log(v), write
+    # exp(a) + exp(b) - 1 = exp(maximum) * (1 + excess). The excess uses expm1
+    # directly, avoiding both large-parameter overflow and the log(2)
+    # cancellation that loses the independence limit as a and b approach zero.
     a = -theta * np.log(u_arr)
     b = -theta * np.log(v_arr)
-    lse = np.logaddexp(a, b)
-    log_inner = lse + np.log1p(-np.exp(-lse))
+    maximum = np.maximum(a, b)
+    minimum = np.minimum(a, b)
+    excess = -np.exp(-(maximum - minimum)) * np.expm1(-minimum)
+    log_inner = maximum + np.log1p(excess)
     val = np.exp(-log_inner / theta)
     return float(val) if np.ndim(val) == 0 else val
 
@@ -92,6 +102,7 @@ def clayton_tail_dependence(theta: float) -> dict[str, float]:
 
     Lower: lambda_L = 2^{-1/theta}, Upper: lambda_U = 0.
     """
+    _require_finite(theta, "theta")
     if theta <= 0.0:
         raise ValueError(f"theta must be positive, got {theta}")
     return {
@@ -108,6 +119,7 @@ def gumbel_copula_cdf(u: float | np.ndarray, v: float | np.ndarray, theta: float
         v: Uniform marginal in (0, 1].
         theta: Parameter >= 1.0 (models upper tail dependence).
     """
+    _require_finite(theta, "theta")
     if theta < 1.0:
         raise ValueError(f"Gumbel parameter theta must be >= 1.0, got {theta}")
     u_arr = np.asarray(u, dtype=float)
@@ -131,6 +143,7 @@ def gumbel_tail_dependence(theta: float) -> dict[str, float]:
 
     Upper: lambda_U = 2 - 2^{1/theta}, Lower: lambda_L = 0.
     """
+    _require_finite(theta, "theta")
     if theta < 1.0:
         raise ValueError(f"theta must be >= 1.0, got {theta}")
     return {
@@ -141,6 +154,7 @@ def gumbel_tail_dependence(theta: float) -> dict[str, float]:
 
 def frank_copula_cdf(u: float | np.ndarray, v: float | np.ndarray, theta: float) -> float | np.ndarray:
     """Evaluate bivariate Frank copula CDF: C(u, v) = -1/theta * ln(1 + (exp(-theta*u) - 1)*(exp(-theta*v) - 1)/(exp(-theta) - 1))."""
+    _require_finite(theta, "theta")
     if theta == 0.0:
         raise ValueError("Frank parameter theta must be non-zero (theta=0 is independence)")
     u_arr = np.asarray(u, dtype=float)
@@ -148,21 +162,20 @@ def frank_copula_cdf(u: float | np.ndarray, v: float | np.ndarray, theta: float)
     if np.any((u_arr <= 0.0) | (u_arr > 1.0) | (v_arr <= 0.0) | (v_arr > 1.0)):
         raise ValueError("u and v marginals must be in (0, 1]")
 
-    # The naive form breaks at both ends of the parameter range, so neither
-    # sign keeps it. For theta > 0 it cancels catastrophically (num/den -> -1,
-    # log(0) -> -inf); for theta < 0 every factor is positive but
-    # (e^{|theta|u} - 1)(e^{|theta|v} - 1) overflows to inf from
-    # |theta| ~ 355, which is the same failure the positive branch was fixed
-    # for and just as reachable (Kendall tau -> -1 is a real regime).
-    if theta > 0:
+    # Near independence, expm1 preserves the O(theta) ratio and log1p evaluates
+    # it without cancellation. For theta <= 1 and marginals in (0, 1], the
+    # ratio magnitude is at most 1 - exp(-1), so 1 + ratio stays well away from
+    # zero. Stronger positive dependence needs the log-space form below; large
+    # negative dependence uses its own overflow-safe logarithmic quotient.
+    if 0.0 < theta <= 1.0:
+        numerator = np.expm1(-theta * u_arr) * np.expm1(-theta * v_arr)
+        ratio = numerator / np.expm1(-theta)
+        val = -np.log1p(ratio) / theta
+    elif theta > 0.0:
         s = np.minimum(u_arr, v_arr)
         t = np.maximum(u_arr, v_arr)
-        # inner = 1 + e^{-th(t-s)} - e^{-th t} - e^{-th(1-s)} written as a sum
-        # of two POSITIVE terms via expm1. Spelled with plain exp it is a
-        # 1+1-1-1 cancellation as theta -> 0: at theta=1e-6 it kept ~6 digits,
-        # and the 1/theta factor below multiplied that error by 1e6 (C(0.3,0.7)
-        # came out 0.20974 against the independence limit 0.21, breaking the
-        # Frechet lower bound).
+        # At stronger positive dependence the direct quotient approaches -1.
+        # Factor its logarithm into positive terms instead of cancelling 1 + ratio.
         inner = -(
             np.expm1(-theta * t)
             + np.exp(-theta * (t - s)) * np.expm1(-theta * (1.0 - t))
@@ -221,6 +234,7 @@ def fit_copula_from_tau(tau: float, family: Literal["clayton", "gumbel", "gaussi
             * ``theta`` or ``rho`` (float)
             * ``tau`` (float)
     """
+    _require_finite(tau, "tau")
     fam = family.strip().lower()
     if fam == "clayton":
         if tau <= 0.0 or tau >= 1.0:
