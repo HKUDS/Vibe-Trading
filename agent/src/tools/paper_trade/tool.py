@@ -305,6 +305,11 @@ def _execute_step(
         ), None
 
     if request.uses_v1_4 and orders_at_end:
+        message = (
+            "per-order commission is supported only by the stateless paper step, not saved accounts"
+            if request.commission_basis == "per_order"
+            else "caller cancellation is supported only by the stateless paper step, not saved accounts"
+        )
         return (
             _error_document(
                 "INVALID_REQUEST",
@@ -312,7 +317,7 @@ def _execute_step(
                 request.market,
                 request.from_date,
                 request.to_date,
-                "caller cancellation is supported only by the stateless paper step, not saved accounts",
+                message,
                 raw_payload,
             ),
             None,
@@ -633,6 +638,15 @@ class PaperTradeStepTool(BaseTool):
                     "required": ["order_id", "at"],
                     "additionalProperties": False,
                 },
+            },
+            "commission_basis": {
+                "type": "string",
+                "enum": ["per_fill", "per_order"],
+                "default": "per_fill",
+                "description": (
+                    "Book the minimum commission per fill (default) or once per order. "
+                    "per_order selects pt-v1.5 for a single-day 5m cn_a volume_share orders replay."
+                ),
             },
             "order_volume_ratio": {
                 "type": "number",

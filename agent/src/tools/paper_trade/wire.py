@@ -54,6 +54,8 @@ from . import state_hash
 from .cancellation import CALLER_CANCEL_REASON, parse_cancel_schedule, schedule_payload
 from .schema import (
     CANCELED_REASON_CODE,
+    COMMISSION_BASES,
+    DEFAULT_COMMISSION_BASIS,
     DEFAULT_FILL_MODEL,
     DEFAULT_INTERVAL,
     DEFAULT_ORDER_VOLUME_RATIO,
@@ -68,6 +70,7 @@ from .schema import (
     SCHEMA_VERSION_V1_2,
     SCHEMA_VERSION_V1_3,
     SCHEMA_VERSION_V1_4,
+    SCHEMA_VERSION_V1_5,
     SESSION_EVENT_TYPES,
     SESSIONS,
     DateRange,
@@ -131,6 +134,7 @@ def _payload_choices(payload: dict[str, Any]) -> dict[str, Any] | None:
         ("session", SESSIONS, DEFAULT_SESSION),
         ("path_model", PATH_MODELS, DEFAULT_PATH_MODEL),
         ("fill_model", FILL_MODELS, DEFAULT_FILL_MODEL),
+        ("commission_basis", COMMISSION_BASES, DEFAULT_COMMISSION_BASIS),
     ):
         value = payload.get(key)
         if value is None:
@@ -158,7 +162,7 @@ def _payload_choices(payload: dict[str, Any]) -> dict[str, Any] | None:
         isinstance(order, dict) and order.get("order_id") is not None
         for order in payload["orders"]
     )
-    if schedule is not None or has_ids:
+    if schedule is not None or has_ids or choices["commission_basis"] == "per_order":
         choices["cancel_schedule"] = schedule_payload(schedule or ())
     return choices
 
@@ -300,6 +304,7 @@ def assemble_result(
         path_model=request.path_model,
         fill_model=request.fill_model,
         order_volume_ratio=request.order_volume_ratio,
+        commission_basis=request.commission_basis,
         cancel_schedule=(
             schedule_payload(request.cancel_schedule or ())
             if request.uses_v1_4
@@ -315,6 +320,7 @@ def assemble_result(
                 path_model=request.path_model,
                 fill_model=request.fill_model,
                 order_volume_ratio=request.order_volume_ratio,
+                commission_basis=request.commission_basis,
                 cancel_schedule=(
                     schedule_payload(request.cancel_schedule or ())
                     if request.uses_v1_4
@@ -468,11 +474,10 @@ def build_success_payload(result: PaperTradeStepResult) -> dict[str, Any]:
     ``canceled_after_volume_cap`` residual-cancel token; a ``pt-v1.2``
     document rejects that token and never carries ``order_states``.
     """
-    wire_versions = (*SCHEMA_VERSIONS, SCHEMA_VERSION_V1_3)
-    if result.schema_version not in wire_versions:
+    if result.schema_version not in SCHEMA_VERSIONS:
         raise ValueError(
             f"unknown schema_version {result.schema_version!r}; "
-            f"expected one of {wire_versions}"
+            f"expected one of {SCHEMA_VERSIONS}"
         )
     payload: dict[str, Any] = {
         "schema_version": result.schema_version,
@@ -536,7 +541,11 @@ def build_success_payload(result: PaperTradeStepResult) -> dict[str, Any]:
         payload["engine_fingerprint"] = result.engine_fingerprint
         payload["canceled_orders"] = _canceled_payload(result.canceled_orders)
         payload["events"] = _events_payload(result.events)
-    elif result.schema_version in (SCHEMA_VERSION_V1_3, SCHEMA_VERSION_V1_4):
+    elif result.schema_version in (
+        SCHEMA_VERSION_V1_3,
+        SCHEMA_VERSION_V1_4,
+        SCHEMA_VERSION_V1_5,
+    ):
         if not _FINGERPRINT_RE.match(result.engine_fingerprint):
             raise ValueError(
                 "a pt-v1.3 result requires a 64-character lowercase hex "
@@ -546,11 +555,12 @@ def build_success_payload(result: PaperTradeStepResult) -> dict[str, Any]:
         payload["canceled_orders"] = _canceled_payload(
             result.canceled_orders,
             allow_volume_cap=True,
-            allow_caller_cancel=result.schema_version == SCHEMA_VERSION_V1_4,
+            allow_caller_cancel=result.schema_version
+            in (SCHEMA_VERSION_V1_4, SCHEMA_VERSION_V1_5),
         )
         payload["events"] = _events_payload(result.events)
         payload["order_states"] = _order_states_payload(result.order_states)
-    if result.schema_version == SCHEMA_VERSION_V1_4:
+    if result.schema_version in (SCHEMA_VERSION_V1_4, SCHEMA_VERSION_V1_5):
         for key, rows in (
             ("fills", result.fills),
             ("rejected_orders", result.rejected_orders),
@@ -558,14 +568,20 @@ def build_success_payload(result: PaperTradeStepResult) -> dict[str, Any]:
         ):
             for row, source in zip(payload[key], rows, strict=True):
                 if not isinstance(source.order_id, str) or not source.order_id:
-                    raise ValueError(f"a pt-v1.4 {key} row requires order_id")
+                    raise ValueError(
+                        f"a {result.schema_version} {key} row requires order_id"
+                    )
                 row["order_id"] = source.order_id
         if any(
             row.status not in ("pending_cancel", "rejected")
             for row in result.cancel_results
         ):
-            raise ValueError("a pt-v1.4 cancel result has an unknown status")
+            raise ValueError(
+                f"a {result.schema_version} cancel result has an unknown status"
+            )
         payload["cancel_results"] = [asdict(row) for row in result.cancel_results]
+    if result.schema_version == SCHEMA_VERSION_V1_5:
+        payload["commission_basis"] = "per_order"
     return payload
 
 

@@ -107,6 +107,7 @@ no row at all while its daily bar exists is a provider omission and returns
 | `path_model` | `bar_median`, `bar_close` | `bar_median` | reference price from each bar |
 | `fill_model` | `all_or_none`, `volume_share` | `all_or_none` | `volume_share` opts into pt-v1.3 per-order partial fills |
 | `order_volume_ratio` | number in `(0, 1]` | `1.0` | per-order share of matched volume; only with `fill_model="volume_share"` |
+| `commission_basis` | `per_fill`, `per_order` | `per_fill` | minimum commission per execution or per order in a 5m A-share orders replay with volume sharing |
 
 A market order fills at the first continuous bar whose fill gates pass. If a
 buy is blocked at the upper price limit or a sell at the lower limit, it is
@@ -266,7 +267,10 @@ served session volume cannot fill is returned immediately instead of resting.
 
 ### Compatibility and rule versioning
 
-The committed v1.1/v1.2/v1.3 JSON contracts and fixtures remain byte-identical. Omitting the v1.4 inputs retains the earlier output shapes and hashes. The corrected full/partial
+The v1.1 through v1.4 contracts keep their original wire shapes and hashes.
+Only `commission_basis="per_order"` selects v1.5 and its `pt-rules-v6`
+fingerprint. The received-state hash and fingerprint then cover the fee basis
+and cancellation schedule. The corrected full/partial
 statuses and 5m limit-fill prices are `pt-rules-v2`; the immediate price-limit
 market cancel is `pt-rules-v3`; shared-timeline matching is `pt-rules-v4`; and
 the opt-in volume-share policy is `pt-rules-v5`. Each version has a distinct
@@ -276,7 +280,7 @@ them.
 
 ### Parity backlog
 
-Four platform gaps remain, plus one disclosed fee divergence:
+Four platform gaps remain:
 
 1. **Slippage.** No spread, market impact, latency or queue-position model; a
    fill uses the bar reference or the 委托价.
@@ -286,7 +290,9 @@ Four platform gaps remain, plus one disclosed fee divergence:
 
 ### Order-level minimum commission (pt-v1.5)
 
-Pass `commission_basis="per_order"` to a single-day, 5m `cn_a` orders replay
+The cited JoinQuant guide describes one commission per completed order. To
+model a single minimum on executed shares, pass `commission_basis="per_order"`
+to a single-day, 5m `cn_a` orders replay
 with `fill_model="volume_share"`. The default `per_fill` continues to apply a
 minimum on each execution. Order-level charging uses the caller's `order_id`
 or the engine's positional ID, so two orders for the same symbol have separate
@@ -363,7 +369,7 @@ state and writes nothing.
 - **5m strategy UNIVERSE is strict.** An order on a position outside the
   declared `UNIVERSE` fails the whole call, so such a position cannot be reduced
   by a 5m strategy step; use the 1d step for that.
-- **Matching changes are versioned.** `pt-rules-v5` identifies the opt-in
+- **Matching changes are versioned.** `pt-rules-v6` identifies order-level commission, and `pt-rules-v5` identifies the opt-in
   per-order volume-share policy. `pt-rules-v4` identifies chronological
   matching across symbols and submission order at shared timestamps.
   `pt-rules-v3` identified the immediate price-limit market cancellation;

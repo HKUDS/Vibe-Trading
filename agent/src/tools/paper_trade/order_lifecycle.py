@@ -103,6 +103,11 @@ class OrderState:
     rejected_reason: str | None = None
     cancel_reason: str | None = None
 
+    @property
+    def filled_notional(self) -> Decimal:
+        """Exact gross value of accepted executions for this order."""
+        return sum((fill.qty * fill.price for fill in self.fills), Decimal(0))
+
 
 def assign_ids(requests: Iterable[OrderRequest]) -> dict[str, OrderState]:
     """Assign stable ids to a batch of requests.
@@ -270,8 +275,7 @@ class OrderBook:
         fill = Fill(order_id=order_id, qty=executable, price=price)
         state.fills.append(fill)
         state.filled_qty += executable
-        total_cost = sum((f.qty * f.price for f in state.fills), Decimal(0))
-        state.avg_fill_price = total_cost / state.filled_qty
+        state.avg_fill_price = state.filled_notional / state.filled_qty
         state.status = (
             STATUS_HELD if state.filled_qty == state.request.qty else STATUS_FILLED
         )

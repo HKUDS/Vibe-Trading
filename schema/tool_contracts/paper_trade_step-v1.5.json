@@ -72,7 +72,17 @@
         },
         "effective_fee_model": {
           "type": "object",
-          "$comment": "Full echo of the fee parameters in effect (R7-3). Default key names FROZEN per APPROVAL note 5 / REQUIREMENTS §4 (state_hash.py _DEFAULT_FEE_MODELS, delivery note #7): cn_a = commission_rate 0.00025, commission_min 5.0, stamp_tax_sell 0.0005, transfer_fee 0.00001; hk = commission_rate 0.0003, commission_min 3.0, stamp_tax_rate 0.001, regulatory_levy_rate 0.00003; us = commission_per_share 0.0049, commission_min 0.99, sec_fee_rate 0.0. Per-key merge: RM always injects fee_model explicitly (AM-4-3) and injected keys pass through, so the object stays open by design."
+          "required": [
+            "commission_rate",
+            "commission_min",
+            "transfer_fee",
+            "stamp_tax_sell"
+          ],
+          "additionalProperties": {
+            "type": "number",
+            "minimum": 0
+          },
+          "$comment": "Effective A-share rates, including defaults and caller overrides."
         },
         "fills": {
           "type": "array",
@@ -111,7 +121,8 @@
               },
               "fee": {
                 "type": "number",
-                "$comment": "Increment in cent-rounded cumulative order commission plus this fill's transfer fee and sell stamp tax, rounded HALF_UP to cents."
+                "$comment": "Increment in cent-rounded cumulative order commission plus this fill's transfer fee and sell stamp tax, rounded HALF_UP to cents.",
+                "minimum": 0
               },
               "reason": {
                 "type": "string",
@@ -549,7 +560,7 @@
     "error_envelope": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "$id": "https://vibe-trading.local/schemas/tool_contracts/paper_trade_step-v1.5/error_envelope.json",
-      "title": "paper_trade_step in-band error envelope (pt-v1.3, AM-5)",
+      "title": "paper_trade_step in-band error envelope (pt-v1.5)",
       "type": "object",
       "required": [
         "status",
@@ -687,26 +698,9 @@
             "object",
             "null"
           ],
-          "properties": {
-            "commission_rate": {
-              "type": "number",
-              "minimum": 0
-            },
-            "commission_min": {
-              "type": "number",
-              "minimum": 0
-            },
-            "transfer_fee": {
-              "type": "number",
-              "minimum": 0
-            },
-            "stamp_tax_sell": {
-              "type": "number",
-              "minimum": 0
-            }
-          },
           "additionalProperties": {
-            "type": "number"
+            "type": "number",
+            "minimum": 0
           }
         },
         "cancel_schedule": {

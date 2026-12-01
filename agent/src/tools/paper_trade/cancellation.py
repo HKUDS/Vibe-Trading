@@ -121,9 +121,18 @@ def assign_order_ids(orders: Sequence[Order]) -> dict[str, OrderState]:
 
 
 def validate_request(request: PaperTradeStepRequest) -> None:
-    """Reject ambiguous cancellation before providers or matching can run."""
+    """Validate modes that require order IDs before providers or matching run."""
     if not request.uses_v1_4:
         return
+    if request.commission_basis == "per_order":
+        if request.fill_model != "volume_share":
+            raise ValueError(
+                "commission_basis='per_order' requires fill_model='volume_share'"
+            )
+        if any(value < 0 for value in request.fee_model.values()):
+            raise ValueError(
+                "fee_model values must be non-negative for per_order commission"
+            )
     if (
         request.interval != "5m"
         or request.market != "cn_a"
@@ -131,6 +140,10 @@ def validate_request(request: PaperTradeStepRequest) -> None:
         or request.strategy_path is not None
         or request.from_date != request.to_date
     ):
+        if request.commission_basis == "per_order":
+            raise ValueError(
+                "commission_basis='per_order' requires single-day 5m cn_a orders mode"
+            )
         raise ValueError(
             "caller order_id and cancel_schedule require single-day 5m cn_a orders mode"
         )

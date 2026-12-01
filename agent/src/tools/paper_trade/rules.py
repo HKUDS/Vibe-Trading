@@ -61,6 +61,8 @@ __all__ = [
 #: claim a rule set the engine no longer implements.  It is a constant only: no
 #: fee, lot or matching behaviour in this module depends on it.
 RULES_VERSION = "pt-rules-v5"
+# The opt-in rule has its own fingerprint; old research replays keep v5.
+ORDER_COMMISSION_RULES_VERSION = "pt-rules-v6"
 
 #: AM-14 frozen rejection decision order — first match wins (REQUIREMENTS §2
 #: hard semantics 3a).  ``limit_up``/``limit_down`` share one frozen slot and
@@ -165,12 +167,45 @@ class MarketRules:
 
     # ── Fees (§4 费用默认 row; Decimal end-to-end, VD-9) ──
 
-    def fee(self, side: str, qty: float, price: float) -> Decimal:
-        """Total fee for one fill, quantized to 2dp ROUND_HALF_UP."""
+    def _order_commission(self, notional: Decimal) -> Decimal:
+        """Cumulative A-share commission owed after executing this notional."""
+        if notional == 0:
+            return _ZERO
+        return quantize_money(
+            max(notional * self._fm["commission_rate"], self._fm["commission_min"])
+        )
+
+    def fee(
+        self,
+        side: str,
+        qty: float | Decimal,
+        price: float | Decimal,
+        *,
+        prior_order_notional: Decimal | None = None,
+    ) -> Decimal:
+        """Compute the fee due on an execution.
+
+        Args:
+            side: Buy or sell.
+            qty: Number of shares in this fill.
+            price: Execution price per share.
+            prior_order_notional: Gross value already executed on this A-share
+                order. Zero denotes its first execution. None selects per-fill fees.
+
+        Returns:
+            Commission plus this fill's levies, rounded HALF_UP to cents.
+        """
         q = money(qty)
         notional = q * money(price)
         if self.market == "cn_a":
-            commission = max(notional * self._fm["commission_rate"], self._fm["commission_min"])
+            if prior_order_notional is None:
+                commission = max(
+                    notional * self._fm["commission_rate"], self._fm["commission_min"]
+                )
+            else:
+                commission = self._order_commission(
+                    prior_order_notional + notional
+                ) - self._order_commission(prior_order_notional)
             total = commission + notional * self._fm["transfer_fee"]
             if side == "sell":
                 total += notional * self._fm["stamp_tax_sell"]
@@ -185,13 +220,21 @@ class MarketRules:
             total = commission + notional * self._fm["sec_fee_rate"]  # SEC fee: 0 (§4)
         return quantize_money(total)
 
-    def buy_cost(self, qty: float, price: float) -> Decimal:
+    def buy_cost(
+        self, qty: float, price: float, *, prior_order_notional: Decimal | None = None
+    ) -> Decimal:
         """Settled buy cost = 2dp notional + fee (§4 cash gate: qty×price+fee ≤ cash)."""
-        return quantize_money(money(qty) * money(price)) + self.fee("buy", qty, price)
+        return quantize_money(money(qty) * money(price)) + self.fee(
+            "buy", qty, price, prior_order_notional=prior_order_notional
+        )
 
-    def sell_proceeds(self, qty: float, price: float) -> Decimal:
+    def sell_proceeds(
+        self, qty: float, price: float, *, prior_order_notional: Decimal | None = None
+    ) -> Decimal:
         """Settled sell proceeds = 2dp notional - fee, matching ledger mutation."""
-        return quantize_money(money(qty) * money(price)) - self.fee("sell", qty, price)
+        return quantize_money(money(qty) * money(price)) - self.fee(
+            "sell", qty, price, prior_order_notional=prior_order_notional
+        )
 
     # ── Price bands + limit orders (§4 成交价/涨跌停 rows) ──
 
@@ -257,11 +300,15 @@ class MarketRules:
         cash: Decimal,
         *,
         volume_share: bool = False,
+        prior_order_notional: Decimal | None = None,
     ) -> str | None:
         """AM-14 slot ``insufficient_cash``; exact-zero projected cash is allowed."""
         if side == "buy":
-            return "insufficient_cash" if self.buy_cost(qty, price) > cash else None
+            cost = self.buy_cost(qty, price, prior_order_notional=prior_order_notional)
+            return "insufficient_cash" if cost > cash else None
         if side == "sell" and volume_share:
-            projected_cash = money(cash) + self.sell_proceeds(qty, price)
+            projected_cash = money(cash) + self.sell_proceeds(
+                qty, price, prior_order_notional=prior_order_notional
+            )
             return "insufficient_cash" if projected_cash < _ZERO else None
         return None
