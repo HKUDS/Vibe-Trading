@@ -454,3 +454,15 @@ def test_tail_cut_index_respects_budget_for_cjk_messages() -> None:
     # Each message has 108 CJK chars + 10 overhead (~118 tokens); a 250-token
     # budget keeps only the last two messages.
     assert _tail_cut_index(body, budget=250) == 1
+
+
+def test_ascii_tail_rounds_once_per_message() -> None:
+    from src.session.compaction_ops import _tail_cut_index
+
+    message = {
+        "content": "abc",
+        "reasoning_content": "def",
+        "tool_calls": [{"function": {"arguments": "ghi"}}],
+    }
+    assert _tail_cut_index([message], budget=11) == 1
+    assert _tail_cut_index([message], budget=12) == 0

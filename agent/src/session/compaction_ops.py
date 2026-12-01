@@ -180,15 +180,15 @@ def _context_collapse(messages: list, *, preserve_tool_call_ids: Optional[set[st
 
 def _msg_estimate_tokens(msg: dict) -> int:
     """Rough token size of a message for tail-preservation budgeting."""
-    tokens = estimate_text_tokens(str(msg.get("content", "")))
+    parts = [str(msg.get("content", ""))]
     reasoning_content = msg.get("reasoning_content")
     if reasoning_content is not None:
-        tokens += estimate_text_tokens(str(reasoning_content))
+        parts.append(str(reasoning_content))
     for tc in msg.get("tool_calls") or []:
         fn = tc.get("function")
         if isinstance(fn, dict) and fn.get("arguments") is not None:
-            tokens += estimate_text_tokens(str(fn["arguments"]))
-    return tokens
+            parts.append(str(fn["arguments"]))
+    return estimate_text_tokens("".join(parts))
 
 
 def _tail_cut_index(body: list, budget: int = TAIL_TOKEN_BUDGET) -> int:
