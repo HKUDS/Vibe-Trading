@@ -343,9 +343,9 @@ def test_cli_malformed_json_file_keeps_the_declared_error(tmp_path, capsys) -> N
 
 
 def test_paper_command_surface_is_unchanged() -> None:
-    from cli._legacy import _build_parser
+    from cli.commands.parser import build_parser
 
-    parser = _build_parser()
+    parser = build_parser()
     top = next(
         action
         for action in parser._actions
