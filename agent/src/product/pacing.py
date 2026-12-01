@@ -54,7 +54,7 @@ class TurnPacing:
         state.final_content = response.content or ""
         if not state.final_content and not response.has_tool_calls:
             if self._empty_response(state):
-                return Continue.NEXT
+                return Continue.FINAL_ANSWER if state.iteration == self.max_iterations else Continue.NEXT
         state.consecutive_empty_responses = 0
         recovery = self._handle_tool_call_syntax(state, response)
         if recovery is not None:

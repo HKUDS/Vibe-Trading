@@ -185,6 +185,9 @@ def compute_risk_xray(
     w = np.array([weights[sym] for sym in kept], dtype=float)
     port = returns.to_numpy(dtype=float) @ w
     port_returns = pd.Series(port, index=returns.index)
+    # The row before the first valid return always has closes for every kept symbol.
+    first_return_position = frame[kept].index.get_loc(returns.index[0])
+    entry_label = frame[kept].index[first_return_position - 1]
 
     result: dict[str, Any] = {
         "inputs": {
@@ -198,10 +201,12 @@ def compute_risk_xray(
         "concentration": _concentration(w),
         "exposure": _exposure(w),
         "volatility": _volatility(port_returns, periods_per_year),
-        "risk_contributions": _risk_contributions(returns, w, port_returns, periods_per_year),
+        "risk_contributions": _risk_contributions(
+            returns, w, port_returns, periods_per_year
+        ),
         "drawdown": _drawdown(
             port_returns,
-            initial_label=str(aligned.index[0]),
+            initial_label=str(entry_label),
             complete=len(returns) == len(aligned) - 1,
         ),
         "tail_risk": _tail_risk(port_returns, var_levels),
@@ -341,7 +346,10 @@ def _drawdown(
     dd = (equity - peak) / peak
     trough_idx = dd.idxmin()
     pre_trough = equity.loc[:trough_idx]
-    start_idx = port.index[0] if float(pre_trough.max()) < 1.0 else pre_trough.idxmax()
+    if float(pre_trough.max()) < 1.0:
+        start_idx = initial_label if initial_label is not None else port.index[0]
+    else:
+        start_idx = pre_trough.idxmax()
     return {
         "max_drawdown": _finite(float(dd.loc[trough_idx])),
         "max_drawdown_start": str(start_idx),

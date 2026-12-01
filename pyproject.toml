@@ -302,6 +302,8 @@ dev = [
     "pytest>=7.0",
     "pytest-cov>=4.0",
     "pytest-socket>=0.7.0",
+    "pytest-xdist>=3.5",
+    "pytest-rerunfailures>=14",
     "setuptools>=61",
     "ruff>=0.9,<1",
 ]
