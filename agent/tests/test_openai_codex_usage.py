@@ -16,6 +16,70 @@ def test_codex_incomplete_terminal_event_keeps_truncation():
     assert response.finish_reason == "length"
 
 
+def test_codex_incomplete_content_filter_reason_maps_to_content_filter():
+    """response.incomplete with reason=content_filter must report content_filter."""
+    from src.providers.response import parse_response
+
+    text, terminal = _message_chunks_from_events([
+        {"type": "response.output_text.delta", "delta": "Partial text"},
+        {
+            "type": "response.incomplete",
+            "response": {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "content_filter"},
+            },
+        },
+    ])
+    response = parse_response(text + terminal)
+    assert response.content == "Partial text"
+    assert response.finish_reason == "content_filter"
+    assert response.content_filter_triggered is True
+
+
+def test_codex_incomplete_content_filter_with_tool_call_raises():
+    """An incomplete response with tool calls must still trip parse_response's truncation guard."""
+    import pytest
+    from src.providers.response import parse_response
+
+    chunks = list(
+        _message_chunks_from_events([
+            {
+                "type": "response.output_item.added",
+                "item": {
+                    "type": "function_call",
+                    "call_id": "call_1",
+                    "id": "fc_1",
+                    "name": "ping",
+                    "arguments": "",
+                },
+            },
+            {
+                "type": "response.output_item.done",
+                "item": {
+                    "type": "function_call",
+                    "call_id": "call_1",
+                    "id": "fc_1",
+                    "name": "ping",
+                    "arguments": "{}",
+                },
+            },
+            {
+                "type": "response.incomplete",
+                "response": {
+                    "status": "incomplete",
+                    "incomplete_details": {"reason": "content_filter"},
+                },
+            },
+        ])
+    )
+    combined = chunks[0]
+    for chunk in chunks[1:]:
+        combined = combined + chunk
+
+    with pytest.raises(ValueError, match="truncated a tool call"):
+        parse_response(combined)
+
+
 def test_completed_event_exposes_codex_token_usage() -> None:
     [chunk] = list(
         _message_chunks_from_events(
