@@ -1,6 +1,6 @@
-"""Regression tests for AgentLoop terminal-state result dict (issue #114).
+"""Regression tests for AgentRuntime terminal-state result dict (issue #114).
 
-Before the fix, AgentLoop.run() returned a dict missing the `reason` field
+Before the fix, AgentRuntime.run() returned a dict missing the `reason` field
 on the cancelled and max-iter-failed branches even though state.json on
 disk recorded a useful reason. SessionService then surfaced
 'Execution failed: unknown' to the chat UI.
@@ -11,6 +11,10 @@ exits without hitting any real API.
 
 from __future__ import annotations
 
+from src.product.tool_policy import ToolPolicy
+from src.config.accessor import get_env_config
+
+
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,8 +22,8 @@ from typing import Any, Callable
 
 import pytest
 
-from src.agent.loop import AgentLoop
-from src.providers.chat import ProviderStreamError
+from src.agent.runtime import AgentRuntime
+from src.providers.response import ProviderStreamError
 
 
 class _StubLLMResponse:
@@ -112,7 +116,7 @@ class _StubLLMCancelMidStream:
     provider; the loop must surface 'cancelled by user' to the UI.
     """
 
-    def __init__(self, agent_ref: "list[AgentLoop]") -> None:
+    def __init__(self, agent_ref: "list[AgentRuntime]") -> None:
         self._agent_ref = agent_ref
 
     def stream_chat(
@@ -129,21 +133,57 @@ class _StubLLMCancelMidStream:
         # Set _cancelled on the bound agent so the next loop iteration check
         # picks it up.  We still need a valid response so the current
         # iteration completes cleanly.
-        self._agent_ref[0]._cancel_event.set()
+        self._agent_ref[0].activity.cancel.set()
         return _StubLLMResponse()
 
     def chat(self, messages: list[dict[str, Any]], **_: Any) -> _StubLLMResponse:
         return _StubLLMResponse()
 
 
-def _build_agent(llm: Any, max_iter: int = 3, tmp_run_dir: Path | None = None) -> AgentLoop:
-    """Build an AgentLoop with a real (but empty) registry and a stub LLM."""
+class _StubLLMEmptyOnForcedText:
+    """Tool call on the regular iteration, then an empty text-only reply on the
+    forced last iteration; the retry after the nudge gets a real answer."""
+
+    def __init__(self) -> None:
+        self._text_calls = 0
+
+    def stream_chat(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[Any] | None = None,
+        on_text_chunk: Callable[[str], None] | None = None,
+        on_reasoning_chunk: Callable[[str], None] | None = None,
+        timeout: int | None = None,
+        idle_timeout_s: float | None = None,
+        should_cancel: Callable[[], bool] | None = None,
+        on_waiting_chunk=None,
+    ) -> _StubLLMResponse:
+        resp = _StubLLMResponse()
+        if tools is not None:
+            resp.has_tool_calls = True
+            resp.tool_calls = [
+                type("TC", (), {"id": "tc_1", "name": "compact", "arguments": {}})()
+            ]
+            return resp
+        self._text_calls += 1
+        if self._text_calls == 1:
+            return resp
+        resp.content = "Final answer after the nudge."
+        resp.has_tool_calls = False
+        return resp
+
+    def chat(self, messages: list[dict[str, Any]], **_: Any) -> _StubLLMResponse:
+        return _StubLLMResponse()
+
+
+def _build_agent(llm: Any, max_iter: int = 3, tmp_run_dir: Path | None = None) -> AgentRuntime:
+    """Build an AgentRuntime with a real (but empty) registry and a stub LLM."""
     from src.tools import build_registry
     from src.memory.persistent import PersistentMemory
 
     pm = PersistentMemory()
-    agent = AgentLoop(
-        registry=build_registry(persistent_memory=pm, include_shell_tools=False),
+    agent = AgentRuntime(
+        registry=build_registry(policy=ToolPolicy.from_config(get_env_config()), persistent_memory=pm, include_shell_tools=False),
         llm=llm,
         event_callback=None,
         max_iterations=max_iter,
@@ -176,7 +216,7 @@ def test_empty_model_response_returns_specific_reason(
 
 def test_cancelled_terminal_returns_reason(tmp_path: Path) -> None:
     """Cancelled-by-user runs must also surface a meaningful reason."""
-    agent_ref: list[AgentLoop] = []
+    agent_ref: list[AgentRuntime] = []
     agent = _build_agent(
         _StubLLMCancelMidStream(agent_ref),
         max_iter=3,
@@ -216,7 +256,7 @@ class _StubLLMCancelWithToolCalls:
     the run as cancelled WITHOUT executing the turn's tool calls (#229).
     """
 
-    def __init__(self, agent_ref: "list[AgentLoop]") -> None:
+    def __init__(self, agent_ref: "list[AgentRuntime]") -> None:
         self._agent_ref = agent_ref
 
     def stream_chat(
@@ -230,7 +270,7 @@ class _StubLLMCancelWithToolCalls:
         should_cancel: Callable[[], bool] | None = None,
         on_waiting_chunk=None,
     ) -> _StubLLMResponse:
-        self._agent_ref[0]._cancel_event.set()
+        self._agent_ref[0].activity.cancel.set()
         resp = _StubLLMResponse()
         resp.has_tool_calls = True
         resp.tool_calls = [SimpleNamespace(id="c1", name="get_market_data", arguments={})]
@@ -242,7 +282,7 @@ class _StubLLMCancelWithToolCalls:
 
 def test_cancel_mid_stream_skips_tool_execution(tmp_path: Path) -> None:
     """Cancelling during the stream ends the run before any tool runs (#229)."""
-    agent_ref: list[AgentLoop] = []
+    agent_ref: list[AgentRuntime] = []
     agent = _build_agent(
         _StubLLMCancelWithToolCalls(agent_ref),
         max_iter=3,
@@ -251,13 +291,13 @@ def test_cancel_mid_stream_skips_tool_execution(tmp_path: Path) -> None:
     agent_ref.append(agent)
 
     processed = {"tools": False}
-    original = agent._process_tool_calls
+    original = agent.tools.process
 
     def _spy(*args: Any, **kwargs: Any):
         processed["tools"] = True
         return original(*args, **kwargs)
 
-    agent._process_tool_calls = _spy  # type: ignore[method-assign]
+    agent.tools.process = _spy  # type: ignore[method-assign]
 
     result = agent.run(user_message="anything")
 
@@ -421,3 +461,15 @@ def test_force_text_only_on_last_iteration(tmp_path: Path) -> None:
     assert result["status"] == "success"
     assert "Final answer" in result["content"]
     assert result["iterations"] == 5
+
+
+def test_empty_reply_on_forced_last_iteration_gets_the_final_answer_retry(tmp_path: Path) -> None:
+    """An empty reply on the forced text-only last iteration is nudged and
+    retried, the same as the tool-call syntax recovery path."""
+    agent = _build_agent(
+        _StubLLMEmptyOnForcedText(), max_iter=2, tmp_run_dir=tmp_path / "run"
+    )
+    result = agent.run(user_message="do something")
+
+    assert result["status"] == "success"
+    assert "Final answer after the nudge." in result["content"]
