@@ -139,3 +139,39 @@ def test_fund_earnings_yield_compute_hybrid_zscore_and_safe_division() -> None:
     _assert_row_zscore_properties(result)
     assert np.allclose(result.iloc[0], [-1.0, 0.0, 1.0], atol=1e-12)
     assert np.isnan(result.loc[pd.Timestamp("2026-01-03"), "A"])
+
+
+def test_fundamentals_request_keeps_known_prefixed_fields(monkeypatch):
+    def load_fundamental_panel(**kwargs):
+        assert kwargs["fields"] == ["fund:roe"]
+        return {"roe": pd.DataFrame(
+            {"AAPL.US": [0.21]}, index=pd.to_datetime(["2026-01-02"])
+        )}
+
+    _install_loader(monkeypatch, load_fundamental_panel)
+    assert GetFundamentalsTool.parameters["properties"]["fields"]["items"] == {"type": "string"}
+    result = json.loads(GetFundamentalsTool().execute(
+        symbols=["AAPL.US"], fields=["fund:roe", "diluted_eps"],
+        start="2026-01-01", end="2026-01-31",
+    ))
+
+    assert result["ok"]
+    assert result["fields"] == ["fund:roe"]
+    assert result["data"]["roe"][0]["AAPL.US"] == 0.21
+    assert result["unknown_fields"] == ["diluted_eps"]
+    assert "roe" in result["supported_fields"]
+
+
+def test_fundamentals_request_with_only_unknown_fields_skips_loader(monkeypatch):
+    def load_fundamental_panel(**kwargs):
+        pytest.fail("all-unknown fields must be rejected before loading data")
+
+    _install_loader(monkeypatch, load_fundamental_panel)
+    result = json.loads(GetFundamentalsTool().execute(
+        symbols=["AAPL.US"], fields=["diluted_eps", "dividend_yield"],
+        start="2026-01-01", end="2026-01-31",
+    ))
+
+    assert not result["ok"]
+    assert "diluted_eps, dividend_yield" in result["error"]
+    assert "Supported fields:" in result["error"]
