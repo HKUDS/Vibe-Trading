@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from typing import Any, Callable, Optional
 
+from src.session.context_budget import estimate_text_tokens
+
 KEEP_RECENT = 3
 
 COLLAPSE_PRESERVE_RECENT = 6
@@ -176,17 +178,17 @@ def _context_collapse(messages: list, *, preserve_tool_call_ids: Optional[set[st
                 fn["arguments"] = "{}"
 
 
-def _msg_estimate_chars(msg: dict) -> int:
-    """Rough character size of a message for token budgeting."""
-    size = len(str(msg.get("content", "")))
+def _msg_estimate_tokens(msg: dict) -> int:
+    """Rough token size of a message for tail-preservation budgeting."""
+    parts = [str(msg.get("content", ""))]
     reasoning_content = msg.get("reasoning_content")
     if reasoning_content is not None:
-        size += len(str(reasoning_content))
+        parts.append(str(reasoning_content))
     for tc in msg.get("tool_calls") or []:
         fn = tc.get("function")
         if isinstance(fn, dict) and fn.get("arguments") is not None:
-            size += len(str(fn["arguments"]))
-    return size
+            parts.append(str(fn["arguments"]))
+    return estimate_text_tokens("".join(parts))
 
 
 def _tail_cut_index(body: list, budget: int = TAIL_TOKEN_BUDGET) -> int:
@@ -194,7 +196,7 @@ def _tail_cut_index(body: list, budget: int = TAIL_TOKEN_BUDGET) -> int:
     accumulated = 0
     cut_idx = len(body)
     for i in range(len(body) - 1, -1, -1):
-        msg_tokens = (_msg_estimate_chars(body[i]) // 4) + 10
+        msg_tokens = _msg_estimate_tokens(body[i]) + 10
         if accumulated + msg_tokens > budget:
             cut_idx = i + 1
             break

@@ -417,3 +417,52 @@ def test_a_window_too_small_for_the_summary_tail_does_not_resummarise_every_turn
     assert result["status"] == "success", result.get("reason")
     assert compacts
     assert len(compacts) <= len(CODES) // 2
+
+
+def test_estimate_tokens_is_script_aware_for_cjk_and_keeps_ascii_unchanged() -> None:
+    from src.session.context_budget import estimate_text_tokens
+
+    assert estimate_text_tokens("") == 0
+    assert estimate_text_tokens("a" * 400) == 100
+    assert estimate_tokens([]) == len("[]") // 4
+
+    paragraph = (
+        "沪深300指数成分股在过去二十个交易日内的换手率与成交额显著放大，"
+        "结合滚动样本外回测与交易成本敏感性分析，策略在控制最大回撤的同时保持稳定超额收益。"
+    )
+    natural_text = "\n".join([paragraph] * 10)
+    cjk_msg = [{"role": "user", "content": natural_text}]
+    tokens = estimate_tokens(cjk_msg)
+    # 720 CJK chars + ~120 ASCII/JSON chars -> ~750 tokens (old chars//4 gave ~210).
+    assert 650 <= tokens <= 850
+
+    mixed_tokens = estimate_text_tokens("你好hello世界")
+    assert mixed_tokens == 4 + (5 // 4)
+    # Astral-plane CJK Extension B character counts as 1 token.
+    assert estimate_text_tokens("\U00020000\U00020001") == 2
+
+
+def test_tail_cut_index_respects_budget_for_cjk_messages() -> None:
+    from src.session.compaction_ops import _tail_cut_index
+
+    sample = "请总结今天沪深三百指数成分股的成交量变化以及主要行业板块的资金流向情况。"
+    body = [
+        {"role": "user", "content": sample * 3},
+        {"role": "assistant", "content": sample * 3},
+        {"role": "user", "content": sample * 3},
+    ]
+    # Each message has 108 CJK chars + 10 overhead (~118 tokens); a 250-token
+    # budget keeps only the last two messages.
+    assert _tail_cut_index(body, budget=250) == 1
+
+
+def test_ascii_tail_rounds_once_per_message() -> None:
+    from src.session.compaction_ops import _tail_cut_index
+
+    message = {
+        "content": "abc",
+        "reasoning_content": "def",
+        "tool_calls": [{"function": {"arguments": "ghi"}}],
+    }
+    assert _tail_cut_index([message], budget=11) == 1
+    assert _tail_cut_index([message], budget=12) == 0
