@@ -68,7 +68,7 @@ def _is_supported(code: str) -> bool:
         (
             ".US", ".HK", ".NS", ".BO", ".KS", ".KQ", ".TO", ".V", ".VN", ".BA",
             ".SA", ".L", ".T", ".TW", ".TWO", ".DE", ".PA", ".AS", ".MI",
-            ".SW", ".WA", "=F", "=X",
+            ".SW", ".WA", ".IS", "=F", "=X",
         )
     )
 

@@ -173,6 +173,7 @@ _MARKET_BY_SUFFIX: Dict[str, str] = {
     "MI": "europe",
     "SW": "europe",
     "WA": "europe",
+    "IS": "europe",
 }
 
 # Quote types Yahoo lists under a plain US ticker (``QQQ``, ``SPY``, ``VFIAX``).
