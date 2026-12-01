@@ -7,6 +7,7 @@ import logging
 import math
 import re
 import sys
+from threading import Lock
 import time as _time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -56,14 +57,15 @@ def memory_lock(memory_dir: Path) -> Generator[bool, None, None]:
         while True:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                yield True
-                return
-            except (OSError, BlockingIOError):
+            except OSError:
                 if _time.monotonic() >= deadline:
                     logger.warning("memory_lock: timeout after %.1fs", _LOCK_TIMEOUT_S)
                     yield False
                     return
                 _time.sleep(0.1)
+            else:
+                yield True
+                return
     finally:
         if fd:
             try:
@@ -210,6 +212,7 @@ class PersistentMemory:
         self._index_path = self._dir / "MEMORY.md"
         self._snapshot: str = ""
         self._recent_hashes: dict[str, float] = {}  # hash -> epoch timestamp
+        self._recent_hashes_lock = Lock()
         self._load_snapshot()
 
     def _load_snapshot(self) -> None:
@@ -496,14 +499,17 @@ class PersistentMemory:
         Uses a 30-second sliding window to catch rapid-fire duplicates
         from retry loops or parallel agent calls.
         """
-        new_hash = content_hash(name, description, content)
-        now = _time.time()
-        self._cleanup_expired_hashes(now)
-        if new_hash in self._recent_hashes:
-            if now - self._recent_hashes[new_hash] < DEDUP_WINDOW_SECONDS:
+        return self._reserve_recent_hash(content_hash(name, description, content), _time.time())
+
+    def _reserve_recent_hash(self, key: str, now: float) -> bool:
+        """Return whether the key is already reserved, reserving it otherwise."""
+        with self._recent_hashes_lock:
+            self._cleanup_expired_hashes(now)
+            previous = self._recent_hashes.get(key)
+            if previous is not None and now - previous < DEDUP_WINDOW_SECONDS:
                 return True
-        self._recent_hashes[new_hash] = now
-        return False
+            self._recent_hashes[key] = now
+            return False
 
     def _cleanup_expired_hashes(self, now: float) -> None:
         """Remove hash entries older than the dedup window to bound memory use."""
@@ -520,14 +526,6 @@ class PersistentMemory:
         description: str = "",
     ) -> Optional[Path]:
         """Save a new memory entry and update the index."""
-        if _is_quality_enabled() and self.is_duplicate(name, description, content):
-            logger.debug(
-                "Duplicate memory write blocked within %.0fs window: %s",
-                DEDUP_WINDOW_SECONDS,
-                name,
-            )
-            return None
-
         stripped_name = name.strip()
         if not stripped_name:
             raise ValueError("memory name must not be empty or whitespace-only")
@@ -581,69 +579,85 @@ class PersistentMemory:
             f"---\n\n"
             f"{clean_content}"
         )
-        with memory_lock(self._dir) as acquired:
-            if not acquired:
-                logger.warning(
-                    "add(%s): lock timeout, best-effort write", stripped_name
-                )
-            path.write_text(frontmatter, encoding="utf-8")
-            # path.relative_to(self._dir), not path.name: under
-            # VT_MEMORY_HIERARCHY the file lives at
-            # "{memory_type}/{slug}.md", so path.name alone is just
-            # "{slug}.md" -- identical for two entries sharing a title but
-            # different memory_type. That collapsed _update_index's match
-            # key, so the second add() silently overwrote the first
-            # entry's row instead of keeping both, per #1525's intent.
-            index_key = path.relative_to(self._dir).as_posix()
-            self._update_index(stripped_name, index_key, description or stripped_name)
-
-            if get_env_config().memory.links_enabled:
-                try:
-                    from src.memory.semantic_links import SemanticLinker, _tokenize_for_bm25
-                    linker = SemanticLinker(self._dir)
-                    all_entries = self._scan_entries()
-                    new_entry = next((e for e in all_entries if e.path == path), None)
-                    if new_entry:
-                        entry_tokens = _tokenize_for_bm25(
-                            f"{new_entry.title} {new_entry.description} {new_entry.body}"
-                        )
-                        # Same key as the index row above, for the same
-                        # reason: under hierarchy mode two entries sharing a
-                        # title have the same path.name, so keying the link
-                        # graph by it made discover_links() drop the OTHER
-                        # entry as "self" and mint an ambiguous target.
-                        all_entries_data = [
-                            (e.path.relative_to(self._dir).as_posix(),
-                             _tokenize_for_bm25(
-                                 f"{e.title} {e.description} {e.body}"
-                             ))
-                            for e in all_entries if e.path != path
-                        ]
-                        links = linker.discover_links(
-                            entry_title=new_entry.path.relative_to(
-                                self._dir
-                            ).as_posix(),
-                            entry_tokens=entry_tokens,
-                            all_entries_data=all_entries_data,
-                        )
-                        if links:
-                            linker.save_relations(path, links)
-                except Exception:
-                    logger.debug("semantic link discovery failed", exc_info=True)
-
-            if get_env_config().memory.fts_index_enabled:
-                try:
-                    from src.memory.search_index import get_shared_index
-                    index = get_shared_index()
-                    index.index_entry(
-                        entry_id=entry_id,
-                        title=safe_name,
-                        description=safe_desc,
-                        keywords="",
-                        body=clean_content,
+        recorded_hash = content_hash(name, description, content) if _is_quality_enabled() else None
+        recorded_at = _time.time()
+        if recorded_hash is not None and self._reserve_recent_hash(recorded_hash, recorded_at):
+            logger.debug(
+                "Duplicate memory write blocked within %.0fs window: %s",
+                DEDUP_WINDOW_SECONDS,
+                name,
+            )
+            return None
+        try:
+            with memory_lock(self._dir) as acquired:
+                if not acquired:
+                    logger.warning(
+                        "add(%s): lock timeout, best-effort write", stripped_name
                     )
-                except Exception:
-                    logger.debug("FTS5 index_entry failed", exc_info=True)
+                path.write_text(frontmatter, encoding="utf-8")
+                # path.relative_to(self._dir), not path.name: under
+                # VT_MEMORY_HIERARCHY the file lives at
+                # "{memory_type}/{slug}.md", so path.name alone is just
+                # "{slug}.md" -- identical for two entries sharing a title but
+                # different memory_type. That collapsed _update_index's match
+                # key, so the second add() silently overwrote the first
+                # entry's row instead of keeping both, per #1525's intent.
+                index_key = path.relative_to(self._dir).as_posix()
+                self._update_index(stripped_name, index_key, description or stripped_name)
+
+                if get_env_config().memory.links_enabled:
+                    try:
+                        from src.memory.semantic_links import SemanticLinker, _tokenize_for_bm25
+                        linker = SemanticLinker(self._dir)
+                        all_entries = self._scan_entries()
+                        new_entry = next((e for e in all_entries if e.path == path), None)
+                        if new_entry:
+                            entry_tokens = _tokenize_for_bm25(
+                                f"{new_entry.title} {new_entry.description} {new_entry.body}"
+                            )
+                            # Same key as the index row above, for the same
+                            # reason: under hierarchy mode two entries sharing a
+                            # title have the same path.name, so keying the link
+                            # graph by it made discover_links() drop the OTHER
+                            # entry as "self" and mint an ambiguous target.
+                            all_entries_data = [
+                                (e.path.relative_to(self._dir).as_posix(),
+                                 _tokenize_for_bm25(
+                                     f"{e.title} {e.description} {e.body}"
+                                 ))
+                                for e in all_entries if e.path != path
+                            ]
+                            links = linker.discover_links(
+                                entry_title=new_entry.path.relative_to(
+                                    self._dir
+                                ).as_posix(),
+                                entry_tokens=entry_tokens,
+                                all_entries_data=all_entries_data,
+                            )
+                            if links:
+                                linker.save_relations(path, links)
+                    except Exception:
+                        logger.debug("semantic link discovery failed", exc_info=True)
+
+                if get_env_config().memory.fts_index_enabled:
+                    try:
+                        from src.memory.search_index import get_shared_index
+                        index = get_shared_index()
+                        index.index_entry(
+                            entry_id=entry_id,
+                            title=safe_name,
+                            description=safe_desc,
+                            keywords="",
+                            body=clean_content,
+                        )
+                    except Exception:
+                        logger.debug("FTS5 index_entry failed", exc_info=True)
+        except BaseException:
+            if recorded_hash is not None:
+                with self._recent_hashes_lock:
+                    if self._recent_hashes.get(recorded_hash) == recorded_at:
+                        del self._recent_hashes[recorded_hash]
+            raise
         return path
 
     def remove(self, name: str, memory_type: str | None = None) -> bool:

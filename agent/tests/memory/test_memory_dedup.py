@@ -168,3 +168,55 @@ class TestAddDedup:
         with patch("src.memory.persistent._time.time", return_value=1031.0):
             r3 = pm.add("Retry Note", "body", description="retry desc")
         assert r3 is not None
+
+
+class TestRejectedWriteDoesNotPoisonDedup:
+    """A call that fails validation must not block the corrected retry."""
+
+    def test_corrected_retry_after_invalid_type_is_saved(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("VT_MEMORY_QUALITY", "1")
+        pm = PersistentMemory(memory_dir=tmp_path)
+        with pytest.raises(ValueError):
+            pm.add("Prefer concise summaries", "Keep answers short.", memory_type="user_pref")
+
+        result = pm.add("Prefer concise summaries", "Keep answers short.", memory_type="user")
+
+        assert isinstance(result, Path)
+
+
+class TestFailedWriteDoesNotPoisonDedup:
+    """A write that fails on disk must not block the retry."""
+
+    def test_retry_after_failed_write_is_saved(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("VT_MEMORY_QUALITY", "1")
+        pm = PersistentMemory(memory_dir=tmp_path)
+        original_write_text = Path.write_text
+        calls = {"n": 0}
+
+        def flaky_write_text(self, *args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise OSError("disk full")
+            return original_write_text(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "write_text", flaky_write_text)
+        with pytest.raises(OSError, match="disk full"):
+            pm.add("Retry Note", "body", description="retry desc")
+
+        result = pm.add("Retry Note", "body", description="retry desc")
+
+        assert isinstance(result, Path)
+
+
+    def test_retry_after_hierarchy_preparation_fails(self, tmp_path: Path, monkeypatch) -> None:
+        from src.memory.hierarchy import MemoryHierarchy
+
+        monkeypatch.setenv("VT_MEMORY_QUALITY", "1")
+        monkeypatch.setenv("VT_MEMORY_HIERARCHY", "1")
+        pm = PersistentMemory(memory_dir=tmp_path)
+        with patch.object(MemoryHierarchy, "route_entry", side_effect=PermissionError("cannot create category")):
+            with pytest.raises(PermissionError, match="cannot create category"):
+                pm.add("Retry route", "body")
+
+        assert pm.add("Retry route", "body") is not None
+        assert pm.add("Retry route", "body") is None
