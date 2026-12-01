@@ -17,7 +17,7 @@ from src.agent.tools import ToolRegistry
 from src.data_gateway.guidance import DATA_ACCESS_POLICY
 
 if TYPE_CHECKING:
-    from src.memory.persistent import PersistentMemory
+    from src.memory.persistent import MemoryEntry, PersistentMemory
 
 logger = logging.getLogger(__name__)
 
@@ -216,6 +216,17 @@ class ContextBuilder:
             strategy_discovery_routing=routing,
         )
 
+    def _track_recall_access(
+        self, user_message: str, previews: list[tuple[MemoryEntry, str]]
+    ) -> None:
+        """Record access using the exact memory previews supplied to the model."""
+        from src.memory.lifecycle import MemoryLifecycle
+
+        try:
+            MemoryLifecycle(self._persistent_memory).track_prompt_recalls(user_message, previews)
+        except Exception as exc:
+            logger.debug("Auto-recall access tracking failed: %s", exc)
+
     def build_messages(self, user_message: str, history: Optional[list[ModelMessage]] = None) -> list[ModelMessage]:
         """Put volatile workspace state and memory recall in the user message to preserve the prompt cache.
 
@@ -237,7 +248,9 @@ class ContextBuilder:
             try:
                 recalls = self._persistent_memory.find_relevant(user_message, max_results=3)
                 if recalls:
-                    lines = [f"- **{r.title}** ({r.memory_type}): {r.body[:500]}" for r in recalls]
+                    previews = [(entry, entry.body[:500]) for entry in recalls]
+                    lines = [f"- **{entry.title}** ({entry.memory_type}): {preview}" for entry, preview in previews]
+                    self._track_recall_access(user_message, previews)
                     recall_block = "\n".join(lines)
                     enriched = (
                         f"<recalled-memories>\n{recall_block}\n</recalled-memories>\n\n"

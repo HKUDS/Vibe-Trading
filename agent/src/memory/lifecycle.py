@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from types import MappingProxyType
 
@@ -27,6 +29,26 @@ from src.memory.persistent import (
 )
 
 logger = logging.getLogger(__name__)
+
+_RECALL_STOP_WORDS = frozenset({
+    "a", "an", "and", "are", "as", "at", "be", "but", "by", "can", "do",
+    "for", "from", "how", "i", "if", "in", "is", "it", "me", "my", "not",
+    "of", "on", "or", "so", "that", "the", "this", "to", "was", "we", "what",
+    "when", "with", "you", "your",
+})
+_CJK_RECALL_RUN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]+")
+_RECALL_WORD = re.compile(r"[^\W_]{2,}")
+
+
+def _prompt_recall_terms(text: str) -> set[str]:
+    """Match words and uninterrupted CJK spans from the visible recall."""
+    text = text.casefold()
+    words = set(_RECALL_WORD.findall(_CJK_RECALL_RUN.sub(" ", text))) - _RECALL_STOP_WORDS
+    # A common pair of ideographs, such as 今天, is too weak to reinforce a recall.
+    for match in _CJK_RECALL_RUN.finditer(text):
+        run = match.group()
+        words.update(run[i:i + 3] for i in range(len(run) - 2))
+    return words
 
 # ---------------------------------------------------------------------------
 # Feature flags
@@ -161,6 +183,20 @@ class MemoryLifecycle:
     # ------------------------------------------------------------------
     # Access tracking
     # ------------------------------------------------------------------
+
+    def track_prompt_recalls(self, query: str, previews: Iterable[tuple[MemoryEntry, str]]) -> None:
+        """Credit recall only when the visible title or excerpt matches the query.
+
+        Args:
+            query: Original user request.
+            previews: Recalled entries and body excerpts included in the prompt.
+        """
+        if not is_quality_enabled():
+            return
+        terms = _prompt_recall_terms(query)
+        for entry, preview in previews:
+            if terms & _prompt_recall_terms(f"{entry.title} {preview}"):
+                self.track_access(entry)
 
     def track_access(self, entry: MemoryEntry) -> None:
         """Increment access_count and update last_accessed for a recalled entry."""
