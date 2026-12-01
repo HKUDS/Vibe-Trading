@@ -73,7 +73,11 @@ def test_hourly_strategy_replays_across_dst(tmp_path, monkeypatch, start):
         pd.testing.assert_frame_equal(pd.read_csv(root / "artifacts" / name), pd.read_csv(replay / "artifacts" / name))
     assert pd.read_csv(root / "artifacts/target_positions.csv").iloc[:, 1].max() > 0
 
-    shortened = {**config, "end_date": dates[4].isoformat()}
+    # The same instant is on the prior date in Honolulu. The input date
+    # must still be interpreted in the frozen New York calendar.
+    foreign_cutoff = dates[4].tz_convert("Pacific/Honolulu")
+    assert foreign_cutoff.date() < dates[0].date()
+    shortened = {**config, "end_date": foreign_cutoff.isoformat()}
     sliced = trial(tmp_path / "study", "sliced", shortened, manifest)
     assert sliced["equity"].index.equals(dates[:5])
     sliced_root = Path(sliced["run_dir"])
@@ -193,9 +197,9 @@ def test_fixed_offset_engine_freeze_replay(tmp_path, monkeypatch, kind):
 
 @pytest.mark.parametrize("start,end,valid", [
     ("2026-03-08", "2026-03-08T03:00:00-04:00", True),
-    ("2026-03-09", "2026-03-08T23:59:59-04:00", False),
+    ("2026-03-09", "2026-03-08T23:59:59-04:00", True),
     ("2026-03-08T23:59:59-04:00", "2026-03-08", True),
-    ("2026-03-09T00:00:00-04:00", "2026-03-08", False),
+    ("2026-03-09T00:00:00-04:00", "2026-03-08", True),
     ("2026-11-01T01:55:00-04:00", "2026-11-01T01:00:00-05:00", True),
     ("2026-11-01T01:00:00-05:00", "2026-11-01T01:55:00-04:00", False),
     ("2026-03-08 01:00", "2026-03-08T03:00:00-04:00", False),
@@ -326,3 +330,26 @@ def test_options_replay_preserves_local_calendar_and_trades(tmp_path, monkeypatc
         pd.testing.assert_frame_equal(
             pd.read_csv(root / "artifacts" / name), pd.read_csv(replay / "artifacts" / name),
         )
+
+
+def test_frozen_loader_rejects_mixed_bounds_with_no_bars(tmp_path, monkeypatch):
+    from backtest.frozen import load_frozen_frames
+    from src.config.accessor import get_env_config, reset_env_config
+    from src.tools.path_utils import FileRoots
+    from hashlib import sha256
+
+    monkeypatch.setenv("VIBE_TRADING_ALLOWED_RUN_ROOTS", str(tmp_path))
+    reset_env_config()
+    dates = pd.date_range("2026-03-08 23:55", periods=2, freq="5min", tz="America/New_York")
+    frame = pd.DataFrame({"open": 100., "high": 102., "low": 98., "close": 101.}, index=dates)
+    raw = frame.to_csv().encode()
+    (tmp_path / "frame.csv").write_bytes(raw)
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({"frames": {"AAPL.US": {
+        "path": "frame.csv", "sha256": sha256(raw).hexdigest(), "timezone": "America/New_York"
+    }}}))
+    config = {
+        "codes": ["AAPL.US"], "start_date": "2026-03-09", "end_date": "2026-03-08T23:59:59-04:00"
+    }
+    with pytest.raises(ValueError, match="no bars"):
+        load_frozen_frames(str(manifest), config, roots=FileRoots.from_config(get_env_config().api))
