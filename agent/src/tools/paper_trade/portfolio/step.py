@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
-from ..rules import RULES_VERSION
+from ..rules import RULES_VERSION, MarketRules
 from .data import (
     PreparedPortfolioData,
     PriorMarkValuation,
@@ -146,6 +146,40 @@ def _symbols_by_bucket(request: PortfolioRequest) -> dict[str, tuple[str, ...]]:
         for target in request.target_weights or ():
             symbols.setdefault(target.bucket_id, set()).add(target.symbol)
     return {bucket_id: tuple(sorted(values)) for bucket_id, values in symbols.items()}
+
+
+def _effective_lot_sizes(
+    request: PortfolioRequest,
+    fee_models: tuple[EffectiveFeeModel, ...],
+    hk_lot_sizes: Mapping[str, int] | None,
+) -> tuple[tuple[str, int], ...]:
+    """Resolve the board lot the plan uses for every held or targeted symbol."""
+    models = {model.bucket_id: model for model in fee_models}
+    lots: dict[str, int] = {}
+    for bucket in request.portfolio_state.buckets:
+        symbols = {position.symbol for position in bucket.positions}
+        if request.orders is not None:
+            symbols |= {
+                order.symbol
+                for order in request.orders
+                if order.bucket_id == bucket.bucket_id
+            }
+        else:
+            symbols |= {
+                target.symbol
+                for target in request.target_weights or ()
+                if target.bucket_id == bucket.bucket_id
+            }
+        if not symbols:
+            continue
+        rules = MarketRules(
+            bucket.market,
+            dict(models[bucket.bucket_id].parameters),
+            hk_lot_sizes=hk_lot_sizes,
+        )
+        for symbol in symbols:
+            lots[symbol] = rules.lot_size(symbol)
+    return tuple(sorted(lots.items()))
 
 
 def _planning_marks(prepared: PreparedPortfolioData) -> tuple[PlanningMark, ...]:
@@ -301,6 +335,7 @@ def _hash_material(
     sessions: PortfolioSessions,
     prepared: PreparedPortfolioData,
     fee_models: tuple[EffectiveFeeModel, ...],
+    lot_sizes: tuple[tuple[str, int], ...],
 ) -> PortfolioHashInput:
     return PortfolioHashInput(
         request=request,
@@ -312,6 +347,7 @@ def _hash_material(
             bucket.bucket_id: RULES_VERSION
             for bucket in request.portfolio_state.buckets
         },
+        lot_sizes=lot_sizes,
     )
 
 
@@ -490,7 +526,13 @@ def run_portfolio_step(
         ),
         observer=observer,
     )
-    material = _hash_material(request, sessions, prepared, fee_models)
+    material = _hash_material(
+        request,
+        sessions,
+        prepared,
+        fee_models,
+        _effective_lot_sizes(request, fee_models, hk_lot_sizes),
+    )
     document = _document(request, orchestration, material)
     return PortfolioStepResult(
         document=document,

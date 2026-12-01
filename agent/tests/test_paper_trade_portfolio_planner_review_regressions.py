@@ -28,7 +28,12 @@ from tests.paper_trade_portfolio_orchestrator_helpers import (
     _assert_outcome_abort,
     _explicit_request,
 )
-from tests.test_paper_trade_portfolio_golden import OpenCalendar, _loaders, _payload
+from tests.test_paper_trade_portfolio_golden import (
+    OpenCalendar,
+    _loaders,
+    _payload,
+    _target_payload,
+)
 
 
 def test_empty_ledger_events_with_accepted_fills_discards_the_document() -> None:
@@ -211,3 +216,34 @@ def test_closed_hk_whole_lot_holding_is_retained_without_internal(
     step = _run_closed_hk_target(payload)
     _assert_closed_hk_retained(step)
     assert all(order.bucket_id != "hk" for order in step.order_plan.orders)
+
+
+def _run_target_with_lots(hk_lot_sizes: dict[str, int] | None):
+    return run_portfolio_step(
+        _target_payload(),
+        loaders=_loaders(),
+        calendar_client=OpenCalendar(),
+        hk_lot_sizes=hk_lot_sizes,
+    )
+
+
+def test_lot_table_mutation_changes_plan_hash_but_not_planning_data() -> None:
+    """B3: an injected HK lot change is captured by the plan hash."""
+    baseline = _run_target_with_lots({"00700.HK": 100})
+    mutated = _run_target_with_lots({"00700.HK": 200})
+    assert baseline.document.hashes.plan_hash != mutated.document.hashes.plan_hash
+    assert (
+        baseline.document.hashes.planning_data_hash
+        == mutated.document.hashes.planning_data_hash
+    )
+
+
+def test_identical_effective_lot_table_keeps_plan_hash_stable() -> None:
+    """B3: the default fallback lot and an explicit equal entry agree."""
+    default = _run_target_with_lots(None)
+    explicit = _run_target_with_lots({"00700.HK": 100})
+    assert default.document.hashes.plan_hash == explicit.document.hashes.plan_hash
+    assert (
+        default.document.hashes.planning_data_hash
+        == explicit.document.hashes.planning_data_hash
+    )

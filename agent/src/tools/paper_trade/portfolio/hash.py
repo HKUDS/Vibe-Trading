@@ -73,6 +73,8 @@ class PortfolioHashInput:
     data: PreparedPortfolioData
     planner_version: str
     rules_versions: Mapping[str, str]
+    #: Canonical effective per-symbol board lots the plan sizes orders on.
+    lot_sizes: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,6 +224,7 @@ def _plan_payload(material: PortfolioHashInput, planning_hash: str) -> JsonObjec
         "effective_fee_models": material.effective_fee_models,
         "plan": request.plan,
         "planner_version": material.planner_version,
+        "lot_sizes": material.lot_sizes,
         "planning_data_hash": planning_hash,
     }
 
