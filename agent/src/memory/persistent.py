@@ -636,6 +636,8 @@ class PersistentMemory:
                             )
                             if links:
                                 linker.save_relations(path, links)
+                            else:
+                                linker.remove_relations(path)
                     except Exception:
                         logger.debug("semantic link discovery failed", exc_info=True)
 

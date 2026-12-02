@@ -220,3 +220,24 @@ class TestBm25Score:
         idf = compute_idf([query, doc])
         score = compute_bm25_score(query, doc, idf, avg_dl=2.0)
         assert score == 0.0
+
+
+class TestRewriteClearsStaleLinks:
+    def test_rewrite_with_unrelated_content_drops_old_links(self, tmp_path: Path, monkeypatch) -> None:
+        from src.config.accessor import reset_env_config
+        from src.memory.persistent import PersistentMemory
+
+        monkeypatch.setenv("VT_MEMORY_LINKS", "1")
+        reset_env_config()
+        pm = PersistentMemory(memory_dir=tmp_path)
+        pm.add("gamma", "postgres replication failover pooling runbook", "project",
+               description="postgres replication runbook")
+        pm.add("alpha", "postgres replication failover pooling tuning notes", "project",
+               description="postgres replication tuning")
+        assert SemanticLinker(tmp_path).load_relations(tmp_path / "project_alpha.md")
+
+        pm.add("alpha", "kubernetes ingress controller canary rollout", "project",
+               description="kubernetes ingress canary")
+
+        titles = [entry.title for entry in pm.find_relevant("kubernetes canary")]
+        assert titles == ["alpha"]
