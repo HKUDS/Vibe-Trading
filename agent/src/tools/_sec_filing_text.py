@@ -11,7 +11,7 @@ from src.tools._result_paging import page_metadata
 
 _ITEM_NUMBER = r"[0-9]{1,2}(?:\.[0-9]{2}|[a-z])?"
 _ITEM_HEADING = re.compile(
-    rf"^(?i:item\s+({_ITEM_NUMBER}))\b(?=\s*[.:–—-]|\s*$|\s+[A-Z])"
+    rf"^(?i:item\s+({_ITEM_NUMBER}))(?!\.\d)\b(?=\s*[.:–—-]|\s*$|\s+[A-Z])"
 )
 _ITEM_SELECTOR = re.compile(rf"(?:item\s+)?({_ITEM_NUMBER})\.?", re.IGNORECASE)
 _HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}

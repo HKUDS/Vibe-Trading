@@ -232,6 +232,34 @@ def test_unlinked_contents_row_and_inline_item_reference_are_not_body_headings()
     ]
 
 
+def test_decimal_item_cross_reference_does_not_end_the_selected_item():
+    html = (
+        "<h2>Item 2.02 Results of Operations and Financial Condition.</h2>"
+        "<p>Revenue increased.</p>"
+        "<p>Item 9.01 of this report lists the related exhibit.</p>"
+        "<p>Operating income also increased.</p>"
+        "<h2>Item 9.01. Financial Statements and Exhibits.</h2>"
+        "<p>Exhibit 99.1.</p>"
+    )
+
+    first = extract_excerpts(html, "2.02", limit=2)
+    assert [entry["text"] for entry in first["excerpts"]] == [
+        "Revenue increased.",
+        "Item 9.01 of this report lists the related exhibit.",
+    ]
+    assert first["paging"]["total"] == 3
+    assert first["paging"]["next_offset"] == 2
+    assert first["paging"]["complete"] is False
+
+    second = extract_excerpts(
+        html, "2.02", offset=first["paging"]["next_offset"], limit=2
+    )
+    assert [entry["text"] for entry in second["excerpts"]] == [
+        "Operating income also increased."
+    ]
+    assert second["paging"]["complete"] is True
+
+
 def test_missing_date_does_not_produce_an_uncitable_excerpt(index):
     index["filingDate"][-1] = ""
     with patch.object(tool, "get_primary_document") as fetch:
