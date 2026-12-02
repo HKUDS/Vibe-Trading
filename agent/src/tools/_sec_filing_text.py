@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from html.parser import HTMLParser
+from itertools import chain, pairwise
 from typing import Any
 
 from src.tools._result_paging import page_metadata
@@ -15,6 +16,12 @@ _ITEM_HEADING = re.compile(
     rf"^(?i:item\s+({_ITEM_NUMBER}))\b(?!\.[0-9])(?=\s*[.:–—-]|\s*$|\s+[A-Z])"
 )
 _ITEM_SELECTOR = re.compile(rf"(?:item\s+)?({_ITEM_NUMBER})\.?", re.IGNORECASE)
+_SIGNING_ATTESTATION = re.compile(
+    r"^(?:signatures?[:.]?\s+)?pursuant to the requirements of "
+    r"(?:section 13 or 15\(d\) of )?the securities exchange act of 1934,? "
+    r"(?:as amended,? )?the registrant has duly caused this report to be signed\b",
+    re.IGNORECASE,
+)
 _HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 _BLOCKS = _HEADINGS | {
     "p",
@@ -231,7 +238,18 @@ def extract_excerpts(
     excerpts = []
     total = 0
     page_end = offset + min(limit, _MAX_EXCERPTS)
-    for text, heading_tag, linked in _blocks(html):
+    # A signature label may be a table row indistinguishable from body text.
+    # Confirm it with the next block before counting it as part of the item.
+    blocks = chain(_blocks(html), [("", False, False)])
+    for (text, heading_tag, linked), (next_text, _, _) in pairwise(blocks):
+        if item and selected:
+            candidate = (
+                next_text
+                if text.casefold().rstrip(":.") in {"signature", "signatures"}
+                else text
+            )
+            if _SIGNING_ATTESTATION.match(candidate):
+                break
         match = _ITEM_HEADING.match(text) if len(text) <= _MAX_HEADING else None
         # EDGAR contents tables often repeat the exact heading as a fragment link.
         if match and (

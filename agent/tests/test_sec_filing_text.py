@@ -349,3 +349,43 @@ def test_download_limit_applies_to_the_streamed_body(response, monkeypatch):
     with pytest.raises(ValueError, match="download limit"):
         client.get_primary_document(URL)
     stream.__exit__.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "signature_heading",
+    ["<h2>SIGNATURES</h2>", "<table><tr><td>Signature</td></tr></table>", ""],
+)
+def test_selected_last_item_ends_before_the_signing_attestation(signature_heading):
+    attestation = (
+        "Pursuant to the requirements of the Securities Exchange Act of 1934, as amended, "
+        "the registrant has duly caused this report to be signed on its behalf."
+    )
+    html = (
+        "<h2>Item 9.01. Financial Statements and Exhibits</h2>"
+        "<p>Exhibit 10.1.</p><p>Exhibit 104.</p>"
+        f"{signature_heading}<p>{attestation}</p><p>Signed by the controller.</p>"
+    )
+    first = extract_excerpts(html, "9.01", limit=1)
+    assert first["paging"]["total"] == 2
+    second = extract_excerpts(
+        html, "9.01", offset=first["paging"]["next_offset"], limit=1
+    )
+    assert [r["text"] for r in second["excerpts"]] == ["Exhibit 104."]
+    assert second["paging"]["complete"]
+    entire = extract_excerpts(html)
+    last = extract_excerpts(html, offset=entire["paging"]["total"] - 2)
+    assert [r["text"] for r in last["excerpts"]] == [
+        attestation,
+        "Signed by the controller.",
+    ]
+
+
+def test_signatures_subheading_and_ordinary_exchange_act_prose_stay_in_item():
+    body = (
+        "Pursuant to the requirements of the Securities Exchange Act of 1934, "
+        "the company maintains a register of electronic signatures."
+    )
+    html = f"<h2>Item 1. Business</h2><h3>Signatures</h3><p>{body}</p>"
+    assert extract_excerpts(html, "1")["excerpts"] == [
+        {"heading": "Signatures", "text": body}
+    ]
