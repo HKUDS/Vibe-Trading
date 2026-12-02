@@ -167,6 +167,42 @@ Run any CLI command — tools from ordinary external servers are automatically i
 vibe-trading run "use my-server to do X"
 ```
 
+### Example: FTK prediction-market and funding data
+
+[`ftk-mcp-lite`](https://github.com/0x3f97/ftk-agent-kit/tree/main/integrations) (MIT) is a small external stdio
+server with three read-only data tools: Polymarket BTC price-target markets next to the options-implied probability,
+Polymarket wallet true PnL and a PnL-after-fees leaderboard, and a cross-venue perpetual funding board. It needs no
+API key: calls use the provider's free tier by default, and paid full data is used only if you configure it.
+
+```bash
+git clone https://github.com/0x3f97/ftk-agent-kit && cd ftk-agent-kit/integrations && uv sync
+```
+
+`~/.vibe-trading/agent.json`:
+
+```json
+{
+  "mcpServers": {
+    "ftk": {
+      "command": "uv",
+      "args": ["run", "--directory", "/absolute/path/to/ftk-agent-kit/integrations", "ftk-mcp-lite"],
+      "env": { "FTK_SRC": "vibe" },
+      "toolTimeout": 60,
+      "enabledTools": ["ftk_btc_edge", "ftk_polymarket_pnl", "ftk_funding_board"]
+    }
+  }
+}
+```
+
+The agent sees `mcp_ftk_ftk_btc_edge`, `mcp_ftk_ftk_polymarket_pnl` and `mcp_ftk_ftk_funding_board`:
+
+```bash
+vibe-trading run "Use mcp_ftk_ftk_btc_edge to compare Polymarket's price with the options-implied probability for the nearest BTC markets"
+```
+
+Each result has a `pricing` field describing the provider's paid tier; nothing is paid unless you add a payment
+variable to the `env` block (see the server's README). `FTK_SRC` only labels the requests as coming from Vibe-Trading.
+
 ### Official IBKR MCP read-only probe
 
 Vibe-Trading can connect directly to Interactive Brokers' official remote MCP
