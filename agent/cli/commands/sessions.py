@@ -91,12 +91,28 @@ def cmd_upload(file_path: str) -> None:
 def cmd_migrate_sessions() -> int:
     """Convert every pre-thread session into the canonical thread log.
 
-    Returns:
-        Zero after running migration and printing the number of migrated sessions.
-    """
-    from src.session.migration import migrate_all
+    A session whose files cannot be read is reported and skipped, so one malformed
+    session does not leave every later one unconverted.
 
-    results = migrate_all(common.SESSIONS_DIR)
-    migrated = sum(result.migrated for result in results)
-    common.console.print(f"Migrated {migrated} of {len(results)} sessions.")
-    return 0
+    Returns:
+        Zero when every session was converted or already current, one when any failed.
+    """
+    from src.session.migration import migrate_session
+
+    root = common.Path(common.SESSIONS_DIR)
+    session_dirs = (
+        [path for path in sorted(root.iterdir()) if path.is_dir() and (path / "session.json").exists()]
+        if root.exists() else []
+    )
+    migrated, failures = 0, []
+    for session_dir in session_dirs:
+        try:
+            migrated += migrate_session(session_dir).migrated
+        except ValueError as exc:
+            failures.append((session_dir.name, str(exc)))
+    common.console.print(f"Migrated {migrated} of {len(session_dirs)} sessions.")
+    for session_id, reason in failures:
+        common.console.print(
+            f"[red]Not migrated[/red] {common.rich_escape(session_id)}: {common.rich_escape(reason)}"
+        )
+    return 1 if failures else 0
