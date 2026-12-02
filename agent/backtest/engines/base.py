@@ -1146,6 +1146,8 @@ class BaseEngine(ABC):
 
         # 6. Metrics
         realized_turnover = calc_fill_turnover_series(self.fill_records, equity_series)
+        from backtest.metrics import calc_bars_per_day
+
         m = calc_metrics(
             equity_series,
             self.trades,
@@ -1154,6 +1156,7 @@ class BaseEngine(ABC):
             bench_ret,
             actual_pos,
             turnover_series=realized_turnover,
+            bars_per_day=calc_bars_per_day(interval, source),
         )
         m.update(benchmark_metadata)
         if "benchmark_return" in benchmark_metadata:
