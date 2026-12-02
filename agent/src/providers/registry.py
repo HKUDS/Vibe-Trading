@@ -13,6 +13,31 @@ from typing import Any, Mapping, Optional
 CATALOG_PATH = Path(__file__).with_name("llm_providers.json")
 DEFAULT_REASONING_EFFORTS = ("none", "low", "medium", "high", "max")
 _BACKENDS = {"openai_compatible", "openai_codex", "copilot", "claude_cli", "anthropic", "deepseek"}
+#: Provider names that were removed from the catalog, with the release that removed them. An
+#: unknown name falls back to the OpenAI settings, so a removed one is refused instead: a key and
+#: base URL meant for one service must never be sent to another one silently.
+REMOVED_PROVIDERS = {"novita": "0.1.20", "spark": "0.1.20", "iflytek": "0.1.20"}
+
+
+def removed_provider_error(provider: str | None) -> str | None:
+    """Describe why a removed provider name cannot run, or return None for any other name.
+
+    Args:
+        provider: Configured provider name.
+
+    Returns:
+        A message naming the release that removed the provider and how to keep using its
+        endpoint, or None when the name was not removed.
+    """
+    name = (provider or "").strip().lower().replace("_", "-")
+    release = REMOVED_PROVIDERS.get(name)
+    if release is None:
+        return None
+    return (
+        f"LLM provider {name!r} was removed in Vibe-Trading {release}. To keep using its "
+        "OpenAI-compatible endpoint, set LANGCHAIN_PROVIDER=openai with OPENAI_BASE_URL and "
+        "OPENAI_API_KEY, or add it as a custom provider in Settings."
+    )
 
 
 @lru_cache(maxsize=1)
