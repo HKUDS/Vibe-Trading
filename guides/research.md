@@ -313,4 +313,4 @@ For example, if the printed path ends in `uploads/012345abcdef.csv`, use the fol
 vibe-trading run -p "Read uploads/012345abcdef.csv, profile my trading behavior and compare it with my shadow strategy."
 ```
 
-For an earnings report, upload the PDF and use its returned path in the same way. Quoted figures are checked against the source document.
+For an earnings report, upload the PDF and use its returned path in the same way. Figures quoted in the answer are not checked against the document automatically, so compare the numbers you rely on with the file.
