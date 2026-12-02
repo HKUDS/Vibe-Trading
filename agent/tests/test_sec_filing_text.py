@@ -389,3 +389,27 @@ def test_signatures_subheading_and_ordinary_exchange_act_prose_stay_in_item():
     assert extract_excerpts(html, "1")["excerpts"] == [
         {"heading": "Signatures", "text": body}
     ]
+
+
+@pytest.mark.parametrize(
+    "heading", ["ITEM 9.01(d). Exhibits", "Item 9.01 (D) Exhibits"]
+)
+def test_parent_item_reads_subpart_exhibits_but_keeps_prose_references(heading):
+    reference = "Item 9.01(d) of this report lists the accompanying exhibits."
+    press_release = "Exhibit 99.1 Press Release Dated November 22, 2024"
+    cover_page = "Exhibit 104 Cover Page Interactive Data File"
+    html = (
+        f"<h2>ITEM 2.02. Results of Operations</h2><p>{reference}</p>"
+        f"<div>{heading}</div><div>{press_release}</div><div>{cover_page}</div>"
+    )
+    assert [r["text"] for r in extract_excerpts(html, "2.02")["excerpts"]] == [
+        reference
+    ]
+    assert extract_excerpts(html, "9.01")["excerpts"] == [
+        {"heading": heading, "text": press_release},
+        {"heading": heading, "text": cover_page},
+    ]
+    with pytest.raises(
+        ValueError, match="Could not locate Item 9 in the primary document"
+    ):
+        extract_excerpts(html, "9")

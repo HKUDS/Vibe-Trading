@@ -96,6 +96,8 @@ and original SEC document URL. Each entry in `data.excerpts` contains visible
 body text and the nearest recognized heading. Printed form-and-page footers
 are skipped. A numbered-item read stops at the report's standard Exchange Act
 signing attestation. Whole-document reads include the signature block.
+Use the parent item number for a lettered subpart. For example, `9.01`
+includes numbered exhibit entries under `Item 9.01(d). Exhibits`.
 Long paragraphs continue in passages of up to 700 characters,
 with sentence and word boundaries preserved where possible.
 

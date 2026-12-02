@@ -13,9 +13,11 @@ from src.tools._result_paging import page_metadata
 _ITEM_NUMBER = r"[0-9]{1,2}(?:\.[0-9]{2}|[a-z])?"
 # A decimal point inside an 8-K item number cannot also end an integer heading.
 _ITEM_HEADING = re.compile(
-    rf"^(?i:item\s+({_ITEM_NUMBER}))\b(?!\.[0-9])(?=\s*[.:–—-]|\s*$|\s+[A-Z])"
+    rf"^(?i:item\s+({_ITEM_NUMBER}))\b(?!\.[0-9])(?:\s*\([A-Za-z]\))?"
+    r"(?=\s*[.:–—-]|\s*$|\s+[A-Z])"
 )
 _ITEM_SELECTOR = re.compile(rf"(?:item\s+)?({_ITEM_NUMBER})\.?", re.IGNORECASE)
+_EXHIBIT_ENTRY = re.compile(r"^exhibit\s+[0-9]+(?:\.[0-9]+)*(?=\s|[:–—-]|$)", re.I)
 _SIGNING_ATTESTATION = re.compile(
     r"^(?:signatures?[:.]?\s+)?pursuant to the requirements of "
     r"(?:section 13 or 15\(d\) of )?the securities exchange act of 1934,? "
@@ -234,6 +236,7 @@ def extract_excerpts(
         ValueError: The requested item or its visible body text was unavailable.
     """
     selected = item is None
+    current_item = None
     heading = None
     excerpts = []
     total = 0
@@ -257,12 +260,17 @@ def extract_excerpts(
         ):
             continue
         if match:
-            number = match.group(1).upper()
-            if item and selected and number != item:
+            current_item = match.group(1).upper()
+            if item and selected and current_item != item:
                 break
-            selected = item is None or number == item
+            selected = item is None or current_item == item
             heading = text
-        elif selected and heading_tag and len(text) <= _MAX_HEADING:
+        elif (
+            selected
+            and heading_tag
+            and len(text) <= _MAX_HEADING
+            and not (current_item == "9.01" and _EXHIBIT_ENTRY.match(text))
+        ):
             heading = text
         elif selected:
             for passage in _passages(text):
