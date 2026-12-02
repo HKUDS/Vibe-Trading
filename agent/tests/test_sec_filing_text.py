@@ -232,24 +232,45 @@ def test_unlinked_contents_row_and_inline_item_reference_are_not_body_headings()
     ]
 
 
-def test_8k_decimal_item_reference_keeps_the_current_section_pageable():
-    html = (
+@pytest.fixture
+def earnings_8k():
+    return (
         "<h2>Item 2.02 Results of Operations and Financial Condition.</h2>"
         "<p>Revenue increased.</p>"
         "<p>Item 9.01 of this report lists the related exhibit.</p>"
         "<p>Operating income also increased.</p>"
         "<h2>Item 9.01. Financial Statements and Exhibits.</h2><p>Exhibit 99.1.</p>"
     )
-    first = extract_excerpts(html, "2.02", limit=2)
+
+
+def test_8k_decimal_item_reference_keeps_the_current_section_pageable(earnings_8k):
+    first = extract_excerpts(earnings_8k, "2.02", limit=2)
     assert [e["text"] for e in first["excerpts"]] == [
         "Revenue increased.",
         "Item 9.01 of this report lists the related exhibit.",
     ]
     assert first["paging"]["total"] == 3
-    assert first["paging"]["next_offset"] == 2
-    last = extract_excerpts(html, "2.02", offset=2)
+    assert not first["paging"]["complete"]
+    next_offset = first["paging"]["next_offset"]
+    assert next_offset == 2
+    last = extract_excerpts(earnings_8k, "2.02", offset=next_offset, limit=2)
     assert [e["text"] for e in last["excerpts"]] == ["Operating income also increased."]
     assert last["paging"]["complete"]
+    assert last["paging"]["next_offset"] is None
+
+
+def test_8k_cross_reference_does_not_create_an_integer_item(earnings_8k):
+    with pytest.raises(
+        ValueError, match="Could not locate Item 9 in the primary document"
+    ):
+        extract_excerpts(earnings_8k, "9")
+    exhibits = extract_excerpts(earnings_8k, "9.01")
+    assert exhibits["excerpts"] == [
+        {
+            "heading": "Item 9.01. Financial Statements and Exhibits.",
+            "text": "Exhibit 99.1.",
+        }
+    ]
 
 
 def test_missing_date_does_not_produce_an_uncitable_excerpt(index):
