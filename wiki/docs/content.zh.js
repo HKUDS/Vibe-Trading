@@ -11,7 +11,7 @@ export const DOCS_STRUCTURE = [
         id: "getting-started/vibe-trading-overview",
         title: "Vibe-Trading 简介",
         description: "Vibe-Trading 是什么、能做什么、守住哪些边界。",
-        lead: "Vibe-Trading 是一个开源的金融研究智能体。你用自然语言提问，它去取行情数据、跑回测和分析工具，给出的每个数字都能追溯到这些数据。",
+        lead: "Vibe-Trading 是一个开源的金融研究智能体。你用自然语言提问，它去取行情数据、跑回测和分析工具，再根据这些结果作答，每个答案背后的工具轨迹和运行文件都会保留下来。",
         sections: [
           {
             id: "what-it-is",
@@ -29,16 +29,16 @@ export const DOCS_STRUCTURE = [
           },
           {
             id: "capabilities",
-            title: "0.1.19 包含什么",
+            title: "0.1.20 包含什么",
             body: `
               <ul>
                 <li><strong>27 个行情数据源</strong>，一次调用即可，每个市场各有一条回退链。多数市场不需要任何 API key。</li>
-                <li><strong>12 个回测引擎</strong>：A 股、全球股票、印度、韩国、越南、巴西、阿根廷、加密货币、国内期货、海外期货、外汇和一个用于跨市场组合的复合引擎，另有一个期权组合引擎。</li>
-                <li><strong>89 个金融技能</strong>，分 9 类；<strong>30 个多智能体团队预设</strong>，用于投委会式研究。</li>
+                <li><strong>13 个回测引擎</strong>：A 股、全球股票、印度、韩国、越南、台湾、巴西、阿根廷、加密货币、国内期货、海外期货、外汇和一个用于跨市场组合的复合引擎，另有一个期权组合引擎。</li>
+                <li><strong>92 个金融技能</strong>，分 9 类；<strong>31 个多智能体团队预设</strong>，用于投委会式研究。</li>
                 <li><strong>Alpha Zoo</strong>：478 个现成因子，一条命令即可在你的股票池上评测。</li>
-                <li><strong>81 个 MCP 工具</strong>，供其他智能体调用。</li>
-                <li><strong>19 个券商连接器</strong>，默认只读；另有只读的多券商持仓页。</li>
-                <li><strong>数字核验</strong>：答案里的数字在展示给你之前，会先和本次会话取到的工具数据逐一核对。</li>
+                <li><strong>86 个 MCP 工具</strong>，供其他智能体调用。</li>
+                <li><strong>20 个券商连接器</strong>，默认只读；另有只读的多券商持仓页。</li>
+                <li><strong>品种核验</strong>：点名某个代码的工具调用，只能用在本次运行已经确认的品种上。答案不再经过数字核验，也不会被改写或删减。</li>
                 <li>Web 界面支持十一种语言。</li>
               </ul>
             `
@@ -51,7 +51,7 @@ export const DOCS_STRUCTURE = [
                 <li><a data-doc-link="getting-started/quick-start">快速开始</a>——安装并跑通第一个任务。</li>
                 <li><a data-doc-link="getting-started/configuration">配置</a>——选模型服务商、填 key。</li>
                 <li><a data-doc-link="core-concepts/research-workflow">研究流程</a>——从提问到答案之间发生了什么。</li>
-                <li><a data-doc-link="getting-started/troubleshooting">故障排查</a>——运行失败或数字被删去时看这里。</li>
+                <li><a data-doc-link="getting-started/troubleshooting">故障排查</a>——运行失败或提前停止时看这里。</li>
               </ol>
             `
           },
@@ -268,7 +268,7 @@ pip install -U vibe-trading-ai</code></pre>
             id: "omitted",
             title: "答案里出现（略※）",
             body: `
-              <p>有数字无法和本次会话取到的数据对上，被从答案里删去了，※ 脚注会说明删了几处。先让智能体取数据或跑回测，再问一次。规则见 <a data-doc-link="core-concepts/checked-numbers">数字核验</a>。</p>
+              <p>0.1.20 不再删去数字：答案按模型写出的原样给出，没有数字核验、没有修改轮次，也没有 ※ 脚注。这个标记只会出现在 0.1.19 及更早版本生成的答案里，那时对不上本次会话工具数据的数字会被删去。现在要核对某个数字，请对照这次运行的产物或工具轨迹（<code>vibe-trading --trace RUN_ID</code>）。现在仍会检查什么，见 <a data-doc-link="core-concepts/checked-numbers">品种核验</a>。</p>
             `
           },
           {
@@ -325,7 +325,7 @@ pip install -U vibe-trading-ai</code></pre>
         id: "core-concepts/research-workflow",
         title: "研究流程",
         description: "一次运行如何从你的问题走到带证据的答案。",
-        lead: "每个请求都走同一条路：规划、取证、执行工具、核对结果，最后连同来源文件一起交付。",
+        lead: "每个请求都走同一条路：规划、取证、在已确认的品种上执行工具、验证结果，最后连同来源文件一起交付。",
         sections: [
           {
             id: "pipeline",
@@ -334,9 +334,9 @@ pip install -U vibe-trading-ai</code></pre>
               <ol>
                 <li><strong>规划</strong>——选择技能、工具、数据源，必要时选一个多智能体团队预设。</li>
                 <li><strong>取证</strong>——运行时去取 K 线、公告、文档、网页、交割单或本地文件。</li>
+                <li><strong>核验</strong>——工具运行之前，参数里的每个代码都必须对应本次运行已经确认的品种（见<a data-doc-link="core-concepts/checked-numbers">品种核验</a>）。</li>
                 <li><strong>执行</strong>——写策略代码，跑回测、因子分析、期权检查或生成报告。</li>
                 <li><strong>验证</strong>——加上指标、基准对比、蒙特卡洛、自助法和滚动前推检验，以及运行卡上的警告。</li>
-                <li><strong>核验</strong>——把答案草稿里的每个数字和本次会话的工具数据对照（见<a data-doc-link="core-concepts/checked-numbers">数字核验</a>）。</li>
                 <li><strong>交付</strong>——返回答案和这次运行的产物。</li>
               </ol>
             `
@@ -390,68 +390,49 @@ vibe-trading --trace RUN_ID    # 回放智能体的每一步</code></pre>
       },
       {
         id: "core-concepts/checked-numbers",
-        title: "数字核验",
-        description: "答案里的数字如何与智能体取到的数据逐一核对。",
-        lead: "答案送到你面前之前，其中每个数字都会和本次会话的工具结果核对。追溯不到来源的数字会退回修改，改完仍不通过就被删去。",
+        title: "品种核验",
+        description: "0.1.20 在运行中检查什么，以及答案的数字核验去了哪里。",
+        lead: "从 0.1.20 起，核验发生在工具调用上，而不是答案上：点名某个代码的调用，必须对应本次运行已经确认的品种。答案里的数字在展示给你之前不再被核对、改写或删去。",
         sections: [
           {
             id: "how",
-            title: "工作方式",
+            title: "工具调用",
             body: `
-              <p>模型要为每个数字声明它的来源：</p>
+              <p>每次运行都维护一份已确认品种的台账：你完整写出的代码（<code>600519.SH</code>、<code>AAPL.US</code>），以及 <code>search_symbol</code> 为名称或不带后缀的代码返回的结果。需要代码的工具运行之前，参数里的每个代码都会和这份台账对照：</p>
               <ul>
-                <li><strong>observed（观测）</strong>——工具返回的值；</li>
-                <li><strong>derived（推导）</strong>——由观测值计算而来，并写出公式；</li>
-                <li><strong>proposed（建议）</strong>——目标价或假设，不是测量值；</li>
-                <li><strong>cited（引用）</strong>——出自同一行里写明的来源；</li>
-                <li><strong>count（计数）</strong>——某样东西的个数。</li>
+                <li>对应某个已确认的品种：调用照常执行。</li>
+                <li>还没有确认任何品种，或两次确认的结果互相矛盾：调用被拒绝，错误码为 <code>identity_required</code> 或 <code>identity_conflict</code>，智能体要先确认品种。</li>
+                <li>写的是另一个代码或另一个交易所，例如擅自改了后缀：调用被拒绝，错误码为 <code>identity_mismatch</code>。</li>
               </ul>
-              <p>核验按角色检查每个数字：观测值必须和某个工具结果一致，推导值必须能由它的操作数算出，引用值必须写明出处。这些声明在答案展示前会被移除。</p>
+              <p>被拒绝的调用会作为普通的工具错误返回给智能体，并说明怎么改；请求不会发往数据源。台账保存在运行目录的 <code>artifacts/identity_evidence.json</code>。</p>
             `
           },
           {
             id: "scope",
-            title: "哪些数字会被核验",
+            title: "答案不再经过的步骤",
             body: `
-              <p>小数、百分比、带货币符号的金额和表格单元格里的数字属于测量值，会被核验。日期、年份、代码、序号和句子里的普通整数不核验，但报价在 1,000 以上的品种，其整数价格仍会核验。四舍五入后的数字必须是工具值按所写位数正确舍入的结果，且与原值相差不超过 0.5%：30.2052% 可以写成 30.21% 或 30.2%，不能写成 30.20%；0.82467 可以写成 0.825，不能写成 0.82。</p>
-            `
-          },
-          {
-            id: "backtests",
-            title: "回测报告",
-            body: `
-              <p>从 0.1.16 起，回测自己写下的内容可以作为这份回测报告的证据：运行卡、指标、风险透视、蒙特卡洛验证和调仓摘要里的每个值。逐 K 线的表格只认智能体实际读过的那些行。模型自己写的文件永远不算证据；一次回测的数值也不能支撑标注为另一次回测的数字。</p>
-            `
-          },
-          {
-            id: "what-you-see",
-            title: "你会看到什么",
-            body: `
+              <p>0.1.19 及之前，最终答案里的每个数字都要和本次会话的工具数据核对。0.1.20 已从运行时去掉这一步：</p>
               <ul>
-                <li>核验进行中：<em>正在核对答案中的数字（第 N 轮）…</em></li>
-                <li>不通过的数字会带着具体的修改意见退回，最多两轮。</li>
-                <li>仍不通过的数字被替换成 <code>（略※）</code>，脚注说明删了几处，答案其余部分照常给出。</li>
-                <li>只有这几种情况整段答案会被替换成简短的拒答：问的是价格却没取到任何价格；答案描述的品种和取到的不是同一个；删去不通过的数字后仍然不通过。</li>
+                <li>模型不再写 <code>figures</code> 声明块；</li>
+                <li>没有修改轮次，也不再显示<em>正在核对答案中的数字</em>；</li>
+                <li>没有 <code>（略※）</code> 标记，也没有 ※ 脚注；</li>
+                <li>整段答案不会再被替换成简短的拒答。</li>
               </ul>
+              <p>答案就是模型根据工具结果写出的内容。像对待分析师的报告一样核对其中的数字：对照这次运行的指标、成交记录和工具轨迹（<code>vibe-trading --trace RUN_ID</code>）。</p>
             `
           },
           {
-            id: "tips",
-            title: "让数字顺利通过",
+            id: "diagnostics",
+            title: "离线诊断",
             body: `
-              <ul>
-                <li>让智能体先取数据，再报数字。</li>
-                <li>对比多次回测时，让它标明每个数字来自哪次运行。</li>
-                <li>你自己给出数字时，说明出处（"据 2025 年年报"）。</li>
-                <li>折现率这类假设会标为建议值，而不是测量值。</li>
-              </ul>
+              <p>数字核验的检查保留在 <code>agent/evals/grounding</code>，作为离线诊断。它们读取已完成运行保存下来的文件并记录发现的问题，不能改写、重试或扣下答案，研究运行时也从不导入它们。它们用于评估运行，包括回放仍带 <code>figures</code> 声明块的旧运行，和 <code>agent/evals/harness</code> 里的运行校验器配合使用。</p>
             `
           },
           {
             id: "limits",
             title: "局限",
             body: `
-              <p>核验只能证明某个数字和本次会话的数据一致，不能证明数据本身正确，也不能证明分析站得住。句子里的普通整数、用文字写的单位（如"块""美元"），以及值没错但名称张冠李戴的情况，都拦不住。</p>
+              <p>品种核验只能证明某次工具调用用的是本次运行确认过的品种。它不核对答案里引用的数字，不能证明数据本身正确，也不能证明分析站得住。</p>
             `
           }
         ]
@@ -474,6 +455,9 @@ vibe-trading --trace RUN_ID    # 回放智能体的每一步</code></pre>
                   <tr><td>印度（NSE / BSE）</td><td>日线交割（delivery）业务，熔断价格带，法定税费</td></tr>
                   <tr><td>韩国（KOSPI / KOSDAQ）</td><td>KRX 最小价位，±30% 价格带，只做多</td></tr>
                   <tr><td>越南（HOSE）</td><td>整数越南盾的最小价位和价格带</td></tr>
+                  <tr><td>台湾（TWSE / TPEx）</td><td>按最小价位取整的 ±10% 涨跌停，1,000 股一张，手续费和证券交易税，只做多</td></tr>
+                  <tr><td>巴西（B3）</td><td>允许当日回转和做空，没有硬性涨跌停，B3 费用，最小价位 0.01 雷亚尔</td></tr>
+                  <tr><td>阿根廷（BYMA）</td><td>以比索计价的股票和 CEDEAR，只做多，按实际交易日计算交收，处理 CEDEAR 换股比例变动；需要声明品种元数据</td></tr>
                   <tr><td>加密货币</td><td>永续合约：挂单/吃单费率，每 8 小时资金费，强平</td></tr>
                   <tr><td>国内期货</td><td>中金所、上期所、大商所、郑商所、上期能源、广期所：T+0、保证金、涨跌停</td></tr>
                   <tr><td>海外期货</td><td>CME、ICE、Eurex：保证金、合约乘数</td></tr>
@@ -482,7 +466,7 @@ vibe-trading --trace RUN_ID    # 回放智能体的每一步</code></pre>
                   <tr><td>期权组合</td><td>带波动率微笑的 Black-Scholes，欧式与美式，多腿</td></tr>
                 </tbody>
               </table>
-              <p>阿根廷代码（<code>.BA</code>）有行情数据，但还没有回测引擎；对它们发起的回测会被拒绝，而不是套用别的市场规则去跑。</p>
+              <p>日本（<code>.T</code>）和欧洲（<code>.DE</code>、<code>.PA</code>、<code>.AS</code>、<code>.MI</code>、<code>.SW</code>、<code>.WA</code>）的代码有行情数据，但还没有回测引擎；对它们发起的回测会被拒绝，而不是套用别的市场规则去跑。</p>
             `
           },
           {
@@ -525,8 +509,8 @@ vibe-trading --trace RUN_ID    # 回放智能体的每一步</code></pre>
             id: "presets",
             title: "预设",
             body: `
-              <p>0.1.19 自带 30 个预设：</p>
-              <p><code>investment_committee</code>、<code>quant_strategy_desk</code>、<code>risk_committee</code>、<code>crypto_trading_desk</code>、<code>crypto_research_lab</code>、<code>macro_rates_fx_desk</code>、<code>macro_strategy_forum</code>、<code>global_allocation_committee</code>、<code>global_equities_desk</code>、<code>equity_research_team</code>、<code>fundamental_research_team</code>、<code>earnings_research_desk</code>、<code>value_investing_committee</code>、<code>factor_research_committee</code>、<code>ml_quant_lab</code>、<code>statistical_arbitrage_desk</code>、<code>pairs_research_lab</code>、<code>derivatives_strategy_desk</code>、<code>convertible_bond_team</code>、<code>credit_research_team</code>、<code>commodity_research_team</code>、<code>etf_allocation_desk</code>、<code>fund_selection_panel</code>、<code>portfolio_review_board</code>、<code>sector_rotation_team</code>、<code>event_driven_task_force</code>、<code>geopolitical_war_room</code>、<code>sentiment_intelligence_team</code>、<code>social_alpha_team</code>、<code>technical_analysis_panel</code>。</p>
+              <p>0.1.20 自带 31 个预设：</p>
+              <p><code>investment_committee</code>、<code>quant_strategy_desk</code>、<code>risk_committee</code>、<code>crypto_trading_desk</code>、<code>crypto_research_lab</code>、<code>macro_rates_fx_desk</code>、<code>macro_strategy_forum</code>、<code>global_allocation_committee</code>、<code>global_equities_desk</code>、<code>equity_research_team</code>、<code>fundamental_research_team</code>、<code>earnings_research_desk</code>、<code>value_investing_committee</code>、<code>factor_research_committee</code>、<code>ml_quant_lab</code>、<code>statistical_arbitrage_desk</code>、<code>pairs_research_lab</code>、<code>derivatives_strategy_desk</code>、<code>convertible_bond_team</code>、<code>credit_research_team</code>、<code>commodity_research_team</code>、<code>etf_allocation_desk</code>、<code>fund_selection_panel</code>、<code>portfolio_review_board</code>、<code>sector_rotation_team</code>、<code>event_driven_task_force</code>、<code>geopolitical_war_room</code>、<code>sentiment_intelligence_team</code>、<code>social_alpha_team</code>、<code>technical_analysis_panel</code>、<code>research</code>。</p>
             `
           },
           {
@@ -577,12 +561,13 @@ vibe-trading --swarm-retry RUN_ID --swarm-resume   # 保留已完成的任务</c
               <table>
                 <thead><tr><th>市场</th><th>回退顺序</th></tr></thead>
                 <tbody>
-                  <tr><td>A 股</td><td>tencent、eastmoney、baostock、akshare、tushare、local</td></tr>
+                  <tr><td>A 股</td><td>tencent、eastmoney、baostock、yahoo、akshare、tushare、local</td></tr>
                   <tr><td>美股</td><td>yahoo、sina、eastmoney、yfinance、tiingo、fmp、finnhub、alphavantage、longbridge、akshare、local</td></tr>
                   <tr><td>港股</td><td>tencent、eastmoney、yahoo、futu、akshare、yfinance、tushare、longbridge、local</td></tr>
                   <tr><td>印度</td><td>yahoo、yfinance、india_broker、local</td></tr>
                   <tr><td>韩国</td><td>pykrx、yahoo、yfinance、local</td></tr>
-                  <tr><td>加拿大、英国、越南、阿根廷、指数</td><td>yahoo、yfinance、local</td></tr>
+                  <tr><td>巴西</td><td>yahoo、yfinance、b3_cotahist、local</td></tr>
+                  <tr><td>加拿大、英国、欧洲、日本、台湾、越南、阿根廷、指数</td><td>yahoo、yfinance、local</td></tr>
                   <tr><td>加密货币</td><td>okx、binance、ccxt、yfinance、local</td></tr>
                   <tr><td>国内期货</td><td>akshare、local</td></tr>
                   <tr><td>外汇与贵金属</td><td>mt5、akshare、yfinance、local</td></tr>
@@ -608,7 +593,8 @@ vibe-trading --swarm-retry RUN_ID --swarm-resume   # 保留已完成的任务</c
                   <tr><td>美股</td><td><code>AAPL.US</code>、<code>SPY.US</code>——必须带后缀</td></tr>
                   <tr><td>加密货币</td><td><code>BTC-USDT</code>（大写，连字符）</td></tr>
                   <tr><td>韩国 / 印度 / 英国 / 加拿大</td><td><code>005930.KS</code>、<code>RELIANCE.NS</code>、<code>VOD.L</code>、<code>SHOP.TO</code></td></tr>
-                  <tr><td>越南 / 阿根廷</td><td><code>VNM.VN</code>、<code>GGAL.BA</code></td></tr>
+                  <tr><td>越南 / 阿根廷 / 巴西</td><td><code>VNM.VN</code>、<code>GGAL.BA</code>、<code>PETR4.SA</code></td></tr>
+                  <tr><td>台湾 / 日本 / 欧洲</td><td><code>2330.TW</code>、<code>6488.TWO</code>、<code>7203.T</code>、<code>SAP.DE</code></td></tr>
                   <tr><td>国内期货</td><td><code>RB0</code>（主力连续）、<code>IF2412</code></td></tr>
                   <tr><td>外汇与贵金属</td><td><code>EURUSD</code>、<code>XAUUSD</code></td></tr>
                   <tr><td>你自己的文件</td><td><code>local:</code> 前缀——CSV、Parquet 或 DuckDB</td></tr>
@@ -677,10 +663,10 @@ vibe-trading run -p "分析我的交易行为，提炼我的影子策略，并�
               <table>
                 <thead><tr><th>类别</th><th>数量</th></tr></thead>
                 <tbody>
-                  <tr><td>分析</td><td>23</td></tr>
-                  <tr><td>策略</td><td>19</td></tr>
-                  <tr><td>数据源</td><td>10</td></tr>
-                  <tr><td>工具</td><td>10</td></tr>
+                  <tr><td>分析</td><td>24</td></tr>
+                  <tr><td>策略</td><td>20</td></tr>
+                  <tr><td>工具</td><td>11</td></tr>
+                  <tr><td>数据源</td><td>9</td></tr>
                   <tr><td>资产类别</td><td>9</td></tr>
                   <tr><td>资金流</td><td>8</td></tr>
                   <tr><td>加密货币</td><td>7</td></tr>
@@ -738,7 +724,7 @@ vibe-trading run -p "分析我的交易行为，提炼我的影子策略，并�
                   <tr><td><code>qlib158</code>——微软 Qlib Alpha158</td><td>154</td></tr>
                   <tr><td><code>alpha101</code>——Kakushadze 101 公式化因子</td><td>101</td></tr>
                   <tr><td><code>academic</code>——学术文献因子</td><td>12</td></tr>
-                  <tr><td><code>fundamental</code>——时点正确的 SEC 基本面因子</td><td>4</td></tr>
+                  <tr><td><code>fundamental</code>——时点正确的 SEC 基本面因子</td><td>20</td></tr>
                 </tbody>
               </table>
             `
@@ -752,7 +738,7 @@ vibe-trading alpha show gtja191_001
 vibe-trading alpha bench --zoo gtja191 --universe csi300 --period 2018-2025 --top 20
 vibe-trading alpha compare
 vibe-trading alpha export-manifest</code></pre>
-              <p>股票池：<code>csi300</code>、<code>sp500</code>、<code>btc-usdt</code>。<code>--strict</code> 会加入同股票池的随机对照，配合 <code>--oos-split</code> 还会做样本外确认。Web 界面的 Alpha Zoo 页提供同样的评测和对比，本站的 <a href="/alpha-library/">Alpha Library</a> 可以浏览公式。</p>
+              <p>股票池：<code>csi300</code>、<code>sp500</code>、<code>nifty100</code>。<code>--strict</code> 会加入同股票池的随机对照，配合 <code>--oos-split</code> 还会做样本外确认。Web 界面的 Alpha Zoo 页提供同样的评测和对比，本站的 <a href="/alpha-library/">Alpha Library</a> 可以浏览公式。</p>
             `
           },
           {
@@ -774,14 +760,14 @@ vibe-trading alpha export-manifest</code></pre>
             id: "connectors",
             title: "连接器",
             body: `
-              <p>19 个连接器，共 56 个配置档（profile）。每个配置档要么是模拟盘、要么是实盘，要么只读、要么可下单。</p>
+              <p>20 个连接器，共 57 个配置档（profile）。每个配置档要么是模拟盘、要么是实盘，要么只读、要么可下单。</p>
               <table>
                 <thead><tr><th>下单能力</th><th>券商</th></tr></thead>
                 <tbody>
                   <tr><td>授权范围内实盘下单，也支持模拟盘</td><td>Alpaca、Binance、eToro、富途、MetaTrader 5、OKX、老虎</td></tr>
                   <tr><td>授权范围内实盘下单</td><td>Robinhood（Agentic Trading，经券商自己的 MCP）</td></tr>
                   <tr><td>仅模拟盘下单</td><td>Dhan、KIS、长桥、Shoonya、Upbit、Zerodha</td></tr>
-                  <tr><td>只读</td><td>IBKR、Scalable Capital、Toss Securities、Trading 212</td></tr>
+                  <tr><td>只读</td><td>IBKR、mStock、OpenAlgo、Scalable Capital、Toss Securities、Trading 212</td></tr>
                 </tbody>
               </table>
               <p>如果某家券商在运行时无法区分模拟账户和实盘账户，它最多只能做模拟盘和只读。</p>
@@ -910,7 +896,7 @@ vibe-trading --max-iter 40 -p "指令"</code></pre>
         id: "reference/mcp-server",
         title: "MCP 服务",
         description: "把 Vibe-Trading 的工具提供给 Claude Desktop、Cursor、OpenClaw 等 MCP 客户端。",
-        lead: "vibe-trading-mcp 作为 MCP 客户端的 stdio 子进程运行，提供 81 个工具。研究类工具不需要模型 key；run_swarm 需要。",
+        lead: "vibe-trading-mcp 作为 MCP 客户端的 stdio 子进程运行，提供 86 个工具。研究类工具不需要模型 key；run_swarm 需要。",
         sections: [
           {
             id: "config",

@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from src.config.accessor import get_env_config
 
-from src.product.tool_policy import ToolPolicy
 
 from typing import Any
 
@@ -117,16 +115,14 @@ def cmd_fork(ctx: Any = None, *args: str) -> int:
         console.print(Text("Usage: /fork <turn-id> [title]", style="bold red"))
         return 1
     try:
+        from cli.commands.common import run_with_session_service
         from cli.main import _session_store
-        from src.config.paths import get_runs_dir
-        from src.session.events import EventBus
-        from src.session.service import SessionService
 
         turn_id, *title_parts = args
-        session = SessionService(
-            policy=ToolPolicy.from_config(get_env_config()),
-            store=_session_store(), event_bus=EventBus(), runs_dir=get_runs_dir()
-        ).fork_session(session_id, turn_id, title=" ".join(title_parts))
+        session = run_with_session_service(
+            _session_store(),
+            lambda service: service.fork_session(session_id, turn_id, title=" ".join(title_parts)),
+        )
         ctx.session_id = session.session_id
         if hasattr(ctx, "transcript"):
             ctx.transcript = []

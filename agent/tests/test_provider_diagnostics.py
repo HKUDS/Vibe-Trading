@@ -10,12 +10,15 @@ from src.providers.adapters import openai as openai_adapter
 from src.providers import settings as _provider_configuration
 
 import json
+
+import pytest
 import os
 from unittest.mock import patch
 
 from src.providers.registry import get_provider_capabilities, provider_names
 from src.providers.llm import build_llm
 from src.providers.diagnostics import provider_diagnostics
+from src.providers.settings import get_llm_credentials, resolve_config
 
 
 def test_provider_diagnostics_redacts_secrets_and_proxy_values() -> None:
@@ -246,3 +249,39 @@ def test_deepseek_native_adapter_is_used_when_available(monkeypatch) -> None:
     assert captured["model"] == "deepseek-v4-pro"
     assert captured["api_key"] == "ds-test"
     assert captured["base_url"] == "https://api.deepseek.com/v1"
+
+
+@pytest.mark.parametrize("name", ["novita", "spark", "iflytek", "Spark"])
+def test_a_removed_provider_is_refused_instead_of_falling_back_to_openai(name: str) -> None:
+    env = {
+        "LANGCHAIN_PROVIDER": name,
+        "LANGCHAIN_MODEL_NAME": "spark-max",
+        "OPENAI_API_KEY": "sk-openai-test",
+        "OPENAI_BASE_URL": "https://example.invalid/v1",
+    }
+    with pytest.raises(ValueError, match=r"removed in Vibe-Trading 0\.1\.20"):
+        get_llm_credentials(name, "spark-max", environment=env)
+    with pytest.raises(ValueError, match="LANGCHAIN_PROVIDER=openai"):
+        resolve_config(environment=env)
+
+
+def test_an_unknown_provider_that_was_never_catalogued_keeps_its_fallback() -> None:
+    env = {"OPENAI_API_KEY": "sk-openai-test", "OPENAI_BASE_URL": "https://example.invalid/v1"}
+    creds = get_llm_credentials("not-a-catalogued-name", "m", environment=env)
+    assert creds["base_url"] == "https://example.invalid/v1"
+
+
+@pytest.mark.parametrize("provider", ["spark", "custom"])
+def test_preflight_reports_a_refused_provider_without_crashing_startup(monkeypatch, tmp_path, provider):
+    import src.preflight as preflight
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    monkeypatch.setenv("LANGCHAIN_PROVIDER", provider)
+    monkeypatch.setenv("LANGCHAIN_MODEL_NAME", "m1")
+    monkeypatch.setattr("src.providers.settings._ensure_dotenv", lambda: None)
+    monkeypatch.setattr("src.providers.settings._sync_provider_env", lambda: None)
+
+    result = preflight._check_llm_provider()
+
+    assert result.status == "error"
+    assert result.critical is True

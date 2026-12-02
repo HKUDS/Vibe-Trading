@@ -64,9 +64,21 @@ def _check_llm_provider() -> CheckResult:
         )
 
     _sync_provider_env()
-    diagnostics = provider_diagnostics(policy=ToolPolicy.from_config(get_env_config()))
     from src.providers.settings import resolve_config
-    base_url = resolve_config().base_url
+    try:
+        diagnostics = provider_diagnostics(policy=ToolPolicy.from_config(get_env_config()))
+        base_url = resolve_config().base_url
+    except (RuntimeError, ValueError, KeyError) as exc:
+        # A configuration the runtime refuses (a removed provider, a custom provider with no
+        # active profile) is a failed check, not a crash: the server must still start so the
+        # provider can be changed in Settings.
+        return CheckResult(
+            name=f"LLM ({provider})",
+            status="error",
+            message=str(exc),
+            impact="agent cannot function",
+            critical=True,
+        )
     proxy_label = ",".join(sorted(diagnostics.get("proxy", {}).keys())) or "none"
     diag_hint = (
         f"base={diagnostics['base_url']} "

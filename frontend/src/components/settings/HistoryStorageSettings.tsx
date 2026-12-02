@@ -20,6 +20,8 @@ export function HistoryStorageSettings() {
     ar_equity: t("settings.sourcePriority.markets.ar_equity"),
     br_equity: t("settings.sourcePriority.markets.br_equity"),
     uk_equity: t("settings.sourcePriority.markets.uk_equity"),
+    jp_equity: t("settings.sourcePriority.markets.jp_equity"),
+    taiwan_equity: t("settings.sourcePriority.markets.taiwan_equity"),
     index: t("settings.sourcePriority.markets.index"),
     crypto: t("settings.sourcePriority.markets.crypto"),
     futures: t("settings.sourcePriority.markets.futures"),

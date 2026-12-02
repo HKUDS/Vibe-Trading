@@ -57,3 +57,45 @@ _INIT_ENV_PATH = Path.home() / '.vibe-trading' / '.env'
 _PROVIDER_CHOICES = setup_choices()
 _MEMORY_TYPE_STYLES = {'user': 'cyan', 'feedback': 'yellow', 'project': 'green', 'reference': 'magenta'}
 assert set(_MEMORY_TYPE_STYLES) == set(MEMORY_TYPES), f'MEMORY_TYPES vs _MEMORY_TYPE_STYLES drift: types={sorted(MEMORY_TYPES)}, styles={sorted(_MEMORY_TYPE_STYLES)}'
+
+#: Lock owner for one-shot session commands (/fork, /compact) in the CLI.
+CLI_SESSION_COMMAND_OWNER = "the CLI session command"
+
+
+def run_with_session_service(store: Any, operation: Any) -> Any:
+    """Run one operation on a session service that owns the sessions directory.
+
+    Constructing a session service reconciles every pending or running turn on
+    disk as interrupted, which is only valid for the single live owner of the
+    directory. The CLI therefore claims the directory first, so a running
+    ``vibe-trading serve`` refuses the command instead of losing its live turns.
+
+    Args:
+        store: Session store rooted at the sessions directory.
+        operation: Callable taking the service and returning the result.
+
+    Returns:
+        Whatever ``operation`` returns.
+
+    Raises:
+        SessionsDirInUseError: If another process or owner serves the directory.
+    """
+    from src.session.events import EventBus
+    from src.session.runtime_lock import claim_sessions_dir, release_sessions_dir
+    from src.session.service import SessionService
+
+    claim_sessions_dir(store.base_dir, CLI_SESSION_COMMAND_OWNER)
+    try:
+        service = SessionService(
+            policy=_tool_policy(), store=store, event_bus=EventBus(), runs_dir=get_runs_dir()
+        )
+        return operation(service)
+    finally:
+        release_sessions_dir(store.base_dir, CLI_SESSION_COMMAND_OWNER)
+
+
+def _tool_policy() -> Any:
+    """Return the tool policy configured for this process."""
+    from src.product.tool_policy import ToolPolicy
+
+    return ToolPolicy.from_config(get_env_config())
