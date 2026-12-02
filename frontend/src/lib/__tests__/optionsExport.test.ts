@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { OptionsPayoffRequest, OptionsPayoffResponse } from "../options";
+import v1Snapshot from "./fixtures/options-analysis-v1.json?raw";
 
 const request: OptionsPayoffRequest = {
   legs: [{ option_type: "call", strike: 100, qty: 1, premium: 8 }],
@@ -75,6 +76,12 @@ const comparedResult: OptionsPayoffResponse = {
 const header = "series,iv,spot,pnl,strategy,right_label,metric,left_decimal,right_decimal,relation,difference_percentage_points,status,reason";
 
 describe("options analysis export", () => {
+  it("round-trips the v1 snapshot including successful and unavailable alternatives", async () => {
+    const { buildOptionsAnalysisJson } = await import("../optionsExport");
+    const saved = JSON.parse(v1Snapshot);
+    expect(JSON.parse(buildOptionsAnalysisJson(saved.request, saved.result))).toEqual(saved);
+  });
+
   it("binds the exact request and full result in a deterministic JSON document", async () => {
     const { buildOptionsAnalysisJson, OPTIONS_ANALYSIS_FORMAT } = await import("../optionsExport");
 
@@ -150,8 +157,8 @@ describe("options analysis export", () => {
     expect(csv).toContain("\"'@bad, \"\"leg\"\"\"");
   });
 
-  it("refuses ragged primary or alternative grids", async () => {
-    const { buildOptionsScenarioCsv } = await import("../optionsExport");
+  it("refuses ragged primary or alternative grids in both export formats", async () => {
+    const { buildOptionsAnalysisJson, buildOptionsScenarioCsv } = await import("../optionsExport");
     const malformed: OptionsPayoffResponse = {
       ...result,
       scenario_grid: { iv_values: [0.2, 0.4], spot: [80, 120], pnl: [[1, 2]] },
@@ -168,6 +175,17 @@ describe("options analysis export", () => {
 
     expect(() => buildOptionsScenarioCsv(malformed)).toThrow("scenario grid");
     expect(() => buildOptionsScenarioCsv(malformedAlternative)).toThrow("expiry curve");
+    expect(() => buildOptionsAnalysisJson(request, malformed)).toThrow("scenario grid");
+    expect(() => buildOptionsAnalysisJson(comparedRequest, malformedAlternative)).toThrow("expiry curve");
+  });
+
+  it("requires both grids for a successful alternative in both formats", async () => {
+    const { buildOptionsAnalysisJson, buildOptionsScenarioCsv } = await import("../optionsExport");
+    const missing: OptionsPayoffResponse = {
+      ...result, alternatives: [{ label: "Alt A", status: "ok", expiry_curve: result.expiry_curve }],
+    };
+    expect(() => buildOptionsAnalysisJson(comparedRequest, missing)).toThrow("Alt A");
+    expect(() => buildOptionsScenarioCsv(missing, comparedRequest)).toThrow("Alt A");
   });
 
   it("refuses non-finite values and mismatched expiry arrays", async () => {

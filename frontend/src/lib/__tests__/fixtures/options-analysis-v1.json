@@ -1,0 +1,33 @@
+{
+  "format": "vibe-options-analysis-v1",
+  "request": {
+    "label": "Base",
+    "legs": [{ "option_type": "call", "strike": 100, "qty": 1, "premium": 5 }],
+    "entry_spot": 100, "expiry_days": 30, "volatility": 0.3,
+    "alternatives": [
+      { "label": "Higher strike", "legs": [{ "option_type": "call", "strike": 105, "qty": 1, "premium": 4 }] },
+      { "label": "Unavailable", "legs": [] }
+    ]
+  },
+  "result": {
+    "status": "ok",
+    "inputs": { "entry_spot": 100 },
+    "summary": {
+      "net_premium": 500, "entry_commission": 0, "entry_cost": 500, "entry_side": "debit",
+      "breakevens": [105], "breakeven_intervals": [], "max_profit": null, "max_loss": -500,
+      "profit_unbounded": true, "loss_unbounded": false
+    },
+    "greeks": { "delta": 0.5, "gamma": 0.02, "theta": -1, "vega": 10, "rho": 2 },
+    "expiry_curve": { "spot": [100, 110], "pnl": [-500, 500] },
+    "scenario_grid": { "spot": [], "iv_values": [], "pnl": [] },
+    "limitations": ["Expiry-only fixture"],
+    "alternatives": [
+      {
+        "label": "Higher strike", "status": "ok",
+        "expiry_curve": { "spot": [100, 110], "pnl": [-400, 100] },
+        "scenario_grid": { "spot": [], "iv_values": [], "pnl": [] }
+      },
+      { "label": "Unavailable", "status": "error", "error": "No option legs" }
+    ]
+  }
+}
