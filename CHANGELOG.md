@@ -5,134 +5,1666 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Changed — 2026-11-14
+## [0.1.20] — 2026-12-02
 
-- Unified provider configuration and discovery across Agent, CLI, API, Swarm
-  and Desktop credential storage. Each client keeps its resolved settings;
-  native adapters honor explicit proxy routing. Cross-origin redirects are
-  refused before forwarding credentials or request bodies.
-- Added Web version checks and opt-in signed Desktop update handling with
-  verification and recovery. Desktop distribution still requires a configured
-  update feed and publisher certificates.
-- Integrated with the current research runtime: direct answer streaming,
-  instrument identity checks and interrupted Swarm continuation remain intact.
-  Obsolete numeric redaction and forced answer rewriting are not restored.
-- Fixed Options Lab comparison translation-key typing so the frontend builds.
+Rolls up 748 commits / 127 merged pull requests since 0.1.19, plus 28 pull
+requests whose work landed through maintainer commits, from 35 contributors.
+
+The headline is a rebuilt agent kernel. Each session is now one append-only
+`thread.jsonl` that the next turn replays, so a follow-up in the Web UI or the
+CLI sees the earlier tool calls and results, not just text; messages sent
+during a run are queued instead of refused; a session can be forked from a
+turn, compacted on demand and given its own model; and `spawn_agent`,
+`ask_user`, `plan`, command hooks, an opt-in OS sandbox and an embeddable
+`vibe_trading.Client` arrive with it. Answers are no longer rewritten or
+redacted by the grounding gate, which moved to offline diagnostics. Public
+market data now goes through one local gateway with route health, bounded
+caches and resumable historical datasets checked against exchange calendars.
+Research Lab replays a finished backtest's sealed inputs under cost scenarios
+and walk-forward parameter selection; research revisions can be compared and
+exported; Options Lab gains an implied-volatility surface and side-by-side
+strategy comparison. Taiwan (TWSE/TPEx) becomes a backtest market, European
+and Japanese listings are served as data, NIFTY 100 joins the Alpha Zoo
+benchmarks and OpenAlgo is the 20th broker connector, read-only. Several
+results change on purpose: a benchmark is bought at the first evaluated open
+like the strategy, every Alpha Zoo factor waits for its full history and 18
+GTJA alphas use the report's original windows, and RSI and Bollinger Bands
+follow their textbook definitions.
+
+Upgrading:
+
+- **Back up `~/.vibe-trading/sessions` before the first start.** Each 0.1.19
+  session converts to `thread.jsonl` the first time it is opened (or all at
+  once with `vibe-trading sessions migrate`); `messages.jsonl` is kept but no
+  longer written, so going back to 0.1.19 shows only pre-upgrade history. A
+  session with a malformed `messages.jsonl` or `attempt.json` cannot be
+  converted; `sessions migrate` lists it, converts the rest and exits 1.
+- Clients of `GET /sessions/{id}/events` must read the new `item.*` / `run.*`
+  events; a busy session now answers `POST .../messages` with 202 `queued`.
+  Only one `vibe-trading serve` or `vibe_trading.Client` may use a runtime
+  root at a time.
+- `VIBE_TRADING_TOOL_TIMEOUT_SECONDS` (1800) now ends the wait for write
+  tools such as a long `backtest` too; raise it, or set 0, for long jobs.
+  Swarm node shells run sandboxed with no network where the host supports it
+  (`VIBE_TRADING_SWARM_SHELL_SANDBOX=off` restores 0.1.19).
+- The Novita and iFlytek Spark providers, TickerAll and Parallel search are
+  removed. `LANGCHAIN_PROVIDER=novita`, `spark` or `iflytek` is refused: switch
+  such an endpoint to `openai` with `OPENAI_BASE_URL` and `OPENAI_API_KEY`, or
+  to a custom provider profile.
+- Numbers change: benchmark, excess return and information ratio for every
+  backtest; RSI and Bollinger Bands (re-check fixed thresholds); the first
+  rows of every Alpha Zoo factor and 18 GTJA alphas; Sharpe of a run with no
+  dispersion (now 0.0); Window consistency; five-minute paper rule versions.
+  Stored results from 0.1.19 are not comparable.
+- Backtests refuse codes no market rule recognises, and Japanese and
+  European codes (data only). Stooq leaves the default US chain.
+- New runtime dependency `exchange-calendars`; a source install needs
+  `pip install -e .` again. The gateway cache and history datasets live under
+  `~/.vibe-trading/cache/gateway` and `~/.vibe-trading/datasets/history`.
+
+### Added
+
+- **Messages sent while a turn is running are queued instead of refused**
+  (#2398). In the Web UI the composer stays open during a run ("joins after the
+  current step"). `POST /sessions/{id}/messages` to a busy session now answers
+  HTTP 202 with `status: "queued"`, an `input_id`, its position and the turn
+  that will take it. The message waits durably in the session's
+  `pending_inputs.json`, joins the running turn after its current tool batch and
+  before the next model call, or starts the next turn if that one ends first.
+  `GET /sessions/{id}/pending-inputs` lists waiting messages and `DELETE
+  /sessions/{id}/pending-inputs/{input_id}` discards one that no turn has taken.
+  A stop keeps undelivered messages and lists them in the cancel response; a
+  restart settles a half-delivered one exactly once. At most 20 messages wait
+  per session (HTTP 409 beyond that). Chat channels, the scheduler and bridges
+  still refuse a busy session, and a message sent without shell tools never
+  joins a turn that has them.
+
+- **A session can use its own provider, model and reasoning effort** (#2398).
+  Web: a "Session model" control in the chat; CLI REPL: `/model set <provider>
+  <model> [effort]` and `/model clear`; REST: `GET/PUT/DELETE
+  /sessions/{id}/model`, or `config.model_selection` when creating a session. A
+  selection names only a provider, a model and an effort; the provider must
+  already have credentials on the server (a keyless one, its base URL), and
+  endpoints, keys and headers always come from the server settings, and the
+  process environment is never written. It is checked with the same rules as
+  `PUT /settings/llm` and re-checked at every turn, so a provider whose
+  credentials were removed fails the turn with a recovery hint instead of
+  silently falling back. A provider other than the configured one never inherits
+  the generic `OPENAI_*` fallbacks. Reply metadata, strategy provenance and
+  `llm_usage` record which model the turn actually used.
+
+- **Fork a session from a turn, and compact its context on demand** (#2398).
+  `POST /sessions/{id}/fork` with a `turn_id` (Web "Fork from here", CLI `/fork
+  <turn-id> [title]`) creates an independent session copied through that
+  completed turn; a turn still running is refused with 409. `POST
+  /sessions/{id}/compact` with an optional `focus` (Web "Compact context", CLI
+  `/compact [focus]`) summarises the replayed history when no turn or queued
+  message is active.
+
+- **Standing instructions from `AGENTS.md`** (#2398). An `AGENTS.md` in the
+  runtime root (`~/.vibe-trading`, or `VIBE_TRADING_HOME`) is added to the
+  system prompt of every run, and one in the CLI's launch directory to CLI runs.
+  The text is preference only: it grants no tools, paths or permissions and
+  cannot relax the output rules. Symbolic links, a file at the root of a git
+  work tree and a second copy of the same file are skipped with one warning per
+  process; files are capped at `VIBE_TRADING_INSTRUCTIONS_MAX_BYTES` (default
+  32,768) and marked when truncated.
+
+- **`spawn_agent` delegates one self-contained task to a child agent** (#2398).
+  The child is a fresh agent with its own messages, instrument-identity ledger
+  and no-progress budget, working in `<run_dir>/subagents/<id>/`, the only place
+  it can write or point a `run_dir`. Its tools are the parent's minus
+  `spawn_agent`, `run_swarm`, the shell and background tools, every order or
+  trading-state tool, session-bound tools (goals, autopilot, scheduled
+  research), memory and skill writers, and MCP tools whose server does not
+  declare them read-only, so nesting is one level deep and a trade cannot be
+  delegated. Symbols in the task the parent model wrote are resolved again, not
+  trusted as user statements. The child's usage is charged to the session's
+  research goal as it happens and it stops when that goal's token budget is
+  spent. `SUBAGENT_MAX_ITER` (50) and `SUBAGENT_TIMEOUT` (300 s) bound it; the
+  timeout and a parent stop are cooperative, so a running tool call finishes
+  first. Building the child's tool set takes 0.08–0.17 s (1.31–1.81 s before the
+  branch's last optimisation).
+
+- **The agent can ask a question, show a plan, and return images** (#2398).
+  `ask_user` asks one question with two to four options (free text optional) and
+  pauses the turn as `waiting_user` until the user answers; an answer cannot
+  grant a permission or approve an order. `plan` keeps a visible checklist of up
+  to 12 steps. Both render as cards in the Web chat in all eleven languages and
+  are kept in the session thread. A tool result that lists image files under the
+  allowed roots is shown inline and passed to the model as image input; inline
+  `data:` images are refused.
+
+- **Command hooks and an opt-in OS sandbox for shell tools** (#2398). `<runtime
+  root>/hooks.json` (or `VIBE_TRADING_HOOKS_FILE`, which must sit inside the
+  runtime root) declares Claude-Code-style command hooks for `PreToolUse`,
+  `PostToolUse`, `UserPromptSubmit`, `SessionStart`, `SessionEnd`, `Stop` and
+  `PreCompact`. A hook receives the event as JSON on stdin; for `PreToolUse` a
+  `deny` answer, a non-zero exit or a timeout
+  (`VIBE_TRADING_HOOK_TIMEOUT_SECONDS`, default 10) refuses the tool. Hooks add
+  refusals to the existing gates and can never approve anything those gates
+  refuse; decisions are recorded, redacted, in the thread.
+  `VIBE_TRADING_SANDBOX_ENABLED=1` runs the main agent's `bash` and background
+  tasks under Seatbelt on macOS or bubblewrap, else Landlock, on Linux
+  (`VIBE_TRADING_SANDBOX_BACKEND` picks one): writes are limited to the
+  workspace and the shared temporary directory, credential paths under the
+  runtime root are hidden, and the network is off unless
+  `VIBE_TRADING_SANDBOX_NETWORK=1`. An enabled sandbox with no working backend
+  refuses the command. Off by default for the main agent.
+
+- **An embeddable Python client, `vibe_trading`** (#2398). `from vibe_trading
+  import Client` runs the same session service as the HTTP API:
+  `client.run(prompt)` for one answer, or `create_session` / `send` with a typed
+  event stream (`TextDelta`, `ToolStarted`, `RunCompleted`, …) and
+  `stream.wait()`. It takes credentials from the same configuration as the CLI
+  and server and exposes none; message and session-id checks are the HTTP
+  route's; shell tools need both `ClientSettings(include_shell_tools=True)` and
+  the operator's `VIBE_TRADING_ENABLE_SHELL_TOOLS`. `register_tool` accepts
+  read-only host tools only; names that collide with built-ins, another host
+  tool or a trading tool are refused.
+
+- **`get_market_data(adjustment="raw")` returns unadjusted A-share bars**
+  (#2398). A-share sources served forward-adjusted prices only, so a question
+  about a historical unadjusted high or low was answered with adjusted numbers
+  or by the model writing its own fetcher. The agent tool, `fetch_market_data`,
+  the data gateway and the MCP tool accept `adjustment="raw"`: Tencent,
+  Eastmoney (`fqt=0`), BaoStock (`adjustflag=3`), AKShare and Tushare daily
+  serve raw bars, a source that cannot is skipped as `adjustment_unsupported`,
+  and a returned frame not stamped raw is dropped, so a raw request never
+  returns adjusted prices and says so when nothing can serve it. Raw bars are
+  cached under their own key. Omitting the parameter leaves every request, cache
+  key and output unchanged. Eastmoney and AKShare raw paths are tested offline
+  only.
+
+- **`read_file` pages through long files and selects JSON values** (#2398).
+  `offset` (first line) and `char_offset` (within an over-long line) continue a
+  read from `next_offset`; `pointer` takes an RFC 6901 JSON pointer (`/data/0`)
+  and returns only that value. A pointer that is malformed or names nothing is
+  an error, never the whole document. A partial read says so in structured
+  fields (`truncated`, `returned_chars`, `total_chars`, `returned_lines`,
+  `total_lines`) instead of only appending text. The MCP `read_file` tool takes
+  the same parameters, and a data reference can name a `pointer`.
+
+- **Swarm task options, a `research` preset and cancellation by run id**
+  (#2398). A preset task may narrow its agent's tools with `tools` (`[]` = none;
+  a tool outside the agent's list fails when the run is built). `input_from`
+  keeps `{alias: task_id}` and adds selections `{task, kinds, files}`
+  (`observation` / `calculation` / `analysis`; files as paths or `{path,
+  copy_to, execution}`, where `execution` binds a file to a successful shell run
+  of its current sha256): only the selection reaches the consumer, the full copy
+  stays in `upstream/audit.json`, and a failed selection fails the node instead
+  of falling back to the producer's prose. `research` (collect → analyze →
+  publish) is the 31st preset. Missing required preset variables are refused
+  before any task runs, naming each one and how to pass it;
+  `crypto_trading_desk`, `earnings_research_desk` and `macro_rates_fx_desk`
+  extract a pair, an earnings target or a horizon from the goal when it states
+  exactly one. The new MCP tool `cancel_swarm(run_id)` and `vibe-trading
+  --swarm-cancel` leave a cancellation request beside the run record, which the
+  owning process picks up, so a run started by another process can be stopped
+  (0.1.19's CLI cancel only reached runs in its own process).
+
+- **One local market-data gateway behind every public data read**. Bars,
+  option chains, company/fundamental/news/flow/ownership/SEC readers, the
+  backtest and paper loaders, bundled skill scripts and the agent, swarm and
+  MCP tools now acquire public data through one bounded, in-process gateway
+  (`agent/src/data_gateway/`) instead of each opening its own clients. It
+  holds 4 source slots and 16 pending requests, a 6 s per-source and 15 s
+  per-request budget, an 8 MiB memory and 64 MiB disk snapshot cache under
+  `~/.vibe-trading/cache/gateway` (refused inside the checkout), and learns
+  route health per market and interval on this machine: a failing source
+  cools down exponentially, gets one recovery probe per cooldown, and a
+  partial answer is never cached as complete. Account, position and order
+  calls keep their own authorized broker channels and are not cached. The
+  main API mounts authenticated `/data/*` routes (capabilities, bars, status,
+  SSE subscriptions for bars, US option snapshots and OKX spot quotes, and
+  background scans of up to 10,000 symbols); `vibe-trading data scan` and
+  the `history_data` tool reach the scans. `get_options_chain` now reads
+  Cboe, then Yahoo, and its optional `offset` pages through the whole
+  expiration 60 rows per side. Quotes carry their source time; nothing is
+  labelled realtime or executable. The prompt and tool descriptions point
+  generated Python at the gateway instead of raw `yfinance`/`bash` reads,
+  but this is guidance, not a sandbox: arbitrary user code and third-party
+  MCP servers can still open their own clients. A two-hour soak on one Mac
+  acquired all 5,224 SH/SZ A shares with zero failed symbols while serving
+  64 subscription topics, and still logged three timed-out cold requests.
+  Limits are per process (`VIBE_GATEWAY_*`); see
+  `agent/src/data_gateway/README.md`.
+
+- **Resumable historical datasets with a disk quota** (Settings → Historical
+  data storage, `/history-storage`, `vibe-trading data history`, the
+  `history_data` agent/MCP tool and `/data/history/*`). A job is planned
+  before it downloads, routed through the market's existing source chain
+  (`source=auto`, or a pinned source), split into chunks (one year of daily
+  bars, 52 weeks, five years of monthly bars; at most 4,096 chunks and 100
+  symbols per job, 32 jobs per store) and stored as SHA-256-checked gzip
+  JSONL under `~/.vibe-trading/datasets/history`. Defaults are a shared
+  256 MiB quota and 30 unused days of retention; pinned or active datasets
+  are never evicted. One worker serves up to four jobs, turning over after
+  each chunk, so a five-year download does not block the queue. Transient
+  failures retry on their own (30 s doubling to 300 s), and unfinished work
+  resumes when the application reopens; Pause wins over both. A chunk whose
+  source switches currency, adjustment or volume unit is refused. US, HK,
+  Canada, UK and Japan chunks are checked against an exchange calendar
+  (`exchange-calendars`: XNYS/XHKG/XTSE/XLON/XTKS, including DST, half-days
+  and the HK lunch break); a finished job reads `complete` only with that
+  proof and `downloaded` otherwise, and every row page carries per-symbol
+  source, currency, adjustment, volume unit and timezone. Nothing downloads
+  while the application is closed.
+
+- **Taiwan (TWSE / TPEx) backtests** (#2174, #2175, thanks @captjc9012).
+  `2330.TW` and `6488.TWO` route as `taiwan_equity` through Yahoo, then
+  yfinance, then local, and run on a new `TaiwanEquityEngine`: long-only
+  (`allow_short` is refused), 1,000-share board lots with odd lots refused,
+  the ±10% band rounded onto the stock or ETF tick table (a 40.60 reference
+  gives 44.65 / 36.55, the exchange's own worked example), 0.1425% brokerage
+  times a configurable `tw_fee_discount` with a NT$20 minimum, and a
+  sell-leg tax of 0.3% for stocks and 0.1% for ETFs. Shares bought on one
+  bar may be sold on the next. The band is checked against the actual fill
+  price, slippage included, and intraday intervals are refused because the
+  rules need a daily reference. A line must be declared in TWD: Yahoo
+  quotes some TWSE ETF lines in other currencies (`00625K.TW` in CNY,
+  `00636K.TW` in USD), and those are refused instead of being priced as
+  New Taiwan dollars. Not modelled: the day-trade tax, T+2 cash,
+  the bond-ETF tax exemption, the first five listing days without a limit,
+  and the different limits of leveraged, inverse and foreign-underlying ETFs.
+  Identity, symbol search, the positions tab and source-priority settings
+  know both suffixes in all eleven languages.
+
+- **European listings as market data** (#2303, thanks @VfourTwenty). Yahoo's
+  `.DE`, `.PA`, `.AS`, `.MI`, `.SW` and `.WA` spellings (Xetra, Euronext
+  Paris and Amsterdam, Borsa Italiana, SIX, Warsaw) route as `europe_equity`
+  through Yahoo then yfinance. Each venue's declared currency is required:
+  EUR for the four euro venues, CHF for SIX, PLN for Warsaw; a USD or GBP
+  line on the same venue is refused rather than booked in the home
+  currency. Backtests on these codes are refused with a message saying the
+  execution rules are not implemented.
+
+- **Japanese listings as market data**. Four-character Tokyo codes
+  (`7203.T`) route as `jp_equity` through Yahoo then yfinance, must be
+  declared in JPY, and verify history coverage against the XTKS calendar.
+  Backtests on them are refused the same way as European codes.
+
+- **Cited excerpts from an SEC filing** (#2406, thanks @zhiwuyazhe-fjr).
+  `get_sec_filings` (agent and MCP) takes an `accession_number` from the
+  filing index, and optionally an `item` such as `1A` or `2.02`, and returns
+  up to four passages per page from that filing's HTML primary document,
+  each with the form, filing date, accession and document URL to cite;
+  `offset` continues through the document. Passages keep whole sentences,
+  hidden inline-XBRL and printed page footers are skipped, and only an
+  official `sec.gov/Archives` HTML document up to 12 MiB is read, with
+  redirects refused. A read failure still returns the filing citation.
+
+- **NIFTY 100 is an Alpha Zoo benchmark universe** (#2352, thanks @Jampip;
+  #2397, #2407, thanks @cgycorey). `alpha bench` and `alpha compare` accept
+  `--universe nifty100` from the CLI, the `alpha_bench` / `alpha_compare`
+  agent tools, the REST bench and compare routes and the Web universe
+  selector, and an `equity_in` factor now opens its bench on NIFTY 100.
+  The roster comes from NSE's official CSV, with the NSE Indices mirror as
+  the only fallback. It must hold exactly 100 distinct symbols, all `EQ`
+  when the file has a Series column, or loading stops: no smaller or
+  hand-picked list is used instead. Prices go through the shared
+  market-data loader chain as `.NS` symbols. The current NSE Industry column
+  becomes the `sector` tag only when at least 90% of names have one (the
+  S&P 500 gate). A missing VWAP cell is filled with the labelled OHLC4
+  approximation `(open + high + low + close) / 4`, and only when all four
+  prices were observed. `_meta` records the roster's source URL, SHA-256 and
+  retrieval date, missing names, per-field gaps, price sources and VWAP
+  provenance. Membership is current, not point-in-time, so results are
+  survivorship-biased and say so (`survivorship_bias: true`). The
+  availability contract reports the market as equity / XNSE / INR /
+  Asia/Kolkata (#2397); before that follow-up it read unknown, in UTC. The
+  CLI, tool schemas, alpha-zoo skill and the single-asset hint in all
+  eleven locales now name the three bench universes (`csi300`, `sp500`,
+  `nifty100`), and the stale "universe not yet implemented" notes are gone
+  (#2407).
+
+- **Backtest metrics describe the shape of the return distribution** (#2264,
+  thanks @he-yufeng). `calc_metrics`, and so every run's `metrics.csv`, adds
+  `omega_ratio` (per-bar gains over losses at a 0 threshold), `tail_ratio`
+  (95th-percentile return over the magnitude of the 5th), `return_skew` and
+  `return_kurtosis` (excess). A ratio whose denominator is empty is `None`,
+  as `profit_factor` is. Skew needs at least 3 returns and kurtosis 4,
+  otherwise they are `0.0`, as are both moments on a non-finite equity path.
+  A run with no return sample reports both ratios as `None` too.
+
+- **Risk X-Ray lists the deepest drawdown periods** (#2207, thanks
+  @he-yufeng). Run Detail → Portfolio Studio → Risk X-Ray, the saved
+  `risk_xray.json` / `risk_xray.md` and the `portfolio_risk_xray` agent and
+  MCP tool now carry `drawdown.episodes`: up to five deepest drawdowns with
+  peak, trough, recovery and duration, plus a drawdown still open at the end
+  of the window even when it is not among the five. The model is the
+  constant-weight basket, not account NAV; durations count observed bars,
+  not calendar days. A missing interior return or non-positive or
+  non-finite model wealth makes the periods unavailable (with a reason)
+  rather than an empty list. A value within a relative `1e-12` of the
+  running peak counts as recovered, declared as `recovery_rtol`. A
+  maintainer follow-up labels the open episode "Ongoing drawdown period:
+  maximum decline …" in the report and all eleven locales, because its depth
+  is the episode's maximum, not the decline at the window's end.
+
+- **`paper_trade_reconcile` audits a paper-trading result from its own
+  ledger** (#2197, thanks @he-yufeng). The new agent and MCP tool takes the
+  initial `{cash, positions}` and a successful `paper_trade_step` document,
+  replays the fills in Decimal arithmetic and checks each fill's fee, cash,
+  position quantities and average cost, cn_a T+1 availability, `end_state`
+  and every NAV row's `nav = cash + position_value`. Mismatches come back as
+  `reconciled: false` with field-level issues. It fetches no data, reads no
+  broker and writes nothing, so it cannot re-price `position_value`,
+  recompute the state hash or engine fingerprint, or detect duplicate fills;
+  those are listed under `not_verified`. A maintainer follow-up treats a
+  nonzero holding left in `end_state` after the replay sold it all as a
+  quantity mismatch.
+
+- **Five-minute paper sessions can fill part of an order** (#2128, thanks
+  @shadowinlife). `fill_model="volume_share"` with an optional
+  `order_volume_ratio` in (0, 1] (default 1.0) opts a cn_a `5m` step into
+  the new `pt-v1.3` contract. Each order is capped independently at
+  `floor(volume × ratio / lot) × lot` shares, never against a shared bar
+  budget, so two orders can together exceed a bar's volume. A market order
+  caps on the whole continuous session's volume, fills what fits and
+  cancels the rest as `canceled_after_volume_cap`; a limit order caps bar
+  by bar and rests until it fills or the session ends. Each fill is booked
+  and charged on its own, so a two-fill order pays two minimum commissions
+  (JoinQuant charges one per order; disclosed). Under this model a sell
+  whose fee would leave cash negative is rejected `insufficient_cash`. The
+  result adds `order_states` (one row per order with `status`, `amount`,
+  `filled`, `price`, `side`), and `filled` (partial, still active) is now
+  reachable. The rule set is `pt-rules-v5`; the engine fingerprint also
+  covers the ratio. Daily steps and calls that omit the new fields are
+  byte-identical to pt-v1.1/pt-v1.2. A JoinQuant parity table with its
+  remaining gaps is in the paper-trading README.
+
+- **OpenAlgo read-only connector** (#2214, thanks @Mystery01092000). The
+  20th broker connector reads funds, holdings, net positions, orders,
+  trades, quotes and history from a self-hosted OpenAlgo server with its API
+  key, through the `openalgo-live-rest-readonly` profile (`positions.read`,
+  `orders.read`, `quotes.read`, `history.read`). Plain `http` is accepted
+  only for a loopback host; anything else needs `https`. Every book says
+  whether the server answered in analyzer (sandbox) or live mode, and a read
+  that combines two books refuses if the mode changed in between. Order
+  placement and cancellation refuse before any network call, and the
+  connector never calls the analyzer toggle. `account.read` is withheld,
+  because OpenAlgo's funds are margin limits rather than cash or net
+  liquidation, so OpenAlgo is not a Portfolio source.
+
+- **Research Lab: cost and walk-forward studies on a finished backtest's
+  sealed inputs** (#2260, #2298, #2335, #2342, #2365, #2371, #2374, #2377,
+  thanks @he-yufeng; #2384, thanks @MuggleJinx; #2390, thanks @chuenchen309;
+  #2402, thanks @marroxo, closes #2401; #2262, thanks @b84330808). A new
+  Analysis → Research Lab page (`/research-lab`), `vibe-trading research-lab`
+  CLI, `/api/research-lab/*` routes and an agent/MCP `research_lab` tool run
+  the same persisted jobs. A study copies the run's exported OHLCV, strategy
+  and run-card manifest and refuses any file whose hash changed, so no model,
+  broker or price-provider call is made. `costs` re-runs the ordinary engine
+  for up to 20 fee-multiplier / extra-slippage scenarios and reports
+  break-evens only as observed sign-change brackets; options runs accept fee
+  scenarios but refuse extra option slippage. `walk-forward` selects among at
+  most 12 constructor-parameter candidates on training Sharpe or return over
+  at most 12 folds, hashes the selection before testing, starts every test
+  flat with entry and exit costs, and reports an optional final holdout
+  separately; options-portfolio runs are refused. The evaluation calendar is
+  the source run's manifested equity dates: earlier prices stay available
+  for indicator warm-up but are never scored (#2298), and every trial must
+  return equity for exactly its planned dates. Replays keep saved prices at
+  full precision (#2377), the external benchmark's saved opening and closing
+  prices (#2342; older runs replay without it and cannot verify the original
+  benchmark), and the source calendar's timezone, so a snapshot that spans a
+  DST change replays instead of being refused (#2402). A trial whose
+  annualised return overflows to infinity now completes without that metric
+  (#2390). `replay` checks saved runs against 20 financial task cases plus the
+  identity case; `--bindings` input is validated per entry with a JSON error
+  (#2384), and a batch reports `evaluation_status` with CLI exit 0 (all
+  pass), 2 (incomplete, nothing failed) or 1 (#2371). Completed walk-forward
+  jobs export `?format=oos_equity_csv` (#2335) and a per-fold audit
+  `?format=folds_csv` (#2365) beside the JSON report. The API runs at most
+  two jobs at once (a third gets 429); the catalog skips a run with malformed
+  saved metadata instead of failing (#2374); a job whose worker exited after
+  writing its report is recovered as completed (#2260), otherwise shown as
+  interrupted, and on Windows that owner check no longer raises or ends the
+  live owner process (#2262; the same check serves queued history
+  downloads). This isolates parameter selection; it does not prove that the
+  user's strategy code is causal inside a window.
+
+- **Compare and export research artifact revisions** (#2168, #2170, #2189,
+  thanks @he-yufeng). Two revisions of one series can be compared through
+  the `compare_research_artifact_revisions` agent tool, `vibe-trading
+  research-artifact compare`, `GET /api/research-artifacts/{id}/compare` and
+  the Research Artifacts page: content changes as a unified diff capped at
+  400 lines (line endings are shown when the two revisions use different
+  newline styles), evidence added / removed / reordered, and changed metadata.
+  `research-artifact export` and `GET .../export` write the whole series, or
+  with `--from-revision-id` / `--to-revision-id` one comparison, as JSON or
+  Markdown with no timestamp in the content and its SHA-256; the Web page
+  downloads both. Revision content is placed verbatim in a fence longer than
+  any backtick run it contains, and metadata is escaped onto one line, so
+  stored Markdown or HTML cannot change the export's structure. Empty
+  revision ids are an error in the CLI as they are over the API (an unset
+  shell variable no longer turns a comparison into a series export).
+  Comparing and exporting do not revalidate research.
+
+- **Structured financial facts as research artifacts** (#2164, thanks
+  @zeus229). `save_financial_research_artifact` stores issuer statement facts
+  in a `financial-facts/v1` envelope as an ordinary versioned revision: each
+  fact names its metric, duration or instant period, scope, definition,
+  value, currency, unit, source id and section, and a `verified` / `partial`
+  / `unavailable` status. At most 1,000 facts; sources must be HTTPS; a
+  `verified` fact needs a value, provenance and a unit, plus a currency unless
+  the unit is clearly non-monetary; duplicate fact identities are refused;
+  sources are linked into the revision's evidence. The agent loads the
+  `financial-facts` skill only when such output is explicitly requested.
+  Validation is structural: `verified` is the author's assertion, not an
+  audit of the cited filing.
+
+- **Implied-volatility surface grid and slice diagnostics** (#2172, #2186,
+  #2209, thanks @he-yufeng). `quantlib.volatility.implied_volatility_surface`,
+  `POST /options/volatility-surface` and an Options Lab panel turn up to 400
+  entered strike / expiry / IV observations into a grid of at most 400
+  points, interpolating IV linearly in log-moneyness within an expiry and
+  total variance between adjacent expiries, labelling each point observed or
+  interpolated, and refusing extrapolation and duplicate quotes. Strike
+  coverage is checked only on the slices a requested expiry actually uses,
+  and log-ratio and variance arithmetic refuse overflow instead of returning
+  inf or a rounded-to-zero variance. `diagnose_iv_surface` and `POST
+  /options/volatility-surface/diagnostics` rebuild European BSM call prices
+  from the observed slices and report vertical-spread and butterfly
+  violations within each expiry (all counts, first 20 findings); the route
+  rejects non-finite numbers, numeric strings, booleans and extra fields. It
+  does not check calendar spreads, inspect interpolated points or certify a
+  surface as arbitrage-free, and no market data is fetched.
+
+- **Options Lab compares strategies on one grid** (#2199, #2201, #2242,
+  #2318, #2319, #2349, #2434, thanks @he-yufeng). `options_payoff`, its MCP
+  tool and `POST /options/payoff` accept `label` and up to five named
+  `alternatives` priced on the same assumptions in one call, returning each
+  alternative's result and, when a stock position gives a return
+  denominator, cap / floor / entry-cost return comparisons (numeric ordering,
+  not a recommendation); one failed alternative keeps the others. They also
+  take `underlying_qty` for a covered call or collar (shares =
+  `underlying_qty × multiplier`, included in P&L, bounds and portfolio delta;
+  no stock fees, funding or dividends), `price_as_of`, and up to 501
+  `expiry_spot_values` for exact expiry P&L and return rows. A new
+  `options_strategy_compare` tool (agent, MCP `compare_options_strategies`,
+  `POST /options/strategy-compare`) prices two to four strategies, with the
+  same shared stock position, on one spot grid of at most 201 points and
+  returns expiry and scenario P&L deltas against a chosen baseline (#2434
+  added the shared stock). In Options Lab, saved alternatives are overlaid on
+  the payoff chart (closes #2241), a pair can be compared as a delta matrix,
+  and the analysis (`vibe-options-analysis-v1` JSON, long-form CSV including
+  alternatives and comparisons) and the comparison
+  (`vibe-options-strategy-comparison-v1`) export without timestamps.
+
+- **Copy a prompt you sent with one click** (#2383, thanks @Hazenix; closes
+  #2382). User messages in the chat now carry the same copy button as
+  assistant answers, so a long prompt can be reused without selecting text by
+  hand. It uses the existing clipboard path (Clipboard API, then a hidden
+  textarea fallback) and its translated labels. The button is always visible
+  on narrow screens and appears on hover or keyboard focus from the `sm`
+  breakpoint up; the bubble reserves end padding so it never covers text.
+
+- **Risk X-Ray explains portfolio volatility by holding** (#2204, thanks
+  @he-yufeng; closes #2203). The tool response and the JSON/Markdown reports
+  gain a per-asset `risk_contribution` (annualised decimal volatility) and
+  `contribution_pct` (percentage points), computed as
+  `w_i · Cov(r_i, r_p) / σ_p` on the report's own return sample and signed
+  exposure, so the rows sum to total volatility, not to return. A hedge can
+  contribute a negative share; zero variance or too little data leaves the
+  row explicitly unavailable instead of zero. Reports written before 0.1.20
+  simply lack the section.
+
+- **A five-minute paper step can replay a caller's cancellation schedule**
+  (#2210, thanks @he-yufeng). Behind an additive `pt-v1.4` contract, a
+  stateless 5m A-share step accepts caller-supplied order ids and a cancel
+  schedule ("leave this limit resting until 09:40, then cancel what
+  remains"). Executed shares and fees stay booked, the canceled residual
+  stops matching, and request-time receipts are reported apart from final
+  order states (`pending_cancel` until the day settles). Cancellation is
+  applied before matching at the same bar-end label; this is a batch model
+  and does not claim a real venue could undo a fill inside the interval.
+  Duplicate or unknown ids are refused before any data is fetched; requests
+  without the new fields keep their earlier contract versions.
+
+- **`get_market_data` hands over a CSV of exactly what it returned**. With a
+  run workspace, each fetch also writes a CSV of the served rows with their
+  source, currency and adjustment provenance, so a script reads the same
+  bars instead of fetching again; `export_csv: false` opts out, a direct
+  caller without a workspace gets none, and an export outside the authorized
+  workspace, through an escaping symlink or over a file that changed since
+  is refused. Large responses also carry a summary computed over every row
+  (with gaps and sequence defects shown, and samples never presented as
+  consecutive coverage) instead of only a sample.
+
+### Changed
+
+- **Each session's conversation is one `thread.jsonl`; old sessions convert on
+  first open** (#2398). Every user message, model response, tool call and
+  result, injected note, compaction and turn boundary is appended, fsynced and
+  numbered under a cross-process lock. The next turn replays that thread, so a
+  Web or CLI follow-up now sees earlier tool calls and their results, sized by
+  the model's context budget and compacted when large. In 0.1.19 a Web turn saw
+  only earlier text messages trimmed to 12,000 characters, and a CLI turn only
+  the last six text messages. CLI turns that belong to a session are recorded
+  and replayed the same way as Web turns, and Web history is rebuilt from the
+  thread (`GET /sessions/{id}/thread`, paged by sequence, at most 500 items per
+  page); an interrupted or cut-off turn is labelled. A 0.1.19 session is
+  converted the first time anything opens it (or all at once with the new
+  `vibe-trading sessions migrate`): `thread.jsonl` is published atomically and
+  `thread_migration.json` marks it done. The converted turns keep their text and
+  the tool trail 0.1.19 stored (tool names, arguments and short previews), not
+  full tool results. `messages.jsonl` is left in place but no longer written.
+
+- **The session event stream uses an item/run vocabulary** (#2398). `GET
+  /sessions/{id}/events` streams `item.started` / `item.delta` /
+  `item.completed` (with a `kind` such as `text.delta`, `tool.started`,
+  `tool.completed`, `context.compacted`) and `run.started` / `run.completed` /
+  `run.failed` / `run.cancelled` / `run.waiting_user` in place of 0.1.19's
+  `text_delta`, `tool_call`, `tool_result` and `attempt.*` events; an
+  interrupted turn ends as `run.failed` carrying its status. The thread sequence
+  is the resume cursor: `Last-Event-ID: item-42` replays completed items from
+  `thread.jsonl`. The Web UI and the OpenBB bridge read the new stream; `GET
+  /sessions/{id}/messages` still returns messages, now projected from the
+  thread.
+
+- **One live session service per runtime root** (#2398). `vibe-trading serve`
+  and a `vibe_trading.Client` take an exclusive OS lock on
+  `<sessions>/.service.lock` before opening the session service, because
+  starting a service marks every unfinished turn on disk interrupted: a second
+  server or client on the same root used to interrupt the first one's live
+  turns. The second owner is now refused with a message naming the lock; use
+  another `VIBE_TRADING_HOME` to run two.
+
+- **Swarm nodes run as child agent turns** (#2398). Each preset node is an
+  isolated agent turn with its own thread (`swarm/worker.py` is gone), so nodes
+  go through the same tool policy, instrument-identity, write-target and
+  tool-call-markup checks as the main agent. Within a node a successful
+  identical read-only call is reused instead of repeated, also across a retry; a
+  retried node resolves instruments afresh; a node still running at the layer
+  deadline is recorded as an unknown outcome and resuming over it is refused;
+  usage of a run that continues after `run_swarm` returns its id is charged to
+  the originating goal and run. A node whose turn delivered a degraded answer
+  (an unwritten target file, say) is recorded incomplete. Order-placing and
+  trading-state tools are dropped from a node's tools even when a preset lists
+  them.
+
+- **Swarm node shell commands are confined to the node's workspace by default**
+  (#2398). A real-model run let a node `cd` into the code checkout and `pip
+  download` there, leaving 230 files in the working tree; `background_run` even
+  started in `agent/`. `VIBE_TRADING_SWARM_SHELL_SANDBOX` (`auto` default,
+  `required`, `off`): `auto` runs a node's `bash` and `background_run` inside
+  the OS sandbox when one works on the host (Seatbelt on macOS; bubblewrap, else
+  Landlock, on Linux, which also works in the Docker image without extra
+  privileges), with the node workspace and the shared temporary directory as the
+  only writable places, credential paths hidden and the network off unless
+  `VIBE_TRADING_SANDBOX_NETWORK=1`. With no working backend (Windows, for
+  example) commands run unconfined but inside the workspace, a warning is logged
+  once and each result carries `"sandbox": "unavailable"`; `required` refuses
+  instead, and so does `auto` when `VIBE_TRADING_SANDBOX_ENABLED=1`. `off`
+  restores 0.1.19's behaviour.
+
+- **Swarm handoff carries the files and calculations upstream nodes produced**
+  (#2398). A consumer received only the producer's summary and the evidence
+  index. It now also gets every file the producer's tools wrote in its
+  workspace, copied by sha256 into `upstream/files/` and listed with source
+  task, producing call, path and size (text credential-redacted, symlinks
+  refused, at most `SWARM_HANDOFF_MAX_FILE_BYTES`, default 64 MiB, in total;
+  anything not copied is listed as unavailable), plus each successful shell
+  command and its output, the arguments a `quantlib_call` ran with, failed calls
+  as diagnostics (never as evidence), and the gaps upstream nodes reported, all
+  the way down the chain. A file is handed on only when every call that could
+  have written it succeeded, so the partial output of a failed tool or
+  background task becomes a listed gap. Observations a tool saved under a nested
+  `run_dir` are found, and a corrupt inherited `index.json` loses only the
+  inherited part instead of the producer's own observations (or, for a JSON
+  array, crashing the consumer).
+
+- **Shorter default answers** (#2398). The system prompt now separates a
+  question (answer it with the evidence it needs, then one line of possible next
+  steps) from an explicit research, backtest or report task (run the full
+  workflow). A comparison defaults to the period change, high and low, as-of
+  date and source; drawdown, attribution and other extras come only when asked.
+  Before each batch of tool calls the agent writes one short line of commentary,
+  shown in the chat. Workflow detail moved out of the prompt into skills loaded
+  on demand (`financial-facts`, `quantlib-index`, `trading-plan`). Optional
+  mid-turn and wrap-up nudges exist behind `VIBE_TRADING_MID_TURN_NUDGE_ROUNDS`
+  and `VIBE_TRADING_WRAP_UP_NUDGE_REMAINING`, both off (0) by default.
+
+- **Write tools no longer hold a turn past the tool timeout; order tools are
+  never cut loose** (#2398). In 0.1.19 `VIBE_TRADING_TOOL_TIMEOUT_SECONDS`
+  (default 1800) stopped only read-only tools, and a write tool only produced a
+  warning. It now ends the wait for every tool except order tools: a write tool
+  that runs past it (a long backtest, say) returns `tool_outcome_unknown` with
+  `retryable: false` and a request to check the external state before retrying,
+  while its worker may still finish; a stop does the same. Tools that place or
+  cancel orders keep their broker-side timeout and are always waited for.
+
+- **The agent kernel is rebuilt in layers** (#2398). `src/kernel/` holds the
+  generic loop, tool runner, contracts and events, kept free of product code by
+  an import test; `src/agent/runtime.py` composes it; `src/product/` holds
+  Vibe-Trading's rules (instrument identity, tool policy, replay, artifacts,
+  goals, usage, pacing, write targets, skills and instructions); `src/session/`
+  owns the thread, replay, queued input, compaction, attempts and restart
+  recovery. The CLI's `cli/_legacy.py` (6,800 lines in 0.1.19) is split into
+  `cli/commands/*` with no command or flag removed (the parser is pinned as data
+  by a snapshot test). Every provider quirk (official hosts for top-level
+  `reasoning_effort`, MiniMax's minimum and Kimi's forced temperature, the
+  Moonshot user agent, per-model capability overrides, model-name inference) is
+  now a field in `src/providers/llm_providers.json` and code branches on
+  `backend`, never on a provider name; constructed clients and capability
+  answers are unchanged.
+
+- **Answers are no longer rewritten, redacted or held back by the grounding
+  gate**. The final-answer figure gate that 0.1.19 ran on every reply is gone
+  from the runtime: no module under `agent/src` imports it, so there is no
+  ```` ```figures ```` block to declare, no correction round, no `（略※）`
+  redaction, no canned safe fallback and no "checking the figures" line (the
+  `grounding_status` event is no longer emitted); the answer streams as the
+  model writes it. Tool calls are still checked against the instruments the
+  run has resolved (`src/product/identity/`). The figure checks moved to
+  `agent/evals/grounding` as offline diagnostics that cannot change an answer;
+  at HEAD only the test suite imports them, and the run harness now reports a
+  current run with no `grounding_evidence.json` as not evaluable rather than
+  invalid. Fixes made to those checks just before the move are kept there:
+  bare five-digit document integers bound to their exact source quotation
+  (#2192, thanks @Jackzigen; closes #2126), percent columns under a header
+  wrapped onto its own `(%)` line when the numeric block below is aligned
+  (#2185, thanks @Jackzigen; closes #2149), and unit-bearing field names such
+  as `revenue_usd_bn` and full English magnitude words.
+
+- **One provider catalog drives Agent, CLI, Web settings, Swarm and Desktop**.
+  `agent/src/providers/llm_providers.json` is the single list the runtime,
+  CLI setup and onboarding, the Settings catalog, Swarm run metadata and the
+  Desktop credential allowlist read (Desktop bundles the same file), and
+  each client builds its model from one immutable settings snapshot.
+  `VIBE_TRADING_DISABLE_HTTP_PROXY` now also sends the native DeepSeek and Anthropic adapters direct (in 0.1.19 it covered
+  OpenAI-compatible requests only), and Settings' live model list honours it
+  too: before, the provider key was sent through an ambient proxy even with
+  proxies disabled (#2236, thanks @he-yufeng; closes #2235). The
+  OpenAI-compatible, native DeepSeek and native Anthropic clients refuse a
+  redirect to another scheme, host or port ("Cross-origin provider redirect
+  refused. Configure the final provider base URL explicitly.") before the key
+  or request body is forwarded. A Copilot token supplied in settings now
+  reaches the SDK request itself, not only the adapter that holds it.
+
+- **Native Anthropic calls default to a 16,384-token output budget**.
+  `ANTHROPIC_MAX_TOKENS` was unset by default, leaving the limit to
+  LangChain's recognition of the model alias; it now defaults to 16384
+  (thinking included). Set it lower for older models with a smaller output
+  limit, or higher for long reports.
+
+- **Settings can check for a newer version, and Desktop can install a signed
+  one**. Settings → Software updates has a **Check for updates** button. On
+  Web it calls `GET /api/system/update`, the CLI's read-only PyPI check, and
+  shows the update step for the installation type (pip, container, source or
+  Desktop); it never runs pip inside the server. A packaged Windows Desktop
+  build with a configured feed adds **Update and restart**: the installer must
+  be strictly newer, match the feed's SHA-256, carry a valid Authenticode
+  signature from an allowlisted publisher certificate and the advertised
+  product version, and is re-hashed just before launch; the owned backend is
+  stopped first and a recovery journal reports an interrupted update on the
+  next start. The checked-in `desktopUpdates.feedUrl` and publisher allowlist
+  are empty, so the updater stays disabled until a distributor configures
+  them, and Desktop 0.3.0 has no update entry: the first update-capable build
+  (0.3.1) must be installed by hand. Strings are in all eleven locales.
+
+- **A backtest refuses a code no market rule recognises instead of running it
+  on A-share rules**. The engine's trading rules are chosen from the code,
+  and a code no routing rule matched (`BHP.AX`, `BRK.B`, a bare HK `00700`)
+  fell through to the A-share default: a local dataset under `local:BHP.AX`
+  loaded and ran with T+1, the ±10% band, 100-share lots and CNY, and under
+  `yfinance` the same codes ran on US rules. Both runs succeeded. The config
+  check now refuses such a code before any data is fetched and names the
+  suffixes it understands; a bare six-digit code (`600519`) and Yahoo's
+  `600519.SS` are still read as mainland listings. `get_market_data` and the
+  gateway likewise answer `unsupported_market` for such a symbol instead of
+  sending it to Tushare.
+
+- **A benchmark is bought at the first evaluated open, the way the strategy
+  is**. The equal-weight basket ran from each bar's previous close, so with a
+  warm-up boundary (`evaluation_start_date` or `warmup_bars`) it was credited
+  with the move from the last warm-up close; a declared external benchmark
+  started at the first evaluated close and missed that bar's move. Both now
+  buy at the first evaluated open (each basket symbol at its first traded
+  open in the window, or that bar's close when it has no usable open) and
+  hold to the last close. On a 20/60 SMA run on AAPL.US over
+  2024-01-02..2025-12-31 the basket moves from 42.54% to 46.64%, excess
+  return from 22.53% to 18.43% and the information ratio from 0.236 to
+  0.172; strategy metrics are unchanged. Runs without a warm-up boundary
+  also move, by the first bar's open-to-close.
+
+- **Stooq is out of the default US chain** (#2442). stooq.com now answers
+  every scripted client with a JavaScript proof-of-work page instead of CSV,
+  so US bars go Yahoo → Sina → Eastmoney → yfinance → …; `source="stooq"`
+  stays registered and names the refusal. The weekly loader-health lane
+  also stopped failing on things the provider did not do: a venue that
+  refuses the runner's region (HTTP 451 together with "restricted location",
+  Binance from GitHub's US runners) is reported as `region_blocked` with its
+  evidence and does not fail the lane, while any other failure still does;
+  and AKShare is canaried on Chinese futures (`RB0.SHFE`, via Sina) because
+  its A-share path is the Eastmoney host that rate-limits a runner IP after
+  the `eastmoney` canary's single request.
+
+- **RSI and Bollinger Bands follow the textbook definitions** (#2393, thanks
+  @aloneangel45). The `technical_indicators` tool (agent and MCP) and a
+  paper-trading strategy's `ctx.rsi()` / `ctx.bollinger()` computed RSI
+  with pandas' adjusted exponential mean and Bollinger Bands with the sample
+  standard deviation. RSI now seeds Wilder's average with the simple mean of
+  the first 14 changes and smooths recursively, the shadow account's own
+  implementation; on the classic 15-bar worked example it reads 70.46
+  instead of 71.80, and on the 21-bar series in the tests 28.98 instead of
+  18.82. The gap is widest on short histories. Bollinger Bands use the
+  population standard deviation (`ddof=0`), so at the default 20 bars each
+  band sits about 2.5% closer to the middle (√(19/20)): on closes 1…20 the
+  upper band is 22.03, not 22.33. A dated bar with a missing close is kept
+  as a gap instead of being dropped, so RSI skips that change without
+  joining the prices around it, and Bollinger Bands are `null` while a gap
+  is inside the 20-bar window. RSI on perfectly flat prices still reads
+  100 in the tool and stays undefined in the shadow account.
+
+- **The sidebar session list stops jumping and no longer undoes a rename or
+  delete** (#2213, thanks @alexwan02; closes #2212). Switching sessions
+  re-listed `/sessions` every time, and each reload drew skeleton rows over
+  the list already shown. The list, its loading phase and rename/delete now
+  live in one store: the sidebar re-lists on mount, on window focus and once
+  for a session id it does not know, so switching between listed sessions
+  makes no request, and only the very first load shows a skeleton. The chat
+  page adds the session it creates (or forks) to the list directly and
+  refreshes after auto-titling. A list response that left the server before a
+  local rename, delete or new session is discarded and asked for again; a
+  maintainer fix the day before had already stopped such a stale response
+  from bringing back a deleted session or an old title.
+
+- **New runtime dependency: `exchange-calendars`** (`>=4.13.2,<5`, locked at
+  4.13.2 with `korean-lunar-calendar` 0.4.0, `pyluach` 2.3.0 and `toolz`
+  1.2.0, in `pyproject.toml`, `agent/requirements.txt`, the hash lock and the
+  Windows desktop lock). The market-data gateway uses it to check fetched
+  bars against the exchange's session grid and to answer a short window that
+  holds no trading session without a fetch. No runtime dependency was removed
+  and no existing minimum version changed in this release; the Web frontend's
+  `package.json` and lock are unchanged, and there is no security-motivated
+  bump. The `dev` extra adds `pytest-xdist>=3.5`, `pytest-rerunfailures>=14`
+  and `setuptools>=61`.
+
+- **CI runs the Python suite in parallel, with a fast path for README-only
+  changes** (#2329, #2356, #2441). A new scope job classifies the diff: a
+  change that touches only root `README*.md` files and images under `assets/`
+  (not the desktop icon `assets/icon.png`, not a symlink or mode change) runs
+  a README check that renders every root README and fails on a missing local
+  link or image, plus the repository safety gates; any other change, a
+  manual dispatch or an undeterminable base runs the full matrix. Required
+  check names still report on both routes. The Python legs now run
+  `pytest -n auto` without coverage (nothing consumed it: `fail_under = 0`,
+  no upload), with a 15-minute limit for both versions, replacing serial
+  runs that took 17–18 minutes on 3.14 and 28+ on 3.11 and had been raised to
+  30 minutes for 3.11 in #2356. A failed test is rerun up to twice, so a
+  test that fails once and then passes no longer turns a PR red; reruns
+  remain listed in the summary. Three tests were fixed for these runs:
+  fixed parametrize ids (a `time.time()` id made xdist workers collect
+  different tests), a swarm metadata test that leaked a real
+  `risk_committee` run into later tests, and a 0.5s tolerance between two
+  attempt clocks (CI measured 0.0226s against a 0.01s bound).
+
+- **The wiki deployment credential is scoped to a `wiki-production`
+  environment** (#2289). The Cloudflare Pages deploy job now runs in that
+  GitHub environment, so its secret is no longer available to other jobs.
+  A fork that deploys the wiki must define the environment and its secret.
+
+- **Alpha Zoo factors emit nothing until they have their full history, and
+  18 GTJA alphas use the report's original windows**. Every bundled alpha now
+  has a source-pinned minimum-history contract
+  (`src/factors/warmup_contracts.json`: an n-row operator adds n−1 bars to
+  its input history, a delay adds its lag), 211 alpha files declare the
+  reconciled `min_warmup_bars`, and `Registry.compute` blanks the first
+  `min_warmup_bars − 1` rows of every alpha's output. Before, `min_warmup_bars`
+  was metadata nothing trimmed, so many alphas produced values from partial
+  windows inside their own warm-up, and `dropna()`-based analysis consumed
+  them. GTJA 191 alphas 25, 26, 27, 30, 33, 39, 45, 56, 61, 64, 74, 75, 77,
+  91, 92, 98, 149 and 164 drop the shortened windows they used for warm-up
+  feasibility (alpha 33: 240/20-day sums instead of 60/20; alpha 25: a
+  250-day return sum instead of a 60-day cap) or fix their missing-data
+  handling; alphas 27 and 30 use the report's `0.9^age` weighted moving
+  average instead of a linear decay, alpha 30 requires observed `mkt_ret`,
+  `smb` and `hml` panels instead of falling back to a squared-return proxy,
+  and alpha 149 fits its slope only on benchmark-down days. Values of these
+  alphas, and the first rows of every alpha, change; a missing bar later in
+  the series does not restart the warm-up clock.
+
+- **A single explicit date window in the request bounds the market data the
+  agent fetches**. When the user's message names one instrument and one
+  literal range (`AAPL.US 2026-11-12 至 2026-11-13`), a model call that asks
+  for a wider range is narrowed to it and the correction is recorded; extra
+  history for indicators is requested separately through
+  `warmup_start_date`, which must precede the window, and is kept out of the
+  analysis. Relative phrases ("the last two days"), several windows, invalid
+  dates and comparisons against another period are never guessed or
+  rewritten, and indicator look-backs are not clipped.
+
+- **A resolved instrument identity is reused within a session** instead of
+  resolving the same bare symbol again on every call; a new or explicitly
+  refreshed query, an unsettled identity, or added context (venue, currency)
+  still goes through the resolver.
+
+### Removed
+
+- **`trace.jsonl` and the `VIBE_TRADING_TRACE_*` settings** (#2398). The session
+  thread replaces the old trace log (`--trace <run_id>` now replays the thread);
+  `VIBE_TRADING_TRACE_TOOL_RESULT_INLINE_LIMIT`,
+  `VIBE_TRADING_TRACE_TEXT_INLINE_LIMIT` and `VIBE_TRADING_TRACE_PREVIEW_CHARS`
+  are no longer read.
+
+- **Internal Python modules moved or deleted** (#2398): `src.agent.loop`
+  (`AgentLoop`), `src.agent.context`, `context_compact`, `tool_lifecycle`,
+  `tool_results`, `result_artifacts`, `instrument_identity`, `llm_usage`,
+  `trace`, `src.providers.tool_policy` (now `src.product.tool_policy`),
+  `src.session.goal_state`, `src.session.webui_turns`, `src.swarm.worker`,
+  `src.swarm.checkpoint` and `cli._legacy`. Code that embedded the agent through
+  these should use `vibe_trading.Client`.
+
+- **Novita AI, iFlytek Spark, TickerAll and Parallel search** (#2394). The
+  `novita` and `spark` (alias `iflytek`) LLM providers, the TickerAll hosted
+  MetaTrader 5 data source and the optional Parallel hosted search in
+  `web_search` (added in 0.1.19 by #2113) are gone, with `NOVITA_API_KEY` /
+  `NOVITA_BASE_URL`, `SPARK_API_KEY` / `SPARK_BASE_URL`, `TICKERALL_API_KEY` /
+  `TICKERALL_ACCOUNT_ID` / `TICKERALL_BASE_URL` and
+  `VIBE_TRADING_SEARCH_PARALLEL`. A configured `LANGCHAIN_PROVIDER=novita`,
+  `spark` or `iflytek` is refused with a message naming this release and how
+  to keep the endpoint, instead of falling back to the OpenAI settings the
+  way an unknown name does (which would have sent `OPENAI_API_KEY` to
+  `OPENAI_BASE_URL`); the old keys are ignored. `source="tickerall"`
+  is refused as an unknown source by
+  `get_market_data` and the backtest config. `web_search` goes straight from a
+  configured Aliyun IQS to the ddgs engines.
 
 ### Fixed
 
-- The MetaTrader 5 backtest loader honors a configured `symbol_suffix` when
-  several same-base broker symbols match (Exness `XAUUSDm` and `XAUUSD247m`),
-  picking the exact base-plus-suffix symbol instead of refusing. The sandbox
-  copy of `mt5.json` now carries a validated `symbol_suffix` alongside
-  `terminal_path` and `timeout`; credentials are still never copied. Without
-  a suffix or an exact match, the request is still refused as ambiguous.
-- Memory search uses trigger-safe updates and repairs legacy FTS indexes once
-  on upgrade, preventing stale terms from matching unrelated memories (#2234).
-- Anthropic temperature recovery recognizes the reported field-validation
-  error without treating unrelated extra-input errors as temperature refusals
-  (#2218, #2221); streams are never replayed after emitting output.
-- Signal pairing approvals work for phone/UUID identities without publishing
-  empty denied messages or bypassing disabled-DM and group policies (#2233).
-- Napcat preserves accompanying text when image-size metadata is malformed or
-  overflows, while continuing to enforce the actual download byte limit
-  (#2227, #2230). Mixed-success PDF OCR reports degraded quality (#2228, #2231).
-- AKShare history loaders accept current and legacy A-share, US, HK and FX
-  endpoint names, including the unadjusted A-share companion. Upstream access
-  failures remain visible in public-loader health checks.
+#### Agent loop, providers and swarm
 
-- Grounding reads explicit currency and magnitude suffixes in numeric tool
-  fields such as `revenue_usd_bn`, preserving valid currency-marked claims
-  while checking the referenced field in base units.
-- Daily generated strategies now reject detected shifts forwarded to output
-  targets before running, with an actionable correction. Indicator lookbacks
-  remain valid; explicitly intentional extra delays require a configuration
-  declaration and are disclosed in the run card.
-- Grounding preserves full English magnitude units and links rounded, scaled
-  prose to precise observed declarations. The referenced field, currency and
-  written-precision checks remain enforced; undeclared evidence is not widened.
+- **Upstream reports reach a node as data, not instructions** (#2398). Upstream
+  summaries were substituted into the role's system prompt; they now arrive as
+  one user data message ahead of the task.
 
-- Shadow-account backtests now pass the requested capital as `initial_cash`,
-  and invalidate cached results produced before that correction.
-- Swarm workers report token-truncated responses as `token_limit`, including
-  partial tool calls. Investment-committee PMs may synthesize their mapped
-  upstream reports without an unnecessary data call; missing or invalid
-  upstream reports retain the existing evidence requirement.
-- Native Anthropic calls default to a configurable 16,384-token output budget
-  rather than depending on model-alias recognition. Set `ANTHROPIC_MAX_TOKENS`
-  explicitly for models with a smaller limit or reports requiring more output.
+- **Invalid task graphs are refused before dispatch** (#2398). Repeated task ids
+  collapsed silently and an `input_from` source that is not an upstream
+  dependency was only an inspect warning; both now fail validation. All bundled
+  presets validate.
 
-#### Options Lab
+- **A node that misses the layer deadline keeps its saved work** (#2398): its
+  `report.md`, else its longest substantial answer, instead of an empty summary.
+  It stays failed, and resuming over it is still refused.
 
-- Volatility surface grids check strike coverage only at requested expiries or
-  their adjacent interpolation slices; unrelated narrow quote slices no longer
-  reject valid grids. Required-slice extrapolation remains refused.
+- **Swarms answer in the language of the user's request** (#2398). Templates are
+  English with the goal filled in, so "the task's language" was ambiguous: one
+  `quant_strategy_desk` run wrote its whole report in English for a Chinese
+  goal.
 
-- Switching language during an option-chain refresh no longer leaves loading
-  stuck; late responses after unmount remain ignored.
-- Presets use one strike grid with distinct levels and symmetric wings, so
-  low-priced underlyings do not collapse spreads, condors or butterflies into
-  offsetting positions.
-- The strategy builder stops at the API's 20-leg limit and rejects oversized
-  restored drafts before submitting them; removing legs remains available.
+- **DCFs run through `quantlib_call`** (#2398). Three presets said no DCF engine
+  exists; `quantlib_call` now accepts `{"__assumption__": {name, value, basis,
+  source}}` so `valuation.dcf.run_dcf` runs from JSON, the false statements are
+  gone, and the fundamental valuation analyst gets `quantlib_call`.
 
-- Quantity inputs preserve their numeric value: fractional contracts remain
-  invalid instead of being silently truncated, and `1e2` means 100 contracts.
-- Option-chain expiration labels retain the source's UTC calendar date in all
-  browser timezones, rather than showing the previous day west of UTC.
-- Retrying a failed chain request keeps its ticker and selected expiration,
-  even after the failed response clears the displayed chain or the ticker
-  input has been edited.
+- **A read after a write runs again, and compaction cannot hide the newer
+  result** (#2411, #2310, thanks @Shizoqua; #2452, thanks @he-yufeng; closes
+  #2410, #2309, #2451). A successful read stayed marked "already completed
+  successfully. Use the previous result" after a write that could change it,
+  so the model was told to reuse a stale answer; a successful mutating call
+  now reopens every read-only call. When compaction cleared the post-write
+  result but kept an older pre-write one for the same call, the call was not
+  reopened; the latest result now counts. `remember` no longer clears the
+  read-only replay cache, since it only touches the memory store; other
+  mutating tools still do.
+
+- **An empty reply on the last iteration gets the final-answer retry**
+  (#2423, thanks @Shizoqua; closes #2422). On the forced text-only last
+  iteration an empty reply was nudged but then sent to another iteration that
+  did not exist, so the run ended without an answer; it now retries as a final
+  answer.
+
+- **Chinese, Japanese and Korean text is no longer under-counted for context
+  budgeting** (#2437, thanks @kevi726n-del; closes #2380). The estimate was
+  one token per four characters for every script, about a quarter of the real
+  count for CJK, so compaction started late. CJK ideographs (Extension B
+  onwards included), kana, Hangul and full-width forms now count one token
+  each and other text one per four characters, a split calibrated in the code
+  against `o200k_base`; pure ASCII is unchanged.
+
+- **Gemini's context-overflow error triggers compaction** (#2360, thanks
+  @Shizoqua; closes #2359). "The input token count (N) exceeds the maximum
+  number of tokens allowed (M)" matched no overflow pattern, so the run failed
+  as an ordinary 400; it is now recognised and M is learned as the window.
+
+- **Provider responses read correctly in four more cases**. A Codex response
+  that ends `incomplete` because of the content filter is reported as
+  `content_filter`, not as an output-length truncation (#2439, thanks
+  @kevi726n-del; closes #2396). `claude -p` in verbose mode returns a JSON
+  array, which failed the turn with `AttributeError`; the last `result`
+  message is used, and an array without one is a clear error (#2324, thanks
+  @he-yufeng). OpenRouter names the model in several stream chunks, so the
+  chat model bar showed `deepseek/deepseek-v4-prodeepseek/deepseek-v4-pro`;
+  the first chunk's name is kept (#2191, thanks @Gloubiboulgator; closes
+  #2190). Anthropic's "temperature: Extra inputs are not permitted" now
+  triggers the temperature self-heal, while other validation errors that
+  mention temperature do not, and a stream that already emitted output is
+  never replayed (#2221, thanks @Eapp1e; closes #2218).
+
+- **Closing a chat model closes its own async connections** (#2255, thanks
+  @he-yufeng; closes #2254). langchain-openai 1.8.2 and langchain-anthropic
+  1.7.12 create the default async HTTP client per model instead of sharing
+  one, so closing an adapter left that transport open; it is now closed with
+  the adapter, while the shared synchronous default and user-supplied clients
+  stay open.
+
+- **A provider that cuts off a tool call never has it executed**. A response
+  that ends at the output limit while a tool call is still being written is
+  refused ("Provider truncated a tool call; no tools were executed"), and a
+  stream that yields no chunks falls back to one non-streaming call limited
+  to the remaining total timeout. A Swarm worker whose answer is cut off at
+  the output limit ends `token_limit`, keeps its partial text and is told to
+  raise the provider's output-token limit.
+
+- **`vibe-trading --swarm-cancel` stops runs it does not own** (#2340, thanks
+  @four1er; closes #2306; #2308, thanks @Shizoqua). A run an agent tool call
+  left running in the background, or one owned by another process, was out of
+  reach of the CLI, which reported "not found". The CLI now checks the
+  process-wide run index and leaves a `cancel.request` file in the run
+  directory, which the owning process polls and turns into a normal
+  cooperative cancel, including after the last layer.
+
+- **A Swarm layer deadline stops overdue workers without cancelling the run**
+  (#2285, thanks @he-yufeng; closes #2277). Workers past the layer timeout
+  kept running and writing events after their tasks were failed. They now see
+  a layer-scoped stop at their next cancellation check, their late events are
+  dropped, and later layers can still use the work that finished; a call
+  already in progress may still complete.
+
+- **Finished background Swarm runs leave the session's run index** (#2279,
+  thanks @he-yufeng; closes #2275). Once the tool's wait budget ran out
+  nothing removed the entry, so every finished run kept its runtime and store
+  in memory. The runtime now registers the run before its thread starts and
+  removes it when the thread exits.
+
+- **Swarm evidence handoff reads its files as UTF-8** (#2286, thanks
+  @b84330808). On Windows without UTF-8 mode, non-ASCII text in an upstream
+  role's log or tool result raised `UnicodeDecodeError` or failed the hash
+  check, and the downstream role inherited no evidence.
+
+- **A committee role's final reply is its conclusion**. A `report.md` left
+  from an earlier draft no longer replaces the role's final reply; it is used
+  only when the reply is empty. Large upstream indexes page from a fixed
+  `upstream/index-parts/` path, and a saved tool result keeps its compact
+  `inputs`, `calculation_basis` and `summary` beside the file reference.
+
+#### Memory
+
+- **A rejected memory save no longer blocks the corrected retry** (#2413,
+  thanks @Shizoqua; closes #2412). With `VT_MEMORY_QUALITY` on, the duplicate
+  check reserved the content hash before validation, so a save refused for a
+  bad `memory_type` or a failed disk write blocked the identical, corrected
+  save for 30 seconds. The hash is now reserved only after the entry is
+  prepared and released if the write fails; the reservation is thread-safe,
+  and an `OSError` raised while writing under the memory lock reaches the
+  caller instead of being mistaken for lock contention.
+
+- **Auto-recalled memories count as used when they are relevant** (#2409,
+  thanks @Shizoqua; closes #2408). Memories injected into the prompt never
+  updated their access record, so decay treated them as unused. With
+  `VT_MEMORY_QUALITY` on, a recalled entry is credited when its title or the
+  500-character excerpt the model saw shares a word (or a three-character CJK
+  run) with the request; common stop words do not count.
+
+- **Memory search finds non-Latin words and drops stale matches** (#2424,
+  thanks @Shizoqua; closes #2421; #2234, thanks @divya0795). The search query
+  kept only ASCII words and CJK characters, so a Cyrillic, Arabic, Hebrew or
+  Thai query matched nothing; words of two or more letters in those scripts
+  are now searched. Korean, Japanese kana, accented Latin letters and Persian
+  letters outside the Arabic block are still not query tokens. Re-indexing an
+  entry used `INSERT OR REPLACE`, which skipped the delete trigger and left
+  the old terms pointing at a reused row, so unrelated memories matched; it
+  is now an upsert, and an existing index is rebuilt once on first open. If
+  that rebuild fails, full-text search is disabled for the process and
+  retried on the next open.
+
+- **Archiving a memory never overwrites an earlier backup** (#2320, thanks
+  @thejesh23). With `VT_MEMORY_HIERARCHY`, `user/x.md` and `project/x.md`
+  share a name, and compressing an entry twice replaced the raw original's
+  backup with its daily summary. Backups now take the first free name
+  (`x.md`, `x.1.md`, ...), are staged and published with a hard link so a
+  concurrent writer cannot clobber them, and GC copies before deleting.
+
+#### Sessions, API, CLI and tools
+
+- **`vibe-trading serve` starts when the configured provider is refused**.
+  Startup preflight resolved the provider unguarded, so `LANGCHAIN_PROVIDER=custom`
+  with no active custom profile (or now a removed provider) raised and the
+  server never started, leaving no way to fix it in Settings. The check now
+  reports such a configuration as a failed critical check and the server
+  starts; a CLI run still stops on it.
+
+- **A failed turn keeps the answer it had already produced** (#2398). The reply
+  was only `Execution failed: <reason>`, dropping a retained (for example
+  truncated) answer; it now keeps the answer ahead of the failure line, and the
+  reply metadata carries the turn's degraded flag and redacted reason.
+
+- **A provider-truncated answer is a partial delivery, not a complete one**
+  (#2398). Responses `max_output_tokens` / `incomplete` and Codex
+  `response.incomplete` now count as truncation alongside `length` /
+  `max_tokens`.
+
+- **DeepSeek text tool calls written as `<｜｜DSML｜｜ calls>` run** (#2398). Ark's
+  DeepSeek flash model wrapped all 7 text tool calls seen in two test rounds
+  that way, and the parser accepted only `tool_calls`, so the call never ran and
+  the markup was passed on as a swarm node's completed result. Complete and
+  streamed responses now share the bar spellings and both wrapper names; a
+  malformed or truncated block rejects the whole batch. Leftover tool-call
+  markup (`<tool_calls_begin>`, DeepSeek `<｜tool▁calls▁begin｜>`, Kimi
+  `<|tool_call_begin|>`) is recognised by one rule for main answers and swarm
+  deliveries instead of being released as the answer: the model gets one
+  corrective round per turn, then the answer is degraded and a swarm node marked
+  incomplete.
+
+- **OpenAI SDK retry waits stop at a cancel or deadline** (#2398). After a stop
+  or a swarm node deadline the SDK kept retrying in the background; its backoff
+  now ends there, while 409, `x-should-retry` and non-streaming retries are
+  kept.
+
+- **Parallel read-only tool calls keep the caller's context** (#2398). They ran
+  on pool threads with an empty context, so a tool that called an LLM inside the
+  batch sent no provider session id (OpenCode Go's `x-opencode-session`).
+
+- **Compaction thresholds never exceed the prompt budget** (#2398). The
+  8,000-token conversation floor lifted the micro, collapse and summary lines
+  above the total budget when the window or `VIBE_TRADING_CONTEXT_MAX_TOKENS`
+  was small: with a 4,000-token ceiling the summary line sat at 9,000, with a
+  12K window at 13,000. Each line is now capped at the total; normal budgets are
+  unchanged.
+
+- **A cancelled turn no longer loses its provider client mid-call** (#2398).
+  Cancellation closed the LLM client while the worker thread could still be
+  using it; it now waits for that work to leave before closing.
+
+- **Relative write targets are checked in the run directory** (#2398). "Write
+  research.md" was checked against the server's working directory, so a report
+  the agent wrote in its run directory was reported missing and a same-named
+  file in the server's directory satisfied the check. A resumed swarm node also
+  keeps targets its earlier attempt wrote, and writes are recorded in the
+  `run_dir` the call supplied.
+
+- **Large tool results are summarised truthfully** (#2398). A large JSON
+  result's receipt spliced its head and tail as text, so the first symbol's
+  prices sat beside the last symbol's as one series, and `_provenance` was
+  dropped; JSON receipts now carry a structural outline and keep provenance. An
+  offloaded `read_file` receipt claimed the complete file was saved when it held
+  a preview; it now says which part was saved and how to read the rest.
+
+- **`edit_file` refuses an ambiguous match** (#2398). It silently replaced the
+  first of several occurrences; more than one (overlapping ones included) is now
+  an error unless `replace_all` is true, and line endings outside the edit are
+  preserved.
+
+- **Every MCP tool result is credential-redacted** (#2398): the text content,
+  the structured JSON copy FastMCP sends beside it, result metadata and error
+  messages.
+
+- **The CLI settings view knows every catalogued provider** (#2398). It kept its
+  own key and base-URL tables, which lacked anthropic, opencode, siliconflow,
+  kimi-coding, glm, copilot and claude-cli, so `/model` showed "(unknown
+  provider)" for 13 provider labels; it now reads the provider catalog.
+
+- **Stop reports background-only cancellations truthfully** (#2284, thanks
+  @Shizoqua; closes #2282). With no active turn, cancelling a session that
+  had running background tasks stopped them but reported that nothing was
+  cancelled; it now reports success when a background task was signalled.
+
+- **`vibe-trading sessions` counts every message** (#2326, thanks
+  @Shizoqua). The table read the default 100-message history window, so any
+  longer session showed 100.
+
+- **`vibe-trading update` rejects bad release metadata and failed checks**
+  (#2215, thanks @pengpengyi92). A PyPI response whose root or `info` was not
+  an object raised an unhandled `TypeError`; the CLI and the Web check now
+  require a non-empty version string and report a failed check without
+  running pip. An upgrade whose version check exits non-zero is reported as a
+  failed verification instead of success.
+
+- **A failed FRED request no longer leaks the API key** (#2363, thanks
+  @Wyvern85). `requests` puts the full URL, `api_key` included, in its error
+  text, which reached the model and the logs; the key is replaced with
+  `[redacted]`.
+
+- **`analyze_image` opens browser uploads** (#2261, thanks
+  @chrisw225tw-lab). The `uploads/<name>` handle the upload API returns was
+  resolved against the server's working directory, so an uploaded image was
+  "file not found" (or a stale same-named file was read). Handles, including
+  legacy `agent/uploads/<name>`, now resolve under the runtime upload
+  directory; absolute paths keep the allowed-root check.
+
+- **Partly failed PDF OCR is flagged `degraded`** (#2231, thanks @Shizoqua;
+  closes #2228). When OCR returned nothing on one selected page but succeeded
+  on another, `read_document` reported `quality_flag: good`.
+
+- **Symbol search resolves US multi-class shares** (#2270, thanks
+  @he-yufeng; closes #2269). Yahoo's `BRK-B`, `BF-B` or `HEI-A` came back as a
+  bare `market: global` symbol the data layer cannot load, and an explicit
+  `BRK-B.US` matched nothing. They now map to the `.US` form, and Eastmoney's
+  `BRK_B` spelling is reconciled to the same listing.
+
+- **Linux backtest launches stop re-parsing the source tree** (#2417). Each
+  launch parsed every module under `agent/src` to find the credential paths
+  the sandbox must hide; the declarations are now cached per file revision,
+  so edited or new modules still count. Measured on macOS in the PR: 1.02 to
+  1.13 s per discovery before, 19 to 22 ms after, with identical path sets.
+
+- **`adapt_strategy` says its config needs a `source`** (#2299). The
+  adaptation workflow has refused a config without an explicit data source
+  since it shipped, but the agent tool and MCP descriptions listed only
+  `codes`, `start_date` and `end_date`, so a model following them got an
+  error. Both descriptions and the strategy-discovery skill now name
+  `source`, and say that `refresh_strategy_evidence(scope="strategies")`
+  replaces only the named strategies' cache rows and is the call to make
+  after an adaptation. Documentation only; behaviour is unchanged.
+
+- **`--session-chat` resumes a session that has messages** (#2249, thanks
+  @he-yufeng; closes #2246). It asked the store for the full history with
+  `limit=None`, which the store sliced as `messages[-None:]`, so any real
+  session crashed with `TypeError` before the chat loop started. `None` now
+  means the whole chronological history.
+
+#### Market data and loaders
+
+- **AKShare history works on current and older SDKs**. AKShare renamed its
+  A-share, US, HK and FX history endpoints (`stock_zh_a_hist_em`,
+  `stock_us_hist_em`, `stock_hk_hist_em`, `fx_hist_em`), and the BOC rate
+  call (`fx_boc_rate_sina`). The loader, the unadjusted A-share companion and
+  the bundled AKShare skill helpers now prefer the current name and fall back
+  to the legacy one, without retrying a failed request under a retired name;
+  adjustment arguments, returned columns and volume units are unchanged.
+  Upstream access failures still show in loader health.
+
+- **Tencent and Eastmoney return the series that was asked for** (#2268,
+  #2266, thanks @he-yufeng). Tencent compared its pagination cursor as a
+  string against the caller's start date, so a non-ISO start (`2023-1-5`)
+  stopped paging after the newest page; bounds are now zero-padded ISO first.
+  Eastmoney's US lookup took the first US row of a fuzzy search, so `BRK`
+  could come back as a different ETF; only an exact ticker now matches, and
+  `BRK.B` / `BRK-B` are searched as `BRK_B` without merging `BW-A` into
+  `BWA`. Histories cached by the opt-in loader cache before either fix are
+  fetched again once.
+
+- **Yahoo `4H` requests return four-hour bars** (#2344, thanks @marroxo).
+  Yahoo has no four-hour interval, and the loader handed back hourly bars.
+  It now aggregates them into four-hour buckets aligned to UTC midnight,
+  keeping partial buckets and dropping empty ones, also for hourly bars
+  already in the cache.
+
+- **Local, Parquet and Tiingo timestamps keep every row** (#2331, #2312,
+  #2313, thanks @marroxo). A local file mixing timestamps with and without
+  fractional seconds lost the rows whose precision differed from the column's
+  inferred format; those ISO rows are now recovered without changing the
+  inferred dates. A Parquet file whose date index shared its name with a data
+  column made the loader drop the symbol; Tiingo bars with mixed fractional
+  seconds were coerced to missing. A local source can also declare
+  `timestamp_basis: session_date` in `data-bridge/config.yaml` for daily bars
+  labelled in the exchange's timezone (`2024-03-11 00:00:00+08:00` stays
+  March 11); it requires one bar per date and daily or coarser bars.
+
+- **Perpetual maintenance brackets are checked on a cache hit** (#2399,
+  thanks @marroxo). With the loader cache on, a cached `-PERP` frame skipped
+  the strict bracket requirement and could carry a previous caller's
+  brackets. The artifact is now validated before the cache is read, cached
+  bracket columns are dropped, and only the current caller's are attached.
+
+- **`get_fundamentals` names what it supports** (#2414, thanks @idlecat). An
+  unknown field failed the whole request. Supported fields still load, the
+  unknown ones are returned in `unknown_fields` with the `supported_fields`
+  list, and a request with only unknown fields is refused before any fetch;
+  the tool schema lists every supported field and accepts a `fund:` prefix.
+
+- **`get_sec_filings` honours `limit`** (#2405, thanks @zhiwuyazhe-fjr). A
+  filing page returned as many filings as fit the output budget whatever
+  `limit` said; a page now holds at most `limit` and `paging.next_offset`
+  walks the rest in order.
+
+- **OKX history no longer stops at the recent tail**. When the recent-candles
+  endpoint returned a nonempty window that started after the requested start,
+  it was accepted as complete; the history endpoint is now tried, and a
+  still-short answer is logged as partial start coverage.
 
 #### Backtest runner, engines and metrics
 
-- **A benchmark is bought at the first evaluated open, the way the strategy
-  is**. Both start from cash before the first evaluated bar, and the engine
-  fills the strategy at a bar's open. The equal-weight basket ran instead from
-  each bar's previous close, so with a warm-up boundary (`evaluation_start_date`
-  or `warmup_bars`) it was credited with the move from the last warm-up close;
-  a declared external benchmark started at the first evaluated close and missed
-  that bar's move. Both now buy at the first evaluated open (each basket symbol
-  at its first traded open in the window, or that bar's close when it has no
-  usable open) and hold to the last close, so a fully invested strategy differs
-  from buy-and-hold on the first bar only by its costs. On a 20/60 SMA run on
-  AAPL.US over 2024-01-02..2025-12-31 the basket moves from 42.54% to 46.64%,
-  excess return from 22.53% to 18.43% and the information ratio from 0.236 to
-  0.172; strategy metrics are unchanged. Runs without a warm-up boundary also
-  move, by the first bar's open-to-close.
-- **A code no market rule recognises is refused instead of run on A-share
-  rules**. The engine's trading rules are chosen from the code, and a code no
-  routing rule matched (`BHP.AX`, `7203.T`, `SAP.DE`, `BRK.B`, a bare HK
-  `00700`) fell through to the A-share default: a local
-  dataset under `local:BHP.AX` loaded and ran with T+1, the ±10% band,
-  100-share lots and CNY, and under `yfinance` the same codes ran on US rules.
-  Both runs succeeded. The config check now refuses such a code before any
-  data is fetched and names the suffixes it understands. A bare six-digit code
-  (`600519`) and Yahoo's Shanghai spelling (`600519.SS`) are still read as
-  mainland listings.
+- **Generated strategy code can no longer read the runtime root's secrets in
+  Docker** (#2398). The backtest subprocess was meant to drop to the
+  `vibe-sandbox` user, but the compose deployment runs as the non-root `vibe`,
+  which never holds the `SETUID` capability, so the drop failed (logged) and
+  generated code could read `~/.vibe-trading/.env` by absolute path. On Linux
+  the subprocess now runs under Landlock, which needs no privilege: `.env` and
+  other dot files, `sessions/`, `sessions.db*`, `memory/`, `live/` and
+  broker/auth credential files under the runtime root are unreadable, the user's
+  own data there (uploads, imports, data-bridge sources, the cache) stays
+  readable, writes are limited to the run directory, its temporary HOME, the
+  temp directory and the loader caches, and the network stays open for loaders.
+  Without Landlock (non-Linux, old kernel) the subprocess runs as before, with
+  one warning on Linux.
 
-#### Research artifacts
+- **`factor_analysis` and `alpha_bench` write and read only inside the allowed
+  roots** (#2398). `output_dir` was used wherever it pointed (a relative path
+  landed in the server's working directory), also from a swarm node or child
+  agent confined to its workspace; it now resolves under `run_dir` and is
+  refused outside the run directory and write roots (`alpha_bench` also accepts
+  its report roots unless confined). `factor_analysis` input CSVs resolve like
+  `read_file`.
 
-- **An empty revision id no longer exports the whole series**.
-  `vibe-trading research-artifact export --from-revision-id= --to-revision-id=`
-  (an unset shell variable, say) treated the empty ids as absent and wrote the
-  full-series export with exit 0. Empty ids are now an error, as they already
-  were over the API.
+- **A generated daily strategy that shifts its own targets is refused before
+  it runs**. The engine already fills a bar's close-of-bar target at the next
+  open, so a `shift(1)` on the returned targets delayed trading by a second
+  bar. A source check now rejects a positive shift forwarded to the returned
+  targets with `signal_timing_double_delay` and a correction; shifts consumed
+  by indicator comparisons or rolling windows are allowed. A strategy that
+  means an extra delay sets `intentional_signal_delay_bars` in `config.json`,
+  and the run card records it. The check is bounded source analysis, not a
+  proof of arbitrary Python.
+
+- **Korean, Vietnamese and Taiwanese fills stay inside the price band**. The
+  band was checked against the bar's open, but the order fills at that open
+  plus slippage and any `extra_slippage_bps` stress, so a fill could land
+  outside the legal range. The band now checks the actual fill price, and
+  intraday backtests on these markets are refused before any fetch.
+
+- **Crypto funding is charged on the UTC settlements a bar spans** (#2322,
+  thanks @he-yufeng). A known intraday bar that did not open on 00:00, 08:00
+  or 16:00 fell back to the once-a-day charge, adding a fourth settlement on
+  hourly runs. An intraday bar is now charged once for each UTC settlement in
+  `[open, open + span)`, deduplicated across bars; daily and coarser bars
+  keep their span-based count, and unknown intervals the daily fallback.
+
+- **Signed-price benchmarks are valued like the strategy** (#2292, #2301,
+  thanks @he-yufeng). With `allow_nonpositive_prices: true`, a separately
+  loaded benchmark was validated under the strict positive-price policy, and
+  its equity compounded per-bar returns, which loses the move after a
+  negative close. The benchmark now loads under the run's price policy and
+  is marked as one position against its entry price, carrying the last close
+  through gaps.
+
+- **A symbol whose bars are all filtered out is fetched from the next
+  source** (#2294, thanks @he-yufeng). A source that returned a frame which
+  OHLC validation or weekly/monthly aggregation then emptied counted as
+  serving the symbol, so the fallback never ran and the symbol silently left
+  the universe. The retry now keys on usable bars; an explicit `local` source
+  still never falls back to the network.
+
+- **Infinite prices are invalid bars** (#2332, thanks @marroxo). `inf`
+  satisfied every OHLC ordering check and reached the engine; such rows are
+  now dropped with the other invalid bars.
+
+- **Bare China futures codes route to the China futures engine** (#2177,
+  thanks @wavebyrd; #2193, thanks @GPT-AGI). Bare `RR`, `PG`, `CJ`, `PK` and
+  `CY` contracts (`PG2501`, `RR0`), which the engine prices, were read as
+  non-Chinese futures; and Zhengzhou's three-digit spelling (`CF501`,
+  `MA501`) matched no rule, so the config check refused it. Both now run on
+  the China futures engine; three-digit codes of non-ZCE products stay
+  refused.
+
+- **Negative entry prices no longer shrink equity on the fast path** (#2183,
+  thanks @rudycelekli). The vectorised equity path computed margin as
+  `size × entry / leverage`, negative at a negative entry, while the slow
+  path used the absolute price; both now agree.
+
+- **Trade and equity timestamps survive exports** (#2316, thanks @marroxo).
+  Trade rows in `trades.csv` were written as dates only, so intraday trades
+  could not be matched to the equity curve; full timestamps are written
+  unless every bar is a naive midnight. An equity file spanning a DST change
+  now reloads for validation instead of failing on its mixed UTC offsets.
+
+- **Zero or negative rebalance offsets are refused** (#2315, thanks
+  @marroxo) during config validation, before pandas tried to build the
+  schedule.
+
+- **Frozen research studies replay their saved fundamentals and events**
+  (#2296, thanks @he-yufeng) instead of fetching them again, so a re-run sees
+  the same enrichment the original strategy saw.
+
+- **A run with no return dispersion reports Sharpe and information ratio as
+  0.0** (#2288, thanks @anh-nguyenn; #2333, thanks @marroxo). Dividing by
+  `std + 1e-10` turned a one-bar run or a constant-return path, whose
+  dispersion is zero or float noise, into an enormous ratio: a one-bar 1%
+  run reported a Sharpe of about 1.6 billion. `calc_metrics` now reports the
+  existing `0.0` sentinel when dispersion is at or below `1e-12` (the
+  options engine's threshold), for Sharpe and the information ratio alike,
+  and the validation module's path and bootstrap Sharpe use the same rule
+  (#2333). Small but real dispersion keeps its ratio, and Sortino's
+  no-downside fallback is unchanged.
+
+- **Run Detail opens a run whose annualised return overflowed** (#2386,
+  thanks @chuenchen309). `calc_metrics` reports an explosive annualised
+  return as infinity. The default run response wrote it as `null`, but the
+  preview and the `summary` / `chart_symbol` variants kept the float, the
+  JSON response failed with HTTP 500, and Run Detail said the run was not
+  found. They now write `null` too.
+
+- **Strategy Comparison ranks drawdown correctly** (#2258, thanks
+  @he-yufeng). Drawdown is stored as a signed loss, but the page treated a
+  lower value as better, so a −30% run was highlighted over a −10% one. A
+  shallower drawdown now ranks better.
+
+- **Options backtests on timezone-aware bars no longer crash on a date-only
+  expiry** (#2444, thanks @marroxo). Comparing a `2026-03-10` expiry with a
+  New York–zoned bar raised `TypeError` in pricing and expiry checks. A
+  date-only expiry is now read in the underlying's calendar, across
+  daylight-saving changes and partial closes; an expiry with an explicit
+  timezone keeps its instant. Whole-day pricing and date-only settlement
+  conventions are unchanged.
+
+- **`allow_nonpositive_prices` now applies while bars are loaded, not only
+  in the engine** (#2280, thanks @he-yufeng; closes #2271). A local CSV with
+  closes `[11, -12, 13]` reached the runner as `[11, 13]` even with the
+  option on, because the loader's shared OHLC validation dropped the
+  negative bar first, and a strict cache entry had already lost it. The
+  policy is now scoped to the whole backtest read — shared validator, cache
+  lookups and final cleanup — and signed reads use their own cache key, so a
+  strict entry is never served to them. Zero prices and malformed bars are
+  still rejected; the default cache key is unchanged.
+
+- **An options backtest accepts a timezone-aware expiry against unzoned
+  bars**. The date-only expiry fix above reads such an expiry in the
+  underlying's calendar, but
+  an expiry carrying a zone (`2026-03-10T16:00-05:00`) against bars without
+  one still raised `TypeError` when the time to expiry was computed. An
+  unzoned bar time is now read as local time in the underlying's calendar
+  zone, or the expiry's own zone when the calendar names none.
+
+#### Validation and run artifacts
+
+- **Window consistency no longer drops each window's first return.** The
+  backtest validation `walk_forward` output measured every later window from
+  its own first bar, discarding the move across each boundary; each window
+  now opens from the preceding equity mark (the first from initial capital),
+  so every observed return belongs to exactly one window. Web labels this
+  output **Window consistency**: it splits an existing equity curve and is
+  not a train-and-test parameter study.
+
+#### Options Lab and option tools
+
+- **Switching language during an option-chain refresh no longer leaves the
+  chain loading forever**; a response arriving after unmount is still
+  ignored. **Retry** re-sends the failed request's ticker and expiration,
+  even after the ticker input was edited or the failed response cleared the
+  chain.
+
+- **Expiration labels show the source's UTC calendar date** in every browser
+  timezone, instead of the previous day west of UTC.
+
+- **Strategy presets use one strike grid** with distinct levels and equal
+  wings, so on low-priced underlyings spreads, condors and butterflies no
+  longer collapse onto the same strike and cancel out.
+
+- **The strategy builder stops at the API's 20-leg limit** and refuses an
+  oversized restored draft before submitting it; legs can still be removed.
+  **Quantity keeps its numeric value**: `1e2` is 100 contracts and a
+  fractional quantity stays invalid instead of being truncated.
+
+- **An option chain request for an unresolved underlying resolves it
+  first.** `get_options_chain` declares its ticker as an identity argument,
+  so the agent runs `search_symbol` for a new, unresolved ticker in the same
+  tool batch before the identity gate decides; a failed or ambiguous lookup
+  is not retried automatically and a conflicting identity is not settled.
+  `search_symbol` now accepts an explicit `AAPL.US`: providers are searched
+  without the venue suffix and only an exact match is kept. The chain tool
+  tells the model that `last_trade_time` is not the bid/ask quote time,
+  `fetched_at` is retrieval time, and an unzoned source timestamp keeps no
+  invented timezone.
+
+#### Quant Library and analysis tools
+
+- **Risk X-Ray dates and samples drawdowns correctly** (#2415, #2429, thanks
+  @he-yufeng). When the deepest drawdown starts from the opening wealth of
+  1, its peak is now dated at the shared close before the first return,
+  not at the first return's date, also on a path with gaps (#2415). The
+  `portfolio_risk_xray` tool no longer fetches prices for a symbol given an
+  explicit weight of 0, so an unheld symbol's missing history cannot
+  shorten the common sample; the response lists such symbols under
+  `excluded_zero_weight_symbols`, and a weight that is not a finite number,
+  or a basket of only zero weights, is refused (#2429). A maintainer fix
+  keeps a bar whose close cannot be read as a gap in the timeline instead
+  of dropping it, which had turned a multi-bar move into one bar's return.
+
+- **A flat holding no longer hides Risk X-Ray correlations** (#2343, thanks
+  @marroxo). A holding with constant returns has undefined correlations,
+  and one such pair made the average pairwise correlation and the
+  strongest pair `NaN` for the whole basket. Only estimable pairs are used
+  now; both fields are unavailable only when no pair can be estimated.
+
+- **Factor attribution keeps the benchmark's first-bar return** (#2432,
+  thanks @he-yufeng). Run Detail's attribution rebuilt benchmark returns
+  from the equity curve and set the first bar's return to 0. Benchmarks are
+  now bought at the first evaluated open, so that bar has a real move; it
+  is read back from the first row's saved `active_ret` and stays 0 only
+  when that column is missing or not finite.
+
+- **Asset-class Brinson degrades when a class member is unpriced** (#2179,
+  thanks @rudycelekli). A class return summed only the members with price
+  data but divided by the weight of every member, reading an unpriced
+  holding as a 0% return. Any unpriced member now sends the analysis to
+  the invested/cash decomposition, as an entirely unpriced class already
+  did.
+
+- **Factor combination weights are estimated in time order** (#2418,
+  thanks @he-yufeng). `combine_factors` fitted IC, IC-IR and table weights
+  in the row order of the first panel, so rows supplied out of order, or
+  string dates whose text order differs from time order, could use later
+  observations to weight an earlier one. Those methods now sort rows by
+  parsed date and return the caller's original order; labels that cannot be
+  parsed as dates are refused for them with an error. Equal weights are
+  unaffected.
+
+- **A weight left blank in a later rebalance row stays out** (#2181, thanks
+  @rudycelekli). A weight table was held forward column by column, so a
+  factor left blank in a later row got its earlier weight back and the
+  row's weights summed to more than 1. Whole supplied rows are held forward
+  now, and a maintainer follow-up keeps an explicitly empty rebalance row
+  empty instead of carrying the previous one. `weights_source` reports
+  `caller_mapping` for a mapping of weights (#2368, thanks @Shizoqua); it
+  said `caller_table` for both kinds.
+
+- **Comps refuse a non-finite target book value** (#2182, thanks
+  @rudycelekli). A NaN or infinite `book_value_of_equity` on the target was
+  accepted and every implied P/B value came back NaN with no warning. It is
+  now a `ValuationError`; a negative book is still accepted.
+
+- **Correlation regimes hold their state through an unmeasurable bar**
+  (#2395, thanks @marroxo). When the current density could not be
+  estimated, the trailing smoothing still produced a value from older bars
+  and the regime could switch on it. Smoothed density is now unavailable on
+  such a bar and the previous regime is kept until a measurable one
+  arrives.
+
+- **Sentiment and event scoring read words next to typographic quotes and
+  dashes** (#2362, thanks @Shizoqua; #2392, thanks @chuenchen309). A
+  headline such as Analysts turn “bullish” scored 0, and "surge—then" was
+  one unknown token. The sentiment tool and the RSSHub event scorer now
+  strip curly quotes and `…` like their ASCII forms and split on em and en
+  dashes. ASCII hyphens are unchanged, so "short-term" stays unscored.
+
+- **`quantlib_call` `units.compare_rates` names which rate is higher**. It returns
+  the two labelled operands, the relation (left higher / lower / equal) and
+  the signed difference in decimals, percentage points and basis points, from
+  an explicit `input_unit` (`decimal`, `percent` or `bp`); units and signs are
+  never inferred, and the relation is numeric ordering, not a judgement of
+  which investment is better.
+
+#### Alpha Zoo, factors and alpha bench
+
+- **`alpha bench --strict` prepares the panel the way the plain bench does**
+  (#2195, thanks @divya0795). The strict runner computed forward returns on
+  the cached panel directly. Under `--strict` every csi300 alpha that needs
+  a sector tag was skipped, SEC `fund:*` and Tushare `val:*` columns were
+  never attached, and `fund:*` alphas off `sp500` were not excluded with a
+  disclosure, while the run still reported `ok` with fewer alphas tested.
+  It now runs the same alpha selection, data-requirement check and panel
+  enrichment first, and errors when every selected alpha needs SEC filings
+  the universe cannot serve.
+
+- **The strict bench skips an alpha with a single IC observation** (#2180,
+  thanks @rudycelekli). One IC date gave `ic_std = NaN` in an `ok` row and
+  the result failed strict JSON serialisation. Fewer than two observations
+  are now skipped with "insufficient IC observations (need at least 2)", as
+  the plain bench already did.
+
+- **`btc-usdt` is refused before any data is loaded** (#2314, thanks
+  @he-yufeng). The agent tools fetched the BTC-USDT series and only then
+  reported that one instrument cannot give a cross-sectional IC. The
+  universe is now rejected before the cache or any loader is touched, and a
+  maintainer change drops it from the CLI's `--universe` choices; the REST
+  routes already refused it. Use `csi300`, `sp500` or `nifty100`.
+
+#### Strategy store
+
+- **Strategy status and record updates read the stored state inside their
+  write transaction** (#2278, thanks @he-yufeng). The current record was
+  read before `BEGIN IMMEDIATE`, so another connection could change it in
+  between and a validation-state check could pass against stale data. Both
+  updates now read, check and write under one transaction.
+
+#### Paper trading
+
+- **A blocked market order is canceled in a five-minute session** (#2176).
+  A market buy at the upper price limit, or a sell at the lower, waited and
+  could fill on a later bar once the price reopened. It is now canceled
+  immediately with one `canceled_orders` entry naming `limit_up` or
+  `limit_down` and a `price_limit` event, not reported as rejected. A limit
+  order blocked by the band still rests until it fills or the session ends.
+  Daily pt-v1.1 steps keep their rejection reasons. Rule set `pt-rules-v3`.
+
+- **Five-minute matching walks one timeline across symbols**. Each symbol's
+  bars were matched on their own, so proceeds from a later sale in one
+  symbol could fund an earlier buy in another. Orders are now matched in
+  time order across all symbols, and at a shared timestamp in submission
+  order, cash check included, with no implicit sell-first priority. Rule
+  set `pt-rules-v4`. The public tool still accepts one symbol per five-minute
+  step.
+
+#### Live trading, brokers and portfolio
+
+- **An order action is attempted at most once per turn** (#2398). A broker error
+  can mean the response was lost after acceptance, so a second identical order
+  or cancel request in the same turn is refused with `order_retry_blocked`
+  (check broker state first); an order request whose identity cannot be computed
+  is refused too. A live direct-SDK cancel now runs through the same live-action
+  path as other risk-reducing actions (still allowed under a halt), with its
+  audit record written as part of that path instead of best-effort afterwards.
+
+- **The MetaTrader 5 backtest loader uses the configured `symbol_suffix`**
+  (#2387, thanks @Staniell). Brokers such as Exness list several variants
+  of one symbol (`XAUUSDm`, `XAUUSD247m`), and the loader refused XAU/USD as
+  ambiguous. When exactly one listed symbol equals base plus the configured
+  suffix, it is used. The sandboxed copy of `mt5.json` now carries
+  `symbol_suffix` (1–16 characters of `A-Za-z0-9._#-`) beside
+  `terminal_path` and `timeout`; credentials are still never copied. Without
+  a suffix or an exact match the request is still refused as ambiguous.
 
 #### Shadow account
 
 - **A shadow report with no journal no longer claims the real account broke
-  even** (#2205). When no journal path was supplied, the file was missing or
-  unreadable, or the journal had no closed roundtrips, the real side was
-  recorded as `0.0` and the delta as the shadow PnL itself: the report
-  printed a caption like "Shadow 12500.00 | Real 0.00" with a positive Delta
-  PnL, which reads as a measured break-even on the real account.
-  `real_total_pnl` is now `None` on those four paths and the delta is
-  computed only when both sides were measured; the HTML and PDF reports say
-  the real side is unknown instead of printing a number, and they omit the
-  zero-valued attribution rows and counterfactual all-clear when the analysis
-  never ran. Cached results produced before the change miss once and re-run,
-  because a stored `0.0` cannot be told apart from a measured one.
+  even** (#2205, thanks @cgycorey). With no journal path, a missing or
+  unreadable file, or no closed round trips, the real side was recorded as
+  `0.0` and the delta as the shadow PnL itself, so a report could print
+  "Shadow 12500.00 | Real 0.00" with a positive delta. `real_total_pnl` is
+  now `None` on those paths and the delta is computed only when both sides
+  were measured. The HTML and PDF reports say the real side is unknown and
+  leave out the zero-valued attribution rows and the counterfactual
+  all-clear. A measured zero is still reported as zero.
+
+- **Shadow-account backtests start with the requested capital**. The
+  generated config passed `initial_capital`, which the engine does not
+  read, so every replay started from the engine's default 1,000,000. It is
+  now passed as `initial_cash`. Both fixes bump the result-cache epoch (now
+  3), so cached results miss once and re-run.
+
+#### Channels and scheduled delivery
+
+- **A chat channel never answers with an earlier question's reply** (#2194,
+  thanks @divya0795). When a turn failed or was cancelled before replying,
+  the channel waited out its timeout and then sent the newest assistant
+  message from an earlier attempt, tagged with the new attempt; the user now
+  gets the `Channel runtime error: TimeoutError ...` reply instead.
+
+- **Feishu clears its "On it" reaction when a reply finishes** (#2251, thanks
+  @Shizoqua; closes #2248). The progress card always closed as "resuming", so
+  the reaction never changed to the done emoji; only a wait that ends in a
+  timeout, cancellation or error closes as resuming now.
+
+- **Mochat keeps the first real message of a new session** (#2283, thanks
+  @Shizoqua; closes #2281). The catch-up backlog flag cleared only when the
+  first watch response carried an `events` list; an eventless long-poll
+  timeout left it set, so the next response, holding a real message, was
+  discarded.
+
+- **Inbound attachments with the same name no longer overwrite each other**
+  (#2250, thanks @Shizoqua; closes #2247; #2307, thanks @Shizoqua). DingTalk
+  pictures all arrive as `image.jpg` and Signal photos often share a name, so
+  the last one replaced the others on disk. DingTalk files are created
+  exclusively under a unique name, and Signal stores each attachment in its
+  own directory named by a hash of the attachment id. Channel file names also
+  have control characters replaced, and `.` or `..` becomes `_`.
+
+- **Signal pairing approval works without opening the DM gate** (#2233,
+  thanks @divya0795). An approval issued for a sender's combined phone/UUID
+  identity was not matched, so approved senders stayed blocked; an approval
+  now passes the DM allowlist check. A denied DM gets its pairing code
+  directly instead of publishing an empty message to the agent, and disabled
+  DMs and denied groups stay closed.
+
+- **Napcat keeps a message whose image size metadata is malformed** (#2230,
+  thanks @Shizoqua; closes #2227). A non-numeric or overflowing `file_size`
+  raised an uncaught error and dropped the whole message, text included. The
+  declared size is now skipped when unreadable, and the streamed download is
+  still cut at `max_image_bytes` (20 MiB by default).
+
+- **A scheduled briefing send no longer rolls back a job edited during the
+  send** (#2321, thanks @thejesh23). The delivery sweep loaded every job
+  once and wrote that copy back after awaiting each channel send, so a
+  kernel tick or `PATCH` / `DELETE` landing during the send was undone: a
+  channel-less monitor got its old `next_run_at` back and fired twice, an
+  edit was reverted and a deleted job reappeared. The sweep now re-reads the
+  catalog after every send and records the outcome only while the send
+  still holds its claim (same firing, still `SENDING`, same lease time); a
+  result from an expired claim is discarded.
+
+#### Web UI and locales
+
+- **Code in chat answers is no longer rewritten as math** (#2425). Before
+  rendering, `\(…\)` and `\[…\]` are converted to the `$$` forms remark-math
+  accepts, skipping code. The skip only recognised single-backtick code on one
+  line and closed a fence at the next triple backtick anywhere, so
+  ``` ``\(x\)`` ``` became ``` ``$$x$$`` ```, inline code spanning a line
+  break was converted, and a fence was cut short by a shorter run or by
+  backticks inside a code line, converting the rest of its body (a
+  four-backtick fence holding a three-backtick line also left the math after
+  it unconverted). Fences now open only at the start of a line and close only
+  on a line holding a marker at least as long; inline code closes on a
+  backtick run of the same length; an unclosed fence still protects the rest
+  of a streaming answer, while an unmatched inline backtick stays prose.
+
+- **Metric cards show only declared labels** (#2425). The label lookup read
+  plain objects, so a metric key that names an `Object` prototype member
+  (`constructor`, `toString`, `hasOwnProperty`, `__proto__`) returned the
+  built-in instead of a string. English and Chinese labels now come only from
+  the declared entries, and any other key is shown as written.
+
+- **`EUR/USD`-style pairs are forex in the Positions tab** (#2317, thanks
+  @wavebyrd). The slash rule read any `/USD` quote as crypto, so `EUR/USD`
+  and `XAU/USD` were grouped with crypto. The tab now follows the backtest
+  classifier (`_market_hooks.py`): `BTC`, `ETH`, `BNB`, `SOL`, `ADA` or `DOGE`
+  over `USD` is crypto and any other three-letter/three-letter pair is forex.
+  Limit, shared with the backend rule: other three-letter coins quoted in
+  `USD` (`XRP/USD`, `LTC/USD`) are now classed as forex; `-USDT`, `/USDT`
+  and `/USDC` pairs stay crypto.
+
+#### Wiki
+
+- **Wiki articles declare the URL Cloudflare Pages actually serves** (#2256,
+  thanks @hnq-ai). The four tutorial and Research Lab article pages declared
+  `canonical` and `og:url` with a `.html` suffix that Pages answers with a
+  308 redirect, and site-relative `hreflang` links, disagreeing with
+  `sitemap.xml`. They now use the extensionless absolute URLs, and the
+  `sync_site_chrome.py --check` step resolves absolute and extensionless
+  `hreflang` targets instead of reporting them missing, while still failing
+  on a missing or wrong-language alternate.
 
 ## [0.1.19] — 2026-11-05
 

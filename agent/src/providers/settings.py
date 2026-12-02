@@ -15,7 +15,7 @@ from pydantic import ConfigDict, Field, model_validator
 from src.config.accessor import get_env_value, reset_env_config
 from src.config.dotenv import _atomic_write_secret, _read_env_values, _write_env_values, render_env
 from src.config.env_schema import LLMConfig, _numeric_type
-from src.providers.registry import get_provider_capabilities, provider_catalog
+from src.providers.registry import get_provider_capabilities, provider_catalog, removed_provider_error
 
 try:
     from dotenv import load_dotenv
@@ -183,9 +183,15 @@ def get_llm_credentials(
     Returns:
         Provider, API key, endpoint, and model. Custom profiles use the active vault record. Other
         providers use their applicable environment settings and defaults.
+
+    Raises:
+        ValueError: If the provider name was removed from the catalog.
     """
     env = os.environ if environment is None else environment
     normalized_provider = (provider or "").strip().lower().replace("_", "-")
+    removed = removed_provider_error(normalized_provider)
+    if removed is not None:
+        raise ValueError(removed)
     if normalized_provider == "custom":
         from src.providers.custom_profiles import active_provider_credentials
 

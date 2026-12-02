@@ -42,7 +42,7 @@
   "home.features.agentText": "持久记忆、会话搜索、可编辑的技能、上下文压缩和批量工具调用的研究运行。",
   "home.features.backtestAlt": "跨市场数据与回测",
   "home.features.backtest": "回测",
-  "home.features.backtestText": "11 个回测引擎，覆盖 A 股、全球、印度、韩国和越南股票，以及加密货币、期货、外汇、跨市场组合和期权组合。",
+  "home.features.backtestText": "13 个市场回测引擎，覆盖 A 股、全球、印度、韩国、越南、台湾、巴西和阿根廷股票，以及加密货币、期货、外汇和跨市场组合，另有期权组合引擎。",
   "home.features.swarmAlt": "多智能体交易团队",
   "home.features.swarm": "多智能体团队",
   "home.features.swarmText": "投委会、量化台、风控评审、宏观、加密等预设研究团队。",

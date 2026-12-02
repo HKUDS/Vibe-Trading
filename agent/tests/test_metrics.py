@@ -618,3 +618,10 @@ class TestTurnoverMetrics:
         m = calc_metrics(pd.Series(dtype=float), [], 1_000_000, 252)
         assert m["avg_turnover"] == 0.0
         assert m["total_turnover"] == 0.0
+
+
+def test_empty_run_reports_undefined_tail_ratios_not_zero() -> None:
+    """An Omega of 0 reads as "every return was a loss"; with no sample it is undefined."""
+    m = calc_metrics(pd.Series(dtype=float), [], 1_000_000, 252)
+    assert m["omega_ratio"] is None
+    assert m["tail_ratio"] is None

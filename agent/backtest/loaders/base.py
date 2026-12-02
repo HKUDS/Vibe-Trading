@@ -66,6 +66,9 @@ _SINGLE_CURRENCY_VENUES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"^[A-Z0-9&.\-]+\.(?:DE|PA|AS|MI)$", re.I), "EUR"),
     (re.compile(r"^[A-Z0-9&.\-]+\.SW$", re.I), "CHF"),
     (re.compile(r"^[A-Z0-9&.\-]+\.WA$", re.I), "PLN"),
+    # TWSE also lists foreign-currency ETF lines (Yahoo: 00625K.TW CNY,
+    # 00636K.TW USD); the Taiwan engine prices in TWD only.
+    (re.compile(r"^[A-Z0-9]+\.TWO?$", re.I), "TWD"),
 )
 
 

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from src.config.accessor import get_env_config
-from src.product.tool_policy import ToolPolicy
 
 from typing import Any, Optional
 
@@ -157,18 +155,12 @@ def cmd_compact(ctx: Any = None, *args: str) -> int:
         return 1
     try:
         import asyncio
-        from src.session.events import EventBus
-        from src.session.service import SessionService
-        from src.config.paths import get_runs_dir
+        from cli.commands.common import run_with_session_service
         from cli.main import _session_store
 
-        store = _session_store()
-        result = asyncio.run(
-            SessionService(
-                policy=ToolPolicy.from_config(get_env_config()),
-                store=store, event_bus=EventBus(), runs_dir=get_runs_dir(),
-            )
-            .compact_session(session_id, " ".join(args))
+        result = run_with_session_service(
+            _session_store(),
+            lambda service: asyncio.run(service.compact_session(session_id, " ".join(args))),
         )
     except Exception as exc:  # noqa: BLE001 - keep the REPL alive on refusal
         console.print(Text(f"/compact failed: {exc}", style="bold red"))

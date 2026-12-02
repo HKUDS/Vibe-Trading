@@ -130,12 +130,18 @@ def leg_iv(S: float, K: float, base_iv: float, skew: float, curvature: float) ->
 def _time_until_expiry(
     expiry: pd.Timestamp, current_date: pd.Timestamp, calendar_tz: Any = None,
 ) -> pd.Timedelta:
-    """Use local calendar time for unzoned expiries, instants for zoned ones."""
+    """Use local calendar time for unzoned expiries, instants for zoned ones.
+
+    An unzoned bar time is local calendar time: against a zoned expiry it is
+    placed in ``calendar_tz`` (or the expiry's own zone when none is given).
+    """
     current_date = pd.Timestamp(current_date)
     if expiry.tz is None:
         if calendar_tz is not None and current_date.tz is not None:
             current_date = current_date.tz_convert(calendar_tz)
         current_date = current_date.tz_localize(None)
+    elif current_date.tz is None:
+        current_date = current_date.tz_localize(calendar_tz if calendar_tz is not None else expiry.tz)
     return expiry - current_date
 
 

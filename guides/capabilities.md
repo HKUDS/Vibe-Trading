@@ -145,11 +145,10 @@ Detailed inventories are folded below to keep the main README scannable. Open th
 
 The read-only `report_audit` tool preserves signed financial values in Markdown
 tables and `label: value` lines, so losses are checked as losses rather than profits.
-Backtest reports ground their figures in the engine's own output for that call.
-For list results, equivalent references such as `data.positions[0].contribution_pct`
-and `data.positions.0.contribution_pct` select the same element; an explicit index
-cannot borrow another element's value. Correction hints suggest exact references
-without treating the suggestion itself as evidence.
+Since 0.1.20 an answer is not checked, rewritten or redacted figure by figure
+before it reaches you; the figure checks run only as offline diagnostics
+(`agent/evals/grounding`). Tool calls are still checked against the instruments
+the run has resolved.
 
 </details>
 
