@@ -116,6 +116,9 @@ _NON_LATIN_SCRIPT_RANGES = (
     "ؠ-ي"  # Arabic letters
     "א-ת"  # Hebrew letters
     "Ѐ-ӿ"  # Cyrillic
+    "가-힣"  # Hangul syllables
+    "぀-ゟ"  # Hiragana
+    "゠-ヿ"  # Katakana
 )
 
 # Matches search_index.py's FTS5 query sanitizer minimum (2+ ASCII chars) so
