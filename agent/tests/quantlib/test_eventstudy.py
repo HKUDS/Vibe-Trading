@@ -410,6 +410,73 @@ def test_exact_event_date_remains_on_that_session():
     assert result.events[0].event_date == event_date
 
 
+def test_shuffled_datetime_index_matches_the_chronological_study():
+    returns, market = _panel(n_symbols=3, seed=513)
+    event_rows = [250, 300]
+    events = [(f"S{i:02d}", returns.index[row]) for i, row in enumerate(event_rows)]
+    expected = event_study(
+        returns,
+        market,
+        events,
+        event_window=(-3, 2),
+        estimation_window=40,
+        model="mean_adjusted",
+    )
+
+    order = np.random.default_rng(514).permutation(len(returns))
+    actual = event_study(
+        returns.iloc[order],
+        market.iloc[order],
+        events,
+        event_window=(-3, 2),
+        estimation_window=40,
+        model="mean_adjusted",
+    )
+
+    assert len(actual.events) == len(expected.events)
+    for chronological, shuffled in zip(expected.events, actual.events):
+        assert shuffled.symbol == chronological.symbol
+        assert shuffled.event_date == chronological.event_date
+        assert shuffled.car == pytest.approx(chronological.car, rel=1e-12)
+        assert shuffled.fit.alpha == pytest.approx(chronological.fit.alpha, rel=1e-12)
+        assert shuffled.abnormal_returns.to_numpy() == pytest.approx(
+            chronological.abnormal_returns.to_numpy(), rel=1e-12
+        )
+
+
+def test_non_iso_string_dates_use_chronological_event_rows():
+    returns, market = _panel(n_symbols=2, seed=515)
+    event_row = 250
+    expected = event_study(
+        returns,
+        market,
+        [("S00", returns.index[event_row])],
+        event_window=(0, 0),
+        estimation_window=40,
+        model="mean_adjusted",
+    )
+
+    labels = returns.index.strftime("%d %b %Y")
+    string_returns = returns.set_axis(labels, axis=0)
+    string_market = market.set_axis(labels, axis=0)
+    result = event_study(
+        string_returns,
+        string_market,
+        [("S00", labels[event_row])],
+        event_window=(0, 0),
+        estimation_window=40,
+        model="mean_adjusted",
+    )
+
+    outcome = result.events[0]
+    assert outcome.event_date == labels[event_row]
+    assert outcome.car == pytest.approx(expected.events[0].car, rel=1e-12)
+    assert outcome.fit.alpha == pytest.approx(expected.events[0].fit.alpha, rel=1e-12)
+    assert outcome.abnormal_returns.to_numpy() == pytest.approx(
+        expected.events[0].abnormal_returns.to_numpy(), rel=1e-12
+    )
+
+
 def test_event_before_first_session_is_dropped():
     returns, market = _panel(seed=511)
     events = [

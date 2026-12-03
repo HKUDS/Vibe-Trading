@@ -335,11 +335,13 @@ def event_study(
 
     Args:
         returns: Simple returns, rows indexed by date, one column per symbol.
+            Rows are analyzed in parsed observation-time order; original labels
+            are retained for market alignment and event reporting.
         market_returns: Market returns on the same index. Extra index labels are
             allowed; missing ones are not.
         events: ``(symbol, event_date)`` pairs. ``event_date`` must be present in
-            the frame's index, or the nearest earlier row is used and the event
-            is reported with the row it snapped to.
+            the frame's index, or the nearest earlier row in observation time is
+            used and the event is reported with the row it snapped to.
         event_window: Inclusive ``(start, end)`` in relative rows, e.g.
             ``(-5, 5)``. ``start`` may be positive if the window opens after the
             event, but must not exceed ``end``.
@@ -358,7 +360,8 @@ def event_study(
     Raises:
         ValueError: If the window bounds are inconsistent, ``estimation_gap`` is
             negative, ``model`` is unknown, the market series does not cover the
-            frame's index, or no event at all could be measured.
+            frame's index, the returns index contains an unparseable observation
+            date, or no event at all could be measured.
     """
     start, end = event_window
     if start > end:
@@ -376,6 +379,23 @@ def event_study(
         raise ValueError("events is empty")
 
     index = returns.index
+    message = "returns index must contain parseable observation dates"
+    try:
+        observation_times = (
+            index
+            if isinstance(index, pd.DatetimeIndex)
+            else pd.to_datetime(index, errors="raise")
+        )
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(message) from exc
+    if observation_times.hasnans:
+        raise ValueError(message)
+    if not observation_times.is_monotonic_increasing:
+        order = np.argsort(observation_times.asi8, kind="stable")
+        returns = returns.iloc[order]
+        index = returns.index
+        observation_times = observation_times.take(order)
+
     missing_market = index.difference(market_returns.index)
     if len(missing_market):
         raise ValueError(
@@ -394,11 +414,22 @@ def event_study(
             dropped.append((symbol, event_date, "symbol not in returns frame"))
             continue
 
-        position = int(index.searchsorted(event_date, side="right")) - 1
+        try:
+            observation_date = pd.to_datetime(event_date, errors="raise")
+        except (TypeError, ValueError, OverflowError):
+            dropped.append((symbol, event_date, "event date is not parseable"))
+            continue
+        if pd.isna(observation_date):
+            dropped.append((symbol, event_date, "event date is not parseable"))
+            continue
+
+        position = (
+            int(observation_times.searchsorted(observation_date, side="right")) - 1
+        )
         if position < 0:
             dropped.append((symbol, event_date, "event date is before the frame starts"))
             continue
-        if event_date > index[-1]:
+        if observation_date > observation_times[-1]:
             dropped.append((symbol, event_date, "event date is after the frame ends"))
             continue
 
