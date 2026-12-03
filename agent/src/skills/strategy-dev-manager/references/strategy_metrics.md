@@ -194,20 +194,4 @@ If the rolling window contains fewer trades than the minimum, the metric is repo
 
 ## 5. Configuration
 
-All thresholds in this document are configurable via the `DecayThresholds` dataclass in `src/strategy_store/decay.py`. Strategy-specific overrides can be set per artifact during registration:
-
-```
-sdm_register(
-    artifact_type="strategy",
-    name="mean_reversion_rsi",
-    universe="equity_us",
-    sharpe_healthy=1.0,
-    sharpe_warning=0.5,
-    sharpe_decayed=0.0,
-    max_dd_healthy=0.15,
-    max_dd_warning=0.25,
-    max_dd_decayed=0.40,
-    rolling_window_days=120,
-    ...
-)
-```
+All thresholds in this document come from the `DecayThresholds` dataclass in `src/strategy_store/decay.py`. They apply to every artifact: `sdm_register` takes no per-artifact threshold overrides.
