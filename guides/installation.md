@@ -4,8 +4,6 @@
 
 For an installed PyPI copy, `vibe-trading update` upgrades the package. Editable and version-control installations receive instructions for updating their checkout. To start just the HTTP API, run `vibe-trading serve --port 8899`.
 
-If an upgrade from a pre-0.1.10 install fails on a LangChain or LangGraph import, recreate the virtual environment or run `pip install --force-reinstall vibe-trading-ai`.
-
 ### Prerequisites
 
 - An **LLM API key** from any supported provider — or run locally with **Ollama** (no key needed)

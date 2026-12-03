@@ -1,14 +1,11 @@
-# Core LLM & Orchestration
+# Core LLM adapters
 rich>=13.0.0
 prompt_toolkit>=3.0.0
 pyyaml>=6.0.0
-langchain>=1.3.9,<2
 langchain-core>=1.0.0,<2
 langchain-openai>=1.0.0,<2
 # optional: pip install "vibe-trading-ai[deepseek]" — native DeepSeek adapter (langchain-deepseek)
 # optional: pip install "vibe-trading-ai[anthropic]" — native Anthropic Messages API adapter (langchain-anthropic)
-langgraph>=1.2.14,<1.3
-langgraph-checkpoint>=2.1.0,<5
 python-dotenv>=1.0.0
 httpx>=0.28.0
 h2>=4.4.1
@@ -54,7 +51,6 @@ brotlicffi>=1.2.1.0; platform_python_implementation != 'CPython'
 certifi>=2026.10.18
 dnspython>=2.9.0
 joserfc>=1.7.6
-langgraph-sdk>=0.4.6
 urllib3>=2.8.0
 opentelemetry-api>=1.45.1
 # optional: pip install "vibe-trading-ai[mt5]" — MetaTrader 5 terminal bridge (Windows only): forex/metals data + broker connector
