@@ -1,0 +1,35 @@
+{
+  "schema": "paper_trade.portfolio_golden_manifest/v1",
+  "generator": "the attribution regeneration from test_paper_trade_portfolio_golden.py scenarios; adds the one-day NAV contribution identity, explicit FX/fee/rounding effects and the weight-gap tie-out",
+  "description": "pt-v2.0 internal portfolio goldens: exact canonical bytes of PortfolioResult.model_dump(mode='json', by_alias=True, exclude_none=True) with sorted keys and compact separators, raw UTF-8, no trailing newline. test_paper_trade_portfolio_golden.py regenerates each scenario through the real run_portfolio_step and asserts byte equality, full parsed-document equality, document_hash recomputation and cross-process PYTHONHASHSEED determinism. The attribution regeneration adds the optional one-day attribution document with symbol/market/currency contribution, conversion and fee effects, the execution-notional rounding residual and target/planned/realized weight gaps; regeneration still requires a human-verified diff naming the reason.",
+  "goldens": [
+    {
+      "file": "portfolio_explicit_cn_hk_us.json",
+      "sha256": "a5bad50bd14cbc4a56db90d0c7bb1b620ce680bc9d13c950962d727549a1bd16",
+      "bytes": 26775,
+      "document_hash": "d7a0000d4863ddd3cd96a57cb0d062fe171531349cc05ed946272fbf2e2064c1",
+      "scenario": "explicit cn_a+hk+us buys on 2026-11-13: cn 600519.SH 100, hk 00700.HK 100, us AAPL.US 10; cn cash 200000.00 CNY, hk fee override commission_rate 0.0003 / commission_min 20.00, no FX conversions"
+    },
+    {
+      "file": "portfolio_target_weights_conversion.json",
+      "sha256": "bae74fbb4729df631a7efdb913b13cd0ea0cadec7c31d319a8d32210bd1ac6dd",
+      "bytes": 27225,
+      "document_hash": "5b76b6d922b5aa3161d1f32b172cde7195398cfeb2d24248e069d07ffce6ba9e",
+      "scenario": "target weights on 2026-11-13 (cn 0.00, hk 0.16, us 0.20) with one caller-declared pre-fill CNY->USD conversion of 1000.00 at 0.14"
+    },
+    {
+      "file": "portfolio_cn_open_hk_closed_us_open.json",
+      "sha256": "1ffac76ceb0055996f983322b55efbdf74554144816c643c9ac68e88396cd8cb",
+      "bytes": 25663,
+      "document_hash": "eb66c1f3a507a8332547a047265912e46eda6a81325f95d1f22eaa9c97bd2d15",
+      "scenario": "CN-open/HK-closed/US-open on 2026-11-13: cn buy 100 and us buy 10; closed HK holdings carried at the 2026-11-12 prior mark 410.00 with no matcher run"
+    },
+    {
+      "file": "portfolio_per_order_rejection.json",
+      "sha256": "d5e07bf4ed2a48405e7d4b598eb1cdb0b930b25dce76f4e08e0515a3c00ba6bb",
+      "bytes": 22657,
+      "document_hash": "3aa3bae861397e30102c06a2edb0683410fc1734da218bca04e8ebf5ca62c7bc",
+      "scenario": "per-order rejection on 2026-11-13: cn sell 100 fills while the us buy 10 with limit 300.00 is rejected as limit_not_marketable and forces complete=false"
+    }
+  ]
+}
