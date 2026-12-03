@@ -12,7 +12,7 @@ import pytest
 import requests
 
 import src.market_data as market_data
-import src.tools.alpha_bench_tool as tool
+from src.factors.universes import nifty100
 from src.factors.registry import Registry, SkipAlpha
 from tests.test_alpha_bench_nifty100 import prices, response
 
@@ -58,7 +58,7 @@ def test_official_industry_keys_are_normalized_and_blank_labels_not_invented(set
         }
     )
     get.return_value = response(raw.replace(b"TEST0,", b"m&m,"))
-    _, meta = tool._fetch_nifty100_constituents()
+    _, meta = nifty100.fetch_constituents()
     assert meta["constituent_industries"] == {
         "M&M.NS": "Financial Services",
         "TEST1.NS": "Industrials, Other",
@@ -73,11 +73,11 @@ def test_existing_ninety_percent_gate_counts_loaded_symbols(setup, covered, atta
         industry_roster({i: "Industry A" for i in range(covered)})
     )
     fetch.side_effect = lambda **kw: prices(kw["codes"][:10])
-    panel = tool._load_nifty100_panel("2024-01-01", "2024-01-05")
+    panel = nifty100.load_panel("2024-01-01", "2024-01-05")
     meta = panel["_meta"]
     assert meta["sector_coverage"] == covered / 10
     assert (
-        meta["sector_coverage_threshold"] == tool._NIFTY100_MIN_SECTOR_COVERAGE == 0.9
+        meta["sector_coverage_threshold"] == nifty100._MIN_SECTOR_COVERAGE == 0.9
     )
     assert ("sector" in panel) is attached
     assert meta["fetched_instruments"] == 10 and meta["requested_instruments"] == 100
@@ -101,8 +101,8 @@ def test_existing_ninety_percent_gate_counts_loaded_symbols(setup, covered, atta
 def test_threshold_is_reused_not_a_separate_nifty_magic_number(setup, monkeypatch):
     get, _ = setup
     get.return_value = response(industry_roster({i: "Industry A" for i in range(90)}))
-    monkeypatch.setattr(tool, "_NIFTY100_MIN_SECTOR_COVERAGE", 0.95)
-    panel = tool._load_nifty100_panel("2024-01-01", "2024-01-05")
+    monkeypatch.setattr(nifty100, "_MIN_SECTOR_COVERAGE", 0.95)
+    panel = nifty100.load_panel("2024-01-01", "2024-01-05")
     assert "sector" not in panel
     assert panel["_meta"]["sector_coverage_threshold"] == 0.95
 
@@ -113,7 +113,7 @@ def test_missing_or_empty_industry_still_loads_prices_without_fake_sector(
 ):
     get, _ = setup
     get.return_value = response(industry_roster(include_industry=include_column))
-    panel = tool._load_nifty100_panel("2024-01-01", "2024-01-05")
+    panel = nifty100.load_panel("2024-01-01", "2024-01-05")
     assert "sector" not in panel
     assert panel["_meta"]["sector_coverage"] == 0
     assert panel["_meta"]["sector_source"] is None
@@ -130,9 +130,9 @@ def test_mirror_industry_provenance_and_sector_alignment(setup):
             )
         ),
     ]
-    panel = tool._load_nifty100_panel("2024-01-01", "2024-01-05")
+    panel = nifty100.load_panel("2024-01-01", "2024-01-05")
     meta = panel["_meta"]
-    assert meta["sector_source"] == tool._NIFTY100_CONSTITUENT_URLS[1]
+    assert meta["sector_source"] == nifty100._CONSTITUENT_URLS[1]
     assert meta["sector_coverage"] == 1
     assert meta["sector_group_count"] == 2
     assert meta["constituent_fallback_used"]
@@ -147,7 +147,7 @@ def test_ohlc4_is_explicitly_approximate_and_not_volume_weighted(setup):
     original = data["TEST0.NS"].copy(deep=True)
     fetch.side_effect = None
     fetch.return_value = data
-    panel = tool._load_nifty100_panel("2024-01-01", "2024-01-05")
+    panel = nifty100.load_panel("2024-01-01", "2024-01-05")
     expected = sum(panel[field] for field in ("open", "high", "low", "close")) / 4
     pd.testing.assert_frame_equal(panel["vwap"], expected)
     pd.testing.assert_frame_equal(data["TEST0.NS"], original)
@@ -170,7 +170,7 @@ def test_any_missing_ohlc_cell_keeps_approximate_vwap_missing(setup, field):
     original = data["TEST0.NS"].copy(deep=True)
     fetch.side_effect = None
     fetch.return_value = data
-    panel = tool._load_nifty100_panel("2024-01-01", "2024-01-05")
+    panel = nifty100.load_panel("2024-01-01", "2024-01-05")
     assert pd.isna(panel[field].loc[date, "TEST0.NS"])
     assert pd.isna(panel["vwap"].loc[date, "TEST0.NS"])
     assert panel["_meta"]["vwap_missing_cells"] == 1
@@ -186,7 +186,7 @@ def test_missing_whole_ohlc_field_does_not_manufacture_vwap(setup, field):
             data[key] = frame.drop(columns=field)
     fetch.side_effect = None
     fetch.return_value = data
-    panel = tool._load_nifty100_panel("2024-01-01", "2024-01-05")
+    panel = nifty100.load_panel("2024-01-01", "2024-01-05")
     assert "vwap" not in panel and field not in panel
     assert panel["_meta"]["vwap_source"] is None
     assert panel["_meta"]["vwap_missing_cells"] == 300
@@ -202,7 +202,7 @@ def test_provider_vwap_takes_precedence_and_only_missing_cells_use_fallback(
     original = data["TEST0.NS"].copy(deep=True)
     fetch.side_effect = None
     fetch.return_value = data
-    panel = tool._load_nifty100_panel("2024-01-01", "2024-01-05")
+    panel = nifty100.load_panel("2024-01-01", "2024-01-05")
     assert panel["vwap"]["TEST0.NS"].iloc[0] == 200
     assert panel["vwap"]["TEST0.NS"].iloc[2] == 202
     expected_mid = (
@@ -223,7 +223,7 @@ def test_provided_vwap_survives_missing_ohlc_without_repairing_prices(setup):
     data["TEST0.NS"].iloc[1, 0] = np.nan
     fetch.side_effect = None
     fetch.return_value = data
-    panel = tool._load_nifty100_panel("2024-01-01", "2024-01-05")
+    panel = nifty100.load_panel("2024-01-01", "2024-01-05")
     assert pd.isna(panel["open"]["TEST0.NS"].iloc[1])
     assert panel["vwap"]["TEST0.NS"].iloc[1] == 201.0
 
@@ -236,7 +236,7 @@ def test_all_provider_vwap_remains_supplied_without_claiming_ohlc4(setup):
             frame["vwap"] = [200.0, 201.0, 202.0]
     fetch.side_effect = None
     fetch.return_value = data
-    panel = tool._load_nifty100_panel("2024-01-01", "2024-01-05")
+    panel = nifty100.load_panel("2024-01-01", "2024-01-05")
     assert panel["vwap"].iloc[1].eq(201.0).all()
     assert panel["_meta"]["vwap_provided_cells"] == 300
     assert panel["_meta"]["vwap_approximate_cells"] == 0
@@ -248,7 +248,7 @@ def test_all_provider_vwap_remains_supplied_without_claiming_ohlc4(setup):
 def test_availability_contract_does_not_mislabel_derived_vwap_as_yahoo_data(setup):
     from src.factors.data_availability import build_availability_contract
 
-    panel = tool._load_nifty100_panel("2024-01-01", "2024-01-05")
+    panel = nifty100.load_panel("2024-01-01", "2024-01-05")
     contract = build_availability_contract(panel, universe="nifty100")
     row = next(x for x in contract["fields"] if x["field"] == "vwap")
     assert row["source"] == "ohlc4_approximation"

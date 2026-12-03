@@ -1872,6 +1872,7 @@
     "rankBy": "Clasificar por",
     "pickAtLeast2": "Elige al menos 2 alphas.",
     "enterAtLeast2": "Ingresa al menos 2 IDs de alpha distintos para comparar.",
+    "universeNotOffered": "El servidor no ofrece el universo {{universe}}. Elige otro.",
     "winner": "Ganador",
     "compared": "comparados",
     "rankedBy": "clasificado por",

@@ -1872,6 +1872,7 @@
     "rankBy": "Urutkan berdasarkan",
     "pickAtLeast2": "Pilih setidaknya 2 alpha.",
     "enterAtLeast2": "Masukkan setidaknya 2 ID alpha berbeda untuk dibandingkan.",
+    "universeNotOffered": "Server tidak menyediakan universe {{universe}}. Pilih universe lain.",
     "winner": "Pemenang",
     "compared": "dibandingkan",
     "rankedBy": "diurutkan berdasarkan",
