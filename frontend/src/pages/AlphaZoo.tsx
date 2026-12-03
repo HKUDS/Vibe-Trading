@@ -74,20 +74,22 @@ const ZOO_CARDS: ZooCard[] = [
 ];
 
 // Benchmarkable data universes (bench + compare): each one needs a panel loader
-// on the backend. NIFTY 100 represents NSE equities; Korea remains metadata-only.
+// on the backend. NIFTY 100 and HSI represent India/HK; Korea is metadata-only.
 const UNIVERSE_OPTIONS = [
   { value: "csi300" },
   { value: "sp500" },
   { value: "nifty100" },
+  { value: "hsi" },
   { value: "btc-usdt" },
 ];
 
 // Metadata universe -> the benchmark universe whose panel represents it. Markets
-// without a panel (equity_hk, equity_kr, futures) are intentionally absent.
+// without a panel (equity_kr, futures) are intentionally absent.
 const BENCH_UNIVERSE_FOR_METADATA: Record<string, string> = {
   equity_cn: "csi300",
   equity_us: "sp500",
   equity_in: "nifty100",
+  equity_hk: "hsi",
   crypto: "btc-usdt",
 };
 

@@ -5,7 +5,7 @@ import { clearAnalysisState } from "@/hooks/useAnalysisState";
 const mock = vi.hoisted(() => ({ job: vi.fn(), submit: vi.fn(), list: vi.fn(), detail: vi.fn() }));
 vi.mock("@/hooks/useAlphaJob", () => ({ useAlphaJob: mock.job }));
 vi.mock("@/hooks/useChartLifecycle", () => ({ useChartLifecycle: vi.fn() }));
-vi.mock("@/lib/api", () => ({ api: { getAlphaReadiness: vi.fn().mockResolvedValue({ universes: { csi300: { ready: false, reason: "tushare_token_missing" }, sp500: { ready: true, reason: "public_data" }, nifty100: { ready: true, reason: "public_data" }, "btc-usdt": { ready: false, reason: "single_asset" } }, zoo_counts: { alpha101: 101 } }), listAlphas: mock.list, getAlpha: mock.detail } }));
+vi.mock("@/lib/api", () => ({ api: { getAlphaReadiness: vi.fn().mockResolvedValue({ universes: { csi300: { ready: false, reason: "tushare_token_missing" }, sp500: { ready: true, reason: "public_data" }, nifty100: { ready: true, reason: "public_data" }, hsi: { ready: true, reason: "public_data" }, "btc-usdt": { ready: false, reason: "single_asset" } }, zoo_counts: { alpha101: 101 } }), listAlphas: mock.list, getAlpha: mock.detail } }));
 beforeEach(() => {
   for (const key of ["alpha-bench:alpha101:alpha101_001", "alpha-bench:alpha101:", "alpha-browse", "alpha-compare:alpha101_001, alpha101_002"]) clearAnalysisState(key);
   vi.clearAllMocks();
@@ -43,7 +43,7 @@ it("offers NIFTY 100 alongside existing benchmarks and submits the selected univ
   renderAt("/alpha-zoo/bench");
   const universe = screen.getByLabelText("Universe");
   expect(universe).toHaveValue("csi300");
-  expect([...universe.querySelectorAll("option")].map((option) => option.value)).toEqual(["csi300", "sp500", "nifty100", "btc-usdt"]);
+  expect([...universe.querySelectorAll("option")].map((option) => option.value)).toEqual(["csi300", "sp500", "nifty100", "hsi", "btc-usdt"]);
   expect(screen.getByRole("option", { name: "BTC-USDT (Crypto)" })).toBeDisabled();
   fireEvent.change(universe, { target: { value: "nifty100" } });
   await screen.findByText("Uses public data. Availability is checked when the task runs.");
@@ -100,4 +100,31 @@ it("uses the translated NIFTY 100 label in completed benchmark results", async (
   renderAt("/alpha-zoo/bench?universe=nifty100");
   expect(screen.getByText(/NIFTY 100 \(India\).*2024-2025/)).toBeInTheDocument();
   await screen.findByText("Uses public data. Availability is checked when the task runs.");
+});
+
+it("selects HSI and submits its canonical benchmark universe", async () => {
+  page();
+  const selector = screen.getByLabelText("Universe");
+  expect(screen.getByRole("option", { name: "Hang Seng Index (HK)" })).toBeEnabled();
+  fireEvent.change(selector, { target: { value: "hsi" } });
+  await screen.findByText("Uses public data. Availability is checked when the task runs.");
+  fireEvent.click(screen.getByRole("button", { name: "Run benchmark" }));
+  expect(mock.submit).toHaveBeenCalledWith(expect.objectContaining({ universe: "hsi" }));
+});
+
+it("prefills HSI from Hong Kong factor metadata", async () => {
+  mock.detail.mockResolvedValue({ status: "ok", alpha: { id: "hk_factor", zoo: "alpha101", meta: { universe: ["equity_hk"] } }, source_code: "" });
+  render(<MemoryRouter initialEntries={["/alpha-zoo/hk_factor"]}><Routes><Route path="/alpha-zoo/:alphaId" element={<AlphaZoo />} /><Route path="/alpha-zoo/bench" element={<AlphaZoo />} /></Routes></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: "Evaluate this factor" }));
+  expect(screen.getByLabelText("Universe")).toHaveValue("hsi");
+  await screen.findByText("Uses public data. Availability is checked when the task runs.");
+});
+
+it("offers HSI in the comparison selector", async () => {
+  render(<MemoryRouter initialEntries={["/alpha-zoo/compare?ids=alpha101_001,alpha101_002"]}><AlphaZoo /></MemoryRouter>);
+  expect(screen.getByRole("option", { name: "Hang Seng Index (HK)" })).toBeEnabled();
+  fireEvent.change(screen.getByLabelText("Universe"), { target: { value: "hsi" } });
+  await screen.findByText("Uses public data. Availability is checked when the task runs.");
+  fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+  expect(mock.submit).toHaveBeenCalledWith(expect.objectContaining({ universe: "hsi" }));
 });

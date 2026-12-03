@@ -1,0 +1,61 @@
+{
+  "schema": "hsi-universe-smoke/v1",
+  "started_at_utc": "2026-11-30T05:36:38.224259+00:00",
+  "period": {
+    "start": "2016-01-01",
+    "end": "2026-10-31"
+  },
+  "membership_policy": "strict_dated_reference_v4",
+  "benchmark_usable": false,
+  "reference_effective_date": "2026-09-07",
+  "reference_snapshot_date": "2026-11-04",
+  "reference_source": "https://www.hsi.com.hk/static/uploads/contents/en/news/pressRelease/20260821T174500.pdf",
+  "primary": {
+    "status": "blocked",
+    "error": "HSI constituent load failed: invalid constituent data (count_mismatch: observed=85, published_reference=95, effective=2026-09-07)",
+    "constituents": {
+      "constituent_source": "https://en.wikipedia.org/wiki/Hang_Seng_Index",
+      "constituent_source_date": "2026-10-01",
+      "constituent_source_timestamp": "2026-10-01T18:43:56+00:00",
+      "constituent_sha256": "8ac3040f8063bd32392b68440a2593fce145c2484937d4fd71cd089ff89dd190",
+      "constituent_source_date_kind": "wikipedia_revision_date",
+      "constituent_revision_id": "1377881667",
+      "constituent_retrieved_at": "2026-11-30T05:36:38.224281+00:00",
+      "constituent_count_validation": "distinct canonical symbols; eligibility checked separately",
+      "degraded": true,
+      "constituent_note": "Current Wikipedia roster; revision time is not a membership effective date. The published reference is dated and must be reviewed after index reviews; neither is historical membership.",
+      "constituent_observed_count": 85,
+      "constituent_reference_source": "https://www.hsi.com.hk/static/uploads/contents/en/news/pressRelease/20260821T174500.pdf",
+      "constituent_reference_effective_date": "2026-09-07",
+      "constituent_reference_snapshot_date": "2026-11-04",
+      "constituent_reference_frozen": true,
+      "constituent_reference_count": 95,
+      "constituent_reference_overlap_count": 84,
+      "constituent_reference_missing_symbols": [
+        "0728.HK",
+        "1347.HK",
+        "1519.HK",
+        "1801.HK",
+        "2338.HK",
+        "2600.HK",
+        "3750.HK",
+        "3993.HK",
+        "6160.HK",
+        "6181.HK",
+        "9901.HK"
+      ],
+      "constituent_reference_unexpected_symbols": [
+        "0881.HK"
+      ],
+      "constituent_reference_matches": false,
+      "constituent_reference_note": "Dated set comparison only; the frozen reference can become stale after index reviews. A mismatch requires review and does not establish which source is current. Returned source codes are unchanged; neither set provides historical point-in-time membership.",
+      "benchmark_membership_policy": "strict_dated_reference_v4",
+      "benchmark_eligible": false
+    },
+    "prices": {
+      "status": "not_attempted",
+      "reason": "Constituent validation failed before price access"
+    }
+  },
+  "finished_at_utc": "2026-11-30T05:36:38.485110+00:00"
+}

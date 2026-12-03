@@ -376,7 +376,10 @@ def test_discovered_tool_schemas_advertise_nifty100_without_changing_old_descrip
     assert tool_name in discovered.tool_names
     field = definitions[tool_name]["parameters"]["properties"]["universe"]
     description = field["description"]
-    assert description.replace(" | nifty100", "") == previous_description
+    assert (
+        description.replace(" | nifty100", "").replace(" | hsi", "")
+        == previous_description
+    )
     advertised = description.split(".", 1)[0].split(" | ")
     assert advertised == cli._UNIVERSE_CHOICES
     assert set(advertised) == api._BENCH_UNIVERSES - {"btc-usdt"}

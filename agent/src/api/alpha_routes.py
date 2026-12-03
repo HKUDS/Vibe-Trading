@@ -118,7 +118,7 @@ _VALID_UNIVERSES = {
 # Ranking metrics for /alpha/compare — keep in sync with
 # ``src.factors.compare_runner.SORT_KEYS`` (kept local to avoid a heavy import).
 _VALID_SORTS = {"ir", "ic_mean", "ic_positive_ratio", "ic_count"}
-_BENCH_UNIVERSES = {"csi300", "sp500", "nifty100", "btc-usdt"}
+_BENCH_UNIVERSES = {"csi300", "sp500", "nifty100", "hsi", "btc-usdt"}
 
 
 def _now_iso() -> str:
@@ -441,6 +441,7 @@ def register_alpha_routes(
                     ),
                 },
                 "sp500": {"ready": True, "reason": "public_data"},
+                "hsi": {"ready": True, "reason": "public_data"},
                 "nifty100": {
                     "ready": True,
                     "reason": "public_data",
@@ -484,6 +485,7 @@ def register_alpha_routes(
                 "csi300": "equity_cn",
                 "sp500": "equity_us",
                 "nifty100": "equity_in",
+                "hsi": "equity_hk",
                 "btc-usdt": "crypto",
             }
             universe = _ALIAS.get(universe, universe)

@@ -80,6 +80,10 @@ _ADAPTERS: dict[str, AvailabilityAdapter] = {
         "in_equity",
         MarketContext("equity", "XNSE", "INR", "Asia/Kolkata", "NSE"),
     ),
+    "hsi": _BuiltinAdapter(
+        "hk_equity",
+        MarketContext("equity", "XHKG", "HKD", "Asia/Hong_Kong", "XHKG"),
+    ),
     "btc-usdt": _BuiltinAdapter(
         "crypto",
         MarketContext("crypto", "global", "USDT", "UTC", "24/7"),

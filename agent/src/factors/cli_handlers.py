@@ -86,7 +86,7 @@ def _load_cli_env() -> None:
         pass
 
 # Cross-sectional benchmark universes with a panel loader.
-_UNIVERSE_CHOICES = ["csi300", "sp500", "nifty100"]
+_UNIVERSE_CHOICES = ["csi300", "sp500", "nifty100", "hsi"]
 
 # Per-row fields that only ``bench_runner_strict`` produces. They are the
 # statistics ``categorise_strict`` actually gates on, so a strict run that
@@ -115,6 +115,7 @@ _LIST_UNIVERSE_ALIASES = {
     "csi300": "equity_cn",
     "sp500": "equity_us",
     "nifty100": "equity_in",
+    "hsi": "equity_hk",
     "btc-usdt": "crypto",
 }
 
