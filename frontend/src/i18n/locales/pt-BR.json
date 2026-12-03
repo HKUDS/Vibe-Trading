@@ -43,7 +43,6 @@
       "scheduled": "Repita uma pesquisa em horários definidos.",
       "runtime": "Confira conexões de corretoras e o estado de execução das operações.",
       "settings": "Configure modelos, fontes de dados e conexões de corretoras.",
-      "pixelOffice": "Planeje e atribua tarefas de pesquisa. A atribuição não inicia a execução; os cargos são rótulos e não concedem permissões de negociação.",
       "paperTrading": "Teste operações diárias com recursos fictícios. Nenhuma ordem é enviada à corretora. Os resultados excluem dividendos em dinheiro e não representam retorno total.",
       "researchArtifacts": "Salve e reutilize análises baseadas em evidências entre sessões.",
       "researchLab": "Verifique custos, parâmetros fixados fora da amostra, fórmulas de fatores e evidências salvas."
@@ -57,7 +56,6 @@
       "scheduled": "Informe a instrução de pesquisa, escolha a frequência e salve. O agendador local deve estar habilitado para executar tarefas; a entrega também requer um canal configurado.",
       "runtime": "Primeiro configure uma conexão de corretora em Configurações ou Carteira. As operações disponíveis dependem dos recursos da corretora e da sua autorização.",
       "settings": "Configure um modelo para começar. Adicione dados ou conexões de corretoras conforme necessário; pesquisas com dados públicos de mercado não exigem conta em corretora.",
-      "pixelOffice": "Planeje e atribua tarefas de pesquisa. A atribuição não inicia a execução; os cargos são rótulos e não concedem permissões de negociação.",
       "paperTrading": "Somente candles diários completos são liquidados. As estratégias leem dias anteriores e executam no fechamento do dia indicado. Aguarde 30 minutos após o fechamento regular; nenhuma execução automática é agendada.",
       "researchArtifacts": "Pesquise análises anteriores, abra qualquer revisão ou crie uma revisão vinculada com novas evidências. Conclusões antigas permanecem inalteradas.",
       "researchLab": "Verifique custos, parâmetros fixados fora da amostra, fórmulas de fatores e evidências salvas."
@@ -91,7 +89,6 @@
     "mainNavigation": "Navegação principal",
     "about": "Sobre",
     "sessionsLoadFailed": "Não foi possível carregar as conversas.",
-    "pixelOffice": "Escritório pixel",
     "paperTrading": "Negociação simulada",
     "researchArtifacts": "Artefatos de pesquisa",
     "researchLab": "Laboratório de pesquisa"
@@ -2637,41 +2634,6 @@
     "preview": "Teste aprovado: {{preview}}",
     "error": "Falha no teste do provedor: {{error}}",
     "waiting": "O provedor está demorando mais que o normal ({{seconds}} s). A solicitação continuará até o tempo limite do servidor."
-  },
-  "pixelOffice": {
-    "title": "Escritório pixel",
-    "description": "Planeje e atribua tarefas de pesquisa. A atribuição não inicia a execução; os cargos são rótulos e não concedem permissões de negociação.",
-    "refresh": "Atualizar",
-    "loading": "Carregando escritório…",
-    "unavailable": "Escritório indisponível. Tente atualizar.",
-    "floor": "Área do escritório",
-    "taskCount": "Tarefas pendentes: {{count}}",
-    "board": "Quadro de tarefas",
-    "empty": "Ainda não há tarefas.",
-    "assignee": "Responsável",
-    "unassigned": "Sem responsável",
-    "result": "Resultado da conclusão",
-    "complete": "Registrar conclusão",
-    "create": "Criar tarefa",
-    "taskTitle": "Título da tarefa",
-    "instructions": "Instruções",
-    "priority": "Prioridade",
-    "ranksTitle": "Cargos organizacionais",
-    "priorities": {
-      "low": "Baixa",
-      "normal": "Normal",
-      "high": "Alta"
-    },
-    "statuses": {
-      "queued": "Na fila",
-      "assigned": "Atribuída",
-      "completed": "Concluída"
-    },
-    "ranks": {
-      "Operator": "Membro",
-      "Senior": "Sênior",
-      "Lead": "Líder"
-    }
   },
   "runnerBudget": {
     "unavailable": "Estado de custos do modelo indisponível.",

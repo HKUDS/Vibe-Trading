@@ -44,7 +44,6 @@
       "scheduled": "Repeat a research task on a schedule.",
       "runtime": "Check broker connections and trading runtime status.",
       "settings": "Configure models, data sources, and broker connections.",
-      "pixelOffice": "Plan and assign research tasks. Assignment does not start execution; ranks are labels and grant no trading permissions.",
       "paperTrading": "Test daily trades with simulated funds. No broker orders are sent. Results exclude cash dividends and are not a total-return record.",
       "researchLab": "Test trading costs, frozen out-of-sample parameters, factor definitions and saved research evidence."
     },
@@ -58,7 +57,6 @@
       "scheduled": "Enter a research instruction, choose its cadence, and save. The local scheduler must be enabled for jobs to run; delivery also needs a configured channel.",
       "runtime": "Configure a broker connection in Settings or Portfolio first. Available trading actions depend on that broker's capabilities and your authorization.",
       "settings": "Configure a model to start. Add data sources or broker connections as your task needs them; public-market research does not require a broker account.",
-      "pixelOffice": "Plan and assign research tasks. Assignment does not start execution; ranks are labels and grant no trading permissions.",
       "paperTrading": "Only completed daily bars can settle. Strategies see prior days only and fill at the execution day’s close. Wait until 30 minutes after the regular market close; no background execution is scheduled.",
       "researchLab": "Test trading costs, frozen out-of-sample parameters, factor definitions and saved research evidence."
     }
@@ -92,7 +90,6 @@
     "mainNavigation": "Main navigation",
     "about": "About",
     "sessionsLoadFailed": "Cannot load conversations.",
-    "pixelOffice": "Pixel Office",
     "paperTrading": "Paper trading",
     "researchLab": "Research Lab"
   },
@@ -2637,41 +2634,6 @@
     "preview": "Test passed: {{preview}}",
     "error": "Provider test failed: {{error}}",
     "waiting": "The provider is taking longer than usual ({{seconds}}s). The request will continue until the server timeout."
-  },
-  "pixelOffice": {
-    "title": "Pixel Office",
-    "description": "Plan and assign research tasks. Assignment does not start execution; ranks are labels and grant no trading permissions.",
-    "refresh": "Refresh",
-    "loading": "Loading office…",
-    "unavailable": "Office unavailable. Try refreshing.",
-    "floor": "Office floor",
-    "taskCount": "Open tasks: {{count}}",
-    "board": "Task board",
-    "empty": "No tasks yet.",
-    "assignee": "Assignee",
-    "unassigned": "Unassigned",
-    "result": "Completion result",
-    "complete": "Record completion",
-    "create": "Create task",
-    "taskTitle": "Task title",
-    "instructions": "Instructions",
-    "priority": "Priority",
-    "ranksTitle": "Organizational ranks",
-    "priorities": {
-      "low": "Low",
-      "normal": "Normal",
-      "high": "High"
-    },
-    "statuses": {
-      "queued": "Queued",
-      "assigned": "Assigned",
-      "completed": "Completed"
-    },
-    "ranks": {
-      "Operator": "Operator",
-      "Senior": "Senior",
-      "Lead": "Lead"
-    }
   },
   "runnerBudget": {
     "unavailable": "Model spending state is unavailable.",

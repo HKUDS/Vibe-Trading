@@ -43,7 +43,6 @@
       "scheduled": "Ulangi tugas riset sesuai jadwal.",
       "runtime": "Periksa koneksi broker dan status pelaksanaan perdagangan.",
       "settings": "Atur model, sumber data, dan koneksi broker.",
-      "pixelOffice": "Rencanakan dan tugaskan riset. Penugasan tidak memulai eksekusi; pangkat hanya label dan tidak memberikan izin transaksi.",
       "paperTrading": "Uji transaksi harian dengan dana virtual. Tidak ada pesanan yang dikirim ke broker. Hasil tidak mencakup dividen tunai dan bukan imbal hasil total.",
       "researchArtifacts": "Simpan dan gunakan kembali analisis berbasis bukti antarsesi.",
       "researchLab": "Periksa biaya, parameter terkunci di luar sampel, rumus faktor, dan bukti tersimpan."
@@ -57,7 +56,6 @@
       "scheduled": "Isi instruksi riset, pilih frekuensi, dan simpan. Penjadwal lokal harus diaktifkan agar tugas berjalan; pengiriman juga memerlukan kanal yang telah diatur.",
       "runtime": "Atur koneksi broker di Pengaturan atau Portofolio terlebih dahulu. Tindakan perdagangan yang tersedia bergantung pada kemampuan broker dan otorisasi Anda.",
       "settings": "Atur model untuk memulai. Tambahkan data atau koneksi broker sesuai kebutuhan; riset data pasar publik tidak memerlukan akun broker.",
-      "pixelOffice": "Rencanakan dan tugaskan riset. Penugasan tidak memulai eksekusi; pangkat hanya label dan tidak memberikan izin transaksi.",
       "paperTrading": "Hanya candle harian yang selesai dapat diproses. Strategi membaca hari sebelumnya dan dieksekusi pada penutupan hari eksekusi. Tunggu 30 menit setelah penutupan reguler; tidak ada eksekusi otomatis yang dijadwalkan.",
       "researchArtifacts": "Cari analisis sebelumnya, buka revisi apa pun, atau buat revisi tertaut dengan bukti baru. Kesimpulan lama tetap tidak berubah.",
       "researchLab": "Periksa biaya, parameter terkunci di luar sampel, rumus faktor, dan bukti tersimpan."
@@ -91,7 +89,6 @@
     "mainNavigation": "Navigasi utama",
     "about": "Tentang",
     "sessionsLoadFailed": "Percakapan tidak dapat dimuat.",
-    "pixelOffice": "Kantor piksel",
     "paperTrading": "Trading simulasi",
     "researchArtifacts": "Artefak riset",
     "researchLab": "Laboratorium riset"
@@ -2637,41 +2634,6 @@
     "preview": "Pengujian berhasil: {{preview}}",
     "error": "Pengujian penyedia gagal: {{error}}",
     "waiting": "Penyedia membutuhkan waktu lebih lama dari biasanya ({{seconds}} dtk). Permintaan berlanjut hingga batas waktu server."
-  },
-  "pixelOffice": {
-    "title": "Kantor piksel",
-    "description": "Rencanakan dan tugaskan riset. Penugasan tidak memulai eksekusi; pangkat hanya label dan tidak memberikan izin transaksi.",
-    "refresh": "Muat ulang",
-    "loading": "Memuat kantor…",
-    "unavailable": "Kantor tidak tersedia. Coba muat ulang.",
-    "floor": "Area kantor",
-    "taskCount": "Tugas terbuka: {{count}}",
-    "board": "Papan tugas",
-    "empty": "Belum ada tugas.",
-    "assignee": "Penanggung jawab",
-    "unassigned": "Belum ditugaskan",
-    "result": "Hasil penyelesaian",
-    "complete": "Catat penyelesaian",
-    "create": "Buat tugas",
-    "taskTitle": "Judul tugas",
-    "instructions": "Instruksi",
-    "priority": "Prioritas",
-    "ranksTitle": "Pangkat organisasi",
-    "priorities": {
-      "low": "Rendah",
-      "normal": "Normal",
-      "high": "Tinggi"
-    },
-    "statuses": {
-      "queued": "Mengantre",
-      "assigned": "Ditugaskan",
-      "completed": "Selesai"
-    },
-    "ranks": {
-      "Operator": "Anggota",
-      "Senior": "Senior",
-      "Lead": "Pemimpin"
-    }
   },
   "runnerBudget": {
     "unavailable": "Status biaya model tidak tersedia.",

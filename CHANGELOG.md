@@ -5,6 +5,10 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Removed
+
+- Removed Pixel Office from the Web UI, CLI, REST API and Agent.
+
 ## [0.1.20] — 2026-12-02
 
 Rolls up 748 commits / 127 merged pull requests since 0.1.19, plus 28 pull
@@ -3066,18 +3070,8 @@ Claude Code login, and the Web UI adds Persian and Turkish for 11 languages.
   text, so a Persian or Arabic message reads right-to-left inside an English
   UI and the reverse. Some strings are still English in some locales.
 
-- **Pixel Office, a shared manual research-task board** (#1616, thanks
-  @bygordon130-hub). The `/pixel-office` page, the `vibe-trading office` CLI,
-  authenticated `GET /api/pixel-office` and `POST /api/pixel-office/actions`,
-  and the `pixel_office` agent tool share one transactional SQLite board
-  (`pixel-office.sqlite3` under the runtime root, mode 0600), so separate
-  processes see the same tasks. Tasks are created, assigned to a role,
-  completed with a required result, and roles carry Operator / Senior / Lead
-  ranks. Assigning a task does not start an agent or place an order, ranks
-  grant no trading permission, and a recorded result is not an execution
-  audit. The PR proposed a JSON file plus browser state; the merge replaced it
-  with this shared store. The unsigned Windows review installer now builds the
-  bundled Python backend before packaging.
+- The unsigned Windows review installer now builds the bundled Python backend
+  before packaging (#1616, thanks @bygordon130-hub).
 
 - **Scheduled jobs are edited in place, with channel-aware destinations**
   (#1649, thanks @zeus229). `PATCH /scheduled-runs/{id}` and the Scheduled

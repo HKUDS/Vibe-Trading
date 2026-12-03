@@ -405,7 +405,6 @@
      "sessions",
      "run",
      "serve",
-     "office",
      "provider",
      "data",
      "channels",
@@ -5073,59 +5072,6 @@
    }
   ],
   "help": "Show a memory entry"
- },
- "/office": {
-  "arguments": [
-   {
-    "choices": null,
-    "const": "None",
-    "default": "'==SUPPRESS=='",
-    "dest": "help",
-    "help": "show this help message and exit",
-    "kind": "_HelpAction",
-    "metavar": null,
-    "nargs": 0,
-    "option_strings": [
-     "-h",
-     "--help"
-    ],
-    "required": false,
-    "type": null
-   },
-   {
-    "choices": null,
-    "const": "None",
-    "default": "None",
-    "dest": "office_args",
-    "help": null,
-    "kind": "_StoreAction",
-    "metavar": null,
-    "nargs": "...",
-    "option_strings": [],
-    "required": null,
-    "type": null
-   }
-  ],
-  "description": null,
-  "epilog": null,
-  "exclusive": [],
-  "groups": [
-   {
-    "description": null,
-    "dests": [
-     "office_args"
-    ],
-    "title": "positional arguments"
-   },
-   {
-    "description": null,
-    "dests": [
-     "help"
-    ],
-    "title": "options"
-   }
-  ],
-  "help": "Manage the shared research task board"
  },
  "/paper": {
   "arguments": [

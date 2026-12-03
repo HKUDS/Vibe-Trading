@@ -176,7 +176,7 @@
 ## ✨ 주요 기능
 
 <div align="center">
-<a href="assets/features/ko/feature-market-research-card.svg"><img src="assets/features/ko/feature-market-research-card.svg" width="50%" alt="🔍 시장 조사 · 시세, 공시, ETF 편입 종목 조회 · DCF와 동종 기업 배수로 기업가치 평가 · 실적 추적 및 개장 전 브리핑 예약"/></a><a href="assets/features/ko/feature-research-teams-card.svg"><img src="assets/features/ko/feature-research-teams-card.svg" width="50%" alt="🐝 리서치 팀 · 주식·퀀트·가상자산·리스크 팀 31종 · 강세·약세 논거와 리스크 검토 과정 확인 · Pixel Office에서 조사 업무 배정"/></a><br/>
+<a href="assets/features/ko/feature-market-research-card.svg"><img src="assets/features/ko/feature-market-research-card.svg" width="50%" alt="🔍 시장 조사 · 시세, 공시, ETF 편입 종목 조회 · DCF와 동종 기업 배수로 기업가치 평가 · 실적 추적 및 개장 전 브리핑 예약"/></a><a href="assets/features/ko/feature-research-teams-card.svg"><img src="assets/features/ko/feature-research-teams-card.svg" width="50%" alt="🐝 리서치 팀 · 주식·퀀트·가상자산·리스크 팀 31종 · 강세·약세 논거와 리스크 검토 과정 확인"/></a><br/>
 <a href="assets/features/ko/feature-quant-lab-card.svg"><img src="assets/features/ko/feature-quant-lab-card.svg" width="50%" alt="📊 퀀트 랩 · 5개 라이브러리의 알파 478개 비교 · 여러 시장에서 백테스트하고 표본 밖에서 검증 · 옵션 손익·그릭스·포트폴리오 위험 분석"/></a><a href="assets/features/ko/feature-trading-portfolio-card.svg"><img src="assets/features/ko/feature-trading-portfolio-card.svg" width="50%" alt="👥 거래와 포트폴리오 · 브로커 연결 20종의 권한 확인 · 모의 체결 추적 및 지원되는 실거래 한도 설정 · 섀도 계좌에서 내 매매 규칙 재현"/></a>
 </div>
 
@@ -193,7 +193,7 @@
 | 모의 거래와 복기 | `/paper-trading`에서 일별 체결과 순자산을 보고 CLI의 `/journal`, `/shadow`로 복기합니다. |
 | 계좌 합산과 배분 비교 | `/portfolio`에서 보유 종목과 배분 변경안을 확인합니다. [브로커 지원](#브로커-지원-현황) |
 | 옵션과 상관관계 | `/options`에서 다중 레그 손익과 그릭스를, `/correlation`에서 시장 국면을 확인합니다. |
-| 팀 운영과 정기 조사 | [Swarm 팀](guides/research.md#swarm-workflows)을 실행하거나 Pixel Office에서 업무를 배정하고 `/scheduled`에서 브리핑을 예약합니다. |
+| 팀 운영과 정기 조사 | [Swarm 팀](guides/research.md#swarm-workflows)을 실행하거나 `/scheduled`에서 브리핑을 예약합니다. |
 | 연구 근거 재검토 | `/research-artifacts`에서 날짜가 있는 [연구 기록](guides/research.md#versioned-research-artifacts)을 검색하고 두 리비전을 비교하며 전체 시리즈 또는 선택한 비교를 JSON 또는 Markdown으로 저장합니다. |
 
 ## ⚡ 실행 예제
@@ -264,7 +264,7 @@ vibe-trading alpha bench --zoo gtja191 --universe csi300 --period 2018-2025 --to
 
 | 기능 | 사용 방법 |
 |---|---|
-| Swarm과 Pixel Office | 강세·약세 투자위원회나 퀀트 팀의 보고서를 확인하고, Pixel Office에서 업무를 배정해 결과를 공동 보드에 기록합니다. |
+| Swarm | 강세·약세 투자위원회나 퀀트 팀의 보고서를 확인합니다. |
 | 정기 브리핑 | 개장 전 브리핑, 실적 추적, 포트폴리오 점검을 예약해 설정된 Slack, Telegram, 이메일로 보냅니다. |
 | 조사 기록 | 이전 대화와 저장 실행을 다시 엽니다. 날짜와 근거를 붙여 결론을 저장하고 투자 가설이 바뀌면 버전을 비교합니다. |
 | 실행 기록 | 백테스트의 데이터 소스, 모델, 실행 기록, 지표 근거를 확인하고 체결과 자산 곡선으로 수치를 검토합니다. |
@@ -547,7 +547,7 @@ Vibe-Trading에 기여해 주신 모든 분께 감사드립니다!
 - @wavebyrd — spread and swap rates for Yahoo `=X` forex pairs (#1930), and per-cent multipliers for ICE coffee, sugar and cotton (#1944)
 - @BHhhh-123 — factor neutralisation and PCA in the quant library (#1817, landed as a port)
 - @Bortlesboat — Calmar kept finite on explosive equity paths (#1901)
-- @bygordon130-hub — Pixel Office, a shared manual research-task board, and the Turkish locale (#1616)
+- @bygordon130-hub — Turkish locale (#1616)
 - @davidalmeida90 — profit factor reported as undefined when no trade lost (#1602)
 - @DrDLyuan — the equity.csv drawdown peak seeded with initial capital (#1818)
 - @Emad211 — per-channel configuration, custom providers and the Persian locale (#1264)

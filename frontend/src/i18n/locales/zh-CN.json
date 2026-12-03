@@ -37,7 +37,6 @@
       "scheduled": "按指定时间重复执行研究任务。",
       "runtime": "查看券商连接和交易运行状态。",
       "settings": "配置模型、数据源和券商连接。",
-      "pixelOffice": "规划和分配研究任务。分配任务不会启动执行；职级只是标签，不授予交易权限。",
       "paperTrading": "使用模拟资金测试每日交易，不向券商发送订单。结果不含现金分红，不代表总回报。",
       "researchArtifacts": "跨会话保存并复用有证据支持的分析。",
       "researchLab": "检验交易成本、锁定参数的样本外表现、因子定义和已保存的研究证据。"
@@ -51,7 +50,6 @@
       "scheduled": "填写研究指令、选择执行频率并保存。任务执行需要启用本地调度服务；推送结果还需配置投递渠道。",
       "runtime": "先在设置或持仓页配置券商连接。可用的交易操作取决于该券商的能力和你的授权。",
       "settings": "初次使用先配置模型。按任务需要添加数据源或券商连接；研究公开行情无需连接券商账户。",
-      "pixelOffice": "规划和分配研究任务。分配任务不会启动执行；职级只是标签，不授予交易权限。",
       "paperTrading": "仅结算已完成的日线。策略只读取此前数据，在执行日收盘价成交。请等正常收市后 30 分钟；不会自动安排后台执行。",
       "researchArtifacts": "搜索历史分析，展开任意修订，或添加新证据创建关联修订。旧结论保持不变。",
       "researchLab": "检验交易成本、锁定参数的样本外表现、因子定义和已保存的研究证据。"
@@ -85,7 +83,6 @@
     "mainNavigation": "主导航",
     "about": "关于",
     "sessionsLoadFailed": "无法加载会话。",
-    "pixelOffice": "像素办公室",
     "paperTrading": "模拟交易",
     "researchArtifacts": "研究资料",
     "researchLab": "研究实验室"
@@ -2637,41 +2634,6 @@
     "preview": "测试通过：{{preview}}",
     "error": "服务商测试失败：{{error}}",
     "waiting": "服务商响应较慢（{{seconds}} 秒）。请求将继续等待，直到服务器超时。"
-  },
-  "pixelOffice": {
-    "title": "像素办公室",
-    "description": "规划和分配研究任务。分配任务不会启动执行；职级只是标签，不授予交易权限。",
-    "refresh": "刷新",
-    "loading": "正在加载办公室…",
-    "unavailable": "办公室不可用，请刷新重试。",
-    "floor": "办公区",
-    "taskCount": "未完成任务：{{count}}",
-    "board": "任务板",
-    "empty": "暂无任务。",
-    "assignee": "负责人",
-    "unassigned": "未分配",
-    "result": "完成结果",
-    "complete": "记录完成",
-    "create": "创建任务",
-    "taskTitle": "任务标题",
-    "instructions": "任务说明",
-    "priority": "优先级",
-    "ranksTitle": "组织职级",
-    "priorities": {
-      "low": "低",
-      "normal": "普通",
-      "high": "高"
-    },
-    "statuses": {
-      "queued": "待分配",
-      "assigned": "已分配",
-      "completed": "已完成"
-    },
-    "ranks": {
-      "Operator": "成员",
-      "Senior": "资深成员",
-      "Lead": "负责人"
-    }
   },
   "runnerBudget": {
     "unavailable": "无法读取模型费用状态。",

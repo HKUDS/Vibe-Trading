@@ -176,7 +176,7 @@
 ## ✨ Funciones
 
 <div align="center">
-<a href="assets/features/es/feature-market-research-card.svg"><img src="assets/features/es/feature-market-research-card.svg" width="50%" alt="🔍 Análisis de mercados · Consulta precios, informes y posiciones de ETF · Valora empresas con DCF y múltiplos comparables · Sigue los resultados y programa el informe de apertura"/></a><a href="assets/features/es/feature-research-teams-card.svg"><img src="assets/features/es/feature-research-teams-card.svg" width="50%" alt="🐝 Equipos de análisis · 31 equipos de bolsa, análisis cuantitativo, cripto y riesgo · Contrasta las tesis alcista y bajista con el análisis de riesgo · Reparte tareas de investigación en Pixel Office"/></a><br/>
+<a href="assets/features/es/feature-market-research-card.svg"><img src="assets/features/es/feature-market-research-card.svg" width="50%" alt="🔍 Análisis de mercados · Consulta precios, informes y posiciones de ETF · Valora empresas con DCF y múltiplos comparables · Sigue los resultados y programa el informe de apertura"/></a><a href="assets/features/es/feature-research-teams-card.svg"><img src="assets/features/es/feature-research-teams-card.svg" width="50%" alt="🐝 Equipos de análisis · 31 equipos de bolsa, análisis cuantitativo, cripto y riesgo · Contrasta las tesis alcista y bajista con el análisis de riesgo"/></a><br/>
 <a href="assets/features/es/feature-quant-lab-card.svg"><img src="assets/features/es/feature-quant-lab-card.svg" width="50%" alt="📊 Laboratorio cuantitativo · Compara 478 alfas de cinco bibliotecas · Prueba estrategias en varios mercados y fuera de muestra · Modela pagos de opciones, griegas y riesgo de cartera"/></a><a href="assets/features/es/feature-trading-portfolio-card.svg"><img src="assets/features/es/feature-trading-portfolio-card.svg" width="50%" alt="👥 Operativa y cartera · 20 conectores con permisos específicos por bróker · Sigue las ejecuciones simuladas y limita las órdenes reales · Reproduce tus reglas de trading en la cuenta espejo"/></a>
 </div>
 
@@ -193,7 +193,7 @@ Vibe-Trading convierte preguntas financieras en informes, pruebas históricas ej
 | Simular y revisar operaciones | Sigue las ejecuciones diarias y el valor liquidativo en `/paper-trading`. Revisa el diario con `/journal` y `/shadow` en la CLI. |
 | Agregar cuentas y comparar pesos | Abre `/portfolio` para ver posiciones y cambios de asignación. [Brókeres compatibles](#compatibilidad-por-bróker) |
 | Explorar opciones y correlaciones | Usa `/options` para pagos y griegas de varias patas, o `/correlation` para identificar regímenes de mercado. |
-| Coordinar investigaciones | Inicia un [equipo Swarm](guides/research.md#swarm-workflows), reparte tareas en Pixel Office o programa un informe en `/scheduled`. |
+| Coordinar investigaciones | Inicia un [equipo Swarm](guides/research.md#swarm-workflows) o programa un informe en `/scheduled`. |
 | Recuperar la evidencia | Busca [investigaciones con historial](guides/research.md#versioned-research-artifacts) por fecha en `/research-artifacts`, compara dos revisiones y exporta la serie completa o una comparación seleccionada como JSON o Markdown. |
 
 ## ⚡ Ejemplo rápido
@@ -264,7 +264,7 @@ También puedes elegir una fuente. Instala `vibe-trading-ai[ashare]` para consul
 
 | Función | Uso |
 |---|---|
-| Swarm y Pixel Office | Convoca un comité alcista y bajista o un equipo cuantitativo y lee sus informes. Asigna tareas en Pixel Office y anota los resultados en el tablero compartido. |
+| Swarm | Convoca un comité alcista y bajista o un equipo cuantitativo y lee sus informes. |
 | Informes programados | Elige un informe de apertura, un seguimiento de resultados o una revisión de cartera. Programa el envío a Slack, Telegram o correo configurados. |
 | Historial de análisis | Busca sesiones y reabre ejecuciones. También puedes guardar conclusiones fechadas con evidencia y comparar revisiones de una tesis. |
 | Registro de ejecución | Consulta los datos, el modelo, el registro y las referencias de las métricas. Reabre operaciones y curva de capital para comprobar una cifra. |
@@ -547,7 +547,7 @@ Elige una [incidencia para empezar](https://github.com/HKUDS/Vibe-Trading/issues
 - @wavebyrd — spread and swap rates for Yahoo `=X` forex pairs (#1930), and per-cent multipliers for ICE coffee, sugar and cotton (#1944)
 - @BHhhh-123 — factor neutralisation and PCA in the quant library (#1817, landed as a port)
 - @Bortlesboat — Calmar kept finite on explosive equity paths (#1901)
-- @bygordon130-hub — Pixel Office, a shared manual research-task board, and the Turkish locale (#1616)
+- @bygordon130-hub — Turkish locale (#1616)
 - @davidalmeida90 — profit factor reported as undefined when no trade lost (#1602)
 - @DrDLyuan — the equity.csv drawdown peak seeded with initial capital (#1818)
 - @Emad211 — per-channel configuration, custom providers and the Persian locale (#1264)

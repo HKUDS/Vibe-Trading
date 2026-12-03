@@ -43,7 +43,6 @@
       "scheduled": "Repite una investigación según un horario.",
       "runtime": "Comprueba conexiones de brókeres y el estado de ejecución de operaciones.",
       "settings": "Configura modelos, fuentes de datos y conexiones de brókeres.",
-      "pixelOffice": "Planifica y asigna tareas de investigación. La asignación no inicia la ejecución; los rangos son etiquetas y no conceden permisos de negociación.",
       "paperTrading": "Prueba operaciones diarias con fondos ficticios. No se envían órdenes al bróker. Los resultados excluyen dividendos en efectivo y no representan la rentabilidad total.",
       "researchArtifacts": "Guarda y reutiliza análisis respaldados por evidencia entre sesiones.",
       "researchLab": "Compruebe costes, parámetros fijados fuera de muestra, fórmulas de factores y evidencias guardadas."
@@ -57,7 +56,6 @@
       "scheduled": "Introduce la instrucción de investigación, elige la frecuencia y guarda. El programador local debe estar activado para ejecutar tareas; el envío requiere un canal configurado.",
       "runtime": "Primero configura una conexión de bróker en Ajustes o Cartera. Las operaciones disponibles dependen de sus capacidades y de tu autorización.",
       "settings": "Configura un modelo para empezar. Añade datos o conexiones de brókeres según lo necesites; investigar datos públicos de mercado no requiere una cuenta de bróker.",
-      "pixelOffice": "Planifica y asigna tareas de investigación. La asignación no inicia la ejecución; los rangos son etiquetas y no conceden permisos de negociación.",
       "paperTrading": "Solo se liquidan velas diarias completas. Las estrategias leen días anteriores y ejecutan al cierre del día indicado. Espera 30 minutos tras el cierre habitual; no se programa ejecución automática.",
       "researchArtifacts": "Busca análisis anteriores, abre cualquier revisión o crea una revisión vinculada con nueva evidencia. Las conclusiones anteriores no cambian.",
       "researchLab": "Compruebe costes, parámetros fijados fuera de muestra, fórmulas de factores y evidencias guardadas."
@@ -91,7 +89,6 @@
     "mainNavigation": "Navegación principal",
     "about": "Acerca de",
     "sessionsLoadFailed": "No se pueden cargar las conversaciones.",
-    "pixelOffice": "Oficina de píxeles",
     "paperTrading": "Trading simulado",
     "researchArtifacts": "Artefactos de investigación",
     "researchLab": "Laboratorio de investigación"
@@ -2637,41 +2634,6 @@
     "preview": "Prueba superada: {{preview}}",
     "error": "La prueba del proveedor falló: {{error}}",
     "waiting": "El proveedor tarda más de lo habitual ({{seconds}} s). La solicitud continuará hasta que venza el tiempo de espera del servidor."
-  },
-  "pixelOffice": {
-    "title": "Oficina de píxeles",
-    "description": "Planifica y asigna tareas de investigación. La asignación no inicia la ejecución; los rangos son etiquetas y no conceden permisos de negociación.",
-    "refresh": "Actualizar",
-    "loading": "Cargando oficina…",
-    "unavailable": "Oficina no disponible. Intenta actualizar.",
-    "floor": "Área de oficinas",
-    "taskCount": "Tareas pendientes: {{count}}",
-    "board": "Tablero de tareas",
-    "empty": "Todavía no hay tareas.",
-    "assignee": "Responsable",
-    "unassigned": "Sin asignar",
-    "result": "Resultado de la tarea",
-    "complete": "Registrar finalización",
-    "create": "Crear tarea",
-    "taskTitle": "Título de la tarea",
-    "instructions": "Instrucciones",
-    "priority": "Prioridad",
-    "ranksTitle": "Rangos organizativos",
-    "priorities": {
-      "low": "Baja",
-      "normal": "Normal",
-      "high": "Alta"
-    },
-    "statuses": {
-      "queued": "En espera",
-      "assigned": "Asignada",
-      "completed": "Completada"
-    },
-    "ranks": {
-      "Operator": "Miembro",
-      "Senior": "Sénior",
-      "Lead": "Responsable"
-    }
   },
   "runnerBudget": {
     "unavailable": "No se puede leer el gasto del modelo.",

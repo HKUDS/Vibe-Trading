@@ -65,10 +65,6 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.command == "serve":
         return serve_main(raw_argv[1:])
-    if args.command == "office":
-        from src.pixel_agents.cli import main as office_main
-        office_main(args.office_args)
-        return 0
     if args.command == "provider":
         if args.provider_command == "login":
             return providers.cmd_provider_login(args.provider)

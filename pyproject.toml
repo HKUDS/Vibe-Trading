@@ -125,7 +125,6 @@ include = ["src*", "backtest*", "cli*", "evals*", "vibe_trading*"]
     "tools/paper_trade/*.json",
     "data_gateway/*.json",
     "tools/paper_trade/*.md",
-    "pixel_agents/*.json",
     "scheduled_research/playbooks/*.md",
     "swarm/presets/*.yaml",
     "shadow_account/templates/*.j2",

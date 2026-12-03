@@ -59,10 +59,10 @@ def _register_max_iterations(parser: argparse.ArgumentParser, dest: str) -> None
 
 
 def register_subcommands(subparsers: argparse._SubParsersAction) -> None:
-    """Register the run, serve, and office commands.
+    """Register the run and serve commands.
 
     Args:
-        subparsers: Parent subparser collection for the three commands.
+        subparsers: Parent subparser collection for both commands.
     """
     run_parser = subparsers.add_parser("run", help="Run a prompt")
     _register_prompt_arguments(run_parser, "run_")
@@ -71,8 +71,6 @@ def register_subcommands(subparsers: argparse._SubParsersAction) -> None:
     serve_parser.add_argument("--host", default="0.0.0.0", help="Bind address")
     serve_parser.add_argument("--port", type=int, default=8000, help="Listen port")
     serve_parser.add_argument("--dev", action="store_true", help="Start the Vite dev server")
-    office_parser = subparsers.add_parser("office", help="Manage the shared research task board")
-    office_parser.add_argument("office_args", nargs=argparse.REMAINDER)
 
 
 def register_inspection_subcommands(subparsers: argparse._SubParsersAction) -> None:

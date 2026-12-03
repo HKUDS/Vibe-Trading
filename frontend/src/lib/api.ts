@@ -632,9 +632,6 @@ export const api = {
     performRequest(`/api/research-lab/jobs/${encodeURIComponent(id)}/report?format=oos_equity_csv`, { headers: authHeaders() }, (response) => response.blob()),
   downloadResearchLabFoldSummary: (id: string): Promise<Blob> =>
     performRequest(`/api/research-lab/jobs/${encodeURIComponent(id)}/report?format=folds_csv`, { headers: authHeaders() }, (response) => response.blob()),
-  getPixelOffice: () => request<OfficeSnapshot>("/api/pixel-office"),
-  updatePixelOffice: (action: "create" | "assign" | "complete" | "rank", arguments_: Record<string, unknown>) =>
-    request<OfficeSnapshot>("/api/pixel-office/actions", { method: "POST", body: JSON.stringify({ action, arguments: arguments_ }) }),
   uploadFile,
   searchResearchArtifacts: (params: { query?: string; subject?: string; universe?: string; hypothesis_id?: string; goal_id?: string; session_id?: string; run_id?: string; limit?: number } = {}) => {
     const search = new URLSearchParams();
@@ -2529,12 +2526,6 @@ export interface ToolTrailItem {
   preview?: string;
   call_id?: string;
   timestamp?: number;
-}
-
-export interface OfficeSnapshot {
-  mode: "manual_planning";
-  agents: { id: string; name: string; role: string; color: string; rank: "Operator" | "Senior" | "Lead"; load: number }[];
-  tasks: { id: string; title: string; description: string; priority: "low" | "normal" | "high"; assigned_to: string | null; status: "queued" | "assigned" | "completed"; result: string }[];
 }
 
 export interface PaperPosition { symbol: string; qty: number; avg_cost: number }
