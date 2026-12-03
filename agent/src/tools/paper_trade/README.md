@@ -304,6 +304,8 @@ costs, cn_a T+1 availability, `end_state`, and each NAV row's cash and
 `reconciled: false` and field-level issues; malformed input returns a stable
 JSON error envelope.
 
+A cash-only NAV row must have zero `position_value`. Reconciliation uses holdings
+at the close of each NAV date, including dates between liquidation and reopening.
 A position fully sold by the replay must be absent from `end_state.positions`.
 A nonzero residual is a quantity mismatch even if the symbol appeared in the
 initial ledger; an explicit zero-quantity ending row is reported separately.

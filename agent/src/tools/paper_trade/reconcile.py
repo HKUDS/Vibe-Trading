@@ -5,14 +5,15 @@ module replays fills with Decimal arithmetic and checks fees, cash, positions,
 T+1 availability and NAV identities. It deliberately does not call the matching
 engine's fill mutator: reconciliation must be able to catch that code's mistakes.
 
-Market prices are absent from the result, so ``position_value`` is checked only
-as a finite non-negative number and in the NAV identity. Received-state hashes,
+Market prices are absent from the result. A flat ledger must have zero
+position value; open holdings still require prices for valuation. Received-state hashes,
 engine fingerprints and duplicate fills without stable order ids are explicitly
 outside this ledger-only proof.
 """
 
 from __future__ import annotations
 
+from bisect import bisect_right
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
@@ -46,6 +47,16 @@ class _Nav:
     nav: Decimal
     cash: Decimal
     position_value: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class _Balance:
+    cash: Decimal
+    flat: bool
+
+    @classmethod
+    def from_ledger(cls, cash: Decimal, positions: dict[str, _Position]) -> _Balance:
+        return cls(cash, all(position.qty == 0 for position in positions.values()))
 
 
 def _number(value: Any, path: str, *, minimum: Decimal | None = None) -> Decimal:
@@ -141,9 +152,12 @@ def _issue(
     issues.append({"code": code, "path": path, "expected": expected, "actual": actual})
 
 
-def _cash_at(cash_by_date: dict[str, Decimal], date: str, initial: Decimal) -> Decimal:
-    eligible = [day for day in cash_by_date if day <= date]
-    return cash_by_date[max(eligible)] if eligible else initial
+def _balance_at(
+    balances: dict[str, _Balance], fill_days: list[str], date: str, initial: _Balance
+) -> _Balance:
+    """Carry forward the last complete fill-day balance, including its holdings status."""
+    stop = bisect_right(fill_days, date)
+    return balances[fill_days[stop - 1]] if stop else initial
 
 
 def reconcile_document(account_state: Any, result: Any) -> dict[str, Any]:
@@ -175,7 +189,8 @@ def reconcile_document(account_state: Any, result: Any) -> dict[str, Any]:
             positions, position.symbol, money(position.qty), money(position.avg_cost)
         )
     bought_today: dict[str, Decimal] = {}
-    cash_by_date: dict[str, Decimal] = {}
+    initial_balance = _Balance.from_ledger(initial_cash, positions)
+    balances_by_date: dict[str, _Balance] = {}
     issues: list[dict[str, Any]] = []
     current_date: str | None = None
 
@@ -183,7 +198,7 @@ def reconcile_document(account_state: Any, result: Any) -> dict[str, Any]:
         path = f"fills[{index}]"
         if current_date != fill.date:
             if current_date is not None:
-                cash_by_date[current_date] = cash
+                balances_by_date[current_date] = _Balance.from_ledger(cash, positions)
                 if fill.date < current_date:
                     _issue(
                         issues,
@@ -251,10 +266,10 @@ def reconcile_document(account_state: Any, result: Any) -> dict[str, Any]:
         if cash < 0:
             _issue(issues, "negative_cash", path, ">= 0", float(cash))
     if current_date is not None:
-        cash_by_date[current_date] = cash
+        balances_by_date[current_date] = _Balance.from_ledger(cash, positions)
 
     _issue_end_state(issues, actual_end, cash, positions)
-    _issue_nav(issues, nav_rows, cash_by_date, initial_cash)
+    _issue_nav(issues, nav_rows, balances_by_date, initial_balance)
     expected_positions = [
         {
             "symbol": symbol,
@@ -359,9 +374,10 @@ def _issue_end_state(
 def _issue_nav(
     issues: list[dict[str, Any]],
     rows: list[_Nav],
-    cash_by_date: dict[str, Decimal],
-    initial_cash: Decimal,
+    balances_by_date: dict[str, _Balance],
+    initial: _Balance,
 ) -> None:
+    fill_days = sorted(balances_by_date)
     seen: set[str] = set()
     previous_date: str | None = None
     for index, row in enumerate(rows):
@@ -372,13 +388,13 @@ def _issue_nav(
             _issue(issues, "nav_order", f"{path}.date", f">= {previous_date}", row.date)
         seen.add(row.date)
         previous_date = row.date
-        expected_cash = _cash_at(cash_by_date, row.date, initial_cash)
-        if row.cash != expected_cash:
+        balance = _balance_at(balances_by_date, fill_days, row.date, initial)
+        if row.cash != balance.cash:
             _issue(
                 issues,
                 "nav_cash_mismatch",
                 f"{path}.cash",
-                float(expected_cash),
+                float(balance.cash),
                 float(row.cash),
             )
         expected_nav = quantize_money(row.cash + row.position_value)
@@ -396,5 +412,13 @@ def _issue_nav(
                 "negative_position_value",
                 f"{path}.position_value",
                 ">= 0",
+                float(row.position_value),
+            )
+        elif balance.flat and row.position_value != 0:
+            _issue(
+                issues,
+                "flat_position_value_mismatch",
+                f"{path}.position_value",
+                0,
                 float(row.position_value),
             )
