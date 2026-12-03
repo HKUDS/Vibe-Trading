@@ -5585,7 +5585,7 @@
     "const": "None",
     "default": "None",
     "dest": "payload",
-    "help": null,
+    "help": "JSON payload: legacy single-market default or pt-v2.0 portfolio",
     "kind": "_StoreAction",
     "metavar": null,
     "nargs": null,
@@ -5613,7 +5613,7 @@
     "title": "options"
    }
   ],
-  "help": "Run a pure step from a caller-owned JSON payload"
+  "help": "Run a pure step from a caller-owned JSON payload (single-market default or pt-v2.0 portfolio)"
  },
  "/playbook": {
   "arguments": [

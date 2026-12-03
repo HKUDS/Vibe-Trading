@@ -1,0 +1,35 @@
+{
+  "schema": "paper_trade.portfolio_golden_manifest/v1",
+  "generator": "task-14 PR2 gate generation from test_paper_trade_portfolio_golden.py scenarios; frozen at commit time",
+  "description": "pt-v2.0 internal portfolio goldens: exact canonical bytes of PortfolioResult.model_dump(mode='json', by_alias=True, exclude_none=True) with sorted keys and compact separators, raw UTF-8, no trailing newline. test_paper_trade_portfolio_golden.py regenerates each scenario through the real run_portfolio_step and asserts byte equality, full parsed-document equality, document_hash recomputation and cross-process PYTHONHASHSEED determinism. Regeneration requires a human-verified diff naming the reason.",
+  "goldens": [
+    {
+      "file": "portfolio_explicit_cn_hk_us.json",
+      "sha256": "f54e05597d4c4ff41a8d5f979118022e322c2f693041ab0b3f63f92f08aff9bd",
+      "bytes": 4302,
+      "document_hash": "4051a4257d53ef6da3a5e401b9cc8e9c9f767919318fdc0dbf0a119422c88fc8",
+      "scenario": "explicit cn_a+hk+us buys on 2026-11-13: cn 600519.SH 100, hk 00700.HK 100, us AAPL.US 10; cn cash 200000.00 CNY, hk fee override commission_rate 0.0003 / commission_min 20.00, no FX conversions"
+    },
+    {
+      "file": "portfolio_target_weights_conversion.json",
+      "sha256": "b1eb7f573c859d18aa79f4ff03283ae26751f82c002bfca5afcfb45c898a2a45",
+      "bytes": 4254,
+      "document_hash": "d9cbeac5badc51fa9ca858670f8f0c07a88dc52acbe7b5c1a59468dc3152aa39",
+      "scenario": "target weights on 2026-11-13 (cn 0.00, hk 0.16, us 0.20) with one caller-declared pre-fill CNY->USD conversion of 1000.00 at 0.14"
+    },
+    {
+      "file": "portfolio_cn_open_hk_closed_us_open.json",
+      "sha256": "e9391a10d48b5752f82325fad1bd818b9f9439a7da2589fa7dda54285e1a42b5",
+      "bytes": 3933,
+      "document_hash": "be38b2c5b98bd930c81f8f9875a6105fcf679db93b8972b162a620e9ed061e7a",
+      "scenario": "CN-open/HK-closed/US-open on 2026-11-13: cn buy 100 and us buy 10; closed HK holdings carried at the 2026-11-12 prior mark 410.00 with no matcher run"
+    },
+    {
+      "file": "portfolio_per_order_rejection.json",
+      "sha256": "304fe7ad5baf6e7521ef67de111fc903d8fed970f7f8f94945e1fb0f24319a57",
+      "bytes": 3928,
+      "document_hash": "74526de5afd403d1702b54ecc56ea699e813aab2f2330640ff9557f56de48094",
+      "scenario": "per-order rejection on 2026-11-13: cn sell 100 fills while the us buy 10 with limit 300.00 is rejected as limit_not_marketable and forces complete=false"
+    }
+  ]
+}
