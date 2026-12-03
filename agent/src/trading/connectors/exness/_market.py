@@ -1,8 +1,8 @@
 """Instrument catalog, conditions, limits and USD pricing for the Exness connector.
 
-Shared by reads (position ``market_value``) and orders (the live gate's
-``quantity_notional_usd`` hook). Every pricing helper returns ``None`` rather
-than guessing, so the mandate gate fails closed on anything it cannot price.
+Used by reads (quotes and position ``market_value``). Every pricing helper
+returns ``None`` rather than guessing, so an unpriceable position reports no
+value instead of a wrong one.
 
 Caches are per process and keyed by account id: the catalog, conditions and
 limits are static or semi-static configuration per the API docs.
@@ -120,9 +120,9 @@ def candle_limit(client: ExnessClient) -> int:
 def latest_bid_ask(client: ExnessClient, name: str) -> dict[str, Any] | None:
     """Bid/ask from the most recent M1 candle (the REST API has no quote endpoint).
 
-    Reused for ``QUOTE_CACHE_SECONDS``: one live order prices the same
-    instrument several times (gate sizing, connector guards, instant price)
-    and ``getCandleHistory`` is limited to 2 requests/second.
+    Reused for ``QUOTE_CACHE_SECONDS``: one positions read can price the same
+    instrument several times (direct and cross-rate conversions) and
+    ``getCandleHistory`` is limited to 2 requests/second.
     """
     key = (client.cfg.account_id, name)
     cached = _QUOTES.get(key)

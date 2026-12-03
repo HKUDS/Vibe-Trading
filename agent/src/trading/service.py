@@ -708,10 +708,9 @@ def _order_classification(connector: str, symbol: str):
     """
     from src.live.mandate.model import AssetClass, InstrumentType
 
-    if connector in ("mt5", "exness"):
+    if connector == "mt5":
         from src.trading.connectors.mt5.symbols import classify_mt5_symbol
 
-        # The Exness Trader API uses MT5 instrument naming (EURUSD, XAUUSD).
         # Forex pairs → (FOREX, FOREX); metals/indices/anything else → (CFD,
         # None), which the mandate admits only via an explicit "cfd" allowance.
         return classify_mt5_symbol(symbol)

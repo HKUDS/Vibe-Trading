@@ -284,7 +284,7 @@ Baca berarti profil khusus hanya baca. Simulasi memakai sandbox broker atau simu
 | binance | ✓ | ✓ | ✓ |
 | dhan | ✓ | ✓ | — |
 | etoro | ✓ | ✓ | ✓ |
-| exness | ✓ | — | ✓ |
+| exness | ✓ | — | — |
 | futu | ✓ | ✓ | ✓ |
 | ibkr | ✓ | — | — |
 | kis | ✓ | ✓ | — |

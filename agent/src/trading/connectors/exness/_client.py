@@ -6,9 +6,11 @@ call and WebSocket handshake then goes to that Access Point. Both hosts are
 pinned to ``https`` Exness domains and redirects are never followed, so signed
 headers cannot be forwarded to a third party.
 
-Retry policy: none. A 429 surfaces ``retry_after`` to the caller and mutations
-are never re-sent automatically — the caller re-submits with the SAME
-idempotency key if it wants an exactly-once retry.
+Read-only: the client exposes GET only. The API offers no demo/real
+discriminator, so order writes are not implemented (see ``sdk.place_order``).
+
+Retry policy: a 429 on a GET is retried once when ``Retry-After`` is short;
+otherwise ``retry_after`` surfaces to the caller.
 """
 
 from __future__ import annotations
@@ -16,7 +18,6 @@ from __future__ import annotations
 import json
 import re
 import time
-import uuid
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Mapping
 from urllib.parse import urlencode, urlsplit
@@ -29,10 +30,10 @@ from src.tools.redaction import redact_text
 from src.trading.connectors.exness._signing import ExnessKeyError, build_headers, load_private_key
 
 CONFIG_FILENAME = "exness.json"
-#: Recorded in every payload: there is no paper path to separate, so every
-#: profile is live and writes are mandate-gated.
-GUARD_MARKER = "live_only_no_paper_environment"
-PROFILE_ENVIRONMENTS = {"live-readonly": "live", "live": "live"}
+#: Recorded in every payload: the API has no paper environment and no
+#: demo/real discriminator, so the connector is read-only.
+GUARD_MARKER = "live_readonly_no_demo_discriminator"
+PROFILE_ENVIRONMENTS = {"live-readonly": "live"}
 TRUSTED_HOST_SUFFIXES = ("exness.com", "exness-api.com")
 USER_AGENT = "vibe-trading-exness-connector/1"
 ACCESS_POINT_PATH = "/v1/trading/access-point"
@@ -40,9 +41,6 @@ _ERROR_TEXT_LIMIT = 200
 _SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _MAX_READ_RETRY_WAIT_SECONDS = 2.0
 _sleep = time.sleep
-MAX_OPERATION_WAIT_SECONDS = 30.0
-DEFAULT_DEVIATION_POINTS = 10
-MAX_DEVIATION_POINTS = 1000
 
 Transport = Callable[..., Any]
 
@@ -79,13 +77,8 @@ class ExnessConfig:
         private_key: Ed25519 signing key (128 hex chars or unencrypted PKCS#8 PEM).
         account_id: Numeric trading account id the key is scoped to.
         gateway_url: Per-user Gateway base URL from the Key Management DNS widget.
-        profile: ``live-readonly`` or ``live``. There is no paper profile.
+        profile: ``live-readonly`` (the only profile; there is no paper or trade profile).
         timeout: Network timeout in seconds.
-        max_order_volume: Connector-level cap on lots per order (defense in depth).
-        max_order_notional_usd: Connector-level USD cap per order; unpriceable → refused.
-        operation_wait_seconds: How long ``place_order`` polls the async operation status.
-        deviation_points: Max slippage (instrument points) accepted on instant-execution
-            instruments; beyond it Exness requotes instead of filling worse.
     """
 
     api_key: str = field(default="", repr=False)
@@ -94,10 +87,6 @@ class ExnessConfig:
     gateway_url: str = ""
     profile: str = "live-readonly"
     timeout: float = 15.0
-    max_order_volume: float = 1.0
-    max_order_notional_usd: float = 10_000.0
-    operation_wait_seconds: float = 5.0
-    deviation_points: int = DEFAULT_DEVIATION_POINTS
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any] | None = None) -> "ExnessConfig":
@@ -109,7 +98,10 @@ class ExnessConfig:
         payload = dict(data or {})
         profile = str(payload.get("profile") or "live-readonly").strip().lower()
         if profile not in PROFILE_ENVIRONMENTS:
-            raise ExnessConfigError("profile must be 'live-readonly' or 'live' (Exness has no paper environment)")
+            raise ExnessConfigError(
+                "profile must be 'live-readonly': the Exness Trader API has no demo/real "
+                "discriminator, so the connector is read-only"
+            )
         account_id = str(payload.get("account_id") or "").strip()
         if account_id and not account_id.isdigit():
             raise ExnessConfigError("account_id must be the numeric Exness trading account id")
@@ -120,11 +112,6 @@ class ExnessConfig:
             gateway_url=str(payload.get("gateway_url") or "").strip().rstrip("/"),
             profile=profile,
             timeout=_positive(payload.get("timeout"), 15.0),
-            max_order_volume=_positive(payload.get("max_order_volume"), 1.0),
-            max_order_notional_usd=_positive(payload.get("max_order_notional_usd"), 10_000.0),
-            operation_wait_seconds=min(MAX_OPERATION_WAIT_SECONDS,
-                                       max(0.0, float(payload.get("operation_wait_seconds", 5.0) or 0.0))),
-            deviation_points=_deviation(payload.get("deviation_points")),
         )
 
     @property
@@ -134,21 +121,8 @@ class ExnessConfig:
 
     @property
     def is_readonly(self) -> bool:
-        """Whether this config's profile forbids order entry."""
-        return self.profile != "live"
-
-
-def _deviation(value: Any) -> int:
-    """Validate ``deviation_points``: a whole number in 1..MAX (fail closed, never silently widened)."""
-    if value is None or value == "":
-        return DEFAULT_DEVIATION_POINTS
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        number = float("nan")
-    if not (1 <= number <= MAX_DEVIATION_POINTS) or number != int(number):
-        raise ExnessConfigError(f"deviation_points must be a whole number between 1 and {MAX_DEVIATION_POINTS}")
-    return int(number)
+        """Always ``True``: no profile permits order entry."""
+        return True
 
 
 def _positive(value: Any, default: float) -> float:
@@ -159,11 +133,12 @@ def _positive(value: Any, default: float) -> float:
     return number if number > 0 else default
 
 
-#: Per-call overrides arrive from MCP tool arguments / REST bodies. Only the
-#: confirmation wait (capped at ``MAX_OPERATION_WAIT_SECONDS``) is accepted:
-#: credentials, account, hosts, profile and slippage come only from the user's
-#: file, env or OS vault, never from a model-supplied argument.
-_OVERRIDE_KEYS: tuple[str, ...] = ("operation_wait_seconds",)
+#: Per-call overrides arrive from MCP tool arguments / REST bodies. Only
+#: ``profile`` is accepted, and ``from_mapping`` admits a single value
+#: (``live-readonly``), so it can never widen access. Credentials, account and
+#: hosts come only from the user's file, env or OS vault, never from a
+#: model-supplied argument.
+_OVERRIDE_KEYS: tuple[str, ...] = ("profile",)
 
 
 def _environment_values() -> dict[str, str]:
@@ -257,16 +232,8 @@ def public_config(cfg: ExnessConfig) -> dict[str, Any]:
         "private_key_configured": bool(cfg.private_key),
         "account_configured": bool(cfg.account_id),
         "gateway_configured": bool(cfg.gateway_url),
-        "max_order_volume": cfg.max_order_volume,
-        "max_order_notional_usd": cfg.max_order_notional_usd,
-        "deviation_points": cfg.deviation_points,
         "guard": GUARD_MARKER,
     }
-
-
-def new_idempotency_key() -> str:
-    """Fresh ``EXN-IDEMPOTENCY-KEY`` (``vt-`` + 32 hex chars; within the 5–128 charset rule)."""
-    return f"vt-{uuid.uuid4().hex}"
 
 
 def trusted_base_url(url: str, *, label: str) -> str:
@@ -335,7 +302,7 @@ def _store_access_point(gateway: str, account_id: str, base: str) -> None:
 
 
 class ExnessClient:
-    """Signed REST client bound to one config. ``transport`` is injectable for tests."""
+    """Signed, GET-only REST client bound to one config. ``transport`` is injectable for tests."""
 
     def __init__(self, cfg: ExnessConfig, transport: Transport | None = None) -> None:
         self.cfg = cfg
@@ -345,20 +312,8 @@ class ExnessClient:
     # -- public verbs -------------------------------------------------------
 
     def get(self, path: str, params: Mapping[str, Any] | None = None) -> Any:
-        """Signed GET against the account's Access Point."""
-        return self._send("GET", path, params=params)
-
-    def post(self, path: str, body: Mapping[str, Any], *, idempotency_key: str) -> Any:
-        """Signed POST (mutation; requires a non-empty idempotency key)."""
-        return self._send("POST", path, body=body, idempotency_key=_require_key(idempotency_key))
-
-    def patch(self, path: str, body: Mapping[str, Any], *, idempotency_key: str) -> Any:
-        """Signed PATCH (mutation)."""
-        return self._send("PATCH", path, body=body, idempotency_key=_require_key(idempotency_key))
-
-    def delete(self, path: str, params: Mapping[str, Any] | None = None, *, idempotency_key: str) -> Any:
-        """Signed DELETE (mutation)."""
-        return self._send("DELETE", path, params=params, idempotency_key=_require_key(idempotency_key))
+        """Signed GET against the account's Access Point (the only verb this client sends)."""
+        return self._send(path, params=params)
 
     def account_path(self, section: str, *parts: str) -> str:
         """``/v1/<section>/accounts/<account_id>[/parts…]``.
@@ -393,7 +348,7 @@ class ExnessClient:
         if cached:
             _ACCESS_POINT_CACHE[cache_key] = cached
             return cached
-        payload =self._request(gateway, "GET", ACCESS_POINT_PATH, params={"account_id": self.cfg.account_id})
+        payload = self._request(gateway, ACCESS_POINT_PATH, params={"account_id": self.cfg.account_id})
         raw = payload.get("access_point") if isinstance(payload, dict) else None
         try:
             base = trusted_base_url(str(raw or ""), label="access point")
@@ -403,53 +358,42 @@ class ExnessClient:
         _store_access_point(gateway, self.cfg.account_id, base)
         return base
 
-    def _send(self, method: str, path: str, *, params: Mapping[str, Any] | None = None,
-              body: Mapping[str, Any] | None = None, idempotency_key: str = "") -> Any:
+    def _send(self, path: str, *, params: Mapping[str, Any] | None = None) -> Any:
         missing = _missing_fields(self.cfg)
         if missing:
             raise ExnessConfigError(f"Exness connector not configured: missing {', '.join(missing)}")
         trusted_base_url(self.cfg.gateway_url, label="gateway_url")
         self._signing_key()
-        return self._request(self._access_point(), method, path, params=params, body=body,
-                             idempotency_key=idempotency_key)
+        return self._request(self._access_point(), path, params=params)
 
-    def _request(self, base: str, method: str, path: str, *, params: Mapping[str, Any] | None = None,
-                 body: Mapping[str, Any] | None = None, idempotency_key: str = "") -> Any:
+    def _request(self, base: str, path: str, *, params: Mapping[str, Any] | None = None) -> Any:
         query = urlencode([(k, v) for k, v in dict(params or {}).items() if v is not None])
         target = path + (f"?{query}" if query else "")
-        raw_body = b"" if body is None else json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode()
         try:
-            return self._signed_call(base, method, target, raw_body, idempotency_key)
+            return self._signed_call(base, target)
         except ExnessAPIError as exc:
-            # One bounded retry, reads only: a GET is side-effect free, and the
-            # per-endpoint limits are per second. Mutations are never re-sent.
+            # One bounded retry: a GET is side-effect free, and the per-endpoint
+            # limits are per second.
             wait = exc.retry_after if exc.retry_after is not None else 1.0
-            if method != "GET" or exc.status != 429 or wait > _MAX_READ_RETRY_WAIT_SECONDS:
+            if exc.status != 429 or wait > _MAX_READ_RETRY_WAIT_SECONDS:
                 raise
             _sleep(max(0.0, wait))
-            return self._signed_call(base, method, target, raw_body, idempotency_key)
+            return self._signed_call(base, target)
 
-    def _signed_call(self, base: str, method: str, target: str, raw_body: bytes, idempotency_key: str) -> Any:
+    def _signed_call(self, base: str, target: str) -> Any:
         headers = build_headers(
-            method=method, path=target, body=raw_body, api_key=self.cfg.api_key,
-            private_key=self._signing_key(), idempotency_key=idempotency_key,
+            method="GET", path=target, body=b"", api_key=self.cfg.api_key,
+            private_key=self._signing_key(), idempotency_key="",
             timestamp_ms=int(time.time() * 1000),
         )
         headers["Accept"] = "application/json"
         headers["User-Agent"] = USER_AGENT
         try:
-            response = self._transport(method, base + target, headers=headers, data=raw_body or None,
+            response = self._transport("GET", base + target, headers=headers, data=None,
                                        timeout=self.cfg.timeout, allow_redirects=False)
         except requests.RequestException as exc:
             raise ExnessAPIError(f"network error: {type(exc).__name__}") from None
         return _parse_response(response)
-
-
-def _require_key(idempotency_key: str) -> str:
-    key = str(idempotency_key or "").strip()
-    if not key:
-        raise ValueError("mutating Exness requests require a non-empty idempotency key")
-    return key
 
 
 def _parse_response(response: Any) -> Any:

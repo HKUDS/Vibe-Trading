@@ -16,7 +16,6 @@ from src.trading.connectors.exness._client import (
     build_config,
     credential_source,
     load_config,
-    new_idempotency_key,
     public_config,
     save_config,
 )
@@ -50,16 +49,18 @@ def _isolate(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
 # --- config -----------------------------------------------------------------
 
 
-def test_default_profile_is_live_readonly_and_every_profile_is_live() -> None:
+def test_default_profile_is_live_readonly() -> None:
     cfg = ExnessConfig.from_mapping({})
     assert cfg.profile == "live-readonly"
     assert cfg.environment == "live"
-    assert ExnessConfig.from_mapping({"profile": "live"}).environment == "live"
+    assert cfg.is_readonly is True
 
 
-def test_paper_profile_is_rejected() -> None:
-    with pytest.raises(ExnessConfigError, match="profile"):
-        ExnessConfig.from_mapping({"profile": "paper"})
+@pytest.mark.parametrize("profile", ["paper", "live", "demo"])
+def test_only_the_readonly_profile_is_accepted(profile: str) -> None:
+    # No demo/real discriminator exists, so there is no trade (or paper) profile.
+    with pytest.raises(ExnessConfigError, match="live-readonly"):
+        ExnessConfig.from_mapping({"profile": profile})
 
 
 @pytest.mark.parametrize("bad", ["12a", "../1", "1/../2", "-5", "1 2"])
@@ -93,19 +94,21 @@ def test_invalid_json_file_raises_config_error(tmp_path) -> None:
 
 def test_build_config_applies_profile_and_drops_caller_overrides(tmp_path) -> None:
     save_config(make_config())
-    cfg = build_config({"profile": "live"}, {"api_key": "exnsk-injected", "gateway_url": "https://evil.example"})
-    assert cfg.profile == "live"
+    cfg = build_config({"profile": "live-readonly"},
+                       {"api_key": "exnsk-injected", "gateway_url": "https://evil.example",
+                        "private_key": "x", "account_id": "999"})
+    assert cfg.profile == "live-readonly"
     assert cfg.api_key == "exnsk-synthetic-example"
     assert cfg.gateway_url == GATEWAY
-
-
-def test_only_operation_wait_is_overridable_and_it_is_capped(tmp_path) -> None:
-    save_config(make_config())
-    cfg = build_config({"profile": "live"}, {"operation_wait_seconds": 3600, "deviation_points": 999,
-                                             "private_key": "x"})
-    assert cfg.operation_wait_seconds == _client.MAX_OPERATION_WAIT_SECONDS
-    assert cfg.deviation_points == 10
     assert cfg.private_key == RFC8032_HEX
+    assert cfg.account_id == ACCOUNT
+
+
+def test_profile_is_the_only_override_and_cannot_select_a_trade_profile(tmp_path) -> None:
+    assert _client._OVERRIDE_KEYS == ("profile",)
+    save_config(make_config())
+    with pytest.raises(ExnessConfigError, match="live-readonly"):
+        build_config({"profile": "live-readonly"}, {"profile": "live"})
 
 
 def test_public_config_never_contains_secret_values() -> None:
@@ -116,13 +119,6 @@ def test_public_config_never_contains_secret_values() -> None:
     assert ACCOUNT not in rendered
     assert public_config(cfg)["api_key_configured"] is True
     assert repr(cfg).count(RFC8032_HEX) == 0
-
-
-def test_idempotency_key_format() -> None:
-    key = new_idempotency_key()
-    assert 5 <= len(key) <= 128
-    assert all(ch.isalnum() or ch in "._-~" for ch in key)
-    assert key != new_idempotency_key()
 
 
 # --- host pinning -------------------------------------------------------------
@@ -240,18 +236,17 @@ def test_query_string_is_signed_exactly_as_sent() -> None:
     assert signed["path"] == target
 
 
-def test_post_sends_exact_signed_body_with_idempotency_key() -> None:
-    path = f"/v1/trading/accounts/{ACCOUNT}/positions"
-    transport = FakeTransport(
-        {**discovery_route(), ("POST", path): FakeResponse(202, {"operation_id": "9", "status": "accepted"})}
-    )
-    result = ExnessClient(make_config(), transport=transport).post(
-        path, {"instrument": "EURUSD", "side": "buy", "volume": "0.01"}, idempotency_key="vt-test-1"
-    )
-    assert result["operation_id"] == "9"
-    call = transport.calls[-1]
-    assert call["data"] == b'{"instrument":"EURUSD","side":"buy","volume":"0.01"}'
-    assert call["headers"]["EXN-IDEMPOTENCY-KEY"] == "vt-test-1"
+@pytest.mark.parametrize("verb", ["post", "patch", "delete", "put", "request"])
+def test_client_exposes_no_mutating_verb(verb: str) -> None:
+    # Read-only is structural: the signed client has no way to send a write.
+    assert not hasattr(ExnessClient, verb)
+
+
+def test_every_request_is_a_get_with_no_body() -> None:
+    transport = FakeTransport({**discovery_route(), ("GET", _SNAPSHOT): FakeResponse(200, {})})
+    ExnessClient(make_config(), transport=transport).get(_SNAPSHOT)
+    assert {call["method"] for call in transport.calls} == {"GET"}
+    assert all(call["data"] is None for call in transport.calls)
 
 
 @pytest.mark.parametrize("segment", ["..", ".", "EUR/USD", "a b", "", "x?y=1"])
@@ -259,11 +254,6 @@ def test_unsafe_path_segments_are_refused(segment: str) -> None:
     client = ExnessClient(make_config(), transport=FakeTransport({}))
     with pytest.raises(ExnessAPIError, match="path segment"):
         client.account_path("configuration", "instruments", segment, "conditions")
-
-
-def test_mutation_without_idempotency_key_is_refused() -> None:
-    with pytest.raises(ValueError):
-        ExnessClient(make_config(), transport=FakeTransport({})).post("/x", {}, idempotency_key="")
 
 
 def test_missing_credentials_raise_before_network() -> None:
@@ -317,16 +307,6 @@ def test_get_rate_limit_retries_at_most_once(monkeypatch: pytest.MonkeyPatch) ->
     with pytest.raises(ExnessAPIError):
         ExnessClient(make_config(), transport=transport).get(_SNAPSHOT)
     assert transport.targets("GET").count(_SNAPSHOT) == 2
-
-
-def test_mutations_are_never_retried_on_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(_client, "_sleep", lambda _s: None)
-    path = f"/v1/trading/accounts/{ACCOUNT}/positions"
-    limited = FakeResponse(429, {"code": 3015, "error_message": "REQUEST_RATE_LIMIT"}, headers={"Retry-After": "0.1"})
-    transport = FakeTransport({**discovery_route(), ("POST", path): [limited, FakeResponse(202, {})]})
-    with pytest.raises(ExnessAPIError):
-        ExnessClient(make_config(), transport=transport).post(path, {"a": 1}, idempotency_key="vt-x1")
-    assert transport.targets("POST").count(path) == 1
 
 
 def test_redirect_is_an_error_not_followed() -> None:

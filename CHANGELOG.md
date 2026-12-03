@@ -11,13 +11,11 @@ This project adheres to [Semantic Versioning](https://semver.org/).
   API key plus per-request Ed25519 signing (verified against the portal's
   published vector), Access Point discovery pinned to https Exness hosts with
   redirects refused, and account/positions/orders/deals/candles/quote reads.
-  Live-only, like Robinhood: the API has no paper environment or demo flag, so
-  `exness-live-api-trade` routes every order through the mandate gate (lot-aware
-  USD notional hook) and kill switch. Async orders report `pending` instead of
-  being re-sent. Instant-execution accounts request the latest bid/ask within
-  `deviation_points` and refuse stale quotes. The resolved Access Point is cached
-  on disk (host only) to respect the discovery rate limit. Broker connectors:
-  20 → **21**.
+  Read-only: the API has no paper environment and no demo/real discriminator,
+  so the connector ships only `exness-live-api-readonly`, its signed client
+  sends GETs only, and `place_order` / `cancel_order` refuse before any broker
+  request. The resolved Access Point is cached on disk (host only) to respect
+  the discovery rate limit. Broker connectors: 20 → **21**.
 
 ## [0.1.20] — 2026-12-02
 

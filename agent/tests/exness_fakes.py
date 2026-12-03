@@ -41,8 +41,8 @@ class FakeTransport:
     """Route ``(METHOD, path?query)`` to canned responses; record every call.
 
     Unexpected requests raise ``AssertionError`` so a test fails loudly when the
-    connector touches an endpoint it should not (e.g. an order POST behind a
-    refused gate). A list value is consumed in order (for polling).
+    connector touches an endpoint it should not (e.g. any write after an order
+    refusal). A list value is consumed in order (for polling).
     """
 
     def __init__(self, routes: dict[tuple[str, str], Any]) -> None:
@@ -83,7 +83,6 @@ def make_config(**overrides: Any) -> ExnessConfig:
         "account_id": ACCOUNT,
         "gateway_url": GATEWAY,
         "profile": "live-readonly",
-        "operation_wait_seconds": 0,
     }
     data.update(overrides)
     return ExnessConfig.from_mapping(data)

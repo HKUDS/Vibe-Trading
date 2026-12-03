@@ -1,8 +1,10 @@
 """Curated read/write classification for Exness Trader API operations.
 
-Keys are the OpenAPI ``operationId`` values the connector touches plus its own
-public order methods. Anything not listed resolves to WRITE (fail-closed) when
-the live gate consults this map.
+Keys are the OpenAPI ``operationId`` values the connector reads plus its own
+public order methods. ``place_order``/``cancel_order`` always refuse before any
+network call (see ``sdk.py``) but stay pinned WRITE so the live gate fails
+closed if a future caller reaches them another way. Anything not listed
+resolves to WRITE (fail-closed) when the live gate consults this map.
 """
 
 from __future__ import annotations
@@ -20,13 +22,7 @@ EXNESS_TOOL_CLASS: dict[str, ToolClass] = {
     "getOrdersHistory": ToolClass.READ,
     "getDealsHistory": ToolClass.READ,
     "getCandleHistory": ToolClass.READ,
-    # WRITE
-    "openPosition": ToolClass.WRITE,
-    "placePendingOrder": ToolClass.WRITE,
-    "modifyOrder": ToolClass.WRITE,
-    "cancelPendingOrder": ToolClass.WRITE,
-    "closePosition": ToolClass.WRITE,
+    # WRITE (always refused, see sdk.place_order/cancel_order)
     "place_order": ToolClass.WRITE,
     "cancel_order": ToolClass.WRITE,
-    "close_position": ToolClass.WRITE,
 }

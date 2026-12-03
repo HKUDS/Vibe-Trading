@@ -96,7 +96,6 @@ use a broker sandbox or local simulation. See each profile's notes and the
 | `etoro-paper-sdk` | etoro | paper | broker_sdk | read-only | `account.read`, `history.read`, `orders.read`, `positions.read`, `quotes.read` | broker_sdk | none declared | disabled (read-only) |
 | `etoro-paper-trade` | etoro | paper | broker_sdk | write-enabled | `account.read`, `history.read`, `orders.read`, `positions.read`, `quotes.read` | broker_sdk | `orders.cancel`, `orders.cancel_close`, `orders.place`, `positions.close`, `positions.edit` | no mandate declared |
 | `exness-live-api-readonly` | exness | live | broker_sdk | read-only | `account.read`, `history.read`, `orders.read`, `positions.read`, `quotes.read` | broker_sdk | none declared | disabled (read-only) |
-| `exness-live-api-trade` | exness | live | broker_sdk | write-enabled | `account.read`, `history.read`, `orders.read`, `positions.read`, `quotes.read` | broker_sdk | `orders.place.requires_mandate` | mandate required |
 | `futu-live-sdk-readonly` | futu | live | broker_sdk | read-only | `acc_cash_flow.read`, `account.read`, `capital_distribution.read`, `capital_flow.read`, `earnings_calendar.read`, `financials.read`, `history.read`, `history_deals.read`, `orders.read`, `positions.read`, `quotes.read`, `rehab.read` | broker_sdk | none declared | disabled (read-only) |
 | `futu-live-trade` | futu | live | broker_sdk | write-enabled | `acc_cash_flow.read`, `account.read`, `capital_distribution.read`, `capital_flow.read`, `earnings_calendar.read`, `financials.read`, `history.read`, `history_deals.read`, `orders.read`, `positions.read`, `quotes.read`, `rehab.read` | broker_sdk | `orders.place.requires_mandate` | mandate required |
 | `futu-paper-sdk` | futu | paper | broker_sdk | read-only | `acc_cash_flow.read`, `account.read`, `capital_distribution.read`, `capital_flow.read`, `earnings_calendar.read`, `financials.read`, `history.read`, `history_deals.read`, `orders.read`, `positions.read`, `quotes.read`, `rehab.read` | broker_sdk | none declared | disabled (read-only) |
@@ -215,7 +214,7 @@ No Windows machine or terminal? Exness accounts can also be reached through the 
 
 Connects to the [Exness Trader API](https://www.exness-api.com/) over HTTPS with an API key plus a per-request **Ed25519 signature**. It needs no MT5 terminal and runs on any OS, with no extra dependency.
 
-1. In the Exness Personal Area, open **Key Management** and create a key with the **Trading** scope. A **Read-only** key covers up to 10 accounts. A **Full access** key is needed for trading and covers exactly one account. Start with Read-only.
+1. In the Exness Personal Area, open **Key Management** and create a key with the **Trading** scope set to **Read-only** (it covers up to 10 accounts). The connector never trades, so a Full access key is not needed.
 2. Save the API key (`exnsk-…`), the private signing key and the account id. The private key is either 128 hex characters from Exness, or an unencrypted PKCS#8 PEM if you registered your own key pair.
 3. Copy your **Gateway URL** from the DNS widget in Key Management.
 
@@ -226,10 +225,7 @@ Configure `~/.vibe-trading/exness.json` (create it yourself; `chmod 600` where s
   "api_key": "exnsk-...",
   "private_key": "<128 hex characters, or PEM>",
   "account_id": "12345678",
-  "gateway_url": "https://<your gateway host>",
-  "max_order_volume": 1.0,
-  "max_order_notional_usd": 10000,
-  "deviation_points": 10
+  "gateway_url": "https://<your gateway host>"
 }
 ```
 
@@ -245,17 +241,12 @@ vibe-trading connector history XAUUSD
 
 | Profile | Account | Orders |
 |---------|---------|--------|
-| `exness-live-api-readonly` | any | read-only |
-| `exness-live-api-trade` | any | mandate + kill-switch gated |
+| `exness-live-api-readonly` | any | refused |
 
 Safety boundary:
-- **Live only.** The API has no paper environment and no demo/real flag, so there is no paper profile. Every order is treated as real money and passes the live mandate gate (forex, or an explicit `cfd` allowance for metals and crypto; lot-aware USD caps) and the kill switch, even when the key points at a demo account.
+- **Read-only.** The API has no paper environment and no demo/real flag, so nothing at request time can tell a demo account from real money. Without that structural discriminator, order writes stay disabled: `trading_place_order` and `trading_cancel_order` refuse before any broker request, and the signed client sends GET requests only.
 - **Pinned hosts.** The connector resolves the account's Access Point through your gateway. Both hosts must be `https://` Exness domains, and redirects are refused, so signed requests are never forwarded elsewhere.
 - **No credential overrides.** Credentials, account and hosts can't be overridden by tool arguments.
-- **Async orders.** An order Exness accepted but hasn't confirmed within a few seconds returns `order_state: "pending"` with an `operation_id`. Check it before re-submitting. Orders are never re-sent automatically.
-- **Hedging.** As with MT5, an opposite-side order opens a hedge. Close by passing the position id to `trading_cancel_order`.
-- **Limit orders.** These must use `time_in_force="gtc"`, because Exness pending orders have no expiry.
-- **Instant execution** (e.g. Pro accounts). Market orders request the latest ask (buy) or bid (sell), with up to `deviation_points` of slippage (default 10; set 1–1000 in `exness.json`). Beyond that, Exness requotes instead of filling worse. A missing quote, or one older than 5 minutes, refuses the order. Closes still go through without a price.
 - **Quotes.** These come from the latest M1 candle, since the REST API has no quote endpoint.
 - **Coverage.** Stocks and indices aren't offered by the API.
 - **Backtests.** There is no `exness` backtest data source, because the backtest sandbox never receives broker signing keys. Use the `mt5` / TickerAll sources for forex backtests.

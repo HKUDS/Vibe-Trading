@@ -2,7 +2,7 @@
 
 Every function returns a ``{"status": "ok" | "error", ...}`` envelope and
 never raises. Positions carry a USD ``market_value`` (``None`` when
-unpriceable) so the live gate's exposure math fails closed.
+unpriceable) rather than a guessed value.
 """
 
 from __future__ import annotations
