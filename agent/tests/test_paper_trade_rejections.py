@@ -18,7 +18,7 @@ import pytest
 from src.tools.paper_trade import engine
 from src.tools.paper_trade.data import fetch_market_data
 from src.tools.paper_trade.rules import REJECTION_ORDER
-from src.tools.paper_trade.schema import REASON_CODES, AccountState, Order, parse_request
+from src.tools.paper_trade.schema import REASON_CODES, AccountState, Order, Position, parse_request
 
 _DAY = "2026-10-20"
 _PREV = "2026-10-19"
@@ -107,6 +107,39 @@ def _sell(symbol=_SYM, qty=100, limit=None):
 
 def _codes(outcome) -> list[str]:
     return [rejected.reason_code for rejected in outcome.rejected_orders]
+
+
+def test_heuristic_band_uses_last_valid_bar_strictly_before_the_order_day() -> None:
+    frame = _frame([("2026-10-16", 10.0), (_PREV, 20.0), (_DAY, 11.0)])
+    frame.loc[pd.Timestamp(_PREV), "open"] = float("nan")
+    outcome = _cn_a(orders=[_buy()], frames={_SYM: frame})
+    assert not outcome.fills
+    assert _codes(outcome) == ["limit_up"]
+
+
+def test_valuation_falls_back_to_cost_until_the_first_valid_bar() -> None:
+    frame = _frame([(_PREV, 15.0), (_DAY, 12.0)])
+    frame.loc[pd.Timestamp(_PREV), "low"] = 0.0
+    frames = {_SYM: frame}
+    first = _fetch_cn_a(frames, from_date=_PREV, to_date=_PREV).data[_SYM]
+    assert first.valuation_price is None
+    assert first.valuation_basis == "avg_cost"
+
+    market_data = _fetch_cn_a(frames, from_date=_PREV, to_date=_DAY)
+    outcome = engine.run_day_loop(
+        market="cn_a",
+        account_state=AccountState(cash=1000, positions=(Position(_SYM, 100, 8),)),
+        from_date=_PREV,
+        to_date=_DAY,
+        orders_by_day={},
+        market_data=market_data,
+        calendar_client=FakeCalendarClient(frozenset({_PREV, _DAY})),
+    )
+    assert [(row.date, row.position_value) for row in outcome.nav_series] == [
+        (_PREV, 800.0),
+        (_DAY, 1200.0),
+    ]
+    assert any("avg_cost" in warning for warning in outcome.warnings)
 
 
 # ── The frozen ladder itself ──

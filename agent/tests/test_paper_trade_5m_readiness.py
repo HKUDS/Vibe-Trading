@@ -56,13 +56,18 @@ def _frame(rows: list[tuple[str, float]]) -> pd.DataFrame:
     return frame.set_index("trade_date")
 
 
-def _valuation(interval: str, rows: list[tuple[str, float]]):
+def _valuation(
+    interval: str, rows: list[tuple[str, float]], *, invalid_target: bool = False
+):
+    frame = _frame(rows)
+    if invalid_target:
+        frame.loc[pd.Timestamp(_DAY), "open"] = float("nan")
     market_data = fetch_market_data(
         "cn_a",
         [_SYM],
         _DAY,
         _DAY,
-        loader=FakeLoader({_SYM: _frame(rows)}),
+        loader=FakeLoader({_SYM: frame}),
         ch_client=FakeChClient(),
         interval=interval,
         five_minute_symbols=() if interval == "5m" else None,
@@ -110,3 +115,10 @@ def test_5m_and_1d_agree_on_a_missing_target_bar() -> None:
     assert five.error is not None and daily.error is not None
     assert five.error.code == daily.error.code == "PAPER_DATA_NOT_READY"
     assert five.error.message == daily.error.message
+
+
+def test_replay_fingerprint_distinguishes_the_close_used_after_a_rejected_bar() -> None:
+    first = _valuation("5m", [(_PREV, 10.0), (_DAY, 15.0)], invalid_target=True)
+    second = _valuation("5m", [(_PREV, 9.0), (_DAY, 15.0)], invalid_target=True)
+    assert [run.nav_series[0].nav for run in (first, second)] == [2000.0, 1900.0]
+    assert first.engine_fingerprint != second.engine_fingerprint
