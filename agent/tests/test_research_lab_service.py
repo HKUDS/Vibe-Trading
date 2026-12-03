@@ -1,8 +1,7 @@
 """Entry points share validation, persistence, authentication and failure semantics."""
 
+import io
 import json
-import locale
-import sys
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -22,14 +21,17 @@ def isolated(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def non_utf8_locale(monkeypatch):
-    """Make bare ``Path.read_text()`` use GBK, as a Chinese Windows host does."""
-    if sys.flags.utf8_mode:
-        pytest.skip("UTF-8 mode overrides the locale codec")
-    monkeypatch.setattr(locale, "getencoding", lambda: "gbk")
+def non_utf8_default_encoding(monkeypatch):
+    """Make text I/O that omits ``encoding=`` use GBK, as Chinese Windows does."""
+    real = io.text_encoding
+
+    def gbk_for_unspecified(encoding, stacklevel=2):
+        return "gbk" if encoding is None else real(encoding, stacklevel)
+
+    monkeypatch.setattr(io, "text_encoding", gbk_for_unspecified)
 
 
-@pytest.mark.usefixtures("non_utf8_locale")
+@pytest.mark.usefixtures("non_utf8_default_encoding")
 def test_job_round_trips_non_ascii_request_on_a_non_utf8_locale(isolated):
     """A job persisted as UTF-8 must be readable with the host's legacy codec."""
     request = {"alpha_ids": ["动量“因子”"]}
@@ -40,7 +42,7 @@ def test_job_round_trips_non_ascii_request_on_a_non_utf8_locale(isolated):
     assert loaded["request"] == request
 
 
-@pytest.mark.usefixtures("non_utf8_locale")
+@pytest.mark.usefixtures("non_utf8_default_encoding")
 def test_catalog_reads_utf8_metadata_on_a_non_utf8_locale(isolated):
     """Run metadata and strategy source are UTF-8 regardless of the host locale."""
     root = isolated / "utf8-run"
