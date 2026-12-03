@@ -205,9 +205,18 @@ def _collect(events):
             return _message_chunks_from_events(iter(events))
 
     return collect_stream(
-        _Llm(), lambda m, t: (_Llm(), m, {}), [{"role": "user", "content": "q"}], None,
-        provider="openai-codex", model="gpt-5.4", secrets=(), on_text_chunk=None,
-        on_reasoning_chunk=None, timeout=None, idle_timeout_s=None, should_cancel=None,
+        _Llm(),
+        lambda m, t: (_Llm(), m, {}),
+        [{"role": "user", "content": "q"}],
+        None,
+        provider="openai-codex",
+        model="gpt-5.4",
+        secrets=(),
+        on_text_chunk=None,
+        on_reasoning_chunk=None,
+        timeout=None,
+        idle_timeout_s=None,
+        should_cancel=None,
         on_waiting_chunk=None,
     )
 
