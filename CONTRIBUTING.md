@@ -10,6 +10,23 @@ For general project setup (`pip install -e ".[dev]"`, dev servers,
 `pytest --ignore=agent/tests/e2e_backtest`), see the README. For bug reports
 and feature requests, use the GitHub issue templates.
 
+## Pull requests during the cleanup
+
+Thank you to everyone who has contributed to Vibe-Trading. The project is now
+going through a cleanup, and while it lasts I
+([@warren618](https://github.com/warren618)) write every change myself and do
+not accept new pull requests. Pull requests that are already open stay open,
+and I will go through them.
+
+[Issues](https://github.com/HKUDS/Vibe-Trading/issues) remain open to everyone:
+bug reports with a reproduction, evidence, root-cause analysis, proposed fixes
+and feature requests are all welcome. Generating code has become easy;
+understanding a problem, verifying the fix and maintaining it is the real work,
+and a good issue is the most useful help. When I fix an issue, the commit
+credits its author as co-author.
+
+This is temporary, and I will revisit it when the cleanup is finished.
+
 Pull requests and pushes that change only root README files and documentation
 images under `assets/` run the README link and repository safety checks. The
 desktop app icon at `assets/icon.png`, any mixed code or configuration change,
