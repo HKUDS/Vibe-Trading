@@ -208,7 +208,11 @@ def _six_chunk_messages() -> list[dict[str, Any]]:
         {"role": "user", "content": "tail filler " + ("t" * 29_900)},
         {"role": "assistant", "content": "tail filler " + ("u" * 29_900)},
     ]
-    return [{"role": "system", "content": "system prompt"}, *head_messages, *tail_messages]
+    return [
+        {"role": "system", "content": "system prompt"},
+        *head_messages,
+        *tail_messages,
+    ]
 
 
 def test_partial_fold_failure_marks_summary_as_degraded(tmp_path: Path) -> None:
@@ -218,7 +222,9 @@ def test_partial_fold_failure_marks_summary_as_degraded(tmp_path: Path) -> None:
     trace = recorder_at(tmp_path / "trace")
 
     try:
-        agent._context_compactor.auto_compact(messages, tmp_path / "run", trace, iteration=1)
+        agent._context_compactor.auto_compact(
+            messages, tmp_path / "run", trace, iteration=1
+        )
     finally:
         trace.close()
 
@@ -227,7 +233,9 @@ def test_partial_fold_failure_marks_summary_as_degraded(tmp_path: Path) -> None:
     assert "compaction degraded" in summary
 
 
-def test_failed_fold_after_previous_summary_keeps_it_and_marks_degraded(tmp_path: Path) -> None:
+def test_failed_fold_after_previous_summary_keeps_it_and_marks_degraded(
+    tmp_path: Path,
+) -> None:
     messages = _six_chunk_messages()
     llm = _FailAfterFirstLLM()
     agent = _build_agent(llm)
@@ -235,7 +243,9 @@ def test_failed_fold_after_previous_summary_keeps_it_and_marks_degraded(tmp_path
     trace = recorder_at(tmp_path / "trace")
 
     try:
-        agent._context_compactor.auto_compact(messages, tmp_path / "run", trace, iteration=2)
+        agent._context_compactor.auto_compact(
+            messages, tmp_path / "run", trace, iteration=2
+        )
     finally:
         trace.close()
 
