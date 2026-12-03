@@ -76,10 +76,10 @@ def stub_bench(monkeypatch):
         lambda: SimpleNamespace(get=lambda alpha_id: SimpleNamespace(meta=None)),
     )
     monkeypatch.setattr(alpha_bench_module, "_select_alpha_ids", lambda registry, alpha_id, zoo: ["alpha101_001"])
-    monkeypatch.setattr(alpha_bench_module, "_split_alphas_by_universe_support", lambda registry, ids, universe: (ids, []))
-    monkeypatch.setattr(alpha_bench_module, "_validate_bench_data_requirements", lambda *args: None)
+    monkeypatch.setattr(alpha_bench_module, "split_supported_alphas", lambda registry, ids, universe: (ids, []))
+    monkeypatch.setattr(alpha_bench_module, "validate_data_requirements", lambda *args: None)
     monkeypatch.setattr(alpha_bench_module, "_load_universe_panel", lambda *args, **kwargs: {})
-    monkeypatch.setattr(alpha_bench_module, "_prepare_bench_panel", lambda registry, ids, panel, *args: panel)
+    monkeypatch.setattr(alpha_bench_module, "enrich_panel", lambda registry, ids, panel, *args: panel)
     monkeypatch.setattr(alpha_bench_module, "_compute_forward_returns", lambda panel, horizon=1: {})
     monkeypatch.setattr(alpha_bench_module, "build_availability_contract", lambda *args, **kwargs: {})
     monkeypatch.setattr(

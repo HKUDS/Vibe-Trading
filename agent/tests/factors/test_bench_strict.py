@@ -812,12 +812,21 @@ def test_run_bench_strict_prepares_the_panel_like_run_bench(
         monkeypatch.setattr(
             f"src.factors.{module}._load_universe_panel", lambda u, p: panel
         )  # noqa: ARG005
-    monkeypatch.setattr(
-        "src.tools.alpha_bench_tool._attach_sector_column",
-        lambda enriched, base, start, end: {
-            **enriched,
-            "sector": sector,
-        },  # noqa: ARG005
+    import dataclasses
+
+    from src.factors.universes.registry import BENCH_UNIVERSES
+
+    # The csi300 entry holds its sector attach callable; replace the entry.
+    monkeypatch.setitem(
+        BENCH_UNIVERSES,
+        "csi300",
+        dataclasses.replace(
+            BENCH_UNIVERSES["csi300"],
+            sector_attach=lambda enriched, base, start, end: {  # noqa: ARG005
+                **enriched,
+                "sector": sector,
+            },
+        ),
     )
 
     normal = run_bench(

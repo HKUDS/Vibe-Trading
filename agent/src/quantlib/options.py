@@ -28,6 +28,7 @@ from typing import Dict
 
 import numpy as np
 from scipy.optimize import brentq
+from scipy.special import log_ndtr
 from scipy.stats import norm
 
 __all__ = [
@@ -605,19 +606,20 @@ def barrier_option_price(
     df_q = np.exp(-q * T)
     df_r = np.exp(-r * T)
     hs_ratio = H / S
+    log_hs = np.log(hs_ratio)
 
     A = phi * S * df_q * norm.cdf(phi * x1) - phi * K * df_r * norm.cdf(phi * (x1 - sigma_sqrt_T))
     B = phi * S * df_q * norm.cdf(phi * x2) - phi * K * df_r * norm.cdf(phi * (x2 - sigma_sqrt_T))
-    C = phi * S * df_q * (hs_ratio ** (2.0 * (mu + 1.0))) * norm.cdf(eta * y1) - phi * K * df_r * (
-        hs_ratio ** (2.0 * mu)
-    ) * norm.cdf(eta * (y1 - sigma_sqrt_T))
-    D = phi * S * df_q * (hs_ratio ** (2.0 * (mu + 1.0))) * norm.cdf(eta * y2) - phi * K * df_r * (
-        hs_ratio ** (2.0 * mu)
-    ) * norm.cdf(eta * (y2 - sigma_sqrt_T))
+    C = phi * S * df_q * np.exp(2.0 * (mu + 1.0) * log_hs + log_ndtr(eta * y1)) - phi * K * df_r * np.exp(
+        2.0 * mu * log_hs + log_ndtr(eta * (y1 - sigma_sqrt_T))
+    )
+    D = phi * S * df_q * np.exp(2.0 * (mu + 1.0) * log_hs + log_ndtr(eta * y2)) - phi * K * df_r * np.exp(
+        2.0 * mu * log_hs + log_ndtr(eta * (y2 - sigma_sqrt_T))
+    )
 
     # Cash rebate component
     if rebate > 0.0:
-        E = rebate * df_r * (norm.cdf(eta * (x2 - sigma_sqrt_T)) - (hs_ratio ** (2.0 * mu)) * norm.cdf(eta * (y2 - sigma_sqrt_T)))
+        E = rebate * df_r * (norm.cdf(eta * (x2 - sigma_sqrt_T)) - np.exp(2.0 * mu * log_hs + log_ndtr(eta * (y2 - sigma_sqrt_T))))
     else:
         E = 0.0
 

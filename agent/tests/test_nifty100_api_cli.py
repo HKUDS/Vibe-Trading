@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 from threading import Event
 from unittest.mock import Mock
 
@@ -19,6 +20,13 @@ from src.tools import build_registry
 from src.product.tool_policy import ToolPolicy
 from src.config.accessor import get_env_config
 from src.factors import bench_runner, cli_handlers as cli, registry
+from src.factors.universes import nifty100
+from src.factors.universes.registry import (
+    BENCH_UNIVERSES,
+    metadata_aliases,
+    panel_universe_keys,
+    single_asset_keys,
+)
 from src.tools import alpha_bench_tool as tool
 from tests.test_alpha_bench_nifty100 import (
     PRIVATE_ERROR,
@@ -64,15 +72,12 @@ def client():
         yield value
 
 
-def test_core_api_and_cli_universe_contracts_stay_in_sync():
+def test_core_api_and_cli_universe_contracts_derive_from_the_registry():
     # API accepts BTC only to return its existing explicit single-asset error.
-    assert set(cli._UNIVERSE_CHOICES) == api._BENCH_UNIVERSES - {"btc-usdt"}
-    assert set(cli._UNIVERSE_CHOICES) == set(tool._UNIVERSE_TAG)
-    assert (
-        cli._LIST_UNIVERSE_ALIASES["nifty100"]
-        == tool._UNIVERSE_TAG["nifty100"]
-        == "equity_in"
-    )
+    assert list(BENCH_UNIVERSES) == ["csi300", "sp500", "nifty100", "btc-usdt"]
+    assert cli._UNIVERSE_CHOICES == panel_universe_keys() == ["csi300", "sp500", "nifty100"]
+    assert cli._LIST_UNIVERSE_ALIASES == metadata_aliases()
+    assert cli._LIST_UNIVERSE_ALIASES["nifty100"] == "equity_in"
     assert "nifty100" not in api._VALID_UNIVERSES  # benchmark alias, not metadata
 
 
@@ -240,8 +245,12 @@ def synthetic_market(monkeypatch, tmp_path):
     monkeypatch.setattr(bench_runner, "get_default_registry", lambda: selected)
     monkeypatch.setattr(cli, "Registry", lambda: selected)
     monkeypatch.setenv("VIBE_TRADING_BENCH_WORKERS", "1")
-    loader = Mock(wraps=tool._load_nifty100_panel)
-    monkeypatch.setattr(tool, "_load_nifty100_panel", loader)
+    # The registry entry holds the loader callable, so wrap it there: patching
+    # nifty100.load_panel would not reach the captured reference.
+    loader = Mock(wraps=nifty100.load_panel)
+    monkeypatch.setitem(
+        BENCH_UNIVERSES, "nifty100", dataclasses.replace(BENCH_UNIVERSES["nifty100"], load=loader)
+    )
     return fetch, loader
 
 
@@ -379,6 +388,5 @@ def test_discovered_tool_schemas_advertise_nifty100_without_changing_old_descrip
     assert description.replace(" | nifty100", "") == previous_description
     advertised = description.split(".", 1)[0].split(" | ")
     assert advertised == cli._UNIVERSE_CHOICES
-    assert set(advertised) == api._BENCH_UNIVERSES - {"btc-usdt"}
-    assert set(advertised) == set(tool._UNIVERSE_TAG)
+    assert set(advertised) == set(BENCH_UNIVERSES) - set(single_asset_keys())
     assert field["type"] == "string"

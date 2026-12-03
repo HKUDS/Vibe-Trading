@@ -87,6 +87,12 @@ def validate_columns_required(cols: list[str]) -> None:
         raise ValueError(f"unknown panel column: {column}")
 
 
+#: Longest decay horizon, in trading days, an alpha or a registered strategy
+#: may declare. Larger values are typos rather than holding periods, and
+#: values past int64 would fail in the strategy store.
+MAX_DECAY_HORIZON = 512
+
+
 class AlphaMeta(BaseModel):
     """Strict metadata schema; matches the ``__alpha_meta__`` dict literal."""
 
@@ -101,7 +107,7 @@ class AlphaMeta(BaseModel):
     requires_sector: bool = False
     universe: list[Universe]
     frequency: list[str]
-    decay_horizon: int = Field(ge=0, le=512)
+    decay_horizon: int = Field(ge=0, le=MAX_DECAY_HORIZON)
     min_warmup_bars: int = Field(ge=0)
     notes: str = ""
 

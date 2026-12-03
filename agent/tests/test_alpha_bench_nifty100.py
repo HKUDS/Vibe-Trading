@@ -12,6 +12,8 @@ import requests
 
 import src.market_data as market_data
 import src.tools.alpha_bench_tool as tool
+from src.factors.universes import nifty100
+from src.factors.universes.registry import BENCH_UNIVERSES
 from backtest.engines._market_hooks import _detect_market
 from backtest.loaders.yfinance_loader import _to_yfinance_symbol
 
@@ -81,9 +83,9 @@ def prices(codes):
 
 
 def test_official_csv_provenance_and_unknown_effective_date(official):
-    codes, meta = tool._fetch_nifty100_constituents()
+    codes, meta = nifty100.fetch_constituents()
     assert codes == [f"TEST{i}.NS" for i in range(100)]
-    assert meta["constituent_source"] == tool._NIFTY100_CONSTITUENT_URLS[0]
+    assert meta["constituent_source"] == nifty100._CONSTITUENT_URLS[0]
     assert meta["constituent_count"] == 100
     assert meta["constituent_sha256"] == hashlib.sha256(roster()).hexdigest()
     assert meta["constituent_source_date"] == meta["constituent_retrieved_at"][:10]
@@ -92,7 +94,7 @@ def test_official_csv_provenance_and_unknown_effective_date(official):
     assert meta["constituent_fetch_failures"] == []
     assert not meta["constituent_fallback_used"]
     official.assert_called_once()
-    assert official.call_args.args[0] == tool._NIFTY100_CONSTITUENT_URLS[0]
+    assert official.call_args.args[0] == nifty100._CONSTITUENT_URLS[0]
     assert official.call_args.kwargs["timeout"] == 20
 
 
@@ -108,7 +110,7 @@ def test_official_csv_provenance_and_unknown_effective_date(official):
 def test_existing_india_symbol_conventions(official, symbol, expected):
     symbols = [symbol] + [f"TEST{i}" for i in range(99)]
     official.return_value = response(roster(symbols))
-    codes, _ = tool._fetch_nifty100_constituents()
+    codes, _ = nifty100.fetch_constituents()
     assert codes[0] == expected
     assert _to_yfinance_symbol(codes[0]) == expected
     assert _detect_market(codes[0]) == "india_equity"
@@ -131,16 +133,16 @@ def test_existing_india_symbol_conventions(official, symbol, expected):
 )
 def test_bad_roster_uses_only_identified_official_mirror(official, bad_csv):
     official.side_effect = [response(bad_csv), response(roster())]
-    codes, meta = tool._fetch_nifty100_constituents()
+    codes, meta = nifty100.fetch_constituents()
     assert len(codes) == 100
     assert meta["constituent_fallback_used"]
-    assert meta["constituent_source"] == tool._NIFTY100_CONSTITUENT_URLS[1]
+    assert meta["constituent_source"] == nifty100._CONSTITUENT_URLS[1]
     assert (
         meta["constituent_fetch_failures"][0]["source"]
-        == tool._NIFTY100_CONSTITUENT_URLS[0]
+        == nifty100._CONSTITUENT_URLS[0]
     )
     assert [call.args[0] for call in official.call_args_list] == list(
-        tool._NIFTY100_CONSTITUENT_URLS
+        nifty100._CONSTITUENT_URLS
     )
 
 
@@ -153,7 +155,7 @@ def test_bad_roster_uses_only_identified_official_mirror(official, bad_csv):
 )
 def test_transport_error_uses_mirror_with_provenance(official, failure, reason):
     official.side_effect = [failure, response(roster())]
-    _, meta = tool._fetch_nifty100_constituents()
+    _, meta = nifty100.fetch_constituents()
     assert meta["constituent_fallback_used"]
     assert reason == meta["constituent_fetch_failures"][0]["error"]
 
@@ -161,7 +163,7 @@ def test_transport_error_uses_mirror_with_provenance(official, failure, reason):
 def test_both_sources_fail_without_inventing_members_or_requesting_prices(official):
     official.side_effect = requests.ConnectionError("offline")
     with pytest.raises(RuntimeError, match="no substitute universe"):
-        tool._load_nifty100_panel("2024-01-01", "2024-12-31")
+        nifty100.load_panel("2024-01-01", "2024-12-31")
     assert official.call_count == 2
 
 
@@ -183,7 +185,7 @@ def test_dispatch_shared_fetch_and_metadata_keep_all_rows(monkeypatch, official)
         as_frames=True,
         loader_resolver=market_data.get_loader,
     )
-    assert tool._UNIVERSE_TAG["nifty100"] == "equity_in"
+    assert BENCH_UNIVERSES["nifty100"].metadata_tag == "equity_in"
     assert len(panel["close"]) == 3
     assert pd.isna(panel["close"].loc[pd.Timestamp("2024-01-03"), codes[0]])
     assert "vwap" in panel and "sector" in panel
@@ -213,7 +215,7 @@ def test_missing_empty_and_all_nan_instruments_are_visible(monkeypatch, official
     data[codes[2]]["close"] = float("nan")
     data["_unresolved"] = [codes[0]]
     monkeypatch.setattr(market_data, "fetch_market_data", lambda **kw: data)
-    panel = tool._load_nifty100_panel("2024-01-01", "2024-12-31")
+    panel = nifty100.load_panel("2024-01-01", "2024-12-31")
     assert panel["_meta"]["fetched_instruments"] == 97
     assert set(panel["_meta"]["missing_instruments"]) == set(codes[:3])
     assert panel["_meta"]["degraded"]
@@ -227,7 +229,7 @@ def test_mirror_fallback_is_reported_even_with_full_price_coverage(
     monkeypatch.setattr(
         market_data, "fetch_market_data", lambda **kw: prices(kw["codes"])
     )
-    meta = tool._load_nifty100_panel("2024-01-01", "2024-12-31")["_meta"]
+    meta = nifty100.load_panel("2024-01-01", "2024-12-31")["_meta"]
     assert meta["constituent_fallback_used"] and meta["degraded"]
     assert meta["fetched_instruments"] == meta["constituent_count"] == 100
 
@@ -238,7 +240,7 @@ def test_unusable_price_panel_fails_clearly(monkeypatch, official, count):
         market_data, "fetch_market_data", lambda **kw: prices(kw["codes"][:count])
     )
     with pytest.raises(RuntimeError, match="fewer than two"):
-        tool._load_nifty100_panel("2024-01-01", "2024-12-31")
+        nifty100.load_panel("2024-01-01", "2024-12-31")
 
 
 def test_unrequested_instrument_is_rejected(monkeypatch, official):
@@ -246,7 +248,7 @@ def test_unrequested_instrument_is_rejected(monkeypatch, official):
         market_data, "fetch_market_data", lambda **kw: prices(["AAPL.US", "TEST0.NS"])
     )
     with pytest.raises(RuntimeError, match="outside the NIFTY 100 request"):
-        tool._load_nifty100_panel("2024-01-01", "2024-12-31")
+        nifty100.load_panel("2024-01-01", "2024-12-31")
 
 
 def test_authenticated_panel_cache_preserves_constituent_provenance(
@@ -300,14 +302,14 @@ def test_constituent_failures_never_echo_private_details(
         response(roster()) if fallback_succeeds else failure,
     ]
     if fallback_succeeds:
-        codes, metadata = tool._fetch_nifty100_constituents()
+        codes, metadata = nifty100.fetch_constituents()
         assert len(codes) == 100
         assert metadata["constituent_fallback_used"]
         assert metadata["constituent_fetch_failures"][0]["error"] == reason
         output = json.dumps(metadata)
     else:
         with pytest.raises(RuntimeError, match="no substitute universe") as error:
-            tool._fetch_nifty100_constituents()
+            nifty100.fetch_constituents()
         output = str(error.value)
         assert reason in output
         assert error.value.__context__ is None

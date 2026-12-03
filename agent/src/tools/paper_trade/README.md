@@ -304,6 +304,8 @@ costs, cn_a T+1 availability, `end_state`, and each NAV row's cash and
 `reconciled: false` and field-level issues; malformed input returns a stable
 JSON error envelope.
 
+A cash-only NAV row must have zero `position_value`. Reconciliation uses holdings
+at the close of each NAV date, including dates between liquidation and reopening.
 A position fully sold by the replay must be absent from `end_state.positions`.
 A nonzero residual is a quantity mismatch even if the symbol appeared in the
 initial ledger; an explicit zero-quantity ending row is reported separately.
@@ -369,7 +371,12 @@ A-shares are included in the raw-price discontinuity checks.
 
 Matching is all-or-none by default, with simplified fees, price limits, board
 lots and T+1 checks; `fill_model="volume_share"` opts into the per-order partial
-fills described above. HK lot fallback is disclosed. Invalid OHLC prevents
-fills; valuation uses a finite prior close or the disclosed average-cost
-fallback. This is not broker-execution simulation. Settlement, margin, options
+fills described above. HK lot fallback is disclosed. A daily bar flagged for
+invalid OHLC is excluded from fills, position valuation and the A-share
+heuristic price-limit reference. Valuation uses the latest eligible close on
+or before the valuation day, falling back to average cost with a warning.
+Heuristic bands use an eligible close strictly before the matching day.
+When a rejected row has a positive finite close, the bar fingerprint also
+covers its date and replacement close (or the absence of one).
+This is not broker-execution simulation. Settlement, margin, options
 and cross-market phases in #1938 remain follow-up work.

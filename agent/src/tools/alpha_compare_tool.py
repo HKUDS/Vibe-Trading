@@ -16,6 +16,12 @@ from typing import Any
 
 from src.agent.tools import BaseTool
 from src.factors.compare_runner import SORT_KEYS, compare_alphas
+from src.factors.universes.registry import (
+    FUNDAMENTAL_PREFIX,
+    fundamental_keys,
+    panel_universe_keys,
+    single_asset_keys,
+)
 
 
 def _coerce_ids(raw: Any) -> list[str]:
@@ -64,8 +70,9 @@ class AlphaCompareTool(BaseTool):
             "universe": {
                 "type": "string",
                 "description": (
-                    "csi300 | sp500 | nifty100. btc-usdt is single-asset and is rejected before "
-                    "data loading. csi300 needs TUSHARE_TOKEN; fund:* alphas require sp500."
+                    f"{' | '.join(panel_universe_keys())}. {', '.join(single_asset_keys())} is "
+                    "single-asset and is rejected before data loading. csi300 needs TUSHARE_TOKEN; "
+                    f"{FUNDAMENTAL_PREFIX}* alphas require {', '.join(fundamental_keys())}."
                 ),
             },
             "period": {

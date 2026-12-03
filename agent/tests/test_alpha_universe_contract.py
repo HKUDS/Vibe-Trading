@@ -9,11 +9,8 @@ from src.api.alpha_routes import BenchRequest, CompareRequest
 from src.factors import bench_runner, bench_runner_strict
 from src.factors.compare_runner import compare_alphas
 from src.tools import alpha_bench_tool
-from src.tools.alpha_bench_tool import (
-    AlphaBenchTool,
-    _UNIVERSE_TAG,
-    _load_universe_panel,
-)
+from src.factors.universes.registry import BENCH_UNIVERSES, panel_universe_keys
+from src.tools.alpha_bench_tool import AlphaBenchTool, _load_universe_panel
 from src.tools.alpha_compare_tool import AlphaCompareTool
 
 
@@ -33,7 +30,7 @@ def test_btc_universe_is_rejected_before_cache_or_download(
 def test_tool_schema_describes_actual_universe_limits(tool_class: type) -> None:
     description = tool_class.parameters["properties"]["universe"]["description"]
 
-    for universe in _UNIVERSE_TAG:
+    for universe in panel_universe_keys():
         assert universe in description
     assert "btc-usdt is single-asset" in description
     assert "fund:*" in description
@@ -41,11 +38,13 @@ def test_tool_schema_describes_actual_universe_limits(tool_class: type) -> None:
 
 @pytest.mark.parametrize("request_model", [BenchRequest, CompareRequest])
 def test_api_schema_does_not_advertise_btc_usdt_as_benchable(request_model: type) -> None:
-    description = request_model.model_fields["universe"].description or ""
+    # The description names no universe: GET /alpha/readiness is the list, so
+    # the schema cannot advertise a stale or single-asset key as benchable.
+    description = request_model.model_json_schema()["properties"]["universe"]["description"]
 
-    if "btc-usdt" in description:
-        assert "single-asset" in description
-        assert "rejected" in description
+    assert "/alpha/readiness" in description
+    for universe in BENCH_UNIVERSES:
+        assert universe not in description
 
 
 def test_alpha_zoo_skill_describes_actual_universe_limits() -> None:
@@ -59,7 +58,7 @@ def test_alpha_zoo_skill_describes_actual_universe_limits() -> None:
     assert "S&P 500" in purpose
     assert "NIFTY 100" in purpose
     assert "BTC-USDT" not in purpose
-    for universe in _UNIVERSE_TAG:
+    for universe in panel_universe_keys():
         assert f"`{universe}`" in constraints
     for expected in (
         "`btc-usdt` is recognized but cannot be benched",
@@ -76,7 +75,9 @@ def test_alpha_zoo_skill_describes_actual_universe_limits() -> None:
     assert "not yet implemented" not in constraints
 
 
-def test_alpha_bench_internal_docs_describe_supported_universes() -> None:
+def test_alpha_bench_internal_docs_point_at_the_universe_registry() -> None:
+    # The docs name the registry instead of copying its keys, so a new
+    # universe does not need four docstring edits to stay accurate.
     docs = (
         alpha_bench_tool.__doc__ or "",
         bench_runner.run_bench.__doc__ or "",
@@ -84,8 +85,7 @@ def test_alpha_bench_internal_docs_describe_supported_universes() -> None:
         compare_alphas.__doc__ or "",
     )
 
-    for universe in _UNIVERSE_TAG:
-        for doc in docs:
-            assert f"`{universe}`" in doc
+    for doc in docs:
+        assert "src.factors.universes.registry.BENCH_UNIVERSES" in doc
     for stale in ("W2 scaffold", "W4", "not yet implemented"):
         assert stale not in docs[0]

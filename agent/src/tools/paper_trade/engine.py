@@ -23,7 +23,6 @@ from dataclasses import dataclass, field, replace
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Callable, Collection, Mapping
 
-import numpy as np
 import pandas as pd
 
 from . import calendar, corporate_actions, data, session_5m, state_hash, wire
@@ -509,7 +508,7 @@ class _MatchSession:
         key = (symbol, day)
         if key in self._band_cache:
             return self._band_cache[key]
-        prev_close = _prev_close(sym_data, day)
+        prev_close = sym_data.last_usable_close(day, before=True)
         up: float | None
         down: float | None
         if self.limits_client is not None:
@@ -545,13 +544,9 @@ class _MatchSession:
     def _valuation_price(self, symbol: str, day: str, avg_cost: Decimal) -> Decimal:
         sym_data = self.market_data.data.get(symbol)
         if sym_data is not None:
-            if sym_data.has_bar(day) and day not in sym_data.untradable_dates:
-                return money(float(sym_data.frame.loc[pd.Timestamp(day), "close"]))
-            if not sym_data.frame.empty:
-                prior = sym_data.frame.loc[: pd.Timestamp(day), "close"].dropna()
-                prior = prior[np.isfinite(prior) & (prior > 0)]
-                if not prior.empty:
-                    return money(float(prior.iloc[-1]))
+            close = sym_data.last_usable_close(day)
+            if close is not None:
+                return money(close)
         self.warnings.append(f"valuation: {symbol} has no usable close on or before {day}; "
                              "position valued at avg_cost")
         return avg_cost
@@ -563,17 +558,6 @@ class _MatchSession:
             positions=tuple(
                 Position(symbol=symbol, qty=float(position.qty), avg_cost=float(position.avg_cost))
                 for symbol, position in sorted(self.positions.items()) if position.qty != _ZERO))
-
-
-def _prev_close(sym_data: data.SymbolData, day: str) -> float | None:
-    # Last positive close strictly before the day (heuristic band base).
-    if sym_data.frame.empty:
-        return None
-    prior = sym_data.frame.loc[: pd.Timestamp(day), "close"]
-    prior = prior.iloc[:-1] if sym_data.has_bar(day) else prior
-    prior = prior.dropna()
-    prior = prior[np.isfinite(prior) & (prior > 0)]
-    return float(prior.iloc[-1]) if not prior.empty else None
 
 
 def error_outcome(

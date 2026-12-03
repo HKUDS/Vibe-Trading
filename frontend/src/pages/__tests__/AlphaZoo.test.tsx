@@ -2,15 +2,19 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { AlphaZoo } from "../AlphaZoo";
 import { clearAnalysisState } from "@/hooks/useAnalysisState";
-const mock = vi.hoisted(() => ({ job: vi.fn(), submit: vi.fn(), list: vi.fn(), detail: vi.fn() }));
+const mock = vi.hoisted(() => ({ job: vi.fn(), submit: vi.fn(), list: vi.fn(), detail: vi.fn(), readiness: vi.fn(), setFormError: vi.fn() }));
 vi.mock("@/hooks/useAlphaJob", () => ({ useAlphaJob: mock.job }));
 vi.mock("@/hooks/useChartLifecycle", () => ({ useChartLifecycle: vi.fn() }));
-vi.mock("@/lib/api", () => ({ api: { getAlphaReadiness: vi.fn().mockResolvedValue({ universes: { csi300: { ready: false, reason: "tushare_token_missing" }, sp500: { ready: true, reason: "public_data" }, nifty100: { ready: true, reason: "public_data" }, "btc-usdt": { ready: false, reason: "single_asset" } }, zoo_counts: { alpha101: 101 } }), listAlphas: mock.list, getAlpha: mock.detail } }));
+vi.mock("@/lib/api", () => ({ api: { getAlphaReadiness: mock.readiness, listAlphas: mock.list, getAlpha: mock.detail } }));
+const READINESS = { universes: { csi300: { ready: false, reason: "tushare_token_missing", metadata_tag: "equity_cn" }, sp500: { ready: true, reason: "public_data", metadata_tag: "equity_us" }, nifty100: { ready: true, reason: "public_data", metadata_tag: "equity_in" }, "btc-usdt": { ready: false, reason: "single_asset", metadata_tag: "crypto" } }, zoo_counts: { alpha101: 101 } };
+const SINGLE_ASSET = "BTC-USDT (Crypto) is one asset; cross-sectional IC needs a stock universe. Choose one of the stock universes.";
+const COMPARE_DRAFT = "alpha-compare:alpha101_001, alpha101_002";
 beforeEach(() => {
-  for (const key of ["alpha-bench:alpha101:alpha101_001", "alpha-bench:alpha101:", "alpha-browse", "alpha-compare:alpha101_001, alpha101_002"]) clearAnalysisState(key);
+  for (const key of ["alpha-bench:alpha101:alpha101_001", "alpha-bench:alpha101:", "alpha-browse", COMPARE_DRAFT]) clearAnalysisState(key);
   vi.clearAllMocks();
+  mock.readiness.mockResolvedValue(READINESS);
   mock.list.mockResolvedValue({ status: "ok", alphas: [], total: 0, returned: 0, truncated: false });
-  mock.job.mockReturnValue({ status: "idle", jobId: null, progress: null, result: null, formError: null, busy: false, submit: mock.submit, reconnect: vi.fn(), setFormError: vi.fn() });
+  mock.job.mockReturnValue({ status: "idle", jobId: null, progress: null, result: null, formError: null, busy: false, submit: mock.submit, reconnect: vi.fn(), setFormError: mock.setFormError });
 });
 const page = () => render(<MemoryRouter initialEntries={["/alpha-zoo/bench?zoo=alpha101&alpha_id=alpha101_001&universe=sp500"]}><AlphaZoo /></MemoryRouter>);
 it("describes and submits only the selected factor", async () => {
@@ -39,12 +43,14 @@ const renderAt = (path: string) => render(
   </MemoryRouter>,
 );
 
+const optionValues = (select: HTMLElement) => [...select.querySelectorAll("option")].map((option) => option.value);
+
 it("offers NIFTY 100 alongside existing benchmarks and submits the selected universe", async () => {
   renderAt("/alpha-zoo/bench");
   const universe = screen.getByLabelText("Universe");
   expect(universe).toHaveValue("csi300");
-  expect([...universe.querySelectorAll("option")].map((option) => option.value)).toEqual(["csi300", "sp500", "nifty100", "btc-usdt"]);
-  expect(screen.getByRole("option", { name: "BTC-USDT (Crypto)" })).toBeDisabled();
+  expect(await screen.findByRole("option", { name: "BTC-USDT (Crypto)" })).toBeDisabled();
+  expect(optionValues(universe)).toEqual(["csi300", "sp500", "nifty100", "btc-usdt"]);
   fireEvent.change(universe, { target: { value: "nifty100" } });
   await screen.findByText("Uses public data. Availability is checked when the task runs.");
   expect(screen.getByRole("option", { name: "NIFTY 100 (India)" })).toHaveValue("nifty100");
@@ -63,6 +69,7 @@ it("prefills NIFTY 100 links and retains the selected factor in the request", as
 it("submits NIFTY 100 comparisons without changing existing comparison defaults", async () => {
   renderAt("/alpha-zoo/compare?ids=alpha101_001,alpha101_002");
   expect(screen.getByLabelText("Universe")).toHaveValue("csi300");
+  await screen.findByRole("option", { name: "NIFTY 100 (India)" });
   fireEvent.change(screen.getByLabelText("Universe"), { target: { value: "nifty100" } });
   await screen.findByText("Uses public data. Availability is checked when the task runs.");
   fireEvent.click(screen.getByRole("button", { name: "Compare" }));
@@ -95,9 +102,85 @@ it.each([
   expect(screen.getByText("Selected factor: alpha101_001. Only this factor will be evaluated.")).toBeInTheDocument();
 });
 
+it("maps detail metadata through readiness, so a new benchmark needs no frontend table", async () => {
+  mock.readiness.mockResolvedValue({ universes: { ...READINESS.universes, hk_panel: { ready: true, reason: "public_data", metadata_tag: "equity_hk" } }, zoo_counts: { alpha101: 101 } });
+  mock.detail.mockResolvedValue({ status: "ok", alpha: { id: "alpha101_001", zoo: "alpha101", meta: { universe: ["equity_kr", "equity_hk"] } }, source_code: "# synthetic detail fixture" });
+  renderAt("/alpha-zoo/alpha101_001");
+  fireEvent.click(await screen.findByRole("button", { name: "Evaluate this factor" }));
+  expect(await screen.findByLabelText("Universe")).toHaveValue("hk_panel");
+});
+
 it("uses the translated NIFTY 100 label in completed benchmark results", async () => {
   mock.job.mockReturnValue({ ...mock.job(), status: "done", request: { universe: "nifty100", period: "2024-2025" }, result: { alive: 1, reversed: 0, dead: 0, n_alphas_tested: 1, top5_by_ir: [], dead_examples: [], by_theme: {} } });
   renderAt("/alpha-zoo/bench?universe=nifty100");
   expect(screen.getByText(/NIFTY 100 \(India\).*2024-2025/)).toBeInTheDocument();
   await screen.findByText("Uses public data. Availability is checked when the task runs.");
+});
+
+it("lists exactly the universes the readiness endpoint returns, in its order", async () => {
+  mock.readiness.mockResolvedValue({ universes: { sp500: { ready: true, reason: "public_data", metadata_tag: "equity_us" }, hk_panel: { ready: true, reason: "public_data", metadata_tag: "equity_hk" } }, zoo_counts: { alpha101: 101 } });
+  renderAt("/alpha-zoo/bench?universe=sp500");
+  expect(await screen.findByRole("option", { name: "hk_panel" })).toBeEnabled();
+  expect(optionValues(screen.getByLabelText("Universe"))).toEqual(["sp500", "hk_panel"]);
+  fireEvent.change(screen.getByLabelText("Universe"), { target: { value: "hk_panel" } });
+  fireEvent.click(screen.getByRole("button", { name: "Run benchmark" }));
+  expect(mock.submit).toHaveBeenCalledWith({ zoo: "alpha101", universe: "hk_panel", period: "2020-2025", top: 5 });
+});
+
+it("shows only the current selection and refuses to submit while readiness is pending", async () => {
+  mock.readiness.mockReturnValue(new Promise(() => {}));
+  renderAt("/alpha-zoo/bench?universe=btc-usdt");
+  expect(optionValues(screen.getByLabelText("Universe"))).toEqual(["btc-usdt"]);
+  fireEvent.click(screen.getByRole("button", { name: "Run benchmark" }));
+  expect(mock.setFormError).toHaveBeenCalledWith("Checking data requirements…");
+  expect(mock.submit).not.toHaveBeenCalled();
+});
+
+it("does not submit a single-asset universe preselected by a bench link", async () => {
+  renderAt("/alpha-zoo/bench?universe=btc-usdt");
+  expect(await screen.findByRole("option", { name: "BTC-USDT (Crypto)" })).toBeDisabled();
+  expect(screen.getByLabelText("Universe")).toHaveValue("btc-usdt");
+  expect(screen.queryByRole("link", { name: "Settings" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Run benchmark" }));
+  expect(mock.setFormError).toHaveBeenCalledWith(SINGLE_ASSET);
+  expect(mock.submit).not.toHaveBeenCalled();
+});
+
+it("does not submit a single-asset universe restored from a saved compare draft", async () => {
+  sessionStorage.setItem(`vibe-analysis-v1:${COMPARE_DRAFT}`, JSON.stringify({ idsText: "alpha101_001, alpha101_002", universe: "btc-usdt", period: "2020-2025", sort: "ir" }));
+  renderAt("/alpha-zoo/compare?ids=alpha101_001,alpha101_002");
+  expect(await screen.findByRole("option", { name: "BTC-USDT (Crypto)" })).toBeDisabled();
+  expect(screen.getByLabelText("Universe")).toHaveValue("btc-usdt");
+  fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+  expect(mock.setFormError).toHaveBeenCalledWith(SINGLE_ASSET);
+  expect(mock.submit).not.toHaveBeenCalled();
+});
+
+it("blocks a linked universe the server does not offer", async () => {
+  renderAt("/alpha-zoo/bench?universe=hsi");
+  const notOffered = "The server does not offer the hsi universe. Choose another one.";
+  expect(await screen.findByText(notOffered)).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "hsi" })).toBeDisabled();
+  expect(optionValues(screen.getByLabelText("Universe"))).toEqual(["hsi", "csi300", "sp500", "nifty100", "btc-usdt"]);
+  fireEvent.click(screen.getByRole("button", { name: "Run benchmark" }));
+  expect(mock.setFormError).toHaveBeenCalledWith(notOffered);
+  expect(mock.submit).not.toHaveBeenCalled();
+});
+
+it("refuses any universe readiness marks single-asset, not only btc-usdt", async () => {
+  mock.readiness.mockResolvedValue({ universes: { ...READINESS.universes, "eth-usdt": { ready: false, reason: "single_asset", metadata_tag: "crypto" } }, zoo_counts: { alpha101: 101 } });
+  renderAt("/alpha-zoo/bench?universe=eth-usdt");
+  expect(await screen.findByRole("option", { name: "eth-usdt" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Run benchmark" }));
+  expect(mock.setFormError).toHaveBeenCalledWith("eth-usdt is one asset; cross-sectional IC needs a stock universe. Choose one of the stock universes.");
+  expect(mock.submit).not.toHaveBeenCalled();
+});
+
+it("leaves the decision to the server when readiness cannot be loaded", async () => {
+  mock.readiness.mockRejectedValue(new Error("readiness unavailable"));
+  renderAt("/alpha-zoo/bench?universe=sp500");
+  await screen.findByText("readiness unavailable");
+  fireEvent.click(screen.getByRole("button", { name: "Run benchmark" }));
+  expect(mock.setFormError).not.toHaveBeenCalled();
+  expect(mock.submit).toHaveBeenCalledWith({ zoo: "alpha101", universe: "sp500", period: "2020-2025", top: 5 });
 });

@@ -39,7 +39,14 @@ from src.factors.registry import (
 )
 from src.factors.data_availability import build_availability_contract
 from src.factors.research_contract import build_bench_research_contract
-from src.tools.alpha_bench_tool import _MAX_HORIZON, _compute_forward_returns, _load_universe_panel, _prepare_bench_panel, _split_alphas_by_universe_support, _validate_bench_data_requirements
+from src.factors.universes.registry import (
+    enrich_panel,
+    fundamental_exclusion_error,
+    fundamental_source_note,
+    split_supported_alphas,
+    validate_data_requirements,
+)
+from src.tools.alpha_bench_tool import _MAX_HORIZON, _compute_forward_returns, _load_universe_panel, _parse_period
 
 logger = logging.getLogger(__name__)
 
@@ -160,8 +167,7 @@ def run_bench(
 
     Args:
         zoo: Zoo id (e.g. ``gtja191``, ``alpha101``, ``qlib158``).
-        universe: Benchmark universe understood by ``_load_universe_panel``
-            (``csi300``, ``sp500``, or ``nifty100``).
+        universe: Panel universe key from ``src.factors.universes.registry.BENCH_UNIVERSES``.
         period: ``YYYY-YYYY`` or ``YYYY-MM-DD/YYYY-MM-DD`` window.
         top: Number of top-IR alphas to keep in ``top5_by_ir`` and
             ``dead_examples`` (capped at ``top``).
@@ -235,27 +241,24 @@ def run_bench(
             entry["wall_seconds"] = round(time.monotonic() - start, 2)
             return entry
 
-    alpha_ids, universe_excluded = _split_alphas_by_universe_support(reg, alpha_ids, universe)
+    alpha_ids, universe_excluded = split_supported_alphas(reg, alpha_ids, universe)
     if universe_excluded:
         entry["universe_excluded"] = universe_excluded
         logger.info(
-            "bench: %d alpha(s) excluded on %s — fund:* inputs need SEC US filings (sp500): %s",
+            "bench: %d alpha(s) excluded on %s — fund:* inputs need %s: %s",
             len(universe_excluded),
             universe,
+            fundamental_source_note(),
             ", ".join(universe_excluded[:10]),
         )
     if not alpha_ids:
         entry["status"] = "error"
-        entry["error"] = (
-            f"all {len(universe_excluded)} selected alphas require SEC US filings "
-            f"(fund:* inputs); the {universe!r} universe cannot serve them. "
-            "Choose the S&P 500 universe."
-        )
+        entry["error"] = fundamental_exclusion_error(len(universe_excluded), universe)
         entry["wall_seconds"] = round(time.monotonic() - start, 2)
         return entry
 
     try:
-        _validate_bench_data_requirements(reg, alpha_ids, universe)
+        validate_data_requirements(reg, alpha_ids, universe)
         if on_stage:
             on_stage("loading_data")
         panel = _load_universe_panel(universe, period)
@@ -266,7 +269,7 @@ def run_bench(
         return entry
 
     try:
-        panel = _prepare_bench_panel(reg, alpha_ids, panel, universe, period)
+        panel = enrich_panel(reg, alpha_ids, panel, universe, *_parse_period(period))
         if on_stage:
             on_stage("preparing_returns")
         return_df = _compute_forward_returns(panel, horizon=horizon)

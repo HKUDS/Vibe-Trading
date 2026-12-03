@@ -20,7 +20,8 @@ import numpy as np
 import pandas as pd
 
 from src.factors.factor_analysis_core import compute_ic_series
-from src.tools.alpha_bench_tool import _compute_forward_returns, _prepare_bench_panel
+from src.factors.universes.registry import enrich_panel
+from src.tools.alpha_bench_tool import _compute_forward_returns
 
 _DATES = pd.to_datetime(["2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08", "2026-01-09", "2026-01-12"])
 
@@ -73,7 +74,7 @@ def _ic(factor: pd.DataFrame, close: pd.DataFrame) -> float:
 def test_unshifted_pit_panel_would_report_a_perfect_ic() -> None:
     """The known-answer sanity check: without the lag the leak is real.
 
-    Guards against someone removing the shift in ``_prepare_bench_panel``
+    Guards against someone removing the shift in ``enrich_panel`` (the SEC source)
     without noticing it re-opens issue #1790.
     """
     close = _close_panel()
@@ -94,7 +95,7 @@ def test_pit_panel_shifts_filing_one_bar_later(monkeypatch) -> None:
     loader = Mock(return_value={"net_income": frame})
     monkeypatch.setattr("backtest.loaders.fundamentals_loader.load_fundamental_panel", loader)
 
-    result = _prepare_bench_panel(_registry(["close", "fund:net_income"]), ["aid"], {"close": close}, "sp500", "2026-2026")
+    result = enrich_panel(_registry(["close", "fund:net_income"]), ["aid"], {"close": close}, "sp500", "2026-01-01", "2026-12-31")
 
     column = result["fund:net_income"]
     # Before the filing bar and on it: NaN. From t+1 on: the filed value.
@@ -115,6 +116,6 @@ def test_after_close_filing_does_not_leak_into_the_ic(monkeypatch) -> None:
     loader = Mock(return_value={"net_income": _leak_frame(close)})
     monkeypatch.setattr("backtest.loaders.fundamentals_loader.load_fundamental_panel", loader)
 
-    result = _prepare_bench_panel(_registry(["close", "fund:net_income"]), ["aid"], {"close": close}, "sp500", "2026-2026")
+    result = enrich_panel(_registry(["close", "fund:net_income"]), ["aid"], {"close": close}, "sp500", "2026-01-01", "2026-12-31")
 
     assert abs(_ic(result["fund:net_income"], close)) < 0.1

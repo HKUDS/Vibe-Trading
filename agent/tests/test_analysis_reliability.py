@@ -148,19 +148,23 @@ def test_readiness_snapshots_and_single_asset_validation():
 
 @pytest.mark.parametrize("token,ready", [("", False), (" \t\n", False), ("synthetic-token", True)])
 def test_alpha_readiness_requires_a_nonblank_tushare_token(monkeypatch, token, ready):
-    from src.config import accessor
+    import importlib.util
 
-    config = accessor.get_env_config()
+    from src.factors.universes import csi300
+
+    # Patch where csi300.readiness reads them: its module-level get_env_config
+    # and importlib.util.find_spec.
+    config = csi300.get_env_config()
     config = config.model_copy(update={"data": config.data.model_copy(update={"tushare_token": token})})
-    monkeypatch.setattr(accessor, "get_env_config", lambda: config)
-    find_spec = alpha_routes.importlib.util.find_spec
+    monkeypatch.setattr(csi300, "get_env_config", lambda: config)
+    find_spec = importlib.util.find_spec
     monkeypatch.setattr(
-        alpha_routes.importlib.util, "find_spec",
+        importlib.util, "find_spec",
         lambda name: object() if name == "tushare" else find_spec(name),
     )
     client = TestClient(api_server.app, client=("127.0.0.1", 50000))
     status = client.get("/alpha/readiness").json()["universes"]["csi300"]
-    assert status == {"ready": ready, "reason": "tushare_ready" if ready else "tushare_token_missing"}
+    assert status == {"ready": ready, "reason": "tushare_ready" if ready else "tushare_token_missing", "metadata_tag": "equity_cn"}
 
 
 def test_lost_submission_response_reuses_job_and_refuses_changed_parameters(monkeypatch):
@@ -179,8 +183,8 @@ def test_lost_submission_response_reuses_job_and_refuses_changed_parameters(monk
 
 
 def test_factor_data_falls_back_and_names_unserved_members(monkeypatch):
-    from src.tools import alpha_bench_tool as tool
-    monkeypatch.setattr(tool, "_fetch_sp500_constituents", lambda: (["AAPL", "MSFT", "MISSING"], {}))
+    from src.factors.universes import sp500
+    monkeypatch.setattr(sp500, "fetch_constituents", lambda: (["AAPL", "MSFT", "MISSING"], {}))
     class Primary:
         name = "yahoo"
         def fetch(self, codes, *_args, **_kw):
@@ -192,7 +196,7 @@ def test_factor_data_falls_back_and_names_unserved_members(monkeypatch):
     def resolve(name):
         return {"yahoo": Primary, "sina": Secondary}.get(name, Primary)
     monkeypatch.setattr("src.market_data.get_loader", resolve)
-    panel = tool._load_sp500_panel("2025-01-01", "2026-01-01")
+    panel = sp500.load_panel("2025-01-01", "2026-01-01")
     assert set(panel["close"].columns) == {"AAPL.US", "MSFT.US"}
     assert panel["_meta"]["missing_instruments"] == ["MISSING.US"]
     assert panel["_meta"]["price_sources"] == ["sina"]
@@ -201,7 +205,7 @@ def test_factor_data_falls_back_and_names_unserved_members(monkeypatch):
 
 def test_fundamental_factor_dependencies_are_loaded_at_filing_time(monkeypatch):
     from types import SimpleNamespace
-    from src.tools.alpha_bench_tool import _prepare_bench_panel
+    from src.factors.universes.registry import enrich_panel
     frame = pd.concat([_frame()["close"], _frame(2)["close"]], axis=1)
     frame.columns = ["AAPL.US", "MSFT.US"]
     frame.iloc[0] = np.nan
@@ -209,24 +213,24 @@ def test_fundamental_factor_dependencies_are_loaded_at_filing_time(monkeypatch):
     monkeypatch.setattr("backtest.loaders.fundamentals_loader.load_fundamental_panel", loader)
     registry = SimpleNamespace(get=lambda _: SimpleNamespace(meta={"columns_required": ["close", "fund:net_income", "fund:shares_diluted"]}))
     prices = {"close": frame.copy()}
-    result = _prepare_bench_panel(registry, ["fundamental_earnings_yield"], prices, "sp500", "2025-2025")
+    result = enrich_panel(registry, ["fundamental_earnings_yield"], prices, "sp500", "2025-01-01", "2025-12-31")
     assert loader.call_args.kwargs["pit"] is True
     assert loader.call_args.kwargs["fields"] == ["net_income", "shares_diluted"]
     assert result["fund:net_income"].iloc[0].isna().all()
     assert "fund:net_income" not in prices
     with pytest.raises(ValueError, match="SEC US filings"):
-        _prepare_bench_panel(registry, ["fundamental_earnings_yield"], prices, "csi300", "2025-2025")
+        enrich_panel(registry, ["fundamental_earnings_yield"], prices, "csi300", "2025-01-01", "2025-12-31")
 
 
 def test_empty_financial_input_does_not_become_a_factor_signal(monkeypatch):
     from types import SimpleNamespace
-    from src.tools.alpha_bench_tool import _prepare_bench_panel
+    from src.factors.universes.registry import enrich_panel
     frame = pd.concat([_frame()["close"], _frame(2)["close"]], axis=1)
     loader = Mock(return_value={"net_income": frame * np.nan})
     monkeypatch.setattr("backtest.loaders.fundamentals_loader.load_fundamental_panel", loader)
     registry = SimpleNamespace(get=lambda _: SimpleNamespace(meta={"columns_required": ["fund:net_income"]}))
     with pytest.raises(RuntimeError, match="fewer than two stocks"):
-        _prepare_bench_panel(registry, ["fund"], {"close": frame}, "sp500", "2025-2025")
+        enrich_panel(registry, ["fund"], {"close": frame}, "sp500", "2025-01-01", "2025-12-31")
 
 
 def test_substituted_loader_is_not_repeated_or_misnamed():

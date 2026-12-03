@@ -68,6 +68,7 @@ import datetime as dt
 import logging
 import math
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import TYPE_CHECKING, Any, Iterable, Mapping, Protocol
 
 import numpy as np
@@ -204,14 +205,24 @@ def _untradable_dates(frame: pd.DataFrame) -> tuple[str, ...]:
     return tuple(day.strftime("%Y-%m-%d") for day in frame.index[bad])
 
 
-def _valuation(frame: pd.DataFrame) -> tuple[float | None, str, bool]:
-    # Carry-forward valuation = last usable positive close in the window (B3);
-    # zero bars — or no positive close — falls back to avg_cost + warning.
-    closes = frame["close"].dropna() if not frame.empty else pd.Series(dtype="float64")
-    positives = closes[np.isfinite(closes) & (closes > 0)]
-    if positives.empty:
-        return None, "avg_cost", True
-    return float(positives.iloc[-1]), "last_close", False
+def _eligible_daily_closes(
+    frame: pd.DataFrame, untradable_dates: tuple[str, ...]
+) -> pd.Series:
+    """Keep finite, positive closes from rows accepted by the daily OHLC gate."""
+    if frame.empty:
+        return pd.Series(dtype="float64", index=pd.DatetimeIndex([]))
+    closes = frame["close"]
+    if untradable_dates:
+        closes = closes.drop(index=pd.DatetimeIndex(untradable_dates), errors="ignore")
+    return closes[np.isfinite(closes) & (closes > 0)]
+
+
+def _close_at(
+    closes: pd.Series, day: pd.Timestamp, *, before: bool = False
+) -> float | None:
+    """Look up the last observation without crossing the replay cutoff."""
+    stop = closes.index.searchsorted(day, side="left" if before else "right")
+    return float(closes.iat[stop - 1]) if stop else None
 
 
 class CnABarsClient(Protocol):
@@ -352,6 +363,22 @@ class SymbolData:
 
     def has_bar(self, day: str) -> bool:
         return day in self.bar_dates
+
+    @cached_property
+    def _eligible_closes(self) -> pd.Series:
+        return _eligible_daily_closes(self.frame, self.untradable_dates)
+
+    def last_usable_close(self, day: str, *, before: bool = False) -> float | None:
+        """Return the latest close from an eligible daily bar.
+
+        Args:
+            day: Replay date in the symbol's normalized daily window.
+            before: Exclude day itself when looking up a previous close.
+
+        Returns:
+            The eligible close, or None if no such observation exists yet.
+        """
+        return _close_at(self._eligible_closes, pd.Timestamp(day), before=before)
 
     def has_session_bar(self, day: str) -> bool:
         return day in self.session_bars
@@ -507,22 +534,36 @@ def fetch_market_data(
                     "the step is data-not-ready, retry later")
 
     data: dict[str, SymbolData] = {}
+    rejected_close_fallbacks: list[list[Any]] = []
     for symbol in ordered:
         frame = _trim_window(frames.get(symbol, _empty_frame()), start, end)
         untradable = _untradable_dates(frame)
-        price, basis, needs_warning = _valuation(frame)
+        closes = _eligible_daily_closes(frame, untradable)
+        price = float(closes.iat[-1]) if not closes.empty else None
         if untradable:
+            # These positive closes used to be accepted as marks. The replacement
+            # can come from before the fingerprinted range, including no prior bar.
+            rejected = frame.loc[pd.DatetimeIndex(untradable), "close"]
+            for stamp in rejected[np.isfinite(rejected) & (rejected > 0)].index:
+                rejected_close_fallbacks.append(
+                    [
+                        symbol,
+                        stamp.strftime("%Y-%m-%d"),
+                        _close_at(closes, stamp, before=True),
+                    ]
+                )
             warnings.append(
                 f"price sanity: {symbol} has {len(untradable)} invalid price bar(s) in the fetch "
                 f"window ({untradable[0]}..{untradable[-1]}); orders on those days are rejected"
             )
-        if needs_warning:
+        if price is None:
             warnings.append(f"valuation: {symbol} has no usable positive close in the fetch window; positions value at avg_cost")
         bars_5m, session_bars = five.for_symbol(symbol)
         data[symbol] = SymbolData(
             symbol=symbol, frame=frame,
             bar_dates=frozenset(day.strftime("%Y-%m-%d") for day in frame.index),
-            untradable_dates=untradable, valuation_price=price, valuation_basis=basis,
+            untradable_dates=untradable, valuation_price=price,
+            valuation_basis="avg_cost" if price is None else "last_close",
             bars_5m=bars_5m, session_bars=session_bars,
             session_bar=session_bars.get(end),
             auction_labels=five.auction_by_symbol.get(symbol, {}),
@@ -547,6 +588,10 @@ def fetch_market_data(
         five.bar_fingerprint if interval == "5m" and ordered_five
         else _daily_bar_fingerprint(data, ordered, start, end)
     )
+    if rejected_close_fallbacks:
+        bar_fingerprint = state_hash.state_hash(
+            {"bars": bar_fingerprint, "rejected_close_fallbacks": rejected_close_fallbacks}
+        )
     return MarketDataResult(
         market=market, from_date=start, to_date=end, symbols=ordered,
         data=data, provenance=provenance, warnings=tuple(warnings),

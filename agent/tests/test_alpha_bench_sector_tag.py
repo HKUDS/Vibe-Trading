@@ -13,7 +13,7 @@ import logging
 import pandas as pd
 import pytest
 
-import src.tools.alpha_bench_tool as tool
+from src.factors.universes import sp500
 from src.factors.registry import Registry, SkipAlpha
 
 
@@ -40,7 +40,7 @@ def _fake_loader(codes: list[str]) -> object:
 
 
 def _patch(monkeypatch: pytest.MonkeyPatch, codes: list[str], sectors: dict[str, str]) -> None:
-    monkeypatch.setattr(tool, "_fetch_sp500_constituents", lambda: (codes, sectors))
+    monkeypatch.setattr(sp500, "fetch_constituents", lambda: (codes, sectors))
     monkeypatch.setattr("src.market_data.get_loader", lambda _source: lambda: _fake_loader(codes))
 
 
@@ -50,7 +50,7 @@ def test_sector_frame_matches_the_close_frame(monkeypatch: pytest.MonkeyPatch) -
     sectors = {"AAPL": "Information Technology", "MSFT": "Information Technology", "JPM": "Financials"}
     _patch(monkeypatch, codes, sectors)
 
-    panel = tool._load_sp500_panel("2024-01-01", "2024-01-06")
+    panel = sp500.load_panel("2024-01-01", "2024-01-06")
 
     assert "sector" in panel
     close = panel["close"]
@@ -71,7 +71,7 @@ def test_industry_neutralized_alphas_are_no_longer_pre_rejected(
     codes = ["AAPL", "MSFT", "JPM"]
     sectors = {"AAPL": "Information Technology", "MSFT": "Information Technology", "JPM": "Financials"}
     _patch(monkeypatch, codes, sectors)
-    panel = tool._load_sp500_panel("2024-01-01", "2024-01-06")
+    panel = sp500.load_panel("2024-01-01", "2024-01-06")
 
     registry = Registry()
     gated = [
@@ -100,8 +100,8 @@ def test_a_mostly_unlabelled_panel_keeps_the_tag_off(
     codes = ["AAPL", "MSFT", "JPM", "XOM"]
     _patch(monkeypatch, codes, {"AAPL": "Information Technology"})
 
-    with caplog.at_level(logging.WARNING, logger=tool.logger.name):
-        panel = tool._load_sp500_panel("2024-01-01", "2024-01-06")
+    with caplog.at_level(logging.WARNING, logger=sp500.logger.name):
+        panel = sp500.load_panel("2024-01-01", "2024-01-06")
 
     assert "sector" not in panel
     assert panel["_meta"]["sector_source"] is None

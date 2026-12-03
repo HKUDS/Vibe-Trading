@@ -5,7 +5,7 @@
 be served there, while the mirror case — CN ``val:*`` alphas on sp500 —
 skips cleanly per alpha. The runners now exclude the unservable alphas up
 front, disclose them in the result envelope, and only error when nothing is
-left to bench. ``_validate_bench_data_requirements`` stays as the backstop
+left to bench. ``validate_data_requirements`` stays as the backstop
 for direct callers (its own pinned tests are untouched).
 """
 
@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.tools.alpha_bench_tool import _split_alphas_by_universe_support
+from src.factors.universes.registry import split_supported_alphas
 
 _SPECS = {
     "fund_us": {"columns_required": ["fund:roe"], "theme": ["quality"], "formula_latex": ""},
@@ -38,7 +38,7 @@ def _registry(specs: dict[str, dict]) -> MagicMock:
 
 
 def test_splitter_keeps_everything_on_sp500() -> None:
-    kept, excluded = _split_alphas_by_universe_support(_registry(_SPECS), list(_SPECS), "sp500")
+    kept, excluded = split_supported_alphas(_registry(_SPECS), list(_SPECS), "sp500")
 
     assert kept == list(_SPECS)
     assert excluded == []
@@ -46,7 +46,7 @@ def test_splitter_keeps_everything_on_sp500() -> None:
 
 @pytest.mark.parametrize("universe", ["csi300", "btc-usdt"])
 def test_splitter_excludes_fund_alphas_off_sp500(universe: str) -> None:
-    kept, excluded = _split_alphas_by_universe_support(_registry(_SPECS), list(_SPECS), universe)
+    kept, excluded = split_supported_alphas(_registry(_SPECS), list(_SPECS), universe)
 
     assert kept == ["fund_cn", "px"]
     assert excluded == ["fund_us"]
@@ -55,7 +55,7 @@ def test_splitter_excludes_fund_alphas_off_sp500(universe: str) -> None:
 def test_splitter_treats_missing_columns_required_as_benchable() -> None:
     reg = _registry({"bare": {"theme": ["test"], "formula_latex": ""}})
 
-    kept, excluded = _split_alphas_by_universe_support(reg, ["bare"], "csi300")
+    kept, excluded = split_supported_alphas(reg, ["bare"], "csi300")
 
     assert kept == ["bare"]
     assert excluded == []
@@ -83,7 +83,7 @@ def test_run_bench_excludes_with_disclosure_and_benches_the_rest(
     panel = _panel()
     monkeypatch.setattr("src.factors.bench_runner._load_universe_panel", lambda u, p: panel)
     monkeypatch.setattr(
-        "src.factors.bench_runner._prepare_bench_panel", lambda reg, ids, pnl, u, p: pnl
+        "src.factors.bench_runner.enrich_panel", lambda reg, ids, pnl, u, start, end: pnl
     )
     monkeypatch.setenv("VIBE_TRADING_BENCH_WORKERS", "1")
     reg = _registry(_SPECS)
@@ -122,7 +122,7 @@ def test_run_bench_sp500_selection_is_untouched(monkeypatch: pytest.MonkeyPatch)
     panel = _panel()
     monkeypatch.setattr("src.factors.bench_runner._load_universe_panel", lambda u, p: panel)
     monkeypatch.setattr(
-        "src.factors.bench_runner._prepare_bench_panel", lambda reg, ids, pnl, u, p: pnl
+        "src.factors.bench_runner.enrich_panel", lambda reg, ids, pnl, u, start, end: pnl
     )
     monkeypatch.setenv("VIBE_TRADING_BENCH_WORKERS", "1")
     reg = _registry(_SPECS)

@@ -68,6 +68,11 @@ except Exception:  # pragma: no cover — rich is a project dep, fallback only
 from src.factors.compare_runner import SORT_KEYS as _COMPARE_SORT_KEYS, compare_alphas
 from src.factors.registry import Registry, RegistryError
 from src.factors.research_contract import RESEARCH_MODES, RESEARCH_STAGES
+from src.factors.universes.registry import (
+    DEFAULT_BENCH_UNIVERSE,
+    metadata_aliases,
+    panel_universe_keys,
+)
 
 
 # Resolve repo root once: this file lives at
@@ -86,7 +91,7 @@ def _load_cli_env() -> None:
         pass
 
 # Cross-sectional benchmark universes with a panel loader.
-_UNIVERSE_CHOICES = ["csi300", "sp500", "nifty100"]
+_UNIVERSE_CHOICES = panel_universe_keys()
 
 # Per-row fields that only ``bench_runner_strict`` produces. They are the
 # statistics ``categorise_strict`` actually gates on, so a strict run that
@@ -110,13 +115,9 @@ _LIST_UNIVERSE_CHOICES = [
 ]
 # Benchmark universe -> the metadata universe its panel represents, so
 # ``alpha list --universe csi300`` keeps working (it used to filter on a name no
-# alpha carries and silently listed nothing). Mirrors the REST alias map.
-_LIST_UNIVERSE_ALIASES = {
-    "csi300": "equity_cn",
-    "sp500": "equity_us",
-    "nifty100": "equity_in",
-    "btc-usdt": "crypto",
-}
+# alpha carries and silently listed nothing). The REST alias map reads the
+# same registry.
+_LIST_UNIVERSE_ALIASES = metadata_aliases()
 
 
 def _print(msg: str) -> None:
@@ -265,7 +266,7 @@ def cmd_alpha_list(args: argparse.Namespace) -> int:
             _hint(
                 f"Next: vibe-trading alpha show {example_id}  |  "
                 f"Bench a zoo: vibe-trading alpha bench --zoo {example_zoo} "
-                f"--universe csi300 --period 2020-2025"
+                f"--universe {DEFAULT_BENCH_UNIVERSE} --period 2020-2025"
             )
         return 0
     except Exception as exc:  # noqa: BLE001
@@ -350,7 +351,7 @@ def cmd_alpha_show(args: argparse.Namespace) -> int:
         if brief:
             _hint(
                 f"Next: vibe-trading alpha bench --zoo {alpha.zoo} "
-                f"--universe csi300 --period 2020-2025 --top 20"
+                f"--universe {DEFAULT_BENCH_UNIVERSE} --period 2020-2025 --top 20"
             )
             return 0
 
@@ -395,7 +396,7 @@ def cmd_alpha_show(args: argparse.Namespace) -> int:
 
         _hint(
             f"Next: vibe-trading alpha bench --zoo {alpha.zoo} "
-            f"--universe csi300 --period 2020-2025 --top 20"
+            f"--universe {DEFAULT_BENCH_UNIVERSE} --period 2020-2025 --top 20"
         )
         return 0
     except Exception as exc:  # noqa: BLE001
@@ -1080,9 +1081,9 @@ def add_subparser(subparsers: Any) -> argparse.ArgumentParser:
     p_bench.add_argument("--zoo", default=None, help="Zoo to benchmark (required unless --yes is passed)")
     p_bench.add_argument(
         "--universe",
-        default="csi300",
+        default=DEFAULT_BENCH_UNIVERSE,
         choices=_UNIVERSE_CHOICES,
-        help=f"Universe (NIFTY 100: nifty100; default: csi300; one of {', '.join(_UNIVERSE_CHOICES)})",
+        help=f"Universe (NIFTY 100: nifty100; default: {DEFAULT_BENCH_UNIVERSE}; one of {', '.join(_UNIVERSE_CHOICES)})",
     )
     p_bench.add_argument(
         "--period",
@@ -1158,9 +1159,9 @@ def add_subparser(subparsers: Any) -> argparse.ArgumentParser:
     )
     p_compare.add_argument(
         "--universe",
-        default="csi300",
+        default=DEFAULT_BENCH_UNIVERSE,
         choices=_UNIVERSE_CHOICES,
-        help=f"Universe (NIFTY 100: nifty100; default: csi300; one of {', '.join(_UNIVERSE_CHOICES)})",
+        help=f"Universe (NIFTY 100: nifty100; default: {DEFAULT_BENCH_UNIVERSE}; one of {', '.join(_UNIVERSE_CHOICES)})",
     )
     p_compare.add_argument(
         "--period",

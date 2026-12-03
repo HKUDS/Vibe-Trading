@@ -369,3 +369,36 @@ class SemanticLinker:
                 rel_path.unlink()
             except OSError:
                 logger.warning("Failed to remove relations file: %s", rel_path)
+
+    def drop_links_to(self, entry_path: Path) -> None:
+        """Remove every other entry's link to an entry whose content changed.
+
+        A link was scored against the target's old text, so after a rewrite it
+        would keep pulling the new content into recalls about the old topic.
+        Targets are matched the way ``find_relevant`` resolves them: a
+        memory-dir-relative or absolute path, or a bare filename by stem.
+
+        Args:
+            entry_path: Path to the rewritten memory file.
+        """
+        relative = entry_path.relative_to(self._memory_dir).as_posix()
+        absolute = entry_path.as_posix()
+
+        def points_here(target: str) -> bool:
+            if "/" in target or "\\" in target:
+                return Path(target).as_posix() in (relative, absolute)
+            return Path(target).stem == entry_path.stem
+
+        suffix = ".relations.json"
+        for rel_path in self._memory_dir.rglob(f"*{suffix}"):
+            source = rel_path.with_name(rel_path.name[: -len(suffix)] + ".md")
+            if source == entry_path:
+                continue
+            links = self.load_relations(source)
+            kept = [(target, score) for target, score in links if not points_here(target)]
+            if len(kept) == len(links):
+                continue
+            if kept:
+                self.save_relations(source, kept)
+            else:
+                self.remove_relations(source)

@@ -19,7 +19,8 @@ import pandas as pd
 import pytest
 
 from src.config.accessor import reset_env_config
-from src.tools import alpha_bench_tool as tool
+from src.factors.universes import csi300, sources
+from src.factors.universes.registry import enrich_panel
 
 _ALPHA_ID = "fund_pb_ind_neutral"
 _META = {"columns_required": ["val:pb"], "requires_sector": True}
@@ -27,7 +28,7 @@ _PLAIN_META = {"columns_required": ["val:pb"]}
 
 
 class _StubRegistry:
-    """Registry surface ``_prepare_bench_panel`` uses: ``get(aid).meta``."""
+    """Registry surface ``enrich_panel`` uses: ``get(aid).meta``."""
 
     def __init__(self, metas: dict[str, dict]) -> None:
         self._metas = metas
@@ -54,7 +55,7 @@ def _member_row(ts_code: str, l1_name: str) -> dict[str, Any]:
 
 class _FakeTusharePro:
     """The csi300 fake from test_alpha_bench_universe_metadata, plus industry
-    membership and daily_basic so the whole _prepare_bench_panel path runs."""
+    membership and daily_basic so the whole enrich_panel path runs."""
 
     def __init__(self, members: list[dict[str, Any]] | Exception) -> None:
         self.members = members
@@ -102,7 +103,7 @@ def _install(
 ) -> None:
     monkeypatch.setenv("TUSHARE_TOKEN", "ts-test-token")
     monkeypatch.setattr(
-        tool,
+        csi300,
         "get_env_config",
         lambda: SimpleNamespace(data=SimpleNamespace(tushare_token="ts-test-token")),
     )
@@ -114,8 +115,8 @@ def _install(
 def _prepare(panel: dict, metas: dict[str, dict] | None = None) -> dict:
     metas = metas if metas is not None else {_ALPHA_ID: _META}
     registry = _StubRegistry(metas)
-    return tool._prepare_bench_panel(
-        registry, list(metas), panel, "csi300", "2024-01-01/2024-01-31"
+    return enrich_panel(
+        registry, list(metas), panel, "csi300", "2024-01-01", "2024-01-31"
     )
 
 
@@ -131,7 +132,7 @@ def test_sector_attaches_with_pit_labels_and_meta_disclosure(
     )
     _install(monkeypatch, pro)
 
-    panel = tool._load_csi300_panel("2024-01-01", "2024-01-31")
+    panel = csi300.load_panel("2024-01-01", "2024-01-31")
     # The tag must not ride inside the pickled price panel: at load time the
     # meta keys sit at their null/0.0 defaults and no sector frame exists.
     assert "sector" not in panel
@@ -168,9 +169,9 @@ def test_low_coverage_leaves_the_tag_off_and_discloses(
     """1 of 3 columns labelled < 0.9: attaching would z-score one bucket."""
     pro = _FakeTusharePro([_member_row("600000.SH", "银行")])
     _install(monkeypatch, pro)
-    panel = tool._load_csi300_panel("2024-01-01", "2024-01-31")
+    panel = csi300.load_panel("2024-01-01", "2024-01-31")
 
-    with caplog.at_level(logging.WARNING, logger=tool.logger.name):
+    with caplog.at_level(logging.WARNING, logger=sources.logger.name):
         enriched = _prepare(panel)
 
     assert "sector" not in enriched
@@ -193,14 +194,14 @@ def test_loader_failure_never_takes_the_bench_down(
         ]
     )
     _install(monkeypatch, pro)
-    panel = tool._load_csi300_panel("2024-01-01", "2024-01-31")
+    panel = csi300.load_panel("2024-01-01", "2024-01-31")
     # Pre-attach val:pb so the token pull below isolates the sector loader
     # (the valuation loader would raise its own RuntimeError on the empty token).
     panel["val:pb"] = panel["close"].notna().astype(float).where(panel["close"].notna()) * 1.5
 
     monkeypatch.setenv("TUSHARE_TOKEN", "")
     reset_env_config()
-    with caplog.at_level(logging.WARNING, logger=tool.logger.name):
+    with caplog.at_level(logging.WARNING, logger=sources.logger.name):
         enriched = _prepare(panel)
 
     assert "sector" not in enriched
@@ -216,7 +217,7 @@ def test_provider_exception_degrades_to_no_sector(
     """index_member_all raising after backoff: the loader itself degrades."""
     pro = _FakeTusharePro(RuntimeError("provider down"))
     _install(monkeypatch, pro)
-    panel = tool._load_csi300_panel("2024-01-01", "2024-01-31")
+    panel = csi300.load_panel("2024-01-01", "2024-01-31")
 
     enriched = _prepare(panel)
 
@@ -231,7 +232,7 @@ def test_no_sector_fetch_when_nothing_declares_requires_sector(
     """The membership endpoint is only paid for when an alpha needs the tag."""
     pro = _FakeTusharePro([_member_row("600000.SH", "银行")])
     _install(monkeypatch, pro)
-    panel = tool._load_csi300_panel("2024-01-01", "2024-01-31")
+    panel = csi300.load_panel("2024-01-01", "2024-01-31")
 
     enriched = _prepare(panel, metas={_ALPHA_ID: _PLAIN_META})
 

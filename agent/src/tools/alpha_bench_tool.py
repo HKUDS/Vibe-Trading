@@ -1,10 +1,9 @@
 """Alpha bench orchestrator: registry → universe panel → IC/IR → HTML report.
 
-Benchmarks run on ``csi300``, ``sp500``, or ``nifty100``. The S&P 500 and
-NIFTY 100 loaders use current constituent rosters, so their historical panels
-are survivorship-biased. CSI 300 uses point-in-time Tushare membership when
-available and flags its survivor-selected fallback as degraded. Unknown names
-are rejected before data loading. The HTML path is autoescaped via Jinja2, with
+Benchmarks run on the panel universes of ``src.factors.universes.registry.BENCH_UNIVERSES``,
+which owns each universe's loader, readiness and enrichment (and
+states each roster's survivorship caveat). Unknown names and single-asset
+universes are rejected before data loading. The HTML path is autoescaped via Jinja2, with
 manual ``html.escape`` fallback when Jinja2 is absent, plus a strict CSP
 ``<meta>`` so the report cannot fetch or execute external resources.
 
@@ -36,7 +35,6 @@ import logging
 import os
 import re
 import secrets
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -44,12 +42,23 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from backtest.loaders.cn_adjust import apply_qfq as _apply_qfq
 from src.agent.tools import BaseTool, FileBoundTool
 from src.config.accessor import get_env_config
 from src.config.paths import get_runtime_root
 from src.tools.path_utils import OUTSIDE_WRITE_ROOTS, FileRoots, resolve_output_dir
 from src.factors.data_availability import build_availability_contract
+from src.factors.universes.registry import (
+    FUNDAMENTAL_PREFIX,
+    enrich_panel,
+    fundamental_exclusion_error,
+    fundamental_source_note,
+    fundamental_keys,
+    get_panel_universe,
+    panel_universe_keys,
+    single_asset_keys,
+    split_supported_alphas,
+    validate_data_requirements,
+)
 from src.factors.research_contract import (
     RESEARCH_MODES,
     RESEARCH_STAGES,
@@ -58,34 +67,6 @@ from src.factors.research_contract import (
 
 logger = logging.getLogger(__name__)
 
-# Date the SP500 constituent list was sampled from Wikipedia (best-effort label
-# for the survivorship-bias warning in the bench summary's ``meta`` block).
-_SP500_CONSTITUENT_SOURCE_DATE = "2026-05-17"
-# Below this share of named sectors the tag is worse than absent: one
-# "unknown" bucket demeans as a single group, which is the global fallback
-# the alphas already have, but reported as industry neutralization.
-_SP500_MIN_SECTOR_COVERAGE = 0.9
-
-# Concurrent Tushare ``pro.daily`` fetches when building CSI300. Free tier
-# allows ~200 calls/min; 4 workers stays well under that with a 300-name list.
-_CSI300_FETCH_WORKERS = 4
-
-_NIFTY100_SIZE = 100
-# Only these fixed reasons may leave the constituent-download boundary.
-_NIFTY100_FAILURE_REASONS = (
-    "request timed out",
-    "HTTP request failed",
-    "connection failed",
-    "request failed",
-    "invalid constituent data",
-    "constituent source failed",
-)
-_NIFTY100_MIN_SECTOR_COVERAGE = _SP500_MIN_SECTOR_COVERAGE  # same 90% gate as sp500
-_NIFTY100_CONSTITUENT_URLS = (
-    "https://archives.nseindia.com/content/indices/ind_nifty100list.csv",
-    "https://www.niftyindices.com/IndexConstituent/ind_nifty100list.csv",
-)
-
 
 # ---------------------------------------------------------------------------
 # Universe + period parsing
@@ -93,14 +74,6 @@ _NIFTY100_CONSTITUENT_URLS = (
 
 _PERIOD_YEAR = re.compile(r"^(\d{4})-(\d{4})$")
 _PERIOD_DATE = re.compile(r"^(\d{4}-\d{2}-\d{2})/(\d{4}-\d{2}-\d{2})$")
-
-# Benchmark universe → market metadata tag. Unknown names are rejected before
-# cache lookup or data loading.
-_UNIVERSE_TAG = {
-    "csi300": "equity_cn",
-    "sp500": "equity_us",
-    "nifty100": "equity_in",
-}
 
 
 def _parse_period(period: str) -> tuple[str, str]:
@@ -134,44 +107,33 @@ def _load_universe_panel(
     with one column per instrument.
 
     Args:
-        universe: ``csi300`` | ``sp500`` | ``nifty100``. ``btc-usdt`` is
-            single-asset and rejected before cache or data access.
+        universe: A panel universe key from ``src.factors.universes.registry``. A
+            single-asset universe is rejected before cache or data access.
         period: ``YYYY-YYYY`` or ``YYYY-MM-DD/YYYY-MM-DD``.
         use_cache: When True (default) reuse a pickle in
             ``~/.vibe-trading/cache/`` if the same universe+period was fetched
             before. Set to False to force a re-fetch.
 
+    Returns:
+        The panel the universe's loader produced.
+
     Raises:
         ValueError: Unsupported universe or invalid period.
-        RuntimeError: ``TUSHARE_TOKEN`` unset when csi300 is requested.
+        RuntimeError: The loader failed (e.g. ``TUSHARE_TOKEN`` unset for
+            csi300) or produced an empty panel.
     """
-    if universe == "btc-usdt":
-        raise ValueError(
-            "btc-usdt is single-asset; cross-sectional IC needs >=2 instruments. "
-            "Supported bench universes: csi300, sp500, nifty100."
-        )
-    if universe not in _UNIVERSE_TAG:
-        raise ValueError(
-            f"universe {universe!r} not recognized; expected one of {sorted(_UNIVERSE_TAG)}"
-        )
+    spec = get_panel_universe(universe)
     start, end = _parse_period(period)
 
     cache_dir = get_runtime_root() / "cache"
-    cache_path = cache_dir / f"{universe}_{start}_{end}.pkl"
+    cache_path = cache_dir / f"{spec.key}_{start}_{end}.pkl"
     if use_cache and cache_path.is_file():
         cached = _read_pickle_cache(cache_path)
         if cached is not None:
             logger.info("universe %s: loaded from cache %s", universe, cache_path)
             return cached
 
-    if universe == "csi300":
-        panel = _load_csi300_panel(start, end)
-    elif universe == "sp500":
-        panel = _load_sp500_panel(start, end)
-    elif universe == "nifty100":
-        panel = _load_nifty100_panel(start, end)
-    else:  # pragma: no cover — guarded above
-        raise ValueError(f"unhandled universe {universe!r}")
+    panel = spec.load(start, end)
 
     if not panel or "close" not in panel or panel["close"].empty:
         raise RuntimeError(
@@ -300,912 +262,8 @@ def _hashes_equal(a: str, b: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Universe loaders
-# ---------------------------------------------------------------------------
-
-
-_CSI300_FALLBACK_CODES = [
-    # Blue-chip A-share representatives — used only when index_weight fails.
-    # Hand-picked across sectors so a degraded run still gives diverse signal.
-    "600519.SH", "601318.SH", "600036.SH", "000333.SZ", "000858.SZ",
-    "601166.SH", "600276.SH", "601398.SH", "601288.SH", "600030.SH",
-    "600887.SH", "601012.SH", "601888.SH", "000651.SZ", "600028.SH",
-    "601628.SH", "600000.SH", "601088.SH", "601857.SH", "600009.SH",
-    "601899.SH", "002594.SZ", "600585.SH", "300750.SZ", "601658.SH",
-    "600048.SH", "601138.SH", "601668.SH", "000001.SZ", "000002.SZ",
-]
-
-
-# Hand-picked US large-cap representatives. Used when Wikipedia fetch fails.
-_SP500_FALLBACK_CODES = [
-    "AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "BRK-B",
-    "JPM", "JNJ", "V", "PG", "UNH", "MA", "HD", "XOM", "LLY", "MRK",
-    "PEP", "KO", "ABBV", "AVGO", "CVX", "WMT", "COST", "ADBE", "MCD",
-    "CRM", "ACN", "BAC", "TMO", "ORCL", "CSCO", "ABT", "WFC", "DHR",
-    "VZ", "PFE", "INTC", "DIS", "CMCSA", "AMD", "TXN", "PM", "QCOM",
-    "NEE", "RTX", "HON", "T", "IBM",
-]
-
-
-def _load_csi300_panel(start: str, end: str) -> dict[str, pd.DataFrame]:
-    """CSI 300 panel via Tushare. Includes ``amount`` (required by gtja191).
-
-    Constituents are taken from the most recent ``index_weight`` snapshot in
-    the requested window; if that call fails we degrade to a 30-name
-    blue-chip fallback so the bench still runs.
-    """
-    token = get_env_config().data.tushare_token.strip()
-    if not token or token == "your-tushare-token":
-        raise RuntimeError(
-            "TUSHARE_TOKEN not in agent/.env or environment; required for csi300 universe"
-        )
-
-    try:
-        import tushare as ts
-    except ImportError as exc:
-        raise RuntimeError(f"tushare not installed: {exc}") from exc
-
-    from src.data_gateway.reads import managed_reader
-
-    pro = ts.pro_api(token)
-    sd = start.replace("-", "")
-    ed = end.replace("-", "")
-
-    codes: list[str] = []
-    constituent_source = "tushare index_weight"
-    constituent_source_date: str | None = None
-    membership: pd.DataFrame | None = None
-    try:
-        # Reach back before ``start`` so the snapshot that was in force on the
-        # first requested day is included; Tushare publishes month-end rosters.
-        lookback = (pd.Timestamp(start) - pd.Timedelta(days=60)).strftime("%Y%m%d")
-        weights = managed_reader(pro.index_weight)(
-            index_code="399300.SZ", start_date=lookback, end_date=ed
-        )
-        if weights is not None and not weights.empty:
-            frame = weights.copy()
-            frame["trade_date"] = pd.to_datetime(frame["trade_date"], errors="coerce")
-            frame = frame.dropna(subset=["trade_date", "con_code"])
-            constituent_source_date = str(weights["trade_date"].max())
-            # Every name that was a member at any point in the window, so the
-            # panel can carry a name that later left the index.
-            codes = sorted(frame["con_code"].astype(str).unique())
-            membership = (
-                frame.assign(_member=True)
-                .pivot_table(
-                    index="trade_date",
-                    columns="con_code",
-                    values="_member",
-                    aggfunc="first",
-                )
-                .notna()
-                .sort_index()
-            )
-            logger.info(
-                "csi300: %d names ever a member across %d roster snapshots",
-                len(codes),
-                len(membership),
-            )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("csi300 index_weight failed (%s); using fallback list", exc)
-
-    if not codes:
-        codes = list(_CSI300_FALLBACK_CODES)
-        constituent_source = "hand-picked fallback"
-        constituent_source_date = None
-        logger.warning("csi300: using %d-name fallback (degraded run)", len(codes))
-
-    # Fetch raw daily in parallel — we need ``amount`` which the standard
-    # loader drops. Tushare's free tier permits ~200 calls/min so 4 concurrent
-    # workers is comfortably under the rate limit even for a full 300-name list.
-    def _fetch_one(code: str) -> tuple[str, pd.DataFrame | None]:
-        df = _retry(lambda: managed_reader(pro.daily)(ts_code=code, start_date=sd, end_date=ed))
-        if df is None or df.empty:
-            return code, None
-        df = df.sort_values("trade_date").copy()
-        df["trade_date"] = pd.to_datetime(df["trade_date"])
-        df = df.set_index("trade_date")
-        df = df.rename(columns={"vol": "volume"})
-        for col in ("open", "high", "low", "close", "volume", "amount"):
-            if col in df.columns:
-                df[col] = pd.to_numeric(df[col], errors="coerce")
-        keep = [c for c in ("open", "high", "low", "close", "volume", "amount") if c in df.columns]
-        df = df[keep].dropna(subset=["open", "high", "low", "close"])
-        factor = _retry(lambda: managed_reader(pro.adj_factor)(ts_code=code, start_date=sd, end_date=ed))
-        return code, _apply_qfq(df, factor)
-
-    fetched: dict[str, pd.DataFrame] = {}
-    with ThreadPoolExecutor(max_workers=_CSI300_FETCH_WORKERS) as pool:
-        futures = [pool.submit(_fetch_one, code) for code in codes]
-        for fut in as_completed(futures):
-            try:
-                code, frame = fut.result()
-            except Exception as exc:  # noqa: BLE001 — _retry already logged
-                logger.warning("csi300 fetch worker raised: %s", exc)
-                continue
-            if frame is not None and not frame.empty:
-                fetched[code] = frame
-
-    # A name with no usable adjustment factors is dropped rather than benched on
-    # raw prices, so the drop has to be visible or it becomes its own silent bias.
-    dropped = sorted(set(codes) - set(fetched))
-    if not fetched:
-        raise RuntimeError(
-            "csi300: no symbol survived corporate-action adjustment — "
-            "pro.adj_factor returned nothing usable for any of the "
-            f"{len(codes)} names, which usually means the Tushare token lacks "
-            "adj_factor permission. Benching on unadjusted prices is not an "
-            "alternative: an ex-date injects a fabricated cross-sectional "
-            "return, measured at -47.2% on 300750.SZ 2023-04-26."
-        )
-    if dropped:
-        logger.warning(
-            "csi300: dropped %d/%d name(s) with no usable adjustment factors: %s",
-            len(dropped),
-            len(codes),
-            ", ".join(dropped[:10]) + ("..." if len(dropped) > 10 else ""),
-        )
-
-    panel = _wide_from_fetched(fetched, include_amount=True)
-    # CN equity vwap: Tushare ``amount`` is in 千元, ``volume`` in 手. True VWAP
-    # = (amount * 1000 CNY) / (volume * 100 shares). Matches
-    # ``src.factors.base.vwap(EQUITY_CN)``.
-    if "amount" in panel and "volume" in panel:
-        from src.factors.base import safe_div
-
-        panel["vwap"] = safe_div(
-            panel["amount"] * 1000.0, panel["volume"] * 100.0 + 1.0
-        )
-
-    # Restrict each date's cross-section to the names that were index members on
-    # that date. Without this the panel carries today's roster back through the
-    # whole window, so a name is only present because it survived to the end —
-    # every IC is then measured on a set selected with hindsight.
-    if membership is not None:
-        mask = (
-            membership.reindex(columns=panel["close"].columns)
-            .reindex(index=panel["close"].index.union(membership.index))
-            .ffill()
-            .reindex(panel["close"].index)
-            .bfill()
-            .fillna(False)
-            .astype(bool)
-        )
-        for key, frame in panel.items():
-            if isinstance(frame, pd.DataFrame):
-                panel[key] = frame.where(mask)
-
-    panel["_meta"] = {
-        "universe": "csi300",
-        # True only on the degraded path: the hand-picked fallback is a
-        # survivor-selected static roster with no point-in-time membership.
-        "survivorship_bias": membership is None,
-        "pit_membership": membership is not None,
-        "degraded": constituent_source != "tushare index_weight",
-        "constituent_source": constituent_source,
-        "constituent_source_date": constituent_source_date,
-        "constituent_count": len(codes),
-        # Prices are corporate-action adjusted; raw pro.daily is not.
-        "price_adjustment": "qfq",
-        "dropped_unadjustable": len(dropped),
-        # Sector labels attach later, outside the pickled price panel (see
-        # _attach_sector_column); null/0.0 until then, and they stay that way
-        # when the loader degrades or the coverage gate refuses the tag.
-        "sector_source": None,
-        "sector_coverage": 0.0,
-    }
-    return panel
-
-
-def _load_sp500_panel(start: str, end: str) -> dict[str, pd.DataFrame]:
-    """SP500 panel via the shared per-symbol loader fallback. Adds vwap = (O+H+L+C)/4 fallback for alpha101.
-
-    Survivorship-bias warning: ``_fetch_sp500_constituents`` returns Wikipedia's
-    *current* member list, not a point-in-time snapshot. Names that dropped out
-    of the index during ``start..end`` (delistings, mergers, downgrades) are
-    silently excluded — so IC stats are biased upward. The caller (bench
-    runner) surfaces this in the bench summary's ``meta`` block via the
-    ``_meta`` panel key set below.
-    """
-    codes, sectors = _fetch_sp500_constituents()
-    constituent_source = "wikipedia"
-    constituent_source_date: str | None = _SP500_CONSTITUENT_SOURCE_DATE
-    if not codes:
-        codes = list(_SP500_FALLBACK_CODES)
-        sectors = {}
-        constituent_source = "hand-picked fallback"
-        constituent_source_date = None
-        logger.warning("sp500: using %d-name fallback (degraded run)", len(codes))
-
-    logger.warning(
-        "SP500 universe uses current constituents (%s @ %s) → survivorship-biased",
-        constituent_source,
-        constituent_source_date,
-    )
-
-    # yfinance loader expects project-style symbols (``AAPL.US``).
-    project_codes = [f"{c}.US" for c in codes]
-    from src.market_data import fetch_market_data, get_loader
-
-    response = fetch_market_data(
-        codes=project_codes, start_date=start, end_date=end, source="auto",
-        include_provenance=True, as_frames=True, loader_resolver=get_loader,
-    )
-    fetched = {code: frame for code, frame in response.items() if not code.startswith("_")}
-    missing = response.get("_unresolved", [])
-
-    panel = _wide_from_fetched(fetched, include_amount=False)
-    # Synthetic vwap for alpha101 alphas that require it on US universe
-    if all(k in panel for k in ("open", "high", "low", "close")):
-        panel["vwap"] = (panel["open"] + panel["high"] + panel["low"] + panel["close"]) / 4.0
-
-    # 19 alpha101 alphas are industry-neutralized and the registry refuses them
-    # outright when the panel carries no ``sector`` tag, so the bench reported
-    # n_skipped=19 on every SP500 run. The labels come from the same Wikipedia
-    # table the constituents do — no extra request, no per-name lookup.
-    sector_coverage = 0.0
-    if sectors and "close" in panel and not panel["close"].empty:
-        columns = panel["close"].columns
-        labels = [sectors.get(str(code).removesuffix(".US"), "") for code in columns]
-        sector_coverage = sum(1 for label in labels if label) / len(labels)
-        # A mostly-unlabelled panel would demean one big "unknown" bucket, which
-        # is the global-demean fallback wearing a sector tag. Say so instead.
-        if sector_coverage >= _SP500_MIN_SECTOR_COVERAGE:
-            panel["sector"] = pd.DataFrame(
-                np.repeat(
-                    np.array([label or "UNKNOWN" for label in labels], dtype=object)[None, :],
-                    len(panel["close"].index),
-                    axis=0,
-                ),
-                index=panel["close"].index,
-                columns=columns,
-            )
-        else:
-            logger.warning(
-                "sp500: sector coverage %.1f%% below %.0f%% — leaving the tag off "
-                "so industry-neutralized alphas skip rather than demean one bucket",
-                sector_coverage * 100,
-                _SP500_MIN_SECTOR_COVERAGE * 100,
-            )
-
-    # Attach a non-DataFrame metadata blob. Registry.compute() only iterates
-    # required column names, so this extra key is ignored by the compute path.
-    panel["_meta"] = {
-        "universe": "sp500",
-        "requested_instruments": len(project_codes),
-        "fetched_instruments": len(fetched),
-        "missing_instruments": missing,
-        "data_diagnostics": response.get("_diagnostics", {}),
-        "price_sources": sorted({item["source"] for item in response.get("_provenance", {}).values()}),
-        "survivorship_bias": True,
-        "degraded": constituent_source == "hand-picked fallback",
-        "constituent_source": constituent_source,
-        "constituent_source_date": constituent_source_date,
-        "constituent_count": len(codes),
-        "sector_source": "wikipedia GICS" if "sector" in panel else None,
-        "sector_coverage": round(sector_coverage, 4),
-    }
-    return panel
-
-
-def _fetch_sp500_constituents() -> tuple[list[str], dict[str, str]]:
-    """Pull current S&P 500 tickers and GICS sectors from Wikipedia.
-
-    The sector labels ride along in the table we already request, so the 19
-    industry-neutralized alpha101 alphas cost no extra call. Returns
-    ``([], {})`` on any failure.
-    """
-    url = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
-    try:
-        import io
-
-        from src.data_gateway.reads import public_http_get
-
-        resp = public_http_get(
-            url,
-            headers={
-                "User-Agent": (
-                    "Vibe-Trading/0.1 (research bench; "
-                    "https://github.com/HKUDS/Vibe-Trading)"
-                )
-            },
-            timeout=20,
-        )
-        resp.raise_for_status()
-        tables = pd.read_html(io.StringIO(resp.text))
-        for tbl in tables:
-            if "Symbol" in tbl.columns:
-                # yfinance prefers ``BRK-B`` over ``BRK.B`` — normalise
-                symbols = tbl["Symbol"].astype(str).str.strip().str.replace(".", "-", regex=False)
-                keep = symbols.ne("") & symbols.ne("nan")
-                tickers = symbols[keep].tolist()
-                sectors: dict[str, str] = {}
-                if "GICS Sector" in tbl.columns:
-                    labels = tbl["GICS Sector"].astype(str).str.strip()
-                    sectors = {
-                        symbol: label
-                        for symbol, label in zip(symbols[keep], labels[keep])
-                        if label and label != "nan"
-                    }
-                logger.info(
-                    "sp500: %d tickers from Wikipedia (%d with a GICS sector)",
-                    len(tickers),
-                    len(sectors),
-                )
-                return tickers, sectors
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("sp500 Wikipedia fetch failed: %s", exc)
-    return [], {}
-
-
-def _fetch_nifty100_constituents() -> tuple[list[str], dict[str, Any]]:
-    """Read the current official roster, with an explicitly labelled mirror fallback.
-
-    Returns:
-        Project-style NSE symbols and source/retrieval evidence. The CSV has no
-        membership effective date: retrieval time must not imply point-in-time
-        membership. No hand-picked or stale subset is substituted.
-
-    Raises:
-        RuntimeError: Both official endpoints fail transport or roster validation.
-    """
-    import io
-
-    import requests
-
-    failures: list[dict[str, str]] = []
-    for url in _NIFTY100_CONSTITUENT_URLS:
-        try:
-            response = requests.get(
-                url,
-                headers={"User-Agent": "Vibe-Trading/0.1 (NIFTY 100 research bench)"},
-                timeout=20,
-            )
-            response.raise_for_status()
-            raw = response.content
-            table = pd.read_csv(io.BytesIO(raw), dtype=str, keep_default_na=False)
-            table.columns = table.columns.str.strip()
-            if "Symbol" not in table.columns:
-                raise ValueError("Official roster is missing the Symbol column")
-            codes = []
-            for value in table["Symbol"]:
-                symbol = value.strip().upper()
-                # Existing India loaders use .NS verbatim; preserve '&' and '-'.
-                symbol = symbol.removesuffix(".NS")
-                if not re.fullmatch(r"[A-Z0-9][A-Z0-9&-]*", symbol):
-                    raise ValueError("Official roster contains an invalid NSE symbol")
-                codes.append(f"{symbol}.NS")
-            if len(codes) != _NIFTY100_SIZE or len(set(codes)) != _NIFTY100_SIZE:
-                raise ValueError("Expected 100 distinct NIFTY 100 symbols")
-            if (
-                "Series" in table
-                and not table["Series"].str.strip().str.upper().eq("EQ").all()
-            ):
-                raise ValueError("Official roster contains a non-EQ series")
-            industries = {}
-            if "Industry" in table:
-                for code, value in zip(codes, table["Industry"]):
-                    label = value.strip()
-                    if label.casefold() not in {
-                        "",
-                        "nan",
-                        "n/a",
-                        "na",
-                        "none",
-                        "null",
-                        "unknown",
-                    }:
-                        industries[code] = label
-            retrieved_at = datetime.now(timezone.utc).isoformat()
-            return codes, {
-                "constituent_source": url,
-                "constituent_source_date": retrieved_at[:10],
-                "constituent_date_basis": "retrieval date, not membership effective date",
-                "constituent_effective_date": None,
-                "constituent_retrieved_at": retrieved_at,
-                "constituent_sha256": hashlib.sha256(raw).hexdigest(),
-                "constituent_count": len(codes),
-                "constituent_fallback_used": bool(failures),
-                "constituent_fallback_policy": "official NSE Indices mirror; never a subset",
-                "constituent_fetch_failures": failures,
-                "constituent_industries": industries,
-                "constituent_industry_column_present": "Industry" in table,
-            }
-        except Exception as exc:  # noqa: BLE001 — untrusted source/parser boundary
-            # Never serialize exception text, URLs, response bodies or type names.
-            if isinstance(exc, requests.Timeout):
-                reason = "request timed out"
-            elif isinstance(exc, requests.HTTPError):
-                reason = "HTTP request failed"
-            elif isinstance(exc, requests.ConnectionError):
-                reason = "connection failed"
-            elif isinstance(exc, requests.RequestException):
-                reason = "request failed"
-            elif isinstance(exc, ValueError):
-                reason = "invalid constituent data"
-            else:
-                reason = "constituent source failed"
-            failures.append({"source": url, "error": reason})
-            logger.warning("nifty100 constituent source %s failed: %s", url, reason)
-    raise RuntimeError(
-        "NIFTY 100 constituents unavailable from both official sources; "
-        "no substitute universe was loaded: "
-        + "; ".join(item["error"] for item in failures)
-    )
-
-
-def _attach_nifty100_context(
-    panel: dict[str, Any], constituent_meta: dict[str, Any]
-) -> dict[str, Any]:
-    """Attach current NSE Industry tags and explicitly approximate VWAP.
-
-    Args:
-        panel: Fresh observed price matrices, optionally with provider VWAP.
-            OHLC values are never filled or changed.
-        constituent_meta: Official CSV evidence and normalized Industry mapping.
-
-    Returns:
-        Classification coverage/provenance and VWAP derivation metadata. Sector
-        labels are constant over the panel and are not historical memberships.
-        Existing provider VWAP cells take precedence; missing cells use OHLC4
-        only when all four observed prices are available.
-    """
-    close = panel["close"]
-    industries = constituent_meta.get("constituent_industries", {})
-    labels = [industries.get(str(code), "") for code in close.columns]
-    coverage = sum(bool(label) for label in labels) / len(labels)
-    sector_attached = coverage >= _NIFTY100_MIN_SECTOR_COVERAGE
-    if sector_attached:
-        panel["sector"] = pd.DataFrame(
-            np.repeat(
-                np.array([label or "UNKNOWN" for label in labels], dtype=object)[
-                    None, :
-                ],
-                len(close.index),
-                axis=0,
-            ),
-            index=close.index,
-            columns=close.columns,
-        )
-    else:
-        logger.warning(
-            "nifty100: sector coverage %.1f%% below %.0f%%; sector-dependent alphas will skip",
-            coverage * 100,
-            _NIFTY100_MIN_SECTOR_COVERAGE * 100,
-        )
-
-    provided = panel.get("vwap")
-    provided_count = int(provided.notna().sum().sum()) if provided is not None else 0
-    derived_count = 0
-    if all(field in panel for field in ("open", "high", "low", "close")):
-        # Ordinary addition propagates NaNs: never average only available fields.
-        approximate = (panel["open"] + panel["high"] + panel["low"] + close) / 4.0
-        panel["vwap"] = (
-            provided.combine_first(approximate) if provided is not None else approximate
-        )
-        derived_count = int(panel["vwap"].notna().sum().sum()) - provided_count
-    vwap_count = int(panel["vwap"].notna().sum().sum()) if "vwap" in panel else 0
-    source = (
-        "provider_with_ohlc4_fallback"
-        if provided_count and derived_count
-        else (
-            "ohlc4_approximation"
-            if derived_count
-            else "shared_loader_provided" if provided_count else None
-        )
-    )
-    return {
-        "sector_source": (
-            constituent_meta["constituent_source"] if sector_attached else None
-        ),
-        "sector_source_column": "Industry" if sector_attached else None,
-        "sector_source_date": (
-            constituent_meta["constituent_source_date"] if sector_attached else None
-        ),
-        "sector_source_sha256": (
-            constituent_meta["constituent_sha256"] if sector_attached else None
-        ),
-        "sector_classification": "NSE Industry" if sector_attached else None,
-        "sector_point_in_time": False,
-        "sector_coverage": coverage,
-        "sector_covered_instruments": sum(bool(label) for label in labels),
-        "sector_total_instruments": len(labels),
-        "sector_coverage_threshold": _NIFTY100_MIN_SECTOR_COVERAGE,
-        "sector_group_count": len({label for label in labels if label}),
-        "sector_unknown_symbols": [
-            str(code) for code, label in zip(close.columns, labels) if not label
-        ],
-        "vwap_source": source,
-        "field_sources": {"vwap": source} if source else {},
-        "vwap_formula": "(open + high + low + close) / 4" if derived_count else None,
-        "vwap_approximation": bool(derived_count),
-        "vwap_approximation_is_exchange_observation": False,
-        "vwap_provided_cells": provided_count,
-        "vwap_approximate_cells": derived_count,
-        "vwap_missing_cells": close.size - vwap_count,
-        "vwap_note": "OHLC4 fallback is calculated, not observed exchange VWAP; provided values are not independently exchange-verified.",
-    }
-
-
-def _load_nifty100_panel(start: str, end: str) -> dict[str, Any]:
-    """Load current NIFTY 100 members through the shared India price infrastructure.
-
-    Args:
-        start: Inclusive research start, following the shared loader contract.
-        end: Research end, passed unchanged to the shared loader.
-
-    Returns:
-        Observed wide OHLCV frames plus provenance and survivorship metadata.
-        Gaps remain NaN. Current NSE Industry labels use the shared coverage gate;
-        missing VWAP uses explicitly labelled OHLC4, never filled OHLC prices.
-
-    Raises:
-        RuntimeError: Constituents are unavailable or fewer than two prices load.
-    """
-    from src.market_data import fetch_market_data, get_loader
-
-    codes, constituent_meta = _fetch_nifty100_constituents()
-    response = fetch_market_data(
-        codes=codes,
-        start_date=start,
-        end_date=end,
-        source="auto",
-        include_provenance=True,
-        as_frames=True,
-        loader_resolver=get_loader,
-    )
-    unexpected = {code for code in response if not code.startswith("_")} - set(codes)
-    if unexpected:
-        raise RuntimeError(
-            "Shared loader returned instruments outside the NIFTY 100 request"
-        )
-    fetched = {
-        code: response[code]
-        for code in codes
-        if isinstance(response.get(code), pd.DataFrame)
-        and "close" in response[code]
-        and response[code]["close"].notna().any()
-    }
-    missing = sorted(set(codes) - set(fetched) | set(response.get("_unresolved", [])))
-    panel = _wide_from_fetched(fetched, include_amount=False)
-    if "close" not in panel or panel["close"].shape[1] < 2:
-        raise RuntimeError(
-            "NIFTY 100 price loading produced fewer than two usable instruments"
-        )
-    provided_vwap = {
-        code: frame["vwap"] for code, frame in fetched.items() if "vwap" in frame
-    }
-    if provided_vwap:
-        panel["vwap"] = (
-            pd.concat(provided_vwap, axis=1)
-            .reindex(
-                index=panel["close"].index,
-                columns=panel["close"].columns,
-            )
-            .astype(float)
-        )
-    context_meta = _attach_nifty100_context(panel, constituent_meta)
-    provenance = response.get("_provenance", {})
-    panel["_meta"] = {
-        **constituent_meta,
-        "universe": "nifty100",
-        "universe_tag": "equity_in",
-        "currency": "INR",
-        "requested_instruments": len(codes),
-        "fetched_instruments": len(fetched),
-        "missing_instruments": missing,
-        "data_diagnostics": response.get("_diagnostics", {}),
-        "price_provenance": provenance,
-        "price_sources": sorted({item["source"] for item in provenance.values()}),
-        "missing_observations": {
-            field: {str(code): int(count) for code, count in frame.isna().sum().items()}
-            for field, frame in panel.items()
-        },
-        "missing_fields": [
-            field
-            for field in ("open", "high", "low", "close", "volume")
-            if field not in panel
-        ],
-        "survivorship_bias": True,
-        "point_in_time_membership": False,
-        "degraded": bool(missing) or constituent_meta["constituent_fallback_used"],
-        **context_meta,
-    }
-    logger.warning(
-        "NIFTY 100 uses current constituents; historical results are survivorship-biased"
-    )
-    return panel
-
-
-def _wide_from_fetched(
-    fetched: dict[str, pd.DataFrame], *, include_amount: bool
-) -> dict[str, pd.DataFrame]:
-    """Stack per-code OHLCV frames into wide panels keyed by field."""
-    if not fetched:
-        return {}
-    all_dates = sorted(set().union(*(df.index for df in fetched.values())))
-    if not all_dates:
-        return {}
-    all_codes = sorted(fetched.keys())
-    date_index = pd.DatetimeIndex(all_dates)
-    fields = ["open", "high", "low", "close", "volume"]
-    if include_amount:
-        fields.append("amount")
-
-    panel: dict[str, pd.DataFrame] = {}
-    for field in fields:
-        present = {
-            code: df[field] for code, df in fetched.items() if field in df.columns
-        }
-        if not present:
-            continue
-        # pd.concat over a dict of Series gives a wide frame with codes as
-        # columns in one pass — avoids the per-code reindex+DataFrame build.
-        wide = pd.concat(present, axis=1)
-        wide = wide.reindex(index=date_index, columns=all_codes)
-        panel[field] = wide.astype(float)
-    return panel
-
-
-def _retry(fn, *, tries: int = 3, base_delay: float = 1.0):
-    """Call ``fn`` up to ``tries`` times with exponential backoff."""
-    import time
-
-    last_exc: Exception | None = None
-    for attempt in range(tries):
-        try:
-            return fn()
-        except Exception as exc:  # noqa: BLE001 — recoverable network errors
-            last_exc = exc
-            if attempt == tries - 1:
-                break
-            delay = base_delay * (2 ** attempt)
-            logger.debug("retry %d/%d after %.1fs: %s", attempt + 1, tries, delay, exc)
-            time.sleep(delay)
-    if last_exc is not None:
-        logger.warning("retry exhausted: %s", last_exc)
-    return None
-
-
-# ---------------------------------------------------------------------------
 # Per-alpha IC bench
 # ---------------------------------------------------------------------------
-
-
-def _validate_bench_data_requirements(registry: Any, alpha_ids: list[str], universe: str) -> list[str]:
-    """Validate known universe constraints before making data requests.
-
-    Args:
-        registry: Registry holding the selected factors.
-        alpha_ids: Factors to evaluate.
-        universe: Requested stock universe.
-
-    Returns:
-        Required fundamental column names.
-
-    Raises:
-        ValueError: If US-only SEC inputs are requested from another universe.
-    """
-    columns = sorted({column for aid in alpha_ids
-                      for column in (registry.get(aid).meta or {}).get("columns_required", [])
-                      if column.startswith("fund:")})
-    if columns and universe != "sp500":
-        raise ValueError("Fundamental factor evaluation currently uses SEC US filings. Choose the S&P 500 universe.")
-    return columns
-
-
-def _split_alphas_by_universe_support(
-    registry: Any, alpha_ids: list[str], universe: str
-) -> tuple[list[str], list[str]]:
-    """Split the selection into (benchable, excluded) for this universe.
-
-    ``fund:*`` inputs are served from SEC US filings, which only the sp500
-    panel carries; on any other universe the declaring alphas are excluded
-    with disclosure instead of failing the whole bench — the mirror of the
-    sp500 path, where CN ``val:*`` alphas SkipAlpha cleanly on missing
-    columns. ``_validate_bench_data_requirements`` remains the backstop for
-    callers that bypass this split.
-
-    Args:
-        registry: Registry holding the selected factors.
-        alpha_ids: Factors selected for the bench.
-        universe: Requested stock universe.
-
-    Returns:
-        ``(kept, excluded)`` — alphas benchable on this universe, and alphas
-        excluded because they declare ``fund:*`` columns off sp500.
-    """
-    if universe == "sp500":
-        return list(alpha_ids), []
-    kept: list[str] = []
-    excluded: list[str] = []
-    for aid in alpha_ids:
-        columns = (registry.get(aid).meta or {}).get("columns_required", [])
-        if any(str(column).startswith("fund:") for column in columns):
-            excluded.append(aid)
-        else:
-            kept.append(aid)
-    return kept, excluded
-
-
-def _val_columns_required(registry: Any, alpha_ids: list[str], panel: dict) -> list[str]:
-    """Collect declared ``val:*`` columns missing from the panel.
-
-    Args:
-        registry: Registry holding the selected factors.
-        alpha_ids: Factors to evaluate.
-        panel: Observed price panel.
-
-    Returns:
-        Sorted ``val:*`` column names not already present in the panel.
-    """
-    return sorted({column for aid in alpha_ids
-                   for column in (registry.get(aid).meta or {}).get("columns_required", [])
-                   if column.startswith("val:") and column not in panel})
-
-
-def _attach_valuation_columns(
-    enriched: dict, panel: dict, val_columns: list[str], start: str, end: str
-) -> dict:
-    """Attach ``val:*`` columns for a CN universe from tushare ``daily_basic``.
-
-    Daily market data keyed by ``trade_date`` — PIT-safe by construction, no
-    filing lag. Frames are masked to the price panel's own cross-section so a
-    date whose close was membership-masked carries no valuation either.
-
-    Args:
-        enriched: Panel copy being extended.
-        panel: Observed price panel (source of the cross-section mask).
-        val_columns: Declared ``val:*`` columns to attach.
-        start: Period start (YYYY-MM-DD).
-        end: Period end (YYYY-MM-DD).
-
-    Returns:
-        The enriched panel.
-
-    Raises:
-        ValueError: If a declared field is outside the daily_basic whitelist.
-        RuntimeError: If fewer than two stocks have data for a field.
-    """
-    from backtest.loaders.valuation_loader import load_valuation_panel
-
-    close = panel["close"]
-    fields = [column.removeprefix("val:") for column in val_columns]
-    loaded = load_valuation_panel(
-        symbols=list(close.columns), fields=fields, start=start, end=end, index=close.index
-    )
-    for column, field in zip(val_columns, fields):
-        frame = loaded.get(field)
-        if frame is None or frame.notna().any().sum() < 2:
-            raise RuntimeError(
-                f"tushare daily_basic field {field!r} has data for fewer than two "
-                "stocks. Check TUSHARE_TOKEN permissions and CN coverage for this period."
-            )
-        enriched[column] = frame.reindex(index=close.index, columns=close.columns).where(close.notna())
-    enriched["_meta"] = {**enriched.get("_meta", {}), "valuation_source": "tushare_daily_basic"}
-    return enriched
-
-
-# Same gate as _SP500_MIN_SECTOR_COVERAGE, same reasoning: a mostly-unlabelled
-# panel would z-score one big bucket, which is the global cross-section wearing
-# an industry-neutral label. Below the gate the tag stays off and the
-# requires_sector alphas SkipAlpha cleanly.
-_CSI300_MIN_SECTOR_COVERAGE = 0.9
-
-
-def _attach_sector_column(enriched: dict, panel: dict, start: str, end: str) -> dict:
-    """Attach PIT SW2021 L1 industry labels as ``sector`` for a CN universe.
-
-    The csi300 counterpart of the sp500 Wikipedia-GICS attach: labels come
-    from tushare ``index_member_all`` (point-in-time via in_date/out_date),
-    align to the price panel and inherit its PIT membership mask through
-    ``.where(close.notna())`` — the same trick the ``val:*`` attach uses.
-    Attached here, not in ``_load_csi300_panel``, so the labels never enter
-    the pickled price-panel cache. ``sector_coverage`` in ``_meta`` is the
-    fraction of panel columns with at least one non-null label anywhere in
-    the window — per-date coverage can be lower; unlabelled cells stay NaN
-    through ``zscore_by_group``.
-
-    Never raises: no token or a provider failure leaves the tag off (the
-    loader degrades to an all-None frame; ``RuntimeError`` on a missing token
-    is caught here) and ``_meta`` keeps ``sector_source=None`` as disclosure.
-
-    Args:
-        enriched: Panel copy being extended.
-        panel: Observed price panel (source of the cross-section mask).
-        start: Period start (YYYY-MM-DD).
-        end: Period end (YYYY-MM-DD).
-
-    Returns:
-        The enriched panel, with ``sector`` and updated ``_meta`` when the
-        coverage gate passes.
-    """
-    from backtest.loaders.industry_loader import load_industry_frame
-
-    close = panel["close"]
-    try:
-        labels = load_industry_frame(
-            symbols=list(close.columns), start=start, end=end, index=close.index
-        )
-    except Exception as exc:  # noqa: BLE001 — enrichment, never fatal to the bench
-        logger.warning(
-            "csi300: industry loader failed (%s); benching without the sector tag", exc
-        )
-        return enriched
-
-    sector = labels.reindex(index=close.index, columns=close.columns).where(close.notna())
-    coverage = float(sector.notna().any(axis=0).mean()) if sector.shape[1] else 0.0
-    if coverage < _CSI300_MIN_SECTOR_COVERAGE:
-        logger.warning(
-            "csi300: sector coverage %.1f%% below %.0f%% — leaving the tag off so "
-            "industry-neutralized alphas skip rather than z-score one bucket",
-            coverage * 100,
-            _CSI300_MIN_SECTOR_COVERAGE * 100,
-        )
-    else:
-        enriched["sector"] = sector
-    enriched["_meta"] = {
-        **enriched.get("_meta", {}),
-        "sector_source": "tushare index_member_all SW2021 L1" if "sector" in enriched else None,
-        "sector_coverage": round(coverage, 4),
-    }
-    return enriched
-
-
-def _prepare_bench_panel(registry: Any, alpha_ids: list[str], panel: dict, universe: str, period: str) -> dict:
-    """Load only the declared PIT fundamental inputs for the selected factors.
-
-    Args:
-        registry: Registry holding the factors being evaluated.
-        alpha_ids: Selected factor identifiers.
-        panel: Observed price panel; never mutated or filled with invented values.
-        universe: Stock universe; SEC fundamentals currently cover US stocks,
-            ``val:*`` daily valuation columns and the PIT ``sector`` tag cover
-            the CN universe only — other universes skip them and declaring
-            alphas SkipAlpha.
-        period: Requested historical period.
-
-    Returns:
-        A panel including the required fundamental columns and, when a
-        selected csi300 alpha declares ``requires_sector``, the ``sector``
-        label frame.
-
-    Raises:
-        ValueError: If SEC inputs are requested for a non-US universe, or a
-            ``val:`` field is outside the daily_basic whitelist.
-        RuntimeError: If fewer than two stocks have the required financial inputs.
-    """
-    columns = [column for column in _validate_bench_data_requirements(registry, alpha_ids, universe) if column not in panel]
-    val_columns = _val_columns_required(registry, alpha_ids, panel) if universe == "csi300" else []
-    needs_sector = (
-        universe == "csi300"
-        and "sector" not in panel
-        and any((registry.get(aid).meta or {}).get("requires_sector") for aid in alpha_ids)
-    )
-    if not columns and not val_columns and not needs_sector:
-        return panel
-
-    start, end = _parse_period(period)
-    close = panel["close"]
-    enriched = dict(panel)
-    if columns:
-        from backtest.loaders.fundamentals_loader import load_fundamental_panel
-
-        fields = [column.removeprefix("fund:") for column in columns]
-        loaded = load_fundamental_panel(symbols=list(close.columns), fields=fields, start=start, end=end, pit=True, index=close.index)
-        for column, field in zip(columns, fields):
-            frame = loaded.get(field)
-            if frame is None or frame.notna().any().sum() < 2:
-                raise RuntimeError(f"SEC field {field!r} has data for fewer than two stocks. Check SEC connectivity and filing coverage for this period.")
-            # Date-only SEC filings can arrive after close(t). IC uses them
-            # on t+1; the engine's separate next-bar execution is unchanged.
-            enriched[column] = frame.reindex(index=close.index, columns=close.columns).shift(1)
-        enriched["_meta"] = {**enriched.get("_meta", {}), "fundamental_source": "sec", "fundamental_pit": True, "fundamental_pit_lag_bars": 1}
-    if val_columns:
-        enriched = _attach_valuation_columns(enriched, panel, val_columns, start, end)
-    if needs_sector:
-        enriched = _attach_sector_column(enriched, panel, start, end)
-    return enriched
 
 
 # Cap for the tool-level bench horizon parameter: 252 bars ≈ one trading year.
@@ -1639,29 +697,26 @@ def run_alpha_bench(**kwargs: Any) -> dict[str, Any]:
             "error": "no alphas matched the selection (registry empty or filters too narrow)",
         }
 
-    alpha_ids, universe_excluded = _split_alphas_by_universe_support(registry, alpha_ids, universe)
+    alpha_ids, universe_excluded = split_supported_alphas(registry, alpha_ids, universe)
     if not alpha_ids:
         return {
             "status": "error",
-            "error": (
-                f"all {len(universe_excluded)} selected alphas require SEC US filings "
-                f"(fund:* inputs); the {universe!r} universe cannot serve them. "
-                "Choose the S&P 500 universe."
-            ),
+            "error": fundamental_exclusion_error(len(universe_excluded), universe),
             "universe_excluded": universe_excluded,
         }
     if universe_excluded:
         logger.info(
-            "alpha_bench: %d alpha(s) excluded on %s — fund:* inputs need SEC US filings (sp500): %s",
+            "alpha_bench: %d alpha(s) excluded on %s — fund:* inputs need %s: %s",
             len(universe_excluded),
             universe,
+            fundamental_source_note(),
             ", ".join(universe_excluded[:10]),
         )
 
     # Load panel — the universe loader attaches the membership appropriate to
     # the market and fetches OHLCV (plus amount and vwap where available).
     try:
-        _validate_bench_data_requirements(registry, alpha_ids, universe)
+        validate_data_requirements(registry, alpha_ids, universe)
         panel = _load_universe_panel(universe, period)
     except (ValueError, NotImplementedError, RuntimeError) as exc:
         return {
@@ -1674,7 +729,7 @@ def run_alpha_bench(**kwargs: Any) -> dict[str, Any]:
         }
 
     try:
-        panel = _prepare_bench_panel(registry, alpha_ids, panel, universe, period)
+        panel = enrich_panel(registry, alpha_ids, panel, universe, *_parse_period(period))
         return_df = _compute_forward_returns(panel, horizon=horizon)
     except Exception as exc:
         return {"status": "error", "error": f"forward returns failed: {exc}"}
@@ -1786,8 +841,9 @@ class AlphaBenchTool(FileBoundTool, BaseTool):
             "universe": {
                 "type": "string",
                 "description": (
-                    "csi300 | sp500 | nifty100. btc-usdt is single-asset and is rejected before "
-                    "data loading. Alphas requiring fund:* SEC filings need sp500; "
+                    f"{' | '.join(panel_universe_keys())}. {', '.join(single_asset_keys())} is "
+                    "single-asset and is rejected before data loading. Alphas requiring "
+                    f"{FUNDAMENTAL_PREFIX}* SEC filings need {', '.join(fundamental_keys())}; "
                     "elsewhere they are excluded."
                 ),
             },

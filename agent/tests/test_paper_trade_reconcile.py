@@ -146,6 +146,68 @@ def test_zero_fill_document_checks_end_state_and_nav_identity() -> None:
     assert payload["summary"]["fills_checked"] == 0
     assert payload["summary"]["nav_rows_checked"] == 1
 
+    document["nav_series"][0].update(nav=100500.0, position_value=500.0)
+    tampered = _execute(document)
+    assert tampered["reconciled"] is False
+    assert tampered["issues"] == [
+        {
+            "code": "flat_position_value_mismatch",
+            "path": "nav_series[0].position_value",
+            "expected": 0,
+            "actual": 500.0,
+        }
+    ]
+
+
+def test_flat_nav_uses_holdings_as_of_each_day_including_days_without_fills() -> None:
+    initial = {
+        "cash": 1000.0,
+        "positions": [{"symbol": "AAPL", "qty": 1, "avg_cost": 10.0}],
+    }
+    sell = {
+        "trade_date": DAY,
+        "symbol": "AAPL",
+        "side": "sell",
+        "qty": 1,
+        "price": 10,
+        "fee": 0.99,
+    }
+    buy = {**sell, "trade_date": "2026-10-22", "side": "buy", "price": 8}
+    document = _document(
+        market="us",
+        effective_fee_model=US_FEES,
+        fills=[sell, buy],
+        end_state={
+            "cash": 1000.02,
+            "positions": [{"symbol": "AAPL", "qty": 1, "avg_cost": 8}],
+        },
+        nav_series=[
+            {"date": "2026-10-19", "cash": 1000, "position_value": 12, "nav": 1012},
+            {"date": DAY, "cash": 1009.01, "position_value": 0, "nav": 1009.01},
+            {
+                "date": "2026-10-21",
+                "cash": 1009.01,
+                "position_value": 0,
+                "nav": 1009.01,
+            },
+            {
+                "date": "2026-10-22",
+                "cash": 1000.02,
+                "position_value": 8,
+                "nav": 1008.02,
+            },
+        ],
+    )
+    assert _execute(document, initial)["reconciled"] is True
+    for row in document["nav_series"][1:3]:
+        row.update(position_value=500, nav=1509.01)
+    audit = _execute(document, initial)
+    assert audit["reconciled"] is False
+    assert [(i["code"], i["path"]) for i in audit["issues"]] == [
+        ("flat_position_value_mismatch", "nav_series[1].position_value"),
+        ("flat_position_value_mismatch", "nav_series[2].position_value"),
+    ]
+
 
 @pytest.mark.parametrize("residual", [0, 1, 100])
 def test_liquidated_position_cannot_reappear_in_end_state(residual) -> None:

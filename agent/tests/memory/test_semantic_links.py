@@ -220,3 +220,70 @@ class TestBm25Score:
         idf = compute_idf([query, doc])
         score = compute_bm25_score(query, doc, idf, avg_dl=2.0)
         assert score == 0.0
+
+
+# ---------------------------------------------------------------------------
+# A rewrite invalidates links scored against the old text (#2493)
+# ---------------------------------------------------------------------------
+
+
+class TestRewriteClearsStaleLinks:
+    """Links to and from a rewritten memory must not survive its old content."""
+
+    @pytest.fixture()
+    def memory(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        from src.config.accessor import reset_env_config
+        from src.memory.persistent import PersistentMemory
+
+        monkeypatch.setenv("VT_MEMORY_LINKS", "1")
+        reset_env_config()
+        yield PersistentMemory(memory_dir=tmp_path)
+        reset_env_config()
+
+    def test_rewrite_with_unrelated_content_drops_its_own_links(self, memory, tmp_path: Path) -> None:
+        memory.add("gamma", "postgres replication failover pooling runbook", "project",
+                   description="postgres replication runbook")
+        memory.add("alpha", "postgres replication failover pooling tuning notes", "project",
+                   description="postgres replication tuning")
+        assert SemanticLinker(tmp_path).load_relations(tmp_path / "project_alpha.md")
+
+        memory.add("alpha", "kubernetes ingress controller canary rollout", "project",
+                   description="kubernetes ingress canary")
+
+        assert not (tmp_path / "project_alpha.relations.json").exists()
+        assert [e.title for e in memory.find_relevant("kubernetes canary")] == ["alpha"]
+
+    def test_rewrite_drops_links_other_memories_hold_to_it(self, memory, tmp_path: Path) -> None:
+        memory.add("alpha", "postgres replication failover pooling tuning notes", "project",
+                   description="postgres replication tuning")
+        memory.add("delta", "postgres replication failover pooling checklist", "project",
+                   description="postgres replication checklist")
+        memory.add("gamma", "postgres replication failover pooling runbook", "project",
+                   description="postgres replication runbook")
+        gamma = tmp_path / "project_gamma.md"
+        assert any("alpha" in target for target, _ in SemanticLinker(tmp_path).load_relations(gamma))
+
+        memory.add("alpha", "kubernetes ingress controller canary rollout", "project",
+                   description="kubernetes ingress canary")
+
+        remaining = [target for target, _ in SemanticLinker(tmp_path).load_relations(gamma)]
+        assert remaining and not any("alpha" in target for target in remaining)
+        assert "alpha" not in [e.title for e in memory.find_relevant("postgres runbook")]
+
+    def test_rewrite_while_linking_is_off_still_drops_the_old_sidecar(
+        self, memory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from src.config.accessor import reset_env_config
+
+        memory.add("gamma", "postgres replication failover pooling runbook", "project",
+                   description="postgres replication runbook")
+        memory.add("alpha", "postgres replication failover pooling tuning notes", "project",
+                   description="postgres replication tuning")
+        assert (tmp_path / "project_alpha.relations.json").exists()
+
+        monkeypatch.setenv("VT_MEMORY_LINKS", "0")
+        reset_env_config()
+        memory.add("alpha", "kubernetes ingress controller canary rollout", "project",
+                   description="kubernetes ingress canary")
+
+        assert not (tmp_path / "project_alpha.relations.json").exists()

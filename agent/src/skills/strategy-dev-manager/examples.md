@@ -57,7 +57,7 @@ sdm_register(
     columns_required=["close"],
     decay_horizon=21,
     source_paper="Jegadeesh & Titman (1993)",
-    notes="Variant of Carhart momentum with explicit 1-month skip"
+    limitations="Close variant of academic_carhart_mom (IC 0.92); differs only by the explicit 1-month skip"
 )
 ```
 
