@@ -7,44 +7,25 @@ import sys
 from typing import Any
 
 from src.data_gateway.reads import managed_reader
-from src.trading.profiles import list_profiles, profile_by_id
+from src.trading.profiles import BUILTIN_PROFILES, list_profiles, profile_by_id
 from src.trading.types import TradingProfile
 
 RUNNER_CAPABILITY = "runner.manage.requires_mandate"
 
-#: Direct-SDK connectors (``broker_sdk`` transport) → their connector module.
-#: Each module exposes a uniform read interface (``build_config``, ``check_status``,
-#: ``get_account_snapshot``, ``get_positions``, ``get_open_orders``, ``get_quote``,
-#: ``get_historical_bars``).
-_SDK_CONNECTOR_MODULES = {
-    "mstock": "src.trading.connectors.mstock.sdk",
-    "openalgo": "src.trading.connectors.openalgo.sdk",
-    "tiger": "src.trading.connectors.tiger.sdk",
-    "longbridge": "src.trading.connectors.longbridge.sdk",
-    "alpaca": "src.trading.connectors.alpaca.sdk",
-    "okx": "src.trading.connectors.okx.sdk",
-    "binance": "src.trading.connectors.binance.sdk",
-    "futu": "src.trading.connectors.futu.sdk",
-    "dhan": "src.trading.connectors.dhan.sdk",
-    "shoonya": "src.trading.connectors.shoonya.sdk",
-    "zerodha": "src.trading.connectors.zerodha.sdk",
-    "kis": "src.trading.connectors.kis.sdk",
-    "upbit": "src.trading.connectors.upbit.sdk",
-    "toss": "src.trading.connectors.toss.sdk",
-    "trading212": "src.trading.connectors.trading212.sdk",
-    "mt5": "src.trading.connectors.mt5.sdk",
-    "etoro": "src.trading.connectors.etoro.sdk",
-}
+#: Only built-in broker SDK profiles select an SDK module. Operator-installed
+#: read-only plugins enter through their own transport.
+_SDK_CONNECTORS = frozenset(
+    profile.connector for profile in BUILTIN_PROFILES if profile.transport == "broker_sdk"
+)
 
 
 def _sdk_module(connector: str):
     """Import the SDK connector module for a ``broker_sdk`` connector key."""
     import importlib
 
-    path = _SDK_CONNECTOR_MODULES.get(connector)
-    if path is None:
+    if connector not in _SDK_CONNECTORS:
         raise ValueError(f"no SDK connector module for '{connector}'")
-    return importlib.import_module(path)
+    return importlib.import_module(f"src.trading.connectors.{connector}.sdk")
 
 
 #: Where each SDK connector declares which keys a per-call override may set.

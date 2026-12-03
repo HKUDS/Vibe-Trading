@@ -140,6 +140,8 @@ use a broker sandbox or local simulation. See each profile's notes and the
 
 <!-- END GENERATED broker-capability-matrix -->
 
+### Local read-only connectors
+
 Read-only connectors you install yourself stay outside the checkout, in `~/.vibe-trading/connectors/<name>/`: a `connector.json` manifest plus an `adapter.py` implementing `check_status` / `get_account_snapshot` / `get_positions`. A manifest declaring any write capability is rejected.
 
 ```bash
