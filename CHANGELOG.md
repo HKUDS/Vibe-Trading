@@ -5,6 +5,18 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added — 2026-11-27
+
+- **Exness Trader API connector** (hosted REST, no MT5 terminal, any OS):
+  API key plus per-request Ed25519 signing (verified against the portal's
+  published vector), Access Point discovery pinned to https Exness hosts with
+  redirects refused, and account/positions/orders/deals/candles/quote reads.
+  Read-only: the API has no paper environment and no demo/real discriminator,
+  so the connector ships only `exness-live-api-readonly`, its signed client
+  sends GETs only, and `place_order` / `cancel_order` refuse before any broker
+  request. The resolved Access Point is cached on disk (host only) to respect
+  the discovery rate limit. Broker connectors: 20 → **21**.
+
 ## [0.1.20] — 2026-12-02
 
 Rolls up 748 commits / 127 merged pull requests since 0.1.19, plus 28 pull

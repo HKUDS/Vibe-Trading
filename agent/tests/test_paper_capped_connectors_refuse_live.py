@@ -41,9 +41,10 @@ _PAPER_CAPPED = frozenset(
     }
 )
 
-# OpenAlgo's analyzer flag can change server-wide between requests. Both
+# OpenAlgo's analyzer flag can change server-wide between requests. Exness's
+# Trader API has no paper environment and no demo/real discriminator. Both
 # order entry points unconditionally refuse writes, including paper writes.
-_READONLY_ONLY = frozenset({"openalgo"})
+_READONLY_ONLY = frozenset({"openalgo", "exness"})
 
 # Brokers with a structural discriminator (host separation, demo flag, account
 # id format, trade environment). Live placement is allowed here, but only

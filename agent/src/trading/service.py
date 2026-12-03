@@ -34,6 +34,7 @@ _SDK_CONNECTOR_MODULES = {
     "trading212": "src.trading.connectors.trading212.sdk",
     "mt5": "src.trading.connectors.mt5.sdk",
     "etoro": "src.trading.connectors.etoro.sdk",
+    "exness": "src.trading.connectors.exness.sdk",
 }
 
 
@@ -411,6 +412,12 @@ def search_instruments(
                 config=_sdk_config(profile, module, overrides),
                 limit=limit,
             ),
+        )
+    if profile.connector == "exness" and profile.transport == "broker_sdk":
+        module = _sdk_module(profile.connector)
+        return _with_profile(
+            profile,
+            module.search_instruments(query, config=_sdk_config(profile, module, overrides), limit=limit),
         )
     if profile.connector != "etoro":
         return _unsupported_etoro(profile, "instruments.search")
