@@ -412,6 +412,32 @@ def _confirm_bench_all(n_total: int) -> bool:
     return reply in {"y", "yes"}
 
 
+def _split_universes(value: Any) -> list[str]:
+    """Split ``--universe`` on commas; drop blanks and repeats, keep the order."""
+    names = (part.strip() for part in str(value or "").split(","))
+    return list(dict.fromkeys(name for name in names if name))
+
+
+class _UniverseChoices:
+    """``choices`` for ``alpha bench --universe``: one known name or a comma list.
+
+    Iterating yields ``_UNIVERSE_CHOICES``, so ``--help`` and argparse's
+    "invalid choice" message read exactly as they do for a plain list, and a
+    single name is accepted or rejected exactly as before.
+    """
+
+    def __iter__(self):
+        return iter(_UNIVERSE_CHOICES)
+
+    def __contains__(self, value: object) -> bool:
+        if not isinstance(value, str):
+            return False
+        if "," not in value:
+            return value in _UNIVERSE_CHOICES
+        names = _split_universes(value)
+        return bool(names) and all(name in _UNIVERSE_CHOICES for name in names)
+
+
 def _zoo_for_id(reg: Registry, alpha_id: str | None) -> str:
     """Lookup an alpha's zoo (best-effort, returns '' on failure)."""
     if not alpha_id:
@@ -562,6 +588,10 @@ def cmd_alpha_bench(args: argparse.Namespace) -> int:
     Calls :func:`src.factors.bench_runner.run_bench` for the IC loop so we can
     stream Rich progress, then renders the HTML report via helpers imported
     from ``src.tools.alpha_bench_tool`` (we do NOT modify that module).
+
+    A comma list (``--universe sp500,csi300``) is handed to
+    :func:`src.factors.bench_parallel.run_parallel_bench` instead: one process
+    per universe and one JSON for the whole run.
     """
     _load_cli_env()
     try:
@@ -586,6 +616,28 @@ def cmd_alpha_bench(args: argparse.Namespace) -> int:
                 "only take effect with --strict."
             )
             return 1
+        universes = _split_universes(args.universe)
+        if len(universes) > 1:
+            unknown = [u for u in universes if u not in _UNIVERSE_CHOICES]
+            if unknown:
+                _err(
+                    f"alpha bench: unknown universe(s) {', '.join(unknown)} "
+                    f"(choose from {', '.join(_UNIVERSE_CHOICES)})."
+                )
+                return 2
+            if getattr(args, "strict", False):
+                _err(
+                    "alpha bench: --strict benches one universe at a time; pass a single --universe."
+                )
+                return 2
+        elif getattr(args, "out", None):
+            _err(
+                "alpha bench: --out is for comma-list runs; a single universe prints its result to stdout."
+            )
+            return 2
+        elif universes and universes[0] != args.universe:
+            # "sp500," or "sp500,sp500" names one universe: bench it as usual.
+            args.universe = universes[0]
         try:
             if getattr(args, "strict", False):
                 from src.factors.bench_runner_strict import run_bench_strict
@@ -650,6 +702,12 @@ def cmd_alpha_bench(args: argparse.Namespace) -> int:
         if n_target == 0:
             _err(f"alpha bench failed: no alphas registered under zoo={zoo!r}")
             return 1
+
+        # --- 2a. Several universes: one process each, one JSON for all ----- #
+        if len(universes) > 1:
+            from src.factors.bench_parallel import run_parallel_bench
+
+            return run_parallel_bench(args, universes)
 
         strict_banner = (
             " [strict: random control"
@@ -1081,8 +1139,12 @@ def add_subparser(subparsers: Any) -> argparse.ArgumentParser:
     p_bench.add_argument(
         "--universe",
         default="csi300",
-        choices=_UNIVERSE_CHOICES,
-        help=f"Universe (NIFTY 100: nifty100; default: csi300; one of {', '.join(_UNIVERSE_CHOICES)})",
+        choices=_UniverseChoices(),
+        help=(
+            f"Universe (NIFTY 100: nifty100; default: csi300; one of {', '.join(_UNIVERSE_CHOICES)}). "
+            "A comma list (e.g. csi300,sp500) benches each universe in its own "
+            "process and prints one JSON covering all of them"
+        ),
     )
     p_bench.add_argument(
         "--period",
@@ -1090,6 +1152,12 @@ def add_subparser(subparsers: Any) -> argparse.ArgumentParser:
         help="Period spec: YYYY-YYYY or YYYY-MM-DD/YYYY-MM-DD (e.g. 2020-2025)",
     )
     p_bench.add_argument("--top", type=int, default=20, help="Top-N alphas to keep (default: 20)")
+    p_bench.add_argument(
+        "--out",
+        default=None,
+        metavar="PATH",
+        help="Comma-list runs only: also write the JSON to PATH",
+    )
     p_bench.add_argument(
         "--horizon",
         type=_horizon_arg,
