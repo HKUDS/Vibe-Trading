@@ -196,13 +196,19 @@ def test_empty_first_summary_is_disclosed_as_degraded(tmp_path: Path) -> None:
         {"role": "user", "content": "tail filler " + ("t" * 29_900)},
         {"role": "assistant", "content": "tail filler " + ("u" * 29_900)},
     ]
-    messages = [{"role": "system", "content": "system prompt"}, *head_messages, *tail_messages]
+    messages = [
+        {"role": "system", "content": "system prompt"},
+        *head_messages,
+        *tail_messages,
+    ]
     llm = _CompactionLLM([""] * 6)
     agent = _build_agent(llm)
     trace = recorder_at(tmp_path / "trace")
 
     try:
-        agent._context_compactor.auto_compact(messages, tmp_path / "run", trace, iteration=1)
+        agent._context_compactor.auto_compact(
+            messages, tmp_path / "run", trace, iteration=1
+        )
     finally:
         trace.close()
 
