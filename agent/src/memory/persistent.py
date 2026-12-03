@@ -594,6 +594,7 @@ class PersistentMemory:
                     logger.warning(
                         "add(%s): lock timeout, best-effort write", stripped_name
                     )
+                rewrite = path.exists()
                 path.write_text(frontmatter, encoding="utf-8")
                 # path.relative_to(self._dir), not path.name: under
                 # VT_MEMORY_HIERARCHY the file lives at
@@ -605,10 +606,20 @@ class PersistentMemory:
                 index_key = path.relative_to(self._dir).as_posix()
                 self._update_index(stripped_name, index_key, description or stripped_name)
 
+                from src.memory.semantic_links import SemanticLinker, _tokenize_for_bm25
+                linker = SemanticLinker(self._dir)
+                # Links were scored against the old text, in both directions.
+                # Clear them whether or not linking is enabled now and before
+                # discovery can fail, so a rewrite never keeps a stale sidecar.
+                try:
+                    linker.remove_relations(path)
+                    if rewrite:
+                        linker.drop_links_to(path)
+                except Exception:
+                    logger.debug("stale semantic link cleanup failed", exc_info=True)
+
                 if get_env_config().memory.links_enabled:
                     try:
-                        from src.memory.semantic_links import SemanticLinker, _tokenize_for_bm25
-                        linker = SemanticLinker(self._dir)
                         all_entries = self._scan_entries()
                         new_entry = next((e for e in all_entries if e.path == path), None)
                         if new_entry:
