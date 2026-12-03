@@ -259,34 +259,6 @@ Historical dataset storage remains available in Settings and at
 `/history-storage`. No frontend interaction change is required for these
 existing consumers to use the gateway.
 
-### Whole-process soak (opt-in, live public network)
-
-```sh
-PYTHONPATH=agent python tools/gateway_soak.py --output /tmp/gateway-soak.json
-python tools/gateway_soak_report.py /tmp/gateway-soak.json
-# Optional plot, using the project's existing matplotlib dependency:
-python tools/gateway_soak_report.py /tmp/gateway-soak.json --plot /tmp/gateway-soak.png
-```
-
-The default run lasts about 30 minutes: three minutes warming data shapes,
-twelve two-minute fault/churn cycles, then three minutes idle. It starts and
-stops its own loopback-only child on port 8911 with a temporary cache. Keep that
-port free. No production fault endpoint is added. Test-only hooks abort real
-upstream WebSocket transports and refuse reconnect/source attempts inside the
-child; they never modify host networking. Recovery calls real public endpoints.
-
-The runner covers nine bar intervals (1m/5m/15m/30m/1H/4H/1D/1W/1M), US/HK/A-share
-bars, crypto quotes, full option snapshots across expirations, 2-day/1-year/5-year
-history windows, repeated SSE connect/disconnect and an intentionally unread
-subscriber. Reports retain counts, provenance summaries and process metrics;
-no market-price payload is saved. macOS reports RSS plus `proc_pid_rusage`
-physical footprint; Linux reports RSS. Production and ordinary soaks never force garbage collection. Optional
-`VIBE_GATEWAY_TRACE_DIR=/tmp/traces` records Python allocations and performs one
-explicit diagnostic-only GC control after the natural idle sample.
-Compare equivalent repeated workloads after warmup and observe the idle tail;
-a finite soak cannot establish a universal multi-day memory bound.
-
-
 ### Historical coverage and large requests
 
 `data._coverage` reports requested/observed bounds and whether returned rows were
@@ -430,18 +402,6 @@ support `resume`, `cancel`, `pin` and `rows` (up to 1,000 rows/page). No endpoin
 loads a whole five-year dataset into RAM. The completion manifest is not evidence
 of a backtest result; downstream analysis must consume and validate the rows.
 
-Live verification (queries the source again and reads every row without sampling):
-
-```sh
-PYTHONPATH=agent python tools/gateway_history_validate.py --root ~/.vibe-trading/datasets/history --job JOB_ID --output /tmp/history-verification.json
-```
-
-For separate synthetic capacity checks (no market data/network), run
-`PYTHONPATH=agent python tools/gateway_memory_pressure.py` for near-entry-limit
-subscription churn, or `python tools/gateway_capacity_probe.py --output /tmp/capacity.json`
-for a bounded DuckDB/Parquet feasibility experiment. The latter is not connected
-to the gateway; it does not establish provider history coverage.
-
 ### Reconnection memory and recovery
 
 Public WebSocket connections use one verified TLS context, disable compression
@@ -457,63 +417,6 @@ source whose last failure is at least that old. This prevents repeated outages
 from blocking a recovered network for the longest backoff window. Worker limits,
 request deadlines, same-key throttling and source identity remain enforced.
 Failures report source/stage/type without logging raw upstream bodies or secrets.
-
-### One-hour combined live test
-
-The opt-in harness below runs production HTTP/SSE routes and history downloads
-inside **one** isolated server process. It uses a fresh external directory, real
-upstreams and normal resource limits. Thirty 120-second fault cycles give at
-least one active hour, plus prewarming, probe time and a three-minute idle tail.
-The first download is ten SH/SZ equities, 2021-11-14 through 2026-11-13, at 5m;
-completed jobs are followed by 15m/30m/1H jobs so downloads continue throughout
-the active hour. It cancels the final unfinished job between chunks for idle
-measurement, retaining its verified prefix. No market data is written to Git.
-
-```sh
-PYTHONPATH=agent python tools/gateway_soak.py --history \
-  --history-dir ~/.vibe-trading/history-hour-test-NEW \
-  --cycles 30 --cycle-seconds 120 --warmup 120 --idle 180 \
-  --port 8912 --output /tmp/gateway-hour.json
-python tools/gateway_combined_report.py --input /tmp/gateway-hour.json \
-  --output /tmp/gateway-hour-summary.json --plot /tmp/gateway-hour.png
-```
-
-`--history-dir` must not already exist. Faults abort this child's real upstream
-WebSockets and BaoStock socket, and refuse source calls during simulated total
-outage; they do not disrupt the host network. After exhausted chunk retries, the
-legacy driver explicitly calls the production resume API. Its historical results
-do not establish autonomous recovery; the dedicated recovery probe below does. No forced GC or allocation
-profiler is enabled. macOS reports RSS, current/lifetime-peak physical footprint,
-CPU time, threads and file descriptors; caches are reported separately.
-
-Optional observers run alongside the same workload (the OS observer is macOS-only):
-
-```sh
-python tools/gateway_soak_observer.py --report /tmp/gateway-hour.json --output /tmp/gateway-os.json
-PYTHONPATH=agent python tools/gateway_route_benchmark.py --url http://127.0.0.1:8912 --soak /tmp/gateway-hour.json --output /tmp/gateway-routes.json
-python tools/gateway_stream_latency.py --url http://127.0.0.1:8912 --soak /tmp/gateway-hour.json --output /tmp/gateway-stream-latency.json
-```
-
-The route probe records requested and actual sources, so fallback does not count
-as success for the original source. The stream observer requires a newly fetched
-event after each network transition; replaying an old snapshot cannot establish
-recovery. HTTP and source timings distinguish cache hits, failed requests and
-source work. Reports retain only operational metadata, never price bodies.
-
-For the heavier admission/refresh/batch-scan test:
-
-```sh
-PYTHONPATH=agent python tools/gateway_scale_probe.py --port 8913 --hold 600 --output /tmp/gateway-scale.json
-```
-
-It checks default 16-topic admission, then configures 64 topics (32 stocks × two
-intervals) and submits the actual settled SH/SZ A-share inventory in eight-symbol
-batches. It reports missing data, busy responses and refresh errors as failures.
-It also exercises the existing separate market-ranking tool. Full-scan/refresh
-tests have encountered failures; a larger topic setting is not a guarantee
-of throughput or coverage. Cache defaults additionally cap entries at 256, and
-50 stocks × three intervals exceeds the current 64-topic configuration maximum.
-
 
 ## Scan scheduling and subscription capacity
 
@@ -579,24 +482,6 @@ most one child exists; its PID and physical footprint are exposed in status so
 memory monitoring must include it. Other compatible sources remain available.
 No cache or memory budget was raised to accommodate the child.
 
-Combined live validation (fresh history directory required):
-
-```sh
-PYTHONPATH=agent:tools python tools/gateway_soak.py --universe /tmp/real-universe.json \
-  --history --history-dir ~/.vibe-trading/history-combined-NEW \
-  --cycles 30 --cycle-seconds 120 --warmup 180 --idle 190 --port 8912 \
-  --output /tmp/combined-hour.json
-PYTHONPATH=agent python tools/gateway_soak_observer.py \
-  --report /tmp/combined-hour.json --output /tmp/combined-os.json
-```
-
-`real-universe.json` must come from `gateway_scale_probe.universe()`, never a
-synthetic symbol count. This mode keeps 64 topics subscribed, queues the entire
-SH/SZ inventory and downloads real five-year minute chunks in the same service.
-The observer samples the parent and actual child PIDs every 0.5 seconds. The
-harness retains all transport errors; its client retires idle HTTP connections
-before Uvicorn's five-second keep-alive timeout to avoid reuse/close races.
-
 History BaoStock transactions share one aggregate timeout (the existing
 `VIBE_TRADING_BAOSTOCK_TIMEOUT`, default 30 seconds) across lock admission,
 login, calendar/status/bar messages and logout. A cancellation is checked before
@@ -610,161 +495,3 @@ HTTP pacing respects the current acquisition deadline. A local pacing rejection
 is reported as capacity pressure, does not mark the source as network-down, and
 does not reserve a future request slot. Socket waits use the remaining budget;
 actual work still holds its source slot until it exits.
-
-### Automatic history recovery short probe
-
-```sh
-PYTHONPATH=agent:tools python tools/gateway_history_recovery_probe.py \
-  --history ~/.vibe-trading/history-recovery-NEW --fault /tmp/recovery-offline \
-  --calls /tmp/recovery-calls-NEW.jsonl --output /tmp/recovery-NEW.json \
-  --universe /tmp/real-universe.json
-```
-
-This starts two real five-year monthly datasets once, commits the first symbol,
-then injects a transport exception for the second. It restores transport after
-observing durable retry state and performs **no further resume calls**. The
-production scheduler must finish, preserve the first chunk's hash, and expose
-122 calendar-verified rows. During recovery, 64 topics and a 5,224-symbol scan
-queue provide background load; this short test intentionally cancels the scan
-rather than claiming full scan completion. No request budgets or resource limits
-are increased.
-
-### Application restart short probe
-
-```sh
-PYTHONPATH=agent:tools python tools/gateway_history_restart_probe.py \
-  --root ~/.vibe-trading/history-restart-NEW
-```
-
-Uses two fresh catalogs to test normal application shutdown and forced process
-termination. Each case interrupts real five-year monthly acquisition after a
-verified prefix, with another job queued and a third manually paused. The new
-process mounts the production gateway lifespan. The driver waits for completion
-by reading the catalog directly, so no history HTTP call initializes the service
-and no resume call can mask missing startup recovery. Started jobs must finish;
-paused and never-started jobs must make no source calls. No resource limits change.
-
-### Multi-year minute history across repeated restarts
-
-```sh
-PYTHONPATH=agent:tools python tools/gateway_minute_restart_probe.py \
-  --root ~/.vibe-trading/history-minute-restart-NEW \
-  --universe /tmp/real-universe.json
-```
-
-This bounded short probe downloads one complete five-year 5-minute series, with
-16 default-budget subscriptions (crypto WebSocket plus equity bars) and the real
-5,224-symbol scan queue alongside it. Four process restarts alternate normal
-shutdown and forced termination. A test-only post-fetch hold interrupts a chunk
-before it commits; such an unfinished chunk must be reacquired. Already committed
-chunks must retain their hashes and must not be fetched again. A second five-year
-job is started then manually paused and must remain dormant across every restart.
-No post-restart resume API calls are made. After completion, every HTTP row page
-is hashed and compared with a separate full-range calendar/daily-status and
-intraday-grid verification. Reports distinguish partial scan load from a complete
-scan, and interrupted attempts from repeated downloads of completed data.
-
-### Ten historical jobs with mixed load and manual pauses
-
-```sh
-PYTHONPATH=agent:tools python tools/gateway_ten_job_restart_probe.py \
-  --root ~/.vibe-trading/history-ten-restart-NEW \
-  --universe /tmp/real-universe.json
-```
-
-Submits ten separate five-year 5m jobs once, pauses a running job, an executor-
-queued job and a catalog-waiting job, then restarts with live subscriptions and
-scan load. All seven unpaused jobs must advance after every restart. It verifies
-every committed prefix against independent calendar/daily-status queries, checks
-prefix hashes and source calls for duplicate completed acquisition, and measures
-one active history fetch / at most four submitted futures. The short test is
-explicitly not a full download of all 610 planned chunks. No resource limits
-are raised and no client resume loop is used after restart.
-
-The ten-job probe also writes `scan-trace.jsonl` with per-source timing and
-per-batch returned identities/diagnostics (no price rows). A passing mixed report
-requires zero missing completed scan batches, zero scan retries and zero terminal
-scan failures at all phase checkpoints. In-flight requests interrupted by restart
-are distinguished from completed requests. The scan still does not certify a
-full 5,224-symbol pass during this short restart test.
-
-For a separate fault-injected scan with real fallback prices:
-
-```sh
-PYTHONPATH=agent:tools VIBE_TRADING_DATA_CACHE=0 python tools/gateway_scan_contention_probe.py \
-  --root ~/.vibe-trading/scan-contention-NEW
-```
-
-This simulates the observed blocked primary sources and an occupied BaoStock
-session, then fetches real Yahoo bars once within the unchanged default budgets.
-It labels this evidence separately from the all-real mixed restart run.
-
-
-### Complete universe with ten history jobs and live streams (macOS)
-
-```sh
-PYTHONPATH=agent:tools python tools/gateway_full_scan_probe.py \
-  --root ~/.vibe-trading/full-scan-NEW --universe /tmp/real-universe.json
-PYTHONPATH=agent:tools python tools/gateway_full_scan_report.py \
-  --root ~/.vibe-trading/full-scan-NEW --output /tmp/full-scan-report
-```
-
-The universe must contain the real 5,224-symbol dated snapshot. This fixed-date
-regression uses the November 2026 scan window and 2021..2026 five-year histories.
-It runs one server without restarts, samples OS parent/child footprint and RSS,
-keeps production resource limits/deadlines unchanged, then observes 180 seconds
-of idle cleanup and independently verifies retained historical prefixes. The
-experiment wall-clock cap is separate from the unchanged 15-second request
-budget. `passed` requires clean scan coverage without retries; memory trend and
-SSE source payload quality require separate assessment.
-
-If all ten historical jobs finish while the scan is still running, explicitly
-add another wave (no automatic replenishment service):
-
-```sh
-PYTHONPATH=agent:tools python tools/gateway_full_scan_wave.py \
-  --root ~/.vibe-trading/full-scan-NEW \
-  --start-date 2021-11-14 --end-date 2026-11-13
-```
-
-The helper refuses unfinished prior jobs and records transitions, retiring only
-completed test datasets when necessary to obey the existing 32-job catalog cap.
-These are new datasets for load, not resume requests for committed chunks.
-The report reconciles scan identities/batches against queue counters and separates
-historical fallback calls. Prior full-scan testing observed transient omissions,
-an unsupported older range and an unresolved memory increase.
-
-### Attribute memory before declaring a gateway leak
-
-Run each catalog replay in a fresh process against a **stopped** probe catalog:
-
-```sh
-PYTHONPATH=agent:tools python tools/gateway_memory_attribution_probe.py \
-  --root ~/.vibe-trading/full-scan-OLD --mode legacy
-# Repeat with --mode closed, --mode narrow, and --mode gateway-catalog.
-```
-
-These read-only controls separate unclosed observer SQLite connections, full
-catalog materialization, narrow observer queries and the production history
-status methods. They perform no network acquisition or forced garbage collection.
-The legacy mode deliberately reproduces the old test defect; it is not a gateway
-configuration.
-
-For a real mixed short test with ten five-year jobs, sixteen topics and a scan:
-
-```sh
-PYTHONPATH=agent:tools python tools/gateway_mixed_memory_probe.py \
-  --root ~/.vibe-trading/mixed-plain-NEW --universe /tmp/real-universe.json \
-  --mode plain
-# After completion, repeat in a fresh directory with --mode instrumented.
-```
-
-Defaults are four minutes of acquisition plus three minutes of idle cleanup.
-The plain child runs the gateway development entry directly, without a tracing
-wrapper or probe endpoint. The external controller records its own memory
-separately from the server process tree and writes samples incrementally. The
-instrumented variant adds bounded identity/call traces with explicitly closed
-SQLite reads. Both retain the same production limits, deadlines and scan retry
-policy, and independently verify retained historical prefixes after shutdown.
-A short scan is intentionally cancelled; it does not certify all 5,224 symbols.
-Do not overlap an independent upstream verifier with another live experiment.
