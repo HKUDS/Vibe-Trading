@@ -66,6 +66,10 @@
 
 ## 📰 新闻
 
+- **2026-12-03** 🛠️ **障碍期权、模拟盘与记忆修复；Alpha Zoo 统一基准池注册表**
+  波动率在 0.2% 及以下时，障碍期权价格不再溢出。模拟盘回放中被 OHLC 校验拒绝的日线不再计入净值和涨跌停基准价（含此类 K 线的回放会得到新的 K 线指纹），对账时空仓账本上的持仓市值会被拒绝。期权实验室的 JSON 导出与 CSV 导出一样校验已保存的备选策略，`sdm_register` 会保存传入的衰减周期，改写后的记忆会丢弃按旧内容计算的语义链接。 [#2500](https://github.com/HKUDS/Vibe-Trading/pull/2500) · [#2473](https://github.com/HKUDS/Vibe-Trading/issues/2473) · [#2465](https://github.com/HKUDS/Vibe-Trading/issues/2465) · [#2485](https://github.com/HKUDS/Vibe-Trading/issues/2485) · [#2493](https://github.com/HKUDS/Vibe-Trading/issues/2493)
+  Alpha Zoo 的基准池（沪深 300、标普 500、NIFTY 100、BTC-USDT）在一个注册表里声明一次，工具、REST API、CLI、运行器和网页表单都从这里读取。基准测试和对比表单只列出服务器提供的基准池，并拒绝单资产基准池，旧链接或已保存的草稿也一样。 [#2500](https://github.com/HKUDS/Vibe-Trading/pull/2500) · [#2428](https://github.com/HKUDS/Vibe-Trading/issues/2428)
+
 - **2026-12-02** 🚀 **v0.1.20 发布**（[发布说明](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.20)，`pip install -U vibe-trading-ai`）：重建 Agent 内核——每个会话是一个可回放的 `thread.jsonl`，后续追问能看到之前的工具调用和结果；运行中发送的消息会排队而不是被拒绝，会话可以分叉、按需压缩或单独指定模型。回答不再被 grounding 门槛改写或删数。另有支持续传历史数据集的本地行情网关、基于已完成回测的研究实验室成本与滚动验证研究、期权实验室的隐含波动率曲面与策略对比、台股回测、欧洲与日本上市证券的行情数据、NIFTY 100 基准，以及作为第 20 个券商连接器的 OpenAlgo（只读）。首次启动前请备份 `~/.vibe-trading/sessions`；基准、RSI/布林带和 Alpha Zoo 的结果会有意发生变化。共 127 个合并的 PR，另有 28 个经维护者提交合入，来自 35 位贡献者（[CHANGELOG](CHANGELOG.md)）。
 
 - **2026-12-01** 🛠️ **SEC 披露文件摘录与研究可靠性修复** — `get_sec_filings` 可以按指定文件或章节分页读取 EDGAR 正文摘录，并附原文链接。`get_fundamentals` 会返回支持的字段，并指出无法识别的字段。 [#2406](https://github.com/HKUDS/Vibe-Trading/pull/2406) · [#2414](https://github.com/HKUDS/Vibe-Trading/pull/2414)
@@ -73,12 +77,12 @@
   研究实验室跨夏令时回放冻结数据时保留源时区，期权回测按标的交易日历解释只填了日期的到期日。本地 CSV 保留时间戳精度不同的 K 线，CCXT 永续合约命中缓存时仍会校验本次请求的维持保证金档位。 [#2402](https://github.com/HKUDS/Vibe-Trading/pull/2402) · [#2444](https://github.com/HKUDS/Vibe-Trading/pull/2444) · [#2331](https://github.com/HKUDS/Vibe-Trading/pull/2331) · [#2399](https://github.com/HKUDS/Vibe-Trading/pull/2399)
   时变因子权重按观测时间计算。Risk X-Ray 将首个共同收盘日作为初始回撤的起点，并从收益样本中排除零权重标的。RSI 使用 Wilder 的简单均值作为初始值，布林带使用总体标准差，相关密度缺失时保留原有状态。Alpha Zoo 的可用性报告会标明 NIFTY 100 使用当前成分股名单。 [#2418](https://github.com/HKUDS/Vibe-Trading/pull/2418) · [#2415](https://github.com/HKUDS/Vibe-Trading/pull/2415) · [#2429](https://github.com/HKUDS/Vibe-Trading/pull/2429) · [#2393](https://github.com/HKUDS/Vibe-Trading/pull/2393) · [#2395](https://github.com/HKUDS/Vibe-Trading/pull/2395) · [#2407](https://github.com/HKUDS/Vibe-Trading/pull/2407)
 
+<details>
+<summary>更早的新闻</summary>
+
 - **2026-11-30** 🛠️ **Stooq 移出美股默认数据源，另有回测、期权与 Agent 修复** — stooq.com 现在对所有脚本请求返回 JavaScript 验证页而不是 CSV，因此美股数据在 Yahoo 之后直接回落到 Sina，每周的数据源健康检查也不再探测 Stooq。显式指定 `source="stooq"` 仍然可用。[#2442](https://github.com/HKUDS/Vibe-Trading/pull/2442)
   运行详情的因子归因保留基准的开盘 bar 收益，期权实验室的策略对比保留共享的股票持仓。NIFTY 100 的数据可用性契约现在报告 NSE、INR 和 Asia/Kolkata。`get_sec_filings` 遵守请求的分页大小，RSSHub 事件打分能识别紧挨弯引号和破折号的情绪词。[#2432](https://github.com/HKUDS/Vibe-Trading/pull/2432) · [#2434](https://github.com/HKUDS/Vibe-Trading/pull/2434) · [#2397](https://github.com/HKUDS/Vibe-Trading/pull/2397) · [#2405](https://github.com/HKUDS/Vibe-Trading/pull/2405) · [#2392](https://github.com/HKUDS/Vibe-Trading/pull/2392)
   开启 FTS 索引时，记忆搜索会保留西里尔、阿拉伯和希伯来文查询词。只读工具在写入之后会重新执行，不再返回过期结果；最后一轮的空回复会多获得一次给出最终答案的机会。 [#2424](https://github.com/HKUDS/Vibe-Trading/pull/2424) · [#2411](https://github.com/HKUDS/Vibe-Trading/pull/2411) · [#2423](https://github.com/HKUDS/Vibe-Trading/pull/2423)
-
-<details>
-<summary>更早的新闻</summary>
 
 - **2026-11-29** **聊天代码保留与指标标签修复** — LaTeX 归一化不再改写多反引号或跨行的行内代码。代码围栏按起始标记的长度匹配，只有独占一行的结束围栏才能闭合；流式输出中尚未闭合的代码围栏仍会得到保护。
   中英文指标标签只读取已声明的条目，`constructor`、`toString` 等未知键保持为可读字符串。交易与执行逻辑未改动。 [#2425](https://github.com/HKUDS/Vibe-Trading/pull/2425)

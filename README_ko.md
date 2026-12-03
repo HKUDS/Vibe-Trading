@@ -66,6 +66,10 @@
 
 ## 📰 뉴스
 
+- **2026-12-03** 🛠️ **배리어 옵션·모의 거래·메모리 수정, Alpha Zoo 유니버스 레지스트리 단일화**
+  변동성이 0.2% 이하여도 배리어 옵션 가격이 오버플로하지 않습니다. 모의 거래 리플레이는 OHLC 검사에서 거부된 일봉을 NAV와 가격 제한 기준가에서 제외하며(해당 리플레이는 새 봉 지문을 받습니다), 대사 시 포지션이 없는 원장의 포지션 평가액을 거부합니다. Options Lab JSON 내보내기는 CSV 내보내기처럼 저장된 대안 전략을 검증하고, `sdm_register`는 전달된 감쇠 기간을 저장하며, 다시 쓴 메모리는 이전 내용으로 계산된 시맨틱 링크를 버립니다. [#2500](https://github.com/HKUDS/Vibe-Trading/pull/2500) · [#2473](https://github.com/HKUDS/Vibe-Trading/issues/2473) · [#2465](https://github.com/HKUDS/Vibe-Trading/issues/2465) · [#2485](https://github.com/HKUDS/Vibe-Trading/issues/2485) · [#2493](https://github.com/HKUDS/Vibe-Trading/issues/2493)
+  Alpha Zoo 유니버스(CSI 300, S&P 500, NIFTY 100, BTC-USDT)는 레지스트리 한 곳에서 한 번만 선언되며 도구, REST API, CLI, 러너, 웹 양식이 모두 이를 읽습니다. 벤치마크와 비교 양식은 서버가 제공하는 유니버스만 보여 주고, 단일 자산 유니버스는 오래된 링크나 저장된 초안에서 와도 거부합니다. [#2500](https://github.com/HKUDS/Vibe-Trading/pull/2500) · [#2428](https://github.com/HKUDS/Vibe-Trading/issues/2428)
+
 - **2026-12-02** 🚀 **v0.1.20 출시**([릴리스 노트](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.20), `pip install -U vibe-trading-ai`): 에이전트 커널을 재구축했습니다. 각 세션은 재생 가능한 하나의 `thread.jsonl`이므로 후속 질문에서도 이전 도구 호출과 결과를 볼 수 있습니다. 실행 중에 보낸 메시지는 거부되지 않고 대기열에 들어가며, 세션을 분기하거나 필요할 때 압축하거나 세션별 모델을 지정할 수 있습니다. 답변이 더 이상 grounding 게이트에 의해 재작성되거나 가려지지 않습니다. 또한 이어서 받을 수 있는 과거 데이터셋을 갖춘 로컬 시장 데이터 게이트웨이, 완료된 백테스트에 대한 Research Lab 비용 분석과 워크포워드 검증, Options Lab 내재변동성 곡면과 전략 비교, 대만 주식 백테스트, 유럽·일본 상장 종목의 시장 데이터, NIFTY 100 벤치마크, 20번째 브로커 커넥터인 OpenAlgo(읽기 전용)를 추가했습니다. 처음 시작하기 전에 `~/.vibe-trading/sessions`를 백업하세요. 벤치마크, RSI/볼린저 밴드, Alpha Zoo 결과는 의도적으로 달라집니다. 병합된 풀 리퀘스트 127개와 메인테이너 커밋으로 반영된 28개이며 기여자는 35명입니다([CHANGELOG](CHANGELOG.md)).
 
 - **2026-12-01** 🛠️ **SEC 공시 본문 발췌와 리서치 안정성 개선** — `get_sec_filings`는 지정한 EDGAR 공시 또는 항목의 본문 발췌문을 원문 링크와 함께 페이지로 나누어 반환합니다. `get_fundamentals`는 지원하는 필드의 데이터를 반환하고 인식할 수 없는 필드를 알려 줍니다. [#2406](https://github.com/HKUDS/Vibe-Trading/pull/2406) · [#2414](https://github.com/HKUDS/Vibe-Trading/pull/2414)
@@ -73,12 +77,12 @@
   Research Lab은 일광 절약 시간 전환을 가로질러 동결 데이터를 재생할 때 원본 시간대를 유지합니다. 옵션 백테스트에서 날짜만 지정한 만기일은 기초자산의 거래 달력으로 해석합니다. 로컬 CSV는 타임스탬프 정밀도가 다른 봉을 보존하며, CCXT 무기한 계약은 캐시 적중 시에도 현재 요청의 유지 증거금 구간을 검증합니다. [#2402](https://github.com/HKUDS/Vibe-Trading/pull/2402) · [#2444](https://github.com/HKUDS/Vibe-Trading/pull/2444) · [#2331](https://github.com/HKUDS/Vibe-Trading/pull/2331) · [#2399](https://github.com/HKUDS/Vibe-Trading/pull/2399)
   시변 팩터 가중치는 관측 시각 순서대로 계산합니다. Risk X-Ray는 첫 공통 종가를 초반 낙폭의 시작점으로 삼고, 가중치가 0인 종목을 수익률 표본에서 제외합니다. RSI는 Wilder 방식의 단순이동평균으로 시작하고 볼린저 밴드는 모표준편차를 사용합니다. 밀도 관측이 없는 봉에서는 레짐을 유지합니다. Alpha Zoo는 NIFTY 100이 현재 구성 종목을 사용한다고 표시합니다. [#2418](https://github.com/HKUDS/Vibe-Trading/pull/2418) · [#2415](https://github.com/HKUDS/Vibe-Trading/pull/2415) · [#2429](https://github.com/HKUDS/Vibe-Trading/pull/2429) · [#2393](https://github.com/HKUDS/Vibe-Trading/pull/2393) · [#2395](https://github.com/HKUDS/Vibe-Trading/pull/2395) · [#2407](https://github.com/HKUDS/Vibe-Trading/pull/2407)
 
+<details>
+<summary>이전 뉴스</summary>
+
 - **2026-11-30** 🛠️ **Stooq를 미국 주식 기본 경로에서 제외, 백테스트·옵션·Agent 수정** — stooq.com이 모든 스크립트 요청에 CSV 대신 JavaScript 확인 페이지를 반환하므로, 미국 주식은 Yahoo 다음에 바로 Sina로 넘어가고 주간 데이터 소스 상태 점검도 더 이상 Stooq를 확인하지 않습니다. `source="stooq"`를 명시하면 계속 사용할 수 있습니다. [#2442](https://github.com/HKUDS/Vibe-Trading/pull/2442)
   Run Detail의 팩터 기여도 분석은 벤치마크의 시가 bar 수익률을 유지하고, Options Lab 비교는 공유 주식 포지션을 유지합니다. NIFTY 100 데이터 가용성 계약은 NSE, INR, Asia/Kolkata를 보고합니다. `get_sec_filings`는 요청한 페이지 크기를 따르고, RSSHub 이벤트 점수는 둥근 따옴표와 대시 옆의 감성 단어도 셉니다. [#2432](https://github.com/HKUDS/Vibe-Trading/pull/2432) · [#2434](https://github.com/HKUDS/Vibe-Trading/pull/2434) · [#2397](https://github.com/HKUDS/Vibe-Trading/pull/2397) · [#2405](https://github.com/HKUDS/Vibe-Trading/pull/2405) · [#2392](https://github.com/HKUDS/Vibe-Trading/pull/2392)
   FTS 인덱스를 쓰는 메모리 검색은 키릴·아랍·히브리 문자 검색어를 유지합니다. 읽기 전용 도구는 쓰기 이후 다시 실행되어 오래된 결과를 반환하지 않으며, 마지막 반복의 빈 응답에는 최종 답변을 위한 기회가 한 번 더 주어집니다. [#2424](https://github.com/HKUDS/Vibe-Trading/pull/2424) · [#2411](https://github.com/HKUDS/Vibe-Trading/pull/2411) · [#2423](https://github.com/HKUDS/Vibe-Trading/pull/2423)
-
-<details>
-<summary>이전 뉴스</summary>
 
 - **2026-11-29** **채팅 코드 보존 및 지표 라벨 수정** — LaTeX 정규화가 여러 백틱이나 줄바꿈을 포함한 인라인 코드를 변경하지 않습니다. 코드 펜스는 시작 표시의 길이를 따르며 독립된 줄의 종료 펜스에서만 닫힙니다. 스트리밍 중 아직 닫히지 않은 펜스도 보호됩니다.
   영어와 중국어 지표 라벨은 정의된 항목만 조회하므로 `constructor`, `toString` 같은 알 수 없는 키는 읽을 수 있는 문자열로 유지됩니다. 거래 및 실행 로직은 변경하지 않았습니다. [#2425](https://github.com/HKUDS/Vibe-Trading/pull/2425)
