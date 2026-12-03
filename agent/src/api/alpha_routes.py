@@ -135,32 +135,13 @@ def _known_bench_universe(value: str) -> str:
     Raises:
         ValueError: The key is not registered.
     """
-    from src.factors.universes import BENCH_UNIVERSES
+    from src.factors.universes.registry import BENCH_UNIVERSES
 
     if value not in BENCH_UNIVERSES:
         raise ValueError(
             f"unknown universe {value!r}; expected one of {sorted(BENCH_UNIVERSES)}"
         )
     return value
-
-
-def _describe_universe_field(schema: dict[str, Any]) -> None:
-    """Fill the OpenAPI description of a ``universe`` field from the registry.
-
-    Called by pydantic when the JSON schema is generated, so the registry is
-    imported only when ``/openapi.json`` is built.
-
-    Args:
-        schema: The field's JSON schema, updated in place.
-    """
-    from src.factors.universes import BENCH_UNIVERSES, panel_universe_keys, single_asset_keys
-
-    panels = [f"{key} ({BENCH_UNIVERSES[key].label})" for key in panel_universe_keys()]
-    listed = ", ".join(panels[:-1]) + (", or " if len(panels) > 1 else "") + panels[-1]
-    schema["description"] = (
-        f"Benchmark panel: {listed}. "
-        f"{', '.join(single_asset_keys())} is single-asset and rejected."
-    )
 
 
 def _reject_single_asset(universe: str) -> None:
@@ -172,7 +153,7 @@ def _reject_single_asset(universe: str) -> None:
     Raises:
         HTTPException: 400 when the universe has no cross-section.
     """
-    from src.factors.universes import BENCH_UNIVERSES
+    from src.factors.universes.registry import BENCH_UNIVERSES
 
     spec = BENCH_UNIVERSES[universe]
     if spec.single_asset:
@@ -221,7 +202,8 @@ class BenchRequest(BaseModel):
     zoo: str = Field(..., min_length=1, max_length=64)
     request_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
     universe: str = Field(
-        ..., min_length=1, max_length=64, json_schema_extra=_describe_universe_field
+        ..., min_length=1, max_length=64,
+        description="Bench universe key; GET /alpha/readiness lists them and whether each can run.",
     )
     period: str = Field(..., min_length=4, max_length=32)
     top: int = Field(20, ge=1, le=500)
@@ -248,7 +230,8 @@ class CompareRequest(BaseModel):
     alpha_ids: list[str] = Field(..., min_length=2, max_length=50)
     request_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
     universe: str = Field(
-        ..., min_length=1, max_length=64, json_schema_extra=_describe_universe_field
+        ..., min_length=1, max_length=64,
+        description="Bench universe key; GET /alpha/readiness lists them and whether each can run.",
     )
     period: str = Field(..., min_length=4, max_length=32)
     sort: str = Field("ir", min_length=1, max_length=32)
@@ -462,7 +445,7 @@ def register_alpha_routes(
     async def alpha_readiness():
         """Report configuration and mathematical prerequisites without network probes."""
         from src.factors.registry import get_default_registry
-        from src.factors.universes import readiness_map
+        from src.factors.universes.registry import readiness_map
 
         registry = get_default_registry()
         return {
@@ -499,7 +482,7 @@ def register_alpha_routes(
                 detail=f"unknown theme {theme!r}; expected one of {sorted(_VALID_THEMES)}",
             )
         if universe is not None:
-            from src.factors.universes import metadata_aliases
+            from src.factors.universes.registry import metadata_aliases
 
             universe = metadata_aliases().get(universe, universe)
         if universe is not None and universe not in _VALID_UNIVERSES:

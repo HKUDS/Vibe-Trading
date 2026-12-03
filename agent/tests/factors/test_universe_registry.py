@@ -10,11 +10,10 @@ import pandas as pd
 import pytest
 
 from src.api.alpha_routes import BenchRequest
-from src.factors.universes import (
+from src.factors.universes.spec import BenchUniverse, ColumnSource
+from src.factors.universes.registry import (
     BENCH_UNIVERSES,
     FUNDAMENTAL_PREFIX,
-    BenchUniverse,
-    ColumnSource,
     enrich_panel,
     fundamental_exclusion_error,
     fundamental_keys,
@@ -67,9 +66,9 @@ def test_readiness_is_read_where_the_module_reads_it(monkeypatch: pytest.MonkeyP
     rows = readiness_map()
 
     assert list(rows) == list(BENCH_UNIVERSES)
-    assert rows["csi300"] == {"ready": False, "reason": "tushare_token_missing"}
-    assert rows["sp500"] == {"ready": True, "reason": "public_data"}
-    assert rows["btc-usdt"] == {"ready": False, "reason": "single_asset"}
+    assert rows["csi300"] == {"ready": False, "reason": "tushare_token_missing", "metadata_tag": "equity_cn"}
+    assert rows["sp500"] == {"ready": True, "reason": "public_data", "metadata_tag": "equity_us"}
+    assert rows["btc-usdt"] == {"ready": False, "reason": "single_asset", "metadata_tag": "crypto"}
     assert rows["nifty100"]["ready"] is True
 
 
@@ -92,20 +91,6 @@ def test_get_panel_universe_rejects_single_asset_and_unknown_keys() -> None:
         get_panel_universe("hsi")
 
 
-def test_default_cache_key_is_key_and_window() -> None:
-    assert BENCH_UNIVERSES["sp500"].cache_key("2024-01-01", "2024-12-31") == "sp500_2024-01-01_2024-12-31"
-
-
-@dataclasses.dataclass(frozen=True)
-class _RosterUniverse(BenchUniverse):
-    """A universe whose roster version belongs in the cache identity."""
-
-    roster: str = "r1"
-
-    def cache_key(self, start: str, end: str) -> str:
-        return f"{self.key}_{self.roster}_{start}_{end}"
-
-
 def test_a_new_universe_with_its_own_fundamentals_needs_no_surface_edits(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -124,7 +109,7 @@ def test_a_new_universe_with_its_own_fundamentals_needs_no_surface_edits(
         loads.append((start, end))
         return _panel()
 
-    hk = _RosterUniverse(
+    hk = BenchUniverse(
         key="hk_panel",
         label="HK panel",
         metadata_tag="equity_hk",
@@ -136,7 +121,7 @@ def test_a_new_universe_with_its_own_fundamentals_needs_no_surface_edits(
     monkeypatch.setattr(alpha_bench_tool, "get_runtime_root", lambda: tmp_path)
 
     assert "hk_panel" in panel_universe_keys()
-    assert readiness_map()["hk_panel"] == {"ready": True, "reason": "public_data"}
+    assert readiness_map()["hk_panel"] == {"ready": True, "reason": "public_data", "metadata_tag": "equity_hk"}
     assert metadata_aliases()["hk_panel"] == "equity_hk"
     assert fundamental_keys() == ["sp500", "hk_panel"]
     assert fundamental_source_note() == "SEC US filings / HKEX filings (sp500, hk_panel)"
@@ -150,9 +135,9 @@ def test_a_new_universe_with_its_own_fundamentals_needs_no_surface_edits(
     assert attached == [["fund:roe"]]
     assert "fund:roe" in enriched and "val:pe_ttm" not in enriched
 
-    # The universe's own cache key names the file; the second load is a hit.
+    # The panel is cached under its key and window; the second load is a hit.
     assert loads == [("2024-01-01", "2024-12-31")]
-    assert (tmp_path / "cache" / "hk_panel_r1_2024-01-01_2024-12-31.pkl").is_file()
+    assert (tmp_path / "cache" / "hk_panel_2024-01-01_2024-12-31.pkl").is_file()
     alpha_bench_tool._load_universe_panel("hk_panel", "2024-2024")
     assert loads == [("2024-01-01", "2024-12-31")]
 

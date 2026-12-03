@@ -68,7 +68,11 @@ except Exception:  # pragma: no cover — rich is a project dep, fallback only
 from src.factors.compare_runner import SORT_KEYS as _COMPARE_SORT_KEYS, compare_alphas
 from src.factors.registry import Registry, RegistryError
 from src.factors.research_contract import RESEARCH_MODES, RESEARCH_STAGES
-from src.factors.universes import DEFAULT_BENCH_UNIVERSE, metadata_aliases, panel_universe_keys
+from src.factors.universes.registry import (
+    DEFAULT_BENCH_UNIVERSE,
+    metadata_aliases,
+    panel_universe_keys,
+)
 
 
 # Resolve repo root once: this file lives at

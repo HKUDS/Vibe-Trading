@@ -16,7 +16,7 @@ from typing import Any
 
 from src.agent.tools import BaseTool
 from src.factors.compare_runner import SORT_KEYS, compare_alphas
-from src.factors.universes import (
+from src.factors.universes.registry import (
     FUNDAMENTAL_PREFIX,
     fundamental_keys,
     panel_universe_keys,

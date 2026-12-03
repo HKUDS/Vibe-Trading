@@ -6,8 +6,8 @@ const mock = vi.hoisted(() => ({ job: vi.fn(), submit: vi.fn(), list: vi.fn(), d
 vi.mock("@/hooks/useAlphaJob", () => ({ useAlphaJob: mock.job }));
 vi.mock("@/hooks/useChartLifecycle", () => ({ useChartLifecycle: vi.fn() }));
 vi.mock("@/lib/api", () => ({ api: { getAlphaReadiness: mock.readiness, listAlphas: mock.list, getAlpha: mock.detail } }));
-const READINESS = { universes: { csi300: { ready: false, reason: "tushare_token_missing" }, sp500: { ready: true, reason: "public_data" }, nifty100: { ready: true, reason: "public_data" }, "btc-usdt": { ready: false, reason: "single_asset" } }, zoo_counts: { alpha101: 101 } };
-const SINGLE_ASSET = "BTC-USDT is one asset; cross-sectional IC needs a stock universe. Choose CSI 300, S&P 500, or NIFTY 100.";
+const READINESS = { universes: { csi300: { ready: false, reason: "tushare_token_missing", metadata_tag: "equity_cn" }, sp500: { ready: true, reason: "public_data", metadata_tag: "equity_us" }, nifty100: { ready: true, reason: "public_data", metadata_tag: "equity_in" }, "btc-usdt": { ready: false, reason: "single_asset", metadata_tag: "crypto" } }, zoo_counts: { alpha101: 101 } };
+const SINGLE_ASSET = "BTC-USDT (Crypto) is one asset; cross-sectional IC needs a stock universe. Choose one of the stock universes.";
 const COMPARE_DRAFT = "alpha-compare:alpha101_001, alpha101_002";
 beforeEach(() => {
   for (const key of ["alpha-bench:alpha101:alpha101_001", "alpha-bench:alpha101:", "alpha-browse", COMPARE_DRAFT]) clearAnalysisState(key);
@@ -102,6 +102,14 @@ it.each([
   expect(screen.getByText("Selected factor: alpha101_001. Only this factor will be evaluated.")).toBeInTheDocument();
 });
 
+it("maps detail metadata through readiness, so a new benchmark needs no frontend table", async () => {
+  mock.readiness.mockResolvedValue({ universes: { ...READINESS.universes, hk_panel: { ready: true, reason: "public_data", metadata_tag: "equity_hk" } }, zoo_counts: { alpha101: 101 } });
+  mock.detail.mockResolvedValue({ status: "ok", alpha: { id: "alpha101_001", zoo: "alpha101", meta: { universe: ["equity_kr", "equity_hk"] } }, source_code: "# synthetic detail fixture" });
+  renderAt("/alpha-zoo/alpha101_001");
+  fireEvent.click(await screen.findByRole("button", { name: "Evaluate this factor" }));
+  expect(await screen.findByLabelText("Universe")).toHaveValue("hk_panel");
+});
+
 it("uses the translated NIFTY 100 label in completed benchmark results", async () => {
   mock.job.mockReturnValue({ ...mock.job(), status: "done", request: { universe: "nifty100", period: "2024-2025" }, result: { alive: 1, reversed: 0, dead: 0, n_alphas_tested: 1, top5_by_ir: [], dead_examples: [], by_theme: {} } });
   renderAt("/alpha-zoo/bench?universe=nifty100");
@@ -110,7 +118,7 @@ it("uses the translated NIFTY 100 label in completed benchmark results", async (
 });
 
 it("lists exactly the universes the readiness endpoint returns, in its order", async () => {
-  mock.readiness.mockResolvedValue({ universes: { sp500: { ready: true, reason: "public_data" }, hk_panel: { ready: true, reason: "public_data" } }, zoo_counts: { alpha101: 101 } });
+  mock.readiness.mockResolvedValue({ universes: { sp500: { ready: true, reason: "public_data", metadata_tag: "equity_us" }, hk_panel: { ready: true, reason: "public_data", metadata_tag: "equity_hk" } }, zoo_counts: { alpha101: 101 } });
   renderAt("/alpha-zoo/bench?universe=sp500");
   expect(await screen.findByRole("option", { name: "hk_panel" })).toBeEnabled();
   expect(optionValues(screen.getByLabelText("Universe"))).toEqual(["sp500", "hk_panel"]);
@@ -160,11 +168,11 @@ it("blocks a linked universe the server does not offer", async () => {
 });
 
 it("refuses any universe readiness marks single-asset, not only btc-usdt", async () => {
-  mock.readiness.mockResolvedValue({ universes: { ...READINESS.universes, "eth-usdt": { ready: false, reason: "single_asset" } }, zoo_counts: { alpha101: 101 } });
+  mock.readiness.mockResolvedValue({ universes: { ...READINESS.universes, "eth-usdt": { ready: false, reason: "single_asset", metadata_tag: "crypto" } }, zoo_counts: { alpha101: 101 } });
   renderAt("/alpha-zoo/bench?universe=eth-usdt");
   expect(await screen.findByRole("option", { name: "eth-usdt" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Run benchmark" }));
-  expect(mock.setFormError).toHaveBeenCalledTimes(1);
+  expect(mock.setFormError).toHaveBeenCalledWith("eth-usdt is one asset; cross-sectional IC needs a stock universe. Choose one of the stock universes.");
   expect(mock.submit).not.toHaveBeenCalled();
 });
 

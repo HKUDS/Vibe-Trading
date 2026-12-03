@@ -65,7 +65,7 @@ from src.factors.registry import (
 )
 from src.factors.data_availability import build_availability_contract
 from src.factors.research_contract import build_bench_research_contract
-from src.factors.universes import (
+from src.factors.universes.registry import (
     enrich_panel,
     fundamental_exclusion_error,
     split_supported_alphas,
@@ -350,7 +350,7 @@ def run_bench_strict(
 
     Args:
         zoo: Zoo id (e.g. ``alpha101``, ``gtja191``, ``qlib158``, ``academic``).
-        universe: Panel universe key from ``src.factors.universes.BENCH_UNIVERSES``.
+        universe: Panel universe key from ``src.factors.universes.registry.BENCH_UNIVERSES``.
         period: ``YYYY-YYYY`` or ``YYYY-MM-DD/YYYY-MM-DD``.
         random_control: ``True`` builds same-universe random controls per
             alpha (recommended). ``False`` is allowed but **must** be passed

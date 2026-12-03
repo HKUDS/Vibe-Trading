@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.factors.universes import split_supported_alphas
+from src.factors.universes.registry import split_supported_alphas
 
 _SPECS = {
     "fund_us": {"columns_required": ["fund:roe"], "theme": ["quality"], "formula_latex": ""},

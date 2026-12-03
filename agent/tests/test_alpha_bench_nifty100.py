@@ -12,7 +12,8 @@ import requests
 
 import src.market_data as market_data
 import src.tools.alpha_bench_tool as tool
-from src.factors.universes import BENCH_UNIVERSES, nifty100
+from src.factors.universes import nifty100
+from src.factors.universes.registry import BENCH_UNIVERSES
 from backtest.engines._market_hooks import _detect_market
 from backtest.loaders.yfinance_loader import _to_yfinance_symbol
 

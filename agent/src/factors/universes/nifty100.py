@@ -309,23 +309,14 @@ def load_panel(start: str, end: str) -> dict[str, Any]:
     return panel
 
 
-def readiness() -> dict[str, Any]:
-    """Report readiness: public data whose availability is checked at run time.
-
-    Returns:
-        The ``/alpha/readiness`` row, with a survivorship description.
-    """
-    return {
-        "ready": True,
-        "reason": "public_data",
-        "description": "NIFTY 100 (NSE), current constituents; survivorship-biased. Source availability is checked at run time.",
-    }
-
-
 UNIVERSE = BenchUniverse(
     key="nifty100",
     label="NIFTY 100",
     metadata_tag="equity_in",
-    readiness=readiness,
+    readiness=lambda: {
+        "ready": True,
+        "reason": "public_data",
+        "description": "NIFTY 100 (NSE), current constituents; survivorship-biased. Source availability is checked at run time.",
+    },
     load=load_panel,
 )

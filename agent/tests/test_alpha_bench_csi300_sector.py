@@ -19,7 +19,8 @@ import pandas as pd
 import pytest
 
 from src.config.accessor import reset_env_config
-from src.factors.universes import csi300, enrich_panel, sources
+from src.factors.universes import csi300, sources
+from src.factors.universes.registry import enrich_panel
 
 _ALPHA_ID = "fund_pb_ind_neutral"
 _META = {"columns_required": ["val:pb"], "requires_sector": True}

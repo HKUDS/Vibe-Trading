@@ -9,7 +9,7 @@ from src.api.alpha_routes import BenchRequest, CompareRequest
 from src.factors import bench_runner, bench_runner_strict
 from src.factors.compare_runner import compare_alphas
 from src.tools import alpha_bench_tool
-from src.factors.universes import panel_universe_keys
+from src.factors.universes.registry import BENCH_UNIVERSES, panel_universe_keys
 from src.tools.alpha_bench_tool import AlphaBenchTool, _load_universe_panel
 from src.tools.alpha_compare_tool import AlphaCompareTool
 
@@ -38,12 +38,13 @@ def test_tool_schema_describes_actual_universe_limits(tool_class: type) -> None:
 
 @pytest.mark.parametrize("request_model", [BenchRequest, CompareRequest])
 def test_api_schema_does_not_advertise_btc_usdt_as_benchable(request_model: type) -> None:
-    # The description is filled from the registry when the schema is built.
+    # The description names no universe: GET /alpha/readiness is the list, so
+    # the schema cannot advertise a stale or single-asset key as benchable.
     description = request_model.model_json_schema()["properties"]["universe"]["description"]
 
-    for universe in panel_universe_keys():
-        assert universe in description
-    assert "btc-usdt is single-asset and rejected" in description
+    assert "/alpha/readiness" in description
+    for universe in BENCH_UNIVERSES:
+        assert universe not in description
 
 
 def test_alpha_zoo_skill_describes_actual_universe_limits() -> None:
@@ -85,6 +86,6 @@ def test_alpha_bench_internal_docs_point_at_the_universe_registry() -> None:
     )
 
     for doc in docs:
-        assert "src.factors.universes.BENCH_UNIVERSES" in doc
+        assert "src.factors.universes.registry.BENCH_UNIVERSES" in doc
     for stale in ("W2 scaffold", "W4", "not yet implemented"):
         assert stale not in docs[0]

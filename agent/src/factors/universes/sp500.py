@@ -8,7 +8,6 @@ the cached price panel through :data:`sources.SEC_FUNDAMENTALS`.
 from __future__ import annotations
 
 import logging
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -189,20 +188,11 @@ def fetch_constituents() -> tuple[list[str], dict[str, str]]:
     return [], {}
 
 
-def readiness() -> dict[str, Any]:
-    """Report readiness: public data, checked only when the task runs.
-
-    Returns:
-        The ``/alpha/readiness`` row.
-    """
-    return {"ready": True, "reason": "public_data"}
-
-
 UNIVERSE = BenchUniverse(
     key="sp500",
     label="S&P 500",
     metadata_tag="equity_us",
-    readiness=readiness,
+    readiness=lambda: {"ready": True, "reason": "public_data"},
     load=load_panel,
     column_sources=(SEC_FUNDAMENTALS,),
 )

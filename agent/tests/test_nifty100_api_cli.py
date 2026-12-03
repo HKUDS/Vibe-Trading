@@ -20,10 +20,10 @@ from src.tools import build_registry
 from src.product.tool_policy import ToolPolicy
 from src.config.accessor import get_env_config
 from src.factors import bench_runner, cli_handlers as cli, registry
-from src.factors.universes import (
+from src.factors.universes import nifty100
+from src.factors.universes.registry import (
     BENCH_UNIVERSES,
     metadata_aliases,
-    nifty100,
     panel_universe_keys,
     single_asset_keys,
 )

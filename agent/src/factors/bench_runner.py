@@ -39,7 +39,7 @@ from src.factors.registry import (
 )
 from src.factors.data_availability import build_availability_contract
 from src.factors.research_contract import build_bench_research_contract
-from src.factors.universes import (
+from src.factors.universes.registry import (
     enrich_panel,
     fundamental_exclusion_error,
     fundamental_source_note,
@@ -167,7 +167,7 @@ def run_bench(
 
     Args:
         zoo: Zoo id (e.g. ``gtja191``, ``alpha101``, ``qlib158``).
-        universe: Panel universe key from ``src.factors.universes.BENCH_UNIVERSES``.
+        universe: Panel universe key from ``src.factors.universes.registry.BENCH_UNIVERSES``.
         period: ``YYYY-YYYY`` or ``YYYY-MM-DD/YYYY-MM-DD`` window.
         top: Number of top-IR alphas to keep in ``top5_by_ir`` and
             ``dead_examples`` (capped at ``top``).

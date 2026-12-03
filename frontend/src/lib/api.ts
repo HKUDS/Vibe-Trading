@@ -2118,7 +2118,7 @@ export interface AlphaBenchRequest {
 }
 
 export interface AlphaReadiness {
-  universes: Record<string, { ready: boolean; reason: "public_data" | "tushare_ready" | "tushare_token_missing" | "tushare_dependency_missing" | "single_asset" }>;
+  universes: Record<string, { ready: boolean; reason: "public_data" | "tushare_ready" | "tushare_token_missing" | "tushare_dependency_missing" | "single_asset"; description?: string; metadata_tag: string }>;
   zoo_counts: Record<string, number>;
 }
 

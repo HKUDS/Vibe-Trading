@@ -1,7 +1,7 @@
 """Alpha bench orchestrator: registry → universe panel → IC/IR → HTML report.
 
-Benchmarks run on the panel universes of ``src.factors.universes.BENCH_UNIVERSES``,
-which owns each universe's loader, cache key, readiness and enrichment (and
+Benchmarks run on the panel universes of ``src.factors.universes.registry.BENCH_UNIVERSES``,
+which owns each universe's loader, readiness and enrichment (and
 states each roster's survivorship caveat). Unknown names and single-asset
 universes are rejected before data loading. The HTML path is autoescaped via Jinja2, with
 manual ``html.escape`` fallback when Jinja2 is absent, plus a strict CSP
@@ -47,7 +47,7 @@ from src.config.accessor import get_env_config
 from src.config.paths import get_runtime_root
 from src.tools.path_utils import OUTSIDE_WRITE_ROOTS, FileRoots, resolve_output_dir
 from src.factors.data_availability import build_availability_contract
-from src.factors.universes import (
+from src.factors.universes.registry import (
     FUNDAMENTAL_PREFIX,
     enrich_panel,
     fundamental_exclusion_error,
@@ -107,13 +107,12 @@ def _load_universe_panel(
     with one column per instrument.
 
     Args:
-        universe: A panel universe key from ``src.factors.universes``. A
+        universe: A panel universe key from ``src.factors.universes.registry``. A
             single-asset universe is rejected before cache or data access.
         period: ``YYYY-YYYY`` or ``YYYY-MM-DD/YYYY-MM-DD``.
         use_cache: When True (default) reuse a pickle in
             ``~/.vibe-trading/cache/`` if the same universe+period was fetched
-            before. Set to False to force a re-fetch. The universe decides the
-            cache file name (``BenchUniverse.cache_key``).
+            before. Set to False to force a re-fetch.
 
     Returns:
         The panel the universe's loader produced.
@@ -127,7 +126,7 @@ def _load_universe_panel(
     start, end = _parse_period(period)
 
     cache_dir = get_runtime_root() / "cache"
-    cache_path = cache_dir / f"{spec.cache_key(start, end)}.pkl"
+    cache_path = cache_dir / f"{spec.key}_{start}_{end}.pkl"
     if use_cache and cache_path.is_file():
         cached = _read_pickle_cache(cache_path)
         if cached is not None:

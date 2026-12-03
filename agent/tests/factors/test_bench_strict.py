@@ -814,7 +814,7 @@ def test_run_bench_strict_prepares_the_panel_like_run_bench(
         )  # noqa: ARG005
     import dataclasses
 
-    from src.factors.universes import BENCH_UNIVERSES
+    from src.factors.universes.registry import BENCH_UNIVERSES
 
     # The csi300 entry holds its sector attach callable; replace the entry.
     monkeypatch.setitem(

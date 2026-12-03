@@ -164,7 +164,7 @@ def test_alpha_readiness_requires_a_nonblank_tushare_token(monkeypatch, token, r
     )
     client = TestClient(api_server.app, client=("127.0.0.1", 50000))
     status = client.get("/alpha/readiness").json()["universes"]["csi300"]
-    assert status == {"ready": ready, "reason": "tushare_ready" if ready else "tushare_token_missing"}
+    assert status == {"ready": ready, "reason": "tushare_ready" if ready else "tushare_token_missing", "metadata_tag": "equity_cn"}
 
 
 def test_lost_submission_response_reuses_job_and_refuses_changed_parameters(monkeypatch):
@@ -205,7 +205,7 @@ def test_factor_data_falls_back_and_names_unserved_members(monkeypatch):
 
 def test_fundamental_factor_dependencies_are_loaded_at_filing_time(monkeypatch):
     from types import SimpleNamespace
-    from src.factors.universes import enrich_panel
+    from src.factors.universes.registry import enrich_panel
     frame = pd.concat([_frame()["close"], _frame(2)["close"]], axis=1)
     frame.columns = ["AAPL.US", "MSFT.US"]
     frame.iloc[0] = np.nan
@@ -224,7 +224,7 @@ def test_fundamental_factor_dependencies_are_loaded_at_filing_time(monkeypatch):
 
 def test_empty_financial_input_does_not_become_a_factor_signal(monkeypatch):
     from types import SimpleNamespace
-    from src.factors.universes import enrich_panel
+    from src.factors.universes.registry import enrich_panel
     frame = pd.concat([_frame()["close"], _frame(2)["close"]], axis=1)
     loader = Mock(return_value={"net_income": frame * np.nan})
     monkeypatch.setattr("backtest.loaders.fundamentals_loader.load_fundamental_panel", loader)

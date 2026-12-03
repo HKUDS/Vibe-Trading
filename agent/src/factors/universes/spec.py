@@ -83,18 +83,3 @@ class BenchUniverse:
             True when one of ``column_sources`` serves the prefix.
         """
         return any(source.prefix == prefix for source in self.column_sources)
-
-    def cache_key(self, start: str, end: str) -> str:
-        """Return the panel-cache file stem for this universe and window.
-
-        A universe whose roster must be part of the cache identity overrides
-        this in a subclass.
-
-        Args:
-            start: Period start (``YYYY-MM-DD``).
-            end: Period end (``YYYY-MM-DD``).
-
-        Returns:
-            The file stem, without the ``.pkl`` suffix.
-        """
-        return f"{self.key}_{start}_{end}"

@@ -70,9 +70,12 @@ def readiness_map() -> dict[str, dict[str, Any]]:
     """Return the configuration-only readiness row of every universe.
 
     Returns:
-        ``{key: {"ready", "reason", ...}}`` in display order. No data is loaded.
+        ``{key: {"ready", "reason", ..., "metadata_tag"}}`` in display order;
+        ``metadata_tag`` lets a client map an alpha's market to its benchmark.
+        No data is loaded.
     """
-    return {key: universe.readiness() for key, universe in BENCH_UNIVERSES.items()}
+    return {key: {**universe.readiness(), "metadata_tag": universe.metadata_tag}
+            for key, universe in BENCH_UNIVERSES.items()}
 
 
 def get_panel_universe(key: str) -> BenchUniverse:
@@ -101,27 +104,8 @@ def get_panel_universe(key: str) -> BenchUniverse:
 
 
 def _serves(key: str, prefix: str) -> bool:
-    """Whether ``key`` names a universe that serves ``prefix`` columns; unknown keys serve none."""
     universe = BENCH_UNIVERSES.get(key)
     return universe is not None and universe.serves(prefix)
-
-
-def _fundamental_universes() -> list[BenchUniverse]:
-    return [universe for universe in BENCH_UNIVERSES.values() if universe.serves(FUNDAMENTAL_PREFIX)]
-
-
-def _fundamental_provider() -> str:
-    providers = dict.fromkeys(
-        source.provider
-        for universe in _fundamental_universes()
-        for source in universe.column_sources
-        if source.prefix == FUNDAMENTAL_PREFIX
-    )
-    return " / ".join(providers)
-
-
-def _fundamental_labels() -> str:
-    return " or ".join(universe.label for universe in _fundamental_universes())
 
 
 def fundamental_keys() -> list[str]:
@@ -130,7 +114,14 @@ def fundamental_keys() -> list[str]:
     Returns:
         Keys, in display order.
     """
-    return [universe.key for universe in _fundamental_universes()]
+    return [key for key, universe in BENCH_UNIVERSES.items() if universe.serves(FUNDAMENTAL_PREFIX)]
+
+
+def _fundamental_provider_and_labels() -> tuple[str, str]:
+    universes = [BENCH_UNIVERSES[key] for key in fundamental_keys()]
+    providers = dict.fromkeys(source.provider for universe in universes
+                              for source in universe.column_sources if source.prefix == FUNDAMENTAL_PREFIX)
+    return " / ".join(providers), " or ".join(universe.label for universe in universes)
 
 
 def fundamental_source_note() -> str:
@@ -139,19 +130,7 @@ def fundamental_source_note() -> str:
     Returns:
         The note used in exclusion reasons and logs.
     """
-    return f"{_fundamental_provider()} ({', '.join(fundamental_keys())})"
-
-
-def fundamental_requirement_error() -> str:
-    """Return the error raised when ``fund:*`` inputs reach a universe without them.
-
-    Returns:
-        The message.
-    """
-    return (
-        f"Fundamental factor evaluation currently uses {_fundamental_provider()}. "
-        f"Choose the {_fundamental_labels()} universe."
-    )
+    return f"{_fundamental_provider_and_labels()[0]} ({', '.join(fundamental_keys())})"
 
 
 def fundamental_exclusion_error(n_excluded: int, key: str) -> str:
@@ -164,23 +143,9 @@ def fundamental_exclusion_error(n_excluded: int, key: str) -> str:
     Returns:
         The message.
     """
-    return (
-        f"all {n_excluded} selected alphas require {_fundamental_provider()} "
-        f"(fund:* inputs); the {key!r} universe cannot serve them. "
-        f"Choose the {_fundamental_labels()} universe."
-    )
-
-
-def fundamental_exclusion_reason(key: str) -> str:
-    """Return the per-alpha skip reason for an excluded ``fund:*`` alpha.
-
-    Args:
-        key: The requested universe key.
-
-    Returns:
-        The reason.
-    """
-    return f"excluded on {key}: fund:* inputs need {fundamental_source_note()}"
+    provider, labels = _fundamental_provider_and_labels()
+    return (f"all {n_excluded} selected alphas require {provider} (fund:* inputs); "
+            f"the {key!r} universe cannot serve them. Choose the {labels} universe.")
 
 
 def _declared_columns(registry: Any, alpha_id: str) -> list:
@@ -237,7 +202,8 @@ def validate_data_requirements(registry: Any, alpha_ids: list[str], key: str) ->
                       for column in _declared_columns(registry, aid)
                       if column.startswith(FUNDAMENTAL_PREFIX)})
     if columns and not _serves(key, FUNDAMENTAL_PREFIX):
-        raise ValueError(fundamental_requirement_error())
+        provider, labels = _fundamental_provider_and_labels()
+        raise ValueError(f"Fundamental factor evaluation currently uses {provider}. Choose the {labels} universe.")
     return columns
 
 

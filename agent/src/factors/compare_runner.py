@@ -21,7 +21,7 @@ from typing import Any, Callable, Iterable
 
 from src.factors import bench_runner
 from src.factors.registry import Registry
-from src.factors.universes import fundamental_exclusion_reason
+from src.factors.universes.registry import fundamental_source_note
 
 logger = logging.getLogger(__name__)
 
@@ -101,7 +101,7 @@ def compare_alphas(
     Args:
         alpha_ids: The alpha ids to compare (>= 2 after de-duplication). Ids not
             found in the registry are reported under ``skipped``, not raised.
-        universe: Panel universe key from ``src.factors.universes.BENCH_UNIVERSES``.
+        universe: Panel universe key from ``src.factors.universes.registry.BENCH_UNIVERSES``.
         period: ``YYYY-YYYY`` or ``YYYY-MM-DD/YYYY-MM-DD`` window.
         sort: Ranking metric — one of :data:`SORT_KEYS` (default ``"ir"``).
             An unrecognised value falls back to ``"ir"``.
@@ -170,7 +170,7 @@ def compare_alphas(
             skipped.extend(
                 {
                     "id": aid,
-                    "reason": fundamental_exclusion_reason(universe),
+                    "reason": f"excluded on {universe}: fund:* inputs need {fundamental_source_note()}",
                 }
                 for aid in sub.get("universe_excluded", []) or []
             )

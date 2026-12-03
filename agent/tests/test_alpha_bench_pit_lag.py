@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 from src.factors.factor_analysis_core import compute_ic_series
-from src.factors.universes import enrich_panel
+from src.factors.universes.registry import enrich_panel
 from src.tools.alpha_bench_tool import _compute_forward_returns
 
 _DATES = pd.to_datetime(["2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08", "2026-01-09", "2026-01-12"])
