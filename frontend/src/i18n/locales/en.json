@@ -1872,6 +1872,7 @@
     "rankBy": "Rank by",
     "pickAtLeast2": "Pick at least 2 alphas.",
     "enterAtLeast2": "Enter at least 2 distinct alpha ids to compare.",
+    "universeNotOffered": "The server does not offer the {{universe}} universe. Choose another one.",
     "winner": "Winner",
     "compared": "compared",
     "rankedBy": "ranked by",

@@ -1866,6 +1866,7 @@
     "rankBy": "정렬 기준",
     "pickAtLeast2": "2개 이상의 Alpha를 선택하세요.",
     "enterAtLeast2": "비교하려면 2개 이상의 서로 다른 Alpha ID를 입력하세요.",
+    "universeNotOffered": "서버가 {{universe}} 유니버스를 제공하지 않습니다. 다른 유니버스를 선택하세요.",
     "winner": "승자",
     "compared": "개 비교",
     "rankedBy": "정렬 기준",

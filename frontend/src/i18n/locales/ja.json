@@ -1866,6 +1866,7 @@
     "rankBy": "並び替え基準",
     "pickAtLeast2": "2 つ以上の Alpha を選択してください。",
     "enterAtLeast2": "比較するには 2 つ以上の異なる Alpha ID を入力してください。",
+    "universeNotOffered": "サーバーは {{universe}} ユニバースを提供していません。別のユニバースを選択してください。",
     "winner": "勝者",
     "compared": "件比較",
     "rankedBy": "並び替え基準",

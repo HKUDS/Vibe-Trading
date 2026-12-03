@@ -1832,6 +1832,7 @@
     "rankBy": "Sıralama ölçütü",
     "pickAtLeast2": "En az iki alfa seçin.",
     "enterAtLeast2": "Karşılaştırmak için en az iki farklı alfa kimliği girin.",
+    "universeNotOffered": "Sunucu {{universe}} varlık evrenini sunmuyor. Başka bir evren seçin.",
     "winner": "Birinci",
     "compared": "karşılaştırıldı",
     "rankedBy": "sıralama ölçütü",

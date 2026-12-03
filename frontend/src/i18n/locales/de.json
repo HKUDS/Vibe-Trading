@@ -1872,6 +1872,7 @@
     "rankBy": "Rangieren nach",
     "pickAtLeast2": "Mindestens 2 Alphas auswählen.",
     "enterAtLeast2": "Mindestens 2 verschiedene Alpha-IDs zum Vergleichen eingeben.",
+    "universeNotOffered": "Der Server bietet das Universum {{universe}} nicht an. Wähle ein anderes.",
     "winner": "Sieger",
     "compared": "verglichen",
     "rankedBy": "rangiert nach",
