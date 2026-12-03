@@ -48,6 +48,9 @@ _NON_LATIN_SCRIPT_RANGES = (
     "ؠ-ي"  # Arabic letters
     "א-ת"  # Hebrew letters
     "Ѐ-ӿ"  # Cyrillic
+    "가-힣"  # Hangul syllables
+    "぀-ゟ"  # Hiragana
+    "゠-ヿ"  # Katakana
 )
 _TOKEN_RE = re.compile(rf"[a-zA-Z0-9]{{2,}}|[{_NON_LATIN_SCRIPT_RANGES}]")
 
