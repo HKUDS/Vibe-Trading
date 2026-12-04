@@ -436,6 +436,38 @@ def test_event_after_last_session_is_dropped():
     assert result.dropped[0][2] == "event date is after the frame ends"
 
 
+def test_shuffled_observations_keep_the_chronological_result():
+    returns, market = _panel(seed=513)
+    event = returns.index[250]
+    expected = event_study(returns, market, [("S00", event)])
+    shuffled = returns.iloc[np.random.default_rng(513).permutation(len(returns))]
+
+    actual = event_study(shuffled, market, [("S00", event)])
+
+    assert actual.events[0].event_date == event
+    assert actual.events[0].car == pytest.approx(expected.events[0].car)
+    assert actual.events[0].abnormal_returns.to_numpy() == pytest.approx(
+        expected.events[0].abnormal_returns.to_numpy()
+    )
+
+
+def test_non_iso_string_dates_use_time_order_and_keep_original_labels():
+    returns, market = _panel(seed=514)
+    labels = returns.index.strftime("%d %b %Y")
+    event_label = labels[250]
+    expected = event_study(returns, market, [("S00", returns.index[250])])
+    returns.index = labels
+    market.index = labels
+
+    actual = event_study(returns, market, [("S00", event_label)])
+
+    assert actual.events[0].event_date == event_label
+    assert actual.events[0].car == pytest.approx(expected.events[0].car)
+    assert actual.events[0].abnormal_returns.to_numpy() == pytest.approx(
+        expected.events[0].abnormal_returns.to_numpy()
+    )
+
+
 # --- clustering disclosure ---
 
 

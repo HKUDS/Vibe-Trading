@@ -334,7 +334,8 @@ def event_study(
     """Measure the abnormal return around a set of dated events.
 
     Args:
-        returns: Simple returns, rows indexed by date, one column per symbol.
+        returns: Simple returns, rows indexed by parseable dates, one column per
+            symbol. Rows are stably ordered by observation time before analysis.
         market_returns: Market returns on the same index. Extra index labels are
             allowed; missing ones are not.
         events: ``(symbol, event_date)`` pairs. ``event_date`` must be present in
@@ -376,6 +377,17 @@ def event_study(
         raise ValueError("events is empty")
 
     index = returns.index
+    try:
+        observation_dates = pd.DatetimeIndex(pd.to_datetime(index, errors="raise"))
+    except (TypeError, ValueError) as exc:
+        raise ValueError("returns index must contain parseable dates") from exc
+    if observation_dates.hasnans:
+        raise ValueError("returns index must not contain missing dates")
+    order = np.argsort(observation_dates.asi8, kind="stable")
+    if not np.array_equal(order, np.arange(len(index))):
+        returns = returns.iloc[order]
+        index = returns.index
+        observation_dates = observation_dates.take(order)
     missing_market = index.difference(market_returns.index)
     if len(missing_market):
         raise ValueError(
@@ -394,11 +406,19 @@ def event_study(
             dropped.append((symbol, event_date, "symbol not in returns frame"))
             continue
 
-        position = int(index.searchsorted(event_date, side="right")) - 1
+        try:
+            event_time = pd.Timestamp(event_date)
+        except (TypeError, ValueError):
+            dropped.append((symbol, event_date, "event date is not parseable"))
+            continue
+        if pd.isna(event_time):
+            dropped.append((symbol, event_date, "event date is not parseable"))
+            continue
+        position = int(observation_dates.searchsorted(event_time, side="right")) - 1
         if position < 0:
             dropped.append((symbol, event_date, "event date is before the frame starts"))
             continue
-        if event_date > index[-1]:
+        if event_time > observation_dates[-1]:
             dropped.append((symbol, event_date, "event date is after the frame ends"))
             continue
 
