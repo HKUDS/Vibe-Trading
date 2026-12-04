@@ -33,9 +33,9 @@ from src.agent.tools import BaseTool
 # ---------------------------------------------------------------------------
 
 _KV_LABEL_RE = re.compile(r"(?P<label>[一-龥A-Za-z][^|\n：:*]{1,30})[：:]\s*")
-_UNIT_PATTERN = r"亿[元美港]?元?|万亿|倍|%|[BMTxX](?![A-Za-z])"
+_UNIT_PATTERN = r"亿[元美港]?元?|万亿|倍|%|(?i:million|billion)\b|[BMTxX](?![A-Za-z])"
 _NUMUNIT_RE = re.compile(
-    r"[~约]?\$?\s*(?:"
+    r"[~约]?(?P<currency>(?i:USD)\s+)?\$?\s*(?:"
     r"(?P<open>[（(])\s*\$?\s*(?P<account_num>[+\-−]?[\d,，.]+)\s*"
     rf"(?P<inside_unit>{_UNIT_PATTERN})?\s*(?P<close>[）)])\s*"
     rf"(?P<outside_unit>{_UNIT_PATTERN})?"
@@ -61,7 +61,7 @@ def _clean_num(s: str) -> float | None:
         return None
 
 
-def _report_value(text: str, *, prose: bool = False) -> tuple[float, str, int] | None:
+def _report_value(text: str, *, prose: bool = False) -> tuple[float, str, str, int] | None:
     """Read a financial value without rescuing malformed accounting notation.
 
     Args:
@@ -69,16 +69,20 @@ def _report_value(text: str, *, prose: bool = False) -> tuple[float, str, int] |
         prose: Require a unit or currency for a parenthesized prose value.
 
     Returns:
-        Finite signed value, its unit and consumed end offset, or None.
+        Finite signed value, unit, currency and consumed end offset, or None.
     """
     match = _NUMUNIT_RE.match(text) if prose else _NUMUNIT_RE.search(text)
     if match is None:
         return None
     # A failed accounting match must not restart at the unsigned inner digits.
     prefix = text[: match.start()]
+    if re.search(r"\bN/A\b", prefix, re.IGNORECASE):
+        return None
     if prefix.count("(") > prefix.count(")") or prefix.count("（") > prefix.count("）"):
         return None
     suffix = text[match.end() :].lstrip()
+    if re.match(r"[-–—]\s*\d", suffix):
+        return None
     if suffix.startswith((")", "）")):
         return None
     if match.group("open"):
@@ -109,7 +113,10 @@ def _report_value(text: str, *, prose: bool = False) -> tuple[float, str, int] |
         unit = match.group("unit") or ""
     if value is None or not math.isfinite(value):
         return None
-    return value, unit, match.end()
+    if unit.lower() in {"million", "billion"} and not match.group("currency"):
+        return None
+    unit = {"million": "M", "billion": "B"}.get(unit.lower(), unit)
+    return value, unit, "USD" if match.group("currency") else "", match.end()
 
 
 def _is_valid_label(label: str) -> bool:
@@ -144,9 +151,9 @@ def _split_md_table_row(line: str) -> list[str]:
     return [c.strip().strip("*_~").strip() for c in parts]
 
 
-def _parse_md_tables(lines: list[str]) -> list[tuple[str, str, float, str, int, str]]:
-    """Parse markdown tables into (row_label, col_header, value, unit, lineno, raw)."""
-    results: list[tuple[str, str, float, str, int, str]] = []
+def _parse_md_tables(lines: list[str]) -> list[tuple[str, str, float, str, str, int, str]]:
+    """Parse tables into (row label, column, value, unit, currency, line, raw)."""
+    results: list[tuple[str, str, float, str, str, int, str]] = []
     i = 0
     while i < len(lines):
         line = lines[i].strip()
@@ -175,10 +182,10 @@ def _parse_md_tables(lines: list[str]) -> list[tuple[str, str, float, str, int, 
                         )
                         parsed = _report_value(cell)
                         if parsed is not None:
-                            val, unit, _ = parsed
-                            if val != 0 and abs(val) < 1e15:
+                            val, unit, currency, _ = parsed
+                            if abs(val) < 1e15:
                                 results.append(
-                                    (row_label, col_header, val, unit, i + 1, dline)
+                                    (row_label, col_header, val, unit, currency, i + 1, dline)
                                 )
                     i += 1
                 continue
@@ -220,21 +227,21 @@ def extract_data_points(md_text: str) -> list[dict[str, Any]]:
         md_text: Full markdown text of the report.
 
     Returns:
-        List of point dicts: ``{id, label, reported_value, unit, raw_text,
-        line_number}``.
+        List of point dicts: ``{id, label, reported_value, unit, currency,
+        raw_text, line_number}``.
     """
     points: list[dict[str, Any]] = []
     seen: set[str] = set()
 
-    def _add(label: str, val: float | None, unit: str, lineno: int, raw: str) -> None:
+    def _add(label: str, val: float | None, unit: str, currency: str, lineno: int, raw: str) -> None:
         label = re.sub(r"[*_`]+", "", label).strip()
         if not _is_valid_label(label):
             return
-        if val is None or not math.isfinite(val) or val == 0 or abs(val) > 1e15:
+        if val is None or not math.isfinite(val) or abs(val) > 1e15:
             return
         if _QUARTER_RE.fullmatch(label.strip()):
             return
-        key = f"{label}|{round(val, 4)}|{unit}"
+        key = f"{label}|{round(val, 4)}|{unit}|{currency}"
         if key in seen:
             return
         seen.add(key)
@@ -244,6 +251,7 @@ def extract_data_points(md_text: str) -> list[dict[str, Any]]:
                 "label": label,
                 "reported_value": val,
                 "unit": unit,
+                "currency": currency,
                 "raw_text": raw[:120],
                 "line_number": lineno,
             }
@@ -253,7 +261,7 @@ def extract_data_points(md_text: str) -> list[dict[str, Any]]:
 
     # 1. Multi-column tables.
     _YOY_HEADERS = {"YOY", "YOY增速", "增速", "同比", "变化", "趋势", "说明", "备注"}
-    for row_label, col_header, val, unit, lineno, raw in _parse_md_tables(lines):
+    for row_label, col_header, val, unit, currency, lineno, raw in _parse_md_tables(lines):
         if not _is_valid_label(row_label):
             continue
         if col_header.upper() in _YOY_HEADERS:
@@ -263,7 +271,7 @@ def extract_data_points(md_text: str) -> list[dict[str, Any]]:
             if (col_header and col_header != row_label)
             else row_label
         )
-        _add(label, val, unit, lineno, raw)
+        _add(label, val, unit, currency, lineno, raw)
 
     # 2. ``label: value unit`` lines.
     for lineno, line in enumerate(lines, start=1):
@@ -277,9 +285,9 @@ def extract_data_points(md_text: str) -> list[dict[str, Any]]:
             cursor = m.end()
             parsed = _report_value(stripped[m.end() :], prose=True)
             if parsed is not None:
-                val, unit, consumed = parsed
+                val, unit, currency, consumed = parsed
                 cursor += consumed
-                _add(m.group("label"), val, unit, lineno, stripped)
+                _add(m.group("label"), val, unit, currency, lineno, stripped)
 
     return points
 
