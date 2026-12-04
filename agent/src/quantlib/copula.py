@@ -10,6 +10,7 @@ import math
 from typing import Literal
 
 import numpy as np
+from scipy.special import exprel
 from scipy.stats import norm, rankdata
 
 __all__ = [
@@ -77,17 +78,18 @@ def clayton_copula_cdf(u: float | np.ndarray, v: float | np.ndarray, theta: floa
     if np.any((u_arr <= 0.0) | (u_arr > 1.0) | (v_arr <= 0.0) | (v_arr > 1.0)):
         raise ValueError("u and v marginals must be in (0, 1]")
 
-    a = -theta * np.log(u_arr)
-    b = -theta * np.log(v_arr)
-    if theta <= 1e-2:
-        # exp(a) + exp(b) - 1 cancels near independence. Keep only the
-        # departures from 1, then take their logarithm without subtraction.
-        log_inner = np.log1p(np.expm1(a) + np.expm1(b))
+    if theta < np.finfo(float).tiny:
+        val = u_arr * v_arr
     else:
-        # Log space avoids overflow when theta is large.
-        lse = np.logaddexp(a, b)
-        log_inner = lse + np.log1p(-np.exp(-lse))
-    val = np.exp(-log_inner / theta)
+        # Factor out the smaller marginal before taking the power. The
+        # remaining logarithm has argument 1 + exp(-theta*d)*(1-exp(-theta*y)),
+        # where d and y are nonnegative, even at very strong dependence.
+        lower = np.minimum(u_arr, v_arr)
+        upper = np.maximum(u_arr, v_arr)
+        with np.errstate(over="ignore"):
+            weight = np.exp(theta * (np.log(lower) - np.log(upper)))
+            correction = weight * -np.expm1(theta * np.log(upper))
+        val = lower * np.exp(-np.log1p(correction) / theta)
     return float(val) if np.ndim(val) == 0 else val
 
 
@@ -158,12 +160,13 @@ def frank_copula_cdf(u: float | np.ndarray, v: float | np.ndarray, theta: float)
     # (e^{|theta|u} - 1)(e^{|theta|v} - 1) overflows to inf from
     # |theta| ~ 355, which is the same failure the positive branch was fixed
     # for and just as reachable (Kendall tau -> -1 is a real regime).
-    if abs(theta) <= 1e-2:
-        # expm1 retains the small numerator and denominator; log1p retains
-        # their ratio when the copula approaches u*v.
-        numerator = np.expm1(-theta * u_arr) * np.expm1(-theta * v_arr)
-        denominator = np.expm1(-theta)
-        val = -np.log1p(numerator / denominator) / theta
+    if abs(theta) <= 1:
+        # Cancel theta algebraically before multiplying. exprel(x) is
+        # expm1(x)/x with limit 1. The remaining log1p(x)/x also tends to 1.
+        scale = exprel(-theta * u_arr) * exprel(-theta * v_arr) / exprel(-theta)
+        base = (u_arr * v_arr) * scale
+        x = -theta * base
+        val = base * np.divide(np.log1p(x), x, out=np.ones_like(x), where=x != 0)
     elif theta > 0:
         s = np.minimum(u_arr, v_arr)
         t = np.maximum(u_arr, v_arr)

@@ -188,3 +188,10 @@ class TestCopulaAnalytics:
                             v,
                             val,
                         )
+
+
+@pytest.mark.parametrize("theta", [1e-160, 1e-200, np.nextafter(0.0, 1.0)])
+def test_tiny_parameters_keep_the_independence_limit(theta):
+    for fn, parameter in ((clayton_copula_cdf, theta), (frank_copula_cdf, theta),
+                          (frank_copula_cdf, -theta)):
+        assert fn(0.3, 0.7, parameter) == pytest.approx(0.21, rel=1e-14)

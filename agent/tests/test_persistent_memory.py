@@ -697,3 +697,15 @@ def test_offsetless_frontmatter_timestamp_is_read_as_utc(monkeypatch) -> None:
     finally:
         monkeypatch.undo()
         time.tzset()
+
+
+def test_rewriting_an_existing_korean_title_uses_its_original_file(tmp_path):
+    pm = PersistentMemory(memory_dir=tmp_path)
+    # Format used for Hangul titles in v0.1.20, before recall was widened.
+    import hashlib
+    title = "검색"
+    suffix = hashlib.sha256(title.encode()).hexdigest()[:6]
+    existing = tmp_path / f"project____{suffix}.md"
+    existing.write_text(f"---\nname: {title}\ntype: project\n---\nold body")
+    assert pm.add(title, "updated body", "project") == existing
+    assert [e.body for e in pm.find_relevant(title)] == ["updated body"]

@@ -19,6 +19,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
+from src.memory import KANA_HANGUL
+
 logger = logging.getLogger(__name__)
 
 # ─── Compression level constants ────────────────────────────────────────────
@@ -44,14 +46,12 @@ _SECONDS_PER_DAY = 86400
 _NON_LATIN_RANGES = (
     "\u4e00-\u9fff"  # CJK Unified Ideographs
     "\u3400-\u4dbf"  # CJK Extension A
-    "\u3040-\u30ff"  # Hiragana and Katakana
-    "\uac00-\ud7af"  # Hangul syllables
     "\u0e00-\u0e7f"  # Thai
     "\u0620-\u064a"  # Arabic letters
     "\u05d0-\u05ea"  # Hebrew letters
     "\u0400-\u04ff"  # Cyrillic
 )
-_TOKEN_RE = re.compile(rf"[a-zA-Z0-9]{{3,}}|[{_NON_LATIN_RANGES}]")
+_TOKEN_RE = re.compile(rf"[a-zA-Z0-9]{{3,}}|[{_NON_LATIN_RANGES}{KANA_HANGUL}]")
 
 # Sentence boundary regex: split on . ! ? and CJK sentence-end marks
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?。！？])\s+|\n+")

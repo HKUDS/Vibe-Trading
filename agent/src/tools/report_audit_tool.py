@@ -33,9 +33,9 @@ from src.agent.tools import BaseTool
 # ---------------------------------------------------------------------------
 
 _KV_LABEL_RE = re.compile(r"(?P<label>[一-龥A-Za-z][^|\n：:*]{1,30})[：:]\s*")
-_UNIT_PATTERN = r"亿[元美港]?元?|万亿|倍|%|(?i:million|billion)\b|[BMTxX](?![A-Za-z])"
+_UNIT_PATTERN = r"亿[元美港]?元?|万亿|倍|%|(?ai:million|billion)\b|[BMTxX](?![A-Za-z])"
 _NUMUNIT_RE = re.compile(
-    r"[~约]?(?P<currency>(?i:USD)\s+)?\$?\s*(?:"
+    r"[~约]?(?:(?<!\w)(?P<usd_sign>[+\-−])?\s*(?P<currency>(?ai:USD))\s+)?\$?\s*(?:"
     r"(?P<open>[（(])\s*\$?\s*(?P<account_num>[+\-−]?[\d,，.]+)\s*"
     rf"(?P<inside_unit>{_UNIT_PATTERN})?\s*(?P<close>[）)])\s*"
     rf"(?P<outside_unit>{_UNIT_PATTERN})?"
@@ -81,7 +81,7 @@ def _report_value(text: str, *, prose: bool = False) -> tuple[float, str, str, i
     if prefix.count("(") > prefix.count(")") or prefix.count("（") > prefix.count("）"):
         return None
     suffix = text[match.end() :].lstrip()
-    if re.match(r"[-–—]\s*\d", suffix):
+    if re.match(r"(?:[-–—~～]|to\b)\s*(?:USD\s*|\$)?[+−-]?\s*\d", suffix, re.I):
         return None
     if suffix.startswith((")", "）")):
         return None
@@ -95,8 +95,12 @@ def _report_value(text: str, *, prose: bool = False) -> tuple[float, str, str, i
         if inside and outside:
             return None
         unit = inside or outside or ""
-        if prose and not unit and "$" not in match.group():
+        if match.group("usd_sign"):
             return None
+        if prose and not match.group("currency") and "$" not in match.group():
+            # A parenthesized year followed by ordinary text is not a loss.
+            if not unit or (outside and outside.lower() in {"million", "billion"}):
+                return None
         value = _clean_num(match.group("account_num"))
         if value is not None:
             # Parens mean negative regardless of an inner sign: "(-25)" is
@@ -104,7 +108,9 @@ def _report_value(text: str, *, prose: bool = False) -> tuple[float, str, str, i
             value = -abs(value)
     else:
         value = _clean_num(match.group("num"))
-        sign = match.group("currency_sign")
+        if match.group("usd_sign") and match.group("currency_sign"):
+            return None
+        sign = match.group("usd_sign") or match.group("currency_sign")
         if sign:
             if match.group("num").startswith(("+", "-", "−")):
                 return None
@@ -113,7 +119,7 @@ def _report_value(text: str, *, prose: bool = False) -> tuple[float, str, str, i
         unit = match.group("unit") or ""
     if value is None or not math.isfinite(value):
         return None
-    if unit.lower() in {"million", "billion"} and not match.group("currency"):
+    if value == 0 and not prose and prefix.strip():
         return None
     unit = {"million": "M", "billion": "B"}.get(unit.lower(), unit)
     return value, unit, "USD" if match.group("currency") else "", match.end()
@@ -221,17 +227,17 @@ def extract_data_points(md_text: str) -> list[dict[str, Any]]:
     """Extract recognizable financial data points from a markdown report.
 
     Covers multi-column tables and ``label: value unit`` lines. De-duplicates
-    by (label, value, unit).
+    by label, value, unit and currency.
 
     Args:
         md_text: Full markdown text of the report.
 
     Returns:
         List of point dicts: ``{id, label, reported_value, unit, currency,
-        raw_text, line_number}``.
+        raw_text, line_number}``. Currency is included only when explicit.
     """
     points: list[dict[str, Any]] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, float, str, str]] = set()
 
     def _add(label: str, val: float | None, unit: str, currency: str, lineno: int, raw: str) -> None:
         label = re.sub(r"[*_`]+", "", label).strip()
@@ -241,7 +247,7 @@ def extract_data_points(md_text: str) -> list[dict[str, Any]]:
             return
         if _QUARTER_RE.fullmatch(label.strip()):
             return
-        key = f"{label}|{round(val, 4)}|{unit}|{currency}"
+        key = (label, val, unit, currency)
         if key in seen:
             return
         seen.add(key)
@@ -251,7 +257,7 @@ def extract_data_points(md_text: str) -> list[dict[str, Any]]:
                 "label": label,
                 "reported_value": val,
                 "unit": unit,
-                "currency": currency,
+                **({"currency": currency} if currency else {}),
                 "raw_text": raw[:120],
                 "line_number": lineno,
             }

@@ -605,3 +605,26 @@ def test_corrado_rank_and_cowan_sign_tolerate_nan_in_estimation_period():
     events = [(s, event_day) for s in returns.columns]
     result = event_study(returns, market, events, event_window=(0, 2))
     assert np.isfinite(result.positive_car_fraction)
+
+
+def test_mixed_date_formats_and_paired_duplicate_labels():
+    returns, market = _panel()
+    labels = [date.strftime("%Y-%m-%d" if n % 2 else "%d %b %Y")
+              for n, date in enumerate(returns.index)]
+    labels[80] = labels[79]
+    # Preserve order within the tie while moving the event before its history.
+    expected = event_study(returns, market, [("S00", returns.index[180])])
+    order = np.roll(np.arange(len(labels)), 100)
+    returns.index = market.index = labels
+    actual = event_study(returns.iloc[order], market.iloc[order], [("S00", labels[180])])
+    assert actual.events[0].fit == expected.events[0].fit
+    pd.testing.assert_series_equal(actual.events[0].abnormal_returns,
+                                   expected.events[0].abnormal_returns)
+
+
+def test_local_event_date_on_exchange_timezone_index():
+    returns, market = _panel()
+    returns.index = market.index = returns.index.tz_localize("Asia/Singapore")
+    day = returns.index[180]
+    actual = event_study(returns, market, [("S00", day.strftime("%Y-%m-%d"))])
+    assert actual.events[0].event_date == day

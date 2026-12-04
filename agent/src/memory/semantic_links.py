@@ -19,6 +19,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Set, Tuple
 
+from src.memory import KANA_HANGUL
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -44,14 +46,12 @@ _WIKILINK_RE = re.compile(r"\[\[([a-f0-9]{6})\]\]")
 _NON_LATIN_SCRIPT_RANGES = (
     "一-鿿"  # CJK Unified Ideographs
     "㐀-䶿"  # CJK Extension A
-    "぀-ヿ"  # Hiragana and Katakana
-    "가-힯"  # Hangul syllables
     "฀-๿"  # Thai
     "ؠ-ي"  # Arabic letters
     "א-ת"  # Hebrew letters
     "Ѐ-ӿ"  # Cyrillic
 )
-_TOKEN_RE = re.compile(rf"[a-zA-Z0-9]{{2,}}|[{_NON_LATIN_SCRIPT_RANGES}]")
+_TOKEN_RE = re.compile(rf"[a-zA-Z0-9]{{2,}}|[{_NON_LATIN_SCRIPT_RANGES}{KANA_HANGUL}]")
 
 # Relations file schema version
 _RELATIONS_VERSION = 1

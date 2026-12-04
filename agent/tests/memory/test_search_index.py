@@ -405,7 +405,7 @@ class TestNonLatinQueryWords:
 
         assert ids == {"ru1", "en1"}
 
-    @pytest.mark.parametrize("word", ["메모리", "メモリ", "けんさく"])
+    @pytest.mark.parametrize("word", ["메모리", "メモリ", "けんさく", "금", "か"])
     def test_korean_and_kana_words_reach_fts(self, tmp_path: Path, word: str) -> None:
         assert f'"{word}"' in MemorySearchIndex._sanitize_fts_query(word)
         idx = MemorySearchIndex(db_path=tmp_path / "nonlatin.db")
