@@ -319,22 +319,27 @@ def _to_float(val: Any, default: float = 0.0) -> float:
     try:
         s = str(val).strip().replace("\u2212", "-")
         s = _CURRENCY_TOKEN_RE.sub("", s)
-        if "," in s and "." in s and s.rfind(",") > s.rfind("."):
-            # "1.234,56": the rightmost separator is the decimal one, so dots
-            # group thousands. Stripping only commas read it as 1.23456.
-            s = s.replace(".", "").replace(",", ".")
-        else:
-            s = s.replace(",", "")
         s = s.strip()
-        if not s:
-            return default
         # Accounting exports write a negative as "(1,234.50)" (optionally
-        # "$(1,234.50)"); without this float() fails and the cell becomes 0.0.
+        # "$(1,234.50)"); unwrap it before choosing the decimal separator.
         negate = s.startswith("(") and s.endswith(")")
         if negate:
             s = s[1:-1].strip()
             if not s or s[0] in "+-":
                 return default
+        if "," in s and "." in s and s.rfind(",") > s.rfind("."):
+            # "1.234,56": the rightmost separator is the decimal one, so dots
+            # group thousands. Stripping only commas read it as 1.23456.
+            s = s.replace(".", "").replace(",", ".")
+        elif re.fullmatch(r"[+-]?\d+,\d{1,2}", s):
+            # A lone comma followed by one or two digits is a decimal mark;
+            # three digits still means grouping, as in "1,234".
+            s = s.replace(",", ".")
+        else:
+            s = s.replace(",", "")
+        s = s.strip()
+        if not s:
+            return default
         parsed = float(s)
         if negate:
             parsed = -parsed
@@ -436,7 +441,7 @@ def parse_eastmoney(df: pd.DataFrame) -> list[TradeRecord]:
             iso_date = f"{raw_date[:4]}-{raw_date[4:6]}-{raw_date[6:8]}"
         else:
             iso_date = raw_date
-        dt = f"{iso_date} {raw_time}".strip()
+        dt = _generic_split_datetime(iso_date, raw_time) if raw_time else iso_date
         qty = _to_float(row.get("成交数量"))
         price = _to_float(row.get("成交均价"))
         amount = _to_float(row.get("成交金额")) or qty * price
@@ -465,6 +470,10 @@ def _futu_market(symbol: str, market_hint: str) -> str:
         return {"hk": "hk", "us": "us", "cn": "china_a"}[hint]
     if symbol.endswith(".HK"):
         return "hk"
+    if symbol.endswith((".SH", ".SZ", ".BJ", ".SS")):
+        return "china_a"
+    if symbol.endswith(".US"):
+        return "us"
     if symbol.isalpha() or "." not in symbol:
         return "us"
     return "other"
@@ -528,6 +537,14 @@ def _futu_datetime(date_val: Any, time_val: Any) -> str:
                     return f"{ts.strftime('%Y-%m-%d')} {time_text}".strip()
     date = date_text
     time = "" if time_val is None or (isinstance(time_val, float) and pd.isna(time_val)) else str(time_val).strip()
+    if time:
+        try:
+            fraction = float(time)
+        except ValueError:
+            pass
+        else:
+            if 0.0 <= fraction < 1.0:
+                return _generic_split_datetime(date, time)
     return f"{date} {time}".strip()
 
 
