@@ -24,6 +24,11 @@ def _make_tokens(text: str) -> list[str]:
     return _tokenize_for_bm25(text)
 
 
+@pytest.mark.parametrize("text,character", [("메모리", "메"), ("メモリ", "メ")])
+def test_bm25_keeps_korean_and_kana(text: str, character: str) -> None:
+    assert character in _make_tokens(text)
+
+
 # ---------------------------------------------------------------------------
 # Tests: discover_links
 # ---------------------------------------------------------------------------

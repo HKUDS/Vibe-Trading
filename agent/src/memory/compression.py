@@ -44,6 +44,8 @@ _SECONDS_PER_DAY = 86400
 _NON_LATIN_RANGES = (
     "\u4e00-\u9fff"  # CJK Unified Ideographs
     "\u3400-\u4dbf"  # CJK Extension A
+    "\u3040-\u30ff"  # Hiragana and Katakana
+    "\uac00-\ud7af"  # Hangul syllables
     "\u0e00-\u0e7f"  # Thai
     "\u0620-\u064a"  # Arabic letters
     "\u05d0-\u05ea"  # Hebrew letters

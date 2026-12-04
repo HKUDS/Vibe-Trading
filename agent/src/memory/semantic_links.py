@@ -44,6 +44,8 @@ _WIKILINK_RE = re.compile(r"\[\[([a-f0-9]{6})\]\]")
 _NON_LATIN_SCRIPT_RANGES = (
     "一-鿿"  # CJK Unified Ideographs
     "㐀-䶿"  # CJK Extension A
+    "぀-ヿ"  # Hiragana and Katakana
+    "가-힯"  # Hangul syllables
     "฀-๿"  # Thai
     "ؠ-ي"  # Arabic letters
     "א-ת"  # Hebrew letters

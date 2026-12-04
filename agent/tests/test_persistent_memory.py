@@ -123,6 +123,10 @@ class TestTokenize:
         assert "т" in tokens
         assert "о" in tokens
 
+    @pytest.mark.parametrize("text,character", [("메모리 검색", "메"), ("メモリけんさく", "メ")])
+    def test_korean_and_kana_characters(self, text: str, character: str) -> None:
+        assert character in _tokenize(text)
+
 
 # ---------------------------------------------------------------------------
 # PersistentMemory.add
@@ -401,6 +405,15 @@ class TestFindRelevant:
         pm.add("a-share", "上证指数分析报告", "project", description="A股市场分析")
         results = pm.find_relevant("上证指数")
         assert len(results) >= 1
+
+    @pytest.mark.parametrize(
+        "title,query",
+        [("메모리 검색 설정", "메모리 검색 방식"), ("メモリ けんさく 設定", "メモリ けんさく 方法")],
+    )
+    def test_korean_and_kana_recall(self, tmp_path: Path, title: str, query: str) -> None:
+        pm = PersistentMemory(memory_dir=tmp_path)
+        pm.add(title, "search settings", "project")
+        assert any(entry.title == title for entry in pm.find_relevant(query))
 
     def test_no_match(self, tmp_path: Path) -> None:
         pm = PersistentMemory(memory_dir=tmp_path)
