@@ -66,16 +66,18 @@
 
 ## 📰 뉴스
 
+- **2026-12-05** 🛠️ **보고서 검증 및 메모리 검색 수정** — 보고서 감사가 명시적인 0 값을 검증하고 USD million/billion 단위를 유지합니다. 이벤트 연구는 관측값을 날짜순으로 정렬하며, Clayton 및 Frank 코풀라는 독립에 가까운 영역에서도 정확도를 유지합니다. 한국어와 일본어 가나 검색으로 관련 메모리를 찾을 수 있습니다. [#2498](https://github.com/HKUDS/Vibe-Trading/issues/2498) · [#2499](https://github.com/HKUDS/Vibe-Trading/issues/2499) · [#2458](https://github.com/HKUDS/Vibe-Trading/issues/2458) · [#2463](https://github.com/HKUDS/Vibe-Trading/issues/2463) · [#2489](https://github.com/HKUDS/Vibe-Trading/issues/2489)
+
 - **2026-12-04** 🛠️ **거래 내역 수정 및 Pixel Office 종료** — 브로커 거래 내역 가져오기에서 `12,50`과 같은 쉼표 소수점을 올바르게 읽고, Futu와 Eastmoney 내보내기의 Excel 시간 소수를 변환합니다. Futu 내보내기에 Market 열이 없으면 종목 코드 접미사로 시장을 판단합니다. Pixel Office는 Web, CLI, API 및 에이전트 도구에서 제거되었습니다. [fe5ce8983](https://github.com/HKUDS/Vibe-Trading/commit/fe5ce8983) · [9761d04e8](https://github.com/HKUDS/Vibe-Trading/commit/9761d04e8ea2253ff50d25f06a174dd00b56a705)
 
 - **2026-12-03** 🛠️ **배리어 옵션·모의 거래·메모리 수정, Alpha Zoo 유니버스 레지스트리 단일화**
   변동성이 0.2% 이하여도 배리어 옵션 가격이 오버플로하지 않습니다. 모의 거래 리플레이는 OHLC 검사에서 거부된 일봉을 NAV와 가격 제한 기준가에서 제외하며(해당 리플레이는 새 봉 지문을 받습니다), 대사 시 포지션이 없는 원장의 포지션 평가액을 거부합니다. Options Lab JSON 내보내기는 CSV 내보내기처럼 저장된 대안 전략을 검증하고, `sdm_register`는 전달된 감쇠 기간을 저장하며, 다시 쓴 메모리는 이전 내용으로 계산된 시맨틱 링크를 버립니다. [#2500](https://github.com/HKUDS/Vibe-Trading/pull/2500) · [#2473](https://github.com/HKUDS/Vibe-Trading/issues/2473) · [#2465](https://github.com/HKUDS/Vibe-Trading/issues/2465) · [#2485](https://github.com/HKUDS/Vibe-Trading/issues/2485) · [#2493](https://github.com/HKUDS/Vibe-Trading/issues/2493)
   Alpha Zoo 유니버스(CSI 300, S&P 500, NIFTY 100, BTC-USDT)는 레지스트리 한 곳에서 한 번만 선언되며 도구, REST API, CLI, 러너, 웹 양식이 모두 이를 읽습니다. 벤치마크와 비교 양식은 서버가 제공하는 유니버스만 보여 주고, 단일 자산 유니버스는 오래된 링크나 저장된 초안에서 와도 거부합니다. [#2500](https://github.com/HKUDS/Vibe-Trading/pull/2500) · [#2428](https://github.com/HKUDS/Vibe-Trading/issues/2428)
 
-- **2026-12-02** 🚀 **v0.1.20 출시**([릴리스 노트](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.20), `pip install -U vibe-trading-ai`): 에이전트 커널을 재구축했습니다. 각 세션은 재생 가능한 하나의 `thread.jsonl`이므로 후속 질문에서도 이전 도구 호출과 결과를 볼 수 있습니다. 실행 중에 보낸 메시지는 거부되지 않고 대기열에 들어가며, 세션을 분기하거나 필요할 때 압축하거나 세션별 모델을 지정할 수 있습니다. 답변이 더 이상 grounding 게이트에 의해 재작성되거나 가려지지 않습니다. 또한 이어서 받을 수 있는 과거 데이터셋을 갖춘 로컬 시장 데이터 게이트웨이, 완료된 백테스트에 대한 Research Lab 비용 분석과 워크포워드 검증, Options Lab 내재변동성 곡면과 전략 비교, 대만 주식 백테스트, 유럽·일본 상장 종목의 시장 데이터, NIFTY 100 벤치마크, 20번째 브로커 커넥터인 OpenAlgo(읽기 전용)를 추가했습니다. 처음 시작하기 전에 `~/.vibe-trading/sessions`를 백업하세요. 벤치마크, RSI/볼린저 밴드, Alpha Zoo 결과는 의도적으로 달라집니다. 병합된 풀 리퀘스트 127개와 메인테이너 커밋으로 반영된 28개이며 기여자는 35명입니다([CHANGELOG](CHANGELOG.md)).
-
 <details>
 <summary>이전 뉴스</summary>
+
+- **2026-12-02** 🚀 **v0.1.20 출시**([릴리스 노트](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.20), `pip install -U vibe-trading-ai`): 에이전트 커널을 재구축했습니다. 각 세션은 재생 가능한 하나의 `thread.jsonl`이므로 후속 질문에서도 이전 도구 호출과 결과를 볼 수 있습니다. 실행 중에 보낸 메시지는 거부되지 않고 대기열에 들어가며, 세션을 분기하거나 필요할 때 압축하거나 세션별 모델을 지정할 수 있습니다. 답변이 더 이상 grounding 게이트에 의해 재작성되거나 가려지지 않습니다. 또한 이어서 받을 수 있는 과거 데이터셋을 갖춘 로컬 시장 데이터 게이트웨이, 완료된 백테스트에 대한 Research Lab 비용 분석과 워크포워드 검증, Options Lab 내재변동성 곡면과 전략 비교, 대만 주식 백테스트, 유럽·일본 상장 종목의 시장 데이터, NIFTY 100 벤치마크, 20번째 브로커 커넥터인 OpenAlgo(읽기 전용)를 추가했습니다. 처음 시작하기 전에 `~/.vibe-trading/sessions`를 백업하세요. 벤치마크, RSI/볼린저 밴드, Alpha Zoo 결과는 의도적으로 달라집니다. 병합된 풀 리퀘스트 127개와 메인테이너 커밋으로 반영된 28개이며 기여자는 35명입니다([CHANGELOG](CHANGELOG.md)).
 
 - **2026-12-01** 🛠️ **SEC 공시 본문 발췌와 리서치 안정성 개선** — `get_sec_filings`는 지정한 EDGAR 공시 또는 항목의 본문 발췌문을 원문 링크와 함께 페이지로 나누어 반환합니다. `get_fundamentals`는 지원하는 필드의 데이터를 반환하고 인식할 수 없는 필드를 알려 줍니다. [#2406](https://github.com/HKUDS/Vibe-Trading/pull/2406) · [#2414](https://github.com/HKUDS/Vibe-Trading/pull/2414)
   컨텍스트 압축 후에도 Agent는 캐시에서 최신 읽기 결과를 복원할 수 있습니다. 토큰 추정에는 한중일 문자를 반영하고, Codex는 콘텐츠 필터링과 출력 길이 제한을 구분합니다. 메모리 품질 추적을 켜면 저장이 실패한 뒤 재시도할 수 있으며, 자동으로 불러온 메모리는 일치하는 내용이 프롬프트에 실제로 포함된 경우에만 접근으로 집계합니다. [#2452](https://github.com/HKUDS/Vibe-Trading/pull/2452) · [#2437](https://github.com/HKUDS/Vibe-Trading/pull/2437) · [#2439](https://github.com/HKUDS/Vibe-Trading/pull/2439) · [#2413](https://github.com/HKUDS/Vibe-Trading/pull/2413) · [#2409](https://github.com/HKUDS/Vibe-Trading/pull/2409)
