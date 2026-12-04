@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from decimal import Decimal, localcontext
+
 import numpy as np
 import pytest
 
@@ -121,6 +123,48 @@ class TestCopulaAnalytics:
             0.2100000220499994, abs=1e-8
         )
         assert frank_copula_cdf(0.3, 0.7, -1e-6) == pytest.approx(0.21, abs=1e-6)
+
+    @pytest.mark.parametrize("theta", [1e-10, 1e-12, 1e-14])
+    @pytest.mark.parametrize("family", ["clayton", "frank"])
+    def test_near_independence_matches_high_precision_definition(
+        self, family: str, theta: float
+    ) -> None:
+        with localcontext() as ctx:
+            ctx.prec = 100
+            u, v, t = Decimal("0.3"), Decimal("0.7"), Decimal(str(theta))
+            if family == "clayton":
+                inner = (-t * u.ln()).exp() + (-t * v.ln()).exp() - 1
+                reference = float((-inner.ln() / t).exp())
+                actual = clayton_copula_cdf(0.3, 0.7, theta)
+            else:
+                numerator = ((-t * u).exp() - 1) * ((-t * v).exp() - 1)
+                reference = float(-((1 + numerator / ((-t).exp() - 1)).ln()) / t)
+                actual = frank_copula_cdf(0.3, 0.7, theta)
+        assert actual == pytest.approx(reference, abs=1e-12)
+
+    @pytest.mark.parametrize(
+        "cdf,theta", [(clayton_copula_cdf, 1e-14), (frank_copula_cdf, 1e-14)]
+    )
+    def test_near_independence_keeps_array_shape_and_unit_marginal(
+        self, cdf, theta: float
+    ) -> None:
+        result = cdf(np.array([0.3, 1.0]), np.array([0.7, 0.7]), theta)
+        assert result.shape == (2,)
+        assert result == pytest.approx([0.21, 0.7], abs=1e-12)
+
+    @pytest.mark.parametrize("theta", [float("nan"), float("inf"), float("-inf")])
+    def test_archimedean_functions_reject_nonfinite_theta(self, theta: float) -> None:
+        for cdf in (clayton_copula_cdf, gumbel_copula_cdf, frank_copula_cdf):
+            with pytest.raises(ValueError):
+                cdf(0.3, 0.7, theta)
+        for tail in (clayton_tail_dependence, gumbel_tail_dependence):
+            with pytest.raises(ValueError):
+                tail(theta)
+
+    @pytest.mark.parametrize("family", ["clayton", "gumbel", "gaussian"])
+    def test_tau_calibration_rejects_nonfinite_tau(self, family: str) -> None:
+        with pytest.raises(ValueError, match="finite"):
+            fit_copula_from_tau(float("nan"), family)
 
     def test_archimedean_cdfs_respect_frechet_bounds(self) -> None:
         # max(u+v-1, 0) <= C(u, v) <= min(u, v) for every copula, at every
