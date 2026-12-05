@@ -5,15 +5,25 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from html.parser import HTMLParser
+from itertools import chain, pairwise
 from typing import Any
 
 from src.tools._result_paging import page_metadata
 
 _ITEM_NUMBER = r"[0-9]{1,2}(?:\.[0-9]{2}|[a-z])?"
+# A decimal point inside an 8-K item number cannot also end an integer heading.
 _ITEM_HEADING = re.compile(
-    rf"^(?i:item\s+({_ITEM_NUMBER}))\b(?=\s*[.:–—-]|\s*$|\s+[A-Z])"
+    rf"^(?i:item\s+({_ITEM_NUMBER}))\b(?!\.[0-9])(?:\s*\([A-Za-z]\))?"
+    r"(?=\s*[.:–—-]|\s*$|\s+[A-Z])"
 )
 _ITEM_SELECTOR = re.compile(rf"(?:item\s+)?({_ITEM_NUMBER})\.?", re.IGNORECASE)
+_EXHIBIT_ENTRY = re.compile(r"^exhibit\s+[0-9]+(?:\.[0-9]+)*(?=\s|[:–—-]|$)", re.I)
+_SIGNING_ATTESTATION = re.compile(
+    r"^(?:signatures?[:.]?\s+)?pursuant to the requirements of "
+    r"(?:section 13 or 15\(d\) of )?the securities exchange act of 1934,? "
+    r"(?:as amended,? )?the registrant has duly caused this report to be signed\b",
+    re.IGNORECASE,
+)
 _HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 _BLOCKS = _HEADINGS | {
     "p",
@@ -226,11 +236,23 @@ def extract_excerpts(
         ValueError: The requested item or its visible body text was unavailable.
     """
     selected = item is None
+    current_item = None
     heading = None
     excerpts = []
     total = 0
     page_end = offset + min(limit, _MAX_EXCERPTS)
-    for text, heading_tag, linked in _blocks(html):
+    # A signature label may be a table row indistinguishable from body text.
+    # Confirm it with the next block before counting it as part of the item.
+    blocks = chain(_blocks(html), [("", False, False)])
+    for (text, heading_tag, linked), (next_text, _, _) in pairwise(blocks):
+        if item and selected:
+            candidate = (
+                next_text
+                if text.casefold().rstrip(":.") in {"signature", "signatures"}
+                else text
+            )
+            if _SIGNING_ATTESTATION.match(candidate):
+                break
         match = _ITEM_HEADING.match(text) if len(text) <= _MAX_HEADING else None
         # EDGAR contents tables often repeat the exact heading as a fragment link.
         if match and (
@@ -238,12 +260,17 @@ def extract_excerpts(
         ):
             continue
         if match:
-            number = match.group(1).upper()
-            if item and selected and number != item:
+            current_item = match.group(1).upper()
+            if item and selected and current_item != item:
                 break
-            selected = item is None or number == item
+            selected = item is None or current_item == item
             heading = text
-        elif selected and heading_tag and len(text) <= _MAX_HEADING:
+        elif (
+            selected
+            and heading_tag
+            and len(text) <= _MAX_HEADING
+            and not (current_item == "9.01" and _EXHIBIT_ENTRY.match(text))
+        ):
             heading = text
         elif selected:
             for passage in _passages(text):

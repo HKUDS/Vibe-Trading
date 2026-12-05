@@ -232,6 +232,47 @@ def test_unlinked_contents_row_and_inline_item_reference_are_not_body_headings()
     ]
 
 
+@pytest.fixture
+def earnings_8k():
+    return (
+        "<h2>Item 2.02 Results of Operations and Financial Condition.</h2>"
+        "<p>Revenue increased.</p>"
+        "<p>Item 9.01 of this report lists the related exhibit.</p>"
+        "<p>Operating income also increased.</p>"
+        "<h2>Item 9.01. Financial Statements and Exhibits.</h2><p>Exhibit 99.1.</p>"
+    )
+
+
+def test_8k_decimal_item_reference_keeps_the_current_section_pageable(earnings_8k):
+    first = extract_excerpts(earnings_8k, "2.02", limit=2)
+    assert [e["text"] for e in first["excerpts"]] == [
+        "Revenue increased.",
+        "Item 9.01 of this report lists the related exhibit.",
+    ]
+    assert first["paging"]["total"] == 3
+    assert not first["paging"]["complete"]
+    next_offset = first["paging"]["next_offset"]
+    assert next_offset == 2
+    last = extract_excerpts(earnings_8k, "2.02", offset=next_offset, limit=2)
+    assert [e["text"] for e in last["excerpts"]] == ["Operating income also increased."]
+    assert last["paging"]["complete"]
+    assert last["paging"]["next_offset"] is None
+
+
+def test_8k_cross_reference_does_not_create_an_integer_item(earnings_8k):
+    with pytest.raises(
+        ValueError, match="Could not locate Item 9 in the primary document"
+    ):
+        extract_excerpts(earnings_8k, "9")
+    exhibits = extract_excerpts(earnings_8k, "9.01")
+    assert exhibits["excerpts"] == [
+        {
+            "heading": "Item 9.01. Financial Statements and Exhibits.",
+            "text": "Exhibit 99.1.",
+        }
+    ]
+
+
 def test_missing_date_does_not_produce_an_uncitable_excerpt(index):
     index["filingDate"][-1] = ""
     with patch.object(tool, "get_primary_document") as fetch:
@@ -308,3 +349,67 @@ def test_download_limit_applies_to_the_streamed_body(response, monkeypatch):
     with pytest.raises(ValueError, match="download limit"):
         client.get_primary_document(URL)
     stream.__exit__.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "signature_heading",
+    ["<h2>SIGNATURES</h2>", "<table><tr><td>Signature</td></tr></table>", ""],
+)
+def test_selected_last_item_ends_before_the_signing_attestation(signature_heading):
+    attestation = (
+        "Pursuant to the requirements of the Securities Exchange Act of 1934, as amended, "
+        "the registrant has duly caused this report to be signed on its behalf."
+    )
+    html = (
+        "<h2>Item 9.01. Financial Statements and Exhibits</h2>"
+        "<p>Exhibit 10.1.</p><p>Exhibit 104.</p>"
+        f"{signature_heading}<p>{attestation}</p><p>Signed by the controller.</p>"
+    )
+    first = extract_excerpts(html, "9.01", limit=1)
+    assert first["paging"]["total"] == 2
+    second = extract_excerpts(
+        html, "9.01", offset=first["paging"]["next_offset"], limit=1
+    )
+    assert [r["text"] for r in second["excerpts"]] == ["Exhibit 104."]
+    assert second["paging"]["complete"]
+    entire = extract_excerpts(html)
+    last = extract_excerpts(html, offset=entire["paging"]["total"] - 2)
+    assert [r["text"] for r in last["excerpts"]] == [
+        attestation,
+        "Signed by the controller.",
+    ]
+
+
+def test_signatures_subheading_and_ordinary_exchange_act_prose_stay_in_item():
+    body = (
+        "Pursuant to the requirements of the Securities Exchange Act of 1934, "
+        "the company maintains a register of electronic signatures."
+    )
+    html = f"<h2>Item 1. Business</h2><h3>Signatures</h3><p>{body}</p>"
+    assert extract_excerpts(html, "1")["excerpts"] == [
+        {"heading": "Signatures", "text": body}
+    ]
+
+
+@pytest.mark.parametrize(
+    "heading", ["ITEM 9.01(d). Exhibits", "Item 9.01 (D) Exhibits"]
+)
+def test_parent_item_reads_subpart_exhibits_but_keeps_prose_references(heading):
+    reference = "Item 9.01(d) of this report lists the accompanying exhibits."
+    press_release = "Exhibit 99.1 Press Release Dated November 22, 2024"
+    cover_page = "Exhibit 104 Cover Page Interactive Data File"
+    html = (
+        f"<h2>ITEM 2.02. Results of Operations</h2><p>{reference}</p>"
+        f"<div>{heading}</div><div>{press_release}</div><div>{cover_page}</div>"
+    )
+    assert [r["text"] for r in extract_excerpts(html, "2.02")["excerpts"]] == [
+        reference
+    ]
+    assert extract_excerpts(html, "9.01")["excerpts"] == [
+        {"heading": heading, "text": press_release},
+        {"heading": heading, "text": cover_page},
+    ]
+    with pytest.raises(
+        ValueError, match="Could not locate Item 9 in the primary document"
+    ):
+        extract_excerpts(html, "9")
