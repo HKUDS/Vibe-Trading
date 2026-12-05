@@ -6,7 +6,12 @@ import pandas as pd
 import pytest
 
 from backtest.engines.crypto import CryptoEngine
-from backtest.metrics import calc_metrics, win_rate_and_stats
+from backtest.metrics import (
+    calc_bars_per_day,
+    calc_bars_per_year,
+    calc_metrics,
+    win_rate_and_stats,
+)
 from backtest.models import Position, TradeRecord
 
 
@@ -71,3 +76,44 @@ def test_engine_zero_bar_close_counts_in_average() -> None:
 
     assert [trade.holding_bars for trade in engine.trades] == [0.0, 10.0]
     assert win_rate_and_stats(engine.trades)["avg_holding_bars"] == 5.0
+
+
+def _equity() -> pd.Series:
+    return pd.Series([1000.0, 1010.0], index=pd.date_range("2026-01-01", periods=2))
+
+
+def test_calc_bars_per_day_follows_the_annualisation_tables() -> None:
+    assert calc_bars_per_day("1D", "tushare") == 1.0
+    assert calc_bars_per_day("1d", "ccxt") == 1.0
+    hourly = calc_bars_per_day("1H", "ccxt")
+    assert hourly > 1
+    assert hourly == pytest.approx(calc_bars_per_year("1H", "ccxt") / 365)
+    assert calc_bars_per_day("1W", "tushare") == pytest.approx(52 / 252)
+    assert calc_bars_per_day("1M", "tushare") == pytest.approx(12 / 252)
+    assert calc_bars_per_day("1H", "no-such-source") == 1.0
+
+
+def test_avg_holding_days_is_in_days_for_intraday_bars() -> None:
+    bars_per_day = calc_bars_per_day("1H", "ccxt")
+    trades = [_trade(bars_per_day), _trade(3 * bars_per_day)]
+
+    metrics = calc_metrics(_equity(), trades, 1000.0, bars_per_day=bars_per_day)
+
+    assert metrics["avg_holding_days"] == pytest.approx(2.0, abs=0.01)
+
+
+def test_avg_holding_days_unchanged_for_daily_bars() -> None:
+    trades = [_trade(0), _trade(1.5)]
+    default = calc_metrics(_equity(), trades, 1000.0)
+    daily = calc_metrics(
+        _equity(), trades, 1000.0, bars_per_day=calc_bars_per_day("1D", "tushare")
+    )
+
+    assert default["avg_holding_days"] == daily["avg_holding_days"] == 0.8
+
+
+@pytest.mark.parametrize("bad", [0.0, -1.0, float("nan"), float("inf")])
+def test_unusable_bars_per_day_keeps_the_bar_count(bad) -> None:
+    metrics = calc_metrics(_equity(), [_trade(10)], 1000.0, bars_per_day=bad)
+
+    assert metrics["avg_holding_days"] == 10.0

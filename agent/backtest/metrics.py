@@ -208,6 +208,37 @@ def calc_bars_per_year(interval: str = "1D", source: str = "tushare") -> int:
     return trading_days * bars_per_day
 
 
+def calc_bars_per_day(interval: str = "1D", source: str = "tushare") -> float:
+    """Bars per trading day for ``interval``, from the annualisation tables.
+
+    Uses the same tables as :func:`calc_bars_per_year`, so a bar count converts
+    to trading days on the convention annualisation already uses. Daily bars are
+    1.0; weekly and monthly bars are fractions of a day (52 / 12 bars over the
+    source's trading days). An interval or source missing from the tables counts
+    one bar per day, which leaves bar counts unconverted.
+    """
+    interval_key = _normalize_interval(interval)
+    source_key = str(source or "").strip().lower()
+    source_key = _SOURCE_ALIASES.get(source_key, source_key)
+    if interval_key == "1D":
+        return 1.0
+    if interval_key in _CALENDAR_BARS_PER_YEAR:
+        trading_days = _TRADING_DAYS.get(source_key, 252)
+        return _CALENDAR_BARS_PER_YEAR[interval_key] / trading_days
+    return float(_BARS_PER_DAY.get(interval_key, {}).get(source_key, 1))
+
+
+def _bars_to_days(bars: float, bars_per_day: float) -> float:
+    """Convert a bar count to trading days; an unusable factor leaves it in bars."""
+    try:
+        per_day = float(bars_per_day)
+    except (TypeError, ValueError):
+        return bars
+    if not np.isfinite(per_day) or per_day <= 0 or per_day == 1.0:
+        return bars
+    return round(bars / per_day, 4)
+
+
 def effective_bars_per_year(index: Any, default: int = 252) -> int:
     """Bars per elapsed calendar year observed on ``index``.
 
@@ -670,6 +701,7 @@ def calc_metrics(
     bench_ret: Optional[pd.Series] = None,
     positions: Optional[pd.DataFrame] = None,
     turnover_series: Optional[pd.Series] = None,
+    bars_per_day: float = 1.0,
 ) -> Dict[str, Any]:
     """Full set of performance metrics.
 
@@ -684,6 +716,9 @@ def calc_metrics(
             turnover fallback when ``turnover_series`` is not supplied.
         turnover_series: Actual per-bar execution turnover (optional). When
             supplied, it takes precedence over position-implied turnover.
+        bars_per_day: Bars per trading day of the run's interval (see
+            ``calc_bars_per_day``). Converts the average holding period from
+            bars to days. The default 1.0 reports daily bars unchanged.
 
     Returns:
         Metrics dictionary (compatible with daily_portfolio format).
@@ -833,7 +868,9 @@ def calc_metrics(
         "profit_loss_ratio": trade_stats["profit_loss_ratio"],
         "profit_factor": trade_stats["profit_factor"],
         "max_consecutive_loss": trade_stats["max_consecutive_loss"],
-        "avg_holding_days": trade_stats["avg_holding_bars"],
+        "avg_holding_days": _bars_to_days(
+            trade_stats["avg_holding_bars"], bars_per_day
+        ),
         "trade_count": len(trades),
         "benchmark_return": round(bench_return, 6),
         "excess_return": round(excess, 6),
