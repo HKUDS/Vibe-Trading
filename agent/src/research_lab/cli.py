@@ -105,7 +105,7 @@ def dispatch(args: argparse.Namespace) -> int:
         elif args.bindings:
             from evals.harness.suite import replay_suite
 
-            result = replay_suite(json.loads(args.bindings.read_text()))
+            result = replay_suite(json.loads(args.bindings.read_text(encoding="utf-8")))
         else:
             if not args.run_dir:
                 raise ValueError("replay requires a run directory or --bindings")
