@@ -31,6 +31,8 @@ def correlation_distance(corr: pd.DataFrame | np.ndarray) -> np.ndarray:
     c = np.asarray(corr, dtype=float)
     if c.ndim != 2 or c.shape[0] != c.shape[1]:
         raise ValueError("Correlation matrix must be square 2-D")
+    if not np.isfinite(c).all():
+        raise ValueError("Correlation matrix must contain only finite values")
     # Clip numerical epsilon
     c = np.clip(c, -1.0, 1.0)
     dist = np.sqrt(np.maximum(0.0, 0.5 * (1.0 - c)))
@@ -96,7 +98,14 @@ def _cluster_variance(cov: np.ndarray, cluster_indices: list[int]) -> float:
     """Calculate the variance of an inverse-variance weighted sub-cluster."""
     sub_cov = cov[np.ix_(cluster_indices, cluster_indices)]
     w = inverse_variance_weights(sub_cov)
-    return float(w @ sub_cov @ w)
+    var = float(w @ sub_cov @ w)
+    if not np.isfinite(var):
+        raise ValueError("Sub-cluster variance must be finite")
+    if var < -1e-10:
+        raise ValueError(
+            "Sub-cluster variance is negative; covariance matrix is not positive semidefinite"
+        )
+    return max(0.0, var)
 
 
 def hierarchical_risk_parity(
@@ -115,7 +124,8 @@ def hierarchical_risk_parity(
         Series (if ``cov`` is a DataFrame) or 1-D ndarray of optimal weights summing to 1.0.
 
     Raises:
-        ValueError: If matrix dimensions mismatch or covariance has non-positive variance.
+        ValueError: If matrix dimensions mismatch, entries are non-finite, or covariance
+            has non-positive diagonal variance or negative sub-cluster variance.
     """
     is_df = isinstance(cov, pd.DataFrame)
     labels = cov.columns.tolist() if is_df else None
@@ -136,6 +146,8 @@ def hierarchical_risk_parity(
     diag = np.diag(cov_mat)
     if not np.isfinite(diag).all() or np.any(diag <= 0.0):
         raise ValueError("Diagonal variances must be finite and strictly positive")
+    if not np.isfinite(cov_mat).all():
+        raise ValueError("Covariance matrix must contain only finite values")
     if n == 1:
         return pd.Series([1.0], index=labels) if is_df else np.array([1.0])
 
@@ -152,6 +164,8 @@ def hierarchical_risk_parity(
         corr_mat = np.asarray(corr, dtype=float)
         if corr_mat.shape != cov_mat.shape:
             raise ValueError("Correlation matrix dimensions must match covariance matrix")
+        if not np.isfinite(corr_mat).all():
+            raise ValueError("Correlation matrix must contain only finite values")
 
     dist = correlation_distance(corr_mat)
     # Scipy linkage expects condensed distance or observation matrix
