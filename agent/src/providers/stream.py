@@ -146,10 +146,19 @@ def collect_stream(
             return parse_response(accumulated, cancelled=bool(should_cancel and should_cancel()))
         # Require an explicit finish reason before releasing Chat Completions output.
         metadata = getattr(accumulated, "response_metadata", {}) or {}
-        if (not cancelled and getattr(adapter, "_llm_type", None) in {"openai-chat", "chat-deepseek"}
-                and not (metadata.get("finish_reason") or metadata.get("stop_reason")
-                         or metadata.get("status") in {"completed", "incomplete", "failed"})):
-            raise ConnectionError("Provider stream ended without a terminal finish reason")
+        if (
+            not cancelled
+            and getattr(adapter, "_llm_type", None)
+            in {"openai-chat", "chat-deepseek", "openai-codex"}
+            and not (
+                metadata.get("finish_reason")
+                or metadata.get("stop_reason")
+                or metadata.get("status") in {"completed", "incomplete", "failed"}
+            )
+        ):
+            raise ConnectionError(
+                "Provider stream ended without a terminal finish reason"
+            )
         response = parse_response(accumulated, cancelled=cancelled)
         if streamed_model:
             # Keep the per-chunk model name because merging concatenates strings.

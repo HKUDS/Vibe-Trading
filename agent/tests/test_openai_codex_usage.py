@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from src.providers.openai_codex import CodexAIMessage, _message_chunks_from_events
 
 
@@ -191,3 +193,50 @@ def test_completed_event_without_usage_stays_unreported() -> None:
     )
 
     assert chunk.usage_metadata is None
+
+
+def _collect(events):
+    from src.providers.stream import collect_stream
+
+    class _Llm:
+        _llm_type = "openai-codex"
+
+        def stream(self, messages, config=None, **_):
+            return _message_chunks_from_events(iter(events))
+
+    return collect_stream(
+        _Llm(),
+        lambda m, t: (_Llm(), m, {}),
+        [{"role": "user", "content": "q"}],
+        None,
+        provider="openai-codex",
+        model="gpt-5.4",
+        secrets=(),
+        on_text_chunk=None,
+        on_reasoning_chunk=None,
+        timeout=None,
+        idle_timeout_s=None,
+        should_cancel=None,
+        on_waiting_chunk=None,
+    )
+
+
+def test_codex_stream_without_terminal_event_is_rejected() -> None:
+    from src.providers.stream import ProviderStreamError
+
+    events = [{"type": "response.output_text.delta", "delta": "Revenue fell 3% in Q"}]
+
+    with pytest.raises(ProviderStreamError, match="terminal finish reason"):
+        _collect(events)
+
+
+def test_codex_stream_with_completed_event_still_returns_the_answer() -> None:
+    events = [
+        {"type": "response.output_text.delta", "delta": "Revenue fell 3%."},
+        {"type": "response.completed", "response": {"status": "completed"}},
+    ]
+
+    result = _collect(events)
+
+    assert result.content == "Revenue fell 3%."
+    assert result.finish_reason == "stop"
