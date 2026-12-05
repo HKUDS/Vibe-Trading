@@ -153,3 +153,17 @@ def test_slack_markdown_dependency_uses_a_published_version_range() -> None:
     expected = "slackify-markdown>=0.2.4,<1"
     assert expected in extras["slack"]
     assert expected in extras["channels"]
+
+
+def test_finbert_sentiment_backend_is_an_optional_extra() -> None:
+    """FinBERT pulls in transformers and torch, so it must stay out of baseline installs."""
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    core_dependencies = {
+        _normalized_requirement_name(requirement)
+        for requirement in pyproject["project"]["dependencies"]
+    }
+    sentiment_extra = pyproject["project"]["optional-dependencies"]["sentiment"]
+
+    assert "transformers>=4.40" in sentiment_extra
+    assert "torch>=2.2" in sentiment_extra
+    assert "transformers" not in core_dependencies

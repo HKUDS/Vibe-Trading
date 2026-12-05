@@ -217,6 +217,13 @@ smc = [
     # Intel-Mac install into a source build that needs cmake (discussion #1035).
     "smartmoneyconcepts>=0.0.27",
 ]
+sentiment = [
+    # FinBERT scorer for the sentiment tool (scorer="finbert"). Lazy-imported
+    # with a named error naming this extra; the default lexicon scorer needs
+    # nothing from here.
+    "transformers>=4.40",
+    "torch>=2.2",
+]
 keyring = [
     # OS credential vault (Keychain / Credential Manager / Secret Service) for
     # user-installed local read-only connector plugins. CredentialStore imports
