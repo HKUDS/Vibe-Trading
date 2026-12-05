@@ -309,6 +309,9 @@ class ContextCompactor:
                 return
             if summary_resp.content:
                 summary = summary_resp.content
+            elif not summary:
+                degraded_compact = True
+                break
         if degraded_compact and not summary:
             summary = (
                 "[compaction degraded: LLM summarization timed out or failed; "
