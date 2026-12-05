@@ -309,12 +309,13 @@ class ContextCompactor:
                 return
             if summary_resp.content:
                 summary = summary_resp.content
-        if degraded_compact and not summary:
-            summary = (
+        if degraded_compact:
+            note = (
                 "[compaction degraded: LLM summarization timed out or failed; "
                 "earlier tool results were truncated. Raw conversation items "
-                "remain available in the session thread."
+                "remain available in the session thread.]"
             )
+            summary = f"{summary}\n\n{note}" if summary else note
         return summary, chunks
 
     def auto_compact(
