@@ -66,7 +66,7 @@
 
 ## 📰 新闻
 
-- **2026-12-05** 🛠️ **研究核验与记忆检索修复** — 报告审计现在会核验明确写出的零值，并保留美元 million/billion 单位。事件研究先按日期排列观测值，Clayton 和 Frank copula 在接近独立时保持精度，韩文与日文假名查询也能找到相关记忆。 [#2498](https://github.com/HKUDS/Vibe-Trading/issues/2498) · [#2499](https://github.com/HKUDS/Vibe-Trading/issues/2499) · [#2458](https://github.com/HKUDS/Vibe-Trading/issues/2458) · [#2463](https://github.com/HKUDS/Vibe-Trading/issues/2463) · [#2489](https://github.com/HKUDS/Vibe-Trading/issues/2489)
+- **2026-12-05** 🛠️ **研究修复与 mootdx 退役** — 报告审计现在会核验明确写出的零值，并保留美元 million/billion 单位。事件研究先按日期排列观测值，Clayton 和 Frank copula 在接近独立时保持精度，韩文与日文假名查询也能找到相关记忆。mootdx A 股数据源及配套技能已移除；旧配置应改用 `auto` 或 `tencent` 等数据源，A 股默认数据源顺序不变。OpenTelemetry API 依赖限定在 1.46 以下，以兼容 FastAPI 日志调用。 [#2498](https://github.com/HKUDS/Vibe-Trading/issues/2498) · [#2499](https://github.com/HKUDS/Vibe-Trading/issues/2499) · [#2458](https://github.com/HKUDS/Vibe-Trading/issues/2458) · [#2463](https://github.com/HKUDS/Vibe-Trading/issues/2463) · [#2489](https://github.com/HKUDS/Vibe-Trading/issues/2489) · [218ed435c](https://github.com/HKUDS/Vibe-Trading/commit/218ed435cdb89316a3432f08c9dd124809e7f5df) · [bfc999507](https://github.com/HKUDS/Vibe-Trading/commit/bfc999507416d9b820af95da9b4f842b1fd2c790)
 
 - **2026-12-04** 🛠️ **交易流水导入修复及 Pixel Office 退役** — 券商交易流水现在能正确读取 `12,50` 这样的逗号小数，将富途和东方财富导出中的 Excel 时间小数转换为时刻，并在富途导出缺少市场列时根据代码后缀判断市场。Pixel Office 已从网页、CLI、API 和 Agent 工具中移除。 [fe5ce8983](https://github.com/HKUDS/Vibe-Trading/commit/fe5ce8983) · [9761d04e8](https://github.com/HKUDS/Vibe-Trading/commit/9761d04e8ea2253ff50d25f06a174dd00b56a705)
 
