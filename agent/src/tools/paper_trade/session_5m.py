@@ -270,6 +270,11 @@ def match_orders_5m(
                 price = _limit_fill_price(order, ref, bar, first_bar=first_bar)
                 if price is None:
                     continue
+            prior_notional = (
+                state.filled_notional
+                if session.commission_basis == "per_order"
+                else None
+            )
             if volume_share:
                 cap = (
                     market_caps[order_id]
@@ -286,7 +291,9 @@ def match_orders_5m(
                     executable = volume_policy.executable_qty(_residual(state), cap)
                     if executable <= 0:
                         continue
-                gate = session._fill_gate(day, order, price, executable)
+                gate = session._fill_gate(
+                    day, order, price, executable, prior_order_notional=prior_notional
+                )
             else:
                 executable = 0
                 gate = session._fill_gate(day, order, price)
@@ -328,7 +335,13 @@ def match_orders_5m(
                     order_id, money(executable), price, volume_cap=money(cap))
             else:
                 fill = book.fill(order_id, money(order.qty), price)
-            session._fill(day.date, order, float(price), fill.qty)
+            session._fill(
+                day.date,
+                order,
+                float(price),
+                fill.qty,
+                prior_order_notional=prior_notional,
+            )
             if session.cancel_schedule is not None:
                 session.fills[-1] = replace(session.fills[-1], order_id=order_id)
             if volume_share and order.limit is None and _residual(state) > 0:

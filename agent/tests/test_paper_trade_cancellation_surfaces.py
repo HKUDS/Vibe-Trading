@@ -75,6 +75,21 @@ def test_mcp_callback_runs_the_same_offline_matcher(monkeypatch):
     assert decoded["cancel_results"][0]["order_id"] == "alpha"
 
 
+def test_registered_order_commission_option_reaches_the_same_matcher(monkeypatch):
+    server, wrapper = _mcp_wrapper()
+    registered = asyncio.run(server.mcp.get_tool("paper_trade_step"))
+    parameters = registered.to_mcp_tool().inputSchema
+    assert "commission_basis" in parameters["properties"]
+    assert "commission_basis" not in parameters["required"]
+    agent = tool_module.PaperTradeStepTool()
+    assert agent.parameters["properties"]["commission_basis"]["default"] == "per_fill"
+    _offline_step(monkeypatch)
+    payload = _payload(commission_basis="per_order")
+    document = wrapper(**payload)
+    assert document == agent.execute(**payload)
+    assert [f["fee"] for f in json.loads(document)["fills"]] == [5, 0, 0]
+
+
 def test_mcp_omits_null_schedule_but_preserves_an_explicit_empty_array(monkeypatch):
     _, wrapper = _mcp_wrapper()
     assert "cancel_schedule" in inspect.signature(wrapper).parameters
@@ -108,11 +123,14 @@ def test_saved_account_execution_flag_cannot_silently_drop_cancellation():
     assert loader.calls == []
 
 
+@pytest.mark.parametrize(
+    "basis, version", [(None, "pt-v1.4"), ("per_order", "pt-v1.5")]
+)
 def test_cli_parser_and_dispatch_preserve_the_caller_payload(
-    monkeypatch, tmp_path, capsys
+    monkeypatch, tmp_path, capsys, basis, version
 ):
     injected = _offline_step(monkeypatch)
-    payload = _payload(cancel_schedule=[_cancel()])
+    payload = _payload(cancel_schedule=[_cancel()], commission_basis=basis)
     path = tmp_path / "step.json"
     path.write_text(json.dumps(payload))
     parser = argparse.ArgumentParser()
@@ -121,20 +139,27 @@ def test_cli_parser_and_dispatch_preserve_the_caller_payload(
     assert cli.dispatch(args) == 0
     document = json.loads(capsys.readouterr().out)
     assert document == json.loads(injected(payload))
+    assert document["schema_version"] == version
     assert document["cancel_results"][0]["remaining"] == 200
 
 
-def test_http_step_preserves_the_payload_through_the_registered_route(monkeypatch):
+@pytest.mark.parametrize(
+    "basis, version", [(None, "pt-v1.4"), ("per_order", "pt-v1.5")]
+)
+def test_http_step_preserves_the_payload_through_the_registered_route(
+    monkeypatch, basis, version
+):
     injected = _offline_step(monkeypatch)
     app = FastAPI()
     routes.register_paper_trade_routes(app)
     app.dependency_overrides[routes.require_settings_write_auth] = lambda: None
-    payload = _payload(cancel_schedule=[_cancel()])
+    payload = _payload(cancel_schedule=[_cancel()], commission_basis=basis)
     try:
         with TestClient(app) as client:
             response = client.post("/api/paper-trade/step", json=payload)
         assert response.status_code == 200
         assert response.json() == json.loads(injected(payload))
+        assert response.json()["schema_version"] == version
         assert response.json()["cancel_results"][0]["remaining"] == 200
     finally:
         app.dependency_overrides.clear()

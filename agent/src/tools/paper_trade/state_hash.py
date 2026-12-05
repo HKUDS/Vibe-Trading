@@ -50,6 +50,7 @@ from decimal import Decimal
 from typing import Any
 
 from .schema import (
+    DEFAULT_COMMISSION_BASIS,
     DEFAULT_FILL_MODEL,
     DEFAULT_INTERVAL,
     DEFAULT_ORDER_VOLUME_RATIO,
@@ -187,6 +188,7 @@ def compute_received_state_hash(
     fill_model: str = DEFAULT_FILL_MODEL,
     order_volume_ratio: float = DEFAULT_ORDER_VOLUME_RATIO,
     cancel_schedule: list[dict[str, str]] | None = None,
+    commission_basis: str = DEFAULT_COMMISSION_BASIS,
 ) -> str:
     """Hash the AM-4-1 coverage object plus any non-default pt-v1.2 field.
 
@@ -218,6 +220,7 @@ def compute_received_state_hash(
         ("session", session, DEFAULT_SESSION),
         ("path_model", path_model, DEFAULT_PATH_MODEL),
         ("fill_model", fill_model, DEFAULT_FILL_MODEL),
+        ("commission_basis", commission_basis, DEFAULT_COMMISSION_BASIS),
     ):
         if value != default:
             coverage[key] = value
@@ -237,6 +240,7 @@ def engine_fingerprint(
     rules_version: str | None = None,
     order_volume_ratio: float = DEFAULT_ORDER_VOLUME_RATIO,
     cancel_schedule: list[dict[str, str]] | None = None,
+    commission_basis: str = DEFAULT_COMMISSION_BASIS,
 ) -> str:
     """D3: ``sha256(JCS({interval, path_model, fill_model, rules_version,
     bar_fingerprint}))`` as lowercase hex.
@@ -255,9 +259,13 @@ def engine_fingerprint(
     stays byte-identical.
     """
     if rules_version is None:
-        from .rules import RULES_VERSION
+        from .rules import ORDER_COMMISSION_RULES_VERSION, RULES_VERSION
 
-        rules_version = RULES_VERSION
+        rules_version = (
+            ORDER_COMMISSION_RULES_VERSION
+            if commission_basis == "per_order"
+            else RULES_VERSION
+        )
     parameters: dict[str, Any] = {
         "interval": interval,
         "path_model": path_model,
@@ -269,6 +277,8 @@ def engine_fingerprint(
         parameters["order_volume_ratio"] = order_volume_ratio
     if cancel_schedule is not None:
         parameters["cancel_schedule"] = cancel_schedule
+    if commission_basis != DEFAULT_COMMISSION_BASIS:
+        parameters["commission_basis"] = commission_basis
     return state_hash(parameters)
 
 

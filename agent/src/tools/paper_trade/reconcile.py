@@ -19,7 +19,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 from .rules import MarketRules, money, quantize_money
-from .schema import parse_account_state
+from .schema import SCHEMA_VERSION_V1_5, parse_account_state
 
 _Q4 = Decimal("0.0001")
 _ZERO = Decimal("0")
@@ -39,6 +39,7 @@ class _Fill:
     qty: Decimal
     price: Decimal
     fee: Decimal
+    order_id: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,7 +80,7 @@ def _text(value: Any, path: str) -> str:
     return value
 
 
-def _fills(raw: Any) -> list[_Fill]:
+def _fills(raw: Any, *, per_order: bool) -> list[_Fill]:
     if not isinstance(raw, list):
         raise ValueError("result.fills must be an array")
     rows = []
@@ -102,6 +103,11 @@ def _fills(raw: Any) -> list[_Fill]:
                     item.get("price"), f"{path}.price", minimum=Decimal("0.00000001")
                 ),
                 fee=_number(item.get("fee"), f"{path}.fee", minimum=_ZERO),
+                order_id=(
+                    _text(item.get("order_id"), f"{path}.order_id")
+                    if per_order
+                    else None
+                ),
             )
         )
     return rows
@@ -160,6 +166,51 @@ def _balance_at(
     return balances[fill_days[stop - 1]] if stop else initial
 
 
+def _check_commission_orders(
+    states: Any, fills: list[_Fill], issues: list[dict[str, Any]]
+) -> None:
+    """Check that the execution groups used for fees match the order ledger."""
+    if not isinstance(states, list):
+        raise ValueError(
+            "result.order_states must be an array for per_order commission"
+        )
+    declared: dict[str, tuple[int, str, Decimal]] = {}
+    executed: dict[str, Decimal] = {}
+    symbols: dict[str, str] = {}
+    for index, state in enumerate(states):
+        path = f"result.order_states[{index}]"
+        if not isinstance(state, dict):
+            raise ValueError(f"{path} must be an object")
+        order_id = _text(state.get("order_id"), f"{path}.order_id")
+        if order_id in declared:
+            raise ValueError(f"duplicate order_id in {path}")
+        side = _text(state.get("side"), f"{path}.side")
+        filled = _number(state.get("filled"), f"{path}.filled", minimum=_ZERO)
+        declared[order_id] = (index, side, filled)
+    for index, fill in enumerate(fills):
+        if (
+            fill.order_id is None
+            or fill.order_id not in declared
+            or declared[fill.order_id][1] != fill.side
+        ):
+            raise ValueError(
+                f"fills[{index}].order_id does not match an order with the same side"
+            )
+        if symbols.setdefault(fill.order_id, fill.symbol) != fill.symbol:
+            raise ValueError(f"fills[{index}].order_id covers more than one symbol")
+        executed[fill.order_id] = executed.get(fill.order_id, _ZERO) + fill.qty
+    for order_id, (index, _, filled) in declared.items():
+        quantity = executed.get(order_id, _ZERO)
+        if quantity != filled:
+            _issue(
+                issues,
+                "order_fill_qty_mismatch",
+                f"order_states[{index}].filled",
+                float(quantity),
+                float(filled),
+            )
+
+
 def reconcile_document(account_state: Any, result: Any) -> dict[str, Any]:
     """Return a JSON-ready reconciliation report or raise for malformed input."""
     if (
@@ -169,16 +220,31 @@ def reconcile_document(account_state: Any, result: Any) -> dict[str, Any]:
     ):
         raise ValueError("result must be a successful paper_trade_step document")
     market = _text(result.get("market"), "result.market")
+    per_order = result.get("schema_version") == SCHEMA_VERSION_V1_5
+    if per_order and (
+        market != "cn_a" or result.get("commission_basis") != "per_order"
+    ):
+        raise ValueError(
+            "pt-v1.5 requires market='cn_a' and commission_basis='per_order'"
+        )
+    if not per_order and "commission_basis" in result:
+        raise ValueError("the commission_basis result field requires pt-v1.5")
     fee_model = result.get("effective_fee_model")
     if not isinstance(fee_model, dict):
         raise ValueError("result.effective_fee_model must be an object")
     for key, value in fee_model.items():
         _text(key, "result.effective_fee_model key")
-        _number(value, f"result.effective_fee_model.{key}")
+        _number(
+            value,
+            f"result.effective_fee_model.{key}",
+            minimum=_ZERO if per_order else None,
+        )
     rules = MarketRules(market, fee_model)
+    if per_order and (missing := rules.effective_fee_model.keys() - fee_model.keys()):
+        raise ValueError(f"result.effective_fee_model is missing {sorted(missing)}")
     initial = parse_account_state(account_state)
     actual_end = parse_account_state(result.get("end_state"), "result.end_state")
-    fills = _fills(result.get("fills"))
+    fills = _fills(result.get("fills"), per_order=per_order)
     nav_rows = _nav_rows(result.get("nav_series"))
 
     initial_cash = quantize_money(money(initial.cash))
@@ -192,6 +258,9 @@ def reconcile_document(account_state: Any, result: Any) -> dict[str, Any]:
     initial_balance = _Balance.from_ledger(initial_cash, positions)
     balances_by_date: dict[str, _Balance] = {}
     issues: list[dict[str, Any]] = []
+    order_notionals: dict[str, Decimal] = {}
+    if per_order:
+        _check_commission_orders(result.get("order_states"), fills, issues)
     current_date: str | None = None
 
     for index, fill in enumerate(fills):
@@ -209,7 +278,13 @@ def reconcile_document(account_state: Any, result: Any) -> dict[str, Any]:
                     )
             current_date = fill.date
             bought_today = {}
-        expected_fee = rules.fee(fill.side, float(fill.qty), float(fill.price))
+        previous = None
+        if fill.order_id is not None:
+            previous = order_notionals.get(fill.order_id, _ZERO)
+            order_notionals[fill.order_id] = previous + fill.qty * fill.price
+        expected_fee = rules.fee(
+            fill.side, fill.qty, fill.price, prior_order_notional=previous
+        )
         if fill.fee != expected_fee:
             _issue(
                 issues,
@@ -293,7 +368,11 @@ def reconcile_document(account_state: Any, result: Any) -> dict[str, Any]:
         "not_verified": [
             "Market prices behind nav_series[].position_value are absent and were not recomputed.",
             "received_state_hash and engine_fingerprint are outside ledger reconciliation.",
-            "Duplicate fills cannot be detected without stable order ids in the result.",
+            (
+                "Individual executions have no unique fill IDs."
+                if per_order
+                else "Duplicate fills cannot be detected without stable order ids in the result."
+            ),
         ],
     }
 

@@ -37,8 +37,8 @@ from .cancellation import (
 from .order_lifecycle import OrderState
 from .rules import MarketRules, money, quantize_money
 from .schema import (
-    CANCELED_REASON_CODE, DEFAULT_FILL_MODEL, DEFAULT_ORDER_VOLUME_RATIO,
-    DEFAULT_PATH_MODEL, AccountState,
+    CANCELED_REASON_CODE, DEFAULT_COMMISSION_BASIS, DEFAULT_FILL_MODEL,
+    DEFAULT_ORDER_VOLUME_RATIO, DEFAULT_PATH_MODEL, AccountState,
     CanceledOrder, DataProvenance, Fill, NavPoint, Order, PaperTradeStepRequest,
     Position, RejectedOrder, SessionEvent, SkippedDay,
 )
@@ -186,6 +186,7 @@ class _MatchSession:
         fill_model: str = DEFAULT_FILL_MODEL,
         order_volume_ratio: float = DEFAULT_ORDER_VOLUME_RATIO,
         cancel_schedule: tuple[CancelRequest, ...] | None = None,
+        commission_basis: str = DEFAULT_COMMISSION_BASIS,
     ) -> None:
         self.market = market
         self.rules = rules
@@ -193,6 +194,7 @@ class _MatchSession:
         self.interval = market_data.interval
         self.path_model = path_model
         self.fill_model = fill_model
+        self.commission_basis = commission_basis
         self.order_volume_ratio = order_volume_ratio
         self.cancel_schedule = cancel_schedule
         self.cancel_results: list[CancelResult] = []
@@ -330,8 +332,13 @@ class _MatchSession:
         return None
 
     def _fill_gate(
-        self, day: DayPlan, order: Order, price: float | Decimal,
+        self,
+        day: DayPlan,
+        order: Order,
+        price: float | Decimal,
         qty: float | Decimal | None = None,
+        *,
+        prior_order_notional: Decimal | None = None,
     ) -> tuple[str, str] | None:
         # Slots 7-10 of the frozen AM-14 ladder.  ``price`` is the price the
         # fill would execute at: the bar reference for a market order or a
@@ -380,12 +387,17 @@ class _MatchSession:
             price,
             self.cash,
             volume_share=self.fill_model == "volume_share",
+            prior_order_notional=prior_order_notional,
         )
         if code == "insufficient_cash":
             if order.side == "buy":
-                cost = self.rules.buy_cost(gate_qty, price)
+                cost = self.rules.buy_cost(
+                    gate_qty, price, prior_order_notional=prior_order_notional
+                )
                 return (code, f"buy cost {cost} exceeds cash {self.cash}")
-            proceeds = self.rules.sell_proceeds(gate_qty, price)
+            proceeds = self.rules.sell_proceeds(
+                gate_qty, price, prior_order_notional=prior_order_notional
+            )
             projected_cash = money(self.cash) + proceeds
             return (
                 code,
@@ -467,18 +479,26 @@ class _MatchSession:
             self.events.append(SessionEvent(
                 trade_date=day.date, symbol=order.symbol, event_type="price_limit", detail=detail))
 
-    def _fill(self, day: str, order: Order, close: float, executed_qty: float | Decimal) -> None:
+    def _fill(
+        self,
+        day: str,
+        order: Order,
+        close: float,
+        executed_qty: float | Decimal,
+        *,
+        prior_order_notional: Decimal | None = None,
+    ) -> None:
         # Decimal settlement (VD-9): 2dp notional ± 2dp fee; avg_cost is the
         # fee-exclusive weighted average fill price, quantized 4dp HALF_UP at
         # every mutation so internal chaining equals the RM round-trip.
-        # ``executed_qty`` is THIS fill's executed quantity, not the order's
-        # requested quantity: a partial fill books (and charges) only what
-        # actually executed, and each fill carries its own fee.
+        # Book only executed quantity and the fee due on this execution.
         price_value = float(close)  # 5m hands a 2dp Decimal; the wire wants a float
         qty_value = float(executed_qty)
         qty = money(qty_value)
         price = money(price_value)
-        fee = self.rules.fee(order.side, qty_value, price_value)
+        fee = self.rules.fee(
+            order.side, qty, price, prior_order_notional=prior_order_notional
+        )
         notional = quantize_money(qty * price)
         if order.side == "buy":
             self.cash -= notional + fee
@@ -640,6 +660,7 @@ def match_orders(
         fill_model=request.fill_model,
         order_volume_ratio=request.order_volume_ratio,
         cancel_schedule=(request.cancel_schedule or ()) if request.uses_v1_4 else None,
+        commission_basis=request.commission_basis,
     )
 
 
@@ -661,6 +682,7 @@ def run_day_loop(
     fill_model: str = DEFAULT_FILL_MODEL,
     order_volume_ratio: float = DEFAULT_ORDER_VOLUME_RATIO,
     cancel_schedule: tuple[CancelRequest, ...] | None = None,
+    commission_basis: str = DEFAULT_COMMISSION_BASIS,
 ) -> MatchOutcome:
     # Day-loop core: enumerate [from, to], gate readiness (AM-9), match
     # serially (VD-10).  Multi-day ranges are only reachable through this
@@ -702,6 +724,7 @@ def run_day_loop(
         fill_model=fill_model,
         order_volume_ratio=order_volume_ratio,
         cancel_schedule=cancel_schedule,
+        commission_basis=commission_basis,
     )
     order_states: tuple[OrderState, ...] = ()
     for entry in plan:
@@ -750,6 +773,7 @@ def run_day_loop(
             bar_fingerprint=market_data.bar_fingerprint,
             order_volume_ratio=order_volume_ratio,
             cancel_schedule=schedule_payload(cancel_schedule),
+            commission_basis=commission_basis,
         ),
         canceled_orders=tuple(session.canceled),
         events=tuple(session.events),
