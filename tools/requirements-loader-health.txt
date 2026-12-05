@@ -8,7 +8,7 @@ requests>=2.31,<3
 pydantic>=2,<3
 PyYAML>=6,<7
 certifi
-httpx>=0.25,<0.26
+httpx>=0.25,<0.30
 yfinance>=0.2.54,<2
 akshare>=1.17,<2
 ccxt>=4,<5
