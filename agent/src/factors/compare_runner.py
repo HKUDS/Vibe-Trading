@@ -17,6 +17,7 @@ zoo), merges the per-alpha IC rows, and ranks them by a chosen metric with a
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any, Callable, Iterable
 
 from src.factors import bench_runner
@@ -35,11 +36,15 @@ ProgressCb = Callable[[int, int, str], None]
 
 
 def _sort_value(row: dict[str, Any], key: str) -> float:
-    """Numeric sort value for a bench row; missing/garbage coerces to 0.0."""
+    """Numeric sort value for a bench row; missing/non-finite/garbage coerces to 0.0."""
+    raw = row.get(key, 0.0)
+    if isinstance(raw, bool):
+        return 0.0
     try:
-        return float(row.get(key, 0.0) or 0.0)
+        val = float(raw or 0.0)
     except (TypeError, ValueError):
         return 0.0
+    return val if math.isfinite(val) else 0.0
 
 
 def _normalise_skip(skip: dict[str, Any]) -> dict[str, Any]:
