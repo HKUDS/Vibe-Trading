@@ -29,7 +29,6 @@ CONTRACT_SUITES = {
     "india_broker": "test_india_broker_loader.py",
     "local": "test_local_loader.py",
     "longbridge": "test_longbridge_loader.py",
-    "mootdx": "test_mootdx_loader.py",
     "mt5": "test_mt5_loader.py",
     "nobitex": "test_nobitex_loader.py",
     "okx": "test_okx_loader_bounded.py",

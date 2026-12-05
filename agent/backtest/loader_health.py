@@ -52,11 +52,6 @@ EXCLUDED_PUBLIC_SOURCES = {
     # Reads the local SQLite store that `python -m src.br_data sync` fills
     # from B3's COTAHIST files; it never calls a network endpoint itself.
     "b3_cotahist": "local br-data store, synced separately",
-    # Retired 2026-10-08 (HKUDS/Vibe-Trading#1729): TDX servers stopped
-    # answering the mootdx/tdxpy client protocol in 2026-07
-    # (mootdx/mootdx#157) and upstream is dormant. The loader stays
-    # registered for explicit use but is out of the default chain.
-    "mootdx": "upstream TDX protocol dead since 2026-07 (mootdx/mootdx#157)",
     # Retired 2026-11-30: stooq.com serves a JavaScript proof-of-work page to
     # every scripted client; there is no CSV left to probe.
     "stooq": "serves a JavaScript bot challenge instead of CSV since 2026-11",

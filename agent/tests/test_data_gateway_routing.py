@@ -13,6 +13,17 @@ from src.data_gateway.routing import NetworkRouter
 from src.data_gateway.streams import StreamHub, Topic
 
 
+def test_removed_bar_source_is_rejected_before_cache_or_fallback(tmp_path, monkeypatch):
+    gateway = MarketDataGateway(Config(tmp_path))
+    try:
+        monkeypatch.setattr(gateway, "request", lambda *a, **kw: pytest.fail("unexpected acquisition"))
+        result = gateway.bars(codes=["600519.SH"], source="mootdx",
+                              start_date="2026-11-02", end_date="2026-11-03")
+        assert result == {"ok": False, "error": "Unknown data source: mootdx"}
+    finally:
+        gateway.close()
+
+
 def test_prefer_local_success_then_reprobe_baseline_after_network_history_expires():
     now = [0]
     router = NetworkRouter(cooldown=10, lifetime=30, clock=lambda: now[0])

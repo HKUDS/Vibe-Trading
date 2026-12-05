@@ -24,7 +24,7 @@ vi.mock("sonner", () => ({
   },
 }));
 
-const A_SHARE_DEFAULT = ["tencent", "mootdx", "eastmoney", "baostock", "akshare", "tushare", "local"];
+const A_SHARE_DEFAULT = ["tencent", "eastmoney", "baostock", "yahoo", "akshare", "tushare", "local"];
 const CRYPTO_DEFAULT = ["okx", "binance", "ccxt", "yfinance", "local"];
 const FOREX_DEFAULT = ["mt5", "akshare", "yfinance", "local"];
 
@@ -131,7 +131,7 @@ describe("SourcePrioritySettings", () => {
       source_orders: [
         {
           market: "a_share",
-          order: ["tencent", "mootdx", "eastmoney", "baostock", "tushare", "akshare", "local"],
+          order: ["tencent", "eastmoney", "baostock", "yahoo", "tushare", "akshare", "local"],
         },
         { market: "crypto", order: null },
         { market: "forex", order: null },
@@ -143,7 +143,7 @@ describe("SourcePrioritySettings", () => {
     // An override is already in effect from a previous save.
     apiMock.getDataSourceSettings.mockResolvedValue(
       dataSourceSettings({
-        a_share: ["tushare", "tencent", "mootdx", "eastmoney", "baostock", "akshare", "local"],
+        a_share: ["tushare", "tencent", "eastmoney", "baostock", "yahoo", "akshare", "local"],
       }),
     );
     render(<SourcePrioritySettings />);

@@ -241,7 +241,7 @@ class DataLoader:
     markets = {"a_share"}
     # BaoStock natively reports volume in single shares; fetch() normalizes
     # to board lots — the A-share canonical unit shared by tencent/eastmoney/
-    # akshare/mootdx/tushare (HKUDS/Vibe-Trading#1062).
+    # akshare/tushare (HKUDS/Vibe-Trading#1062).
     volume_units = {"a_share": "lots"}
     # ``fetch(..., adjustment="raw")`` requests adjustflag="3" (不复权).
     raw_markets = frozenset({"a_share"})

@@ -67,7 +67,6 @@ _SOURCE_ALIASES = {
     "ccxt": ("ccxt",),
     "eastmoney": ("eastmoney", "东方财富", "东财"),
     "futu": ("futu", "富途"),
-    "mootdx": ("mootdx", "通达信"),
     "okx": ("okx", "欧易"),
     "pykrx": ("pykrx", "krx"),
     "sina": ("sina", "新浪"),

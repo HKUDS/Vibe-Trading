@@ -1969,7 +1969,7 @@ def _select_market_engine(source: str, config: dict, codes: List[str]):
             market = _detect_submarket(codes)
             return GlobalEquityEngine(config, market=market)
         # A-shares need the same treatment. Every branchless source that serves
-        # them -- local, tencent, eastmoney, baostock, mootdx, sina -- used to
+        # them -- local, tencent, eastmoney, baostock, sina -- used to
         # land here and fall through to the crypto default, which applies none
         # of the A-share rules (stamp tax, T+1, price limits, 100-share lots)
         # and does charge an 8-hourly perpetual funding fee against the

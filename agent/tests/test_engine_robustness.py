@@ -453,18 +453,14 @@ class TestBacktestConfigSchema:
         )
         assert explicit.initial_cash == 50_000
 
-    def test_mootdx_and_futu_sources_accepted(self) -> None:
-        """mootdx and futu are registered loaders, so config validation must
-        accept them. Regression: ``_VALID_SOURCES`` drifted and rejected both
-        even though the agent-facing backtest tool already allowed them."""
-        for src in ("mootdx", "futu"):
-            c = BacktestConfigSchema(
-                codes=["000001.SZ"],
-                start_date="2025-01-01",
-                end_date="2025-06-01",
-                source=src,
-            )
-            assert c.source == src
+    def test_futu_source_accepted(self) -> None:
+        config = BacktestConfigSchema(
+            codes=["000001.SZ"],
+            start_date="2025-01-01",
+            end_date="2025-06-01",
+            source="futu",
+        )
+        assert config.source == "futu"
 
     def test_valid_sources_covers_all_registered_loaders(self) -> None:
         """Every registered loader name must be an accepted config source, so a

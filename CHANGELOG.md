@@ -7,6 +7,9 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
+- Removed the mootdx A-share loader and skill. For old configurations using
+  `source: "mootdx"`, choose `source: "auto"` or an explicit source such as
+  `tencent`. The default A-share source order is unchanged.
 - Removed Pixel Office from the Web UI, CLI, REST API and Agent.
 
 ## [0.1.20] — 2026-12-02

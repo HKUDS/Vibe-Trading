@@ -43,7 +43,6 @@ VALID_SOURCES: set[str] = {
     "akshare",
     "baostock",
     "tencent",
-    "mootdx",
     "ccxt",
     "futu",
     "eastmoney",
@@ -108,7 +107,6 @@ def _ensure_registered() -> None:
             "backtest.loaders.akshare_loader",
             "backtest.loaders.baostock_loader",
             "backtest.loaders.tencent_loader",
-            "backtest.loaders.mootdx_loader",
             "backtest.loaders.ccxt_loader",
             "backtest.loaders.futu",
             "backtest.loaders.eastmoney_loader",
@@ -179,11 +177,6 @@ def is_no_network_fallback_source(source: str) -> bool:
 FALLBACK_CHAINS: dict[str, list[str]] = {
     "a_share": [
         "tencent",
-        # mootdx retired from the default chain 2026-10-08: the TDX quote
-        # servers stopped answering the client protocol mootdx/tdxpy speak
-        # (2026-07, mootdx/mootdx#157) and upstream is dormant, so the slot
-        # only cost ~10s of dead time per miss. The loader stays registered
-        # for explicit source="mootdx" use. See HKUDS/Vibe-Trading#1729.
         "eastmoney",
         "baostock",
         "yahoo",

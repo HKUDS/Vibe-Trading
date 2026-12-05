@@ -236,17 +236,6 @@ class TestFallbackChains:
         for market, chain in FALLBACK_CHAINS.items():
             assert len(chain) > 0, f"Fallback chain for {market} is empty"
 
-    def test_mootdx_retired_from_chain_but_still_registered(self) -> None:
-        """mootdx left the default a_share chain (#1729: TDX servers stopped
-        answering the mootdx/tdxpy protocol, upstream dormant), but the loader
-        stays registered so explicit source="mootdx" keeps working."""
-        _ensure_registered()
-        assert "mootdx" not in FALLBACK_CHAINS["a_share"]
-        assert "mootdx" in LOADER_REGISTRY
-        # An override naming it is no longer a permutation of the default.
-        order = get_default_source_order("a_share") + ["mootdx"]
-        assert not is_valid_source_order("a_share", order)
-
     def test_stooq_retired_from_chain_but_still_registered(self) -> None:
         """stooq left the default us_equity chain (2026-11-30: every scripted
         request gets a JavaScript proof-of-work page instead of CSV), but the

@@ -365,6 +365,11 @@ class MarketDataGateway:
     def bars(self, **params) -> dict:
         """Reuse existing market-aware routes, preserving their provenance."""
         import os
+        from backtest.loaders.registry import VALID_SOURCES
+
+        source = params.get("source", "auto")
+        if source not in VALID_SOURCES:
+            return {"ok": False, "error": f"Unknown data source: {source}"}
 
         # Source ordering changes must invalidate cache identities.
         policy = {k: v for k, v in os.environ.items() if k.startswith("MARKET_DATA_ORDER_")}
