@@ -3,6 +3,8 @@
 import json
 from unittest.mock import patch
 
+import pytest
+
 from src.tools.sentiment_tool import (
     SentimentTool,
     _score_text,
@@ -168,13 +170,26 @@ class TestSentimentTool:
             result = json.loads(tool.execute(mode="fear_greed_index"))
         assert result["ok"] is False
 
-    def test_fear_greed_missing_value(self):
+    @pytest.mark.parametrize("item", [
+        {"value_classification": "Neutral"},
+        {"value": "", "value_classification": "Neutral"},
+        {"value": None},
+        {"value": "101"},
+    ])
+    def test_fear_greed_missing_or_invalid_value_is_an_error_not_zero(self, item):
+        # 0 means extreme fear; a reading the API did not give must not become one.
         tool = SentimentTool()
-        mock_data = json.dumps({"data": [{"value_classification": "Neutral"}]}).encode()
+        mock_data = json.dumps({"data": [item]}).encode()
         with patch("urllib.request.urlopen", return_value=type("m", (), {"read": lambda s: mock_data, "__enter__": lambda s: s, "__exit__": lambda s,*a: None})()):
             result = json.loads(tool.execute(mode="fear_greed_index"))
-        assert result["ok"] is True
-        assert result["value"] == 0  # default int
+        assert result["ok"] is False
+
+    def test_fear_greed_string_value_parses(self):
+        tool = SentimentTool()
+        mock_data = json.dumps({"data": [{"value": "0", "value_classification": "Extreme Fear"}]}).encode()
+        with patch("urllib.request.urlopen", return_value=type("m", (), {"read": lambda s: mock_data, "__enter__": lambda s: s, "__exit__": lambda s,*a: None})()):
+            result = json.loads(tool.execute(mode="fear_greed_index"))
+        assert result["ok"] is True and result["value"] == 0
 
     def test_sentiment_unicode(self):
         """Non-ASCII text should not crash."""

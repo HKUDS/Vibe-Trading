@@ -91,12 +91,19 @@ def _fetch_fear_greed() -> dict[str, Any] | None:
     except Exception as exc:
         logger.debug("Fear & Greed fetch failed: %s", exc)
         return None
-    data = body.get("data", [])
-    if not data:
+    data = body.get("data") if isinstance(body, dict) else None
+    if not data or not isinstance(data[0], dict):
         return None
     item = data[0]
+    # A missing or unreadable reading is not 0, which would read as extreme fear.
+    try:
+        value = int(str(item["value"]).strip())
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not 0 <= value <= 100:
+        return None
     return {
-        "value": int(item.get("value", 0)),
+        "value": value,
         "classification": item.get("value_classification", "unknown"),
     }
 
