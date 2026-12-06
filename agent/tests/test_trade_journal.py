@@ -975,3 +975,13 @@ def test_clean_journal_reports_no_missing_dividend_cash() -> None:
         )
     )
     assert profile["dividend_rows_missing_cash"] == 0
+
+
+def test_bse_920_codes_qualify_as_beijing():
+    """BSE listings moved to 920xxx in October 2025 (commit 702006c03)."""
+    from src.tools.block_trades_tool import _resolve_code
+    from src.tools.trade_journal_parsers import _qualify_a_share
+
+    assert _qualify_a_share("920001") == "920001.BJ"
+    assert _qualify_a_share("430047") == "430047.BJ"
+    assert _resolve_code("920001") == "920001"

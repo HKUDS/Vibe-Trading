@@ -305,6 +305,9 @@ def _qualify_a_share(code: str) -> str:
     code = code.zfill(6)
     if "." in code:
         return code.upper()
+    # BSE moved every listing to 920xxx in October 2025; 900xxx stays Shanghai B.
+    if code.startswith("920"):
+        return code + ".BJ"
     first = code[0]
     for prefixes, suffix in _A_SHARE_EXCHANGE_MAP.items():
         if first in prefixes:
