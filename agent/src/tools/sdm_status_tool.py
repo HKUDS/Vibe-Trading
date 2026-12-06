@@ -13,6 +13,7 @@ from src.strategy_store.decay import DecayEvaluator
 from src.strategy_store.metrics import (
     DECAY_BENCH_TYPES,
     compute_decay_metrics,
+    decay_inputs,
     has_decay_inputs,
 )
 from src.strategy_store.models import (
@@ -252,12 +253,7 @@ class SdmStatusTool(BaseTool):
             })
         evaluator = DecayEvaluator()
 
-        signal = evaluator.evaluate_decay(
-            ic_ratio=metrics["ic_ratio"],
-            ir=metrics["rolling_ir"],
-            ic_positive_ratio=metrics["ic_positive_ratio"],
-            sharpe=metrics["rolling_sharpe"],
-        )
+        signal = evaluator.evaluate_decay(**decay_inputs(metrics))
 
         # Get prior decay signals from history
         decay_history = list(store.get_decay_history(artifact_id, limit=10))

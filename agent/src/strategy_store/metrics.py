@@ -10,7 +10,13 @@ from __future__ import annotations
 from math import isfinite
 from typing import Any
 
-_DECAY_INPUT_KEYS = ("ic_ratio", "rolling_ir", "ic_positive_ratio", "rolling_sharpe")
+_DECAY_INPUT_KEYS = (
+    "ic_ratio",
+    "rolling_ir",
+    "ic_positive_ratio",
+    "sharpe_ratio",
+    "rolling_sharpe",
+)
 
 #: Bench types that measure an artifact over time. ``manual`` rows record
 #: ad-hoc reruns and are kept out of decay so they cannot shift the baseline.
@@ -26,6 +32,30 @@ def has_decay_inputs(metrics: dict[str, float | None]) -> bool:
     return any(metrics.get(key) is not None for key in _DECAY_INPUT_KEYS)
 
 
+def decay_inputs(metrics: dict[str, float | None]) -> dict[str, float | None]:
+    """Build ``DecayEvaluator.evaluate_decay`` arguments from decay metrics.
+
+    A strategy is judged against its own baseline (``sharpe_ratio``) when the
+    two windows are disjoint and the baseline is positive, like a factor's
+    ``ic_ratio``. Otherwise the absolute rolling Sharpe is used, so a
+    strategy that has always lost money still reads CRITICAL.
+
+    Args:
+        metrics: Output of :func:`compute_decay_metrics`.
+
+    Returns:
+        Keyword arguments for ``evaluate_decay`` / ``evaluate_and_transition``.
+    """
+    sharpe_ratio = metrics.get("sharpe_ratio")
+    return {
+        "ic_ratio": metrics.get("ic_ratio"),
+        "ir": metrics.get("rolling_ir"),
+        "ic_positive_ratio": metrics.get("ic_positive_ratio"),
+        "sharpe_ratio": sharpe_ratio,
+        "sharpe": None if sharpe_ratio is not None else metrics.get("rolling_sharpe"),
+    }
+
+
 def compute_decay_metrics(
     bench_history: list[Any],
 ) -> dict[str, float | None]:
@@ -39,7 +69,8 @@ def compute_decay_metrics(
 
     Returns:
         Dict with keys: ``baseline_ic_mean``, ``rolling_ic_mean``, ``ic_ratio``,
-        ``rolling_ir``, ``ic_positive_ratio``, ``rolling_sharpe``, ``baseline_sharpe``.
+        ``rolling_ir``, ``ic_positive_ratio``, ``rolling_sharpe``, ``baseline_sharpe``,
+        ``sharpe_ratio``.
         Values are ``None`` when insufficient data (< 3 finite entries).
         NaN and infinities are treated as missing observations, like ``None``.
     """
@@ -51,6 +82,7 @@ def compute_decay_metrics(
         "ic_positive_ratio": None,
         "rolling_sharpe": None,
         "baseline_sharpe": None,
+        "sharpe_ratio": None,
     }
 
     chronological = list(reversed(bench_history))
@@ -99,11 +131,16 @@ def compute_decay_metrics(
         result["ic_positive_ratio"] = round(positive_count / len(ic_values), 4)
 
     if has_sharpe:
-        result["baseline_sharpe"] = round(
-            sum(sharpe_values[:5]) / len(sharpe_values[:5]), 6
-        )
-        result["rolling_sharpe"] = round(
-            sum(sharpe_values[-5:]) / len(sharpe_values[-5:]), 6
-        )
+        baseline_sharpes = sharpe_values[:5]
+        rolling_sharpes = sharpe_values[-5:]
+        baseline_sharpe = sum(baseline_sharpes) / len(baseline_sharpes)
+        rolling_sharpe = sum(rolling_sharpes) / len(rolling_sharpes)
+        result["baseline_sharpe"] = round(baseline_sharpe, 6)
+        result["rolling_sharpe"] = round(rolling_sharpe, 6)
+        # Same guards as ic_ratio: disjoint windows and a positive baseline.
+        if baseline_sharpe > 0 and len(sharpe_values) >= len(baseline_sharpes) + len(
+            rolling_sharpes
+        ):
+            result["sharpe_ratio"] = round(rolling_sharpe / baseline_sharpe, 4)
 
     return result

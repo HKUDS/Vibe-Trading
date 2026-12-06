@@ -11,6 +11,7 @@ from src.strategy_store.decay import DecayEvaluator
 from src.strategy_store.metrics import (
     DECAY_BENCH_TYPES,
     compute_decay_metrics,
+    decay_inputs,
     has_decay_inputs,
 )
 from src.strategy_store.models import (
@@ -128,12 +129,7 @@ class SdmDecayScanTool(BaseTool):
                     })
                     continue
 
-                signal = evaluator.evaluate_decay(
-                    ic_ratio=metrics["ic_ratio"],
-                    ir=metrics["rolling_ir"],
-                    ic_positive_ratio=metrics["ic_positive_ratio"],
-                    sharpe=metrics["rolling_sharpe"],
-                )
+                signal = evaluator.evaluate_decay(**decay_inputs(metrics))
 
                 # Count by signal
                 signal_key = signal.value

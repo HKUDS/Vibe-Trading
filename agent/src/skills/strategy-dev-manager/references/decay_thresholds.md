@@ -17,7 +17,10 @@ Each metric is evaluated independently. The **worst** signal across all provided
 | IC Ratio (rolling/baseline) | > 0.7 | 0.5 – 0.7 | 0.3 – 0.5 | < 0.3 |
 | IR (rolling window) | > 1.0 | 0.5 – 1.0 | 0.1 – 0.5 | < 0.1 |
 | IC Positive Ratio | > 55% | 45% – 55% | 35% – 45% | < 35% |
-| Sharpe (strategy only) | > 1.0 | 0.5 – 1.0 | 0.0 – 0.5 | < 0.0 |
+| Sharpe Ratio (strategy, rolling/baseline) | > 0.7 | 0.5 – 0.7 | 0.3 – 0.5 | < 0.3 |
+| Sharpe (strategy, absolute; only when no Sharpe ratio) | > 1.0 | 0.5 – 1.0 | 0.0 – 0.5 | < 0.0 |
+
+A strategy is judged against its own history: the Sharpe ratio is used when there are at least 10 finite Sharpe readings (so the oldest-5 and newest-5 windows are disjoint) and the baseline Sharpe is positive. Otherwise the absolute rolling Sharpe is used, so a strategy that has always lost money still reads CRITICAL.
 
 ## State Transition Rules
 
@@ -37,10 +40,9 @@ Each metric is evaluated independently. The **worst** signal across all provided
 
 ## Baseline Calculation
 
-- Baseline IC mean = average of all `bench_history` entries with `bench_type='initial'` or the first 5 `periodic` entries
-- Rolling IC mean = average of the most recent N entries (configurable via `rolling_window_days`)
-- IC ratio = rolling_ic_mean / baseline_ic_mean
+- Baseline = mean of the oldest 5 `initial`/`periodic` bench rows; rolling = mean of the newest 5 (`manual` rows are excluded)
+- IC ratio = rolling_ic_mean / baseline_ic_mean; Sharpe ratio = rolling_sharpe / baseline_sharpe — each only with ≥ 10 finite readings and a positive baseline
 
 ## Configuration
 
-All thresholds are configurable via `DecayThresholds` dataclass in `src/strategy_store/decay.py`.
+All thresholds come from the `DecayThresholds` dataclass in `src/strategy_store/decay.py` and apply to every artifact; there are no per-artifact overrides.

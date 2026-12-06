@@ -29,7 +29,12 @@ class DecayThresholds:
     ic_pos_ratio_warning: float = 0.45
     ic_pos_ratio_decayed: float = 0.35
 
-    # Sharpe thresholds (for strategies)
+    # Sharpe ratio (rolling / baseline) thresholds, for strategies
+    sharpe_ratio_healthy: float = 0.7
+    sharpe_ratio_warning: float = 0.5
+    sharpe_ratio_decayed: float = 0.3
+
+    # Absolute Sharpe thresholds, used only when no sharpe_ratio exists
     sharpe_healthy: float = 1.0
     sharpe_warning: float = 0.5
     sharpe_decayed: float = 0.0
@@ -91,19 +96,22 @@ class DecayEvaluator:
         ic_ratio: float | None = None,
         ir: float | None = None,
         ic_positive_ratio: float | None = None,
+        sharpe_ratio: float | None = None,
         sharpe: float | None = None,
     ) -> DecaySignal:
         """Evaluate a single set of metrics and return the decay signal.
 
         Uses the WORST signal across all provided metrics.
         For factors: uses ic_ratio, ir, ic_positive_ratio.
-        For strategies: uses sharpe (and optionally ic_ratio if available).
+        For strategies: uses sharpe_ratio, or the absolute sharpe when no
+        baseline comparison is possible (see ``metrics.decay_inputs``).
 
         Args:
             ic_ratio: rolling_ic_mean / baseline_ic_mean (factor health).
             ir: Information Ratio over rolling window.
             ic_positive_ratio: fraction of periods with positive IC.
-            sharpe: Sharpe ratio (strategy health).
+            sharpe_ratio: rolling_sharpe / baseline_sharpe (strategy health).
+            sharpe: Absolute rolling Sharpe ratio (strategy health).
 
         Returns:
             DecaySignal: HEALTHY, WARNING, DECAYED, or CRITICAL.
@@ -137,6 +145,16 @@ class DecayEvaluator:
                     self._t.ic_pos_ratio_healthy,
                     self._t.ic_pos_ratio_warning,
                     self._t.ic_pos_ratio_decayed,
+                )
+            )
+
+        if sharpe_ratio is not None:
+            signals.append(
+                _classify(
+                    sharpe_ratio,
+                    self._t.sharpe_ratio_healthy,
+                    self._t.sharpe_ratio_warning,
+                    self._t.sharpe_ratio_decayed,
                 )
             )
 
@@ -245,6 +263,7 @@ class DecayEvaluator:
         ic_ratio: float | None = None,
         ir: float | None = None,
         ic_positive_ratio: float | None = None,
+        sharpe_ratio: float | None = None,
         sharpe: float | None = None,
         prior_signals: list[DecaySignal] | None = None,
     ) -> tuple[DecaySignal, ArtifactStatus | None]:
@@ -255,7 +274,8 @@ class DecayEvaluator:
             ic_ratio: rolling_ic_mean / baseline_ic_mean.
             ir: Information Ratio over rolling window.
             ic_positive_ratio: fraction of periods with positive IC.
-            sharpe: Sharpe ratio.
+            sharpe_ratio: rolling_sharpe / baseline_sharpe.
+            sharpe: Absolute rolling Sharpe ratio.
             prior_signals: Previously accumulated signals (new signal appended).
 
         Returns:
@@ -265,6 +285,7 @@ class DecayEvaluator:
             ic_ratio=ic_ratio,
             ir=ir,
             ic_positive_ratio=ic_positive_ratio,
+            sharpe_ratio=sharpe_ratio,
             sharpe=sharpe,
         )
         history = list(prior_signals or [])

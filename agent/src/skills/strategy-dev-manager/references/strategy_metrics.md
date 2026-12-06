@@ -86,14 +86,14 @@ Factor decay and strategy decay use different primary signals:
 
 | Aspect | Factor Decay | Strategy Decay |
 |--------|-------------|----------------|
-| Primary metric | IC ratio (rolling / baseline) | Sharpe ratio (rolling window) |
+| Primary metric | IC ratio (rolling / baseline) | Sharpe ratio (rolling / baseline); absolute rolling Sharpe when no baseline comparison is possible |
 | What decays | Predictive power of the factor | Risk-adjusted return of the strategy |
 | Detection speed | Fast (IC is computed per period) | Slower (Sharpe requires return accumulation) |
 | Additional signals | IC positive ratio drop | Drawdown depth increase, win rate drop, trade frequency change |
 
-### 2.2 Strategy-Specific Decay Signals
+### 2.2 Strategy-Specific Decay Signals (planned, not evaluated by the tools)
 
-Beyond the Sharpe ratio, monitor these additional signals for strategy decay:
+`sdm_decay_scan` and `sdm_status` evaluate only the Sharpe signal today. These additional signals are worth checking by hand:
 
 | Signal | Description | Threshold |
 |--------|-------------|-----------|
@@ -104,30 +104,21 @@ Beyond the Sharpe ratio, monitor these additional signals for strategy decay:
 
 ### 2.3 Strategy State Transition Rules
 
-Strategy artifacts use the same state machine as factor artifacts but with strategy-specific transition conditions:
-
-```
-active -> monitoring:  rolling Sharpe < 0.5 for 3 consecutive monitoring periods
-monitoring -> decayed: rolling Sharpe < 0.0 for 2 additional consecutive periods
-decayed -> disabled:   negative Sharpe for 3 monitoring periods
-monitoring -> active:  rolling Sharpe > 1.0 for 2 consecutive periods (recovery)
-```
+Strategies use the same state machine as factors (`DecayEvaluator.should_transition`), applied to the strategy signal from `decay_thresholds.md`:
 
 | Transition | Condition | Consecutive Requirement |
 |------------|-----------|------------------------|
-| active -> monitoring | Rolling Sharpe < 0.5 OR Max DD > 25% | 3 consecutive monitoring periods |
-| monitoring -> decayed | Rolling Sharpe < 0.0 OR Max DD > 40% | 2 additional consecutive periods |
-| monitoring -> active | Rolling Sharpe > 1.0 AND Max DD < 15% | 2 consecutive periods (recovery) |
-| decayed -> disabled | Rolling Sharpe < 0.0 | 3 monitoring periods |
+| active -> monitoring | WARNING or worse | 3 consecutive readings |
+| monitoring -> decayed | DECAYED or worse | 2 consecutive readings |
+| monitoring -> active | HEALTHY | 1 reading (recovery) |
+| decayed -> disabled | CRITICAL | 3 consecutive readings |
 | disabled -> active | Manual enable via `sdm_status(action="enable")` | -- |
+
+The signal is the Sharpe ratio (rolling / baseline, thresholds 0.7 / 0.5 / 0.3) when at least 10 finite Sharpe readings exist and the baseline is positive; otherwise the absolute rolling Sharpe (1.0 / 0.5 / 0.0). A steady Sharpe of 0.8 therefore stays HEALTHY, and a fall from 3.0 to 1.1 reads DECAYED. Drawdown conditions are planned, not implemented.
 
 ### 2.4 Combined Metric Evaluation
 
-When multiple metrics are available, the worst signal determines the overall state:
-
-- If Sharpe is "Healthy" but Max Drawdown is "Warning", the overall signal is "Warning"
-- If Sharpe is "Decayed" but all other metrics are "Healthy", the overall signal is "Decayed"
-- This conservative approach prevents a single deteriorating metric from being masked by others
+When several metrics are passed to `evaluate_decay`, the worst signal determines the overall state, so one deteriorating metric cannot be masked by others. For strategies the tools currently pass only the Sharpe signal.
 
 ## 3. Benchmark Comparison
 
@@ -162,35 +153,7 @@ A strategy with positive excess return and Information Ratio > 0.5 provides valu
 
 ## 4. Rolling Window Configuration
 
-The rolling window for strategy decay monitoring should match the strategy's rebalance frequency.
-
-### 4.1 Recommended Windows
-
-| Strategy Horizon | Rebalance Frequency | Rolling Window | Rationale |
-|-----------------|--------------------|----------------|-----------|
-| Short-horizon | Daily | 60 trading days (~3 months) | Enough trades for statistical significance |
-| Medium-horizon | Weekly or monthly | 120 trading days (~6 months) | Captures multiple rebalance cycles |
-| Long-horizon | Quarterly | 252 trading days (~1 year) | Full market cycle coverage |
-
-### 4.2 Window Selection Rules
-
-- If the strategy's average trade duration is < 5 days, use the 60-day window
-- If the strategy's average trade duration is 5-20 days, use the 120-day window
-- If the strategy's average trade duration is > 20 days, use the 252-day window
-- When in doubt, use the 120-day window as the default
-
-### 4.3 Minimum Sample Size
-
-A rolling window must contain a minimum number of trades for the metrics to be meaningful:
-
-| Metric | Minimum Trades | Rationale |
-|--------|---------------|-----------|
-| Sharpe Ratio | 30 trades | Central limit theorem threshold |
-| Win Rate | 50 trades | Binomial proportion stability |
-| Profit Factor | 30 trades | Ratio stability |
-| Max Drawdown | No minimum | Always computable from equity curve |
-
-If the rolling window contains fewer trades than the minimum, the metric is reported but flagged as "insufficient sample" and excluded from state transition evaluation.
+The tools do not use calendar windows. Baseline and rolling Sharpe are the means of the oldest 5 and newest 5 `initial`/`periodic` bench rows; `manual` reruns are excluded. Horizon-specific windows (60/120/252 trading days) and minimum trade counts are planned, not implemented — check the trade count of a backtest by hand before trusting its Sharpe.
 
 ## 5. Configuration
 
