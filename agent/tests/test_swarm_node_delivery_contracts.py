@@ -123,3 +123,40 @@ def test_resumed_node_receives_upstream_data_once(tmp_path, monkeypatch):
     assert sum(m.get("content", "").count("UNIQUE_UPSTREAM_RESULT") for m in request) == 1
     assert request[1]["role"] == "user" and "UNIQUE_UPSTREAM_RESULT" in request[1]["content"]
     assert request[2] == {"role": "user", "content": "Integrate the risk review."}
+
+
+def test_an_unnamed_required_file_that_was_never_written_is_incomplete(tmp_path, monkeypatch):
+    # Issue #2453: a pre-existing input must not satisfy a new-file requirement.
+    import os
+
+    from src.swarm.artifacts import agent_artifact_dir
+
+    workspace = agent_artifact_dir(tmp_path, "pm", "decision")
+    workspace.mkdir(parents=True, exist_ok=True)
+    (workspace / "source.txt").write_text("Revenue rose.", encoding="utf-8")
+    seeded = workspace / "earlier.md"
+    seeded.write_text("seeded input", encoding="utf-8")
+    os.utime(seeded, (1, 1))
+    answer = "The source says revenue rose. Here is the summary in prose only."
+    result = _run(
+        tmp_path, monkeypatch, _Answer(answer),
+        prompt="Read source.txt and deliver a new Markdown file before returning.",
+    )
+    assert result.status == "incomplete", result
+    assert "Markdown file" in (result.error or "")
+
+
+def test_unnamed_file_requirement_is_met_by_a_write_in_this_run(tmp_path):
+    from src.product.write_targets import pending_write_directive
+
+    msg = "Create a CSV file with the screened symbols."
+    assert "CSV file" in pending_write_directive(msg, 0.0, written_files=set(), run_dir=str(tmp_path))
+    written = {str(tmp_path / "screen.csv").casefold()}
+    assert pending_write_directive(msg, 0.0, written_files=written, run_dir=str(tmp_path)) == ""
+    # A write of another kind does not count, and a prose task asks for nothing.
+    other = {str(tmp_path / "screen.md").casefold()}
+    assert pending_write_directive(msg, 0.0, written_files=other, run_dir=str(tmp_path))
+    assert pending_write_directive("Write a short summary.", 0.0, written_files=set(), run_dir=None) == ""
+    assert pending_write_directive(
+        "Explain how a CSV file is parsed.", 0.0, written_files=set(), run_dir=None
+    ) == ""

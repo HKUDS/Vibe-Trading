@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -12,6 +13,23 @@ from src.tools._arguments import normalize_tool_run_dir
 from src.tools.path_utils import FileRoots
 
 logger = logging.getLogger(__name__)
+
+# A request for a new file of a kind without naming it ("deliver a new Markdown
+# file"). The kind maps to the suffixes a written file may carry.
+_UNNAMED_FILE_KINDS = {
+    "markdown": (".md", ".markdown"),
+    "md": (".md", ".markdown"),
+    "csv": (".csv",),
+    "json": (".json",),
+    "html": (".html", ".htm"),
+    "text": (".txt",),
+    "txt": (".txt",),
+}
+_UNNAMED_FILE_RE = re.compile(
+    r"(?:\b(?:deliver|write|create|produce|save|generate|make|export)\w*\b|写|生成|输出|保存)"
+    r"[^.。\n]{0,40}?\b(" + "|".join(_UNNAMED_FILE_KINDS) + r")\s*(?:file|文件)",
+    re.IGNORECASE,
+)
 
 
 def record_written_target(
@@ -127,11 +145,13 @@ def pending_write_directive(
         A directive listing the named targets, or an empty string when there is
         no recognized request or any target was recorded or modified since run start.
     """
-    if not _TARGET_ACTION_RE.search(user_message or ""):
-        return ""
-    targets = _named_target_paths(user_message)
+    targets = (
+        _named_target_paths(user_message) if _TARGET_ACTION_RE.search(user_message or "") else []
+    )
     if not targets:
-        return ""
+        return _pending_unnamed_file(
+            user_message, run_started_wall, written_files=written_files, run_dir=run_dir
+        )
     # Bare targets may be siblings of absolute targets named in the same request.
     base_dirs = [p.parent for p in targets if p.parent != Path(".")]
     for target in targets:
@@ -158,4 +178,46 @@ def pending_write_directive(
         "write_file/edit_file (or bash for file operations). If your task "
         "was to create or update a file, a plain-text answer without the "
         "file write is a failure."
+    )
+
+
+def _pending_unnamed_file(
+    user_message: str, run_started_wall: float, *, written_files: set[str], run_dir: str | None
+) -> str:
+    """Build a reminder when a task asks for a new file of a kind but names none.
+
+    Only a file written in this run counts: a recorded write_file/edit_file
+    target with the requested suffix, or such a file directly in ``run_dir``
+    modified since the run started. Untouched inputs never satisfy it.
+
+    Args:
+        user_message: User prompt that may request an unnamed file.
+        run_started_wall: Run start as a Unix timestamp.
+        written_files: Case-folded paths recorded as written in this run.
+        run_dir: Directory the run's tools write to, if known.
+
+    Returns:
+        A directive naming the requested kind, or an empty string.
+    """
+    match = _UNNAMED_FILE_RE.search(user_message or "")
+    if match is None:
+        return ""
+    suffixes = _UNNAMED_FILE_KINDS[match.group(1).lower()]
+    if any(path.endswith(suffixes) for path in written_files):
+        return ""
+    if run_dir:
+        try:
+            for candidate in Path(run_dir).iterdir():
+                if (
+                    candidate.suffix.lower() in suffixes
+                    and candidate.is_file()
+                    and candidate.stat().st_mtime >= run_started_wall
+                ):
+                    return ""
+        except OSError:
+            pass
+    return (
+        f"[SYSTEM] The task asks for a {match.group(1)} file and none has been written "
+        "yet in this run. Write it NOW using write_file/edit_file. A plain-text answer "
+        "without the file write is a failure."
     )
