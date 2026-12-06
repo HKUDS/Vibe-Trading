@@ -10,8 +10,19 @@ from typing import Any
 from src.tools._result_paging import page_metadata
 
 _ITEM_NUMBER = r"[0-9]{1,2}(?:\.[0-9]{2}|[a-z])?"
+# The number must be whole: "Item 9.01 of this report" is prose, never Item 9.
+# A lettered subpart ("ITEM 9.01(d). Exhibits") still heads the parent item.
 _ITEM_HEADING = re.compile(
-    rf"^(?i:item\s+({_ITEM_NUMBER}))\b(?=\s*[.:–—-]|\s*$|\s+[A-Z])"
+    rf"^(?i:item\s+({_ITEM_NUMBER}))\b(?!\.[0-9])(?i:\s*\([a-z0-9]{{1,3}}\))?"
+    r"(?=\s*[.:–—-]|\s*$|\s+[A-Z])"
+)
+# An exhibit-list entry ("Exhibit 99.1 Press Release ...") is item content.
+_EXHIBIT_ENTRY = re.compile(r"exhibit\s+[0-9]+(?:\.[0-9]+)?\s+\S", re.I)
+# The report's statutory signing attestation ends the last item's disclosure.
+_SIGNATURE_ATTESTATION = re.compile(
+    r"pursuant to the requirements of the securities exchange act of 1934,.{0,80}?"
+    r"duly caused this report to be signed",
+    re.I | re.S,
 )
 _ITEM_SELECTOR = re.compile(rf"(?:item\s+)?({_ITEM_NUMBER})\.?", re.IGNORECASE)
 _HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
@@ -105,6 +116,7 @@ class _FilingHTML(HTMLParser):
                 and not self._body_depth
                 and any(c.isalpha() for c in text)
                 and text.casefold() not in {"none", "not applicable", "n/a"}
+                and not _EXHIBIT_ENTRY.match(text)
                 and not text.rstrip("\"'”’)]").endswith((".", "!", "?", "…", ";", ","))
             )
             self.blocks.append((text, self._heading or subheading, self._linked))
@@ -246,6 +258,8 @@ def extract_excerpts(
         elif selected and heading_tag and len(text) <= _MAX_HEADING:
             heading = text
         elif selected:
+            if item and _SIGNATURE_ATTESTATION.match(text):
+                break
             for passage in _passages(text):
                 if offset <= total < page_end:
                     excerpts.append({"heading": heading, "text": passage})

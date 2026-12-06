@@ -308,3 +308,81 @@ def test_download_limit_applies_to_the_streamed_body(response, monkeypatch):
     with pytest.raises(ValueError, match="download limit"):
         client.get_primary_document(URL)
     stream.__exit__.assert_called_once()
+
+
+_ATTESTATION = (
+    "<p>Pursuant to the requirements of the Securities Exchange Act of 1934, the "
+    "registrant has duly caused this report to be signed on its behalf by the "
+    "undersigned hereunto duly authorized.</p><p>/s/ Jane Doe</p><p>Chief Legal Officer</p>"
+)
+
+
+def test_an_item_cross_reference_in_prose_does_not_end_the_item():
+    # Issue #2460: "Item 9.01 of this report" used to read as a heading for Item 9.
+    html = (
+        "<h2>Item 2.02 Results of Operations and Financial Condition.</h2>"
+        "<p>Revenue increased.</p>"
+        "<p>Item 9.01 of this report lists the related exhibit.</p>"
+        "<p>Item 9.01(d) of this report lists it too.</p>"
+        "<p>Operating income also increased.</p>"
+        "<h2>Item 9.01. Financial Statements and Exhibits.</h2><p>Exhibit 99.1.</p>"
+    )
+    first = extract_excerpts(html, "2.02", limit=2)
+    assert [e["text"] for e in first["excerpts"]] == [
+        "Revenue increased.",
+        "Item 9.01 of this report lists the related exhibit.",
+    ]
+    assert first["paging"]["next_offset"] == 2 and first["paging"]["total"] == 4
+    rest = extract_excerpts(html, "2.02", offset=2, limit=2)
+    assert [e["text"] for e in rest["excerpts"]] == [
+        "Item 9.01(d) of this report lists it too.",
+        "Operating income also increased.",
+    ]
+    assert rest["paging"]["complete"] is True
+
+
+def test_a_lettered_subpart_heading_selects_the_parent_item_and_its_exhibit_list():
+    # Issue #2488: "ITEM 9.01(d). Exhibits" with unpunctuated exhibit entries.
+    html = (
+        "<p><b>ITEM 2.02. Results of Operations</b></p><p>Sales rose.</p>"
+        "<p><b>ITEM 9.01(d). Exhibits</b></p>"
+        "<p>Exhibit 99.1 Press Release Dated November 22, 2024</p>"
+        "<p>Exhibit 104 Cover Page Interactive Data File</p>"
+        "<p><b>SIGNATURES</b></p>" + _ATTESTATION
+    )
+    page = extract_excerpts(html, "9.01")
+    assert [e["text"] for e in page["excerpts"]] == [
+        "Exhibit 99.1 Press Release Dated November 22, 2024",
+        "Exhibit 104 Cover Page Interactive Data File",
+    ]
+    assert page["excerpts"][0]["heading"] == "ITEM 9.01(d). Exhibits"
+    assert page["paging"]["complete"] is True
+
+
+def test_the_signature_block_ends_the_final_item_but_not_a_whole_document_read():
+    # Issue #2486: the statutory signing attestation is not Item 9.01 content.
+    html = (
+        "<h2>ITEM 9.01 Financial Statements and Exhibits</h2>"
+        "<table><tr><td>10.1</td><td>Form of Award Agreement</td></tr>"
+        "<tr><td>104</td><td>Cover Page Interactive Data File</td></tr></table>"
+        "<p><b>SIGNATURES</b></p>" + _ATTESTATION
+    )
+    item = extract_excerpts(html, "9.01")
+    assert item["paging"]["total"] == 2
+    assert all("Jane Doe" not in e["text"] for e in item["excerpts"])
+    whole = extract_excerpts(html)
+    assert whole["paging"]["total"] == 3
+    assert whole["excerpts"][-1]["text"].startswith("Pursuant to the requirements")
+
+
+def test_an_ordinary_signatures_subsection_stays_in_the_item():
+    html = (
+        "<h2>Item 8.01 Other Events.</h2><p>The board adopted a policy.</p>"
+        "<h3>Signatures</h3><p>Electronic signatures are accepted on all forms.</p>"
+        "<h2>Item 9.01 Financial Statements and Exhibits.</h2><p>Exhibit 99.1.</p>"
+    )
+    page = extract_excerpts(html, "8.01")
+    assert [e["text"] for e in page["excerpts"]] == [
+        "The board adopted a policy.",
+        "Electronic signatures are accepted on all forms.",
+    ]
