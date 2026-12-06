@@ -78,11 +78,8 @@ const METRICS: MetricDef[] = [
   { key: "volatility",             label: i18n.t("compare.volatility"),           type: "pct", higherIsBetter: false },
   { key: "win_rate",               label: i18n.t("compare.winRate"),             type: "pct", higherIsBetter: true },
   { key: "profit_factor",          label: i18n.t("compare.profitFactor"),        type: "num", higherIsBetter: true },
-  { key: "avg_win",                label: i18n.t("compare.avgWin"),              type: "pct", higherIsBetter: true },
-  { key: "avg_loss",               label: i18n.t("compare.avgLoss"),             type: "pct", higherIsBetter: false },
   { key: "trade_count",            label: i18n.t("compare.trades"),               type: "int", higherIsBetter: true },
   { key: "max_consecutive_losses", label: i18n.t("compare.maxConsecLosses"),   type: "int", higherIsBetter: false },
-  { key: "exposure_time",          label: i18n.t("compare.exposureTime"),        type: "pct", higherIsBetter: true },
   { key: "avg_holding_period",     label: i18n.t("compare.avgHoldingPeriod"),   type: "days", higherIsBetter: false },
 ];
 
@@ -96,6 +93,7 @@ const METRIC_ALIASES: Record<string, string> = {
   max_consecutive_loss: "max_consecutive_losses",
   avg_hold_days: "avg_holding_period",
   avg_holding_days: "avg_holding_period",
+  risk_xray_annualized_vol: "volatility",
 };
 
 function resolveMetric(metrics: Record<string, number> | null, key: string): number | undefined {
