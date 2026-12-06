@@ -154,22 +154,17 @@ def _classify_pattern(
     if xa == 0 or ab == 0 or bc == 0:
         return None
 
-    b_retrace = ab / xa
-    d_retrace = (ab - cd + bc) / xa  # 近似 AD/XA，需根据方向调整
+    ratios = {
+        "b_retrace": ab / xa,
+        "d_retrace": abs(d_price - a_price) / xa,
+        "bc_ratio": bc / ab,
+        "cd_ratio": cd / bc,
+    }
 
-    # 更精确的 D 点回撤计算
-    ad = abs(d_price - a_price)
-    d_retrace = ad / xa
-
-    bc_ratio = bc / ab
-    cd_ratio = cd / bc if bc != 0 else 0.0
-
+    # 每个形态声明的四个比率都要满足：只看 B/D 回撤时，Gartley 与 Bat
+    # 的容差区间重叠，Bat 会先被判成 Gartley；CD/BC 才能区分二者。
     for name, rules in PATTERNS.items():
-        # Primary validation: B retrace and D retrace (most important)
-        if (
-            _in_range(b_retrace, *rules["b_retrace"], tol=tol)
-            and _in_range(d_retrace, *rules["d_retrace"], tol=tol)
-        ):
+        if all(_in_range(ratios[key], *rules[key], tol=tol) for key in ratios):
             return name
     return None
 
