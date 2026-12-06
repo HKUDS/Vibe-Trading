@@ -66,16 +66,18 @@
 
 ## 📰 ニュース
 
+- **2026-12-06** 🛠️ **SEC 書類・戦略劣化・データツールの修正** — 8-K の item 読み取りは「Item 9.01 of this report」のような相互参照で途切れなくなり、「Item 9.01(d)」のような枝番付きの見出しを認識し、報告書の署名欄の前で終わります。戦略の劣化判定は直近の Sharpe を戦略自身の基準値と比較します。ファイル名を指定せずに新しいファイルを求める swarm タスクは、そのファイルが書き出されて初めて完了します。北京取引所の 920xxx コードは `.BJ` に解決され、竜虎榜の Tushare フォールバックは席の方向を BUY/SELL で返し、Fear & Greed の値が欠けている場合は 0 ではなくエラーになり、harmonic のサンプルは Bat と Gartley を区別し、比較ページは各バックテストのボラティリティを表示します。 [#2460](https://github.com/HKUDS/Vibe-Trading/issues/2460) · [#2486](https://github.com/HKUDS/Vibe-Trading/issues/2486) · [#2488](https://github.com/HKUDS/Vibe-Trading/issues/2488) · [#2471](https://github.com/HKUDS/Vibe-Trading/issues/2471) · [#2453](https://github.com/HKUDS/Vibe-Trading/issues/2453)
+
 - **2026-12-05** 🛠️ **研究関連の修正と mootdx の廃止** — レポート監査は明示されたゼロ値を検証し、USD の million/billion 単位を保持します。イベント分析は観測値を日付順に並べ、Clayton と Frank のコピュラは独立に近い領域でも精度を保ちます。韓国語と仮名のクエリでもメモリを検索できます。中国 A 株向け mootdx データソースと付属スキルを削除しました。保存済みの設定では `auto` または `tencent` などの別のソースを使用してください。A 株データソースの既定の順序は変わりません。FastAPI のログ処理との互換性のため、OpenTelemetry API を 1.46 未満に制限しました。 [#2498](https://github.com/HKUDS/Vibe-Trading/issues/2498) · [#2499](https://github.com/HKUDS/Vibe-Trading/issues/2499) · [#2458](https://github.com/HKUDS/Vibe-Trading/issues/2458) · [#2463](https://github.com/HKUDS/Vibe-Trading/issues/2463) · [#2489](https://github.com/HKUDS/Vibe-Trading/issues/2489) · [218ed435c](https://github.com/HKUDS/Vibe-Trading/commit/218ed435cdb89316a3432f08c9dd124809e7f5df) · [bfc999507](https://github.com/HKUDS/Vibe-Trading/commit/bfc999507416d9b820af95da9b4f842b1fd2c790)
 
 - **2026-12-04** 🛠️ **取引履歴の修正と Pixel Office の廃止** — 証券会社の取引履歴インポートは `12,50` のようなカンマ小数を正しく読み取り、Futu と Eastmoney の Excel 時刻小数を変換します。Futu で Market 列がない場合は銘柄コードの接尾辞から市場を判定します。Pixel Office は Web、CLI、API、エージェントツールから削除されました。 [fe5ce8983](https://github.com/HKUDS/Vibe-Trading/commit/fe5ce8983) · [9761d04e8](https://github.com/HKUDS/Vibe-Trading/commit/9761d04e8ea2253ff50d25f06a174dd00b56a705)
 
+<details>
+<summary>過去のニュース</summary>
+
 - **2026-12-03** 🛠️ **バリアオプション・ペーパートレード・メモリーの修正、Alpha Zoo のユニバース登録を一本化**
   ボラティリティが 0.2% 以下でもバリアオプション価格がオーバーフローしなくなりました。ペーパートレードのリプレイでは、OHLC チェックで除外された日足を NAV と値幅制限の基準価格に使いません（該当するリプレイはバー指紋が変わります）。照合では、フラットな台帳に計上されたポジション評価額を拒否します。Options Lab の JSON エクスポートは CSV と同様に保存済みの代替戦略を検証し、`sdm_register` は渡された減衰期間を保存し、書き換えたメモリーは旧内容で計算したセマンティックリンクを破棄します。 [#2500](https://github.com/HKUDS/Vibe-Trading/pull/2500) · [#2473](https://github.com/HKUDS/Vibe-Trading/issues/2473) · [#2465](https://github.com/HKUDS/Vibe-Trading/issues/2465) · [#2485](https://github.com/HKUDS/Vibe-Trading/issues/2485) · [#2493](https://github.com/HKUDS/Vibe-Trading/issues/2493)
   Alpha Zoo のユニバース（CSI 300、S&P 500、NIFTY 100、BTC-USDT）は一つのレジストリで一度だけ宣言され、ツール、REST API、CLI、ランナー、Web フォームがすべてそこを参照します。ベンチマークと比較のフォームはサーバーが提供するユニバースだけを表示し、単一資産のユニバースは古いリンクや保存済みドラフトから来ても拒否します。 [#2500](https://github.com/HKUDS/Vibe-Trading/pull/2500) · [#2428](https://github.com/HKUDS/Vibe-Trading/issues/2428)
-
-<details>
-<summary>過去のニュース</summary>
 
 - **2026-12-02** 🚀 **v0.1.20 リリース**（[リリースノート](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.20)、`pip install -U vibe-trading-ai`）：エージェントカーネルを再構築しました。各セッションは再生可能な単一の `thread.jsonl` となり、後続の質問でも以前のツール呼び出しと結果を参照できます。実行中に送ったメッセージは拒否されずにキューに入り、セッションの分岐、任意のタイミングでの圧縮、セッションごとのモデル指定にも対応しました。回答が grounding ゲートによって書き換えられたり伏せ字にされたりすることはなくなりました。ほかに、再開可能な履歴データセットを備えたローカル市場データゲートウェイ、完了済みバックテストに対する Research Lab のコスト分析とウォークフォワード検証、Options Lab のインプライド・ボラティリティ・サーフェスと戦略比較、台湾株のバックテスト、欧州・日本の上場銘柄の市場データ、NIFTY 100 ベンチマーク、20 番目のブローカーコネクターとしての OpenAlgo（読み取り専用）を追加しました。初回起動前に `~/.vibe-trading/sessions` をバックアップしてください。ベンチマーク、RSI/ボリンジャーバンド、Alpha Zoo の結果は意図的に変わります。マージ済みプルリクエスト 127 件に加え、メンテナーのコミット経由で取り込まれたものが 28 件あり、貢献者は 35 人です（[CHANGELOG](CHANGELOG.md)）。
 

@@ -66,16 +66,18 @@
 
 ## 📰 뉴스
 
+- **2026-12-06** 🛠️ **SEC 공시·전략 성능 저하·데이터 도구 수정** — 8-K item 읽기가 "Item 9.01 of this report" 같은 상호 참조에서 끊기지 않고, "Item 9.01(d)" 같은 하위 항목 제목을 인식하며, 보고서 서명란 앞에서 끝납니다. 전략 성능 저하 판정은 최근 Sharpe를 전략 자체의 기준값과 비교합니다. 파일 이름 없이 새 파일을 요구하는 swarm 작업은 그런 파일이 실제로 작성되어야 완료됩니다. 베이징거래소 920xxx 코드는 `.BJ`로 해석되고, 용호방 Tushare 대체 경로는 좌석 방향을 BUY/SELL로 반환하며, Fear & Greed 값이 없으면 0 대신 오류를 내고, harmonic 예제는 Bat과 Gartley를 구분하며, 비교 페이지는 각 백테스트의 변동성을 표시합니다. [#2460](https://github.com/HKUDS/Vibe-Trading/issues/2460) · [#2486](https://github.com/HKUDS/Vibe-Trading/issues/2486) · [#2488](https://github.com/HKUDS/Vibe-Trading/issues/2488) · [#2471](https://github.com/HKUDS/Vibe-Trading/issues/2471) · [#2453](https://github.com/HKUDS/Vibe-Trading/issues/2453)
+
 - **2026-12-05** 🛠️ **연구 수정 및 mootdx 제거** — 보고서 감사가 명시적인 0 값을 검증하고 USD million/billion 단위를 유지합니다. 이벤트 연구는 관측값을 날짜순으로 정렬하며, Clayton 및 Frank 코풀라는 독립에 가까운 영역에서도 정확도를 유지합니다. 한국어와 일본어 가나 검색으로 관련 메모리를 찾을 수 있습니다. 중국 A주용 mootdx 데이터 소스와 번들 스킬을 제거했습니다. 저장된 설정은 `auto` 또는 `tencent` 같은 다른 소스를 사용해야 합니다. A주 데이터 소스의 기본 순서는 그대로입니다. FastAPI 로깅 호환성을 위해 OpenTelemetry API 버전을 1.46 미만으로 제한했습니다. [#2498](https://github.com/HKUDS/Vibe-Trading/issues/2498) · [#2499](https://github.com/HKUDS/Vibe-Trading/issues/2499) · [#2458](https://github.com/HKUDS/Vibe-Trading/issues/2458) · [#2463](https://github.com/HKUDS/Vibe-Trading/issues/2463) · [#2489](https://github.com/HKUDS/Vibe-Trading/issues/2489) · [218ed435c](https://github.com/HKUDS/Vibe-Trading/commit/218ed435cdb89316a3432f08c9dd124809e7f5df) · [bfc999507](https://github.com/HKUDS/Vibe-Trading/commit/bfc999507416d9b820af95da9b4f842b1fd2c790)
 
 - **2026-12-04** 🛠️ **거래 내역 수정 및 Pixel Office 종료** — 브로커 거래 내역 가져오기에서 `12,50`과 같은 쉼표 소수점을 올바르게 읽고, Futu와 Eastmoney 내보내기의 Excel 시간 소수를 변환합니다. Futu 내보내기에 Market 열이 없으면 종목 코드 접미사로 시장을 판단합니다. Pixel Office는 Web, CLI, API 및 에이전트 도구에서 제거되었습니다. [fe5ce8983](https://github.com/HKUDS/Vibe-Trading/commit/fe5ce8983) · [9761d04e8](https://github.com/HKUDS/Vibe-Trading/commit/9761d04e8ea2253ff50d25f06a174dd00b56a705)
 
+<details>
+<summary>이전 뉴스</summary>
+
 - **2026-12-03** 🛠️ **배리어 옵션·모의 거래·메모리 수정, Alpha Zoo 유니버스 레지스트리 단일화**
   변동성이 0.2% 이하여도 배리어 옵션 가격이 오버플로하지 않습니다. 모의 거래 리플레이는 OHLC 검사에서 거부된 일봉을 NAV와 가격 제한 기준가에서 제외하며(해당 리플레이는 새 봉 지문을 받습니다), 대사 시 포지션이 없는 원장의 포지션 평가액을 거부합니다. Options Lab JSON 내보내기는 CSV 내보내기처럼 저장된 대안 전략을 검증하고, `sdm_register`는 전달된 감쇠 기간을 저장하며, 다시 쓴 메모리는 이전 내용으로 계산된 시맨틱 링크를 버립니다. [#2500](https://github.com/HKUDS/Vibe-Trading/pull/2500) · [#2473](https://github.com/HKUDS/Vibe-Trading/issues/2473) · [#2465](https://github.com/HKUDS/Vibe-Trading/issues/2465) · [#2485](https://github.com/HKUDS/Vibe-Trading/issues/2485) · [#2493](https://github.com/HKUDS/Vibe-Trading/issues/2493)
   Alpha Zoo 유니버스(CSI 300, S&P 500, NIFTY 100, BTC-USDT)는 레지스트리 한 곳에서 한 번만 선언되며 도구, REST API, CLI, 러너, 웹 양식이 모두 이를 읽습니다. 벤치마크와 비교 양식은 서버가 제공하는 유니버스만 보여 주고, 단일 자산 유니버스는 오래된 링크나 저장된 초안에서 와도 거부합니다. [#2500](https://github.com/HKUDS/Vibe-Trading/pull/2500) · [#2428](https://github.com/HKUDS/Vibe-Trading/issues/2428)
-
-<details>
-<summary>이전 뉴스</summary>
 
 - **2026-12-02** 🚀 **v0.1.20 출시**([릴리스 노트](https://github.com/HKUDS/Vibe-Trading/releases/tag/v0.1.20), `pip install -U vibe-trading-ai`): 에이전트 커널을 재구축했습니다. 각 세션은 재생 가능한 하나의 `thread.jsonl`이므로 후속 질문에서도 이전 도구 호출과 결과를 볼 수 있습니다. 실행 중에 보낸 메시지는 거부되지 않고 대기열에 들어가며, 세션을 분기하거나 필요할 때 압축하거나 세션별 모델을 지정할 수 있습니다. 답변이 더 이상 grounding 게이트에 의해 재작성되거나 가려지지 않습니다. 또한 이어서 받을 수 있는 과거 데이터셋을 갖춘 로컬 시장 데이터 게이트웨이, 완료된 백테스트에 대한 Research Lab 비용 분석과 워크포워드 검증, Options Lab 내재변동성 곡면과 전략 비교, 대만 주식 백테스트, 유럽·일본 상장 종목의 시장 데이터, NIFTY 100 벤치마크, 20번째 브로커 커넥터인 OpenAlgo(읽기 전용)를 추가했습니다. 처음 시작하기 전에 `~/.vibe-trading/sessions`를 백업하세요. 벤치마크, RSI/볼린저 밴드, Alpha Zoo 결과는 의도적으로 달라집니다. 병합된 풀 리퀘스트 127개와 메인테이너 커밋으로 반영된 28개이며 기여자는 35명입니다([CHANGELOG](CHANGELOG.md)).
 
