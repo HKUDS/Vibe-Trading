@@ -205,7 +205,8 @@ def fetch_dragon_tiger(trade_date: str, code: str | None) -> dict[str, Any]:
         data["seats"] = [
             {
                 "seat": row.get("exalter"),
-                "side": row.get("side"),
+                # top_inst side: 0 = top-5 by buy amount, 1 = top-5 by sell amount.
+                "side": {"0": "BUY", "1": "SELL"}.get(str(row.get("side")).strip()),
                 "buy": row.get("buy"),
                 "sell": row.get("sell"),
                 "net": row.get("net_buy"),

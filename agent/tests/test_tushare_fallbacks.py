@@ -63,7 +63,8 @@ def test_dragon_tiger_maps_top_list_and_top_inst() -> None:
             }
         ],
         top_inst=lambda **_: [
-            {"exalter": "Institution", "side": "0", "buy": 2.0e8, "sell": 0.0, "net_buy": 2.0e8}
+            {"exalter": "Institution", "side": "0", "buy": 2.0e8, "sell": 0.0, "net_buy": 2.0e8},
+            {"exalter": "Broker", "side": 1, "buy": 0.0, "sell": 1.0e8, "net_buy": -1.0e8},
         ],
     )
     with patch.object(tf, "_pro_api", return_value=pro):
@@ -74,6 +75,8 @@ def test_dragon_tiger_maps_top_list_and_top_inst() -> None:
     assert data["appearances"][0]["net_buy"] == 1.2e8
     assert data["seats"][0]["seat"] == "Institution"
     assert data["seats"][0]["net"] == 2.0e8
+    # Tushare codes the side 0/1; the primary Eastmoney path says BUY/SELL.
+    assert [seat["side"] for seat in data["seats"]] == ["BUY", "SELL"]
 
 
 def test_northbound_passes_through_million_yuan_with_semantics_note() -> None:
