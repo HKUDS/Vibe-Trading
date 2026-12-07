@@ -180,8 +180,9 @@ idna==3.18 \
     #   anyio
     #   httpx
     #   requests
-lark-oapi==1.5.5 \
-    --hash=sha256:c953d3f87e5b43d9e99cdee7c2d962568ac05d5c01ef57ad662fbb5d4ec0e69f
+lark-oapi==1.9.0 \
+    --hash=sha256:0ca3bc134714a8d96316fdcf9fac9bf909ffd644ca6c1b12ffb4fa633a983da9 \
+    --hash=sha256:404e863136383af3151b7e200c921b8db2c8a78096507f94b79e5c383bc5f667
     # via -r agent/requirements-channels.txt
 pycryptodome==4.7.0 \
     --hash=sha256:00cf858ea54b6cefb8fffde5facd9c4c6c722ebcce5811aa5b10d0fdad4ba683 \
@@ -216,9 +217,9 @@ pycryptodome==4.7.0 \
     --hash=sha256:dbe44790ea13c3aa128ae095c6a878a7d3a32a2e55e9535f6b66785b269810d5 \
     --hash=sha256:eeebfc9b0b2517999c7fcc9c86ebf7fedb89ead5b6be151f29e7feb92d1a385d
     # via lark-oapi
-python-telegram-bot==22.1 \
-    --hash=sha256:71afd091fde9037ac44728c2768eb958682140dcc350900a191da0e9cef319d3 \
-    --hash=sha256:b6c7fc1f3635cef6aff0c431827407cafde183e7e1992060edeacc2bf08d23d8
+python-telegram-bot==22.8 \
+    --hash=sha256:42373918097f1b837cc4e717d588c19ea79651497ec712bb5b0c76e5e63c50e1 \
+    --hash=sha256:f9d3847fcb23ee603477e442800b33bb4adf851a73e0619d2050be879decf1ef
     # via -r agent/requirements-channels.txt
 qrcode==8.2 \
     --hash=sha256:16e64e0716c14960108e85d853062c9e8bba5ca8252c0b4d0231b9df4060ff4f \

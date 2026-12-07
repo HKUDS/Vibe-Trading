@@ -3145,9 +3145,9 @@ protobuf==7.36.2 \
     --hash=sha256:e11e1f0180583a2af89db6a2ecd9e8dc40aa6d2988ca175bfd0e6d12ea72d74e \
     --hash=sha256:f4fee11ec330d238b34a05c9b675f693c20415d1c5bd7d5320cc2f8a798eb9cf
     # via yfinance
-py-key-value-aio==0.4.6 \
-    --hash=sha256:267c03c3e24cb99d3097612f8a5cfd8e11785c6a2975e272db0e303ea1850bfd \
-    --hash=sha256:820b30c7959fc738ea3d00160cdb10cd258f51e38737b2add530defeea1ded77
+py-key-value-aio==0.5.0 \
+    --hash=sha256:14268b72d1e2b94268c5b457a9bb065e9ee031c6617fa9c5adac795a776ccbfa \
+    --hash=sha256:20808520093cf8ae005a0ecb89a0cf1875859b48f1087f4ba262b3adc1f80c5b
     # via fastmcp-slim
 pycparser==3.0 \
     --hash=sha256:600f49d217304a5902ac3c37e1281c9fe94e4d0489de643a9504c5cdfdfc6b29 \
@@ -4811,23 +4811,26 @@ websockets==17.4 \
     #   langsmith
     #   uvicorn
     #   yfinance
-winloop==0.6.3 ; python_full_version < '3.15' and implementation_name == 'cpython' and platform_machine in 'AMD64 ARM64' and sys_platform == 'win32' \
-    --hash=sha256:17332c0348f3274fb0e3e5acead90c9aaa1e1d5f699703475974c51116a7d99b \
-    --hash=sha256:1e4460ac1b067d868759d84c821dfee2deab8615d2a6db1731400f46e14aed69 \
-    --hash=sha256:1ea7b90487f720eccf984dc65b793550bc86fcdc7c2f9b9f4fbfeac23f2b8dd0 \
-    --hash=sha256:23f8888c193ff4667d223e7664c3d74246bb8132b3b0c17d758828ef5102effb \
-    --hash=sha256:2d57782d2191c5e83475f58fb6423af9fb4bf3823fb05771e9a3caa5bb870e0d \
-    --hash=sha256:33d2d275b7eca468958478555076e2e2814f5d7f94feffdc27b4e6409c645094 \
-    --hash=sha256:393289e579d4aa36db1521e27bfa5680b2bf995a4c4cd915df3e34abca736e2d \
-    --hash=sha256:42e3fee166cdd53410122f29fa1df1c6844f2a4327d8357edfb6bb24ceb65b27 \
-    --hash=sha256:447006f38f13827ff4600e7beeda70367370cb8dab8ea84042e8fa1749f32b1c \
-    --hash=sha256:44fcb07bc204d69dd27deb83e61a800897da52b364e6d7b5c74457651beb60e3 \
-    --hash=sha256:52d2961d16d38cc6313a122567e387522092c452a78c8d0354801f31b1565ec1 \
-    --hash=sha256:723e65d134cbef1fd494e0197faa7036373509425357697c92dac225063d7327 \
-    --hash=sha256:83c0ae348f66e162a79fdff5b681835d55383a3ac7fc9fdbce6681d5914f6a51 \
-    --hash=sha256:d8fe1fce02c390836248f97403666d3b2e20c661820535e9b60330a60e86ffe6 \
-    --hash=sha256:e04cc1bf248919444afa5aefe04328c2064a89a6d98fe3c0fcb9e65323068126 \
-    --hash=sha256:f102c30e2e7d140b1b21ebf293f0b27f0834142eea6cb704ff7e54620cbe718e
+winloop==0.8.4 ; python_full_version < '3.15' and implementation_name == 'cpython' and platform_machine in 'AMD64 ARM64' and sys_platform == 'win32' \
+    --hash=sha256:0aeda0d0afbb97c90b4b3bc6d9a75b4d99ff9493e0a0b924f89ba6defe247871 \
+    --hash=sha256:16687656426839b025ac4d36d1167ea81340dfccb56ca27d504fb7916d6fedbb \
+    --hash=sha256:1d83f606225bc7fb5931633a99e24bdea0fc4246dfae9e1ffa0dac58fefd767b \
+    --hash=sha256:311d0a18a28d43a37d97455d6e3bd0d34cf8bcc3453ddf6d8c47a6c78acea631 \
+    --hash=sha256:3e80e3ef964b3e4b603a8aa36ac6cd535a4a5b52be03585e2cb11b8fced851fa \
+    --hash=sha256:524e280779fe57c3612b4e0dfdcfd6376938c0cdb0ac429b4cb9928ae502c5de \
+    --hash=sha256:57f37f2619534096db9806baee99658003ce027300b4aebc56d009893c05d7c2 \
+    --hash=sha256:5ed64bd7a817159861259119023903b21bce1a818ab8df1d6d8d6721e83512b7 \
+    --hash=sha256:5f069bc5f94a4d8a6b0f75882bde3eb4f5dc6805384bc87bc512c7ab50e6a012 \
+    --hash=sha256:60bc7e8515d381a07ea198f320dd1c7c0068777428094d7c24dc1fe729c49f5b \
+    --hash=sha256:6b384746c93e2971120fd3f0d2cfbb38cc6b26d1273f5aaa13edf613b0042294 \
+    --hash=sha256:83e5bd6d4d7133d0ceee6e7356b4115adc756923dfaba7e66a305d51de724cbb \
+    --hash=sha256:ab3e113773a943cbafd0d8a1ad1cab06a7fa6c79f7c36f67326ea6425add6d7a \
+    --hash=sha256:b04d6b2677cb20c1dd3919cf7c7071233e38fe029cfed5466ba7050ce406983d \
+    --hash=sha256:b841e268c10924206eba5c6426f938af33d19c9a49ca81078cbb536faa69d835 \
+    --hash=sha256:b84852007ec826e12e25af7a6f079aab414e4f1060f0097b0f20ceb18789bcbc \
+    --hash=sha256:cfd35ba459d540d68d38f001cf3f3cccbf9cad503793ecd7b35990d8780f1c14 \
+    --hash=sha256:e5cd893e51023db1065a22558031e736ffe8b2dc0ea86ddb6a86c68b3db0315f \
+    --hash=sha256:ea8c3251d3ae9650bfaa158ef0df03400aa823f1c87100a478e2b1c7da629009
     # via ccxt
 xlrd==2.0.2 \
     --hash=sha256:08b5e25de58f21ce71dc7db3b3b8106c1fa776f3024c54e45b45b374e89234c9 \
@@ -5205,9 +5208,9 @@ yarl==1.25.1 \
     # via
     #   aiohttp
     #   ccxt
-yfinance==1.7.0 \
-    --hash=sha256:442f780d13d3e52fefa6c721c2c9bfee321078c1987d6585ec193b5c24382f8a \
-    --hash=sha256:91281ecd1f71069a37155ff8653aff2d3085f3492bd8721f18b70955da62911a
+yfinance==1.8.0 \
+    --hash=sha256:ae8a00299de61e34e724c8a9c409028508fb999ec5ff526b4382d9011f8e922a \
+    --hash=sha256:f148b6db4151389625f2da5b07b4c067144fbb4d0537d0de19699c447f4405d5
     # via -r agent/requirements.txt
 zipp==4.1.2 ; python_full_version < '3.12' \
     --hash=sha256:b30cb6cd253122169c47de245ca24a86bac2a5d3802ba15bf7ba6414eb9e144d \
