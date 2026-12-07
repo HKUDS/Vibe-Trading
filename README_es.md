@@ -807,3 +807,13 @@ Vibe-Trading es software de investigación y trading. No constituye asesoría de
 ## Licencia
 
 Consulta la [licencia MIT](LICENSE).
+
+## Historial de estrellas
+
+<a href="https://www.star-history.com/#HKUDS/Vibe-Trading&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=HKUDS/Vibe-Trading&amp;type=Date&amp;theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=HKUDS/Vibe-Trading&amp;type=Date" />
+    <img alt="Vibe-Trading Star History" src="https://api.star-history.com/svg?repos=HKUDS/Vibe-Trading&amp;type=Date" />
+  </picture>
+</a>
