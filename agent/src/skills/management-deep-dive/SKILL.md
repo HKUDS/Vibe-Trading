@@ -1,7 +1,7 @@
 ---
 name: management-deep-dive
 category: analysis
-description: "Deep management assessment — the 'buying a stock is buying a person' layer. For a company or a named executive, evaluate integrity (promise-vs-delivery tracking, crisis behavior, stakeholder treatment), ability (strategic foresight, execution, capital-allocation record) and governance (equity structure, compensation, related-party deals). Outputs a weighted score across integrity / ability / capital-allocation / governance plus Duan Yongping's 3-question verdict ('would you hand this person your money for 10 years'). Use when standard research leaves management quality uncertain, or when management IS the investment thesis."
+description: "Management quality: integrity record, capital allocation and governance, with a weighted score. Use when management quality is uncertain or is the thesis itself."
 ---
 
 # Management Deep Dive: Buying a Stock Is Buying a Person

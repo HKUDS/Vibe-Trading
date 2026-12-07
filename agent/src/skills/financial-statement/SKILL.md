@@ -1,6 +1,6 @@
 ---
 name: financial-statement
-description: 财报三表深度解读——三表勾稽关系、盈利质量(应计vs现金流)分析、杜邦分解、10+财务造假红旗指标
+description: "Financial statement analysis: three-statement links, earnings quality (accruals against cash), DuPont, fraud red flags. Use to judge the quality of reported numbers."
 category: flow
 ---
 

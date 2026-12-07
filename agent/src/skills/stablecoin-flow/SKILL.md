@@ -1,6 +1,6 @@
 ---
 name: stablecoin-flow
-description: Stablecoin supply and flow analysis — USDT/USDC mint-burn signals, exchange stablecoin reserves, on-chain stablecoin velocity, and capital rotation indicators for crypto market timing.
+description: "Stablecoin supply and flows: USDT and USDC mints and burns, exchange reserves, velocity and rotation signals. Use for crypto liquidity and timing questions."
 category: crypto
 ---
 # Stablecoin Flow Analysis

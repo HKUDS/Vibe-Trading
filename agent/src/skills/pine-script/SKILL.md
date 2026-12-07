@@ -1,6 +1,6 @@
 ---
 name: pine-script
-description: Export backtest strategies to indicator/strategy code for major trading platforms — TradingView, 通达信, 同花顺, 东方财富, MT5.
+description: "Export a strategy to TradingView Pine Script, TDX-style formulas (Tongdaxin, Tonghuashun, Eastmoney) or MT5 MQL5. Use when the user wants a strategy on a trading platform."
 category: tool
 ---
 

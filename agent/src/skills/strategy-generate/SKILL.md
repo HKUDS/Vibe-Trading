@@ -1,6 +1,6 @@
 ---
 name: strategy-generate
-description: Create, modify, and optimize quantitative trading strategies, then backtest and evaluate them.
+description: "Create, modify and optimize a trading strategy, then backtest and evaluate it. Use for any request to build or change a backtested strategy."
 category: strategy
 ---
 

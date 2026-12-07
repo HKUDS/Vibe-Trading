@@ -1,6 +1,6 @@
 ---
 name: commodity-analysis
-description: Commodity analysis (oil supply-demand balance / gold pricing / copper as an economic predictor / inventory cycles / futures premium-discount structure / seasonality), generating directional commodity signals.
+description: "Commodity fundamentals: oil supply and demand, gold pricing, copper as a growth gauge, inventory cycles, futures curve and seasonality. Use for directional commodity views."
 category: analysis
 ---
 # Commodity Analysis

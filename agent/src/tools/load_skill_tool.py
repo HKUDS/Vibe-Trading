@@ -157,7 +157,8 @@ class LoadSkillTool(BaseTool):
         "fits comes back complete. A long one comes back as an outline of its "
         "sections plus its opening text: call again with section=\"<title from "
         "the outline>\" for that section in full, or with offset=next_offset to "
-        "read straight through."
+        "read straight through. The first read also lists the skill's reference "
+        "files under resources; read them with read_file when a step needs them."
     )
     parameters = {
         "type": "object",
@@ -289,8 +290,16 @@ class LoadSkillTool(BaseTool):
                 f"({total} characters)"
             )
 
+        # Only the opening read lists the files beside SKILL.md; a later page
+        # or section would repeat the same list.
+        opening: Dict[str, Any] = {}
+        if raw_offset is None:
+            resources = self._loader.get_resources(name)
+            if resources:
+                opening["resources"] = resources
+
         document, complete = _paged(
-            {"status": "ok", "mode": "document", "total_chars": total},
+            {"status": "ok", "mode": "document", "total_chars": total, **opening},
             content,
             offset,
             _PAGE_CHARS,
@@ -315,9 +324,10 @@ class LoadSkillTool(BaseTool):
                 "total_chars": total,
                 "section_count": len(sections),
                 "outline": outline,
+                **opening,
             },
             content,
             0,
-            max(_PAGE_CHARS - len(outline), _MIN_PAGE_CHARS),
+            max(_PAGE_CHARS - len(outline) - len(json.dumps(opening, ensure_ascii=False)), _MIN_PAGE_CHARS),
         )
         return mapped

@@ -1,6 +1,6 @@
 ---
 name: multi-factor
-description: Multi-factor cross-sectional stock ranking. Combines factor standardization, equal-weight or IC-weighted scoring, and TopN portfolio construction. Suitable for multi-instrument portfolio strategies.
+description: "Cross-sectional multi-factor ranking: standardization, equal or IC weights, top-N portfolios, zoo factors. Use to build a factor stock-selection strategy."
 category: strategy
 ---
 # Multi-Factor Cross-Sectional Stock Ranking
@@ -46,12 +46,6 @@ If `extra_fields` are available (China A-shares), you can also add:
 - Factors have different directions: momentum is positively sorted, volatility is negatively sorted, so directions must be aligned before standardization
 - Portfolio weights must be normalized: each TopN stock gets 1/N, all others get 0
 
-## Dependencies
-
-```bash
-pip install pandas numpy
-```
-
 ## Signal Convention
 
 - `1/N` = selected into TopN (equal-weight long), `0` = not selected
@@ -75,4 +69,3 @@ signal_panel = engine.compute_signal(panel)  # DataFrame, same shape as panel["c
 Cross-references:
 - See the `alpha-zoo` skill for browsing the alpha catalogue, filtering by `theme`/`universe`, and inspecting `__alpha_meta__` records.
 - `example_signal_engine.py` is kept for legacy per-symbol workflows that compute factors directly from raw OHLCV; **new code should prefer `zoo_signal_engine.py`** so it benefits from the 450+ zoo alphas, registry-level NaN/inf guardrails, and per-alpha skip isolation.
-

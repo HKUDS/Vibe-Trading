@@ -1,6 +1,6 @@
 ---
 name: ichimoku
-description: Ichimoku Kinko Hyo five-line system signal engine. A standalone Japanese technical-analysis school that generates trading signals from Tenkan/Kijun crossovers, cloud position, and Chikou confirmation. Pure pandas implementation.
+description: "Ichimoku signal engine: Tenkan and Kijun crosses, cloud position, Chikou confirmation. Use to backtest Ichimoku signals."
 category: strategy
 ---
 # Ichimoku Kinko Hyo
@@ -34,12 +34,6 @@ Warm-up requires 78 candles (52+26).
 | kijun_period | 26 | Kijun-sen period |
 | senkou_b_period | 52 | Senkou Span B period |
 | displacement | 26 | Forward/backward shift period |
-
-## Dependencies
-
-```bash
-pip install pandas numpy requests
-```
 
 ## Signal Convention
 

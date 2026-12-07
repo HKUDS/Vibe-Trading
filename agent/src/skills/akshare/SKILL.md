@@ -1,7 +1,7 @@
 ---
 name: akshare
 category: data-source
-description: AKShare financial data aggregator (18k+ stars). Free, no API key. Covers A-shares, US, HK, futures, macro, forex. Primary fallback for tushare and yfinance.
+description: "AKShare endpoint reference for fields the gateway tools do not cover, called through skill_sources.akshare_query. Use only after data-routing finds no gateway tool."
 ---
 
 ## Overview
@@ -9,7 +9,6 @@ description: AKShare financial data aggregator (18k+ stars). Free, no API key. C
 AKShare is a completely free, open-source Python financial data library. No registration or API key required. It aggregates data from public sources (Sina, East Money, etc.) covering Chinese and global markets.
 
 - GitHub: https://github.com/akfamily/akshare (18k+ stars)
-- Install: `pip install akshare`
 
 ## Quick Start
 

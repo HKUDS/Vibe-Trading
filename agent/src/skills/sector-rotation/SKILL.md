@@ -1,6 +1,6 @@
 ---
 name: sector-rotation
-description: 行业轮动分析——申万行业景气度评分、行业动量排名、产业链传导、估值/盈利/资金流多维比较框架
+description: "China sector rotation: Shenwan industry prosperity scores, momentum ranking, supply-chain transmission, valuation, earnings and flow comparison. Use for A-share sector allocation."
 category: asset-class
 ---
 

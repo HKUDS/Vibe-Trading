@@ -1,6 +1,6 @@
 ---
 name: options-advanced
-description: "Advanced options strategies: volatility-surface modeling (SABR / Local Vol), dynamic Greeks rebalancing, calendar spreads, volatility arbitrage and skew trading, and option market-making basics."
+description: "Volatility surfaces (SABR, local vol), dynamic Greek hedging, calendar spreads, volatility and skew trading. Use for vol-surface or vol-trading questions."
 category: asset-class
 ---
 
@@ -208,9 +208,3 @@ Portfolio Theta: -450 / day
 4. **Market-making barrier**: real market making requires high-frequency infrastructure, low latency, and professional risk controls; retail traders should not attempt pure market making
 5. **SABR calibration**: calibrate parameters daily after the close with market data, then use prior-day parameters plus real-time adjustment at the open
 6. **Gamma scalping PnL**: actual profit = `0.5 × Gamma × (RV² - IV²) × S² × T`; realized volatility must exceed IV by a meaningful margin to cover transaction costs
-
-## Dependencies
-
-```bash
-pip install pandas numpy scipy
-```

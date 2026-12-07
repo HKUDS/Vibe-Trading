@@ -1,6 +1,6 @@
 ---
 name: credit-analysis
-description: "固收与信用分析：信用债评级、利差分析、违约风险评估、城投债研究、可转债定价与策略。"
+description: "Fixed income and credit: bond ratings, spreads, default risk, Chinese LGFV bonds, rate risk and convertible pricing. Use for bond or credit questions; for convertible strategies use convertible-bond."
 category: analysis
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: harmonic
-description: Harmonic Patterns signal engine. Identifies XABCD five-point structures such as Gartley/Bat/Butterfly/Crab based on Fibonacci geometry, and generates trading signals in the PRZ (Potential Reversal Zone).
+description: "Harmonic pattern signal engine (Gartley, Bat, Butterfly, Crab) trading the reversal zone. Use to backtest harmonic patterns."
 category: strategy
 ---
 # Harmonic Patterns

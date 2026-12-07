@@ -1,6 +1,6 @@
 ---
 name: behavioral-finance
-description: "Behavioral finance applications: theories of overreaction and underreaction, behavioral explanations for momentum and reversal, investor sentiment cycles, cognitive-bias checklists, and debiasing quantitative strategies."
+description: "Behavioral-finance frameworks: over- and underreaction, explanations for momentum and reversal, sentiment cycles, cognitive-bias checklists. Use to explain an anomaly or debias a strategy."
 category: analysis
 ---
 
@@ -200,9 +200,3 @@ Position suggestion: maintain 70% exposure, and prioritize names with "strong fu
 4. **Behavioral factors correlate with traditional factors**: disposition-effect factors correlate about 0.3-0.5 with momentum, so control collinearity
 5. **Overfitting risk**: behavioral stories are easy to explain after the fact, so out-of-sample validation is mandatory
 6. **Extreme sentiment is rare**: extreme fear / greed appears only 2-3 times per year, so strategy capacity is limited
-
-## Dependencies
-
-```bash
-pip install pandas numpy scipy
-```

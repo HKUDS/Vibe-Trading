@@ -1,6 +1,6 @@
 ---
 name: onchain-analysis
-description: On-chain data analysis — active addresses / whale tracking / TVL / DEX liquidity, interpretation and signal generation using on-chain valuation metrics such as MVRV / NVT / SOPR.
+description: "On-chain metrics: active addresses, whales, TVL, DEX liquidity, MVRV, NVT and SOPR valuation. Use for crypto views based on blockchain activity."
 category: crypto
 ---
 

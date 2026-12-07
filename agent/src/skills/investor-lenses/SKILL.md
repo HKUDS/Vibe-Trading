@@ -1,6 +1,6 @@
 ---
 name: investor-lenses
-description: Named investor reasoning frameworks packaged as reusable analytical lenses — 12 lenses (deep value, quality franchise, inversion, scuttlebutt growth, GARP, cycle positioning, debt cycle, forensic short, cost drag, right-business, weak-system contrarian, three questions) that stack on top of evidence already gathered, each with ordered priority signals, hard disqualifiers, and documented failure modes.
+description: "Twelve named-investor reasoning lenses (Graham, Buffett, Munger, Lynch, Dalio and others) with priority signals, vetoes and failure modes. Use to stress-test a thesis after the evidence is gathered."
 category: analysis
 ---
 

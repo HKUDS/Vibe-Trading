@@ -1,6 +1,6 @@
 ---
 name: correlation-regime
-description: Correlation-regime detection and crisis attribution — edge-density regime states with hysteresis, causal (no look-ahead) smoothing, regime-aware exposure context, first-mover crisis attribution with honest NAME / MACRO / AMBIGUOUS / ABSTAIN verdicts, and a correlation-rewiring leaderboard that catches slow bleed-outs
+description: "Detects when a correlation structure changes: regime states, de-grossing context, crisis first-mover attribution, rewiring leaderboard. Use for crisis or regime questions; for static pairs use correlation-analysis."
 category: analysis
 ---
 
@@ -404,16 +404,6 @@ def rewiring_leaderboard(
     scores = pd.Series(np.nanmean(matrix, axis=1), index=delta.index)
     return scores.sort_values(ascending=False).to_frame("rewiring_score")
 ```
-
----
-
-## Dependencies
-
-```bash
-pip install pandas numpy
-```
-
-(matplotlib only if you plot the regime timeline.)
 
 ---
 

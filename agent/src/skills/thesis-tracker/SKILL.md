@@ -1,7 +1,7 @@
 ---
 name: thesis-tracker
 category: strategy
-description: "Buy-side discipline system. For each holding, maintain a written investment thesis — core thesis in 5 sentences, falsifiable assumptions, red lines, valuation anchors — and re-check it each quarter against new earnings/events. Scores thesis health 1-10 from assumption breakage and red-line triggers, and recommends hold / add / trim / exit. Use it right after buying a stock (to write the thesis) and every earnings season (to check it). Bridges the research→buy→monitor gap that most investors skip."
+description: "Write an investment thesis with falsifiable assumptions and red lines, then re-check it each quarter with a health score and a hold, add, trim or exit call. Use after buying or each earnings season."
 ---
 
 # Investment Thesis Tracker: Post-Buy Discipline

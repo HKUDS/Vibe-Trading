@@ -150,6 +150,31 @@ _MEMORY_SECTION = """
 """
 
 
+def skill_catalog_budget() -> int:
+    """Size the skill catalog to the configured model's context window.
+
+    Uses the same window resolution as compaction (environment override,
+    ``context_windows.json``, then the default), capped by
+    ``VIBE_TRADING_CONTEXT_MAX_TOKENS``, times ``budget_window_fraction`` from
+    ``src/product/skill_catalog.json``.
+
+    Returns:
+        Estimated-token ceiling for the rendered skill catalog.
+    """
+    from src.config.accessor import get_env_config
+    from src.product.resources.skills import catalog_policy
+    from src.session.context_budget import resolve_window
+
+    cfg = get_env_config()
+    window, _ = resolve_window(
+        cfg.llm.langchain_provider.strip().lower() or "openai",
+        cfg.llm.langchain_model_name or "",
+        env_window=cfg.agent_tuning.vibe_trading_context_window,
+    )
+    effective = min(window, cfg.agent_tuning.vibe_trading_context_max_tokens)
+    return int(effective * catalog_policy()["budget_window_fraction"])
+
+
 class ContextBuilder:
     """Build message context for AgentRuntime.
 
@@ -210,7 +235,7 @@ class ContextBuilder:
 
         return _SYSTEM_PROMPT.format(
             tool_descriptions=tool_discovery,
-            skill_descriptions=self.skills_loader.get_descriptions(),
+            skill_descriptions=self.skills_loader.get_descriptions(skill_catalog_budget()),
             memory_section=memory_section,
             user_instructions=build_instruction_block(self.instruction_launch_dir),
             strategy_discovery_routing=routing,

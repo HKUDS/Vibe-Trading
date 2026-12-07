@@ -1,6 +1,6 @@
 ---
 name: regulatory-knowledge
-description: 金融监管知识库：A股涨跌停/ST退市新规/融券、港股T+0/做空机制、美股PDT/熔断、加密监管政策、跨境税务基础
+description: "Market rules: A-share price limits, ST and delisting, short selling, HK shorting, US pattern-day-trader and circuit breakers, crypto regulation, cross-border tax basics. Use for rule or compliance questions."
 category: tool
 ---
 
@@ -292,9 +292,3 @@ A股交易成本: 0.16%/双边
 4. **跨市场假期**：A股春节休市约10天，期间港美股和加密市场正常交易，需处理信号中断
 5. **监管风险溢价**：加密市场政策不确定性本身是风险因子，应在策略中纳入
 6. **券商差异**：不同券商的佣金率、融券费率、系统延迟差异显著，回测参数应取保守值
-
-## 依赖
-
-```bash
-pip install pandas numpy
-```

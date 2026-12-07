@@ -1,6 +1,6 @@
 ---
 name: earnings-revision
-description: Earnings forecasts, estimate revisions, guidance and post-earnings drift (PEAD) — build a top-down or bottom-up EPS forecast, compare it with consensus, score surprises (SUE) and revision momentum for US, HK and China A-share equities.
+description: "EPS forecasts against consensus, estimate revisions, guidance and post-earnings drift (SUE, PEAD) for US, HK and A-shares. Use around earnings or when estimates change."
 category: analysis
 ---
 # Earnings Revision & Guidance Analysis

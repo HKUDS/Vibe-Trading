@@ -1,6 +1,6 @@
 ---
 name: corporate-events
-description: 公司事件驱动分析：并购套利价差计算、大股东增减持信号、股权激励解读、定增配股影响评估、A股ST/退市预警
+description: "Corporate events: merger-arbitrage spreads, major-holder trades, incentive plans, private placements, A-share ST and delisting warnings. Use for event-driven single-stock questions."
 category: flow
 ---
 
@@ -260,9 +260,3 @@ T+N（长期效应）:
 4. **注册制影响**：借壳上市价值下降，传统壳资源套利空间大幅收缩
 5. **量化可获取性**：tushare 提供增减持/股权激励/定增数据接口，但实时性不足（T+1或更慢）
 6. **仓位控制**：单一事件驱动策略仓位不超过10%，事件失败（如并购被否）可能导致20%+跌幅
-
-## 依赖
-
-```bash
-pip install pandas numpy
-```

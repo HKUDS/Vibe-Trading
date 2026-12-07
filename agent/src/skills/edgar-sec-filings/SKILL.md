@@ -1,6 +1,6 @@
 ---
 name: edgar-sec-filings
-description: US SEC EDGAR filings — fetch filing indexes, document excerpts and XBRL metric series through get_sec_filings, then analyze 10-K/10-Q, 8-K, proxy, insider Form 4 and 13F filings for financial, risk and governance signals. United States only.
+description: "US SEC filings through get_sec_filings: 10-K, 10-Q, 8-K, proxies, Form 4 insiders, 13F holders and XBRL metrics, with a framework for reading them. United States only."
 category: flow
 ---
 # SEC EDGAR Filing Analysis

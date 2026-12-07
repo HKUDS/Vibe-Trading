@@ -1,6 +1,6 @@
 ---
 name: okx-market
-description: OKX cryptocurrency market data interface. Uses the OKX V5 REST API to retrieve spot, derivatives, index, and other crypto market data, including real-time prices, candlesticks, funding rates, open interest, and more. No authentication required, free to use.
+description: "OKX V5 public endpoint reference (tickers, candles, funding, open interest, order books) through public_http_get. Use only for OKX fields the gateway tools do not cover."
 category: data-source
 ---
 # OKX Market
@@ -10,12 +10,6 @@ category: data-source
 The OKX V5 REST API provides comprehensive cryptocurrency market data covering spot, perpetual swaps, delivery futures, options, and more. All market-data endpoints are public and can be called directly without authentication. The data comes from OKX, the world's second-largest cryptocurrency exchange.
 
 ## Quick Start
-
-- Install a Python runtime (Python 3.9+ recommended) and the required `requests` dependency.
-
-```bash
-pip install requests pandas
-```
 
 - No account registration or token configuration is required. Market-data endpoints are fully open.
 - Review the endpoint documentation below and locate the interface you need.

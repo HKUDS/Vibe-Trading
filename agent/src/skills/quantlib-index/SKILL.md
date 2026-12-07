@@ -1,6 +1,6 @@
 ---
 name: quantlib-index
-description: Function index for the read-only quantlib_call tool. Load this skill before using quantlib_call so list and describe discovery rounds are unnecessary.
+description: "Function index for the quantlib_call tool. Load it before calling quantlib_call."
 category: tool
 ---
 

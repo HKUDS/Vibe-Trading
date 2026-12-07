@@ -1,6 +1,6 @@
 ---
 name: crypto-derivatives
-description: Crypto derivatives — perpetual funding-rate regimes and arbitrage (cash-carry, cross-exchange), annualized basis and term structure, open interest × funding signals, and BTC/ETH option volatility-smile and Greeks strategies.
+description: "Crypto derivatives: funding-rate regimes and carry trades, basis and term structure, open interest with funding, BTC and ETH option skew and Greeks. Use for perpetual, futures or crypto option questions."
 category: crypto
 ---
 

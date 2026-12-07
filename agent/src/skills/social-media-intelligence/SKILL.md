@@ -1,6 +1,6 @@
 ---
 name: social-media-intelligence
-description: "Social media intelligence: financial signal extraction from Twitter/X, Telegram, Discord, and Reddit for sentiment-driven trading strategies."
+description: "Collecting and scoring finance signals from X, Telegram, Discord and Reddit. Use to build social-sentiment data or factors."
 category: tool
 ---
 

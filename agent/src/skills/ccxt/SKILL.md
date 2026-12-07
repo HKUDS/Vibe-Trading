@@ -1,7 +1,7 @@
 ---
 name: ccxt
 category: data-source
-description: CCXT unified crypto exchange library (100+ exchanges). Free public market data. Fallback when OKX is unavailable.
+description: "CCXT reference for crypto exchange data the gateway tools do not cover, called through managed_reader. Use only after data-routing finds no gateway tool."
 ---
 
 ## Overview
@@ -9,7 +9,6 @@ description: CCXT unified crypto exchange library (100+ exchanges). Free public 
 CCXT is a unified cryptocurrency exchange trading library supporting 100+ exchanges including Binance, Bybit, OKX, Coinbase, Kraken, and more. Public market data (OHLCV, tickers, order books) requires no API key.
 
 - GitHub: https://github.com/ccxt/ccxt (35k+ stars)
-- Install: `pip install ccxt`
 
 ## Quick Start
 

@@ -1,6 +1,6 @@
 ---
 name: ml-strategy
-description: Machine-learning predictive strategy based on sklearn walk-forward training, feature engineering, and signal generation. Suitable for any OHLCV data.
+description: "Machine-learning signals with sklearn walk-forward training and feature engineering. Use to backtest a predictive ML strategy."
 category: strategy
 ---
 # Machine-Learning Predictive Strategy
@@ -275,12 +275,6 @@ The pipeline code above already handles data leakage, standardization leakage, i
 1. **Overfitting**: trees that are too deep (`max_depth > 10`), too many features, or too small a training set. Keep `max_depth=3~5` and feature count `< 15`
 2. **Class imbalance**: in bull markets the up/down ratio may be 7:3, so the model may prefer predicting the majority class. Use `class_weight="balanced"` or SMOTE if needed
 3. **Look-ahead bias (non-leakage form)**: computing features from today's close and predicting today's signal. Make sure features use only data from T-1 and earlier
-
-## Dependencies
-
-```bash
-pip install scikit-learn pandas numpy
-```
 
 ## Signal Convention
 

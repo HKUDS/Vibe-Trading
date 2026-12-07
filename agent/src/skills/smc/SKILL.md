@@ -1,6 +1,6 @@
 ---
 name: smc
-description: Smart Money Concepts (ICT) signal engine. Uses the smartmoneyconcepts library to implement institutional-trading-school analysis of BOS, ChoCH, FVG, and order blocks (OB).
+description: "Smart Money Concepts signal engine: break of structure, change of character, fair-value gaps, order blocks. Use to backtest SMC or ICT signals."
 category: strategy
 ---
 # Smart Money Concepts

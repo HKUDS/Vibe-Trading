@@ -1,6 +1,6 @@
 ---
 name: global-macro
-description: Macro analysis for cross-asset allocation — economic-cycle positioning (GDP/CPI/PMI, Merrill Lynch clock), Fed/PBOC/ECB policy reading and transmission, FX, capital flows and geopolitical risk, scored into macro factor signals and allocation tilts.
+description: "Macro for cross-asset allocation: cycle positioning (Merrill Lynch clock), Fed, PBOC and ECB policy, FX, capital flows and geopolitics, scored into allocation tilts. Use for macro or rates questions."
 category: analysis
 ---
 # Global Macro Analysis

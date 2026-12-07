@@ -1,6 +1,6 @@
 ---
 name: backtest-diagnose
-description: Diagnose failed or underperforming backtests, locate the root cause, and fix the issue
+description: "Diagnose a failed or underperforming backtest, find the root cause and fix it. Use when a backtest errors or its results look wrong."
 category: tool
 ---
 
@@ -24,10 +24,10 @@ Use this skill when a user reports that a backtest failed, raised an error, or p
 
 | Error Type | Common Cause | Fix |
 |---------|---------|---------|
-| ImportError | Missing dependency | `bash("pip install xxx")` |
 | KeyError | DataFrame column-name mismatch | Check the actual column names in `data_map` |
 | IndexError | Empty data or insufficient length | Add length checks |
 | TypeError | Incorrect signal type | Ensure the return value is `pd.Series` |
+| ImportError | Package or optional extra not installed | Do not install packages from a run. Rewrite the strategy with installed libraries, or tell the user which package or extra is missing |
 
 ### Logic Bugs (Backtest Succeeds but Results Are Abnormal)
 

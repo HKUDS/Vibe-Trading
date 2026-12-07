@@ -1,7 +1,7 @@
 ---
 name: bottleneck-hunter
 category: strategy
-description: "Supply-chain bottleneck arbitrage. Given a super-trend (AI infra, energy transition, defense, semiconductor reshoring, space economy), decompose its physical supply chain down to Layer 2/3 choke points (optics, lasers, InP/SOI substrates, IC substrates, probe cards, specialty fiberglass...) and surface under-the-radar listed companies sitting on each bottleneck. Scores each link on 6 scarcity criteria, applies mandatory valuation gates (PS/PE/safety-margin) via the financial_rigor tool, and Munger-style reverse-validates. Outputs a ranked bottleneck opportunity board. Use when the user wants hidden beneficiaries of a structural trend rather than already-priced leaders."
+description: "Finds listed companies on the supply-chain choke points of a structural trend, with scarcity scores and valuation gates. Use for hidden beneficiaries of a trend."
 ---
 
 # Supply-Chain Bottleneck Hunter

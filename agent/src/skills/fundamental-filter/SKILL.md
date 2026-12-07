@@ -1,6 +1,6 @@
 ---
 name: fundamental-filter
-description: Fundamental factor screening — filter stocks by PE/PB/ROE, financial statement fields, and other metrics for value or growth selection. Supports A-shares (via tushare extra_fields or fundamental_fields) and HK/US stocks (via yfinance Ticker info).
+description: "Backtestable stock screen on PE, PB, ROE and statement fields for A-shares and HK/US stocks. Use to filter a universe by fundamentals."
 category: flow
 ---
 # Fundamental Factor Screening
@@ -164,12 +164,6 @@ results = screen_us_stocks(hk_tickers, criteria)  # Same function works
 - For portfolio strategies: N stocks passing the screen each get weight 1/N
 - yfinance `Ticker.info` is a point-in-time snapshot, not historical time-series — cannot directly use for daily rebalancing backtests on US/HK stocks
 - For US/HK daily fundamental backtests, consider using the screening results as a stock universe, then applying technical signals within that universe
-
-## Dependencies
-
-```bash
-pip install pandas numpy yfinance
-```
 
 ## Signal Convention
 
