@@ -1,6 +1,6 @@
 ---
 name: market-microstructure
-description: "Market microstructure: bid-ask spread analysis, order-flow toxicity metrics (VPIN / Kyle lambda), liquidity measures (Amihud / Roll), price-impact models, limit-order-book analysis, and China A-share call auction / block trade mechanics."
+description: "Microstructure: spreads, order-flow toxicity (VPIN, Kyle lambda), liquidity (Amihud, Roll), price impact, order books, A-share call auctions. Use for liquidity or trading-cost questions."
 category: analysis
 ---
 
@@ -299,9 +299,3 @@ Time sensitivity: low (VPIN is normal, no urgency to execute)
 4. **VPIN calibration**: bucket size has a large impact on results and must be adjusted for instrument liquidity; one parameter does not fit all
 5. **Cross-market differences**: China A-share `T+1` settlement and daily price limits make its microstructure significantly different from textbook US-equity models
 6. **Illusion of liquidity**: high turnover in some China A-shares comes from speculative matched trading and does not represent true liquidity
-
-## Dependencies
-
-```bash
-pip install pandas numpy scipy
-```

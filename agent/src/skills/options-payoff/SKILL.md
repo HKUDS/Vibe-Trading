@@ -1,6 +1,6 @@
 ---
 name: options-payoff
-description: "Option P&L analysis methodology: payoff diagrams, breakeven calculation, multi-leg strategy visualization, and Greeks-based scenario analysis."
+description: "Option P&L analysis: payoff diagrams, breakevens, multi-leg structures, Greek scenarios. Use to show what a position pays; to backtest options use options-strategy."
 category: asset-class
 ---
 

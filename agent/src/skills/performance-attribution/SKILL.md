@@ -1,6 +1,6 @@
 ---
 name: performance-attribution
-description: Performance attribution analysis — Brinson sector/stock-selection attribution, factor alpha/beta decomposition, market-timing evaluation, and benchmark comparison framework.
+description: "Performance attribution: Brinson allocation and selection, factor alpha and beta, market timing, benchmark comparison. Use to explain where a portfolio's return came from."
 category: analysis
 ---
 

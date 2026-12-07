@@ -1,6 +1,6 @@
 ---
 name: hedging-strategy
-description: Hedging strategy design (beta hedge / option protection / tail risk / cross-asset hedging), including hedge-ratio calculation and cost evaluation.
+description: "Hedge design: beta hedges, option protection, tail and cross-asset hedges, hedge ratios and cost. Use to protect an existing position or portfolio."
 category: asset-class
 ---
 # Hedging Strategy Design

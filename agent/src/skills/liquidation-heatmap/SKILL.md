@@ -1,6 +1,6 @@
 ---
 name: liquidation-heatmap
-description: Liquidation level analysis and heatmap interpretation — identify leveraged position concentration, liquidation cascades, stop-hunt zones, and use liquidation data as support/resistance signals.
+description: "Liquidation levels and cascades: leverage concentration, stop-hunt zones, liquidations as support and resistance. Use for crypto leverage-flush questions."
 category: crypto
 ---
 # Liquidation Heatmap & Level Analysis

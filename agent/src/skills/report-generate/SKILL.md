@@ -1,6 +1,6 @@
 ---
 name: report-generate
-description: Professional financial research report generation — standard structure (summary / views / main body / risks / recommendation), Markdown formatting standards, rating system, and terminology guide.
+description: "Research report structure and style: summary, views, body, risks, rating, Markdown and terminology. Use when the user wants a written research report."
 category: tool
 ---
 

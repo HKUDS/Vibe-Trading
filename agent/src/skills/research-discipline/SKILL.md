@@ -1,7 +1,7 @@
 ---
 name: research-discipline
 category: analysis
-description: "A short self-bias checklist to run at the START of any investment research task (stock screen / sector study / company deep-dive). Four biases that systematically warp AI research — leader-bias (only big caps), English-bias (miss JP/KR/TW players), narrative-bias (chase concept labels), confirmation-bias (only bullish evidence) — plus recency-bias. Load this first, then research with the corrections in mind. Not a workflow, just a 60-second attitude reset that materially improves coverage and honesty."
+description: "A 60-second bias checklist (leader, English, narrative, confirmation, recency) to run before a stock screen, sector study or company deep-dive."
 ---
 
 # AI Research Bias Self-Check

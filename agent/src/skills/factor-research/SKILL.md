@@ -1,6 +1,6 @@
 ---
 name: factor-research
-description: Factor research framework with IC/IR analysis, quantile backtesting, and factor combination. Suitable for cross-sectional factor evaluation across multiple instruments.
+description: "Single-factor evaluation with the factor_analysis tool: IC/IR, quantile backtests, factor combination. Use to test a cross-sectional factor; for prebuilt alphas use alpha-zoo."
 category: analysis
 ---
 
@@ -207,12 +207,6 @@ enforce locked evaluation by themselves.
 - Backtesting only on stocks that still survive today will overestimate factor performance
 - Use full-sample data including delisted stocks
 
-## Dependencies
-
-```bash
-pip install pandas numpy scipy
-```
-
 ## Calling Zoo Factors
 
 Rather than recompute factors from raw OHLCV every research iteration, prefer reusing the 450+ pre-built alphas in the Alpha Zoo registry. Each alpha is metadata-validated (`AlphaMeta` schema with `theme`, `universe`, `columns_required`, `decay_horizon`, `min_warmup_bars`), shape-checked against `panel["close"]`, and rejected if it emits `+/- inf` or >95% NaN — so the factor CSV you feed to `factor_analysis` is already sanity-checked.
@@ -231,4 +225,3 @@ For combining several validated alphas into one composite signal, see the `multi
 ## Artifact Placement
 
 When `factor_analysis` runs inside a backtest or swarm run, set `output_dir` to `<run_dir>/artifacts/factor/<factor_name>/` so the Run Detail Factor tab can render the results. Use one subdirectory per factor (for example `artifacts/factor/momentum_20d/`), and keep the three standard output files (`ic_series.csv`, `ic_summary.json`, `group_equity.csv`) together inside it. Artifacts written elsewhere under `artifacts/` are still discovered by the recursive scan, but the canonical layout keeps runs comparable.
-

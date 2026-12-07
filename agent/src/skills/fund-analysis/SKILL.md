@@ -1,6 +1,6 @@
 ---
 name: fund-analysis
-description: 基金分析与筛选：晨星评级/夏普比率/信息比率、Sharpe风格箱分析、风格漂移检测、基金经理评价、FOF组合构建、ETF选择
+description: "Mutual fund evaluation: ratings, Sharpe and information ratios, style analysis and drift, manager assessment, fund-of-funds construction. Use to evaluate active funds or managers."
 category: asset-class
 ---
 
@@ -265,9 +265,3 @@ Calmar比率: 0.44
 4. **申赎冲击**：大规模申购/赎回影响基金收益（摊薄/被迫卖出），关注份额变动
 5. **费率拖累**：长期来看，费率差异对累计收益影响显著。10年期 1.5% vs 0.5% 费率差 → 约10%累计收益差
 6. **指数增强真假**：部分"指数增强"实际偏离基准极大（跟踪误差>8%），实质是主动管理披着增强外衣
-
-## 依赖
-
-```bash
-pip install pandas numpy scipy
-```

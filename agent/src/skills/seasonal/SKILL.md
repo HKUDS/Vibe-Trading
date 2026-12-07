@@ -1,6 +1,6 @@
 ---
 name: seasonal
-description: Seasonal/calendar-effect strategy. Generates trading signals from time-based patterns such as month-of-year effects and day-of-week effects. Suitable for any OHLCV data.
+description: "Calendar-effect strategy: month-of-year, day-of-week and similar patterns. Use to backtest seasonality."
 category: strategy
 ---
 # Seasonal / Calendar Effect Strategy
@@ -52,12 +52,6 @@ Month signal × weekday signal; open a position only when both confirm.
 - `pd.DatetimeIndex.weekday` starts from 0 (0=Monday, 4=Friday)
 - Seasonal strategies are statistical regularities, not deterministic signals, so pay attention to sample size in backtests
 - Neutral months (neither in `bullish` nor `bearish`) should output 0 and must not be skipped
-
-## Dependencies
-
-```bash
-pip install pandas numpy
-```
 
 ## Signal Convention
 

@@ -1,6 +1,6 @@
 ---
 name: minute-analysis
-description: Minute-level data analysis and backtesting. Retrieves minute candlesticks through OKX/Tushare/yfinance and can be used both for analysis and as input to the backtest engine.
+description: "Intraday minute-bar analysis and backtests: intervals, sources and indicator templates. Use when the question needs bars shorter than a day."
 category: strategy
 ---
 # Minute-Level Data Analysis and Backtesting
@@ -93,9 +93,3 @@ hourly_vol = df.set_index("ts").resample("1h")["vol"].sum()
 - Tushare minute endpoints require a score >= 2000. If the score is insufficient, the API returns empty data
 - Timestamps are Unix timestamps in milliseconds and should be converted with `unit="ms"`
 - Transaction costs for minute strategies should be set lower (for example 0.05% instead of 0.1%) because intraday trading is frequent
-
-## Dependencies
-
-```bash
-pip install pandas numpy requests
-```

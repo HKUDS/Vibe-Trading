@@ -1,13 +1,13 @@
 ---
 name: earnings-revision
-description: Earnings estimate revisions, guidance analysis, and post-earnings drift (PEAD) — track analyst consensus changes, earnings surprise patterns, and management guidance shifts for US/HK equities.
+description: "EPS forecasts against consensus, estimate revisions, guidance and post-earnings drift (SUE, PEAD) for US, HK and A-shares. Use around earnings or when estimates change."
 category: analysis
 ---
 # Earnings Revision & Guidance Analysis
 
 ## Overview
 
-Track sell-side analyst estimate revisions, management guidance changes, and post-earnings price drift to generate investment signals. Earnings revisions are among the most persistent and well-documented alpha factors in equity markets — stocks with upward revisions tend to continue outperforming, and vice versa.
+Build your own earnings forecast, compare it with consensus, and track sell-side estimate revisions, management guidance changes, and post-earnings price drift to generate investment signals. Two lines of work: (1) your forecast vs consensus to find an expectation gap; (2) revision momentum in analyst estimates. Earnings revisions are among the most persistent and well-documented alpha factors in equity markets — stocks with upward revisions tend to continue outperforming, and vice versa.
 
 ## Core Concepts
 
@@ -146,6 +146,24 @@ earnings_quality = {
 }
 ```
 
+### 6. Building Your Own Forecast
+
+An expectation gap only exists relative to a forecast, so state which method produced the EPS number.
+
+**Top-down** — macro growth → industry value-added → industry revenue → leader revenue → margin assumption → EPS. Use it for industry beta calls and market-wide earnings-cycle positioning. Example chain (China baijiu): GDP +5.0% and consumption ≈65% of GDP → industry revenue +8% on price/mix upgrade → Kweichow Moutai (600519.SH) ex-factory price +10%, volume +2%, revenue ≈+12% → net margin ≈55% → EPS.
+
+**Bottom-up** — split revenue into drivers the company actually reports:
+
+```python
+revenue = volume * price                      # e.g. China Shenhua (601088.SH): coal tonnage × price + power
+revenue = sum(segment_revenue)                # e.g. Midea (000333.SZ): HVAC + consumer appliances + robotics
+revenue = stores * revenue_per_store          # or users * ARPU, e.g. Haidilao (6862.HK)
+```
+
+Margin assumptions to state explicitly: gross margin (input-cost share, mix upgrade), expense ratio (operating leverage, R&D step-ups), tax rate (15% high-tech vs 25% standard; expiring incentives).
+
+**Forecast workflow:** forecast EPS → fetch consensus → compute the gap (SUE or % deviation) → map it to a signal with the thresholds below and manage the position over the PEAD window.
+
 ## Earnings Calendar and Workflow
 
 ### Pre-Earnings Analysis Checklist
@@ -180,20 +198,34 @@ earnings_quality = {
 - Dual-listed (A+H): compare A-share analyst estimates vs HK analyst estimates for arbitrage
 - Via yfinance: `yahoo_ticker("0700.HK").financials` (import from `src.data_gateway.skill_sources`)
 
+### China A-Shares
+- Calendar: annual-report preannouncements peak mid-January; annual reports Mar–Apr with an April 30 deadline (a missed deadline is itself a negative signal); interim preannouncements mid-July, interim deadline Aug 31; Q3 deadline Oct 31.
+- Preannouncements (业绩预告) and flash reports (业绩快报) arrive before the formal report: earlier signal, lower precision.
+- Short selling is constrained (margin lending), so PEAD is usually run long-only.
+- Reporting crowds into April and August; spread entries rather than trading every signal on the same days.
+- Use EPS excluding non-recurring items (扣非): asset disposals, subsidies and investment gains distort headline EPS.
+- Consensus needs Wind/Choice-type feeds; free Eastmoney pages can lag. With fewer than 3 covering analysts the consensus is statistically weak — prefer CSI 300 / CSI 500 constituents.
+- Reference thresholds from A-share practice: SUE > +2 strong buy, +1 to +2 buy, −1 to +1 no signal, −2 to −1 sell, < −2 strong sell; revision ratio ERM = (ups − downs) / covering analysts, ±0.3 marks momentum; a 30-day consensus change beyond ±5% is material; dispersion > 0.3 means high disagreement, < 0.1 strong agreement.
+- Example PEAD configuration: CSI 300 universe, enter on SUE > +1.5 or ERM > +0.3 (with dispersion < 0.25), equal weight, at most 20 names, hold 40 trading days, rebalance on the earnings calendar, 8% stop-loss. Revision momentum decays over roughly 60–90 trading days.
+
 ### Key Differences
 
-| Dimension | US | HK |
-|-----------|----|----|
-| Reporting frequency | Quarterly | Semi-annual (most) |
-| Guidance practice | Common | Rare |
-| Analyst coverage | Deep (>20 for large caps) | Thinner (5-15 for large caps) |
-| Pre-announcement | Regulated (Reg FD) | Less regulated |
-| Earnings call | Standard | Less common for mid/small caps |
+| Dimension | US | HK | China A |
+|-----------|----|----|---------|
+| Reporting frequency | Quarterly | Semi-annual (most) | Quarterly, plus preannouncements |
+| Guidance practice | Common | Rare | Rare; preannouncements play that role |
+| Analyst coverage | Deep (>20 for large caps) | Thinner (5-15 for large caps) | Deep for CSI 300, thin for small caps |
+| Pre-announcement | Regulated (Reg FD) | Less regulated | Mandatory preannouncement rules |
+| Earnings call | Standard | Less common for mid/small caps | Less common |
 
 ## Output Format
 
 ```
 ## Earnings Revision Analysis — [Ticker]
+
+### Forecast
+- **Method**: [top-down / bottom-up] — key assumptions: [revenue growth X%, margin X%]
+- **Forecast EPS**: X.XX vs consensus X.XX (gap: +X%)
 
 ### Consensus Snapshot
 - **Current FY EPS consensus**: $X.XX (N analysts)

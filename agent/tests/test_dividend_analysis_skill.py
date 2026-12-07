@@ -19,7 +19,7 @@ def test_dividend_analysis_skill_metadata() -> None:
 
     assert meta["name"] == "dividend-analysis"
     assert meta["category"] == "analysis"
-    assert "Dividend stock analysis" in meta["description"]
+    assert "Dividend investing" in meta["description"]
     assert "Yield-Trap Checklist" in body
 
 
@@ -50,5 +50,5 @@ def test_dividend_analysis_skill_loads_with_bundled_skills(tmp_path: Path) -> No
     descriptions = loader.get_descriptions()
 
     assert '<skill name="dividend-analysis">' in content
-    assert "Dividend stock analysis" in descriptions
+    assert "Dividend investing" in descriptions
     assert "### analysis" in descriptions

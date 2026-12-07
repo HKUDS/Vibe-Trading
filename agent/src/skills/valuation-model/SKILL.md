@@ -1,6 +1,6 @@
 ---
 name: valuation-model
-description: Valuation methodology — absolute valuation with DCF / DDM / SOTP, relative valuation with PE-Band / PB-ROE / EV-EBITDA, sensitivity analysis, and valuation-trap detection.
+description: "Valuation: DCF, DDM, SOTP, PE bands, PB-ROE, EV/EBITDA, sensitivity and value-trap checks. Use to value a listed company."
 category: analysis
 ---
 

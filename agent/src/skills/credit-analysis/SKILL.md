@@ -1,6 +1,6 @@
 ---
 name: credit-analysis
-description: "固收与信用分析：信用债评级、利差分析、违约风险评估、城投债研究、可转债定价与策略。"
+description: "Fixed income and credit: bond ratings, spreads, default risk, Chinese LGFV bonds, rate risk and convertible pricing. Use for bond or credit questions; for convertible strategies use convertible-bond."
 category: analysis
 ---
 
@@ -866,7 +866,7 @@ edf_reference_band(3.2)   # -> (0.001, 0.01)，即 §8 表里的 0.1%–1% 档
 | 相关 Skill | 互补关系 |
 |------------|----------|
 | `convertible-bond` | 可转债转股期权部分由 convertible-bond skill 处理，本 skill 负责纯债定价和信用风险 |
-| `macro-analysis` | 宏观利率环境和信用周期判断由 macro skill 提供输入 |
+| `global-macro` | 宏观利率环境和信用周期判断由 macro skill 提供输入 |
 | `risk-management` | 组合层面信用风险（VaR/CVaR）参考 risk-management skill |
 | `equity-fundamental` | 信用分析与股权估值共享财务报表分析框架，Altman Z-Score两侧均适用 |
 

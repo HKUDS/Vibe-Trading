@@ -1,6 +1,6 @@
 ---
 name: ashare-pre-st-filter
-description: A 股 ST/*ST 风险预测框架 — 基于最新中报/三季报或业绩预告/快报，预测下一财年是否会因营收、利润、净资产、分红不达标而被风险警示，并将新浪监管处罚记录作为独立证据面纳入风险等级。仅适用于 A 股，不预测财务造假。
+description: "Predicts whether an A-share company will be put under ST risk warning next fiscal year, from its latest reports and regulatory penalties. A-shares only; not a fraud detector."
 category: risk-analysis
 ---
 

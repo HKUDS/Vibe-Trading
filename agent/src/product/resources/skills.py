@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -46,6 +48,29 @@ def _load_skill_dir(dir_path: Path) -> Optional[Skill]:
 
 USER_SKILLS_DIR = Path.home() / ".vibe-trading" / "skills" / "user"
 
+_IGNORED_RESOURCE_PARTS = {"__pycache__", ".DS_Store"}
+
+
+@lru_cache(maxsize=1)
+def catalog_policy() -> Dict[str, Any]:
+    """Read the shipped skill-catalog sizing policy.
+
+    Returns:
+        Settings from ``src/product/skill_catalog.json``.
+    """
+    path = Path(__file__).resolve().parents[1] / "skill_catalog.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _first_sentence(text: str, limit: int) -> str:
+    """Shorten a description to its first sentence within ``limit`` characters."""
+    text = " ".join(text.split())
+    match = re.search(r"(?<=[.!?。])\s", text)
+    sentence = text[: match.start()] if match else text
+    if len(sentence) > limit:
+        sentence = sentence[:limit].rsplit(" ", 1)[0].rstrip(",;:—-") + "…"
+    return sentence
+
 
 class SkillsLoader:
     """Load skills from the bundled and user skills directories.
@@ -81,8 +106,17 @@ class SkillsLoader:
         "crypto", "flow", "tool", "other",
     ]
 
-    def get_descriptions(self) -> str:
+    def get_descriptions(self, budget_tokens: Optional[int] = None) -> str:
         """Return skills grouped by category for the system prompt.
+
+        The catalog is rendered at the most detailed level that fits the budget:
+        full descriptions, then each description's first sentence, then names
+        only. Every skill name is always listed, because a skill the model
+        cannot see is never loaded.
+
+        Args:
+            budget_tokens: Estimated-token ceiling for the catalog, or ``None``
+                for no ceiling.
 
         Returns:
             Grouped skill list with category headers, or a marker when no skills are loaded.
@@ -90,6 +124,23 @@ class SkillsLoader:
         if not self.skills:
             return "(no skills)"
 
+        from src.session.context_budget import estimate_text_tokens
+
+        short = catalog_policy()["short_description_chars"]
+        renderers = (
+            lambda s: f"  - {s.name}: {s.description}",
+            lambda s: f"  - {s.name}: {_first_sentence(s.description, short)}",
+            lambda s: f"  - {s.name}",
+        )
+        text = ""
+        for render in renderers:
+            text = self._render_catalog(render)
+            if budget_tokens is None or estimate_text_tokens(text) <= budget_tokens:
+                return text
+        return text
+
+    def _render_catalog(self, render: Any) -> str:
+        """Render every skill under its category header with ``render``."""
         groups: Dict[str, List[Skill]] = {}
         for skill in self.skills:
             groups.setdefault(skill.category, []).append(skill)
@@ -100,9 +151,54 @@ class SkillsLoader:
         lines: List[str] = []
         for cat in ordered_cats:
             lines.append(f"\n### {cat}")
-            for skill in groups[cat]:
-                lines.append(f"  - {skill.name}: {skill.description}")
+            lines.extend(render(skill) for skill in groups[cat])
         return "\n".join(lines)
+
+    def get_resources(self, name: str) -> Optional[Dict[str, Any]]:
+        """List the files that ship beside a skill's SKILL.md.
+
+        Args:
+            name: Skill name, already resolved by :meth:`get_content`.
+
+        Returns:
+            ``None`` when the skill has no other files, otherwise the base
+            directory to resolve relative paths against, up to
+            ``resource_list_limit`` relative paths with byte sizes, and the
+            total file count.
+        """
+        skill = next((s for s in self.skills if s.name == name), None)
+        if skill is None or skill.dir_path is None or not skill.dir_path.is_dir():
+            return None
+        root = skill.dir_path
+        files = sorted(
+            path for path in root.rglob("*")
+            if path.is_file()
+            and path.name != "SKILL.md"
+            and path.suffix != ".pyc"
+            and not _IGNORED_RESOURCE_PARTS.intersection(path.relative_to(root).parts)
+        )
+        if not files:
+            return None
+        try:
+            base = f"skills/{root.relative_to(self.skills_dir).as_posix()}"
+        except ValueError:
+            base = str(root)
+        limit = catalog_policy()["resource_list_limit"]
+        return {
+            "base_dir": base,
+            "file_count": len(files),
+            "files": [
+                {"path": path.relative_to(root).as_posix(), "bytes": path.stat().st_size}
+                for path in files[:limit]
+            ],
+            "note": (
+                "Resolve relative paths in this skill against base_dir and read them with "
+                "read_file only when a step needs them."
+                + ("" if len(files) <= limit else
+                   f" {len(files) - limit} more files are not listed; read_file on a "
+                   "directory under base_dir lists its entries.")
+            ),
+        }
 
     def get_content(self, name: str) -> str:
         """Return the full documentation for a skill used by the load_skill tool.

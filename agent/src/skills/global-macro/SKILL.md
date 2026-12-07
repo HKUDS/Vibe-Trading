@@ -1,13 +1,13 @@
 ---
 name: global-macro
-description: Global macro analysis framework (central bank policy transmission / FX forecasting / geopolitical risk / capital flows), used to build macro factor signals that drive cross-asset allocation.
+description: "Macro for cross-asset allocation: cycle positioning (Merrill Lynch clock), Fed, PBOC and ECB policy, FX, capital flows and geopolitics, scored into allocation tilts. Use for macro or rates questions."
 category: analysis
 ---
 # Global Macro Analysis
 
 ## Overview
 
-Builds a macro analysis framework from three dimensions: central-bank policy, exchange-rate regimes, and geopolitics. Outputs quantifiable macro factor signals to drive cross-asset allocation decisions. Core logic: macro cycles determine major asset direction, while micro-level timing is delegated to other skills.
+Builds a macro analysis framework from four dimensions: the domestic economic cycle, central-bank policy, exchange-rate regimes, and geopolitics. Covers China (PBOC), the United States (Fed), Europe (ECB) and Japan (BOJ). Outputs quantifiable macro factor signals to drive cross-asset allocation decisions. Core logic: macro cycles determine major asset direction, while micro-level timing is delegated to other skills.
 
 ## Core Concepts
 
@@ -24,6 +24,36 @@ Policy-rate changes → government bond yield curve → credit spreads → finan
 | Federal Reserve (Fed) | FFR, dot plot, SEP | CME FedWatch probabilities | nonfarm payrolls / CPI / PCE |
 | European Central Bank (ECB) | Main refinancing rate | Eurozone PMI, HICP | credit growth |
 | Bank of Japan (BOJ) | YCC band, policy rate | JPY exchange rate, JGB yields | core CPI |
+
+#### Reading the Fed
+
+**Sequence to watch**: FOMC statement → dot plot → Powell speech → meeting minutes
+
+| Signal | Hawkish (tightening) | Dovish (easing) |
+|------|-------------|-------------|
+| Employment | "labor market remains tight" | "softening in labor market" |
+| Inflation | "inflation remains elevated" | "inflation moving toward target" |
+| Forward guidance | "further tightening may be appropriate" | "rate cuts could be appropriate" |
+| Balance sheet | Faster / continued QT | Slower QT / hints of QE |
+
+**Fed decision function**: core PCE > 2.5% → tightening bias; unemployment > 4.5% → easing bias; when the two conflict, focus on which deviation is larger
+
+#### PBOC Toolbox
+
+**Toolbox:**
+
+| Tool | Signal Strength | Impact |
+|------|---------|------|
+| RRR cut | Strong | Releases long-term liquidity, bullish for equities and bonds |
+| Rate cuts (MLF/LPR) | Strong | Reduces financing costs, bullish for growth stocks |
+| OMO (reverse repo) | Medium | Short-term liquidity adjustment |
+| PSL / relending | Medium | Targeted support (infrastructure / real estate) |
+| Window guidance | Weak but effective | Directs credit allocation |
+
+#### ECB
+
+**Core variables**: HICP (harmonized CPI), Eurozone PMI, Germany-France yield spread
+**Special feature**: large divergence among member economies, creating a "one size fits all" problem
 
 **Historical transmission of Fed hiking / cutting cycles to China A-shares (empirical):**
 - Late in a Fed hiking cycle (the last 1-2 hikes), China A-shares often have already priced it in, and the average drawdown of the CSI 300 narrows to -3%
@@ -97,14 +127,80 @@ Weak-dollar phase (DXY falling) → capital flows back into EM → EM currency a
 - DXY < 100 and trending down: overweight emerging markets, underweight USD assets
 - DXY in the 100-105 range: allocate selectively based on fundamentals
 
+### 6. Core Indicator System (China / US)
+
+#### Growth Indicators
+
+| Indicator | Frequency | Key Threshold | Data Source |
+|------|------|----------|--------|
+| GDP YoY | Quarterly | China >5% = normal, <4% = weak | National Bureau of Statistics |
+| Manufacturing PMI | Monthly | >50 = expansion, <50 = contraction, 49-51 = borderline | NBS / Caixin |
+| Industrial production | Monthly | >5% = normal | National Bureau of Statistics |
+| Retail sales | Monthly | >8% = strong consumption | National Bureau of Statistics |
+| Fixed asset investment | Monthly | Focus on infrastructure vs real-estate components | National Bureau of Statistics |
+
+#### Inflation Indicators
+
+| Indicator | Frequency | Key Threshold | Interpretation |
+|------|------|----------|------|
+| CPI YoY | Monthly | >3% = inflation pressure, <0% = deflation risk | Strongly affected by the pork cycle, so core CPI is more reliable |
+| PPI YoY | Monthly | >0% = improving corporate profits, <0% = deflation transmission | Leads CPI by 3-6 months |
+| Core CPI | Monthly | >2% = demand-driven inflation | Excludes food and energy |
+| M2 YoY | Monthly | >10% = monetary easing | The M2-M1 spread reflects how active liquidity is |
+
+#### Rates and FX
+
+| Indicator | Meaning | Focus |
+|------|------|--------|
+| 1Y / 5Y LPR | Loan prime rate | Rate-cut signal |
+| DR007 | Interbank 7-day repo rate | Funding tightness / looseness |
+| 10Y government bond yield | Risk-free rate anchor | <2.5% = loose, >3.5% = tight |
+| USD/CNY | Exchange rate | >7.3 = high depreciation pressure |
+| US 10Y-2Y spread | Term spread | Inversion signals recession (leads by 12-18 months) |
+
+### 7. Economic Cycle Positioning (Merrill Lynch Clock)
+
+
+```
+        GDP↑ + CPI↓           GDP↑ + CPI↑
+        ┌─────────┐           ┌─────────┐
+        │ Recovery │ ────→    │ Overheat│
+        │          │           │         │
+        └────┬────┘           └────┬────┘
+             ↑                     │
+             │                     ↓
+        ┌────┴────┐           ┌────┴────┐
+        │Recession│ ←────     │Stagflat │
+        │         │           │         │
+        └─────────┘           └─────────┘
+        GDP↓ + CPI↓           GDP↓ + CPI↑
+```
+
+#### Asset Performance by Stage
+
+| Stage | Best Asset | Second-Best Asset | Worst Asset | Typical Policy |
+|------|----------|----------|----------|----------|
+| Recovery | Equities (growth / small cap) | Commodities | Bonds | Monetary easing + fiscal stimulus |
+| Overheat | Commodities (oil / copper) | Equities (cyclical / value) | Bonds | Hiking cycle begins |
+| Stagflation | Cash / short-duration bonds | Gold | Equities | Policy dilemma |
+| Recession | Bonds (long duration) | Gold | Equities / commodities | Rate cuts + quantitative easing |
+
+#### China-Specific Adjustments
+
+- **Real-estate cycle**: property sales / investment is a core variable in China's economy, and the policy response during downturns determines the turning point
+- **Infrastructure offset**: when property is weak, infrastructure often strengthens (countercyclical adjustment), so track the pace of special-bond issuance
+- **Export orientation**: external demand (US PMI / Eurozone PMI) affects manufacturing conditions
+- **Policy-driven market**: tone-setting from Politburo meetings / the Central Economic Work Conference matters more than the data itself
+
 ## Analysis Framework
 
 ### Steps for Building a Macro Dashboard
 
 1. **Data collection**: rates (US 10Y / China 10Y government bonds), FX (DXY / USD-CNY), commodities (gold / oil / copper), capital flows (northbound / EPFR)
-2. **Cycle positioning**: which stage are we in now: hiking / cutting / pause? Strong-dollar or weak-dollar cycle?
-3. **Factor scoring**: score each macro factor from -2 to +2 (-2 = extremely bearish, +2 = extremely bullish)
-4. **Asset mapping**: macro factor scores → recommended weights for major asset classes
+2. **Cycle positioning**: growth and inflation trend (accelerating / decelerating / topping / bottoming) → clock stage (recovery / overheat / stagflation / recession) and early / mid / late; policy stance: hiking / cutting / pause? Strong-dollar or weak-dollar cycle?
+3. **Policy impact**: policy events of the last 30 days, their intent (support growth / control inflation / contain risk), transmission to each asset and the lag (monetary 6-12 months, fiscal 3-6 months)
+4. **Factor scoring**: score each macro factor from -2 to +2 (-2 = extremely bearish, +2 = extremely bullish)
+5. **Asset mapping**: macro factor scores and clock stage → overweight / neutral / underweight for A-shares, Hong Kong, US equities, bonds, commodities and cash, plus style (growth vs value, large vs small) and sector (cyclical / defensive / growth) tilts
 
 ### Example Macro Factor Scoring
 
@@ -124,7 +220,13 @@ macro_factors = {
 ```
 ## Macro Analysis Report
 
+### Core Data Snapshot
+| Indicator | Latest | Previous | Trend |
+|------|--------|------|------|
+| China PMI | 50.2 | 49.8 | ↑ |
+
 ### Cycle Positioning
+- Economic cycle stage: [early recovery / mid-overheat / late stagflation / mid-recession] — basis in 2-3 sentences
 - Federal Reserve: [late hiking / pause / early cutting]
 - Dollar cycle: [strong / range-bound / weak]
 - China monetary policy: [easing / neutral / tightening]
@@ -153,4 +255,7 @@ macro_factors = {
 - Exchange-rate forecasting has large errors. PPP deviations can persist for years, so use it for direction only, not exact levels
 - Northbound flows contain noise (arbitrage / hedging), so persistence matters (at least 3 consecutive days in the same direction)
 - Geopolitical shocks are usually short-lived (1-4 weeks) unless they change fundamentals (such as long-term sanctions or trade wars)
+- Data timeliness: PMI is the timeliest (start of month), GDP the most delayed (quarter-end + 15 days); marginal change matters more than levels
+- China: policy intent outweighs the data — Politburo / Central Economic Work Conference tone-setting has the highest priority
+- Avoid hindsight: analyze with the information available at the time
 - This framework is not investment advice and is for research backtesting only

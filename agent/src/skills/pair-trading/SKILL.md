@@ -1,6 +1,6 @@
 ---
 name: pair-trading
-description: Pair trading strategy. Trades mean reversion using the spread/ratio Z-score of two correlated instruments. Requires at least two instruments.
+description: "Pairs strategy trading the spread or ratio z-score of two instruments. Use to backtest a pair; to find or test pairs use correlation-analysis."
 category: strategy
 ---
 # Pair Trading Strategy
@@ -67,12 +67,6 @@ Cryptocurrency version:
 - The date indexes of the two instruments must be aligned (use an inner join), otherwise the ratio calculation will be wrong
 - Before the lookback window is filled, Z-scores are `NaN`, so fill signals with 0
 - Do not generate same-direction signals for both A and B; pair trading is fundamentally a long-short hedge
-
-## Dependencies
-
-```bash
-pip install pandas numpy
-```
 
 ## Signal Convention
 

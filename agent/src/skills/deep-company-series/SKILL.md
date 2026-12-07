@@ -1,7 +1,7 @@
 ---
 name: deep-company-series
 category: analysis
-description: "Write a publication-grade 8-part deep-dive series on a single company (~120k words total): cognitive reset / moat / profit engine / hidden assets / era variable (e.g. AI) / financials Buffett-style / management / valuation+redlines. The core IP is NOT writing but REVISING — a strict fact-check checklist catches pseudo-precision (probability-weighted expectations, third-party MAU discrepancies, linear extrapolation), absolute language, and cross-article number inconsistencies that most finance long-forms violate. Each piece stands alone but shares one valuation/management/price framework. Use when the user wants textbook-level depth on one company for public publishing (a single research report or earnings note is NOT this — use investment-research / earnings-review instead)."
+description: "Publication-grade 8-part deep-dive series on one company, with a strict fact-check pass. Use only when the user wants a long-form public series; for a single report use report-generate."
 ---
 
 # Deep-Company Series: An 8-Part Deep Dive on One Company

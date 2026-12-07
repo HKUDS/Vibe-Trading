@@ -1,7 +1,7 @@
 ---
 name: data-routing
 category: data-source
-description: Choose a gateway-backed data tool when the required coverage, authentication or routing is unknown. The runtime gateway owns source routing, bounded acquisition and caching; preserve credentials and source provenance. Reuse supplied data and known tool contracts; loading this router is not a prerequisite for every research task.
+description: "Which gateway-backed data tool covers a market, field or provider, and how to fall back. Use when the right data tool is unclear; not needed for routine get_market_data calls."
 ---
 # Data Routing (Router)
 

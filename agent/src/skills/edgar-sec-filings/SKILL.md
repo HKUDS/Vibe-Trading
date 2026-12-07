@@ -1,6 +1,6 @@
 ---
 name: edgar-sec-filings
-description: SEC EDGAR filing analysis — 10-K, 10-Q, 8-K, proxy statements, insider Form 4. Extract key financials, risk factors, management discussion, and generate investment signals from US public company filings.
+description: "US SEC filings through get_sec_filings: 10-K, 10-Q, 8-K, proxies, Form 4 insiders, 13F holders and XBRL metrics, with a framework for reading them. United States only."
 category: flow
 ---
 # SEC EDGAR Filing Analysis
@@ -9,7 +9,7 @@ category: flow
 
 Analyze US public company filings from SEC EDGAR to extract fundamental insights, risk signals, and investment-relevant information. Covers annual reports (10-K), quarterly reports (10-Q), current events (8-K), proxy statements (DEF 14A), and insider transactions (Form 4).
 
-This skill provides the analytical framework for interpreting SEC filings. Data retrieval uses `read_url` tool with EDGAR URLs or `yfinance` Ticker objects for structured financial data.
+This skill covers both fetching EDGAR data (the `get_sec_filings` tool and the bundled `sec_edgar_client` transport) and the analytical framework for interpreting filings.
 
 ## Filing Types and Investment Relevance
 
@@ -25,20 +25,67 @@ This skill provides the analytical framework for interpreting SEC filings. Data 
 
 ## EDGAR Data Access
 
-### Direct EDGAR URLs
+Scope is the United States only: EDGAR has no coverage of A-shares, HK or other non-U.S. markets — use `data-routing` for those.
 
-```python
-# Company filings search
-# https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={ticker}&type={filing_type}
+> Link convention: every link below that points into `references/` or `scripts/` is written **relative to this document** — the form GitHub resolves when someone opens the file in a browser. The `read_file` tool resolves the same string against the skill that owns it. Keep reference paths unique across skills: a path two skills both carry is reported as ambiguous rather than guessed.
 
-# Example: Apple 10-K filings
-url = "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=AAPL&type=10-K&dateb=&owner=include&count=10"
+### Preferred: the `get_sec_filings` tool
 
-# EDGAR full-text search (EFTS)
-# https://efts.sec.gov/LATEST/search-index?q={query}&dateRange=custom&startdt={start}&enddt={end}
+Preferred path — the `get_sec_filings` tool (read-only, throttled, returns strict JSON):
+
+```json
+{ "ticker": "AAPL", "form": "10-K", "limit": 5 }
 ```
 
-### Via yfinance (structured data)
+```json
+{ "ticker": "MSFT", "metric": "Revenues", "limit": 8 }
+```
+
+To quote a filing, pass its exact `accession_number` from the index to `get_sec_filings`. Add `item="1A"` for risk factors in a 10-K. The result includes ordered excerpts and their SEC citation. To look up a financial figure, use `metric` to request the XBRL series. See [the tool reference](references/get_sec_filings_tool.md) for both response formats and a runnable example.
+
+### Script path
+
+Call the `sec_edgar_client` transport directly when you need raw JSON the tool does not surface (e.g. company address, all units of a concept):
+
+```python
+from backtest.loaders.sec_edgar_client import cik_for, get_submissions, get_company_facts
+
+cik = cik_for("AAPL")            # "0000320193", or None if not in the SEC table
+submissions = get_submissions(cik)   # recent-filings index + company metadata
+facts = get_company_facts(cik)       # all reported XBRL concepts
+```
+
+A runnable end-to-end example lives at [scripts/sec_filings_example.py](scripts/sec_filings_example.py).
+
+### Parameter & Format Notes
+
+- **Ticker**: U.S. equity symbol, case-insensitive (`AAPL`, `msft`). Resolved to a CIK via the SEC company-tickers table; an unlisted ticker returns an error envelope (tool) or `None` (`cik_for`).
+- **CIK**: the SEC Central Index Key, normalized to a **zero-padded 10-digit** string (`320193` → `"0000320193"`). The submissions and companyfacts endpoints require the padded form; document URLs use the un-padded form.
+- **Form**: SEC form type, case-insensitive (`10-K`, `10-Q`, `8-K`, `DEF 14A`, `4`). Omit to return all recent forms.
+- **Metric**: an XBRL `us-gaap` concept name (`Revenues`, `NetIncomeLoss`, `Assets`, `StockholdersEquity`). Case-sensitive — these are exact taxonomy element names.
+- **Dates**: SEC returns ISO `YYYY-MM-DD` strings (e.g. `2023-09-30`).
+- **Return shape**: the tool returns a JSON-string envelope; the client returns decoded JSON (`dict`).
+
+### Reference Docs
+
+- [sec_edgar_client transport](references/sec_edgar_client.md) — `cik_for`, `get_submissions`, `get_company_facts`, CIK padding, throttle bucket, contact User-Agent.
+- [get_sec_filings tool](references/get_sec_filings_tool.md) — parameters, success/error envelope, `filings[]` and `metric` field shapes.
+- [Endpoints & rate limits](references/endpoints_and_limits.md) — the three public endpoints, secid/CIK rules, fair-access policy, env overrides.
+- [Common forms & XBRL concepts](references/forms_and_concepts.md) — frequently used form types and us-gaap concept names.
+
+### Scripts
+
+- [End-to-end fetch example](scripts/sec_filings_example.py) — ticker → CIK → recent 10-Ks → a metric series, using the bundled client.
+
+### Fetch Notes
+
+- **Free, no API key**: EDGAR is public. The only requirement is a descriptive `User-Agent` carrying a contact address; the client ships a compliant default and honors the `VIBE_TRADING_SEC_UA` override.
+- **Rate-limited by IP**: the SEC throttles per source IP and temporarily blocks clients that burst without a contact UA. Every request routes through the shared `backtest.loaders._http` throttle under the `"sec"` host bucket (≈0.12s spacing floor, overridable via `VIBE_TRADING_SEC_MIN_INTERVAL`). Do not bypass the client with raw `requests` loops.
+- **United States only**: a non-U.S. symbol will not resolve to a CIK.
+- **Transport, not a backtest loader**: `sec_edgar_client` is a thin REST client, not a `DataLoaderProtocol`. There is no `source: "sec_edgar"` backtest mode — EDGAR feeds the `get_sec_filings` tool, not the bar-loading layer.
+- **Reporting lag**: filings appear after the company submits; XBRL companyfacts trail the filing. Insider (Form 4) and 13F latency caveats are below.
+
+### Via yfinance (derived statements, insider and holder tables)
 
 ```python
 from src.data_gateway.skill_sources import yahoo_ticker

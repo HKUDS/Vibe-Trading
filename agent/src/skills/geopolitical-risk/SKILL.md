@@ -1,6 +1,6 @@
 ---
 name: geopolitical-risk
-description: "Geopolitical risk analysis: quantify crisis signals, identify precursors, and build event-driven strategies for war, sanctions, and supply disruption scenarios."
+description: "Geopolitical risk: crisis signals, precursors, asset impact and event strategies for war, sanctions and supply shocks. Use for geopolitics-driven market questions."
 category: tool
 ---
 

@@ -1,0 +1,5 @@
+{
+  "budget_window_fraction": 0.04,
+  "short_description_chars": 100,
+  "resource_list_limit": 40
+}

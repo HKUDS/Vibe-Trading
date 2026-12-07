@@ -122,10 +122,10 @@ agents:
       4. **{risk_profile} Baseline Allocation Proposal** — Deviation adjustments from baseline based on macro view; final recommended allocation weights with allocation logic per asset class (1–2 sentences)
       5. **Macro Scenario Rotation Contingency Plans** — Define 3 macro environment change scenarios (e.g., recession accelerates / inflation rebounds / China policy upside surprise); indicate the allocation adjustment direction under each scenario
 
-      Use load_skill("macro-analysis") for macro analysis framework; load_skill("asset-allocation") for cross-asset allocation methodology; load_skill("global-macro") for global macro comparison analysis.
+      Use load_skill("global-macro") for the macro framework and cross-country comparison; load_skill("asset-allocation") for cross-asset allocation methodology.
       Use the read_url tool to access the latest macro data (PMI / CPI / GDP / central bank reports).
     tools: [bash, read_file, write_file, load_skill, read_url]
-    skills: [macro-analysis, asset-allocation, global-macro]
+    skills: [global-macro, asset-allocation]
     max_iterations: 50
     timeout_seconds: 1800
     max_retries: 1

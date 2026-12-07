@@ -1,6 +1,6 @@
 ---
 name: strategy-dev-manager
-description: "Strategy Development Manager: convert academic papers and research reports into validated factors and strategies with automated backtesting, persistent storage, and decay monitoring."
+description: "Turn a paper or research report into validated factors and strategies, with backtests, storage and decay monitoring. Use when the user brings a paper or report to implement."
 category: research
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: volatility
-description: Volatility strategy. Trades mean reversion based on percentile ranking of historical volatility (HV). Suitable for any OHLCV data.
+description: "Volatility mean-reversion strategy on the historical-volatility percentile. Use to backtest a volatility-regime strategy; for implied volatility use options-advanced."
 category: strategy
 ---
 # Volatility Strategy
@@ -39,12 +39,6 @@ Uses percentile ranking of historical volatility (HV) to capture volatility mean
 - Before the lookback window is filled, there is not enough data to compute percentiles, so the signal should be 0 (`fillna`)
 - Volatility is not direction. Going long in low-volatility regimes does not guarantee price appreciation; it only means volatility expansion is statistically more likely
 - Cryptocurrencies trade 7x24, so `annualize` should be set to 365
-
-## Dependencies
-
-```bash
-pip install pandas numpy
-```
 
 ## Signal Convention
 

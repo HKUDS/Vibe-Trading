@@ -1,6 +1,6 @@
 ---
 name: correlation-analysis
-description: Correlation and cointegration analysis — co-movement discovery, deep return-correlation analysis, sector clustering, realized correlation, Engle-Granger / Johansen cointegration, half-life, Kalman dynamic hedge ratio, cross-market linkage analysis, and pair-trading signal generation
+description: "Static correlation and cointegration: co-movement discovery, clustering, realized correlation, Engle-Granger and Johansen tests, half-life, Kalman hedge ratio. Use to find or test pairs; for regime shifts use correlation-regime."
 category: analysis
 ---
 

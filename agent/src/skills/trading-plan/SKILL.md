@@ -1,6 +1,6 @@
 ---
 name: trading-plan
-description: Refresh a weekly trading plan, to-do list, or sell-orders file with current observed evidence and explicit derived-level labels.
+description: "Refresh a weekly trading plan, to-do list or sell-order file with current observed evidence and labelled derived levels."
 category: strategy
 ---
 

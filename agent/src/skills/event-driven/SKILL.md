@@ -1,6 +1,6 @@
 ---
 name: event-driven
-description: Event-driven strategy based on sentiment-scored signals from news, announcements, and macro events. The LLM acts as the NLP engine, and event data follows a CSV schema.
+description: "Event-driven strategy from LLM-scored news, announcements and macro events in a CSV schema. Use to backtest trading on events or news sentiment."
 category: strategy
 ---
 # Event-Driven Strategy
@@ -164,14 +164,6 @@ Score:
 5. **Event data in backtests**: historical backtests require a fully prepared historical event CSV in advance; you cannot fetch it in real time. It is recommended to maintain separate event files per instrument
 6. **Commas in the `summary` field**: a common reason for CSV parsing errors — avoid commas in `summary`, or read with `pd.read_csv(quoting=csv.QUOTE_ALL)`
 7. **Decay parameter sensitivity**: overly large `decay_lambda` makes event impact disappear too quickly, while overly small values keep stale events active for too long. In theory, different event types should use different decay profiles, but the default simplifies all of them to `0.1`
-
-## Dependencies
-
-```bash
-pip install pandas numpy
-```
-
-No additional dependencies. LLM analysis is handled by the Agent itself, and the `read_url` tool is built in.
 
 ## Signal Convention
 

@@ -1,6 +1,6 @@
 ---
 name: tushare
-description: tushare是一个财经数据接口包，拥有丰富的数据内容，如股票、基金、期货、数字货币等行情数据，公司财务、基金经理等基本面数据。该模块通过标准化API方式统一了数据资产的对外服务方式，以帮助有需要的技术用户更实时、简洁、轻量的使用相关数据。
+description: "Tushare Pro endpoint reference (A-share fundamentals, ST status, audits, disclosure dates, funds, futures, macro) through skill_sources.tushare_client. Use only for fields the gateway tools do not cover."
 category: data-source
 ---
 # Tushare
@@ -10,12 +10,6 @@ category: data-source
 tushare是一个财经数据接口包，拥有丰富的数据内容，如股票、基金、期货、数字货币等行情数据，公司财务、基金经理等基本面数据。该模块通过标准化API方式统一了数据资产的对外服务方式，以帮助有需要的技术用户更实时、简洁、轻量的使用相关数据。
 
 ## 快速上手
-
-- 安装python运行环境(推荐python3.7+)，并安装tushare依赖包(推荐从清华pypi镜像安装)。
-
-```bash
-pip install tushare -i https://pypi.tuna.tsinghua.edu.cn/simple
-```
 
 - Tushare官网注册，获取token，并配置环境变量。 [注册地址](https://tushare.pro/register)
 

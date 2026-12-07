@@ -1,6 +1,6 @@
 ---
 name: candlestick
-description: Candlestick pattern recognition engine, pure pandas vectorized implementation of 15 classic candlestick patterns (5 single-candle + 5 double-candle + 4 triple-candle + 1 trend confirmation), generating a composite signal from bullish/bearish pattern scores.
+description: "Signal engine for 15 classic candlestick patterns with a composite score. Use to backtest candlestick signals."
 category: strategy
 ---
 # Candlestick Pattern Recognition
@@ -46,12 +46,6 @@ Bullish patterns score +1, bearish patterns score -1. Go long when the total sco
 |------|--------|------|
 | body_pct | 0.1 | Threshold for body-to-range ratio in a doji |
 | shadow_ratio | 2.0 | Ratio of shadow length to body length |
-
-## Dependencies
-
-```bash
-pip install pandas numpy requests
-```
 
 ## Signal Convention
 

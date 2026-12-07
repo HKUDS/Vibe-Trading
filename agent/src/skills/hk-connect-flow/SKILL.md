@@ -1,6 +1,6 @@
 ---
 name: hk-connect-flow
-description: Stock Connect (Shanghai/Shenzhen-Hong Kong) fund flow analysis — Northbound (foreign into A-shares), Southbound (mainland into HK), sector allocation tracking, and cross-border arbitrage signals.
+description: "Stock Connect flows: northbound and southbound, sector allocation, cross-border signals. Use for China and Hong Kong capital-flow questions."
 category: flow
 ---
 # Stock Connect Fund Flow Analysis

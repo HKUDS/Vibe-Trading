@@ -112,7 +112,7 @@ Pass `--accession` with the printed accession and `--offset` with the
 returned `next_offset` to read the next page of the same filing.
 
 ```sh
-python -m src.skills.sec-edgar.scripts.filing_text_example
+python -m src.skills.edgar-sec-filings.scripts.filing_text_example
 ```
 
 ## Notes

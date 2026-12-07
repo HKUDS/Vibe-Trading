@@ -36,7 +36,7 @@ def test_create_persists_hypothesis(storage_path: Path) -> None:
         universe="BTC-USDT perpetuals",
         signal_definition="zscore(funding) > 2",
         data_sources=["okx", "ccxt"],
-        skills=["perp-funding-basis"],
+        skills=["crypto-derivatives"],
     )
 
     assert hyp.hypothesis_id.startswith("hyp_")

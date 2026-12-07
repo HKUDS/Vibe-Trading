@@ -1,6 +1,6 @@
 ---
 name: quant-statistics
-description: "Quantitative statistical methods: ADF unit-root / cointegration tests, GARCH volatility modeling, regression diagnostics (heteroskedasticity / autocorrelation), Bootstrap, and hypothesis testing."
+description: "Statistical tests through quantlib: ADF and cointegration, GARCH, regression diagnostics, bootstrap, hypothesis tests. Use when a claim needs a significance or stationarity check."
 category: analysis
 ---
 

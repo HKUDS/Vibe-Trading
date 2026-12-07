@@ -1,6 +1,6 @@
 ---
 name: research-goal
-description: Goal-driven finance research workflow: attach a research-only objective, track criteria, and add evidence while avoiding live trading execution.
+description: "Attach a research-only goal with criteria and evidence tracking. Use for multi-step research the user wants tracked to completion."
 category: flow
 ---
 
