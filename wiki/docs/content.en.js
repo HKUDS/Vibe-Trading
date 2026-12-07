@@ -35,7 +35,7 @@ export const DOCS_STRUCTURE = [
               <ul>
                 <li><strong>26 market-data sources</strong> behind one call, with a fallback chain per market. Most markets need no API key.</li>
                 <li><strong>13 backtest engines</strong>: China A-shares, global equities, India, Korea, Vietnam, Taiwan, Brazil, Argentina, crypto, China futures, global futures, forex and a composite engine for cross-market portfolios, plus an options portfolio engine.</li>
-                <li><strong>91 finance skills</strong> in 9 categories, and <strong>31 swarm presets</strong> for committee-style research.</li>
+                <li><strong>87 finance skills</strong> in 9 categories, and <strong>31 swarm presets</strong> for committee-style research.</li>
                 <li><strong>Alpha Zoo</strong>: 478 alphas you can benchmark on your own universe with one command.</li>
                 <li><strong>86 MCP tools</strong> for other agents.</li>
                 <li><strong>20 broker connectors</strong>, read-only by default, plus a read-only multi-broker portfolio page.</li>
@@ -660,17 +660,17 @@ vibe-trading run -p "Analyze my trading behavior, extract my shadow strategy, an
             id: "library",
             title: "Library",
             body: `
-              <p>91 skills in 9 categories:</p>
+              <p>87 skills in 9 categories:</p>
               <table>
                 <thead><tr><th>Category</th><th>Skills</th></tr></thead>
                 <tbody>
-                  <tr><td>Analysis</td><td>24</td></tr>
+                  <tr><td>Analysis</td><td>22</td></tr>
                   <tr><td>Strategy</td><td>20</td></tr>
                   <tr><td>Tools</td><td>11</td></tr>
-                  <tr><td>Data sources</td><td>8</td></tr>
+                  <tr><td>Data sources</td><td>7</td></tr>
                   <tr><td>Asset classes</td><td>9</td></tr>
                   <tr><td>Flow</td><td>8</td></tr>
-                  <tr><td>Crypto</td><td>7</td></tr>
+                  <tr><td>Crypto</td><td>6</td></tr>
                   <tr><td>Research</td><td>3</td></tr>
                   <tr><td>Risk analysis</td><td>1</td></tr>
                 </tbody>

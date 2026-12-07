@@ -82,7 +82,7 @@ agents:
 
       Use load_skill for earnings revision analysis frameworks.
     tools: [bash, read_file, write_file, load_skill, read_url]
-    skills: [earnings-revision, earnings-forecast]
+    skills: [earnings-revision]
     max_iterations: 50
     timeout_seconds: 1800
     max_retries: 1

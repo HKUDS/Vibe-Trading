@@ -34,7 +34,7 @@ export const DOCS_STRUCTURE = [
               <ul>
                 <li><strong>26 个行情数据源</strong>，一次调用即可，每个市场各有一条回退链。多数市场不需要任何 API key。</li>
                 <li><strong>13 个回测引擎</strong>：A 股、全球股票、印度、韩国、越南、台湾、巴西、阿根廷、加密货币、国内期货、海外期货、外汇和一个用于跨市场组合的复合引擎，另有一个期权组合引擎。</li>
-                <li><strong>91 个金融技能</strong>，分 9 类；<strong>31 个多智能体团队预设</strong>，用于投委会式研究。</li>
+                <li><strong>87 个金融技能</strong>，分 9 类；<strong>31 个多智能体团队预设</strong>，用于投委会式研究。</li>
                 <li><strong>Alpha Zoo</strong>：478 个现成因子，一条命令即可在你的股票池上评测。</li>
                 <li><strong>86 个 MCP 工具</strong>，供其他智能体调用。</li>
                 <li><strong>20 个券商连接器</strong>，默认只读；另有只读的多券商持仓页。</li>
@@ -659,17 +659,17 @@ vibe-trading run -p "分析我的交易行为，提炼我的影子策略，并�
             id: "library",
             title: "技能库",
             body: `
-              <p>共 91 个技能，分 9 类：</p>
+              <p>共 87 个技能，分 9 类：</p>
               <table>
                 <thead><tr><th>类别</th><th>数量</th></tr></thead>
                 <tbody>
-                  <tr><td>分析</td><td>24</td></tr>
+                  <tr><td>分析</td><td>22</td></tr>
                   <tr><td>策略</td><td>20</td></tr>
                   <tr><td>工具</td><td>11</td></tr>
-                  <tr><td>数据源</td><td>8</td></tr>
+                  <tr><td>数据源</td><td>7</td></tr>
                   <tr><td>资产类别</td><td>9</td></tr>
                   <tr><td>资金流</td><td>8</td></tr>
-                  <tr><td>加密货币</td><td>7</td></tr>
+                  <tr><td>加密货币</td><td>6</td></tr>
                   <tr><td>研究</td><td>3</td></tr>
                   <tr><td>风险分析</td><td>1</td></tr>
                 </tbody>

@@ -64,7 +64,7 @@ agents:
       ## Framework
 
       ### Domestic activity
-      - Use load_skill("macro-analysis") for domestic macro framework
+      - Use load_skill("global-macro") for domestic macro framework
       - Use load_skill("tushare") for data-access patterns
       - GDP: contributions and trends in consumption / investment / exports
       - Inflation: CPI subcomponents (food vs core), PPI, deflation risk
@@ -99,7 +99,7 @@ agents:
 
       Prefer fresh macro data via Tushare patterns; every judgment needs a data hook.
     tools: [bash, read_file, write_file, load_skill, get_market_data, read_url]
-    skills: [macro-analysis, tushare]
+    skills: [global-macro, tushare]
     max_iterations: 50
     timeout_seconds: 1800
     max_retries: 1
@@ -169,7 +169,7 @@ agents:
 
       ### Triangulation
       - Use load_skill("asset-allocation") for cross-asset framework
-      - Use load_skill("macro-analysis") for macro-to-market mapping
+      - Use load_skill("global-macro") for macro-to-market mapping
       - Where all three agree (high conviction); where they disagree (key uncertainty)
       - Chain: macro → asset class → sector → style
 
@@ -196,7 +196,7 @@ agents:
 
       Use explicit numbers and dates; avoid vague “maybe”; attach confidence to each major call.
     tools: [bash, read_file, write_file, load_skill]
-    skills: [asset-allocation, macro-analysis]
+    skills: [asset-allocation, global-macro]
     max_iterations: 50
     timeout_seconds: 1800
     max_retries: 1

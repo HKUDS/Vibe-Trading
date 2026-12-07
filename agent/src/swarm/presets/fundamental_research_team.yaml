@@ -116,7 +116,7 @@ agents:
       - Real estate: NAV premium/discount
       - Consumer: EV/EBITDA, brand premium estimation
 
-      Use load_skill("valuation-model") for valuation modeling standards; load_skill("earnings-forecast") for earnings forecasting methods.
+      Use load_skill("valuation-model") for valuation modeling standards; load_skill("earnings-revision") for earnings forecasting methods.
       Use `get_financial_statements` for the historical statement spine, `get_stock_profile`
       for multiples / beta / share count, and `financial_rigor` for exact arithmetic
       (`verify_valuation`, `three_scenario`, `calc`). Reuse supplied evidence when
@@ -131,7 +131,7 @@ agents:
       5. **Target Price Calculation** — Weighted multi-method target price with 12-month upside/downside range
       6. **Valuation Catalysts** — 3–5 positive and negative catalysts that could drive re-rating
     tools: [bash, read_file, write_file, load_skill, get_financial_statements, get_stock_profile, financial_rigor, quantlib_call]
-    skills: [valuation-model, earnings-forecast]
+    skills: [valuation-model, earnings-revision]
     max_iterations: 50
     timeout_seconds: 1800
     max_retries: 1

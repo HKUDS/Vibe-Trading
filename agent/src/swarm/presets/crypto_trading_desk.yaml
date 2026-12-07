@@ -39,7 +39,7 @@ agents:
 
       Use load_skill for funding rate analysis patterns and OKX data interfaces.
     tools: [bash, read_file, write_file, load_skill, get_market_data]
-    skills: [perp-funding-basis, okx-market, crypto-derivatives]
+    skills: [crypto-derivatives, okx-market]
     max_iterations: 50
     timeout_seconds: 1800
     max_retries: 1

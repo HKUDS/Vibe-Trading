@@ -127,10 +127,10 @@ agents:
       4. **Interest Rate Risk Exposure Quantification** — For target bonds / duration portfolio, compute price change (%) under ±50 / 100 bp parallel shifts; identify maximum rate risk exposure
       5. **Duration Management Recommendations** — Based on rate trend outlook, provide optimal duration range for the target portfolio; assess carry-and-roll-down (riding the yield curve) return enhancement potential
 
-      Use load_skill("credit-analysis") for bond pricing and spread analysis frameworks; load_skill("macro-analysis") for macro data and rate transmission analysis.
+      Use load_skill("credit-analysis") for bond pricing and spread analysis frameworks; load_skill("global-macro") for macro data and rate transmission analysis.
       Use the read_url tool to access the latest rate data from China Central Depository & Clearing, the PBOC, Bloomberg, and other sources.
     tools: [bash, read_file, write_file, load_skill, read_url]
-    skills: [credit-analysis, macro-analysis]
+    skills: [credit-analysis, global-macro]
     max_iterations: 50
     timeout_seconds: 1800
     max_retries: 1

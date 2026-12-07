@@ -182,7 +182,7 @@ agents:
       5. **Extreme Sentiment Warning** — Whether extreme greed or extreme fear signals are present; historical average returns following similar signals
       6. **Sentiment Directional Signal** — Provide {timeframe} timing guidance from a sentiment perspective; explicitly state whether the view is "momentum-following" or "contrarian"
     tools: [bash, read_file, write_file, load_skill, get_market_data, read_url]
-    skills: [sentiment-analysis, okx-market, perp-funding-basis, liquidation-heatmap]
+    skills: [sentiment-analysis, okx-market, crypto-derivatives, liquidation-heatmap]
     max_iterations: 50
     timeout_seconds: 1800
     max_retries: 1

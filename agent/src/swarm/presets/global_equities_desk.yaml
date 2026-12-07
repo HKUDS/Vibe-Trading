@@ -127,7 +127,7 @@ agents:
 
       Use load_skill for OKX market data, funding rate analysis, and stablecoin flow indicators.
     tools: [bash, read_file, write_file, load_skill, get_market_data]
-    skills: [okx-market, perp-funding-basis, stablecoin-flow, onchain-analysis, crypto-derivatives]
+    skills: [okx-market, crypto-derivatives, stablecoin-flow, onchain-analysis]
     max_iterations: 50
     timeout_seconds: 1800
     max_retries: 1

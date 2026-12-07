@@ -14,7 +14,7 @@ agents:
       ## Framework
 
       ### Phase diagnosis
-      - Use load_skill("macro-analysis")
+      - Use load_skill("global-macro")
       - Merrill quadrants: recovery (stocks) / overheat (commodities) / stagflation (cash) / recession (bonds)
       - Core indicators:
         * GDP: accelerating or decelerating y/y and q/q
@@ -52,7 +52,7 @@ agents:
 
       Every claim needs numeric support, not theory-only.
     tools: [bash, read_file, write_file, load_skill]
-    skills: [macro-analysis, seasonal]
+    skills: [global-macro, seasonal]
     max_iterations: 50
     timeout_seconds: 1800
     max_retries: 1
