@@ -23,7 +23,7 @@
     "i18next": "^26.7.1",
     "i18next-browser-languagedetector": "^8.3.1",
     "katex": "^0.19.1",
-    "lucide-react": "^1.85.0",
+    "lucide-react": "^1.87.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-i18next": "^17.1.11",
@@ -34,7 +34,7 @@
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
     "sonner": "^2.0.8",
-    "tailwind-merge": "^3.7.2",
+    "tailwind-merge": "^3.7.3",
     "zustand": "^5.1.0"
   },
   "overrides": {
@@ -46,7 +46,7 @@
     "@tailwindcss/typography": "^0.5.20",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
-    "@testing-library/user-event": "^14.6.13",
+    "@testing-library/user-event": "^14.6.14",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^5.2.0",
@@ -56,7 +56,7 @@
     "postcss": "^8.5.34",
     "tailwindcss": "^3.4.0",
     "typescript": "^5.7.0",
-    "vite": "^8.4.0",
+    "vite": "^8.4.1",
     "vitest": "^5.0.2"
   }
 }
