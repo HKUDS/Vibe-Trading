@@ -61,15 +61,17 @@ class ResearchReportsTool(BaseTool):
 
     name = "get_research_reports"
     description = (
-        "Fetch mainland A-share sell-side research coverage: recent broker "
-        "research reports (title, brokerage, analyst, publish date, rating) with "
-        "each broker's per-year EPS and PE forecasts from Eastmoney, plus the "
-        "market consensus (mean) EPS forecast per forward fiscal year from THS "
-        "(同花顺). Markets: China A-shares only (.SH / .SZ / .BJ). "
-        "Reports are filtered to the [beginTime, endTime] window (both optional, "
-        "defaulting to the trailing two years). "
-        'Example: {"code": "600519.SH", "limit": 10, '
-        '"beginTime": "20240101", "endTime": "20261231"}.'
+        "Fetch mainland A-share sell-side research coverage: recent broker research reports "
+        "(title, brokerage, analyst, publish date, rating) with each broker's per-year EPS and PE "
+        "forecasts from Eastmoney, plus the market consensus (mean) EPS forecast per forward "
+        "fiscal year from THS (Tonghuashun). Markets: China A-shares only (.SH / .SZ / .BJ). "
+        "Reports are filtered to the [beginTime, endTime] window (both optional, defaulting to "
+        "the trailing two years). Example: {\"code\": \"600519.SH\", \"limit\": 10, \"beginTime\": "
+        "\"20240101\", \"endTime\": \"20261231\"}."
+    )
+    catalog_summary = (
+        "Fetch A-share broker research reports with per-broker EPS/PE forecasts and consensus "
+        "EPS; China A-shares only."
     )
     parameters = {
         "type": "object",

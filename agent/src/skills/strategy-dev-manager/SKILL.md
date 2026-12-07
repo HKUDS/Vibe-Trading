@@ -2,6 +2,7 @@
 name: strategy-dev-manager
 description: "Turn a paper or research report into validated factors and strategies, with backtests, storage and decay monitoring. Use when the user brings a paper or report to implement."
 category: research
+tools: [read_document, factor_analysis, backtest, alpha_bench, sdm_status, sdm_register]
 ---
 
 # Strategy Development Manager

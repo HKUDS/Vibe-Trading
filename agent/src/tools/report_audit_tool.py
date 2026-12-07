@@ -535,6 +535,10 @@ class ReportAuditTool(BaseTool):
         "report). Workflow: read the report, extract here, verify each sample "
         "point against market-data/financial-statement tools, then verdict here."
     )
+    catalog_summary = (
+        "Audit a research report's numbers by sampling data points and checking them against "
+        "fetched values for a PASS/FAIL gate."
+    )
     parameters = {
         "type": "object",
         "properties": {

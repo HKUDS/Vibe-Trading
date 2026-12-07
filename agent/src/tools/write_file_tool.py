@@ -21,6 +21,10 @@ class WriteFileTool(FileBoundTool, BaseTool):
         "Creates parent directories automatically. Use the returned success/error as "
         "the authoritative outcome; include the returned download URL for PDF reports."
     )
+    catalog_summary = (
+        "Write a text file in the workspace, or a PDF when the path ends in .pdf; edit_file "
+        "changes part of an existing file."
+    )
     is_readonly = False
     parameters = {
         "type": "object",

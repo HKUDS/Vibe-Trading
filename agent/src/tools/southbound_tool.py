@@ -262,16 +262,18 @@ class SouthboundFlowTool(BaseTool):
 
     name = "get_southbound_flow"
     description = (
-        "MARKET-WIDE Southbound (Stock-Connect / 南向) net capital flow for "
-        "the whole Hong Kong market: the aggregate daily net buy from the "
-        "mainland through the 港股通（沪） and 港股通（深） channels (units: "
-        "100M HKD, 亿), as the latest trading day plus a recent daily "
-        "history. Southbound is the only Stock-Connect direction whose daily "
-        "net buy is still officially disclosed (HKEX; the northbound net "
-        "ended 2024-08-30 — see get_northbound_flow). This is a market-level "
-        "total, NOT per-stock flow (for a given symbol's order-bucket inflow "
-        "use get_fund_flow). Read-only. Example: "
+        "Fetch MARKET-WIDE Southbound (Stock Connect) net capital flow for the whole Hong Kong "
+        "market: the aggregate daily net buy from the mainland through the Hong Kong Stock "
+        "Connect Shanghai and Shenzhen channels (units: 100M HKD), as the latest trading day plus "
+        "a recent daily history. Southbound is the only Stock-Connect direction whose daily net "
+        "buy is still officially disclosed (HKEX; the northbound net ended 2024-08-30 — see "
+        "get_northbound_flow). This is a market-level total, NOT per-stock flow (for a given "
+        "symbol's order-bucket inflow use get_fund_flow). Read-only. Example: "
         "get_southbound_flow(lookback_days=10)."
+    )
+    catalog_summary = (
+        "Fetch market-wide southbound Stock Connect daily net buy into Hong Kong; for per-stock "
+        "flow use get_fund_flow."
     )
     parameters = {
         "type": "object",

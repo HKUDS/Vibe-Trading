@@ -15,17 +15,18 @@ class SaveFinancialResearchArtifactTool(BaseTool):
 
     name = "save_financial_research_artifact"
     description = (
-        "Save issuer financial statement facts in the opt-in financial-facts/v1 format "
-        "as an immutable versioned research artifact. Pass document as a JSON object "
-        "with schema_version, subject, sources, and facts; do not pass a JSON string. "
-        "Facts must identify period (duration start/end or instant as-of), metric, "
-        "accounting scope/definition, numeric value or null, currency, units, source "
-        "ID/section, and per-fact verification status. Include documented formulas and "
-        "operands for derived values when available. Use partial or unavailable when "
-        "evidence is insufficient. A verified label asserts cited evidence; it is NOT "
-        "independent audit or source verification. On a correction, provide artifact_id "
-        "to append a linked revision. Narrative research uses save_research_artifact."
+        "Save issuer financial statement facts (opt-in financial-facts/v1) as an "
+        "immutable versioned research artifact. Pass document as a JSON object "
+        "(schema_version, subject, sources, facts), not a JSON string. Each fact "
+        "identifies period (duration start/end or instant as-of), metric, accounting "
+        "scope/definition, numeric value or null, currency, unit, source ID/section and "
+        "verification status. Include documented formulas and operands for derived "
+        "values when available. Use partial or unavailable when evidence is "
+        "insufficient. A verified label asserts cited evidence; it is NOT independent "
+        "audit or source verification. To correct, pass artifact_id to append a linked "
+        "revision. Narrative research uses save_research_artifact."
     )
+    catalog_summary = "Save issuer financial-statement facts as an immutable versioned artifact; narrative notes use save_research_artifact."
     is_readonly = False
     repeatable = True
     parameters = {
@@ -33,7 +34,7 @@ class SaveFinancialResearchArtifactTool(BaseTool):
         "properties": {
             "document": {
                 "type": "object",
-                "description": "Financial facts envelope. Represent requested missing metrics with unavailable/null rather than silently omitting them.",
+                "description": "Financial facts envelope. Mark requested missing metrics unavailable/null, never omit them silently.",
                 "properties": {
                     "schema_version": {
                         "type": "string",
@@ -172,7 +173,7 @@ class SaveFinancialResearchArtifactTool(BaseTool):
             },
             "verification_status": {
                 "type": "string",
-                "description": "Artifact revision status; independent of fact-level statuses, defaults to unverified",
+                "description": "Artifact revision status, independent of fact-level statuses; defaults to unverified",
             },
             "completeness": {
                 "type": "string",

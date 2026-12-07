@@ -64,6 +64,7 @@ class HistoryDataTool(BaseTool):
         "scan_status and scan_cancel inspect/stop it; scan jobs are process-local coverage metadata, not durable datasets. "
         "Storage returns global disk quota/retention; pin protects a dataset from automatic cleanup."
     )
+    catalog_summary = "Plan, download, inspect and page through large local historical datasets; not for quick lookups (get_market_data)."
     parameters = {
         "type": "object",
         "properties": {

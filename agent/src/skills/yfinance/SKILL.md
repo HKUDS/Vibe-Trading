@@ -2,6 +2,7 @@
 name: yfinance
 description: "Yahoo Finance reference: ticker formats, research fields and backtest loader use for US, HK and Canadian symbols. Use for Yahoo-specific fields beyond get_market_data."
 category: data-source
+tools: [get_options_chain, get_stock_profile]
 ---
 # yfinance
 

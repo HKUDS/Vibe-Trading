@@ -54,10 +54,11 @@ class AlphaCompareTool(BaseTool):
     description = (
         "Compare a hand-picked set of Alpha Zoo alphas (alpha_ids, >= 2) "
         "head-to-head on a universe over a period. Benches only the named "
-        "alphas — not the whole zoo — then ranks them by IC mean/std, IR, "
+        "alphas, not the whole zoo, then ranks them by IC mean/std, IR, "
         "IC-positive ratio and sample count, with each alpha's gap to the "
-        "leader. Returns the ranking + a winner; no per-stock per-date payloads."
+        "leader. Returns the ranking and a winner; no per-stock per-date payloads."
     )
+    catalog_summary = "Rank two or more named Alpha Zoo alphas head-to-head by IC/IR; to bench a whole zoo use alpha_bench."
     parameters = {
         "type": "object",
         "properties": {

@@ -791,12 +791,15 @@ class TradeJournalTool(FileBoundTool, BaseTool):
 
     name = "analyze_trade_journal"
     description = (
-        "Analyze a user's trade journal (CSV/Excel broker export). "
-        "Parses 同花顺/东方财富/富途/generic formats. Returns: "
-        "(1) trading profile — holding days, frequency, win rate, PnL ratio, "
-        "top symbols, market/hourly distribution; "
-        "(2) behavior diagnostics — disposition effect, overtrading, chasing "
-        "momentum, anchoring (each with severity + numeric evidence)."
+        "Analyze a user's trade journal (CSV/Excel broker export). Parses "
+        "Tonghuashun/Eastmoney/Futu/generic formats. Returns: (1) trading profile — holding days, "
+        "frequency, win rate, PnL ratio, top symbols, market/hourly distribution; (2) behavior "
+        "diagnostics — disposition effect, overtrading, chasing momentum, anchoring (each with "
+        "severity + numeric evidence)."
+    )
+    catalog_summary = (
+        "Parse a broker trade-journal export into a trading profile and behavior diagnostics such "
+        "as the disposition effect."
     )
     parameters = {
         "type": "object",

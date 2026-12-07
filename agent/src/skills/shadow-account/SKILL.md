@@ -2,6 +2,7 @@
 name: shadow-account
 description: "Extracts the user's profitable rules from their trade records, backtests them across markets and explains the gap, with an 8-section PDF. Use when the user asks how their own rules would do without emotion."
 category: analysis
+tools: [analyze_trade_journal, extract_shadow_strategy, run_shadow_backtest, render_shadow_report, scan_shadow_signals]
 ---
 
 # Shadow Account — 影子账户

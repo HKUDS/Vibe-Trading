@@ -22,6 +22,10 @@ class ScheduledResearchTool(BaseTool):
         "propose_cancel never change jobs. A human must confirm the proposal in "
         "the current surface before it is committed."
     )
+    catalog_summary = (
+        "List or inspect scheduled research jobs and playbooks, and draft create/cancel proposals "
+        "a human must confirm."
+    )
     parameters = {
         "type": "object",
         "properties": {

@@ -1683,121 +1683,89 @@ class EtfHoldingsTool(BaseTool):
 
     name = "etf_holdings"
     description = (
-        "ETF look-through across two markets. mode='holdings' returns an ETF's "
-        "constituent holdings (security, weight, market value) — for U.S. funds "
-        "the FULL portfolio from the SEC N-PORT filing, for A-share funds the "
-        "holdings disclosed in the fund's own periodic report. "
-        "mode='lookup' searches funds by ticker, name or theme and returns their "
-        "identity and size. Market is auto-detected: '.SH'/'.SZ' or a bare "
-        "six-digit code goes to the A-share path, anything else to the U.S. path. "
-        "For A-share funds, disclosure='full' returns the COMPLETE portfolio from "
-        "the newest interim or annual report (hundreds of names, ~95-100% of net "
-        "assets) while the default disclosure='latest' returns the most recent "
-        "period, which between reports is a quarterly top-N — read 'coverage' and "
-        "'pct_of_net_assets_disclosed' to tell which you got. "
-        "Every answer carries 'as_of', the report period the holdings belong to — "
-        "ETF holdings are disclosed with a lag and are never live, and the full "
-        "A-share portfolio is the more complete but older of the two. Fields the "
-        "source does not publish (expense ratio in particular) are listed under "
-        "'missing_fields' and never estimated. "
-        'Examples: {"mode": "holdings", "symbol": "IVV", "top_n": 20} or '
-        '{"mode": "holdings", "symbol": "510300.SH", "disclosure": "full", '
-        '"top_n": 400} or {"mode": "lookup", "query": "semiconductor"}.'
+        "Look through an ETF to its constituents, or search the ETF universe. "
+        "mode='holdings': constituents (security, weight, market value); U.S. funds give "
+        "the FULL SEC N-PORT portfolio, A-share funds the holdings in the fund's own "
+        "periodic report. mode='lookup': search funds by ticker, name or theme, returning "
+        "identity and size. Market is auto-detected: '.SH'/'.SZ' or a bare six-digit code "
+        "is A-share, anything else U.S. A-share disclosure='full' returns the COMPLETE "
+        "portfolio from the newest interim or annual report (hundreds of names, ~95-100% "
+        "of net assets); the default 'latest' is the most recent period, a quarterly "
+        "top-N between reports; read 'coverage' and 'pct_of_net_assets_disclosed' to tell "
+        "which you got. Every answer carries 'as_of' (report period): holdings are "
+        "disclosed with a lag, never live, and the full A-share portfolio is more "
+        "complete but older. Fields the source does not publish (e.g. expense ratio) are "
+        "listed in 'missing_fields', never estimated. "
+        'Example: {"mode": "holdings", "symbol": "510300.SH", "disclosure": "full", '
+        '"top_n": 400}.'
     )
+    catalog_summary = "Look through an ETF to its constituent holdings (US and A-share funds) or search funds by ticker, name or theme."
     parameters = {
         "type": "object",
         "properties": {
             "mode": {
                 "type": "string",
                 "enum": list(_MODES),
-                "description": (
-                    "'lookup' searches the ETF universe by ticker/name/theme; "
-                    "'holdings' returns one fund's constituent holdings."
-                ),
+                "description": "'lookup' searches funds; 'holdings' returns one fund's constituents.",
             },
             "symbol": {
                 "type": "string",
                 "description": (
-                    "Required for mode='holdings'. A U.S. ETF ticker ('IVV', "
-                    "'SOXX', 'ARKK') or an A-share fund code ('510050.SH', "
-                    "'159915.SZ', or bare '510050')."
+                    "Required for holdings: U.S. ETF ticker ('IVV', 'SOXX') or "
+                    "A-share code ('510050.SH', '159915.SZ', bare '510050')."
                 ),
             },
             "query": {
                 "type": "string",
-                "description": (
-                    "Required for mode='lookup'. A ticker, fund name or theme "
-                    "keyword, e.g. 'IVV', 'semiconductor', '黄金'."
-                ),
+                "description": "Required for lookup: ticker, fund name or theme, e.g. 'IVV', 'semiconductor', '黄金'.",
             },
             "market": {
                 "type": "string",
                 "enum": list(_MARKETS),
                 "description": (
-                    "Override the auto-detected market (case-insensitive). In "
-                    "'auto' a lookup query goes to the A-share path when it is "
-                    "a six-digit fund code or contains Chinese characters. "
-                    "A-share fund names are Chinese, so a CN keyword search "
-                    "only matches a Chinese query ('黄金', '半导体') — a "
-                    "Latin-script keyword against market='CN' legitimately "
-                    "returns zero matches."
+                    "Override auto-detection (case-insensitive). 'auto' sends a "
+                    "lookup to A-share for a six-digit code or Chinese characters. "
+                    "A-share names are Chinese: market='CN' with a Latin keyword "
+                    "legitimately returns zero matches ('黄金', '半导体' work)."
                 ),
                 "default": "auto",
             },
             "top_n": {
                 "type": "integer",
-                "description": (
-                    "For mode='holdings', how many largest holdings by weight to "
-                    f"consider (1-{_MAX_TOP_N}). Defaults to {_DEFAULT_TOP_N}."
-                ),
+                "description": f"holdings: largest holdings by weight to consider, 1-{_MAX_TOP_N} (default {_DEFAULT_TOP_N}).",
                 "default": _DEFAULT_TOP_N,
             },
             "limit": {
                 "type": "integer",
-                "description": (
-                    f"For mode='lookup', maximum matches (1-{_MAX_LOOKUP}). "
-                    f"Defaults to {_DEFAULT_LOOKUP}."
-                ),
+                "description": f"lookup: max matches, 1-{_MAX_LOOKUP} (default {_DEFAULT_LOOKUP}).",
                 "default": _DEFAULT_LOOKUP,
             },
             "disclosure": {
                 "type": "string",
                 "enum": list(_DISCLOSURES),
                 "description": (
-                    "A-share holdings only; ignored for U.S. funds, which are "
-                    "always the full portfolio. 'latest' (default) returns the "
-                    "newest report period, which between reports is a quarterly "
-                    "top-N disclosure. 'full' returns the newest period whose "
-                    "COMPLETE portfolio has been published — only the interim "
-                    "(June) and annual (December) reports carry it, so this is "
-                    "the fuller but older answer; it searches back through "
-                    "earlier years automatically unless 'year' pins one. "
-                    "'cross_reference' additionally expands the quarterly "
-                    "periods to include positions disclosed by the ISSUER "
-                    "rather than the fund (the fund entered that company's "
-                    "top-10 float holders); those rows are real but come from a "
-                    "different filing and are labelled disclosure_source on "
-                    "every holding."
+                    "A-share holdings only (U.S. is always full). 'latest' (default): "
+                    "newest period, a quarterly top-N between reports. 'full': newest "
+                    "period with the COMPLETE portfolio (interim June and annual "
+                    "December reports only; fuller but older), searching earlier years "
+                    "unless 'year' pins one. 'cross_reference': also expands quarterly "
+                    "periods with positions disclosed by the ISSUER rather than the fund "
+                    "(the fund entered that company's top-10 float holders); real rows "
+                    "from a different filing, labelled disclosure_source on each holding."
                 ),
                 "default": "latest",
             },
             "year": {
                 "type": "integer",
                 "description": (
-                    "A-share holdings only: calendar year of the reports to "
-                    "request. Omit for the most recent. The endpoint silently "
-                    "ignores an unavailable year, so always read the returned "
-                    "'as_of' rather than assuming this value. Pinning a year "
-                    "also stops disclosure='full' from searching earlier ones."
+                    "A-share holdings only: report year; omit for the most recent. An "
+                    "unavailable year is silently ignored, so read 'as_of'. Pinning a "
+                    "year stops disclosure='full' searching earlier ones."
                 ),
             },
             "offset": {
                 "type": "integer",
-                "description": (
-                    "Index of the first record to return. Records are returned "
-                    "whole and only as many as fit one result — read "
-                    "paging.next_offset and call again to continue."
-                ),
+                "description": "First record index. Records come whole, as many as fit one result; continue from paging.next_offset.",
                 "default": 0,
             },
         },

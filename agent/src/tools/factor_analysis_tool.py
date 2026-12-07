@@ -110,7 +110,8 @@ class FactorAnalysisTool(FileBoundTool, BaseTool):
     """Factor analysis tool: compute IC/IR and layered NAV."""
 
     name = "factor_analysis"
-    description = "Factor analysis: compute IC/IR/layered NAV. Input factor CSV and return CSV, output analysis report."
+    description = "Compute IC/IR and layered (quantile-group) NAV from a factor-values CSV and a returns CSV, and write the analysis report to output_dir."
+    catalog_summary = "Evaluate your own factor CSV against a returns CSV by IC/IR and quantile NAV; for bundled alphas use alpha_bench."
     parameters = {
         "type": "object",
         "properties": {

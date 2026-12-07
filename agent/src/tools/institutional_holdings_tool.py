@@ -1720,25 +1720,25 @@ class InstitutionalHoldingsTool(BaseTool):
         "largest position first, optionally with quarter-over-quarter changes "
         "(new / increased / reduced / closed); mode='ticker_holders' returns "
         "which managers reported a given stock; mode='top_managers' ranks "
-        "managers by reported 13F portfolio value. Position values are "
-        "normalized to USD and each result states which unit the filing used. "
-        "Amendments are followed rather than ignored: a quarter is resolved "
-        "across every filing the manager made for it, where a 13F-HR/A of type "
-        "RESTATEMENT replaces the earlier table and one of type NEW HOLDINGS is "
-        "merged on top of it, and 'amendment_resolution' reports which filing "
-        "each answer stands on. "
+        "managers by reported 13F portfolio value. Values are normalized to USD "
+        "and each result states the unit the filing used. "
+        "Amendments are followed: a quarter is resolved across every filing the "
+        "manager made for it (a 13F-HR/A of type RESTATEMENT replaces the earlier "
+        "table, one of type NEW HOLDINGS is merged on top), and "
+        "'amendment_resolution' reports which filing each answer stands on. "
         "LIMITS: 13F covers only U.S.-listed long equity, options and "
-        "convertibles reported by managers over $100M — no shorts, no cash, no "
+        "convertibles reported by managers over $100M: no shorts, no cash, no "
         "non-U.S. listings, and the data is 45+ days stale by construction. "
         "ticker_holders needs a ticker->CUSIP match in the SEC fails-to-deliver "
         "file (broad but not universal); pass 'cusip' directly when a ticker "
         "cannot be resolved. top_managers ranks within a bounded scanned sample, "
         "not the full filer universe. A minority of amendments name no "
-        "amendmentType at all; those are NOT applied and the result is flagged "
+        "amendmentType; those are NOT applied and the result is flagged "
         "'incomplete_unspecified_amendment' rather than guessed. Example: "
         '{"mode": "manager_holdings", "manager": "Berkshire Hathaway", '
         '"quarter": "2026Q1", "include_changes": true}.'
     )
+    catalog_summary = "SEC 13F institutional holdings: a manager's portfolio, who holds a ticker, or top managers; US long equity, quarterly."
     parameters = {
         "type": "object",
         "properties": {
@@ -1756,24 +1756,23 @@ class InstitutionalHoldingsTool(BaseTool):
                 "type": "string",
                 "description": (
                     "Required for mode='manager_holdings'. A 13F filer name "
-                    "(e.g. 'Berkshire Hathaway', 'Bridgewater Associates') or a "
-                    "CIK (e.g. '0001067983'). Ambiguous names return the best "
-                    "match plus the other candidates."
+                    "(e.g. 'Berkshire Hathaway') or a CIK (e.g. '0001067983'). "
+                    "Ambiguous names return the best match plus the other candidates."
                 ),
             },
             "ticker": {
                 "type": "string",
                 "description": (
-                    "For mode='ticker_holders': the U.S. ticker to look up "
-                    "(e.g. 'AAPL'). Resolved to a CUSIP via SEC fails-to-deliver "
-                    "data; supply 'cusip' instead when the symbol is not covered."
+                    "mode='ticker_holders': U.S. ticker (e.g. 'AAPL'), resolved to a "
+                    "CUSIP via SEC fails-to-deliver data; supply 'cusip' instead "
+                    "when the symbol is not covered."
                 ),
             },
             "cusip": {
                 "type": "string",
                 "description": (
-                    "For mode='ticker_holders': the 9-character CUSIP to search "
-                    "for directly. Takes precedence over 'ticker'."
+                    "mode='ticker_holders': 9-character CUSIP to search "
+                    "directly; takes precedence over 'ticker'."
                 ),
             },
             "quarter": {
@@ -1787,28 +1786,26 @@ class InstitutionalHoldingsTool(BaseTool):
             "include_changes": {
                 "type": "boolean",
                 "description": (
-                    "For mode='manager_holdings': also diff this quarter against "
-                    "the manager's previous 13F, classifying every position as "
-                    "new / increased / reduced / closed. Costs one extra filing "
-                    "fetch."
+                    "mode='manager_holdings': also diff against the manager's "
+                    "previous 13F, classifying each position as "
+                    "new / increased / reduced / closed (one extra filing fetch)."
                 ),
                 "default": False,
             },
             "top_n": {
                 "type": "integer",
                 "description": (
-                    f"Maximum records to rank and return (1-{_MAX_TOP_N}). "
-                    f"Defaults to {_DEFAULT_TOP_N} for manager_holdings, "
-                    f"{_DEFAULT_HOLDER_SAMPLE} for ticker_holders and 20 for "
-                    "top_managers. For ticker_holders this is also the number of "
-                    "filings actually downloaded, so it is capped at "
-                    f"{_MAX_HOLDER_SAMPLE}."
+                    f"Max records to rank and return (1-{_MAX_TOP_N}). "
+                    f"Defaults: {_DEFAULT_TOP_N} manager_holdings, "
+                    f"{_DEFAULT_HOLDER_SAMPLE} ticker_holders, 20 "
+                    "top_managers. For ticker_holders it is also the number of "
+                    f"filings downloaded, so capped at {_MAX_HOLDER_SAMPLE}."
                 ),
             },
             "scan_limit": {
                 "type": "integer",
                 "description": (
-                    f"For mode='top_managers': how many filings to read before "
+                    f"mode='top_managers': filings to read before "
                     f"ranking (1-{_MAX_SCAN}, default {_DEFAULT_SCAN}). The "
                     "ranking is only valid within this scanned sample."
                 ),
@@ -1816,8 +1813,8 @@ class InstitutionalHoldingsTool(BaseTool):
             "offset": {
                 "type": "integer",
                 "description": (
-                    "Index of the first record to return. Records are returned "
-                    "whole and only as many as fit one result — read "
+                    "Index of the first record to return. Records come back "
+                    "whole and only as many as fit one result: read "
                     "paging.next_offset and call again to continue."
                 ),
             },

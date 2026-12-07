@@ -2,6 +2,7 @@
 name: strategy-generate
 description: "Create, modify and optimize a trading strategy, then backtest and evaluate it. Use for any request to build or change a backtested strategy."
 category: strategy
+tools: [backtest, read_run_artifact, get_strategy_evidence, adapt_strategy, refresh_strategy_evidence]
 ---
 
 ## Workflow

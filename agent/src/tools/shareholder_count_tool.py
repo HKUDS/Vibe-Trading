@@ -51,13 +51,16 @@ class ShareholderCountTool(BaseTool):
 
     name = "get_shareholder_count"
     description = (
-        "Fetch mainland A-share shareholder count history (股东户数) from the "
-        "Eastmoney datacenter: holder count per disclosed period, the change "
-        "against the previous disclosed period (absolute and percent; the "
-        "interval varies and each row states its own prev_period_end), and "
-        "average holding (shares and market value) per account on the newest "
-        "row. Markets: China A-shares only (.SH / .SZ / .BJ). "
-        'Example: {"code": "600519.SH"}.'
+        "Fetch mainland A-share shareholder count history (number of shareholder accounts) from "
+        "the Eastmoney datacenter: holder count per disclosed period, the change against the "
+        "previous disclosed period (absolute and percent; the interval varies and each row states "
+        "its own prev_period_end), and average holding (shares and market value) per account on "
+        "the newest row. Markets: China A-shares only (.SH / .SZ / .BJ). Example: {\"code\": "
+        "\"600519.SH\"}."
+    )
+    catalog_summary = (
+        "Fetch A-share shareholder-account counts per disclosed period with period-over-period "
+        "change; China A-shares only."
     )
     parameters = {
         "type": "object",

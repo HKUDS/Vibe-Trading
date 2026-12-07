@@ -123,6 +123,7 @@ class SentimentTool(BaseTool):
         "returns the crypto Fear & Greed Index (0-100, lower = more fear). "
         'Example: {"mode": "sentiment_score", "text": "Tesla beats earnings estimates"}'
     )
+    catalog_summary = "Score text from -1 (bearish) to 1 (bullish), or fetch the crypto Fear & Greed Index."
     parameters = {
         "type": "object",
         "properties": {

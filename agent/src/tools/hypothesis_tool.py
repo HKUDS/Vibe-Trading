@@ -25,6 +25,7 @@ class CreateHypothesisTool(BaseTool):
         "Create a durable research hypothesis in the local registry. "
         "Research-only: does not place trades or call live trading APIs."
     )
+    catalog_summary = "Create a durable research hypothesis (thesis, universe, signal) in the local registry; research-only."
     is_readonly = False
     repeatable = True
     parameters = {
@@ -77,6 +78,7 @@ class UpdateHypothesisTool(BaseTool):
 
     name = "update_hypothesis"
     description = "Update a hypothesis, including lifecycle status and invalidation notes."
+    catalog_summary = "Edit a stored hypothesis's fields, lifecycle status or invalidation notes by id."
     is_readonly = False
     repeatable = True
     parameters = {
@@ -131,6 +133,7 @@ class LinkBacktestTool(BaseTool):
 
     name = "link_backtest"
     description = "Attach a run card or backtest run directory to a research hypothesis."
+    catalog_summary = "Attach a backtest run card or run directory to a hypothesis; for autopilot runs use link_autopilot_backtest."
     is_readonly = False
     repeatable = True
     parameters = {
@@ -170,6 +173,7 @@ class SearchHypothesesTool(BaseTool):
 
     name = "search_hypotheses"
     description = "Search hypotheses by text query and/or lifecycle status."
+    catalog_summary = "Search stored research hypotheses by text and lifecycle status."
     repeatable = True
     parameters = {
         "type": "object",

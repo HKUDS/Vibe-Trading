@@ -176,17 +176,18 @@ class FundFlowTool(BaseTool):
 
     name = "get_fund_flow"
     description = (
-        "PER-STOCK order-level net inflow for a GIVEN symbol: for each requested "
-        "ticker, the main / super-large / large / medium / small-order net inflow "
-        "(in CNY), as daily history or the current session's per-minute line. Use "
-        "this for one or more named stocks to gauge whether large/main-force money "
-        "is flowing into or out of that specific symbol. NOT market-wide aggregate "
-        "flow (for Stock-Connect 北向 use get_northbound_flow). Markets: A-share "
+        "Fetch per-stock order-level net inflow for named symbols: for each ticker, the "
+        "main / super-large / large / medium / small-order net inflow (in CNY), as daily "
+        "history or the current session's per-minute line. Use it to gauge whether "
+        "large/main-force money is flowing into or out of that specific symbol. NOT "
+        "market-wide aggregate flow (for northbound Stock-Connect flow use "
+        "get_northbound_flow). Markets: A-share "
         "(.SH/.SZ/.BJ), Hong Kong (.HK) and US (.US). Daily A-share fallback uses "
         "TUSHARE_TOKEN; source and methodology are labelled per symbol. Missing "
         "buckets remain null, not zero. Example: "
         '{"codes": ["600519.SH", "00700.HK"], "period": "daily", "days": 30}.'
     )
+    catalog_summary = "Get per-stock main/large/medium/small-order net inflow; for market-wide Stock Connect flow use get_northbound_flow."
     parameters = {
         "type": "object",
         "properties": {

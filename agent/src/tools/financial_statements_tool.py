@@ -789,16 +789,17 @@ class FinancialStatementsTool(BaseTool):
 
     name = "get_financial_statements"
     description = (
-        "Fetch a single stock's financial statements: balance sheet, income "
-        "statement, cash-flow statement, or key per-period indicators (margins, "
-        "ROE, EPS, etc.). Markets: A-share (.SH/.SZ/.BJ), US (.US), "
-        "Hong Kong (.HK), UK LSE (.L) and Brazil B3 (.SA). US uses SEC EDGAR "
-        "companyfacts; A-share and HK use Eastmoney; UK uses Yahoo quoteSummary "
-        "(annual history); Brazil uses the official CVM DFP/ITR filings from the "
-        "local br-data store (values in BRL), falling back to Yahoo. Reports come back newest-first as flat per-period rows. Use "
-        'this to read fundamentals before building a valuation or screen. Example: '
-        '{"code": "600519.SH", "statement": "income", "period": "annual"}.'
+        "Fetch a single stock's balance sheet, income statement, cash-flow statement "
+        "or key per-period indicators (margins, ROE, EPS, etc.), newest first as flat "
+        "per-period rows. Markets: A-share (.SH/.SZ/.BJ), US (.US), Hong Kong (.HK), "
+        "UK LSE (.L) and Brazil B3 (.SA). US uses SEC EDGAR companyfacts; A-share and "
+        "HK use Eastmoney; UK uses Yahoo quoteSummary (annual history); Brazil uses "
+        "the official CVM DFP/ITR filings from the local br-data store (values in "
+        "BRL), falling back to Yahoo. Use this to read fundamentals before building a "
+        'valuation or screen. Example: {"code": "600519.SH", "statement": "income", '
+        '"period": "annual"}.'
     )
+    catalog_summary = "Fetch a stock's balance sheet, income statement, cash flow or key indicators for A-share, US, HK, UK or Brazil."
     parameters = {
         "type": "object",
         "properties": {

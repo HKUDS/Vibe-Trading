@@ -205,9 +205,9 @@ class NorthboundFlowTool(BaseTool):
 
     name = "get_northbound_flow"
     description = (
-        "MARKET-WIDE Northbound (Stock-Connect / 北向) net capital flow for the "
+        "MARKET-WIDE Northbound (Stock-Connect) net capital flow for the "
         "whole mainland China A-share market: the aggregate net inflow from Hong "
-        "Kong, split into Shanghai-Connect (沪股通) and Shenzhen-Connect (深股通) "
+        "Kong, split into Shanghai-Connect and Shenzhen-Connect "
         "channels, as the latest realtime figure plus a recent daily history "
         "(units: 10k CNY from Eastmoney; the tushare fallback reports pre-cutover "
         "net buy and post-cutover turnover in CNY million, with turnover_* "
@@ -215,6 +215,7 @@ class NorthboundFlowTool(BaseTool):
         "given symbol's order-bucket inflow use get_fund_flow). Read-only; China "
         "A-share market only. Example: get_northbound_flow(lookback_days=10)."
     )
+    catalog_summary = "Market-wide Northbound Stock-Connect net inflow into A-shares, latest plus daily history; per stock use get_fund_flow."
     parameters = {
         "type": "object",
         "properties": {

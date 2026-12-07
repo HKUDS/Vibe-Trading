@@ -1,4 +1,4 @@
-"""Tests for the margin-trading (融资融券) tool.
+"""Tests for the margin-trading tool.
 
 No request leaves the process: the success path patches the shared Eastmoney
 client (:func:`backtest.loaders.eastmoney_client.get_json`) so the tool's own

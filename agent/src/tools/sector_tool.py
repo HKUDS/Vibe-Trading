@@ -313,6 +313,10 @@ class SectorInfoTool(BaseTool):
         "or to see which sectors are hot today. Market: A-share stocks. "
         'Example: {"code": "600519.SH"} or {"mode": "ranking", "limit": 20}.'
     )
+    catalog_summary = (
+        "Map an A-share stock to its Eastmoney industry and concept boards, or rank industry "
+        "boards by today's change."
+    )
     parameters = {
         "type": "object",
         "properties": {

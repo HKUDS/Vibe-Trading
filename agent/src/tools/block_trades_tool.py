@@ -177,12 +177,13 @@ class BlockTradesTool(BaseTool):
 
     name = "get_block_trades"
     description = (
-        "Fetch recent A-share block trades (大宗交易) for one symbol from the "
-        "Eastmoney datacenter: per-deal price, volume, amount, the "
-        "premium/discount versus that day's close, and the buyer/seller broker "
-        "seats (营业部). Markets: China A-share only (.SH/.SZ/.BJ). Read-only. "
+        "Fetch recent A-share block trades (negotiated large-lot deals) for one symbol "
+        "from the Eastmoney datacenter: per-deal price, volume, amount, the "
+        "premium/discount versus that day's close, and the buyer/seller brokerage "
+        "branch seats. Markets: China A-share only (.SH/.SZ/.BJ). Read-only. "
         'Example: get_block_trades(code="600519.SH", days=30).'
     )
+    catalog_summary = "Fetch recent A-share block trades (price, premium, volume, buyer/seller seats) for one symbol."
     parameters = {
         "type": "object",
         "properties": {

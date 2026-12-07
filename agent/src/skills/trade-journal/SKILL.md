@@ -2,6 +2,7 @@
 name: trade-journal
 description: "Analyze a broker trade export (Tonghuashun, Eastmoney, Futu or generic) with analyze_trade_journal: trading profile and four behavior diagnostics. Use when the user uploads their trades."
 category: tool
+tools: [analyze_trade_journal]
 ---
 # Trade Journal Analysis
 

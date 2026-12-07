@@ -35,6 +35,7 @@ class OptionsStrategyCompareTool(BaseTool):
         "scenario P&L, and deltas against a selected baseline. Comparison is "
         "descriptive and does not rank or recommend strategies. Research only."
     )
+    catalog_summary = "Side-by-side P&L comparison of two to four option strategies on one spot/IV grid; a single strategy uses options_payoff."
     repeatable = True
     is_readonly = True
     deterministic = True

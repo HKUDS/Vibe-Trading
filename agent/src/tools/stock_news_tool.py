@@ -276,6 +276,10 @@ class StockNewsTool(BaseTool):
         "China-market finance articles. "
         'Example: {"code": "600519.SH", "scope": "stock", "limit": 10}.'
     )
+    catalog_summary = (
+        "Fetch recent news headlines for one stock (A-share, US, HK, Brazil) or broad "
+        "China-market finance news."
+    )
     parameters = {
         "type": "object",
         "properties": {

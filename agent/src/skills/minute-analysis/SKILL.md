@@ -2,6 +2,7 @@
 name: minute-analysis
 description: "Intraday minute-bar analysis and backtests: intervals, sources and indicator templates. Use when the question needs bars shorter than a day."
 category: strategy
+tools: [backtest]
 ---
 # Minute-Level Data Analysis and Backtesting
 

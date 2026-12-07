@@ -139,6 +139,9 @@ class WebReaderTool(BaseTool):
 
     name = "read_url"
     description = "Fetch web page content: provide a URL and receive the page as Markdown text. Useful for reading docs, articles, API references, etc."
+    catalog_summary = (
+        "Fetch a web page by URL and return it as Markdown text; find URLs first with web_search."
+    )
     parameters = {
         "type": "object",
         "properties": {

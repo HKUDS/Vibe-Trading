@@ -26,6 +26,10 @@ class SaveResearchArtifactTool(BaseTool):
         "Pass an existing artifact_id to append a linked revision. Identical repeated saves are idempotent. "
         "Changed content or provenance defaults to unverified; storing a revision does not revalidate it."
     )
+    catalog_summary = (
+        "Save research as an immutable versioned artifact with evidence and a data-as-of date; "
+        "pass artifact_id to revise."
+    )
     is_readonly = False
     repeatable = True
     parameters = {
@@ -84,6 +88,10 @@ class SearchResearchArtifactsTool(BaseTool):
         "Search previous research by text, subject, universe, or linked hypothesis/goal/session/run IDs. "
         "Results are the latest revisions only and preserve evidence gaps and data-as-of dates."
     )
+    catalog_summary = (
+        "Search saved research artifacts by text, subject, universe or linked hypothesis, goal, "
+        "session or run; latest revisions."
+    )
     repeatable = True
     parameters = {
         "type": "object",
@@ -134,6 +142,10 @@ class GetResearchArtifactTool(BaseTool):
         "Retrieve a research-artifact series by artifact_id or one immutable revision by revision_id. "
         "Series retrieval can include every linked historical revision."
     )
+    catalog_summary = (
+        "Retrieve one saved research artifact series, with its revision history, or a single "
+        "revision by ID."
+    )
     repeatable = True
     parameters = {
         "type": "object",
@@ -179,6 +191,10 @@ class CompareResearchArtifactRevisionsTool(BaseTool):
         "Compare two immutable revisions in the same research-artifact series. Returns a bounded unified content "
         "diff, evidence additions, removals and pure reorderings, and provenance changes. This is read-only and does not revalidate "
         "either revision."
+    )
+    catalog_summary = (
+        "Diff two revisions of one saved research artifact: content, evidence changes and "
+        "provenance changes."
     )
     is_readonly = True
     repeatable = True

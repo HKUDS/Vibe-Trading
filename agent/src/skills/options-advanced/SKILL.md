@@ -2,6 +2,7 @@
 name: options-advanced
 description: "Volatility surfaces (SABR, local vol), dynamic Greek hedging, calendar spreads, volatility and skew trading. Use for vol-surface or vol-trading questions."
 category: asset-class
+tools: [quantlib_call]
 ---
 
 # Advanced Options Strategies

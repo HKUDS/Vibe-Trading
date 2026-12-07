@@ -2,6 +2,7 @@
 name: strategy-discovery
 description: "Which stored strategies and alphas exist and how they perform by regime, with evidence freshness. Use for questions about existing strategies, not for writing new ones."
 category: research
+tools: [refresh_strategy_evidence, adapt_strategy, list_strategies, query_strategies, get_strategy_evidence]
 ---
 
 # Strategy Discovery

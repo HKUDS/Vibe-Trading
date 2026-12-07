@@ -400,6 +400,7 @@ class PatternTool(FileBoundTool, BaseTool):
 
     name = "pattern"
     description = "Run chart pattern detection on backtest data (head-and-shoulders, double top/bottom, candlestick, support/resistance, etc.). Call after backtest."
+    catalog_summary = "Detect chart patterns (head-and-shoulders, double top/bottom, candlesticks, support/resistance) in a backtest run."
     parameters = {
         "type": "object",
         "properties": {

@@ -180,6 +180,7 @@ class MarketScreenerTool(BaseTool):
         "Markets: A-share ('a'), US ('us'), Hong Kong ('hk'). "
         'Example: {"market": "a", "sort_by": "change_pct", "top_n": 20}.'
     )
+    catalog_summary = "Rank a whole market (A-share, US or HK) by change, volume or turnover to find today's top movers."
     parameters = {
         "type": "object",
         "properties": {

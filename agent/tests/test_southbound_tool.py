@@ -234,8 +234,8 @@ class TestToolMetadata:
 
     def test_description_scopes_to_market_wide_southbound(self):
         desc = sb.SouthboundFlowTool().description
-        assert desc.startswith("MARKET-WIDE Southbound")
-        assert "南向" in desc
+        assert "MARKET-WIDE Southbound" in desc
+        assert "Stock Connect" in desc
         # Disambiguates against the per-stock tool and the northbound one.
         assert "get_fund_flow" in desc
         assert "NOT per-stock" in desc

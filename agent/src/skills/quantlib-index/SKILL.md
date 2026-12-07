@@ -2,6 +2,7 @@
 name: quantlib-index
 description: "Function index for the quantlib_call tool. Load it before calling quantlib_call."
 category: tool
+tools: [quantlib_call]
 ---
 
 # quantlib_call function index

@@ -823,20 +823,21 @@ class AlphaBenchTool(FileBoundTool, BaseTool):
 
     name = "alpha_bench"
     description = (
-        "Bench a single alpha (alpha_id) or a whole zoo (zoo) on a universe over "
-        "a period; computes IC mean/std/IR/positive-ratio per alpha and writes an "
-        "HTML report. Returns aggregate stats only — no per-stock per-date payloads."
+        "Benchmark one alpha (alpha_id) or a whole zoo (zoo) on a universe over a "
+        "period: IC mean/std/IR/positive-ratio per alpha, plus an HTML report. "
+        "Returns aggregate stats only, no per-stock per-date payloads."
     )
+    catalog_summary = "Benchmark one alpha or a whole zoo by IC/IR and write an HTML report; for a named subset use alpha_compare."
     parameters = {
         "type": "object",
         "properties": {
             "alpha_id": {
                 "type": "string",
-                "description": "Bench a single alpha (mutually exclusive with zoo).",
+                "description": "One alpha to bench; exclusive with zoo.",
             },
             "zoo": {
                 "type": "string",
-                "description": "Bench every alpha in a zoo (mutually exclusive with alpha_id).",
+                "description": "Bench every alpha in this zoo; exclusive with alpha_id.",
             },
             "universe": {
                 "type": "string",
@@ -854,16 +855,15 @@ class AlphaBenchTool(FileBoundTool, BaseTool):
             "top": {
                 "type": "integer",
                 "default": 20,
-                "description": "Report the top-N alphas ranked by IR.",
+                "description": "Report the top-N alphas by IR.",
             },
             "horizon": {
                 "type": "integer",
                 "default": 1,
                 "description": (
-                    "Forward-return horizon in bars. 1 = next-bar (default). "
-                    "h>1 computes h-bar forward returns and samples IC rows "
-                    "non-overlapping (end-anchored); 21 ≈ monthly, the "
-                    "conventional horizon for fundamental factors. Range 1-252."
+                    "Forward-return horizon in bars, 1-252; 1 = next bar. h>1 uses h-bar "
+                    "returns with non-overlapping end-anchored IC rows; 21 ≈ monthly, "
+                    "conventional for fundamental factors."
                 ),
             },
             "research_stage": {
@@ -881,7 +881,7 @@ class AlphaBenchTool(FileBoundTool, BaseTool):
             "output_dir": {
                 "type": "string",
                 "description": (
-                    "Where to write the HTML report, relative to run_dir; it must stay inside run_dir, "
+                    "HTML report directory, relative to run_dir; must stay inside run_dir, "
                     "~/.vibe-trading/reports/ or the write roots. Default ~/.vibe-trading/reports/."
                 ),
             },

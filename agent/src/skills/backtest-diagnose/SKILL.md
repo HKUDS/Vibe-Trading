@@ -2,6 +2,7 @@
 name: backtest-diagnose
 description: "Diagnose a failed or underperforming backtest, find the root cause and fix it. Use when a backtest errors or its results look wrong."
 category: tool
+tools: [backtest, refresh_strategy_evidence]
 ---
 
 # Backtest Diagnosis

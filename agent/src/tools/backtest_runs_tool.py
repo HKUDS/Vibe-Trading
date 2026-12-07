@@ -207,11 +207,12 @@ class BacktestRunsTool(FileBoundTool, BaseTool):
 
     name = "list_backtest_runs"
     description = (
-        "List earlier backtest runs (newest first, paged) with the absolute run_dir of each "
-        "backtest, its dates and headline metrics. Use it in a follow-up turn, or for a "
-        "'[prev_run: ...]' marker, then read artifacts with read_run_artifact(run_dir=...) "
-        "instead of re-running the backtest. Defaults to the current session; scope='all' lists every run."
+        "List earlier backtest runs (newest first, paged) with each run's absolute run_dir, "
+        "dates and headline metrics. Use it in a follow-up turn, or for a '[prev_run: ...]' "
+        "marker, then read artifacts with read_run_artifact(run_dir=...) instead of "
+        "re-running the backtest. Defaults to the current session; scope='all' lists every run."
     )
+    catalog_summary = "List earlier backtest runs with their run_dir and headline metrics so a follow-up can reuse them via read_run_artifact."
     parameters = {
         "type": "object",
         "properties": {

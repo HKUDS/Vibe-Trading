@@ -194,13 +194,14 @@ class DragonTigerTool(BaseTool):
 
     name = "get_dragon_tiger"
     description = (
-        "Fetch the A-share dragon-tiger board (龙虎榜) for a given trade date from "
-        "Eastmoney's free datacenter API. Markets: China A-share (SH/SZ). Omit "
+        "Fetch the A-share dragon-tiger board (Longhu Bang, exchange disclosure list) for a "
+        "trade date from Eastmoney's free datacenter API. Markets: China A-share (SH/SZ). Omit "
         "'code' for the full-market list of every security that appeared on the "
         "board that day; supply 'code' to also get that security's ranked top "
         "buy/sell brokerage seats. Read-only, no auth. "
         'Example: {"date": "2024-01-02", "code": "600519.SH"}.'
     )
+    catalog_summary = "List A-share dragon-tiger board stocks for a date, plus one code's top seats; for block deals use get_block_trades."
     parameters = {
         "type": "object",
         "properties": {

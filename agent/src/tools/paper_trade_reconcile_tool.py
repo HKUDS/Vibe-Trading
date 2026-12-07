@@ -21,6 +21,7 @@ class PaperTradeReconcileTool(BaseTool):
         "without bars or stable order ids. Research only; no market data, broker, "
         "order placement, or persistent write is used."
     )
+    catalog_summary = "Audit a paper_trade_step result by replaying fees, cash, positions, T+1 and NAV from the initial ledger."
     parameters = {
         "type": "object",
         "properties": {

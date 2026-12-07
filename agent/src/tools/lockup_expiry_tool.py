@@ -300,11 +300,11 @@ def get_lockup_expiry(code: str | None, horizon_days: int) -> str:
 
 
 class LockupExpiryTool(BaseTool):
-    """Surface Chinese A-share restricted-share unlock (限售解禁) schedules."""
+    """Surface Chinese A-share restricted-share unlock schedules."""
 
     name = "get_lockup_expiry"
     description = (
-        "Fetch Chinese A-share lockup-expiry (restricted-share unlock, 限售解禁) "
+        "Fetch Chinese A-share lockup-expiry (restricted-share unlock) "
         "data from Eastmoney. Pass a 6-digit A-share code (e.g. '600519' or "
         "'600519.SH') to get that stock's full historical unlock schedule, or "
         "omit the code to get a market-wide calendar of upcoming unlocks within "
@@ -312,6 +312,7 @@ class LockupExpiryTool(BaseTool):
         "and often pressures the stock. Example: "
         '{"code": "600519.SH"} or {"horizon_days": 30}.'
     )
+    catalog_summary = "A-share restricted-share unlock schedule for one stock, or the upcoming market-wide unlock calendar."
     parameters = {
         "type": "object",
         "properties": {
