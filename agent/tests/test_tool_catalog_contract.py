@@ -242,6 +242,11 @@ class TestSearch:
         assert {m["name"] for m in result["matches"]} == {"remote_0", "remote_1"}
         assert set(deferred.exposed_names()) == before
 
+    def test_a_query_with_no_match_says_to_use_english_keywords(self):
+        result = json.loads(_registry().execute("load_tools", {"query": "北向资金"}))
+        assert result["matches"] == []
+        assert "English keywords" in result["message"]
+
     def test_load_tools_needs_names_or_query(self):
         result = json.loads(_registry().execute("load_tools", {}))
         assert result["status"] == "error"

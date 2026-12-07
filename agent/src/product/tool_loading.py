@@ -273,12 +273,14 @@ class LoadToolsTool(BaseTool):
             return json.dumps(self.registry.expose(names), ensure_ascii=False)
         if isinstance(query, str) and query.strip():
             matches = self.registry.search(query)
+            message = "Load the ones you need with load_tools(names=[...])."
+            if not matches:
+                message = (
+                    "No tool name or summary matched. Tool names and summaries are English: "
+                    "retry with English keywords, or read the catalog in the system prompt."
+                )
             return json.dumps(
-                {
-                    "status": "ok",
-                    "matches": matches,
-                    "message": "Load the ones you need with load_tools(names=[...]).",
-                },
+                {"status": "ok", "matches": matches, "message": message},
                 ensure_ascii=False,
             )
         return json.dumps({"status": "error", "error": "pass names (exact tool names) or query (keywords)"})
