@@ -24,7 +24,7 @@ before(async () => {
   await new Promise((resolve) => reservation.close(resolve));
   base = `http://127.0.0.1:${port}`;
   state = mkdtempSync(path.join(os.tmpdir(), "vibe-wiki-pages-test-"));
-  server = spawn(process.execPath, [require.resolve("wrangler/bin/wrangler.js"),
+  server = spawn(process.execPath, [path.join(path.dirname(require.resolve("wrangler/package.json")), "bin", "wrangler.js"),
     "pages", "dev", ".", "--ip", "127.0.0.1", "--port", String(port), "--persist-to", state], {
     cwd: wiki,
     env: { ...process.env, WRANGLER_SEND_METRICS: "false" },
