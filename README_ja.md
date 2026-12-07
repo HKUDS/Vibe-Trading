@@ -66,14 +66,16 @@
 
 ## 📰 ニュース
 
+- **2026-12-07** 🧹 **スキル一覧の整理と依存関係のセキュリティ更新** — 内容が重複していた 4 つのスキルを、同じ範囲を扱うスキルに統合しました（`earnings-forecast` → `earnings-revision`, `macro-analysis` → `global-macro`, `perp-funding-basis` → `crypto-derivatives`, `sec-edgar` → `edgar-sec-filings`）。スキル数は 87 になります。保存済みの swarm 設定で旧スキル名を指定している場合は新しい名前に変更してください。すべてのスキルに 1 行の英語説明が付き、コンテキストウィンドウが小さい場合、システムプロンプトは説明の最初の文または名前だけを列挙しますが、スキルが抜け落ちることはありません。最初の `load_skill` でスキルの参照ファイル一覧が返され、スキルがエージェントに `pip install` を指示することはなくなりました。Python、Web UI、デスクトップ、wiki の依存関係を更新し、未対応の Dependabot アラートを解消しました。Python のロックファイルは openai 3.x に移行しています。 [#2507](https://github.com/HKUDS/Vibe-Trading/pull/2507) · [#2508](https://github.com/HKUDS/Vibe-Trading/pull/2508)
+
 - **2026-12-06** 🛠️ **SEC 書類・戦略劣化・データツールの修正** — 8-K の item 読み取りは「Item 9.01 of this report」のような相互参照で途切れなくなり、「Item 9.01(d)」のような枝番付きの見出しを認識し、報告書の署名欄の前で終わります。戦略の劣化判定は直近の Sharpe を戦略自身の基準値と比較します。ファイル名を指定せずに新しいファイルを求める swarm タスクは、そのファイルが書き出されて初めて完了します。北京取引所の 920xxx コードは `.BJ` に解決され、竜虎榜の Tushare フォールバックは席の方向を BUY/SELL で返し、Fear & Greed の値が欠けている場合は 0 ではなくエラーになり、harmonic のサンプルは Bat と Gartley を区別し、比較ページは各バックテストのボラティリティを表示します。 [#2460](https://github.com/HKUDS/Vibe-Trading/issues/2460) · [#2486](https://github.com/HKUDS/Vibe-Trading/issues/2486) · [#2488](https://github.com/HKUDS/Vibe-Trading/issues/2488) · [#2471](https://github.com/HKUDS/Vibe-Trading/issues/2471) · [#2453](https://github.com/HKUDS/Vibe-Trading/issues/2453)
 
 - **2026-12-05** 🛠️ **研究関連の修正と mootdx の廃止** — レポート監査は明示されたゼロ値を検証し、USD の million/billion 単位を保持します。イベント分析は観測値を日付順に並べ、Clayton と Frank のコピュラは独立に近い領域でも精度を保ちます。韓国語と仮名のクエリでもメモリを検索できます。中国 A 株向け mootdx データソースと付属スキルを削除しました。保存済みの設定では `auto` または `tencent` などの別のソースを使用してください。A 株データソースの既定の順序は変わりません。FastAPI のログ処理との互換性のため、OpenTelemetry API を 1.46 未満に制限しました。 [#2498](https://github.com/HKUDS/Vibe-Trading/issues/2498) · [#2499](https://github.com/HKUDS/Vibe-Trading/issues/2499) · [#2458](https://github.com/HKUDS/Vibe-Trading/issues/2458) · [#2463](https://github.com/HKUDS/Vibe-Trading/issues/2463) · [#2489](https://github.com/HKUDS/Vibe-Trading/issues/2489) · [218ed435c](https://github.com/HKUDS/Vibe-Trading/commit/218ed435cdb89316a3432f08c9dd124809e7f5df) · [bfc999507](https://github.com/HKUDS/Vibe-Trading/commit/bfc999507416d9b820af95da9b4f842b1fd2c790)
 
-- **2026-12-04** 🛠️ **取引履歴の修正と Pixel Office の廃止** — 証券会社の取引履歴インポートは `12,50` のようなカンマ小数を正しく読み取り、Futu と Eastmoney の Excel 時刻小数を変換します。Futu で Market 列がない場合は銘柄コードの接尾辞から市場を判定します。Pixel Office は Web、CLI、API、エージェントツールから削除されました。 [fe5ce8983](https://github.com/HKUDS/Vibe-Trading/commit/fe5ce8983) · [9761d04e8](https://github.com/HKUDS/Vibe-Trading/commit/9761d04e8ea2253ff50d25f06a174dd00b56a705)
-
 <details>
 <summary>過去のニュース</summary>
+
+- **2026-12-04** 🛠️ **取引履歴の修正と Pixel Office の廃止** — 証券会社の取引履歴インポートは `12,50` のようなカンマ小数を正しく読み取り、Futu と Eastmoney の Excel 時刻小数を変換します。Futu で Market 列がない場合は銘柄コードの接尾辞から市場を判定します。Pixel Office は Web、CLI、API、エージェントツールから削除されました。 [fe5ce8983](https://github.com/HKUDS/Vibe-Trading/commit/fe5ce8983) · [9761d04e8](https://github.com/HKUDS/Vibe-Trading/commit/9761d04e8ea2253ff50d25f06a174dd00b56a705)
 
 - **2026-12-03** 🛠️ **バリアオプション・ペーパートレード・メモリーの修正、Alpha Zoo のユニバース登録を一本化**
   ボラティリティが 0.2% 以下でもバリアオプション価格がオーバーフローしなくなりました。ペーパートレードのリプレイでは、OHLC チェックで除外された日足を NAV と値幅制限の基準価格に使いません（該当するリプレイはバー指紋が変わります）。照合では、フラットな台帳に計上されたポジション評価額を拒否します。Options Lab の JSON エクスポートは CSV と同様に保存済みの代替戦略を検証し、`sdm_register` は渡された減衰期間を保存し、書き換えたメモリーは旧内容で計算したセマンティックリンクを破棄します。 [#2500](https://github.com/HKUDS/Vibe-Trading/pull/2500) · [#2473](https://github.com/HKUDS/Vibe-Trading/issues/2473) · [#2465](https://github.com/HKUDS/Vibe-Trading/issues/2465) · [#2485](https://github.com/HKUDS/Vibe-Trading/issues/2485) · [#2493](https://github.com/HKUDS/Vibe-Trading/issues/2493)
