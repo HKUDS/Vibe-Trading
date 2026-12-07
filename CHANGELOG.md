@@ -5,6 +5,23 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- Refreshed the Python locks (`requirements-lock.txt`, the channels lock and
+  the Windows desktop lock), including openai 3.65, soupsieve 4.1.4 and
+  dnspython 2.9.2. `agent/requirements.txt` now carries the same
+  `opentelemetry-api<1.46` cap as `pyproject.toml`. soupsieve stays at 2.10
+  only for Python 3.11.0–3.11.4, which soupsieve 4 does not support.
+- Web UI: npm minor and patch updates, and KaTeX 0.19.1 everywhere through an
+  override (rehype-katex and remark-math still pull 0.16).
+- Desktop build tools: electron 43.9.1, electron-builder 26.18.0, with tar 8
+  and minimatch 11 forced through overrides. glob 7 stays: @electron/asar
+  calls it in callback style, which glob 14 does not support.
+- Wiki checks: wrangler 4.171.0 (clears the sharp, undici, ws and esbuild
+  advisories); the route test locates `bin/wrangler.js` next to
+  `package.json`, which the new package no longer exports.
+- CI: docker/login-action 4.8.0.
+
 ### Removed
 
 - Removed the mootdx A-share loader and skill. For old configurations using

@@ -52,7 +52,7 @@ certifi>=2026.10.18
 dnspython>=2.9.2
 joserfc>=1.7.6
 urllib3>=2.8.0
-opentelemetry-api>=1.45.2
+opentelemetry-api>=1.45.2,<1.46
 # optional: pip install "vibe-trading-ai[mt5]" — MetaTrader 5 terminal bridge (Windows only): forex/metals data + broker connector
 
 # REST API & SSE
