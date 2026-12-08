@@ -38,8 +38,10 @@ _CJK = re.compile(r"[　-鿿가-힯＀-￯]")
 SUMMARY_MAX_CHARS = 120
 FULL_CATALOG_MAX_TOKENS = 4_300  # measured 4,114
 FIRST_TURN_DEFINITIONS_MAX_TOKENS = 3_300  # measured 3,114 (3,225 before)
-SINGLE_DEFINITION_MAX_TOKENS = 1_050  # largest 1,002 (1,154 before)
-ALL_DEFINITIONS_MAX_TOKENS = 45_000  # measured 44,364 (45,500 before)
+# The two definition caps were re-measured after every parameter got a
+# description (134 had none): +2,006 tokens over the whole registry.
+SINGLE_DEFINITION_MAX_TOKENS = 1_150  # largest 1,123 save_financial_research_artifact (1,002 before)
+ALL_DEFINITIONS_MAX_TOKENS = 46_500  # measured 46,370 (44,364 before)
 
 _DUMP = r"""
 import json
@@ -50,6 +52,18 @@ from src.product.tool_loading import prepare_registry, request_definitions
 from src.product.resources.skills import SkillsLoader
 from src.session.context_budget import estimate_text_tokens
 
+def undocumented(schema, path=""):
+    for name, prop in (schema.get("properties") or {}).items():
+        if not isinstance(prop, dict):
+            continue
+        if not prop.get("description") and "enum" not in prop:
+            yield path + name
+        if prop.get("type") == "object":
+            yield from undocumented(prop, f"{path}{name}.")
+        items = prop.get("items")
+        if isinstance(items, dict) and items.get("type") == "object":
+            yield from undocumented(items, f"{path}{name}[].")
+
 source = build_registry(policy=ToolPolicy.from_config(get_env_config()), include_shell_tools=True)
 deferred = prepare_registry(source)
 tools = {}
@@ -58,6 +72,7 @@ for name in source.tool_names:
     tools[name] = {
         "summary": getattr(tool, "catalog_summary", None),
         "schema_tokens": estimate_text_tokens(json.dumps(tool.to_openai_schema(), ensure_ascii=False)),
+        "undocumented": list(undocumented(tool.to_openai_schema()["function"].get("parameters") or {})),
     }
 skills = {skill.name: skill.metadata.get("tools") for skill in SkillsLoader().skills}
 print(json.dumps({
@@ -111,6 +126,13 @@ class TestCatalogLines:
         for name, info in _surface()["tools"].items():
             assert info["summary"] not in seen, (name, seen.get(info["summary"]))
             seen[info["summary"]] = name
+
+
+class TestParameterDocs:
+    def test_every_parameter_says_what_it_is(self):
+        """A nested field without a description or enum leaves the model guessing its meaning."""
+        bad = {name: info["undocumented"] for name, info in _surface()["tools"].items() if info["undocumented"]}
+        assert not bad, bad
 
 
 class TestSurfaceSize:

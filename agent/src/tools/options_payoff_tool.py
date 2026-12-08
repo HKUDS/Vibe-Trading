@@ -31,8 +31,8 @@ _LEGS_SCHEMA = {
         "type": "object",
         "properties": {
             "option_type": {"type": "string", "enum": ["call", "put"]},
-            "strike": {"type": "number", "exclusiveMinimum": 0},
-            "qty": {"type": "integer"},
+            "strike": {"type": "number", "exclusiveMinimum": 0, "description": "Strike price."},
+            "qty": {"type": "integer", "description": "Contracts; negative = short."},
             "premium": {
                 "type": "number",
                 "minimum": 0,
@@ -74,7 +74,7 @@ class OptionsPayoffTool(BaseTool):
                 "items": {
                     "type": "object",
                     "properties": {
-                        "label": {"type": "string"},
+                        "label": {"type": "string", "description": "Alternative name."},
                         "legs": _LEGS_SCHEMA,
                     },
                     "required": ["label", "legs"],
@@ -139,6 +139,7 @@ class OptionsPayoffTool(BaseTool):
                 "minimum": _MIN_SPOT_POINTS,
                 "maximum": _MAX_SPOT_POINTS,
                 "default": _DEFAULT_SPOT_POINTS,
+                "description": "Grid points from spot_min to spot_max.",
             },
             "expiry_spot_values": {
                 "type": "array",

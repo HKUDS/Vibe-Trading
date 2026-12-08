@@ -82,13 +82,11 @@ _AUTO = data._AUTO
 _DESCRIPTION = (
     "Run one paper-trading step for an account: a "
     "deterministic paper-trading matching engine; never places real orders. "
-    "Matches the injected orders (or a strategy_path's per-day orders, Step 7) "
-    "against bars under the market's frozen rules (T+1, price limits, "
-    "board lots, fees) and returns one in-band JSON document: the success "
-    "result or an AM-5 error envelope (PAPER_DATA_NOT_READY / INVALID_REQUEST), "
-    "never a transport error. pt-v1.2 selectors "
-    "(interval/session/path_model/fill_model) default to pt-v1.1 daily "
-    "behaviour; interval='5m' is cn_a-only. Research-only."
+    "Matches orders (or a strategy_path's per-day orders) against bars under "
+    "the market's rules (T+1, price limits, board lots, fees) and returns one "
+    "JSON document: the result or an error envelope (PAPER_DATA_NOT_READY / "
+    "INVALID_REQUEST). Selectors default to the daily path; interval='5m' is "
+    "cn_a-only. Research-only."
 )
 
 
@@ -523,8 +521,12 @@ class PaperTradeStepTool(BaseTool):
                     "avg_cost}]}; hashed raw for received_state_hash (AM-4-1)."
                 ),
                 "properties": {
-                    "cash": {"type": "number"},
-                    "positions": {"type": "array", "items": {"type": "object"}},
+                    "cash": {"type": "number", "description": "Cash before the step."},
+                    "positions": {
+                        "type": "array",
+                        "items": {"type": "object"},
+                        "description": "Holdings before the step.",
+                    },
                 },
                 "required": ["cash"],
             },
@@ -546,14 +548,18 @@ class PaperTradeStepTool(BaseTool):
                 "items": {
                     "type": "object",
                     "properties": {
-                        "symbol": {"type": "string"},
+                        "symbol": {"type": "string", "description": "Instrument code."},
                         "side": {"type": "string", "enum": ["buy", "sell"]},
-                        "qty": {"type": "number"},
-                        "limit": {"type": ["number", "null"]},
+                        "qty": {"type": "number", "description": "Order quantity in shares."},
+                        "limit": {
+                            "type": ["number", "null"],
+                            "description": "Limit price; null = market order.",
+                        },
                         "order_id": {
                             "type": ["string", "null"],
                             "minLength": 1,
                             "maxLength": 128,
+                            "description": "Id cancel_schedule refers to.",
                         },
                     },
                     "required": ["symbol", "side", "qty"],
@@ -626,8 +632,12 @@ class PaperTradeStepTool(BaseTool):
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 128,
+                            "description": "order_id to cancel.",
                         },
-                        "at": {"type": "string"},
+                        "at": {
+                            "type": "string",
+                            "description": "Same-day cancel boundary.",
+                        },
                     },
                     "required": ["order_id", "at"],
                     "additionalProperties": False,

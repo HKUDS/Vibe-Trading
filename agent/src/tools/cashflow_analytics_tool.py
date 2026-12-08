@@ -74,7 +74,7 @@ class CashFlowPerformanceTool(BaseTool):
                             "type": "string",
                             "description": "ISO-8601 date, e.g. 2024-06-30.",
                         },
-                        "value": {"type": "number"},
+                        "value": {"type": "number", "description": "Portfolio value on that date."},
                     },
                     "required": ["date", "value"],
                 },
@@ -90,8 +90,8 @@ class CashFlowPerformanceTool(BaseTool):
                 "items": {
                     "type": "object",
                     "properties": {
-                        "date": {"type": "string"},
-                        "amount": {"type": "number"},
+                        "date": {"type": "string", "description": "ISO-8601 date of the flow."},
+                        "amount": {"type": "number", "description": "Signed amount, sign as described above."},
                         "kind": {
                             "type": "string",
                             "description": (

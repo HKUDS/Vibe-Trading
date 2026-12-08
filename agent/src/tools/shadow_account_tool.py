@@ -271,11 +271,24 @@ class RenderShadowReportTool(FileBoundTool, BaseTool):
     parameters = {
         "type": "object",
         "properties": {
-            "shadow_id": {"type": "string"},
-            "include_today_signals": {"type": "boolean", "default": True},
-            "window_start": {"type": "string"},
-            "window_end": {"type": "string"},
-            "journal_path": {"type": "string"},
+            "shadow_id": {"type": "string", "description": "Shadow ID returned by extract_shadow_strategy."},
+            "include_today_signals": {
+                "type": "boolean",
+                "default": True,
+                "description": "Append today's rule matches to the report.",
+            },
+            "window_start": {
+                "type": "string",
+                "description": "Backtest window start (ISO date). Default: today - 1y.",
+            },
+            "window_end": {
+                "type": "string",
+                "description": "Backtest window end (ISO date). Default: today.",
+            },
+            "journal_path": {
+                "type": "string",
+                "description": "Original journal path (enables attribution). Optional.",
+            },
         },
         "required": ["shadow_id"],
     }
@@ -360,12 +373,16 @@ class ScanShadowSignalsTool(FileBoundTool, BaseTool):
     parameters = {
         "type": "object",
         "properties": {
-            "shadow_id": {"type": "string"},
+            "shadow_id": {"type": "string", "description": "Shadow ID returned by extract_shadow_strategy."},
             "date": {
                 "type": "string",
                 "description": "ISO YYYY-MM-DD target date. Default: today.",
             },
-            "per_market": {"type": "integer", "default": 3},
+            "per_market": {
+                "type": "integer",
+                "default": 3,
+                "description": "Maximum matches returned per market.",
+            },
         },
         "required": ["shadow_id"],
     }

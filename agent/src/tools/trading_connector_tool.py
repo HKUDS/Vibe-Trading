@@ -364,7 +364,7 @@ class TradingOrdersTool(BaseTool):
         "type": "object",
         "properties": {
             **TRADING_COMMON_PARAMETERS,
-            "include_executions": {"type": "boolean", "default": False},
+            "include_executions": {"type": "boolean", "default": False, "description": "Also return recent executions (fills) when the connector reports them."},
         },
         "required": [],
     }
@@ -396,9 +396,9 @@ class TradingQuoteTool(BaseTool):
         "properties": {
             **TRADING_COMMON_PARAMETERS,
             "symbol": {"type": "string", "description": "Symbol, e.g. AAPL"},
-            "exchange": {"type": "string", "default": "SMART"},
-            "currency": {"type": "string", "default": "USD"},
-            "sec_type": {"type": "string", "default": "STK"},
+            "exchange": {"type": "string", "default": "SMART", "description": "IBKR exchange routing, e.g. SMART; ignored by other connectors."},
+            "currency": {"type": "string", "default": "USD", "description": "Contract currency for IBKR; ignored by other connectors."},
+            "sec_type": {"type": "string", "default": "STK", "description": "IBKR security type (secType), e.g. STK (stocks and ETFs), FUT, OPT, CASH; ignored by other connectors."},
         },
         "required": ["symbol"],
     }
@@ -434,8 +434,8 @@ class TradingHistoryTool(BaseTool):
             **TradingQuoteTool.parameters["properties"],
             "duration": {"type": "string", "default": "30 D", "description": "IBKR (local_tws) duration string."},
             "bar_size": {"type": "string", "default": "1 day", "description": "IBKR (local_tws) bar size."},
-            "what_to_show": {"type": "string", "default": "TRADES"},
-            "use_rth": {"type": "boolean", "default": True},
+            "what_to_show": {"type": "string", "default": "TRADES", "description": "IBKR (local_tws) bar data type, e.g. TRADES, MIDPOINT, BID, ASK."},
+            "use_rth": {"type": "boolean", "default": True, "description": "IBKR (local_tws): only regular trading hours when true."},
             "period": {
                 "type": "string",
                 "default": "1d",

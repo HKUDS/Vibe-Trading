@@ -754,7 +754,7 @@ class AdaptStrategyTool(BaseTool):
         "type": "object",
         "properties": {
             "strategy_id": {"type": "string", "description": "Parent sdm: id from list_strategies."},
-            "name": {"type": "string"},
+            "name": {"type": "string", "description": "Name of the new child strategy."},
             "universe": {"type": "string", "description": "Target universe description."},
             "config": {"type": "object", "description": "Backtest config with explicit codes, source, start_date and end_date; no guessed costs or data inputs."},
             "position_sizing": {"type": "string", "description": "Optional new sizing description; omit to preserve parent's."},

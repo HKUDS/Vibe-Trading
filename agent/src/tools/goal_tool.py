@@ -259,7 +259,7 @@ class UpdateResearchGoalStatusTool(_GoalToolBase):
                 "items": {
                     "type": "object",
                     "properties": {
-                        "criterion_id": {"type": "string"},
+                        "criterion_id": {"type": "string", "description": "Criterion id as get_research_goal shows it."},
                         "result": {
                             "type": "string",
                             "enum": [
@@ -269,8 +269,12 @@ class UpdateResearchGoalStatusTool(_GoalToolBase):
                                 "unsatisfied",
                             ],
                         },
-                        "evidence_ids": {"type": "array", "items": {"type": "string"}},
-                        "notes": {"type": "string"},
+                        "evidence_ids": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "evidence_id values (ev_...) from add_goal_evidence that support the result.",
+                        },
+                        "notes": {"type": "string", "description": "Optional note on this criterion."},
                     },
                     "required": ["criterion_id", "result"],
                 },

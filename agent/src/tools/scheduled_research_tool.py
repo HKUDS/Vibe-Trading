@@ -40,28 +40,30 @@ class ScheduledResearchTool(BaseTool):
                     "propose_cancel",
                 ],
             },
-            "job_id": {"type": "string"},
+            "job_id": {"type": "string", "description": "Job ID; required for get_job and propose_cancel."},
             "draft": {
                 "type": "object",
                 "description": "Create draft; required for propose_create.",
                 "additionalProperties": False,
                 "properties": {
-                    "title": {"type": "string"},
+                    "title": {"type": "string", "description": "Short job name shown in the job list."},
                     "source": {
                         "type": "object",
+                        "description": "What runs: a prompt, or a playbook from list_playbooks.",
                         "properties": {
                             "kind": {"type": "string", "enum": ["prompt", "playbook"]},
-                            "prompt": {"type": "string"},
-                            "playbook_slug": {"type": "string"},
-                            "variables": {"type": "object"},
+                            "prompt": {"type": "string", "description": "Research prompt; for kind=prompt."},
+                            "playbook_slug": {"type": "string", "description": "Playbook slug from list_playbooks; for kind=playbook."},
+                            "variables": {"type": "object", "description": "Values for the playbook's declared variables; undeclared names are rejected."},
                         },
                         "required": ["kind"],
                     },
                     "schedule": {
                         "type": "object",
+                        "description": "When the job runs.",
                         "properties": {
-                            "expression": {"type": "string"},
-                            "timezone": {"type": ["string", "null"]},
+                            "expression": {"type": "string", "description": "5-field cron expression, or an interval in milliseconds."},
+                            "timezone": {"type": ["string", "null"], "description": "IANA timezone for cron, e.g. Asia/Shanghai; null means UTC."},
                         },
                         "required": ["expression"],
                     },
@@ -71,12 +73,13 @@ class ScheduledResearchTool(BaseTool):
                     },
                     "delivery": {
                         "type": "object",
+                        "description": "Where results go.",
                         "properties": {
                             "mode": {
                                 "type": "string",
                                 "enum": ["in_app", "origin", "configured"],
                             },
-                            "target_ref": {"type": "string"},
+                            "target_ref": {"type": "string", "description": "Operator-configured delivery target name; required for mode=configured."},
                             "format": {
                                 "type": ["string", "null"],
                                 "enum": ["html", "pdf", None],

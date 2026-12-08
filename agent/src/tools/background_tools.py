@@ -676,7 +676,7 @@ class CheckBackgroundTool(BaseTool):
     )
     catalog_summary = "Check the status and remaining time of background_run tasks, or list them all."
     parameters = {"type": "object", "properties": {
-        "task_id": {"type": "string"},
+        "task_id": {"type": "string", "description": "Task id from background_run; omit to list all tasks."},
     }, "required": []}
     repeatable = True
 
