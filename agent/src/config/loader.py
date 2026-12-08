@@ -311,6 +311,7 @@ def _resolve_override_transport(override: dict[str, Any]) -> str | None:
 def _default_mcp_server_payload(base: dict[str, Any]) -> dict[str, Any]:
     """Return a transport-neutral MCP server payload preserving non-transport defaults."""
     enabled_tools = base.get("enabled_tools")
+    readonly_tools = base.get("readonly_tools")
     return {
         "type": None,
         "command": "",
@@ -321,6 +322,7 @@ def _default_mcp_server_payload(base: dict[str, Any]) -> dict[str, Any]:
         "tool_timeout": base.get("tool_timeout", 30.0),
         "init_timeout": base.get("init_timeout"),
         "enabled_tools": list(enabled_tools) if isinstance(enabled_tools, list) else ["*"],
+        "readonly_tools": list(readonly_tools) if isinstance(readonly_tools, list) else [],
     }
 
 

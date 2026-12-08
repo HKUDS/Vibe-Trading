@@ -156,11 +156,21 @@ class ToolInvocation:
                 repeated = key in self._order_attempts
                 self._order_attempts.add(key)
             if repeated:
+                message = (
+                    "This order action was already attempted in this turn. "
+                    "Check broker state before requesting another action."
+                )
+                if self._is_undeclared_remote(tool_name):
+                    message = (
+                        "This external MCP tool is not declared read-only, so an identical call is not "
+                        "repeated in one turn: the first call may have changed state. Tell the user the "
+                        "call failed; if the tool only reads, the operator can list it under readonly_tools "
+                        "of its MCP server in agent.json."
+                    )
                 return json.dumps({
                     "status": "error", "skipped": True,
                     "error_code": "order_retry_blocked", "retryable": False,
-                    "message": "This order action was already attempted in this turn. "
-                               "Check broker state before requesting another action.",
+                    "message": message,
                 }), 0
 
         cache = self.successful_reads
@@ -208,6 +218,14 @@ class ToolInvocation:
             elif key is not None and _is_tool_success(result):
                 cache[key] = redact_tool_result(result)
         return result, elapsed_ms
+
+    def _is_undeclared_remote(self, tool_name: str) -> bool:
+        """Return whether a tool is an external MCP tool latched only for lacking a read-only declaration."""
+        from src.tools.spawn_agent_tool import is_undeclared_remote_tool, is_order_action_name
+
+        get_tool = getattr(self.env.registry, "get", None)
+        tool = get_tool(tool_name) if callable(get_tool) else None
+        return bool(tool) and not is_order_action_name(str(tool_name or "")) and is_undeclared_remote_tool(tool)
 
     def _is_order_tool(self, tool_name: str) -> bool:
         """Return whether a tool name can submit or cancel an order."""

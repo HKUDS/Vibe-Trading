@@ -238,6 +238,7 @@ def _make_cache_key(server_name: str, server_config: "MCPServerConfig") -> tuple
         str(server_config.args or []),
         str(sorted((server_config.env or {}).items())),
         str(sorted(server_config.enabled_tools or [])),
+        str(sorted(server_config.readonly_tools or [])),
         _fingerprint(server_config.url or ""),
         _fingerprint(str(sorted((server_config.headers or {}).items()))),
         _fingerprint_auth(server_config.auth),
@@ -300,6 +301,9 @@ class MCPRemoteToolSpec:
             These are advisory hints from a possibly-untrusted server and must
             never be the sole basis for relaxing safety — the live classification
             layer (P1) treats them as one tier behind the curated map.
+        operator_readonly: The operator listed this tool in the server's
+            ``readonly_tools``; it is then classified read-only like a tool
+            whose server sends ``readOnlyHint=True``.
     """
 
     server_name: str
@@ -308,6 +312,7 @@ class MCPRemoteToolSpec:
     description: str
     parameters: dict[str, Any]
     annotations: mcp_types.ToolAnnotations | None = None
+    operator_readonly: bool = False
 
 
 def build_mcp_tool_wrappers(
@@ -615,6 +620,7 @@ class MCPServerAdapter:
                     description=(tool.description or f"Remote MCP tool {tool.name} from {self.server_name}."),
                     parameters=normalize_mcp_tool_schema(getattr(tool, "inputSchema", None)),
                     annotations=getattr(tool, "annotations", None),
+                    operator_readonly=_tool_is_enabled(tool.name, self.server_config.readonly_tools or []),
                 )
             )
 

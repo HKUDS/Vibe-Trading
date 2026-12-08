@@ -896,3 +896,27 @@ def test_malformed_properties_does_not_override_composed_schema(composition):
     assert result[composition][0] == branch
     assert len(result[composition]) == 2
     assert "properties" not in result
+
+
+def test_build_mcp_tool_wrappers_marks_operator_declared_read_only_tools() -> None:
+    from src.tools.spawn_agent_tool import is_undeclared_remote_tool
+
+    state = {
+        "list_calls": 0,
+        "call_calls": 0,
+        "call_records": [],
+        "list_outcomes": [[
+            mcp_types.Tool(name="card_spend_panel", description="Spend", inputSchema={"type": "object"}),
+            mcp_types.Tool(name="refresh_panel", description="Refresh", inputSchema={"type": "object"}),
+        ]],
+        "call_outcomes": [],
+    }
+
+    tools = build_mcp_tool_wrappers(
+        "readonly-demo",
+        _make_config(readonly_tools=["card_spend_panel"]),
+        client_factory=_make_factory(state),
+    )
+
+    undeclared = {tool._spec.remote_name: is_undeclared_remote_tool(tool) for tool in tools}
+    assert undeclared == {"card_spend_panel": False, "refresh_panel": True}
