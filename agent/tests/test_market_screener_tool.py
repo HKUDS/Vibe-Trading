@@ -172,3 +172,34 @@ class TestErrorEnvelope:
         payload = json.loads(text)
         assert payload["ok"] is False
         assert "429" in payload["error"]
+
+
+class TestHongKongUniverse:
+    """The HK screen once listed SHFE/DCE/CZCE futures (沪金主连) as HK stocks."""
+
+    def test_hk_selector_names_no_futures_exchange(self):
+        with patch("src.tools.market_screener_tool.get_json", return_value={"data": None}) as mock_get:
+            MarketScreenerTool().execute(market="hk", sort_by="amount", top_n=10)
+        fs = mock_get.call_args.kwargs["params"]["fs"]
+        assert fs == "m:128 t:3,m:128 t:4,m:128 t:1,m:128 t:2"
+        assert not {"m:113", "m:114", "m:115"} & set(fs.replace(" ", ",").split(","))
+        assert "f13" in mock_get.call_args.kwargs["params"]["fields"]
+
+    def test_rows_from_another_market_are_dropped(self):
+        payload = {"data": {"diff": [
+            {"f12": "aum", "f14": "沪金主连", "f13": 113, "f6": 9.9e10},
+            {"f12": "MAM", "f14": "甲醇主连", "f13": 115, "f6": 5.0e10},
+            {"f12": "00700", "f14": "腾讯控股", "f13": 116, "f6": 1.2e10},
+        ]}}
+        with patch("src.tools.market_screener_tool.get_json", return_value=payload):
+            rows = json.loads(MarketScreenerTool().execute(market="hk", sort_by="amount", top_n=10))["data"]["rows"]
+        assert [r["code"] for r in rows] == ["00700"]
+
+    def test_a_share_rows_keep_their_market_ids(self):
+        payload = {"data": {"diff": [
+            {"f12": "600519", "f14": "贵州茅台", "f13": 1},
+            {"f12": "000001", "f14": "平安银行", "f13": 0},
+        ]}}
+        with patch("src.tools.market_screener_tool.get_json", return_value=payload):
+            rows = json.loads(MarketScreenerTool().execute(market="a"))["data"]["rows"]
+        assert [r["code"] for r in rows] == ["600519", "000001"]
