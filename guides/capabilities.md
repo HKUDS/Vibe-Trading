@@ -432,12 +432,15 @@ Vibe-Trading/
 │   │   │   ├── frontmatter.py      #   shared YAML frontmatter parser
 │   │   │   └── trace.py            #   execution trace writer
 │   │   │
-│   │   ├── memory/                 # Cross-session persistent memory
-│   │   │   └── persistent.py       #   file-based memory (~/.vibe-trading/memory/)
+│   │   ├── memory/                 # Cross-session memory (~/.vibe-trading/memory/)
+│   │   │   ├── store.py            #   USER.md profile, notes, generated index
+│   │   │   ├── theses.py           #   investment theses + fixed-horizon reviews
+│   │   │   ├── journal.py          #   one line per finished turn
+│   │   │   └── recall.py           #   what each turn sees from memory
 │   │   │
 │   │   ├── tools/                  # 126 auto-discovered agent tools
 │   │   │   ├── backtest_tool.py    #   run backtests
-│   │   │   ├── remember_tool.py    #   cross-session memory (save/recall/forget)
+│   │   │   ├── remember_tool.py    #   memory: save/recall/forget notes, open/review theses
 │   │   │   ├── skill_writer_tool.py #  skill CRUD (save/patch/delete/file)
 │   │   │   ├── session_search_tool.py # FTS5 cross-session search
 │   │   │   ├── swarm_tool.py       #   launch swarm teams

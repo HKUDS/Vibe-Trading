@@ -23,7 +23,7 @@ vibe-trading provider list    # shared provider catalog as JSON (no credentials)
 | `/help` | Show keyboard shortcuts and command list |
 | `/model` | Switch LLM provider and model |
 | `/compact` | Summarize the current session context |
-| `/memory` | Show / manage persistent memory |
+| `/memory` | List, show, search, edit or forget memory; `/memory theses` lists theses |
 | `/history` | Browse and resume prior sessions |
 | `/goal` | Start / inspect a finance research goal |
 | `/search` | Full-text search across all sessions |

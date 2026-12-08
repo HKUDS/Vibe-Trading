@@ -280,13 +280,41 @@ workers. Resume also preserves artifacts recorded by older runs.
 
 ### Cross-Session Memory
 
-```bash
-# Save your preferences once
-vibe-trading run -p "Remember: I prefer RSI-based strategies, max 10% drawdown, hold period 5–20 days"
+Memory is a folder of plain files in `~/.vibe-trading/memory/`:
 
-# The agent recalls them in future sessions automatically
-vibe-trading run -p "Build a crypto strategy that fits my risk profile"
+- `USER.md` holds your profile and standing rules. Only you edit it, and every
+  session reads it.
+- `notes/` holds preferences, rules, facts, views and context the agent saved.
+  Each note records when it was saved, by whom, and which tools ran before it.
+  Facts are flagged STALE after 90 days, views after 30.
+- `theses/` holds one investment thesis per instrument. The entry price is
+  fetched when the thesis is opened. Reviews at 1, 3 and 6 months compare the
+  return with the market's benchmark using only closes up to each review date.
+- `journal/` keeps one line per finished turn; a new session sees the last few.
+
+A recalled note is shown to the agent as a saved note, not as evidence, and
+figures in it are fetched again before use. Notes and theses you wrote or
+edited cannot be changed by the agent, and text that looks like a credential or
+a card number is never stored.
+
+```bash
+# Write your standing rules
+vibe-trading memory edit profile
+
+# Save a preference and open a thesis in chat
+vibe-trading run -p "Remember: I prefer RSI-based strategies, max 10% drawdown, hold period 5–20 days"
+vibe-trading run -p "Record a thesis on NVDA: data-center demand keeps growing; invalidated if data-center revenue shrinks two quarters in a row"
+
+# Later sessions recall them when they are relevant
+vibe-trading run -p "Build a strategy that fits my risk profile"
+
+# Inspect
+vibe-trading memory list
+vibe-trading memory theses
 ```
+
+Due reviews are written by the scheduled job `system:thesis-review` (weekdays
+22:30 UTC) when the scheduler is on, or on request in chat.
 
 ### Upload & Analyze Documents
 
