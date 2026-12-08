@@ -122,6 +122,7 @@ include = ["src*", "backtest*", "cli*", "evals*", "vibe_trading*"]
     "skills/**/*.json",
     "skills/**/*.py",
     "providers/*.json",
+    "memory/*.yaml",
     "product/*.json",
     "tools/paper_trade/*.json",
     "data_gateway/*.json",

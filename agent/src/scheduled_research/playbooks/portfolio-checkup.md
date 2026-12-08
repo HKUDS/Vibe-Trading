@@ -59,6 +59,11 @@ stand-in portfolio.
 - Concentration is reported on three axes at once: single position, sector, and
   listing venue or currency. A book can look diversified on one and be
   concentrated on another.
+- Check the book against the user's standing rules (their profile), such as a
+  position, sector or currency cap, and report every breach under
+  `Concentration` with the rule quoted. For a holding with an open investment
+  thesis saved in memory, print its invalidation condition beside it in
+  `Exposure`; the thesis's own figures are not this run's data.
 - Drawdown is stated with both its depth and its date range, and whether the
   book has recovered.
 - If the book contains both long and short exposure, say so and state which

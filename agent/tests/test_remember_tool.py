@@ -1,142 +1,103 @@
-"""Tests for RememberTool: save / recall / forget via PersistentMemory."""
+"""The ``remember`` tool: the model's side of memory."""
 
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 
 import pytest
 
-from src.memory.persistent import PersistentMemory
+from src.memory.store import MemoryStore
 from src.tools.remember_tool import RememberTool
 
 
 @pytest.fixture()
-def tool(tmp_path: Path) -> RememberTool:
-    """Create a RememberTool backed by a tmp_path memory directory."""
-    pm = PersistentMemory(memory_dir=tmp_path)
-    return RememberTool(memory=pm)
+def store(tmp_path: Path) -> MemoryStore:
+    return MemoryStore(tmp_path / "memory")
 
 
-# ---------------------------------------------------------------------------
-# save
-# ---------------------------------------------------------------------------
+@pytest.fixture()
+def tool(store: MemoryStore) -> RememberTool:
+    return RememberTool(memory=store)
 
 
-class TestSave:
-    def test_save_basic(self, tool: RememberTool) -> None:
-        result = json.loads(tool.execute(action="save", title="pref", content="risk=low"))
-        assert result["status"] == "ok"
-        assert "pref" in result["message"]
-
-    def test_save_with_type(self, tool: RememberTool) -> None:
-        result = json.loads(tool.execute(action="save", title="user-pref", content="likes TSLA", memory_type="user"))
-        assert result["status"] == "ok"
-        assert Path(result["path"]).name.startswith("user_")
-
-    def test_save_missing_title(self, tool: RememberTool) -> None:
-        result = json.loads(tool.execute(action="save", content="body"))
-        assert result["status"] == "error"
-
-    def test_save_missing_content(self, tool: RememberTool) -> None:
-        result = json.loads(tool.execute(action="save", title="empty"))
-        assert result["status"] == "error"
-
-    def test_save_missing_both(self, tool: RememberTool) -> None:
-        result = json.loads(tool.execute(action="save"))
-        assert result["status"] == "error"
+def _run(tool: RememberTool, **kwargs) -> dict:
+    return json.loads(tool.execute(**kwargs))
 
 
-# ---------------------------------------------------------------------------
-# recall
-# ---------------------------------------------------------------------------
+def test_save_then_recall_then_forget(tool: RememberTool, store: MemoryStore) -> None:
+    saved = _run(tool, action="save", name="Fee drag", content="Turnover above 200% kills the edge.",
+                 kind="fact", instruments=["aapl"])
+    assert saved["status"] == "ok" and Path(saved["path"]).exists()
+    note = store.find("Fee drag")
+    assert note.symbols == ("AAPL",) and note.source == "agent"
+
+    recalled = _run(tool, action="recall", query="turnover edge")
+    assert recalled["notes"][0]["name"] == "Fee drag"
+    assert recalled["notes"][0]["by"] == "agent" and recalled["notes"][0]["stale"] is False
+    assert "not evidence" in recalled["reminder"]
+
+    assert _run(tool, action="forget", name="Fee drag")["status"] == "ok"
+    assert _run(tool, action="recall", query="turnover edge")["notes"] == []
 
 
-class TestRecall:
-    def test_recall_finds_saved(self, tool: RememberTool) -> None:
-        tool.execute(action="save", title="btc-insight", content="Bitcoin will rally in Q3", memory_type="project")
-        result = json.loads(tool.execute(action="recall", query="Bitcoin rally"))
-        assert result["status"] == "ok"
-        assert result["count"] >= 1
-        assert any("btc-insight" in m["title"] for m in result["memories"])
-
-    def test_recall_no_match(self, tool: RememberTool) -> None:
-        tool.execute(action="save", title="something", content="unrelated")
-        result = json.loads(tool.execute(action="recall", query="xyznonexistent"))
-        assert result["status"] == "ok"
-        assert result["count"] == 0
-
-    def test_recall_missing_query(self, tool: RememberTool) -> None:
-        result = json.loads(tool.execute(action="recall"))
-        assert result["status"] == "error"
-
-    def test_recall_content_truncated(self, tool: RememberTool) -> None:
-        tool.execute(action="save", title="long", content="x" * 5000)
-        result = json.loads(tool.execute(action="recall", query="long"))
-        if result["count"] > 0:
-            assert len(result["memories"][0]["content"]) <= 2000
-
-    def test_recall_multiple(self, tool: RememberTool) -> None:
-        for i in range(5):
-            tool.execute(action="save", title=f"stock-{i}", content=f"analysis of stock {i}")
-        result = json.loads(tool.execute(action="recall", query="stock analysis"))
-        assert result["count"] >= 2
+def test_save_defaults_to_context_and_validates(tool: RememberTool, store: MemoryStore) -> None:
+    _run(tool, action="save", name="n", content="x")
+    assert store.find("n").kind == "context"
+    assert _run(tool, action="save", name="n", content="x", kind="../../etc")["status"] == "error"
+    assert _run(tool, action="save", name="", content="x")["status"] == "error"
+    assert _run(tool, action="save", name="n", content="")["status"] == "error"
 
 
-# ---------------------------------------------------------------------------
-# forget
-# ---------------------------------------------------------------------------
+def test_secret_is_refused_not_errored(tool: RememberTool, store: MemoryStore) -> None:
+    result = _run(tool, action="save", name="k", content="api key sk-proj-abcdefghijklmnopqrstuvwxyz0123456789")
+    assert result["status"] == "refused"
+    assert store.notes() == []
 
 
-class TestForget:
-    def test_forget_existing(self, tool: RememberTool) -> None:
-        tool.execute(action="save", title="forget-me", content="temporary")
-        result = json.loads(tool.execute(action="forget", title="forget-me"))
-        assert result["status"] == "ok"
-        assert "Removed" in result["message"]
-        # Confirm gone
-        recall = json.loads(tool.execute(action="recall", query="temporary"))
-        assert recall["count"] == 0
-
-    def test_forget_nonexistent(self, tool: RememberTool) -> None:
-        result = json.loads(tool.execute(action="forget", title="ghost"))
-        assert result["status"] == "not_found"
-
-    def test_forget_missing_title(self, tool: RememberTool) -> None:
-        result = json.loads(tool.execute(action="forget"))
-        assert result["status"] == "error"
+def test_user_note_is_read_only_to_the_tool(tool: RememberTool, store: MemoryStore) -> None:
+    store.save("Style", "Short answers.", "preference", source="user")
+    assert _run(tool, action="save", name="Style", content="Long answers.", kind="preference")["status"] == "refused"
+    assert _run(tool, action="forget", name="Style")["status"] == "refused"
+    assert "Short answers." in store.find("Style").body
 
 
-# ---------------------------------------------------------------------------
-# unknown action
-# ---------------------------------------------------------------------------
+def test_recall_requires_query_and_forget_requires_name(tool: RememberTool) -> None:
+    assert _run(tool, action="recall")["status"] == "error"
+    assert _run(tool, action="forget")["status"] == "error"
+    assert _run(tool, action="forget", name="missing")["status"] == "not_found"
+    assert _run(tool, action="explode")["status"] == "error"
 
 
-class TestUnknownAction:
-    def test_unknown_action(self, tool: RememberTool) -> None:
-        result = json.loads(tool.execute(action="destroy"))
-        assert result["status"] == "error"
-        assert "Unknown" in result["error"]
+def test_recall_includes_named_thesis_and_journal(tool: RememberTool, store: MemoryStore,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    from src.memory import journal
+
+    monkeypatch.setattr("backtest.benchmark.default_benchmark", lambda codes, market: "")
+    monkeypatch.setattr(
+        "src.memory.theses.fetch_closes",
+        lambda symbol, start, end: ([(date(2026, 1, 2), 50.0)], "fake"),
+    )
+    thesis = _run(tool, action="thesis", symbol="NVDA", reason="AI capex", invalidation="capex cut")
+    assert thesis["status"] == "ok" and thesis["entry_price"] == 50.0
+    journal.append(store, "Backtested NVDA momentum", status="success", symbols=["NVDA"])
+
+    recalled = _run(tool, action="recall", query="NVDA momentum")
+    assert "thesis NVDA" in recalled["theses"][0] and "AI capex" in recalled["theses"][0]
+    assert "Backtested NVDA momentum" in recalled["journal"][0]
 
 
-# ---------------------------------------------------------------------------
-# Full lifecycle
-# ---------------------------------------------------------------------------
+def test_review_of_unknown_symbol_is_an_error(tool: RememberTool) -> None:
+    assert _run(tool, action="review", symbol="TSLA")["status"] == "error"
 
 
-class TestLifecycle:
-    def test_save_recall_forget_recall(self, tool: RememberTool) -> None:
-        tool.execute(action="save", title="lifecycle", content="full cycle test", memory_type="feedback")
-        r1 = json.loads(tool.execute(action="recall", query="lifecycle"))
-        assert r1["count"] >= 1
+def test_parameter_names_keep_the_identity_gate_on_theses_only() -> None:
+    # ``symbol`` (thesis) fetches prices and must stay an identity-gated key;
+    # a note's tags must not be, or saving a note would demand search_symbol.
+    from src.product.identity.authorization import extract_symbol_arguments
 
-        tool.execute(action="forget", title="lifecycle")
-        r2 = json.loads(tool.execute(action="recall", query="lifecycle"))
-        assert r2["count"] == 0
-
-    def test_overwrite_and_recall(self, tool: RememberTool) -> None:
-        tool.execute(action="save", title="evolving", content="version 1")
-        tool.execute(action="save", title="evolving", content="version 2 updated")
-        result = json.loads(tool.execute(action="recall", query="evolving"))
-        assert result["count"] >= 1
-        assert "version 2" in result["memories"][0]["content"]
+    props = RememberTool.parameters["properties"]
+    assert extract_symbol_arguments({"symbol": "AAPL"}) == ["AAPL"]
+    assert "symbol" in props and "symbols" not in props
+    assert extract_symbol_arguments({"instruments": ["AAPL"]}) == []

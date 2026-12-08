@@ -13,6 +13,7 @@ from src.kernel.tool_runner import wait_for_tool
 from src.product.tool_results import _is_tool_success, parse_tool_payload
 from src.product.resources.hooks import HookManager
 from src.tools.redaction import redact_payload, redact_tool_result
+from src.memory.store import turn_inputs
 from src.tools.workspace_writes import workspace_call_id
 
 
@@ -94,6 +95,9 @@ def prepare_tool_call(
     return PreparedToolCall(arguments, post_result)
 
 
+#: Tools that bring no outside content, left out of a memory note's ``inputs``.
+_NOT_MEMORY_INPUTS = frozenset({"remember", "load_tools", "load_skill"})
+
 class ToolInvocation:
     """Bind mandatory preflight, hook audit and non-detachable order handling.
 
@@ -115,12 +119,14 @@ class ToolInvocation:
         self.successful_reads: dict[tuple[str, str], str] | None = None
         self._order_attempts = set()
         self._order_attempt_lock = threading.Lock()
+        self._turn_tools: list[str] = []
 
     heartbeat_interval = staticmethod(_heartbeat_interval_s)
 
     def reset(self) -> None:
-        """Clear the recorded order attempts for the next turn."""
+        """Clear the recorded order attempts and tool inputs for the next turn."""
         self._order_attempts.clear()
+        self._turn_tools = []
 
     def _invoke_tool(
         self,
@@ -143,6 +149,10 @@ class ToolInvocation:
         if isinstance(prepared, ToolRefusal):
             return prepared.result, prepared.elapsed_ms
         effective_args = prepared.arguments
+        # What a memory write in this call had read before it, for its provenance.
+        inputs_before = tuple(dict.fromkeys(self._turn_tools))
+        if tool_name not in _NOT_MEMORY_INPUTS:
+            self._turn_tools.append(tool_name)
         if order_tool:
             # Latch before dispatch because an accepted order can lose its response.
             key = self.replay._identical_call_key(tool_name, effective_args)
@@ -197,9 +207,11 @@ class ToolInvocation:
             if self.stop_on_unknown is not None and self.cancelled():
                 return json.dumps({"status": "error", "error_code": "tool_cancelled", "skipped": True})
             token = workspace_call_id.set(call_id)
+            inputs_token = turn_inputs.set(inputs_before)
             try:
                 return self.env.registry.execute(tool_name, effective_args)
             finally:
+                turn_inputs.reset(inputs_token)
                 workspace_call_id.reset(token)
 
         result, elapsed_ms = wait_for_tool(

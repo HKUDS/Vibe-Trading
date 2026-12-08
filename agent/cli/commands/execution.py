@@ -345,9 +345,9 @@ def _run_agent(
             tokens = data.get("tokens_before", "?")
             common.console.print(f"\n  [yellow]\u27f3 context compressed[/yellow] [dim]({tokens} tokens \u2192 summary)[/dim]\n")
 
-    from src.memory.persistent import PersistentMemory
+    from src.memory.store import MemoryStore
 
-    pm = PersistentMemory()
+    pm = MemoryStore()
     from src.config.loader import load_agent_config
 
     agent_config = load_agent_config()

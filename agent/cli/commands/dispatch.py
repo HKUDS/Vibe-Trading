@@ -141,13 +141,17 @@ def main(argv: list[str] | None = None) -> int:
         return execution._coerce_exit_code(connectors._dispatch_connector(args))
     if args.command == "memory":
         if args.memory_command == "list":
-            return execution._coerce_exit_code(setup_memory.cmd_memory_list(args.memory_type))
+            return execution._coerce_exit_code(setup_memory.cmd_memory_list(args.memory_kind))
         if args.memory_command == "show":
             return execution._coerce_exit_code(setup_memory.cmd_memory_show(args.name))
         if args.memory_command == "search":
             return execution._coerce_exit_code(setup_memory.cmd_memory_search(args.query, args.memory_limit))
         if args.memory_command == "forget":
             return execution._coerce_exit_code(setup_memory.cmd_memory_forget(args.name, yes=args.yes))
+        if args.memory_command == "edit":
+            return execution._coerce_exit_code(setup_memory.cmd_memory_edit(args.name))
+        if args.memory_command == "theses":
+            return execution._coerce_exit_code(setup_memory.cmd_memory_theses())
         common.console.print("[red]memory requires a subcommand.[/red] Try: vibe-trading memory list")
         return common.EXIT_USAGE_ERROR
 

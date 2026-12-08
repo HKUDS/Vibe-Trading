@@ -91,7 +91,7 @@ def _mutate_row(store: ScheduledResearchJobStore, job_id: str, **changes: object
 
 @pytest.mark.parametrize(
     "job_id",
-    ["system:memory-consolidation", "system:br-data-sync", "system:", "system:x" * 30],
+    ["system:thesis-review", "system:br-data-sync", "system:", "system:x" * 30],
 )
 def test_is_system_job_id_true_for_prefix(job_id: str) -> None:
     assert is_system_job_id(job_id) is True
@@ -103,7 +103,7 @@ def test_is_system_job_id_true_for_prefix(job_id: str) -> None:
         "playbook-premarket-brief-abcd1234",  # plan's named false case
         "sr-0123456789ab",
         "systemic-job",  # 'system' without the colon is NOT the prefix
-        "System:memory-consolidation",  # case-sensitive
+        "System:thesis-review",  # case-sensitive
         "",
         None,
         123,
@@ -161,7 +161,7 @@ def test_spec_defaults_are_system_and_internal() -> None:
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"id": "memory-consolidation"},  # missing prefix
+        {"id": "thesis-review"},  # missing prefix
         {"id": "system:"},  # prefix only, no name
         {"id": ""},
         {"source_type": "prompt"},
@@ -600,3 +600,37 @@ def test_system_jobs_module_reads_no_environment() -> None:
     source = Path(sj.__file__).read_text(encoding="utf-8")
     for token in ("os.environ", "getenv", "get_env_config", "environ["):
         assert token not in source
+
+
+def test_retired_memory_consolidation_row_is_cancelled_once(tmp_path: Path) -> None:
+    """The 2026-12-09 memory rewrite removed ``memory.consolidate``; an old row must not fire."""
+    store = _store(tmp_path)
+    store.upsert(
+        ScheduledResearchJob(
+            id="system:memory-consolidation", title="Memory consolidation", prompt="", schedule="3600000",
+            next_run_at=1_700_000_000_000, status=JobStatus.PENDING, created_at=1_700_000_000_000,
+            source_type="system", executor_kind="internal", internal_callable="memory.consolidate",
+        ),
+        validate=False,
+    )
+    ensure_system_jobs(store, now_fn=lambda: 1000)
+    assert store.get("system:memory-consolidation").status is JobStatus.CANCELLED
+    assert store.get("system:thesis-review").internal_callable == "memory.review_theses"
+    # A second pass leaves the cancelled row alone.
+    before = store.path.read_bytes()
+    ensure_system_jobs(store, now_fn=lambda: 1000)
+    assert store.path.read_bytes() == before
+
+
+def test_retired_rows_are_left_alone_when_specs_are_injected(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.upsert(
+        ScheduledResearchJob(
+            id="system:memory-consolidation", title="x", prompt="", schedule="3600000",
+            next_run_at=1_700_000_000_000, status=JobStatus.PENDING, created_at=1_700_000_000_000,
+            source_type="system", executor_kind="internal", internal_callable="memory.consolidate",
+        ),
+        validate=False,
+    )
+    ensure_system_jobs(store, specs=(), now_fn=lambda: 1000)
+    assert store.get("system:memory-consolidation").status is JobStatus.PENDING

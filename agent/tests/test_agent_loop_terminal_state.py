@@ -179,9 +179,9 @@ class _StubLLMEmptyOnForcedText:
 def _build_agent(llm: Any, max_iter: int = 3, tmp_run_dir: Path | None = None) -> AgentRuntime:
     """Build an AgentRuntime with a real (but empty) registry and a stub LLM."""
     from src.tools import build_registry
-    from src.memory.persistent import PersistentMemory
+    from src.memory.store import MemoryStore
 
-    pm = PersistentMemory()
+    pm = MemoryStore()
     agent = AgentRuntime(
         registry=build_registry(policy=ToolPolicy.from_config(get_env_config()), persistent_memory=pm, include_shell_tools=False),
         llm=llm,

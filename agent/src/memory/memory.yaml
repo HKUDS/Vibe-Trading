@@ -1,0 +1,23 @@
+# Cross-session memory settings. Initial values, to be checked against real use.
+
+# Days after which a note of this kind is shown as STALE on recall. null = never.
+# Nothing is deleted or rewritten when a note goes stale.
+shelf_life_days:
+  preference: null
+  rule: null
+  context: null
+  fact: 90
+  view: 30
+
+# Fixed thesis review points, in calendar months after the thesis was opened.
+review_horizon_months: [1, 3, 6]
+
+limits:
+  profile_chars: 4000
+  index_lines: 200
+  entry_chars: 8000
+  recall_results: 3
+  recall_preview_chars: 500
+  thesis_review_lines: 3
+  recent_activity_lines: 5
+  journal_question_chars: 120

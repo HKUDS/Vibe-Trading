@@ -1,4 +1,4 @@
-"""``/memory`` — list / show persistent memory snippets."""
+"""``/memory`` — list, show, search, edit or forget memory; list theses."""
 
 from __future__ import annotations
 
@@ -16,12 +16,12 @@ def _resolve_console() -> Console:
 
 
 def cmd_memory(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
-    """List, show, search, or forget persistent memories.
+    """List, show, search, edit or forget memory, or list theses.
 
     Args:
         ctx: Unused interactive context.
-        *args: Memory name, search query tokens, or forget command with a name. Empty arguments list
-            entries.
+        *args: A name to show, ``search <query>``, ``forget <name>``, ``edit <name>`` or
+            ``theses``. Empty arguments list notes.
 
     Returns:
         Exit status of the selected memory command, or one if dispatch raises an exception.
@@ -48,6 +48,14 @@ def cmd_memory(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
             from cli.commands.setup_memory import cmd_memory_forget
 
             return cmd_memory_forget(rest[0], yes=False)
+        if sub == "edit" and rest:
+            from cli.commands.setup_memory import cmd_memory_edit
+
+            return cmd_memory_edit(" ".join(rest))
+        if sub == "theses":
+            from cli.commands.setup_memory import cmd_memory_theses
+
+            return cmd_memory_theses()
         from cli.commands.setup_memory import cmd_memory_show
 
         return cmd_memory_show(sub)

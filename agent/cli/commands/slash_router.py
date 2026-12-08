@@ -20,7 +20,7 @@ SLASH_COMMANDS: tuple[Command, ...] = (
     Command("help",    "Show keyboard shortcuts and command list",   "cli.commands.help"),
     Command("model",   "Switch LLM provider and model",              "cli.commands.chat"),
     Command("compact", "Summarize the current session context",       "cli.commands.chat"),
-    Command("memory",  "Show / manage persistent memory",            "cli.commands.memory"),
+    Command("memory",  "Show / manage memory and theses",            "cli.commands.memory"),
     Command("history", "Browse and resume prior sessions",           "cli.commands.session"),
     Command("goal",    "Start / inspect a finance research goal",    "cli.commands.goal"),
     Command("search",  "Full-text search across all sessions",       "cli.commands.session"),

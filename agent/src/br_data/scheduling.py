@@ -1,7 +1,6 @@
 """Scheduled Brazilian dataset sync (scheduler unification).
 
-Thin domain surface consumed by the scheduler, mirroring
-:mod:`src.memory.consolidation`: it adds NO sync semantics of its own —
+Thin domain surface consumed by the scheduler: it adds NO sync semantics of its own —
 every behavior lives in :mod:`src.br_data.sync` and this module only decides
 *whether* and *when* the protected system job runs:
 

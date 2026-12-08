@@ -27,7 +27,7 @@ from src.agent.tools import BaseTool, FileBoundTool, ToolRegistry
 if TYPE_CHECKING:
     from src.product.resources.hooks import HookManager
     from src.config.schema import AgentConfig
-    from src.memory.persistent import PersistentMemory
+    from src.memory.store import MemoryStore
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +121,7 @@ def session_bound_tool_classes() -> frozenset[type[BaseTool]]:
 def build_registry(
     *,
     policy: ToolPolicy,
-    persistent_memory: "PersistentMemory | None" = None,
+    persistent_memory: "MemoryStore | None" = None,
     include_shell_tools: bool = False,
     agent_config: "AgentConfig | None" = None,
     session_id: str | None = None,
@@ -144,7 +144,7 @@ def build_registry(
     without affecting local tools or other MCP servers.
 
     Args:
-        persistent_memory: Shared PersistentMemory instance. Injected into
+        persistent_memory: Shared MemoryStore instance. Injected into
             tools that need it (e.g. RememberTool) so all tools share one
             instance instead of each creating their own.
         include_shell_tools: Whether to include tools that execute shell

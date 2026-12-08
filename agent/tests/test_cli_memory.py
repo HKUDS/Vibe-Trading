@@ -6,252 +6,157 @@ import cli.commands.common as _cmd_common
 import cli.commands.parser as _cmd_parser
 import cli.commands.setup_memory as _cmd_setup_memory
 
+import sys
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from src.memory.persistent import PersistentMemory
+from src.memory.store import MemoryStore
 
 
-def _seed(tmp_path: Path) -> PersistentMemory:
-    """Populate a tmp memory dir with one entry per type."""
-    pm = PersistentMemory(memory_dir=tmp_path)
-    pm.add("user-style", "Prefer concise replies.", "user", description="user persona")
-    pm.add("feedback-tests", "Never mock the database.", "feedback", description="testing rule")
-    pm.add("project-q2", "Q2 focus is execution loop.", "project", description="Q2 priorities")
-    pm.add("ref-runbook", "See runbook.md", "reference", description="ops runbook pointer")
-    return pm
+def _seed(tmp_path: Path) -> MemoryStore:
+    store = MemoryStore(tmp_path)
+    store.save("style", "Prefer concise replies.", "preference", description="reply style")
+    store.save("no-leverage", "Never use leverage.", "rule", description="risk rule")
+    store.save("runbook", "See runbook.md", "fact", description="ops runbook pointer")
+    return store
 
 
-class TestPersistentMemoryFind:
-    def test_exact_title_wins(self, tmp_path: Path) -> None:
-        pm = _seed(tmp_path)
-        entry = pm.find("project-q2")
-        assert entry is not None
-        assert entry.title == "project-q2"
-
-    def test_stem_match_full_form(self, tmp_path: Path) -> None:
-        # On-disk stem `project_project-q2` matches via `stem == needle` branch.
-        pm = _seed(tmp_path)
-        entry = pm.find("project_project-q2")
-        assert entry is not None
-        assert entry.title == "project-q2"
-
-    def test_stem_match_slug_suffix(self, tmp_path: Path) -> None:
-        # Title differs from slug so the title-match loop misses; the
-        # `stem.endswith(f"_{needle}")` branch is the one under test.
-        pm = PersistentMemory(memory_dir=tmp_path)
-        pm.add("My Custom Title", "body", "user", description="d")
-        entry = pm.find("my_custom_title")
-        assert entry is not None
-        assert entry.title == "My Custom Title"
-
-    def test_missing_returns_none(self, tmp_path: Path) -> None:
-        pm = _seed(tmp_path)
-        assert pm.find("nope") is None
-
-    def test_blank_returns_none(self, tmp_path: Path) -> None:
-        pm = _seed(tmp_path)
-        assert pm.find("   ") is None
+def test_list_shows_notes_and_filters_by_kind(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _seed(tmp_path)
+    assert _cmd_setup_memory.cmd_memory_list(memory_dir=tmp_path) == _cmd_common.EXIT_SUCCESS
+    out = capsys.readouterr().out
+    assert "style" in out and "no-leverage" in out and "runbook" in out
+    assert _cmd_setup_memory.cmd_memory_list("rule", memory_dir=tmp_path) == _cmd_common.EXIT_SUCCESS
+    out = capsys.readouterr().out
+    assert "no-leverage" in out and "style" not in out
+    assert _cmd_setup_memory.cmd_memory_list("view", memory_dir=tmp_path) == _cmd_common.EXIT_SUCCESS
+    assert "No notes found kind=view" in capsys.readouterr().out
 
 
-class TestCmdMemoryList:
-    def test_empty_dir_returns_success(self, tmp_path: Path) -> None:
-        assert _cmd_setup_memory.cmd_memory_list(memory_dir=tmp_path) == _cmd_common.EXIT_SUCCESS
-
-    def test_lists_all_entries(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        _seed(tmp_path)
-        rc = _cmd_setup_memory.cmd_memory_list(memory_dir=tmp_path)
-        out = capsys.readouterr().out
-        assert rc == _cmd_common.EXIT_SUCCESS
-        assert "user-style" in out
-        assert "feedback-tests" in out
-        assert "project-q2" in out
-        assert "ref-runbook" in out
-        assert "4 entries" in out
-
-    def test_type_filter(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        _seed(tmp_path)
-        rc = _cmd_setup_memory.cmd_memory_list("feedback", memory_dir=tmp_path)
-        out = capsys.readouterr().out
-        assert rc == _cmd_common.EXIT_SUCCESS
-        assert "feedback-tests" in out
-        assert "user-style" not in out
-        assert "1 entry" in out
-
-    def test_type_filter_with_no_matches(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        PersistentMemory(memory_dir=tmp_path).add("only-user", "x", "user")
-        rc = _cmd_setup_memory.cmd_memory_list("feedback", memory_dir=tmp_path)
-        out = capsys.readouterr().out
-        assert rc == _cmd_common.EXIT_SUCCESS
-        assert "No memory entries found type=feedback" in out
+def test_list_escapes_rich_markup(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    MemoryStore(tmp_path).save("[bold]x[/bold]", "body", "context", description="[red]desc[/red]")
+    assert _cmd_setup_memory.cmd_memory_list(memory_dir=tmp_path) == _cmd_common.EXIT_SUCCESS
+    out = capsys.readouterr().out
+    assert "[bold]x[/bold]" in out and "[red]desc[/red]" in out
 
 
-class TestCmdMemoryShow:
-    def test_shows_full_body(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        _seed(tmp_path)
-        rc = _cmd_setup_memory.cmd_memory_show("user-style", memory_dir=tmp_path)
-        out = capsys.readouterr().out
-        assert rc == _cmd_common.EXIT_SUCCESS
-        assert "user-style" in out
-        assert "Prefer concise replies." in out
-
-    def test_missing_returns_usage_error(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        _seed(tmp_path)
-        rc = _cmd_setup_memory.cmd_memory_show("ghost", memory_dir=tmp_path)
-        out = capsys.readouterr().out
-        assert rc == _cmd_common.EXIT_USAGE_ERROR
-        assert "Memory not found" in out
-
-    def test_resolves_by_slug(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        _seed(tmp_path)
-        rc = _cmd_setup_memory.cmd_memory_show("project_project-q2", memory_dir=tmp_path)
-        out = capsys.readouterr().out
-        assert rc == _cmd_common.EXIT_SUCCESS
-        assert "Q2 focus" in out
-
-    def test_empty_body_renders_placeholder(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        pm = PersistentMemory(memory_dir=tmp_path)
-        pm.add("blank-mem", "", "user", description="empty body")
-        rc = _cmd_setup_memory.cmd_memory_show("blank-mem", memory_dir=tmp_path)
-        out = capsys.readouterr().out
-        assert rc == _cmd_common.EXIT_SUCCESS
-        assert "(empty body)" in out
-
-    def test_rich_markup_in_title_is_escaped(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        # Title containing Rich-like syntax must not be interpreted as markup.
-        pm = PersistentMemory(memory_dir=tmp_path)
-        pm.add("evil[red]title", "ok", "user", description="d")
-        rc = _cmd_setup_memory.cmd_memory_show("evil[red]title", memory_dir=tmp_path)
-        out = capsys.readouterr().out
-        assert rc == _cmd_common.EXIT_SUCCESS
-        assert "evil[red]title" in out
-
-    def test_list_does_not_crash_on_bracketed_description(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-    ) -> None:
-        # Regression: descriptions that look like YAML list literals are parsed
-        # as lists. Without storage-layer coercion, rich.markup.escape() crashed
-        # with TypeError because it only accepts strings.
-        entry_path = tmp_path / "user_yaml-leak.md"
-        entry_path.write_text(
-            "---\nname: yaml-leak\ndescription: [red]inject[/red]\ntype: user\n---\n\nbody\n",
-            encoding="utf-8",
-        )
-        rc = _cmd_setup_memory.cmd_memory_list(memory_dir=tmp_path)
-        out = capsys.readouterr().out
-        assert rc == _cmd_common.EXIT_SUCCESS
-        assert "yaml-leak" in out
+def test_show_note_thesis_and_profile(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    store = _seed(tmp_path)
+    assert _cmd_setup_memory.cmd_memory_show("rule_no-leverage", memory_dir=tmp_path) == _cmd_common.EXIT_SUCCESS
+    assert "Never use leverage." in capsys.readouterr().out
+    store.profile_path.write_text("- Cap 5% per name\n", encoding="utf-8")
+    assert _cmd_setup_memory.cmd_memory_show("profile", memory_dir=tmp_path) == _cmd_common.EXIT_SUCCESS
+    assert "Cap 5% per name" in capsys.readouterr().out
+    (store.theses_dir / "AAPL.md").write_text("---\nsymbol: AAPL\nopened_at: 2026-01-02\n---\n\nthesis body\n", encoding="utf-8")
+    assert _cmd_setup_memory.cmd_memory_show("aapl", memory_dir=tmp_path) == _cmd_common.EXIT_SUCCESS
+    assert "thesis body" in capsys.readouterr().out
+    assert _cmd_setup_memory.cmd_memory_show("missing", memory_dir=tmp_path) == _cmd_common.EXIT_USAGE_ERROR
 
 
-class TestCmdMemorySearch:
-    def test_finds_match(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        _seed(tmp_path)
-        rc = _cmd_setup_memory.cmd_memory_search("execution", memory_dir=tmp_path)
-        out = capsys.readouterr().out
-        assert rc == _cmd_common.EXIT_SUCCESS
-        assert "project-q2" in out
+def test_search_finds_notes_and_journal(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from src.memory import journal
 
-    def test_no_match(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        _seed(tmp_path)
-        rc = _cmd_setup_memory.cmd_memory_search("xyzznope", memory_dir=tmp_path)
-        out = capsys.readouterr().out
-        assert rc == _cmd_common.EXIT_SUCCESS
-        assert "No matches" in out
-
-    def test_limit_respected(self, tmp_path: Path) -> None:
-        pm = PersistentMemory(memory_dir=tmp_path)
-        for i in range(10):
-            pm.add(f"runbook-{i}", "ops runbook content", "reference", description="runbook")
-        results_2 = pm.find_relevant("runbook", max_results=2)
-        results_5 = pm.find_relevant("runbook", max_results=5)
-        assert len(results_2) == 2
-        assert len(results_5) == 5
+    store = _seed(tmp_path)
+    journal.append(store, "Checked the runbook drill", status="success")
+    assert _cmd_setup_memory.cmd_memory_search("runbook", memory_dir=tmp_path) == _cmd_common.EXIT_SUCCESS
+    out = capsys.readouterr().out
+    assert "runbook" in out and "Checked the runbook drill" in out
+    assert _cmd_setup_memory.cmd_memory_search("zzzz", memory_dir=tmp_path) == _cmd_common.EXIT_SUCCESS
+    assert "No matches" in capsys.readouterr().out
 
 
-class TestCmdMemoryForget:
-    def test_removes_with_yes_flag(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        _seed(tmp_path)
-        rc = _cmd_setup_memory.cmd_memory_forget("user-style", yes=True, memory_dir=tmp_path)
-        out = capsys.readouterr().out
-        assert rc == _cmd_common.EXIT_SUCCESS
-        assert "Forgot" in out
-        # File removed from disk
-        remaining = {e.title for e in PersistentMemory(memory_dir=tmp_path).list_entries()}
-        assert "user-style" not in remaining
-        assert "feedback-tests" in remaining
-
-    def test_missing_returns_usage_error(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        _seed(tmp_path)
-        rc = _cmd_setup_memory.cmd_memory_forget("ghost", yes=True, memory_dir=tmp_path)
-        out = capsys.readouterr().out
-        assert rc == _cmd_common.EXIT_USAGE_ERROR
-        assert "Memory not found" in out
-
-    def test_confirmation_declined_keeps_entry(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        _seed(tmp_path)
-        with patch.object(_cmd_common.Confirm, "ask", return_value=False):
-            rc = _cmd_setup_memory.cmd_memory_forget("project-q2", yes=False, memory_dir=tmp_path)
-        out = capsys.readouterr().out
-        # Declining is a successful cancellation, mirroring cmd_init's overwrite prompt.
-        assert rc == _cmd_common.EXIT_SUCCESS
-        assert "Aborted" in out
-        remaining = {e.title for e in PersistentMemory(memory_dir=tmp_path).list_entries()}
-        assert "project-q2" in remaining
-
-    def test_eof_in_non_interactive_context(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        _seed(tmp_path)
-        with patch.object(_cmd_common.Confirm, "ask", side_effect=EOFError):
-            rc = _cmd_setup_memory.cmd_memory_forget("project-q2", yes=False, memory_dir=tmp_path)
-        out = capsys.readouterr().out
-        assert rc == _cmd_common.EXIT_USAGE_ERROR
-        assert "--yes" in out
-
-    def test_remove_failure_returns_run_failed(self, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-        _seed(tmp_path)
-        with patch.object(PersistentMemory, "remove_entry", return_value=False):
-            rc = _cmd_setup_memory.cmd_memory_forget("project-q2", yes=True, memory_dir=tmp_path)
-        out = capsys.readouterr().out
-        assert rc == _cmd_common.EXIT_RUN_FAILED
-        assert "Failed to remove" in out
+def test_forget_deletes_a_user_note_after_confirmation(tmp_path: Path) -> None:
+    store = MemoryStore(tmp_path)
+    store.save("mine", "user text", "rule", source="user")
+    with patch.object(_cmd_common.Confirm, "ask", return_value=False):
+        assert _cmd_setup_memory.cmd_memory_forget("mine", memory_dir=tmp_path) == _cmd_common.EXIT_SUCCESS
+    assert store.find("mine") is not None
+    with patch.object(_cmd_common.Confirm, "ask", side_effect=EOFError):
+        assert _cmd_setup_memory.cmd_memory_forget("mine", memory_dir=tmp_path) == _cmd_common.EXIT_USAGE_ERROR
+    assert _cmd_setup_memory.cmd_memory_forget("mine", yes=True, memory_dir=tmp_path) == _cmd_common.EXIT_SUCCESS
+    assert store.find("mine") is None
+    assert _cmd_setup_memory.cmd_memory_forget("mine", yes=True, memory_dir=tmp_path) == _cmd_common.EXIT_USAGE_ERROR
 
 
-class TestParserWiring:
-    def test_memory_list_parses(self) -> None:
-        parser = _cmd_parser.build_parser()
-        args = parser.parse_args(["memory", "list", "--type", "feedback"])
-        assert args.command == "memory"
-        assert args.memory_command == "list"
-        assert args.memory_type == "feedback"
+def _editor(tmp_path: Path, append: str) -> str:
+    script = tmp_path / "editor.py"
+    script.write_text(f"import sys\nopen(sys.argv[1], 'a', encoding='utf-8').write({append!r})\n", encoding="utf-8")
+    return f"{sys.executable} {script}"
 
-    def test_memory_show_parses(self) -> None:
-        parser = _cmd_parser.build_parser()
-        args = parser.parse_args(["memory", "show", "user-style"])
-        assert args.memory_command == "show"
-        assert args.name == "user-style"
 
-    def test_memory_search_parses(self) -> None:
-        parser = _cmd_parser.build_parser()
-        args = parser.parse_args(["memory", "search", "bitcoin", "--limit", "3"])
-        assert args.memory_command == "search"
-        assert args.query == "bitcoin"
-        assert args.memory_limit == 3
+def test_edit_makes_an_agent_note_the_users(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "memory"
+    store = MemoryStore(root)
+    store.save("view", "Bullish.", "view")
+    monkeypatch.setenv("VISUAL", _editor(tmp_path, "\nMy own words.\n"))
+    assert _cmd_setup_memory.cmd_memory_edit("view", memory_dir=root) == _cmd_common.EXIT_SUCCESS
+    note = store.find("view")
+    assert note.user_owned and "My own words." in note.body
 
-    def test_memory_forget_parses(self) -> None:
-        parser = _cmd_parser.build_parser()
-        args = parser.parse_args(["memory", "forget", "user-style", "-y"])
-        assert args.memory_command == "forget"
-        assert args.name == "user-style"
-        assert args.yes is True
 
-    def test_memory_no_subcommand(self) -> None:
-        parser = _cmd_parser.build_parser()
-        args = parser.parse_args(["memory"])
-        assert args.command == "memory"
-        assert args.memory_command is None
+def test_edit_without_change_keeps_owner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "memory"
+    store = MemoryStore(root)
+    store.save("view", "Bullish.", "view")
+    monkeypatch.setenv("VISUAL", _editor(tmp_path, ""))
+    assert _cmd_setup_memory.cmd_memory_edit("view", memory_dir=root) == _cmd_common.EXIT_SUCCESS
+    assert not store.find("view").user_owned
 
-    def test_memory_invalid_type_rejected(self) -> None:
-        parser = _cmd_parser.build_parser()
-        with pytest.raises(SystemExit):
-            parser.parse_args(["memory", "list", "--type", "garbage"])
+
+def test_edit_profile_creates_user_md(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "memory"
+    monkeypatch.setenv("VISUAL", _editor(tmp_path, "- Never short.\n"))
+    assert _cmd_setup_memory.cmd_memory_edit("profile", memory_dir=root) == _cmd_common.EXIT_SUCCESS
+    assert "Never short." in MemoryStore(root).profile()
+
+
+def test_edit_failing_editor_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "memory"
+    MemoryStore(root).save("view", "Bullish.", "view")
+    monkeypatch.setenv("VISUAL", f"{sys.executable} -c 'raise SystemExit(3)'")
+    assert _cmd_setup_memory.cmd_memory_edit("view", memory_dir=root) == _cmd_common.EXIT_RUN_FAILED
+    assert not MemoryStore(root).find("view").user_owned
+    assert _cmd_setup_memory.cmd_memory_edit("missing", memory_dir=root) == _cmd_common.EXIT_USAGE_ERROR
+
+
+def test_theses_lists_due_reviews(tmp_path: Path, capsys: pytest.CaptureFixture[str],
+                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    store = MemoryStore(tmp_path)
+    assert _cmd_setup_memory.cmd_memory_theses(memory_dir=tmp_path) == _cmd_common.EXIT_SUCCESS
+    assert "No theses yet" in capsys.readouterr().out
+    (store.theses_dir / "AAPL.md").write_text(
+        "---\nsymbol: AAPL\nopened_at: 2026-01-02\nentry_price: 100\nentry_as_of: 2026-01-02\n"
+        "status: open\nsource: agent\n---\n\n## Reason\n\nr\n\n## Invalidation\n\ni\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(_cmd_setup_memory, "utc_today", lambda: date(2026, 4, 10))
+    assert _cmd_setup_memory.cmd_memory_theses(memory_dir=tmp_path) == _cmd_common.EXIT_SUCCESS
+    out = capsys.readouterr().out
+    assert "AAPL" in out and "1M, 3M" in out
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["memory", "list", "--kind", "rule"], {"memory_command": "list", "memory_kind": "rule"}),
+        (["memory", "show", "style"], {"memory_command": "show", "name": "style"}),
+        (["memory", "search", "btc", "--limit", "3"], {"memory_command": "search", "query": "btc", "memory_limit": 3}),
+        (["memory", "forget", "style", "-y"], {"memory_command": "forget", "name": "style", "yes": True}),
+        (["memory", "edit", "profile"], {"memory_command": "edit", "name": "profile"}),
+        (["memory", "theses"], {"memory_command": "theses"}),
+        (["memory"], {"memory_command": None}),
+    ],
+)
+def test_parser_wiring(argv: list[str], expected: dict) -> None:
+    args = _cmd_parser.build_parser().parse_args(argv)
+    assert args.command == "memory"
+    for key, value in expected.items():
+        assert getattr(args, key) == value
+
+
+def test_parser_rejects_unknown_kind() -> None:
+    with pytest.raises(SystemExit):
+        _cmd_parser.build_parser().parse_args(["memory", "list", "--kind", "user"])

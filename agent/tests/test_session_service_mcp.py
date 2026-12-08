@@ -78,7 +78,7 @@ def test_run_with_agent_keeps_event_loop_responsive_during_registry_build(
     monkeypatch.setattr("src.tools.build_registry", _slow_build_registry)
     llm = SimpleNamespace(aclose=AsyncMock())
     monkeypatch.setattr("src.providers.chat.ChatLLM", lambda **kwargs: llm)
-    monkeypatch.setattr("src.memory.persistent.PersistentMemory", lambda: object())
+    monkeypatch.setattr("src.memory.store.MemoryStore", lambda *a, **k: None)
     monkeypatch.setattr("src.agent.runtime.AgentRuntime", _agent_factory)
     monkeypatch.setattr("src.config.loader.load_runtime_agent_config", lambda overrides=None: object())
     monkeypatch.setattr("src.config.loader.sanitize_session_overrides", lambda overrides: dict(overrides))
@@ -116,7 +116,7 @@ def test_registry_failure_closes_attempt_owned_llm(monkeypatch, tmp_path):
     llm = SimpleNamespace(aclose=AsyncMock())
     monkeypatch.setattr("src.providers.chat.ChatLLM", lambda **kwargs: llm)
     monkeypatch.setattr("src.session.service.get_shared_index", lambda: _DummyIndex())
-    monkeypatch.setattr("src.memory.persistent.PersistentMemory", lambda: object())
+    monkeypatch.setattr("src.memory.store.MemoryStore", lambda *a, **k: None)
     monkeypatch.setattr("src.config.loader.load_runtime_agent_config", lambda **kw: object())
     def fail(**kwargs):
         raise RuntimeError("registry construction failed")

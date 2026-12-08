@@ -598,13 +598,11 @@ def test_session_task_cancellation_keeps_provider_until_executor_finishes(tmp_pa
             used_after_close.append(closed.is_set())
             return {"status": "cancelled", "content": "", "reason": "cancelled by user"}
 
-    class _NoMemory:
-        pass
 
     monkeypatch.setattr("src.session.model_selection.chat_llm_for_session", lambda config, **kwargs: _Client())
     monkeypatch.setattr("src.tools.build_registry", lambda **kwargs: ToolRegistry(policy=ToolPolicy.from_config(get_env_config())))
     monkeypatch.setattr("src.agent.runtime.AgentRuntime", _Agent)
-    monkeypatch.setattr("src.memory.persistent.PersistentMemory", _NoMemory)
+    monkeypatch.setattr("src.memory.store.MemoryStore", lambda *a, **k: None)
     monkeypatch.setattr("src.config.loader.load_runtime_agent_config", lambda overrides=None: object())
     monkeypatch.setattr("src.config.loader.sanitize_session_overrides", lambda overrides: dict(overrides))
     service = _service(tmp_path, monkeypatch)

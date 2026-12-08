@@ -44,7 +44,7 @@ from typing import Awaitable, Callable
 #: parameters; the run contract above is what the executor guarantees.
 InternalRunnable = Callable[..., Awaitable[None] | None]
 
-#: Dotted-identifier shape allowlist, e.g. ``memory.consolidate``. Being an
+#: Dotted-identifier shape allowlist, e.g. ``memory.review_theses``. Being an
 #: allowlist (not a denylist) is the point: path separators, ``..``, ``:``,
 #: whitespace and shell metacharacters (``; | & $ < > ( )`` and backtick)
 #: fail the shape check by construction and never reach the dict.
@@ -144,16 +144,15 @@ def is_registered(name: object) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _memory_consolidate() -> None:
-    """Run one scheduled memory-consolidation pass (deferred domain import).
+def _memory_review_theses() -> None:
+    """Review every open investment thesis at its due horizons (deferred domain import).
 
-    Backs the ``memory.consolidate`` key: daily archive-only consolidation,
-    opt-in via ``VT_MEMORY_CONSOLIDATION`` and an honest no-op unless
-    ``VT_MEMORY_GC`` is on too (see :mod:`src.memory.consolidation`).
+    Backs the ``memory.review_theses`` key: daily, through the scheduler; a
+    no-op when no thesis is due (see :mod:`src.memory.theses`).
     """
-    from src.memory.consolidation import consolidate
+    from src.memory.theses import scheduled_review
 
-    consolidate()
+    scheduled_review()
 
 
 def _br_data_run_sync() -> None:
@@ -187,6 +186,6 @@ def _br_data_run_sync() -> None:
 # dispatch-failure path (``failure_kind="dispatch"``).
 # ---------------------------------------------------------------------------
 _INTERNAL_CALLABLES: dict[str, InternalRunnable] = {
-    "memory.consolidate": _memory_consolidate,
+    "memory.review_theses": _memory_review_theses,
     "br_data.run_sync": _br_data_run_sync,
 }

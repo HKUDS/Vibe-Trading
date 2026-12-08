@@ -51,7 +51,7 @@ from src.scheduled_research.proposals import ProposalError
 from src.scheduled_research.store import ScheduledResearchJobStore
 from src.scheduling.system_jobs import SYSTEM_JOB_ID_PREFIX, is_system_job_id
 
-SYSTEM_ID = f"{SYSTEM_JOB_ID_PREFIX}memory-consolidation"
+SYSTEM_ID = f"{SYSTEM_JOB_ID_PREFIX}thesis-review"
 SAMPLE_SLUG = "premarket-brief"
 
 
@@ -92,7 +92,7 @@ def _seed_system_job(store: ScheduledResearchJobStore, job_id: str = SYSTEM_ID) 
     """Insert a system row the way ``ensure_system_jobs`` would."""
     job = ScheduledResearchJob(
         id=job_id,
-        title="Memory consolidation",
+        title="Thesis review",
         prompt="",
         schedule="3600000",
         next_run_at=1_700_000_000_000,
@@ -100,7 +100,7 @@ def _seed_system_job(store: ScheduledResearchJobStore, job_id: str = SYSTEM_ID) 
         created_at=1_700_000_000_000,
         source_type="system",
         executor_kind="internal",
-        internal_callable="memory.consolidate",
+        internal_callable="memory.review_theses",
     )
     store.upsert(job)
     return job
@@ -251,7 +251,7 @@ def test_patch_system_job_returns_400_and_store_unchanged(
     assert _store_bytes(store) == before
     kept = store.get(SYSTEM_ID)
     assert kept is not None
-    assert kept.title == "Memory consolidation"
+    assert kept.title == "Thesis review"
     assert kept.prompt == ""
 
 
@@ -320,7 +320,7 @@ def test_post_ignores_source_type_and_executor_kind_escalation(
             "schedule": "60000",
             "source_type": "system",
             "executor_kind": "internal",
-            "internal_callable": "memory.consolidate",
+            "internal_callable": "memory.review_theses",
         },
     )
 
@@ -436,7 +436,7 @@ def test_commit_refuses_handwritten_proposal_replacing_system_job(
     assert kept is not None
     assert kept.source_type == "system"
     assert kept.prompt == ""
-    assert kept.internal_callable == "memory.consolidate"
+    assert kept.internal_callable == "memory.review_theses"
     on_disk = json.loads(
         (home / "scheduled_research" / "proposals" / f"{proposal_id}.json").read_text(
             encoding="utf-8"
@@ -459,7 +459,7 @@ def test_commit_refuses_handwritten_proposal_minting_new_system_job(
         created_at=1_700_000_000_000,
         source_type="system",
         executor_kind="internal",
-        internal_callable="memory.consolidate",
+        internal_callable="memory.review_theses",
     ).to_dict()
     proposal_id = _write_proposal(
         home, _handwritten_payload("create", job=None, internal_job=internal_job)
@@ -570,7 +570,7 @@ def test_cli_create_rejects_system_id_and_store_untouched(home: Path) -> None:
     assert kept is not None
     assert kept.source_type == "system"
     assert kept.prompt == ""
-    assert kept.internal_callable == "memory.consolidate"
+    assert kept.internal_callable == "memory.review_theses"
 
 
 def test_cli_create_rejects_unsafe_id_and_store_untouched(home: Path) -> None:

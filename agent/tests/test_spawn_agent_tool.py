@@ -267,13 +267,13 @@ def _bound_values(tool: BaseTool) -> list[Any]:
 def test_child_registry_enumeration_has_no_order_path_under_either_shell_configuration(
     tmp_path: Path, include_shell_tools: bool
 ) -> None:
-    from src.memory.persistent import PersistentMemory
+    from src.memory.store import MemoryStore
     from src.tools import build_registry
 
     def parent_callback(name, data):
         return None
 
-    memory = PersistentMemory(memory_dir=tmp_path / "memory")
+    memory = MemoryStore(tmp_path / "memory")
     parent = build_registry(
         policy=ToolPolicy.from_config(get_env_config()),
         include_shell_tools=include_shell_tools,

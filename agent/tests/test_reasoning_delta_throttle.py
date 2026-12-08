@@ -68,10 +68,10 @@ def _build_agent(llm: Any, events: list, tmp_run_dir: Path):
         Configured AgentRuntime instance.
     """
     from src.agent.runtime import AgentRuntime
-    from src.memory.persistent import PersistentMemory
+    from src.memory.store import MemoryStore
     from src.tools import build_registry
 
-    pm = PersistentMemory()
+    pm = MemoryStore()
     agent = AgentRuntime(
         registry=build_registry(policy=ToolPolicy.from_config(get_env_config()), persistent_memory=pm, include_shell_tools=False),
         llm=llm,

@@ -17,7 +17,7 @@ import pytest
 from src.agent.runtime import AgentRuntime
 from src.kernel.progress import emit_progress
 from src.agent.tools import BaseTool, ToolRegistry
-from src.memory.persistent import PersistentMemory
+from src.memory.store import MemoryStore
 from src.kernel.contracts import LLMResponse, ToolCallRequest
 
 
@@ -104,7 +104,7 @@ def test_agent_loop_executes_dsml_textual_tool_call(
     ))
     registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
     registry.register(_EchoProbeTool())
-    memory = PersistentMemory(memory_dir=tmp_path / "memory")
+    memory = MemoryStore(tmp_path / "memory")
     events: list[tuple[str, dict[str, Any]]] = []
     agent = AgentRuntime(
         registry=registry,
@@ -178,7 +178,7 @@ def test_agent_loop_never_releases_tool_call_syntax_as_a_final_answer(
         llm=_chat_llm(_ScriptedStreamingLLM([garbage, garbage])),
         event_callback=lambda event_type, payload: events.append((payload.get("kind", event_type), payload)),
         max_iterations=1,  # the single iteration is the forced-text last one
-        persistent_memory=PersistentMemory(memory_dir=tmp_path / "memory"),
+        persistent_memory=MemoryStore(tmp_path / "memory"),
     )
     agent.memory.run_dir = str(tmp_path / "run")
 
@@ -235,7 +235,7 @@ def test_final_tool_syntax_gets_one_text_only_retry(
         llm=_chat_llm(_ScriptedStreamingLLM(responses)),
         event_callback=lambda kind, payload: events.append((payload.get("kind", kind), payload)),
         max_iterations=max_iterations,
-        persistent_memory=PersistentMemory(memory_dir=tmp_path / "memory"),
+        persistent_memory=MemoryStore(tmp_path / "memory"),
     )
     agent.memory.run_dir = str(tmp_path / "run")
 
@@ -295,7 +295,7 @@ def test_main_tool_syntax_gets_one_correction_with_tools(
     events = []
     agent = AgentRuntime(
         registry=registry, llm=llm, max_iterations=4,
-        persistent_memory=PersistentMemory(memory_dir=tmp_path / "memory"),
+        persistent_memory=MemoryStore(tmp_path / "memory"),
         event_callback=lambda kind, data: events.append(data.get("kind", kind)),
     )
     agent.memory.run_dir = str(tmp_path)
@@ -343,7 +343,7 @@ def test_final_answer_retry_cannot_execute_unoffered_tools(tmp_path: Path) -> No
         llm=llm,
         event_callback=lambda kind, payload: events.append((payload.get("kind", kind), payload)),
         max_iterations=1,
-        persistent_memory=PersistentMemory(memory_dir=tmp_path / "memory"),
+        persistent_memory=MemoryStore(tmp_path / "memory"),
     )
     agent.memory.run_dir = str(tmp_path / "run")
 
@@ -385,7 +385,7 @@ def test_answer_retry_obeys_goal_budget_and_accounts_usage(
         registry=ToolRegistry(policy=ToolPolicy.from_config(get_env_config())),
         llm=llm,
         max_iterations=1,
-        persistent_memory=PersistentMemory(memory_dir=tmp_path / "memory"),
+        persistent_memory=MemoryStore(tmp_path / "memory"),
     )
     agent.memory.run_dir = str(tmp_path / "run")
 
@@ -413,7 +413,7 @@ def test_cancel_after_rejected_answer_prevents_retry(tmp_path: Path) -> None:
         registry=ToolRegistry(policy=ToolPolicy.from_config(get_env_config())),
         llm=llm,
         max_iterations=1,
-        persistent_memory=PersistentMemory(memory_dir=tmp_path / "memory"),
+        persistent_memory=MemoryStore(tmp_path / "memory"),
         event_callback=lambda kind, payload: (
             agent.cancel() if payload.get("kind") == "text.reset" else None
         ),
@@ -438,7 +438,7 @@ def test_protocol_retry_delivers_answer_without_numeric_gate(tmp_path: Path) -> 
         registry=ToolRegistry(policy=ToolPolicy.from_config(get_env_config())),
         llm=llm,
         max_iterations=1,
-        persistent_memory=PersistentMemory(memory_dir=tmp_path / "memory"),
+        persistent_memory=MemoryStore(tmp_path / "memory"),
     )
     agent.memory.run_dir = str(tmp_path / "run")
 
@@ -499,7 +499,7 @@ def test_native_tool_call_tokens_are_never_released_as_the_answer(
         llm=_chat_llm(_ScriptedStreamingLLM(responses)),
         event_callback=lambda kind, payload: events.append((payload.get("kind", kind), payload)),
         max_iterations=2,
-        persistent_memory=PersistentMemory(memory_dir=tmp_path / "memory"),
+        persistent_memory=MemoryStore(tmp_path / "memory"),
     )
     agent.memory.run_dir = str(tmp_path / "run")
 

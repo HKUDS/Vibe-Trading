@@ -148,7 +148,7 @@ def test_real_import_paths_are_rejected_when_not_registered(clean_registry, name
         "a\nb",
         "a\tb",
         "os.system; ls",
-        "memory.consolidate --force",
+        "memory.review_theses --force",
     ],
 )
 def test_malformed_names_are_rejected_before_any_lookup(clean_registry, name: str) -> None:
@@ -182,7 +182,7 @@ def test_register_rejects_malformed_names_and_non_callables(clean_registry) -> N
     with pytest.raises(InternalCallableError):
         register_internal("", _fake_sync)
     with pytest.raises(TypeError):
-        register_internal("test.not_callable", "src.memory.consolidate")  # type: ignore[arg-type]
+        register_internal("test.not_callable", "src.memory.review_theses")  # type: ignore[arg-type]
     assert list_internal() == () or "test.not_callable" not in list_internal()
 
 

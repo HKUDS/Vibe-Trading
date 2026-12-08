@@ -94,12 +94,12 @@ class SessionAgentFactory:
         from src.session.model_selection import chat_llm_for_session
         from src.agent.runtime import AgentRuntime
         from src.product.resources.memory import WorkspaceMemory
-        from src.memory.persistent import PersistentMemory
+        from src.memory.store import MemoryStore
         from src.config.loader import load_runtime_agent_config, sanitize_session_overrides
 
         llm = chat_llm_for_session(session_config, policy=self.policy)
         try:
-            pm = PersistentMemory()
+            pm = MemoryStore()
 
             session_id = attempt.session_id
             attempt_id = attempt.attempt_id

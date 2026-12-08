@@ -95,30 +95,24 @@ class TestSystemPromptCacheStability:
         assert "current-date-time:" in content
         assert content.endswith("analyze AAPL")
 
-    def test_state_envelope_sits_before_recalled_memories(self) -> None:
-        class _Recall:
-            title = "prefers conciseness"
-            memory_type = "preference"
-            body = "keep answers short"
+    def test_state_envelope_sits_before_recalled_memories(self, tmp_path) -> None:
+        from src.memory.store import MemoryStore
 
-        class _PersistentMemory:
-            snapshot = None
-
-            def find_relevant(self, query: str, max_results: int = 3):
-                return [_Recall()]
+        store = MemoryStore(tmp_path / "memory")
+        store.save("prefers conciseness", "keep answers short", "preference", symbols=["AAPL"])
 
         m = WorkspaceMemory()
         m.run_dir = "/runs/x"
-        builder = ContextBuilder(ToolRegistry(policy=ToolPolicy.from_config(get_env_config())), m, persistent_memory=_PersistentMemory())
+        builder = ContextBuilder(ToolRegistry(policy=ToolPolicy.from_config(get_env_config())), m, persistent_memory=store)
 
         user = builder.build_messages("analyze AAPL")[-1]["content"]
 
         # Both envelopes ride the same user message; order between them does
         # not matter, but both must precede the raw user text.
         assert "<agent-state>" in user
-        assert "<recalled-memories>" in user
+        assert "<recalled-memories" in user
         assert user.index("<agent-state>") < user.index("analyze AAPL")
-        assert user.index("<recalled-memories>") < user.index("analyze AAPL")
+        assert user.index("<recalled-memories") < user.index("analyze AAPL")
 
     def test_state_envelope_stays_outside_user_message_tags(self) -> None:
         """loop.py may wrap the raw text in <user-message> tags (goal context).

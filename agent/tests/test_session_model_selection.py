@@ -239,7 +239,7 @@ def test_concurrent_sessions_each_reach_their_own_model(server_settings, monkeyp
     monkeypatch.setattr("src.providers.request_guards._build_http_clients", _mock_clients)
     monkeypatch.setattr("src.session.service.get_shared_index", lambda: _DummyIndex())
     monkeypatch.setattr("src.tools.build_registry", lambda **kwargs: object())
-    monkeypatch.setattr("src.memory.persistent.PersistentMemory", lambda: object())
+    monkeypatch.setattr("src.memory.store.MemoryStore", lambda *a, **k: None)
     monkeypatch.setattr("src.agent.runtime.AgentRuntime", _OneCallLoop)
     monkeypatch.setattr("src.config.loader.load_runtime_agent_config", lambda overrides=None: object())
     monkeypatch.setattr(
@@ -722,7 +722,7 @@ def test_cli_turn_with_an_unusable_session_model_fails_without_raising(server_se
     session = Session(title="cli", config={SESSION_CONFIG_KEY: {"provider": "groq", "model": "llama-a"}})
     store.create_session(session)
     monkeypatch.setattr(_cmd_common, "SESSIONS_DIR", tmp_path / "sessions")
-    monkeypatch.setattr("src.memory.persistent.PersistentMemory", lambda: object())
+    monkeypatch.setattr("src.memory.store.MemoryStore", lambda *a, **k: None)
 
     def _no_registry(**kwargs):
         raise AssertionError("a turn whose model is unusable must not build the tool registry")

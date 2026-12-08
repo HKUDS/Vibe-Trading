@@ -1,4 +1,4 @@
-"""Remember tool: LLM-initiated persistent memory operations (save / recall / forget / reinforce)."""
+"""Remember tool: the model's access to cross-session memory."""
 
 from __future__ import annotations
 
@@ -6,185 +6,168 @@ import json
 from typing import Any
 
 from src.agent.tools import BaseTool
-from src.memory.lifecycle import MemoryLifecycle
-from src.memory.persistent import PersistentMemory
+from src.memory import journal
+from src.memory.recall import mentioned_symbols, relevant_notes
+from src.memory.store import KINDS, MemoryRefused, MemoryStore, utc_now
+from src.memory.theses import get_thesis, list_theses, review_theses, save_thesis
 
 
 class RememberTool(BaseTool):
-    """Save, recall, or forget cross-session memories.
-
-    Memories persist to ~/.vibe-trading/memory/ and survive across sessions.
-    """
+    """Save, recall and forget notes; open and review investment theses."""
 
     name = "remember"
     description = (
-        "Save, recall, forget or reinforce persistent cross-session memory. save: store user "
-        "preferences, strategy insights, or project context. recall: search past memories by "
-        "keyword. forget: remove a memory by title or filename stem. reinforce: provide quality "
-        "feedback on a memory."
+        "Cross-session memory. save: store a preference, rule, fact, view or context note. "
+        "thesis: open or update an investment thesis on one instrument (entry price is fetched, never given). "
+        "review: compute due fixed-horizon reviews of theses. recall: search notes, theses and the journal. "
+        "forget: delete a note you saved. Notes and theses the user wrote are read-only."
     )
-    catalog_summary = (
-        "Save and recall user preferences and project context that persist across sessions; for "
-        "past chats use session_search."
-    )
+    catalog_summary = "Save or recall cross-session notes and investment theses; for past chats use session_search."
     is_readonly = False
-    # Mutates ~/.vibe-trading/memory/, not the workspace/run_dir a readonly
-    # tool's cached result might describe -- an interleaved remember() call
-    # must not force unrelated readonly results to be re-fetched.
+    # Mutates the memory directory, not the workspace a readonly result describes.
     invalidates_readonly_cache = False
     parameters = {
         "type": "object",
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["save", "recall", "forget", "reinforce"],
-                "description": "save | recall | forget | reinforce",
+                "enum": ["save", "thesis", "review", "recall", "forget"],
+                "description": "save | thesis | review | recall | forget",
             },
-            "title": {
+            "name": {"type": "string", "description": "Note name (save, forget)"},
+            "content": {"type": "string", "description": "Note text (save)"},
+            "kind": {
                 "type": "string",
-                "description": "Memory title (save), or title/filename stem (forget)",
-            },
-            "content": {
-                "type": "string",
-                "description": "Memory content (for save)",
-            },
-            "memory_type": {
-                "type": "string",
-                "enum": ["user", "feedback", "project", "reference"],
+                "enum": list(KINDS),
                 "description": (
-                    "Memory category (save: default project; forget: needed only when the "
-                    "title exists under more than one category)"
+                    "Note kind (save; forget only when a name is shared). preference/rule/context never go "
+                    "stale; fact and view are flagged for re-checking after their shelf life."
                 ),
             },
-            "query": {
-                "type": "string",
-                "description": "Search query (for recall)",
+            "description": {"type": "string", "description": "One-line index hook (save; default: first sentence)"},
+            # Not ``symbols``: the identity gate guards arguments that fetch an instrument's
+            # data, and a note's instruments are recall tags only. ``symbol`` (thesis) fetches
+            # prices and stays gated.
+            "instruments": {
+                "type": "array",
+                "items": {"type": "string", "description": "Instrument symbol"},
+                "description": "Instruments a note is about, used to recall it when they are named (save)",
             },
-            "event": {
-                "type": "string",
-                "enum": ["task_success", "task_failure", "user_confirm", "user_reject"],
-                "description": "Feedback event type (for reinforce)",
-            },
-            "source": {
-                "type": "string",
-                "enum": ["user", "system"],
-                "description": "Feedback source: user (full confidence) or system (discounted). Default: system",
-            },
+            "symbol": {"type": "string", "description": "Instrument (thesis, review)"},
+            "reason": {"type": "string", "description": "Why the view is held (thesis)"},
+            "invalidation": {"type": "string", "description": "What would prove it wrong (thesis)"},
+            "status": {"type": "string", "enum": ["open", "closed"], "description": "Thesis status (thesis)"},
+            "query": {"type": "string", "description": "Search text (recall)"},
         },
         "required": ["action"],
     }
     repeatable = True
 
-    def __init__(self, memory: PersistentMemory | None = None) -> None:
+    def __init__(self, memory: MemoryStore | None = None) -> None:
         """Initialize RememberTool.
 
         Args:
-            memory: PersistentMemory instance (auto-created if omitted).
+            memory: Memory store (created on first use when omitted).
         """
-        self._memory = memory or PersistentMemory()
-        self._lifecycle = MemoryLifecycle(self._memory)
+        self._memory = memory
+
+    @property
+    def memory(self) -> MemoryStore:
+        """The memory store, created on first use."""
+        if self._memory is None:
+            self._memory = MemoryStore()
+        return self._memory
 
     def execute(self, **kwargs: Any) -> str:
-        """Execute a memory action.
+        """Run one memory action.
 
         Args:
-            **kwargs: Must include action; other params depend on action.
+            **kwargs: ``action`` plus the fields that action uses.
 
         Returns:
             JSON result string.
         """
-        action = kwargs.get("action", "save")
-
-        if action == "save":
-            return self._save(kwargs)
-        if action == "recall":
-            return self._recall(kwargs)
-        if action == "forget":
-            return self._forget(kwargs)
-        if action == "reinforce":
-            return self._reinforce(kwargs)
-        return json.dumps({"status": "error", "error": f"Unknown action: {action}"})
+        action = kwargs.get("action")
+        handler = {
+            "save": self._save, "thesis": self._thesis, "review": self._review,
+            "recall": self._recall, "forget": self._forget,
+        }.get(action)
+        if handler is None:
+            return _error(f"Unknown action: {action}")
+        try:
+            return handler(kwargs)
+        except MemoryRefused as exc:
+            return json.dumps({"status": "refused", "error": str(exc)}, ensure_ascii=False)
+        except ValueError as exc:
+            return _error(str(exc))
 
     def _save(self, kwargs: dict) -> str:
-        title = kwargs.get("title", "")
-        content = kwargs.get("content", "")
-        if not title or not content:
-            return json.dumps(
-                {"status": "error", "error": "title and content required"}
-            )
-        memory_type = kwargs.get("memory_type", "project")
-        try:
-            path = self._memory.add(title, content, memory_type, description=title)
-        except ValueError as exc:
-            return json.dumps({"status": "error", "error": str(exc)})
-        if path is None:
-            return json.dumps(
-                {
-                    "status": "skipped",
-                    "message": f"Duplicate write blocked for: {title}",
-                }
-            )
-        return json.dumps(
-            {"status": "ok", "message": f"Saved: {title}", "path": str(path)}
+        from src.providers.session_context import current_llm_session_id
+
+        path = self.memory.save(
+            str(kwargs.get("name") or ""), str(kwargs.get("content") or ""), str(kwargs.get("kind") or "context"),
+            description=str(kwargs.get("description") or ""), symbols=kwargs.get("instruments") or (),
+            session_id=current_llm_session_id(),
+        )
+        return _ok(f"Saved: {kwargs.get('name')}", path=str(path))
+
+    def _thesis(self, kwargs: dict) -> str:
+        from src.providers.session_context import current_llm_session_id
+
+        thesis = save_thesis(
+            self.memory, str(kwargs.get("symbol") or ""), str(kwargs.get("reason") or ""),
+            str(kwargs.get("invalidation") or ""), status=kwargs.get("status"),
+            session_id=current_llm_session_id(),
+        )
+        return _ok(
+            f"Thesis saved: {thesis.symbol}", symbol=thesis.symbol, opened_at=thesis.opened_at.isoformat(),
+            entry_price=thesis.entry_price, entry_as_of=thesis.entry_as_of, benchmark=thesis.benchmark,
+            thesis_status=thesis.status,
         )
 
+    def _review(self, kwargs: dict) -> str:
+        symbol = kwargs.get("symbol") or None
+        if symbol and get_thesis(self.memory, symbol) is None:
+            return _error(f"No thesis for {symbol}")
+        rows = review_theses(self.memory, symbol)
+        return _ok(f"{len(rows)} review row(s) written", rows=rows)
+
     def _recall(self, kwargs: dict) -> str:
-        query = kwargs.get("query", "")
+        query = str(kwargs.get("query") or "").strip()
         if not query:
-            return json.dumps({"status": "error", "error": "query required"})
-        entries = self._memory.find_relevant(query)
-        # Track access for each recalled entry so importance decay
-        # reflects actual usage patterns.
-        for e in entries:
-            self._lifecycle.track_access(e)
-        results = [
-            {"title": e.title, "type": e.memory_type, "content": e.body[:2000]}
-            for e in entries
+            return _error("query required")
+        today = utc_now().date()
+        theses = {t.symbol: t for t in list_theses(self.memory)}
+        known = set(theses) | {s for n in self.memory.notes() for s in n.symbols}
+        named = mentioned_symbols(query, known)
+        notes = [
+            {
+                "name": n.name, "kind": n.kind, "saved": n.updated_at.date().isoformat(), "by": n.source,
+                "inputs": list(n.inputs), "stale": n.stale(today), "content": n.body[:2000],
+            }
+            for n in relevant_notes(self.memory, query, named, count=5)
         ]
-
-        from src.config.accessor import get_env_config
-        if get_env_config().memory.links_enabled:
-            try:
-                from src.memory.semantic_links import SemanticLinker
-                linker = SemanticLinker(self._memory._dir)
-                for i, e in enumerate(entries):
-                    relations = linker.load_relations(e.path)
-                    if relations:
-                        results[i]["related"] = [
-                            {"target": t, "score": round(s, 2)} for t, s in relations[:3]
-                        ]
-            except Exception:
-                pass
-
-        return json.dumps(
-            {"status": "ok", "count": len(results), "memories": results},
-            ensure_ascii=False,
+        return _ok(
+            f"{len(notes)} note(s)", notes=notes,
+            theses=[theses[s].recall_text(today, 10) for s in sorted(named) if s in theses],
+            journal=journal.search(self.memory, query),
+            reminder="Memory is not evidence: re-fetch any figure before using it.",
         )
 
     def _forget(self, kwargs: dict) -> str:
-        title = kwargs.get("title", "")
-        if not title:
-            return json.dumps({"status": "error", "error": "title required"})
-        try:
-            removed = self._memory.remove(title, kwargs.get("memory_type"))
-        except ValueError as exc:
-            return json.dumps({"status": "error", "error": str(exc)})
-        msg = f"Removed: {title}" if removed else f"Not found: {title}"
-        return json.dumps({"status": "ok" if removed else "not_found", "message": msg})
+        name = str(kwargs.get("name") or "")
+        if not name:
+            return _error("name required")
+        note = self.memory.find(name, kwargs.get("kind"))
+        if note is None:
+            return json.dumps({"status": "not_found", "message": f"Not found: {name}"}, ensure_ascii=False)
+        self.memory.forget(note)
+        return _ok(f"Removed: {note.name}")
 
-    def _reinforce(self, kwargs: dict) -> str:
-        title = kwargs.get("title", "")
-        event = kwargs.get("event", "")
-        if not title or not event:
-            return json.dumps({"status": "error", "error": "title and event required"})
-        source = kwargs.get("source", "system")
-        if source not in ("user", "system"):
-            source = "system"
-        success = self._lifecycle.reinforce(title, event, source)
-        if success:
-            return json.dumps(
-                {"status": "ok", "message": f"Reinforced: {title} ({event})"}
-            )
-        return json.dumps(
-            {"status": "skipped", "message": f"Reinforce skipped for: {title}"}
-        )
+
+def _ok(message: str, **fields: Any) -> str:
+    return json.dumps({"status": "ok", "message": message, **fields}, ensure_ascii=False)
+
+
+def _error(message: str) -> str:
+    return json.dumps({"status": "error", "error": message}, ensure_ascii=False)

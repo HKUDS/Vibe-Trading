@@ -127,7 +127,7 @@ def test_discovery_sees_inline_runtime_root_children() -> None:
     """Guard the guard for the inline-join scan."""
     names = _runtime_root_children()
 
-    assert {"memory_index.db", "strategies", "shadow_reports", "paper-trading"} <= set(names)
+    assert {"memory", "strategies", "shadow_reports", "paper-trading"} <= set(names)
 
 
 def test_every_direct_runtime_root_child_is_gitignored() -> None:

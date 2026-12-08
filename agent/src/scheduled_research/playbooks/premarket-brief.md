@@ -32,6 +32,11 @@ If the watch list above is empty or says none is configured, skip the
 per-symbol section entirely and say so in one line rather than inventing a
 list of symbols.
 
+Also read the user's standing rules (their profile) and any open investment
+thesis saved in memory for a watch-list symbol. A thesis is the user's
+context, not this run's data: its entry price and review rows never stand in
+for a figure retrieved today.
+
 ## Data to gather
 
 1. Closing level and percentage change of the major equity indices whose
@@ -84,7 +89,8 @@ Markdown, in this order:
 2. `## What changed overnight` — at most five bullets, each tied to a dated
    headline.
 3. `## Watch list` — one line per symbol: last close, 5-day change, volume vs
-   average, and any dated news naming it.
+   average, and any dated news naming it. For a symbol with an open thesis,
+   add whether today's evidence touches the thesis's invalidation condition.
 4. `## On today's calendar` — scheduled releases and events, with local times.
 5. `## Data gaps` — always present; write `none` when nothing was missing.
 6. `## Verdict` — the machine-readable tail, and the only section

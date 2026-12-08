@@ -50,13 +50,6 @@ class _DummyIndex:
         del session_id, role, content
 
 
-class _NoMemory:
-    snapshot = ""
-
-    def find_relevant(self, *args: Any, **kwargs: Any) -> list:
-        del args, kwargs
-        return []
-
 
 class _MarketTool(BaseTool):
     name = "get_market_data"
@@ -152,7 +145,7 @@ def _service(tmp_path: Path, monkeypatch, registry_factory, llm) -> SessionServi
     monkeypatch.setattr("src.session.service.get_shared_index", lambda: _DummyIndex())
     monkeypatch.setattr("src.tools.build_registry", lambda **kwargs: registry_factory())
     monkeypatch.setattr("src.providers.chat.ChatLLM", lambda **kwargs: llm)
-    monkeypatch.setattr("src.memory.persistent.PersistentMemory", _NoMemory)
+    monkeypatch.setattr("src.memory.store.MemoryStore", lambda *a, **k: None)
     monkeypatch.setattr("src.config.loader.load_runtime_agent_config", lambda overrides=None: object())
     monkeypatch.setattr("src.config.loader.sanitize_session_overrides", lambda overrides: dict(overrides))
     return _restart(tmp_path)

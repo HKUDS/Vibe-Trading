@@ -31,7 +31,7 @@ from src.config.paths import get_runs_dir as get_runs_dir, get_sessions_dir as g
 from cli._version import __version__ as _VERSION  # noqa: F401 - command version
 from src.providers.registry import setup_choices as setup_choices
 from src.config.dotenv import render_env as _render_env_content  # noqa: F401 - setup dependency
-from src.memory.persistent import MEMORY_TYPES as MEMORY_TYPES
+from src.memory.store import KINDS as MEMORY_KINDS
 for _s in ('stdout', 'stderr'):
     _r = getattr(getattr(sys, _s, None), 'reconfigure', None)
     if callable(_r):
@@ -55,8 +55,8 @@ _AGENT_STYLES = ['cyan', 'magenta', 'green', 'yellow', 'blue', 'bright_red', 'br
 _agent_color_map: dict[str, str] = {}
 _INIT_ENV_PATH = Path.home() / '.vibe-trading' / '.env'
 _PROVIDER_CHOICES = setup_choices()
-_MEMORY_TYPE_STYLES = {'user': 'cyan', 'feedback': 'yellow', 'project': 'green', 'reference': 'magenta'}
-assert set(_MEMORY_TYPE_STYLES) == set(MEMORY_TYPES), f'MEMORY_TYPES vs _MEMORY_TYPE_STYLES drift: types={sorted(MEMORY_TYPES)}, styles={sorted(_MEMORY_TYPE_STYLES)}'
+_MEMORY_KIND_STYLES = {'preference': 'cyan', 'rule': 'yellow', 'fact': 'magenta', 'view': 'blue', 'context': 'green'}
+assert set(_MEMORY_KIND_STYLES) == set(MEMORY_KINDS), f'KINDS vs _MEMORY_KIND_STYLES drift: kinds={sorted(MEMORY_KINDS)}, styles={sorted(_MEMORY_KIND_STYLES)}'
 
 #: Lock owner for one-shot session commands (/fork, /compact) in the CLI.
 CLI_SESSION_COMMAND_OWNER = "the CLI session command"

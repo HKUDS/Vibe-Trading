@@ -4787,7 +4787,9 @@
      "list",
      "show",
      "search",
-     "forget"
+     "forget",
+     "edit",
+     "theses"
     ],
     "const": "None",
     "default": "None",
@@ -4820,7 +4822,60 @@
     "title": "options"
    }
   ],
-  "help": "Inspect persistent memory"
+  "help": "Inspect and edit cross-session memory"
+ },
+ "/memory/edit": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "name",
+    "help": "`profile`, a note name or a thesis symbol",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "name"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Edit `profile`, a note or a thesis in $EDITOR"
  },
  "/memory/forget": {
   "arguments": [
@@ -4845,7 +4900,7 @@
     "const": "None",
     "default": "None",
     "dest": "name",
-    "help": "Memory title or filename stem",
+    "help": "Note name or filename stem",
     "kind": "_StoreAction",
     "metavar": null,
     "nargs": null,
@@ -4890,7 +4945,7 @@
     "title": "options"
    }
   ],
-  "help": "Remove a memory entry"
+  "help": "Delete a note"
  },
  "/memory/list": {
   "arguments": [
@@ -4912,20 +4967,21 @@
    },
    {
     "choices": [
-     "user",
-     "feedback",
-     "project",
-     "reference"
+     "preference",
+     "rule",
+     "fact",
+     "view",
+     "context"
     ],
     "const": "None",
     "default": "None",
-    "dest": "memory_type",
-    "help": "Filter by memory type",
+    "dest": "memory_kind",
+    "help": "Filter by note kind",
     "kind": "_StoreAction",
     "metavar": null,
     "nargs": null,
     "option_strings": [
-     "--type"
+     "--kind"
     ],
     "required": false,
     "type": null
@@ -4944,12 +5000,12 @@
     "description": null,
     "dests": [
      "help",
-     "memory_type"
+     "memory_kind"
     ],
     "title": "options"
    }
   ],
-  "help": "List memory entries"
+  "help": "List notes"
  },
  "/memory/search": {
   "arguments": [
@@ -5018,7 +5074,7 @@
     "title": "options"
    }
   ],
-  "help": "Recall memories for a query"
+  "help": "Search notes and the journal"
  },
  "/memory/show": {
   "arguments": [
@@ -5043,7 +5099,7 @@
     "const": "None",
     "default": "None",
     "dest": "name",
-    "help": "Memory title or filename stem",
+    "help": "Note name, thesis symbol or `profile`",
     "kind": "_StoreAction",
     "metavar": null,
     "nargs": null,
@@ -5071,7 +5127,45 @@
     "title": "options"
    }
   ],
-  "help": "Show a memory entry"
+  "help": "Show a note, a thesis (by symbol) or `profile`"
+ },
+ "/memory/theses": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "List investment theses and their reviews"
  },
  "/paper": {
   "arguments": [

@@ -22,8 +22,46 @@ This project adheres to [Semantic Versioning](https://semver.org/).
   `package.json`, which the new package no longer exports.
 - CI: docker/login-action 4.8.0.
 
+### Changed
+
+- **Memory is rebuilt around the user and their investment theses.** Everything
+  lives in `~/.vibe-trading/memory/` as plain files:
+  - `USER.md`, your profile and standing rules. Only you edit it
+    (`vibe-trading memory edit profile`); every session reads it.
+  - `notes/`: preferences, rules, facts, views and context. Each note records
+    who saved it, in which session, and which tools ran before it was saved.
+    Facts are flagged STALE after 90 days and views after 30.
+  - `theses/`: one file per instrument. The entry price is fetched, never
+    typed by the model. Reviews at 1, 3 and 6 months use only closes up to the
+    review date, against the market's default benchmark, and each row is
+    written once.
+  - `journal/`: one line per finished turn. A new session sees the last few
+    lines.
+
+  Notes and theses you wrote or edited are read-only to the agent. Text that
+  looks like a credential or a card number is refused. Recalled memory reaches
+  the model in the user message under a "not evidence" header; the profile and
+  index stay in the cached system prompt. The scheduled job
+  `system:thesis-review` (weekdays 22:30 UTC) writes due reviews, and the
+  pre-market brief and portfolio checkup playbooks read your rules and open
+  theses. New CLI commands: `vibe-trading memory edit` and
+  `vibe-trading memory theses`; `memory list --type` is now `--kind`.
+
+  Existing notes are moved on first start. The originals are copied to
+  `memory/archive/pre-20261209/`. A note carrying the old `remember` tool's
+  `quality_score` stamp stays the agent's; any other note, including one an
+  older release wrote without that stamp, becomes yours and read-only to the
+  agent.
+
 ### Removed
 
+- Removed the memory lifecycle layer: quality scoring, decay, garbage
+  collection, the type subdirectories, semantic links, compression, the FTS
+  index (`memory_index.db`, no longer written) and the
+  `system:memory-consolidation` job, which is cancelled at startup. The
+  `VT_MEMORY*` variables are ignored. Recall over a few thousand notes stays
+  fast without the index: parsed notes are cached by file modification time
+  (5,000 notes: about 220 ms for the first recall, about 60 ms after that).
 - Removed the mootdx A-share loader and skill. For old configurations using
   `source: "mootdx"`, choose `source: "auto"` or an explicit source such as
   `tencent`. The default A-share source order is unchanged.

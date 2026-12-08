@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 import json
 
-from src.memory.persistent import PersistentMemory
+from src.memory.store import MemoryStore
 from src.quantlib.crossvalidation import detect_boundary_leakage, group_purged_kfold_splits
 from src.shadow_account.extractor import _compute_rsi as extracted_rsi
 from src.shadow_account.scanner import _compute_rsi as scanned_rsi
@@ -48,32 +48,34 @@ def test_group_embargo_starts_after_the_test_label_horizon():
     assert first.embargoed == 2
 
 
-@pytest.mark.parametrize("name", ["project_q2_planning", "q2_planning", " Q2 Planning "])
+@pytest.mark.parametrize("name", ["context_q2_planning", "q2_planning", " Q2 Planning "])
 def test_memory_forget_resolves_the_same_trimmed_names_as_find(tmp_path, name):
-    memory = PersistentMemory(memory_dir=tmp_path)
-    memory.add("Q2 Planning", "planning notes", "project")
-    assert memory.find(name) is not None
-    assert memory.remove(name)
-    assert memory.list_entries() == []
+    memory = MemoryStore(tmp_path)
+    memory.save("Q2 Planning", "planning notes", "context")
+    note = memory.find(name)
+    assert note is not None
+    memory.forget(note)
+    assert memory.notes() == []
 
 
 def test_memory_forget_ambiguous_stem_preserves_both_entries(tmp_path):
-    memory = PersistentMemory(memory_dir=tmp_path)
-    memory.add("Q2 Planning", "project notes", "project")
-    memory.add("Q2 Planning", "feedback notes", "feedback")
-    with pytest.raises(ValueError, match="memory_type"):
-        memory.remove("q2_planning")
-    assert len(memory.list_entries()) == 2
-    assert memory.remove("q2_planning", memory_type="project")
-    assert memory.find("feedback_q2_planning") is not None
+    memory = MemoryStore(tmp_path)
+    memory.save("Q2 Planning", "project notes", "context")
+    memory.save("Q2 Planning", "feedback notes", "rule")
+    with pytest.raises(ValueError, match="give its kind"):
+        memory.find("q2_planning")
+    result = json.loads(RememberTool(memory=memory).execute(action="forget", name="q2_planning"))
+    assert result["status"] == "error" and len(memory.notes()) == 2
+    memory.forget(memory.find("q2_planning", "context"))
+    assert memory.find("rule_q2_planning") is not None
 
 
 def test_remember_tool_forgets_by_filename_stem(tmp_path):
-    memory = PersistentMemory(memory_dir=tmp_path)
-    memory.add("Q2 Planning", "project notes", "project")
-    result = json.loads(RememberTool(memory=memory).execute(action="forget", title="project_q2_planning"))
+    memory = MemoryStore(tmp_path)
+    memory.save("Q2 Planning", "project notes", "context")
+    result = json.loads(RememberTool(memory=memory).execute(action="forget", name="context_q2_planning"))
     assert result["status"] == "ok"
-    assert memory.list_entries() == []
+    assert memory.notes() == []
 
 
 def test_shadow_rsi_keeps_positional_warmup_with_duplicate_index_labels():

@@ -48,8 +48,7 @@ from src.scheduled_research.store import ScheduledResearchJobStore
 from src.scheduling import system_jobs
 
 _SCHEDULER_ENV = "VIBE_TRADING_ENABLE_SCHEDULER"
-_MEMORY_JOB_ENV = "VT_MEMORY_CONSOLIDATION"
-_MEMORY_JOB_ID = "system:memory-consolidation"
+_MEMORY_JOB_ID = "system:thesis-review"
 
 
 @pytest.fixture
@@ -65,13 +64,12 @@ def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ScheduledResearchJ
 def env_flags(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
     """Drive the real config path: set env vars, reset the cached config.
 
-    Starts from a known flag-off baseline (master scheduler, both system-job
+    Starts from a known flag-off baseline (master scheduler, the BR sync system-job
     spec flags, channel auto-start) so a developer's shell environment can
     never leak into an assertion, and restores the config cache afterwards.
     """
     for name in (
         _SCHEDULER_ENV,
-        _MEMORY_JOB_ENV,
         "VIBE_BR_SYNC_ENABLED",
         "VIBE_TRADING_CHANNELS_AUTO_START",
     ):
@@ -327,7 +325,7 @@ def test_ensure_system_jobs_runs_before_executor_start(
     store: ScheduledResearchJobStore, monkeypatch: pytest.MonkeyPatch, env_flags: Callable[..., None]
 ) -> None:
     """Ordering spy on the real production call path (flag on, spec on)."""
-    env_flags(**{_SCHEDULER_ENV: "1", _MEMORY_JOB_ENV: "1"})
+    env_flags(**{_SCHEDULER_ENV: "1"})
     calls: list[str] = []
     real_ensure = system_jobs.ensure_system_jobs
 
@@ -357,7 +355,7 @@ def test_flag_on_lifespan_seeds_system_jobs_before_first_tick(
     contract (i). The seeded cron job's next fire is a future slot, so the
     tick must not dispatch anything.
     """
-    env_flags(**{_SCHEDULER_ENV: "1", _MEMORY_JOB_ENV: "1"})
+    env_flags(**{_SCHEDULER_ENV: "1"})
     monkeypatch.setattr("src.preflight.run_preflight", lambda *_a, **_k: None)
     monkeypatch.setattr("src.config.migrate.migrate_legacy_state", lambda *_a, **_k: None)
     monkeypatch.delenv("API_AUTH_KEY", raising=False)

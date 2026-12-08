@@ -45,13 +45,6 @@ class _DummyIndex:
         del session_id, role, content
 
 
-class _NoMemory:
-    snapshot = ""
-
-    def find_relevant(self, *args: Any, **kwargs: Any) -> list:
-        del args, kwargs
-        return []
-
 
 class _LookupTool(BaseTool):
     name = "lookup"
@@ -127,7 +120,7 @@ class _Harness:
         monkeypatch.setattr("src.session.service.get_shared_index", lambda: _DummyIndex())
         monkeypatch.setattr("src.tools.build_registry", build_registry)
         monkeypatch.setattr("src.providers.chat.ChatLLM", lambda **kwargs: self.llm)
-        monkeypatch.setattr("src.memory.persistent.PersistentMemory", _NoMemory)
+        monkeypatch.setattr("src.memory.store.MemoryStore", lambda *a, **k: None)
         monkeypatch.setattr("src.config.loader.load_runtime_agent_config", lambda overrides=None: object())
         monkeypatch.setattr("src.config.loader.sanitize_session_overrides", lambda overrides: dict(overrides))
         self.service = self.restart()

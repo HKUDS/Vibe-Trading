@@ -350,7 +350,7 @@ BR_JOB_ID = "system:br-data-sync"
 
 
 def _set_env(monkeypatch, **vars):
-    """setenv + config-cache reset (T8's test_memory_consolidation_job pattern)."""
+    """setenv + config-cache reset."""
     for key, value in vars.items():
         monkeypatch.setenv(key, value)
     from src.config.accessor import reset_env_config
@@ -418,7 +418,6 @@ def test_sync_flag_defaults_false_and_gates_seeding(monkeypatch, tmp_path):
     from src.scheduling.system_jobs import ensure_system_jobs
 
     monkeypatch.delenv("VIBE_BR_SYNC_ENABLED", raising=False)
-    monkeypatch.delenv("VT_MEMORY_CONSOLIDATION", raising=False)
     from src.config.accessor import reset_env_config
 
     reset_env_config()
@@ -430,7 +429,8 @@ def test_sync_flag_defaults_false_and_gates_seeding(monkeypatch, tmp_path):
     assert BR_JOB_ID in report.skipped_disabled
     assert BR_JOB_ID not in report.seeded
     assert store.get(BR_JOB_ID) is None
-    assert not store.path.exists()
+    # Only the always-on thesis review is seeded; the BR row never is.
+    assert [job.id for job in store.list_jobs()] == ["system:thesis-review"]
 
 
 def test_flag_on_seeds_br_sync_row_with_spec_fields(monkeypatch, tmp_path):
@@ -440,7 +440,6 @@ def test_flag_on_seeds_br_sync_row_with_spec_fields(monkeypatch, tmp_path):
     from src.scheduling.system_jobs import ensure_system_jobs
     from src.scheduling.triggers import next_due
 
-    monkeypatch.delenv("VT_MEMORY_CONSOLIDATION", raising=False)
     _set_env(monkeypatch, VIBE_BR_SYNC_ENABLED="1")
     assert sync_job_enabled() is True
 
@@ -463,7 +462,7 @@ def test_flag_on_seeds_br_sync_row_with_spec_fields(monkeypatch, tmp_path):
 
     store = _br_store(tmp_path)
     report = ensure_system_jobs(store, now_fn=lambda: 1000)
-    assert report.seeded == (BR_JOB_ID,)
+    assert set(report.seeded) == {BR_JOB_ID, "system:thesis-review"}
     job = store.get(BR_JOB_ID)
     assert job is not None
     assert job.source_type == "system"
@@ -486,11 +485,10 @@ def _run_due_internal_job(tmp_path, monkeypatch, fake_run_sync):
     from src.scheduling.registry import resolve_internal
     from src.scheduling.system_jobs import ensure_system_jobs
 
-    monkeypatch.delenv("VT_MEMORY_CONSOLIDATION", raising=False)
     _set_env(monkeypatch, VIBE_BR_SYNC_ENABLED="1")
     store = _br_store(tmp_path)
     report = ensure_system_jobs(store, now_fn=lambda: 1000)
-    assert report.seeded == (BR_JOB_ID,)
+    assert set(report.seeded) == {BR_JOB_ID, "system:thesis-review"}
     jobs = store.load()
     jobs[BR_JOB_ID].next_run_at = 1200  # make it due for the tick below
     store.save(jobs)

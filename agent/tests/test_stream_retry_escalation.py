@@ -369,14 +369,14 @@ def _run_loop(
         Tuple of ``(result, sleeps)``.
     """
     from src.agent.runtime import AgentRuntime
-    from src.memory.persistent import PersistentMemory
+    from src.memory.store import MemoryStore
     from src.tools import build_registry
 
     sleeps: list[float] = []
     monkeypatch.setattr(loop_mod._time, "sleep", lambda s: sleeps.append(s))
     monkeypatch.setattr(tuning_mod, "STREAM_RETRY_DELAY_S", 1.0, raising=False)
     monkeypatch.setattr(tuning_mod, "STREAM_RETRY_MAX_DELAY_S", 8.0, raising=False)
-    pm = PersistentMemory()
+    pm = MemoryStore()
     agent = AgentRuntime(
         registry=build_registry(policy=ToolPolicy.from_config(get_env_config()), persistent_memory=pm, include_shell_tools=False),
         llm=llm,
@@ -507,12 +507,12 @@ def test_loop_cancel_during_retry_delay_returns_without_waiting_it_out(
     llm = _FlakyLoopLLM([_transient_error()], "Final answer.")
 
     from src.agent.runtime import AgentRuntime
-    from src.memory.persistent import PersistentMemory
+    from src.memory.store import MemoryStore
     from src.tools import build_registry
 
     monkeypatch.setattr(tuning_mod, "STREAM_RETRY_DELAY_S", 30.0, raising=False)
     monkeypatch.setattr(tuning_mod, "STREAM_RETRY_MAX_DELAY_S", 30.0, raising=False)
-    pm = PersistentMemory()
+    pm = MemoryStore()
     agent = AgentRuntime(
         registry=build_registry(policy=ToolPolicy.from_config(get_env_config()), persistent_memory=pm, include_shell_tools=False),
         llm=llm,

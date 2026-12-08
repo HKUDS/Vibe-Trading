@@ -129,11 +129,11 @@ def _run(
         The AgentRuntime result dict.
     """
     from src.agent.runtime import AgentRuntime
-    from src.memory.persistent import PersistentMemory
+    from src.memory.store import MemoryStore
     from src.tools import build_registry
 
     monkeypatch.setattr(tuning_mod, "STREAM_RETRY_DELAY_S", 0.0, raising=False)
-    pm = PersistentMemory()
+    pm = MemoryStore()
     agent = AgentRuntime(
         registry=build_registry(policy=ToolPolicy.from_config(get_env_config()), persistent_memory=pm, include_shell_tools=False),
         llm=llm,

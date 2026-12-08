@@ -700,7 +700,7 @@ def _capture_on_event(captured: Dict[str, Any]):
     Replaces ``AgentRuntime`` with a stub that captures the real ``event_callback``
     closure (``on_event``) instead of running an LLM, so a test can replay
     arbitrary events THROUGH the genuine relay logic. ``build_registry`` /
-    ``ChatLLM`` / ``PersistentMemory`` / ``load_agent_config`` are stubbed to
+    ``ChatLLM`` / ``MemoryStore`` / ``load_agent_config`` are stubbed to
     no-ops so nothing touches the network or disk beyond the proposal reload.
     """
     import types as _types
@@ -727,8 +727,8 @@ def _capture_on_event(captured: Dict[str, Any]):
     with patch("src.agent.runtime.AgentRuntime", _StubLoop), patch(
         "src.tools.build_registry", return_value=object()
     ), patch("src.providers.chat.ChatLLM", lambda *a, **k: object()), patch(
-        "src.memory.persistent.PersistentMemory",
-        lambda *a, **k: _types.SimpleNamespace(run_dir=None),
+        "src.memory.store.MemoryStore",
+        lambda *a, **k: None,
     ), patch(
         "src.config.loader.load_agent_config", return_value=object()
     ):
