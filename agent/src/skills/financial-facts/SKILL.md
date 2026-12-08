@@ -2,6 +2,7 @@
 name: financial-facts
 description: "Saves an issuer's statements as a cited financial-facts/v1 artifact. Use only when the user explicitly asks for machine-readable financial facts."
 category: analysis
+tools: [save_financial_research_artifact, save_research_artifact]
 ---
 
 # Structured financial facts

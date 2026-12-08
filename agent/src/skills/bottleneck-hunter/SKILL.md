@@ -1,6 +1,7 @@
 ---
 name: bottleneck-hunter
 category: strategy
+tools: [web_search, screen_market, financial_rigor, get_financial_statements, get_stock_news, report_audit]
 description: "Finds listed companies on the supply-chain choke points of a structural trend, with scarcity scores and valuation gates. Use for hidden beneficiaries of a trend."
 ---
 

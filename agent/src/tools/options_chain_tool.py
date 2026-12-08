@@ -22,12 +22,12 @@ class OptionsChainTool(BaseTool):
     # The agent scheduler resolves this argument before its normal identity gate.
     identity_argument = "ticker"
     description = (
-        "Resolve a bare/ambiguous underlying with search_symbol first, in a separate turn; "
-        "reuse a canonical user-provided or already resolved US identity. "
         "Fetch the US-listed options chain (calls and puts) for one expiration "
         "via the shared cached data gateway: per-contract strike, bid/ask, last price, volume, "
         "open interest, implied volatility, and in-the-money flag, plus the list "
         "of available expirations (epoch seconds). Read-only US options data. "
+        "Resolve a bare/ambiguous underlying with search_symbol first, in a separate turn; "
+        "reuse a canonical user-provided or already resolved US identity. "
         "For a few near-price contracts, set near_spot_count to the requested number per side; "
         "use the included underlying_price without an extra stock-price read. "
         "last_trade_time is the last execution time, NEVER the bid/ask quote time. "
@@ -36,6 +36,7 @@ class OptionsChainTool(BaseTool):
         "gateway retrieval time, not market quote time. "
         'Example after identity resolution: get_options_chain(ticker="AAPL.US").'
     )
+    catalog_summary = "US listed options chain for one expiration: bid/ask, volume, open interest, IV; to price one option use options_pricing."
     parameters = {
         "type": "object",
         "properties": {

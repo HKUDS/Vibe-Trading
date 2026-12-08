@@ -30,13 +30,25 @@ logger = logging.getLogger(__name__)
 # Eastmoney push2 full-market quote list endpoint.
 _CLIST_URL = "https://push2.eastmoney.com/api/qt/clist/get"
 
-# Per-market universe selectors (``fs``). A-share covers the SH/SZ main+ChiNext
-# boards plus the Beijing exchange; US covers NASDAQ/NYSE/AMEX; HK covers the
-# main-board and GEM equity markets.
+# Per-market universe selectors (``fs``), the same lists akshare's Eastmoney spot
+# functions use. A-share covers the SH/SZ main+ChiNext boards plus the Beijing
+# exchange; US covers NASDAQ/NYSE/AMEX; HK is akshare ``stock_hk_spot_em``'s
+# equity list. The HK list used to be ``m:116,m:113,m:114,m:115,m:128``: 113/114/115
+# are the Shanghai, Dalian and Zhengzhou futures exchanges, so "top HK stocks by
+# amount" came back as 沪金主连, 甲醇主连 and CBBCs.
 _MARKET_FS: dict[str, str] = {
     "a": "m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:23,m:0+t:81+s:2048",
     "us": "m:105,m:106,m:107",
-    "hk": "m:116,m:113,m:114,m:115,m:128",
+    "hk": "m:128 t:3,m:128 t:4,m:128 t:1,m:128 t:2",
+}
+
+# Eastmoney market ids (``f13``) a row of each universe may carry; HK equities are
+# quoted under 116 (akshare's HK history uses ``secid=116.<code>``). A row outside
+# its universe is dropped, so a wrong selector cannot pass futures off as stocks.
+_MARKET_IDS: dict[str, frozenset[int]] = {
+    "a": frozenset({0, 1}),
+    "us": frozenset({105, 106, 107}),
+    "hk": frozenset({116, 128}),
 }
 
 # Sort-key -> Eastmoney field id. f3 = change percent, f5 = traded volume (lots),
@@ -50,7 +62,7 @@ _SORT_FID: dict[str, str] = {
 
 # Column selectors requested from the endpoint, in no particular order; values
 # are read out by name from each row dict below.
-_FIELDS = "f2,f3,f4,f5,f6,f8,f12,f14"
+_FIELDS = "f2,f3,f4,f5,f6,f8,f12,f13,f14"
 
 # Defensive caps so a full-market response can never blow up the LLM context.
 _MAX_TOP_N = 100
@@ -161,10 +173,16 @@ def _screen_market(market: str, *, sort_by: str, top_n: int) -> list[dict[str, A
         return []
 
     rows: list[dict[str, Any]] = []
+    dropped = 0
     for raw in diff:
+        if isinstance(raw, dict) and raw.get("f13") is not None and _num(raw.get("f13")) not in _MARKET_IDS[market]:
+            dropped += 1
+            continue
         shaped = _shape_row(raw)
         if shaped is not None:
             rows.append(shaped)
+    if dropped:
+        logger.warning("screen_market %s: dropped %d rows from other Eastmoney markets", market, dropped)
     return rows[:top_n]
 
 
@@ -180,6 +198,7 @@ class MarketScreenerTool(BaseTool):
         "Markets: A-share ('a'), US ('us'), Hong Kong ('hk'). "
         'Example: {"market": "a", "sort_by": "change_pct", "top_n": 20}.'
     )
+    catalog_summary = "Rank a whole market (A-share, US or HK) by change, volume or turnover to find today's top movers."
     parameters = {
         "type": "object",
         "properties": {

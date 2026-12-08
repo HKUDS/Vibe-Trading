@@ -582,6 +582,10 @@ class RunArtifactTool(FileBoundTool, BaseTool):
         "(int/float/null/string), never as raw CSV text, and every page stays "
         "within a bounded byte budget."
     )
+    catalog_summary = (
+        "Read a backtest run's equity, trades, metrics, positions or OHLCV artifacts as typed "
+        "rows, paged or sampled."
+    )
     parameters = {
         "type": "object",
         "properties": {

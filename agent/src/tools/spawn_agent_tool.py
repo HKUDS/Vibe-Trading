@@ -118,7 +118,7 @@ def is_trading_state_tool(tool: BaseTool, *, include_unclassified_remote: bool =
         return True
     if type(candidate).__module__.startswith(_TRADING_MODULES):
         return True
-    if include_unclassified_remote and _is_undeclared_remote_tool(candidate):
+    if include_unclassified_remote and is_undeclared_remote_tool(candidate):
         return True
     return str(candidate.name).startswith(_broker_tool_prefixes())
 
@@ -153,8 +153,16 @@ def _parent_bound_classes() -> tuple[type[BaseTool], ...]:
     )
 
 
-def _is_undeclared_remote_tool(tool: BaseTool) -> bool:
-    """Whether an MCP tool is anything but declared read-only by its server."""
+def is_undeclared_remote_tool(tool: BaseTool) -> bool:
+    """Whether an MCP tool is declared read-only neither by its server nor by the operator.
+
+    Args:
+        tool: A registered tool.
+
+    Returns:
+        True for an external MCP tool without ``readOnlyHint=True`` that the
+        operator did not list in the server's ``readonly_tools``.
+    """
     if not _is_loaded_tool_type(tool, "src.tools.mcp", "MCPRemoteTool"):
         return False
     from src.live.classification import ToolClass, classify_tool
@@ -162,6 +170,8 @@ def _is_undeclared_remote_tool(tool: BaseTool) -> bool:
     spec = getattr(tool, "_spec", None)
     if spec is None:
         return True
+    if getattr(spec, "operator_readonly", False):
+        return False
     return classify_tool(spec.remote_name, spec.annotations) is not ToolClass.READ
 
 
@@ -177,7 +187,7 @@ def child_exclusion(tool: BaseTool) -> str | None:
     """
     if isinstance(tool, _parent_bound_classes()):
         return "parent_bound"
-    if _is_undeclared_remote_tool(tool):
+    if is_undeclared_remote_tool(tool):
         return "undeclared_remote"
     if is_trading_state_tool(tool):
         return "trading_state"
@@ -430,6 +440,10 @@ class SpawnAgentTool(BaseTool):
         "A stop or timeout takes effect once the tool call it is running returns. Its tokens "
         "count toward the research goal's budget. Returns status, the child's final text, "
         "iterations and token usage."
+    )
+    catalog_summary = (
+        "Delegate one self-contained read-only sub-task to a child agent and wait for its answer; "
+        "run_swarm runs preset teams."
     )
     parameters = {
         "type": "object",

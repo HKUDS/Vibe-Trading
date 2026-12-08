@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 from functools import lru_cache
 from pathlib import Path
 from threading import RLock
@@ -79,22 +81,118 @@ class DeferredToolRegistry(ToolRegistry):
         with self._lock:
             return [self._tools[name].to_openai_schema() for name in self._loaded]
 
-    def catalog(self) -> str:
-        """List available tools for discovery.
+    def catalog(self, budget_tokens: int | None = None) -> str:
+        """List available tools for discovery at the most detail the budget allows.
+
+        Tiers, in order: every tool with its summary; built-in summaries with
+        external MCP tools by name; built-in summaries with one line per
+        external server; built-in names with one line per external server.
+        Every built-in name is always listed. A server line names that
+        server's tools after their shared prefix, up to ``server_names_chars``
+        characters, so the model can still tell what the server covers.
+
+        Args:
+            budget_tokens: Estimated-token ceiling, or ``None`` for no ceiling.
 
         Returns:
-            One line per discoverable tool, with its exact name and bounded description.
+            One line per listed tool, or per external server once collapsed.
         """
-        limit = loading_policy()["catalog_description_chars"]
-        lines = []
+        from src.session.context_budget import estimate_text_tokens
+
+        builtin, external = self._partition()
+        servers: dict[str, list[str]] = {}
+        for tool in external:
+            servers.setdefault(_server_name(tool), []).append(tool.name)
+        collapsed = [_server_line(server, names) for server, names in servers.items()]
+        tiers = (
+            [_summary_line(t) for t in builtin] + [_summary_line(t) for t in external],
+            [_summary_line(t) for t in builtin] + [f"- {t.name}" for t in external],
+            [_summary_line(t) for t in builtin] + collapsed,
+            [f"- {t.name}" for t in builtin] + collapsed,
+        )
+        text = ""
+        for lines in tiers:
+            text = "\n".join(lines)
+            if budget_tokens is None or estimate_text_tokens(text) <= budget_tokens:
+                return text
+        return text
+
+    def search(self, query: str, limit: int | None = None) -> list[dict[str, str]]:
+        """Rank tools by keyword overlap with a query, without exposing them.
+
+        Args:
+            query: Free-text words describing the capability sought.
+            limit: Maximum matches; defaults to ``search_limit`` in the policy.
+
+        Returns:
+            Matches as ``{"name", "summary"}``, best first.
+        """
+        terms = set(_words(query))
+        scored = []
+        for tool in self._partition()[0] + self._partition()[1]:
+            name_words = set(_words(tool.name.replace("_", " ")))
+            summary = _summary(tool)
+            score = (
+                3 * len(terms & name_words)
+                + 2 * len(terms & set(_words(summary)))
+                + len(terms & set(_words(tool.description or "")))
+            )
+            if score:
+                scored.append((-score, tool.name, summary))
+        scored.sort()
+        cap = limit or loading_policy()["search_limit"]
+        return [{"name": name, "summary": summary} for _, name, summary in scored[:cap]]
+
+    def execute(self, name: str, params: dict[str, Any]) -> str:
+        """Run a tool; a successful first ``load_skill`` read also exposes the skill's tools.
+
+        Args:
+            name: Tool name to run.
+            params: Arguments for the tool.
+
+        Returns:
+            The tool's JSON result; for ``load_skill`` it may carry
+            ``loaded_tools`` and ``unavailable_tools``.
+        """
+        result = super().execute(name, params)
+        if name != "load_skill" or (params or {}).get("offset") is not None:
+            return result
+        try:
+            payload = json.loads(result)
+        except (TypeError, ValueError):
+            return result
+        if not isinstance(payload, dict) or payload.get("status") != "ok":
+            return result
+        declared = self._skill_tools(str((params or {}).get("name", "")))
+        if not declared:
+            return result
+        available = [tool for tool in declared if tool in self._tools]
+        unavailable = [tool for tool in declared if tool not in self._tools]
+        if available:
+            self.expose(available)
+            payload["loaded_tools"] = available
+        if unavailable:
+            payload["unavailable_tools"] = unavailable
+        return json.dumps(payload, ensure_ascii=False)
+
+    def _skill_tools(self, skill_name: str) -> list[str]:
+        """Read the ``tools`` a skill declares in its frontmatter."""
+        tool = self._tools.get("load_skill")
+        loader = getattr(tool, "_loader", None)
+        for skill in getattr(loader, "skills", []):
+            if skill.name == skill_name:
+                declared = skill.metadata.get("tools") or []
+                return [str(item) for item in declared] if isinstance(declared, list) else []
+        return []
+
+    def _partition(self) -> tuple[list[BaseTool], list[BaseTool]]:
+        """Split discoverable tools into built-in and external MCP tools."""
+        builtin, external = [], []
         for name, tool in self._tools.items():
             if name == "load_tools":
                 continue
-            hint = " ".join((tool.description or "").split())
-            if len(hint) > limit:
-                hint = hint[:limit].rsplit(" ", 1)[0] + "…"
-            lines.append(f"- {name}: {hint}")
-        return "\n".join(lines)
+            (external if _server_name(tool) else builtin).append(tool)
+        return builtin, external
 
     def expose(self, names: list[str]) -> dict[str, Any]:
         """Load known names atomically without adding tools absent from the registry.
@@ -134,14 +232,16 @@ class LoadToolsTool(BaseTool):
         "Load full argument schemas for tools named in the system catalog. "
         "Select all tools needed for the next steps in one call, then request them "
         "through the host's tool-call protocol in the next turn. This only exposes "
-        "schemas; it executes no tool."
+        "schemas; it executes no tool. Pass query instead of names to search tool "
+        "names and summaries, including external MCP tools the catalog only counts."
     )
+    catalog_summary = "Load tool schemas by exact name, or search tools by keyword with query; loading never runs a tool."
     parameters = {
         "type": "object",
         "properties": {
             "names": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+            "query": {"type": "string", "description": "Keywords to search tool names and summaries; returns matches without loading them."},
         },
-        "required": ["names"],
     }
     repeatable = True
 
@@ -157,17 +257,81 @@ class LoadToolsTool(BaseTool):
     def __init__(self, registry: DeferredToolRegistry) -> None:
         self.registry = registry
 
-    def execute(self, names: list[str], **kwargs: Any) -> str:
-        """Expose schemas without invoking a tool or changing its permissions.
+    def execute(self, names: list[str] | None = None, query: str | None = None, **kwargs: Any) -> str:
+        """Expose schemas, or search the catalog, without invoking a tool.
 
         Args:
-            names: Nonempty list of exact names to expose.
+            names: Exact names to expose.
+            query: Keywords to search when no names are given.
             **kwargs: Additional arguments accepted by the tool interface and ignored here.
 
         Returns:
-            JSON acknowledgement or error from schema exposure.
+            JSON acknowledgement, search matches, or an error.
         """
-        return json.dumps(self.registry.expose(names), ensure_ascii=False)
+        if names:
+            return json.dumps(self.registry.expose(names), ensure_ascii=False)
+        if isinstance(query, str) and query.strip():
+            matches = self.registry.search(query)
+            message = "Load the ones you need with load_tools(names=[...])."
+            if not matches:
+                message = (
+                    "No tool name or summary matched. Tool names and summaries are English: "
+                    "retry with English keywords, or read the catalog in the system prompt."
+                )
+            return json.dumps(
+                {"status": "ok", "matches": matches, "message": message},
+                ensure_ascii=False,
+            )
+        return json.dumps({"status": "error", "error": "pass names (exact tool names) or query (keywords)"})
+
+
+def _server_name(tool: BaseTool) -> str:
+    """Return the MCP server name of an external tool, or ``""`` for a built-in one."""
+    spec = getattr(tool, "_spec", None)
+    return str(getattr(spec, "server_name", "") or "")
+
+
+def _server_line(server: str, names: list[str]) -> str:
+    """Render one collapsed catalog line naming an external server's tools within a length cap."""
+    prefix = os.path.commonprefix(names) if len(names) > 1 else ""
+    prefix = prefix[: prefix.rfind("_") + 1]
+    limit = loading_policy()["server_names_chars"]
+    shown: list[str] = []
+    for name in names:
+        short = name[len(prefix):]
+        if sum(len(s) + 2 for s in shown) + len(short) > limit:
+            break
+        shown.append(short)
+    more = f", and {len(names) - len(shown)} more" if len(shown) < len(names) else ""
+    named = f"names start with {prefix}: " if prefix else ""
+    return (
+        f"- MCP server {server}, {len(names)} tools ({named}{', '.join(shown)}{more}); "
+        "load them by full name, or find them with load_tools(query=...)"
+    )
+
+
+def _summary(tool: BaseTool) -> str:
+    """Return a tool's catalog sentence, falling back to its description's first sentence."""
+    summary = " ".join(str(getattr(tool, "catalog_summary", "") or "").split())
+    if summary:
+        return summary
+    text = " ".join((tool.description or "").split())
+    match = re.search(r"(?<=[a-z0-9)][.!?])\s", text)
+    sentence = text[: match.start()] if match else text
+    limit = loading_policy()["fallback_summary_chars"]
+    if len(sentence) > limit:
+        sentence = sentence[:limit].rsplit(" ", 1)[0] + "…"
+    return sentence
+
+
+def _summary_line(tool: BaseTool) -> str:
+    """Render one catalog line."""
+    return f"- {tool.name}: {_summary(tool)}"
+
+
+def _words(text: str) -> list[str]:
+    """Lower-case word tokens of at least two characters."""
+    return [w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) > 1]
 
 
 def prepare_registry(registry: ToolRegistry) -> ToolRegistry:

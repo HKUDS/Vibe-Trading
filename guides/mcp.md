@@ -218,6 +218,7 @@ inside `auth`.
 | `toolTimeout` | number | `30` | Per-tool call timeout in seconds |
 | `initTimeout` | number | unset (`max(toolTimeout, 30)`) | MCP initialize / OAuth authorization timeout in seconds. Use this for slow browser authorization without widening ordinary tool calls. |
 | `enabledTools` | array | `["*"]` | Tool allowlist. Use `["*"]` to expose all tools from the server |
+| `readonlyTools` | array | `[]` | Tools you declare read-only (exact names, or `["*"]`) for a server that does not send `readOnlyHint`. A tool not declared read-only by its server or here is treated like a write: an identical call is not repeated in one turn, even after a transient error, and child agents do not get it. A tool named like an order action (`place_order`, `cancel_order`, …) stays an order tool. |
 
 Config file location: `~/.vibe-trading/agent.json` (JSON or YAML).
 

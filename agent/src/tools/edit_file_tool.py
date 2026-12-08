@@ -48,6 +48,7 @@ class EditFileTool(FileBoundTool, BaseTool):
         "include enough surrounding context to make it unique, or pass "
         "replace_all=true to replace every occurrence."
     )
+    catalog_summary = "Replace an exact, unique text match in an existing file; to create or overwrite a file use write_file."
     is_readonly = False
     parameters = {
         "type": "object",

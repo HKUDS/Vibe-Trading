@@ -25,19 +25,18 @@ _LEGS_SCHEMA = {
     "minItems": 1,
     "maxItems": _MAX_LEGS,
     "description": (
-        "Signed option legs. Positive qty is long; negative qty is "
-        "short. Omit premium to price that leg with Black-Scholes."
+        "Legs; qty >0 long, <0 short; omit premium for Black-Scholes."
     ),
     "items": {
         "type": "object",
         "properties": {
             "option_type": {"type": "string", "enum": ["call", "put"]},
-            "strike": {"type": "number", "exclusiveMinimum": 0},
-            "qty": {"type": "integer"},
+            "strike": {"type": "number", "exclusiveMinimum": 0, "description": "Strike price."},
+            "qty": {"type": "integer", "description": "Contracts; negative = short."},
             "premium": {
                 "type": "number",
                 "minimum": 0,
-                "description": "Optional per-share entry premium.",
+                "description": "Per-share entry premium.",
             },
         },
         "required": ["option_type", "strike", "qty"],
@@ -50,32 +49,32 @@ class OptionsPayoffTool(BaseTool):
 
     name = "options_payoff"
     description = (
-        "Analyze a European multi-leg option strategy using deterministic "
-        "piecewise-linear expiry math and Black-Scholes spot/IV scenarios. "
+        "Analyze a European multi-leg option strategy with deterministic "
+        "expiry payoff math and Black-Scholes spot/IV scenarios. "
         "Returns entry debit/credit and commission, analytic breakevens, "
-        "bounded or unbounded max profit/loss, an expiry payoff curve, and a "
+        "max profit/loss (bounded or not), an expiry payoff curve, and a "
         "scenario P&L matrix. Pass label and alternatives=[{label, legs}, ...] to calculate "
-        "multiple strategies AND their cap/floor/cost comparisons in one call, with shared "
-        "entry price, stock position, expiry and fees. No separate comparison call is needed. "
-        "Use expiry_spot_values for exact scenario prices and their "
-        "expiry P&L/returns rather than estimating from the chart. Set underlying_qty=1 for a covered collar/covered call "
+        "several strategies AND their cap/floor/cost comparisons in one call (shared "
+        "entry price, stock position, expiry, fees); no separate comparison call is needed. "
+        "Use expiry_spot_values for exact scenario prices and expiry P&L/returns, not chart estimates. "
+        "underlying_qty=1 gives a covered collar/covered call "
         "(shares = underlying_qty * multiplier); default 0 analyzes only options. Research only; does not place orders."
     )
+    catalog_summary = "Payoff, breakevens, max profit/loss and spot/IV scenarios for multi-leg option strategies, several compared at once."
     repeatable = True
     parameters = {
         "type": "object",
         "properties": {
             "legs": _LEGS_SCHEMA,
-            "label": {"type": "string", "description": "Name of the base strategy, e.g. A.", "default": "base"},
+            "label": {"type": "string", "description": "Base strategy name.", "default": "base"},
             "alternatives": {
                 "type": "array",
                 "maxItems": _MAX_ALTERNATIVES,
-                "description": "Other named option-leg sets on the same stock position and pricing assumptions. "
-                "Each is calculated and compared with the base in this call.",
+                "description": "Other named leg sets (same stock position and assumptions) compared with the base.",
                 "items": {
                     "type": "object",
                     "properties": {
-                        "label": {"type": "string"},
+                        "label": {"type": "string", "description": "Alternative name."},
                         "legs": _LEGS_SCHEMA,
                     },
                     "required": ["label", "legs"],
@@ -85,70 +84,70 @@ class OptionsPayoffTool(BaseTool):
             "entry_spot": {
                 "type": "number",
                 "exclusiveMinimum": 0,
-                "description": "Underlying spot at entry.",
+                "description": "Entry spot.",
             },
             "underlying_qty": {
                 "type": "number",
                 "default": 0,
-                "description": "Signed stock units per multiplier. 1 means 100 shares with multiplier=100. Included in P&L and bounds.",
+                "description": "Signed stock units per multiplier (1 = 100 shares at multiplier=100); in P&L and bounds.",
             },
             "price_as_of": {
                 "type": "string",
-                "description": "Observation date of entry_spot; label assumptions if not a live quote.",
+                "description": "Date of entry_spot; label assumptions if not live.",
             },
             "expiry_days": {
                 "type": "number",
                 "minimum": 0,
-                "description": "Calendar days remaining to expiry.",
+                "description": "Calendar days to expiry.",
             },
             "risk_free_rate": {
                 "type": "number",
                 "default": 0.05,
-                "description": "Annual continuously compounded risk-free rate.",
+                "description": "Annual risk-free rate (continuous).",
             },
             "volatility": {
                 "type": "number",
                 "exclusiveMinimum": 0,
                 "default": 0.3,
-                "description": "Annualized entry volatility, e.g. 0.3 for 30%.",
+                "description": "Annualized entry volatility (0.3 = 30%).",
             },
             "multiplier": {
                 "type": "number",
                 "exclusiveMinimum": 0,
                 "default": 1.0,
-                "description": "Currency multiplier per option price unit.",
+                "description": "Multiplier per option price unit.",
             },
             "commission_rate": {
                 "type": "number",
                 "minimum": 0,
                 "exclusiveMaximum": 1,
                 "default": 0.001,
-                "description": "Entry commission fraction, aligned with the backtest engine.",
+                "description": "Entry commission fraction (backtest-engine aligned).",
             },
             "spot_min": {
                 "type": "number",
                 "minimum": 0,
-                "description": "Optional lower chart/scenario spot bound.",
+                "description": "Lower spot bound for chart/scenarios.",
             },
             "spot_max": {
                 "type": "number",
                 "exclusiveMinimum": 0,
-                "description": "Optional upper chart/scenario spot bound.",
+                "description": "Upper spot bound for chart/scenarios.",
             },
             "spot_points": {
                 "type": "integer",
                 "minimum": _MIN_SPOT_POINTS,
                 "maximum": _MAX_SPOT_POINTS,
                 "default": _DEFAULT_SPOT_POINTS,
+                "description": "Grid points from spot_min to spot_max.",
             },
             "expiry_spot_values": {
                 "type": "array",
                 "minItems": 1,
                 "maxItems": _MAX_SPOT_POINTS,
                 "items": {"type": "number", "minimum": 0},
-                "description": "Exact underlying prices at expiry for compact P&L and return rows. "
-                "Prices may lie outside the display grid. Return uses absolute entry stock notional; "
-                "options-only strategies have no stock denominator and return null.",
+                "description": "Exact expiry prices for P&L and return rows (may lie outside the display grid). "
+                "Return uses absolute entry stock notional; null for options-only strategies.",
             },
             "scenario_iv_values": {
                 "type": "array",
@@ -156,7 +155,7 @@ class OptionsPayoffTool(BaseTool):
                 "maxItems": _MAX_IV_SCENARIOS,
                 "items": {"type": "number", "exclusiveMinimum": 0},
                 "description": (
-                    "Optional annualized IV scenarios. Defaults to 50%, 75%, 100%, 125%, and 150% of entry volatility."
+                    "Annualized IV scenarios; default 50/75/100/125/150% of entry vol."
                 ),
             },
         },

@@ -178,6 +178,9 @@ class ReadFileTool(FileBoundTool, BaseTool):
         "pointer selects. Use offset and limit for line windows. Continue with next_offset "
         "and, when returned, next_char_offset as char_offset."
     )
+    catalog_summary = (
+        "Read a text or JSON file from the run directory or bundled skills; for backtest CSV artifacts use read_run_artifact."
+    )
     parameters = {
         "type": "object",
         "properties": {

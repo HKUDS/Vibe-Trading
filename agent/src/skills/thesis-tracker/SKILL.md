@@ -1,6 +1,7 @@
 ---
 name: thesis-tracker
 category: strategy
+tools: [web_search, financial_rigor, get_stock_news, get_financial_statements]
 description: "Write an investment thesis with falsifiable assumptions and red lines, then re-check it each quarter with a health score and a hold, add, trim or exit call. Use after buying or each earnings season."
 ---
 

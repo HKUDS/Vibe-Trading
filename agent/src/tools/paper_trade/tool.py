@@ -80,15 +80,13 @@ _AUTO = data._AUTO
 #: REQUIREMENTS R1 / VD-12 frozen description phrase — both registration
 #: surfaces (BaseTool.description and the MCP wrapper docstring) carry it.
 _DESCRIPTION = (
-    "Run one deterministic paper-trading step for a single account: a "
+    "Run one paper-trading step for an account: a "
     "deterministic paper-trading matching engine; never places real orders. "
-    "Matches the injected orders (or a strategy_path's per-day orders, Step 7) "
-    "against bars under the market's frozen rules (T+1, price limits, "
-    "board lots, fees), and returns one in-band JSON document — the success "
-    "result or an AM-5 error envelope (PAPER_DATA_NOT_READY / INVALID_REQUEST) "
-    "on the same channel, never a transport error. Optional pt-v1.2 selectors "
-    "(interval/session/path_model/fill_model) default to the pt-v1.1 daily "
-    "behaviour; interval='5m' is cn_a-only. Research-only."
+    "Matches orders (or a strategy_path's per-day orders) against bars under "
+    "the market's rules (T+1, price limits, board lots, fees) and returns one "
+    "JSON document: the result or an error envelope (PAPER_DATA_NOT_READY / "
+    "INVALID_REQUEST). Selectors default to the daily path; interval='5m' is "
+    "cn_a-only. Research-only."
 )
 
 
@@ -503,56 +501,65 @@ class PaperTradeStepTool(BaseTool):
 
     name = "paper_trade_step"
     description = _DESCRIPTION
+    catalog_summary = "Simulated paper-trading step matching orders on historical bars under market rules; never places real orders."
     parameters = {
         "type": "object",
         "properties": {
             "account_id": {
                 "type": "string",
-                "description": "Account identifier, echoed verbatim (R4).",
+                "description": "Account id, echoed verbatim (R4).",
             },
             "market": {
                 "type": "string",
                 "enum": ["cn_a", "hk", "us"],
-                "description": "Market whose frozen rules govern matching.",
+                "description": "Market whose frozen rules apply.",
             },
             "account_state": {
                 "type": "object",
                 "description": (
-                    "RM-injected ledger snapshot {cash, positions:[{symbol, qty, "
-                    "avg_cost}]}. Hashed raw for received_state_hash (AM-4-1)."
+                    "RM-injected ledger {cash, positions:[{symbol, qty, "
+                    "avg_cost}]}; hashed raw for received_state_hash (AM-4-1)."
                 ),
                 "properties": {
-                    "cash": {"type": "number"},
-                    "positions": {"type": "array", "items": {"type": "object"}},
+                    "cash": {"type": "number", "description": "Cash before the step."},
+                    "positions": {
+                        "type": "array",
+                        "items": {"type": "object"},
+                        "description": "Holdings before the step.",
+                    },
                 },
                 "required": ["cash"],
             },
             "from_date": {
                 "type": "string",
-                "description": "Inclusive range start YYYY-MM-DD (orders mode: == to_date, AM-3).",
+                "description": "Range start, YYYY-MM-DD inclusive (orders mode: == to_date, AM-3).",
             },
             "to_date": {
                 "type": "string",
-                "description": "Inclusive range end YYYY-MM-DD (the target trading day).",
+                "description": "Range end YYYY-MM-DD, inclusive (the target trading day).",
             },
             "orders": {
                 "type": "array",
                 "description": (
-                    "Orders mode: array of {symbol, side, qty, limit?, order_id?}. XOR with "
-                    "strategy_path; an empty array is the pure-valuation path. A non-null "
-                    "order_id selects pt-v1.4, only for single-day 5m cn_a research."
+                    "Orders mode: [{symbol, side, qty, limit?, order_id?}]; XOR with "
+                    "strategy_path; [] = pure valuation. Non-null "
+                    "order_id selects pt-v1.4 (single-day 5m cn_a only)."
                 ),
                 "items": {
                     "type": "object",
                     "properties": {
-                        "symbol": {"type": "string"},
+                        "symbol": {"type": "string", "description": "Instrument code."},
                         "side": {"type": "string", "enum": ["buy", "sell"]},
-                        "qty": {"type": "number"},
-                        "limit": {"type": ["number", "null"]},
+                        "qty": {"type": "number", "description": "Order quantity in shares."},
+                        "limit": {
+                            "type": ["number", "null"],
+                            "description": "Limit price; null = market order.",
+                        },
                         "order_id": {
                             "type": ["string", "null"],
                             "minLength": 1,
                             "maxLength": 128,
+                            "description": "Id cancel_schedule refers to.",
                         },
                     },
                     "required": ["symbol", "side", "qty"],
@@ -561,15 +568,15 @@ class PaperTradeStepTool(BaseTool):
             "strategy_path": {
                 "type": "string",
                 "description": (
-                    "Strategy mode (Step 7): path to an AST-hardened strategy whose "
-                    "per-day orders are matched. XOR with orders."
+                    "Strategy mode (Step 7): AST-hardened strategy path; its per-day "
+                    "orders are matched. XOR with orders."
                 ),
             },
             "fee_model": {
                 "type": "object",
                 "description": (
-                    "Optional per-key fee overrides merged over the market defaults "
-                    "(AM-4-3: RM always injects it explicitly)."
+                    "Per-key fee overrides merged over market defaults "
+                    "(AM-4-3: RM always injects it)."
                 ),
             },
             "interval": {
@@ -577,9 +584,8 @@ class PaperTradeStepTool(BaseTool):
                 "enum": ["1d", "5m"],
                 "default": "1d",
                 "description": (
-                    "Optional pt-v1.2 bar interval. '1d' (default) keeps the pt-v1.1 "
-                    "daily close-price path; '5m' is cn_a-only and matches each "
-                    "continuous bar in chronological order."
+                    "pt-v1.2: '1d' (default) = pt-v1.1 daily close path; "
+                    "'5m' is cn_a-only, matched bar by bar in time order."
                 ),
             },
             "session": {
@@ -587,8 +593,8 @@ class PaperTradeStepTool(BaseTool):
                 "enum": ["auto", "cn_a"],
                 "default": "auto",
                 "description": (
-                    "Optional pt-v1.2 session selector. 'auto' resolves to cn_a for "
-                    "market=cn_a and is inert for hk/us; 'cn_a' requires market=cn_a (D5)."
+                    "pt-v1.2: 'auto' = cn_a for market=cn_a, inert for hk/us; "
+                    "'cn_a' needs market=cn_a (D5)."
                 ),
             },
             "path_model": {
@@ -596,8 +602,8 @@ class PaperTradeStepTool(BaseTool):
                 "enum": ["bar_median", "bar_close"],
                 "default": "bar_median",
                 "description": (
-                    "Optional pt-v1.2 reference-price model for interval='5m': "
-                    "median(open, high, low, close) or the bar close (D1). Ignored for '1d'."
+                    "pt-v1.2 '5m' reference price: "
+                    "median(open, high, low, close) or bar close (D1); ignored for '1d'."
                 ),
             },
             "fill_model": {
@@ -605,20 +611,19 @@ class PaperTradeStepTool(BaseTool):
                 "enum": ["all_or_none", "volume_share"],
                 "default": "all_or_none",
                 "description": (
-                    "Optional fill model: 'all_or_none' (the default) fills every "
-                    "order whole or not at all. 'volume_share' opts into pt-v1.3 "
-                    "per-order partial fills capped by each order's own share of "
-                    "the matched volume; it requires interval='5m' and market='cn_a'."
+                    "'all_or_none' (default) fills whole or not at all; "
+                    "'volume_share' (pt-v1.3) allows partial fills capped by "
+                    "each order's share of matched volume; needs "
+                    "interval='5m', market='cn_a'."
                 ),
             },
             "cancel_schedule": {
                 "type": ["array", "null"],
                 "description": (
-                    "Optional pt-v1.4 [{order_id, at}] for single-day 5m cn_a orders mode. "
-                    "Use same-day YYYY-MM-DDTHH:MM:00+08:00 session boundaries. "
-                    "Cancellation precedes matching at that bar label, stops future fills "
-                    "as pending_cancel, and settles at day end. Null/omitted keeps the "
-                    "legacy model; [] explicitly selects v1.4. No broker orders are sent."
+                    "pt-v1.4 [{order_id, at}], single-day 5m cn_a orders mode; at = same-day "
+                    "YYYY-MM-DDTHH:MM:00+08:00 boundary. Cancel precedes matching "
+                    "at that bar label, stops fills (pending_cancel), settles at day end. "
+                    "Null/omitted keeps the legacy model; [] selects v1.4. No broker orders sent."
                 ),
                 "items": {
                     "type": "object",
@@ -627,8 +632,12 @@ class PaperTradeStepTool(BaseTool):
                             "type": "string",
                             "minLength": 1,
                             "maxLength": 128,
+                            "description": "order_id to cancel.",
                         },
-                        "at": {"type": "string"},
+                        "at": {
+                            "type": "string",
+                            "description": "Same-day cancel boundary.",
+                        },
                     },
                     "required": ["order_id", "at"],
                     "additionalProperties": False,
@@ -640,10 +649,9 @@ class PaperTradeStepTool(BaseTool):
                 "maximum": 1,
                 "default": 1.0,
                 "description": (
-                    "Optional pt-v1.3 per-order share of available volume, 0 < r <= 1. "
-                    "Accepted only together with fill_model='volume_share' (a ratio "
-                    "without it is INVALID_REQUEST); omitted or null means 1.0, which "
-                    "does not reduce fills. Each order is capped independently."
+                    "pt-v1.3 per-order volume share, 0 < r <= 1; only with "
+                    "fill_model='volume_share' (else INVALID_REQUEST); omitted/null = 1.0. "
+                    "Each order capped independently."
                 ),
             },
         },

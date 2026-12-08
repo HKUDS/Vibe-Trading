@@ -474,17 +474,17 @@ class FinancialRigorTool(BaseTool):
 
     name = "financial_rigor"
     description = (
-        "Verify financial-data accuracy with exact decimal arithmetic (no float "
-        "drift). Takes raw numbers only — does not fetch data. Pair it with the "
-        "market-data / financial-statement tools: fetch there, verify here. Six "
-        "sub-commands selected via `command`: 'verify_market_cap' (price x shares "
-        "vs reported cap, verdict at 1%/5%), 'verify_valuation' (PE/PB/ROE/P-FCF/"
-        "yields/PS from raw per-share inputs), 'cross_validate' (one field across "
-        "sources, flag deviations > tolerance_pct, expose median consensus), "
-        "'benford' (Benford first-digit fabrication check, needs >=50 samples), "
-        "'calc' (safe exact arithmetic on an expression string), 'three_scenario' "
-        "(bull/base/bear target prices from EPS-growth and target-PE assumptions)."
+        "Verify financial figures with exact decimal arithmetic (no float drift) from "
+        "raw numbers; fetches nothing, so fetch with the market-data / "
+        "financial-statement tools first. Select via `command`: 'verify_market_cap' "
+        "(price x shares vs reported cap, verdict at 1%/5%), 'verify_valuation' "
+        "(PE/PB/ROE/P-FCF/yields/PS from raw per-share inputs), 'cross_validate' (one "
+        "field across sources, flag deviations > tolerance_pct, median consensus), "
+        "'benford' (first-digit fabrication check, needs >=50 samples), 'calc' (safe "
+        "exact arithmetic on an expression string), 'three_scenario' (bull/base/bear "
+        "target prices from EPS-growth and target-PE assumptions)."
     )
+    catalog_summary = "Verify financial figures with exact decimals: market cap, valuation ratios, cross-source gaps, Benford, scenarios."
     parameters = {
         "type": "object",
         "properties": {
@@ -499,8 +499,7 @@ class FinancialRigorTool(BaseTool):
             "price": {"type": "number", "description": "Share price."},
             "shares": {
                 "type": "number",
-                "description": "verify_market_cap: total share count; "
-                               "three_scenario: share count in billions.",
+                "description": "verify_market_cap: total shares; three_scenario: shares in billions.",
             },
             "reported_cap": {"type": "number", "description": "Reported market cap."},
             "currency": {"type": "string", "description": "Currency label (display only)."},
@@ -517,7 +516,7 @@ class FinancialRigorTool(BaseTool):
             "unit": {"type": "string", "description": "cross_validate: unit label."},
             "tolerance_pct": {
                 "type": "number", "default": 2.0,
-                "description": "cross_validate: max acceptable percent deviation.",
+                "description": "cross_validate: max percent deviation.",
             },
             "values": {
                 "type": "array", "items": {"type": "number"},
@@ -525,12 +524,12 @@ class FinancialRigorTool(BaseTool):
             },
             "expr": {
                 "type": "string",
-                "description": "calc: arithmetic expression (numbers and + - * /).",
+                "description": "calc: expression of numbers and + - * /.",
             },
             "growth": {
                 "type": "array", "items": {"type": "number"},
                 "minItems": 3, "maxItems": 3,
-                "description": "three_scenario: annual EPS growth as a decimal [bull, base, bear], e.g. 0.15 for 15% (values > 1 are auto-treated as percent).",
+                "description": "three_scenario: annual EPS growth [bull, base, bear] as decimals, e.g. 0.15 (values > 1 are read as percent).",
             },
             "pe": {
                 "type": "array", "items": {"type": "number"},

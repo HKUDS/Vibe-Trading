@@ -2,6 +2,7 @@
 name: doc-reader
 description: "Read documents and data files (PDF, Word, Excel, PowerPoint, images with OCR, CSV, JSON, HTML) with read_document. Use when the user supplies a file."
 category: tool
+tools: [read_document]
 ---
 # Universal Document Reader
 

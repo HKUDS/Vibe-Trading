@@ -284,9 +284,7 @@ class QuantlibCallTool(FileBoundTool, BaseTool):
 
     name = "quantlib_call"
     description = (
-        "For named rate comparisons, units.compare_rates returns higher/lower/equal and signed differences in explicit units. Use left_label/right_label and file references for saved values. "
-        "Load the `quantlib-index` skill for the complete function index, then run "
-        "a function from the tested finance-math library (src/quantlib): "
+        "Run a function from the tested finance-math library (src/quantlib): "
         "Black-Scholes and implied vol, bond math and curve fitting, Altman Z "
         "and Merton/KMV, stationarity/cointegration/GARCH/regime switching, "
         "VaR/CVaR/EVT and VaR backtesting (Kupiec/Christoffersen/Basel), "
@@ -297,12 +295,16 @@ class QuantlibCallTool(FileBoundTool, BaseTool):
         "multi-factor combination with walk-forward IC weights, "
         "deflated Sharpe and PBO, "
         "purged cross-validation, and the valuation engine (DCF / comps / "
-        "three-statement). Computes from supplied values or saved JSON/CSV observations; "
+        "three-statement). Load the `quantlib-index` skill for the complete function index. "
+        "Computes from supplied values or saved JSON/CSV observations; "
         "no network or shell. Use action='call' with the indexed module and function. "
         "Use action='describe' only when the loaded index lacks a signature. "
+        "For named rate comparisons, units.compare_rates returns higher/lower/equal and signed differences in explicit units; "
+        "use left_label/right_label and file references for saved values. "
         'Example: quantlib_call(action="call", module="risk", '
         'function="historical_var", kwargs={"returns": [0.01, -0.02], "confidence": 0.95}).'
     )
+    catalog_summary = "Run tested finance-math functions: options, bonds, VaR, attribution, event studies, factor models, fund returns, DCF."
     is_readonly = True
     repeatable = True
     parameters = {

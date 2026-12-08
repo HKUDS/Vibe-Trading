@@ -199,7 +199,7 @@ class TestRoutingDescription:
     def test_description_leads_with_per_stock_order_level(self):
         desc = FundFlowTool().description
         # Leads with the per-stock, order-level scope, not a generic phrase.
-        assert desc.startswith("PER-STOCK order-level net inflow")
+        assert desc.startswith("Fetch per-stock order-level net inflow")
         assert "market-wide" not in desc.lower().split("not market-wide")[0]
         # Disambiguates against the market-wide tool.
         assert "get_northbound_flow" in desc

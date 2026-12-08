@@ -18,11 +18,14 @@ class RememberTool(BaseTool):
 
     name = "remember"
     description = (
-        "Persistent cross-session memory. "
-        "save: store user preferences, strategy insights, or project context. "
-        "recall: search past memories by keyword. "
-        "forget: remove a memory by title or filename stem. "
-        "reinforce: provide quality feedback on a memory."
+        "Save, recall, forget or reinforce persistent cross-session memory. save: store user "
+        "preferences, strategy insights, or project context. recall: search past memories by "
+        "keyword. forget: remove a memory by title or filename stem. reinforce: provide quality "
+        "feedback on a memory."
+    )
+    catalog_summary = (
+        "Save and recall user preferences and project context that persist across sessions; for "
+        "past chats use session_search."
     )
     is_readonly = False
     # Mutates ~/.vibe-trading/memory/, not the workspace/run_dir a readonly

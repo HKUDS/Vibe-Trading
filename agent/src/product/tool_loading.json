@@ -11,5 +11,8 @@
     "get_market_data",
     "technical_indicators"
   ],
-  "catalog_description_chars": 80
+  "catalog_window_fraction": 0.04,
+  "fallback_summary_chars": 120,
+  "search_limit": 10,
+  "server_names_chars": 1200
 }

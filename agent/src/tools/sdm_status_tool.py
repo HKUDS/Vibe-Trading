@@ -83,6 +83,10 @@ class SdmStatusTool(BaseTool):
         "Query or update factor/strategy status in the strategy store. "
         "Actions: list, detail, disable, enable, decay_check."
     )
+    catalog_summary = (
+        "List, inspect, enable, disable or decay-check factors and strategies in the SDM strategy "
+        "store."
+    )
     is_readonly = False
     repeatable = True
     parameters = {

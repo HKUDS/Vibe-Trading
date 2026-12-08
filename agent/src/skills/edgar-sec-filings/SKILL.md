@@ -2,6 +2,7 @@
 name: edgar-sec-filings
 description: "US SEC filings through get_sec_filings: 10-K, 10-Q, 8-K, proxies, Form 4 insiders, 13F holders and XBRL metrics, with a framework for reading them. United States only."
 category: flow
+tools: [get_sec_filings]
 ---
 # SEC EDGAR Filing Analysis
 

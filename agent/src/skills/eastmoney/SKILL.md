@@ -1,6 +1,7 @@
 ---
 name: eastmoney
 category: data-source
+tools: [get_fund_flow, get_dragon_tiger, get_margin_trading, get_block_trades, get_shareholder_count, get_lockup_expiry]
 description: "Eastmoney endpoints behind the built-in tools: fund flow, dragon-tiger list, margin, block trades, shareholders, unlocks, sector boards, A- and H-share statements. Use to find which tool serves such a field."
 ---
 # Eastmoney（东方财富）

@@ -51,6 +51,10 @@ class SdmRegisterTool(BaseTool):
         "Register a new factor or strategy extracted from a paper into the "
         "strategy store. Research-only: does not place trades."
     )
+    catalog_summary = (
+        "Register a factor or strategy extracted from a paper into the SDM strategy store; "
+        "research-only, places no trades."
+    )
     is_readonly = False
     repeatable = True
     parameters = {
@@ -59,27 +63,27 @@ class SdmRegisterTool(BaseTool):
             "artifact_type": {
                 "type": "string",
                 "enum": ["factor", "strategy"],
-                "description": "Type of artifact",
+                "description": "factor or strategy",
             },
             "name": {
                 "type": "string",
-                "description": "Unique name for the factor or strategy",
+                "description": "Unique name",
             },
             "universe": {
                 "type": "string",
-                "description": "Target market universe (e.g. CSI300, SP500, BTC)",
+                "description": "Target universe (e.g. CSI300, SP500, BTC)",
             },
             "source_paper": {
                 "type": "string",
-                "description": "Source paper title or DOI",
+                "description": "Paper title or DOI",
             },
             "source_url": {
                 "type": "string",
-                "description": "Source paper URL",
+                "description": "Paper URL",
             },
             "formula_latex": {
                 "type": "string",
-                "description": "Factor formula in LaTeX (factor only)",
+                "description": "LaTeX formula (factor only)",
             },
             "theme": {
                 "type": "array",
@@ -93,35 +97,28 @@ class SdmRegisterTool(BaseTool):
             },
             "signal_definition": {
                 "type": "string",
-                "description": "Signal logic description (strategy only)",
+                "description": "Signal logic (strategy only)",
             },
             # A strategy record that names only its signal cannot be reviewed
             # or acted on; these say how it trades.
             "entry_rules": {
                 "type": "string",
-                "description": (
-                    "What opens a position, one rule per line (strategy only)"
-                ),
+                "description": "Entry rules, one per line (strategy only)",
             },
             "exit_rules": {
                 "type": "string",
-                "description": (
-                    "What closes a position, one rule per line (strategy only)"
-                ),
+                "description": "Exit rules, one per line (strategy only)",
             },
             "position_sizing": {
                 "type": "string",
-                "description": (
-                    "How capital is allocated across selections (strategy only)"
-                ),
+                "description": "Capital allocation across selections (strategy only)",
             },
             "decay_horizon": {
                 "type": "integer",
                 "minimum": 1,
                 "maximum": MAX_DECAY_HORIZON,
                 "description": (
-                    "Recommended holding period of the signal in trading days. "
-                    f"Defaults to {_DEFAULT_DECAY_HORIZON} when omitted."
+                    f"Signal holding period in trading days; defaults to {_DEFAULT_DECAY_HORIZON}."
                 ),
             },
             "signal_engine_path": {
@@ -138,11 +135,11 @@ class SdmRegisterTool(BaseTool):
             # it, and nothing records what it may and may not be used for.
             "developer": {
                 "type": "string",
-                "description": "Who built this model. Kept separate from approver on purpose.",
+                "description": "Who built the model (kept separate from approver).",
             },
             "owner": {
                 "type": "string",
-                "description": "Who is accountable for it in production.",
+                "description": "Who is accountable in production.",
             },
             "validator": {
                 "type": "string",
@@ -150,52 +147,34 @@ class SdmRegisterTool(BaseTool):
             },
             "approver": {
                 "type": "string",
-                "description": (
-                    "Who approved it for use. Same person as developer is a "
-                    "four-eyes violation -- allowed here, but reported by "
-                    "sdm_status so it can be seen."
-                ),
+                "description": "Who approved it. Same person as developer is a four-eyes violation: allowed, but reported by sdm_status.",
             },
-            "model_version": {"type": "string", "description": "Version of the model itself."},
+            "model_version": {"type": "string", "description": "Model version."},
             "artifact_version": {
                 "type": "string",
-                "description": "Version of the artifact this model is bound to.",
+                "description": "Artifact version the model is bound to.",
             },
             "model_tier": {
                 "type": "string",
                 "enum": ["tier_1_critical", "tier_2_significant", "tier_3_limited"],
-                "description": "Materiality tier; decides how much validation is required.",
+                "description": "Materiality tier; sets how much validation is required.",
             },
             "intended_use": {
                 "type": "string",
-                "description": (
-                    "What this model may be used for. Required whenever any "
-                    "governance field is supplied."
-                ),
+                "description": "Permitted use. Required when any governance field is supplied.",
             },
             "limitations": {
                 "type": "string",
-                "description": (
-                    "Where it stops being valid. Required whenever any "
-                    "governance field is supplied -- a model registration with "
-                    "no stated limitations is not a registration."
-                ),
+                "description": "Where it stops being valid. Required when any governance field is supplied.",
             },
             "validation_status": {
                 "type": "string",
                 "enum": ["unvalidated", "in_validation", "validated", "approved", "rejected"],
-                "description": (
-                    "Lifecycle state. Cannot jump straight to 'approved' from "
-                    "'unvalidated'; the store refuses it."
-                ),
+                "description": "Lifecycle state; 'unvalidated' cannot go straight to 'approved' (the store refuses it).",
             },
             "validation_date": {
                 "type": "string",
-                "description": (
-                    "ISO date the validation was performed. Never auto-filled -- "
-                    "stamping a date on a model nobody validated would fabricate "
-                    "the evidence the field exists to carry."
-                ),
+                "description": "ISO date validation was performed. Never auto-filled (a date on an unvalidated model fabricates evidence).",
             },
         },
         "required": ["artifact_type", "name", "universe"],

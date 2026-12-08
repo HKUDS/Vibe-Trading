@@ -63,6 +63,7 @@ class RunResearchAutopilotTool(BaseTool):
         "current research goal. Returns a goal snapshot you can continue "
         "from with backtest/evidence tools."
     )
+    catalog_summary = "Start a research goal from a saved hypothesis, replacing the session's current goal."
     is_readonly = False
     repeatable = True
     parameters = {
@@ -272,6 +273,7 @@ class GenerateBacktestConfigTool(BaseTool):
         "create code/signal_engine.py from the signal_definition before calling "
         "the backtest tool."
     )
+    catalog_summary = "Write a backtest config.json for a saved hypothesis, from its universe and data sources, into a run directory."
     is_readonly = False
     repeatable = True
     parameters = {
@@ -436,6 +438,7 @@ class ScaffoldSignalEngineTool(FileBoundTool, BaseTool):
         "embedded as a docstring. Replace the generate body with real logic, "
         "then call backtest(run_dir=...)."
     )
+    catalog_summary = "Write a contract-correct signal_engine.py stub for a saved hypothesis into a backtest run directory."
     is_readonly = False
     repeatable = True
     parameters = {
@@ -555,6 +558,7 @@ class LinkAutopilotBacktestTool(FileBoundTool, BaseTool):
         "metrics so you can evaluate them against the thesis. Use this after "
         "the backtest tool succeeds."
     )
+    catalog_summary = "Link a finished backtest's run_card.json metrics to a hypothesis; to pass metrics by hand use link_backtest."
     is_readonly = False
     repeatable = True
     parameters = {

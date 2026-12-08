@@ -2,6 +2,7 @@
 name: alpha-zoo
 description: "Browse and bench the bundled alpha libraries (Alpha101, GTJA 191, Qlib 158, Fama-French). Use to list alphas, read an alpha's metadata or run IC/IR on a whole zoo."
 category: research
+tools: [alpha_zoo, alpha_bench, factor_analysis]
 ---
 # Alpha Zoo
 

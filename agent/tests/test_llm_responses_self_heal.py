@@ -210,7 +210,9 @@ def test_a_refusal_naming_responses_is_retried_there_with_the_tools() -> None:
     assert [call["name"] for call in message.tool_calls] == ["get_price"]
     assert message.tool_calls[0]["args"] == {"symbol": "AAPL"}
     sent = endpoint.bodies[1]
-    assert sent["tools"] == [{"type": "function", **_TOOL["function"]}]
+    # langchain-openai >= 1.8.8 adds "strict": False to each converted tool; earlier releases omit it.
+    assert [{k: v for k, v in tool.items() if k != "strict"} for tool in sent["tools"]] == [{"type": "function", **_TOOL["function"]}]
+    assert all(tool.get("strict", False) is False for tool in sent["tools"])
     assert "messages" not in sent and sent["input"], "the Responses request uses `input`"
     assert "reasoning_effort" not in sent, "no effort was configured; none is invented"
     assert any(key[-1] == "gpt-5.6-terra" for key in responses_adapter._RESPONSES_REQUIRED)

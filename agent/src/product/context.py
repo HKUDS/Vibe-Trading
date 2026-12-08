@@ -150,19 +150,17 @@ _MEMORY_SECTION = """
 """
 
 
-def skill_catalog_budget() -> int:
-    """Size the skill catalog to the configured model's context window.
+def prompt_window_tokens() -> int:
+    """Resolve the window the static prompt catalogs are sized against.
 
     Uses the same window resolution as compaction (environment override,
     ``context_windows.json``, then the default), capped by
-    ``VIBE_TRADING_CONTEXT_MAX_TOKENS``, times ``budget_window_fraction`` from
-    ``src/product/skill_catalog.json``.
+    ``VIBE_TRADING_CONTEXT_MAX_TOKENS``.
 
     Returns:
-        Estimated-token ceiling for the rendered skill catalog.
+        Effective context window in tokens.
     """
     from src.config.accessor import get_env_config
-    from src.product.resources.skills import catalog_policy
     from src.session.context_budget import resolve_window
 
     cfg = get_env_config()
@@ -171,8 +169,31 @@ def skill_catalog_budget() -> int:
         cfg.llm.langchain_model_name or "",
         env_window=cfg.agent_tuning.vibe_trading_context_window,
     )
-    effective = min(window, cfg.agent_tuning.vibe_trading_context_max_tokens)
-    return int(effective * catalog_policy()["budget_window_fraction"])
+    return min(window, cfg.agent_tuning.vibe_trading_context_max_tokens)
+
+
+def skill_catalog_budget() -> int:
+    """Size the skill catalog to the configured model's context window.
+
+    Returns:
+        Estimated-token ceiling: :func:`prompt_window_tokens` times
+        ``budget_window_fraction`` from ``src/product/skill_catalog.json``.
+    """
+    from src.product.resources.skills import catalog_policy
+
+    return int(prompt_window_tokens() * catalog_policy()["budget_window_fraction"])
+
+
+def tool_catalog_budget() -> int:
+    """Size the tool catalog to the configured model's context window.
+
+    Returns:
+        Estimated-token ceiling: :func:`prompt_window_tokens` times
+        ``catalog_window_fraction`` from ``src/product/tool_loading.json``.
+    """
+    from src.product.tool_loading import loading_policy
+
+    return int(prompt_window_tokens() * loading_policy()["catalog_window_fraction"])
 
 
 class ContextBuilder:
@@ -228,9 +249,12 @@ class ContextBuilder:
                 "The complete available-tool catalog follows. Only loaded tools have full schemas "
                 "in this request. Use load_tools(names=[...]) to load the exact names you need, "
                 "preferably together, then request them through the host's tool-call protocol. "
-                "Loading does not execute a tool. "
-                "No catalog entry is hidden by search or ranking.\n\n"
-                + self.registry.catalog()
+                "Loading does not execute a tool. Loading a skill with load_skill also loads the tools "
+                "that skill uses (listed in its result as loaded_tools). "
+                "No catalog entry is hidden by search or ranking; only when the catalog is tight are "
+                "an external MCP server's tools listed on one line by short name, and "
+                "load_tools(query=...) finds them by keyword. Check that line before searching the web.\n\n"
+                + self.registry.catalog(tool_catalog_budget())
             )
 
         return _SYSTEM_PROMPT.format(

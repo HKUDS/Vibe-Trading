@@ -64,6 +64,7 @@ class HistoryDataTool(BaseTool):
         "scan_status and scan_cancel inspect/stop it; scan jobs are process-local coverage metadata, not durable datasets. "
         "Storage returns global disk quota/retention; pin protects a dataset from automatic cleanup."
     )
+    catalog_summary = "Plan, download, inspect and page through large local historical datasets; not for quick lookups (get_market_data)."
     parameters = {
         "type": "object",
         "properties": {
@@ -86,13 +87,22 @@ class HistoryDataTool(BaseTool):
                     "prune",
                 ],
             },
-            "job": {"type": "string"},
-            "codes": {"type": "array", "items": {"type": "string"}, "maxItems": 10000},
-            "start_date": {"type": "string"},
-            "end_date": {"type": "string"},
+            "job": {"type": "string", "description": "Job id returned by create or scan_create"},
+            "codes": {
+                "type": "array",
+                "items": {"type": "string"},
+                "maxItems": 10000,
+                "description": "Symbols for plan, create or scan_create",
+            },
+            "start_date": {"type": "string", "description": "ISO date, inclusive; must be a settled day"},
+            "end_date": {"type": "string", "description": "ISO date, inclusive; must be before today"},
             "interval": {"type": "string", "enum": ["1m", "5m", "15m", "30m", "1H", "4H", "1D", "1W", "1M"]},
             "source": {"type": "string", "description": "auto (default) or exact registered source"},
-            "offset": {"type": "integer", "minimum": 0},
+            "offset": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Page offset for rows (25 per page) or the job list from status (10 per page)",
+            },
         },
         "required": ["action"],
     }

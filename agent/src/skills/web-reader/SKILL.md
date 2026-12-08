@@ -2,6 +2,7 @@
 name: web-reader
 description: "Read a web page or document URL as Markdown with read_url (sent to r.jina.ai). Use when the user gives a link."
 category: tool
+tools: [read_url]
 ---
 # Web Reading
 

@@ -15,17 +15,15 @@ class SaveFinancialResearchArtifactTool(BaseTool):
 
     name = "save_financial_research_artifact"
     description = (
-        "Save issuer financial statement facts in the opt-in financial-facts/v1 format "
-        "as an immutable versioned research artifact. Pass document as a JSON object "
-        "with schema_version, subject, sources, and facts; do not pass a JSON string. "
-        "Facts must identify period (duration start/end or instant as-of), metric, "
-        "accounting scope/definition, numeric value or null, currency, units, source "
-        "ID/section, and per-fact verification status. Include documented formulas and "
-        "operands for derived values when available. Use partial or unavailable when "
-        "evidence is insufficient. A verified label asserts cited evidence; it is NOT "
-        "independent audit or source verification. On a correction, provide artifact_id "
-        "to append a linked revision. Narrative research uses save_research_artifact."
+        "Save issuer financial statement facts (opt-in financial-facts/v1) as an "
+        "immutable versioned research artifact. Pass document as a JSON object, not "
+        "a JSON string. Give derived values their formula and operands when available. "
+        "Use partial or unavailable when evidence is insufficient. A verified label "
+        "asserts cited evidence; it is NOT independent audit or source verification. "
+        "To correct, pass artifact_id to append a linked revision. Narrative research "
+        "uses save_research_artifact."
     )
+    catalog_summary = "Save issuer financial-statement facts as an immutable versioned artifact; narrative notes use save_research_artifact."
     is_readonly = False
     repeatable = True
     parameters = {
@@ -33,31 +31,33 @@ class SaveFinancialResearchArtifactTool(BaseTool):
         "properties": {
             "document": {
                 "type": "object",
-                "description": "Financial facts envelope. Represent requested missing metrics with unavailable/null rather than silently omitting them.",
+                "description": "Financial facts envelope. Mark requested missing metrics unavailable/null, never omit them silently.",
                 "properties": {
                     "schema_version": {
                         "type": "string",
                         "enum": ["financial-facts/v1"],
                     },
-                    "subject": {"type": "string"},
+                    "subject": {"type": "string", "description": "Issuer, e.g. Apple Inc. (AAPL)"},
                     "sources": {
+                        "description": "Cited documents",
                         "type": "array",
                         "items": {
                             "type": "object",
                             "properties": {
-                                "id": {"type": "string"},
-                                "url": {"type": "string"},
+                                "id": {"type": "string", "description": "ID facts cite as source_id"},
+                                "url": {"type": "string", "description": "Document URL"},
                             },
                             "required": ["id", "url"],
                         },
                     },
                     "facts": {
+                        "description": "One per metric and period",
                         "type": "array",
                         "minItems": 1,
                         "items": {
                             "type": "object",
                             "properties": {
-                                "metric": {"type": "string"},
+                                "metric": {"type": "string", "description": "e.g. revenue, diluted_eps"},
                                 "period_kind": {
                                     "type": "string",
                                     "enum": ["duration", "instant"],
@@ -77,17 +77,17 @@ class SaveFinancialResearchArtifactTool(BaseTool):
                                     "format": "date",
                                     "description": "ISO YYYY-MM-DD for instant facts; otherwise omit or null",
                                 },
-                                "scope": {"type": "string"},
+                                "scope": {"type": "string", "description": "Accounting scope, e.g. consolidated GAAP"},
                                 "definition": {
                                     "type": "string",
                                     "description": "Reported definition or derived formula and operands",
                                 },
-                                "value": {"type": ["number", "null"]},
-                                "currency": {"type": ["string", "null"]},
-                                "unit": {"type": ["string", "null"]},
-                                "source_id": {"type": ["string", "null"]},
-                                "source_section": {"type": ["string", "null"]},
-                                "source_page": {"type": ["string", "integer", "null"]},
+                                "value": {"type": ["number", "null"], "description": "Null when unavailable"},
+                                "currency": {"type": ["string", "null"], "description": "ISO code; null if non-monetary"},
+                                "unit": {"type": ["string", "null"], "description": "e.g. millions, shares, percent"},
+                                "source_id": {"type": ["string", "null"], "description": "ID of the cited source"},
+                                "source_section": {"type": ["string", "null"], "description": "Section or table holding the value"},
+                                "source_page": {"type": ["string", "integer", "null"], "description": "Page, when paginated"},
                                 "verification_status": {
                                     "type": "string",
                                     "enum": ["verified", "partial", "unavailable"],
@@ -172,16 +172,16 @@ class SaveFinancialResearchArtifactTool(BaseTool):
             },
             "verification_status": {
                 "type": "string",
-                "description": "Artifact revision status; independent of fact-level statuses, defaults to unverified",
+                "description": "Artifact revision status, independent of fact-level statuses; defaults to unverified",
             },
             "completeness": {
                 "type": "string",
                 "description": "Revision completeness state",
             },
-            "hypothesis_id": {"type": "string"},
-            "goal_id": {"type": "string"},
-            "session_id": {"type": "string"},
-            "run_id": {"type": "string"},
+            "hypothesis_id": {"type": "string", "description": "Hypothesis to link"},
+            "goal_id": {"type": "string", "description": "Research goal to link"},
+            "session_id": {"type": "string", "description": "Producing session"},
+            "run_id": {"type": "string", "description": "Producing run"},
         },
         "required": ["document", "data_as_of"],
         "additionalProperties": False,

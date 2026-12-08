@@ -2,6 +2,7 @@
 name: factor-research
 description: "Single-factor evaluation with the factor_analysis tool: IC/IR, quantile backtests, factor combination. Use to test a cross-sectional factor; for prebuilt alphas use alpha-zoo."
 category: analysis
+tools: [factor_analysis, quantlib_call]
 ---
 
 # Factor Research Framework

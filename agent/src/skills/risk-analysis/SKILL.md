@@ -2,6 +2,7 @@
 name: risk-analysis
 description: "Risk measurement: VaR and CVaR, drawdown, Monte Carlo, extreme-value tails, historical stress scenarios. Use for portfolio risk or stress-test questions."
 category: analysis
+tools: [quantlib_call, portfolio_risk_xray]
 ---
 
 # Risk Measurement and Stress Testing

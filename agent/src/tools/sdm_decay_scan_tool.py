@@ -39,6 +39,10 @@ class SdmDecayScanTool(BaseTool):
         "Evaluates rolling IC vs baseline for each active artifact and "
         "reports decay signals."
     )
+    catalog_summary = (
+        "Scan active factors and strategies in the strategy store for decay by comparing rolling "
+        "IC to baseline."
+    )
     is_readonly = False
     repeatable = True
     parameters = {

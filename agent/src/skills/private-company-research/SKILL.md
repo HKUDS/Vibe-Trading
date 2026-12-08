@@ -1,6 +1,7 @@
 ---
 name: private-company-research
 category: analysis
+tools: [run_swarm, web_search, report_audit]
 description: "Valuation research on unlisted or pre-IPO companies: confidence-labelled evidence, six parallel lenses via run_swarm, fair-value range and exit paths. Use only for private companies."
 ---
 

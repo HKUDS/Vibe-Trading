@@ -35,6 +35,7 @@ class OptionsStrategyCompareTool(BaseTool):
         "scenario P&L, and deltas against a selected baseline. Comparison is "
         "descriptive and does not rank or recommend strategies. Research only."
     )
+    catalog_summary = "Side-by-side P&L comparison of two to four option strategies on one spot/IV grid; a single strategy uses options_payoff."
     repeatable = True
     is_readonly = True
     deterministic = True
@@ -49,8 +50,9 @@ class OptionsStrategyCompareTool(BaseTool):
                 "items": {
                     "type": "object",
                     "properties": {
-                        "name": {"type": "string", "minLength": 1, "maxLength": 64},
+                        "name": {"type": "string", "minLength": 1, "maxLength": 64, "description": "Strategy name shown in the comparison."},
                         "legs": {
+                            "description": "Legs; qty >0 long, <0 short; omit premium for Black-Scholes.",
                             "type": "array",
                             "minItems": 1,
                             "maxItems": _MAX_LEGS,
@@ -61,9 +63,9 @@ class OptionsStrategyCompareTool(BaseTool):
                                         "type": "string",
                                         "enum": ["call", "put"],
                                     },
-                                    "strike": {"type": "number", "exclusiveMinimum": 0},
-                                    "qty": {"type": "integer"},
-                                    "premium": {"type": "number", "minimum": 0},
+                                    "strike": {"type": "number", "exclusiveMinimum": 0, "description": "Strike price."},
+                                    "qty": {"type": "integer", "description": "Contracts; positive long, negative short."},
+                                    "premium": {"type": "number", "minimum": 0, "description": "Per-share entry premium."},
                                 },
                                 "required": ["option_type", "strike", "qty"],
                             },
@@ -78,11 +80,11 @@ class OptionsStrategyCompareTool(BaseTool):
                 "default": 0,
                 "description": "Zero-based strategy index used for P&L deltas.",
             },
-            "entry_spot": {"type": "number", "exclusiveMinimum": 0},
-            "expiry_days": {"type": "number", "minimum": 0},
-            "risk_free_rate": {"type": "number", "default": 0.05},
-            "volatility": {"type": "number", "exclusiveMinimum": 0, "default": 0.3},
-            "multiplier": {"type": "number", "exclusiveMinimum": 0, "default": 1.0},
+            "entry_spot": {"type": "number", "exclusiveMinimum": 0, "description": "Entry spot."},
+            "expiry_days": {"type": "number", "minimum": 0, "description": "Calendar days to expiry."},
+            "risk_free_rate": {"type": "number", "default": 0.05, "description": "Annual risk-free rate (continuous)."},
+            "volatility": {"type": "number", "exclusiveMinimum": 0, "default": 0.3, "description": "Annualized entry volatility (0.3 = 30%)."},
+            "multiplier": {"type": "number", "exclusiveMinimum": 0, "default": 1.0, "description": "Multiplier per option price unit."},
             "underlying_qty": {
                 "type": "number",
                 "default": 0,
@@ -93,20 +95,23 @@ class OptionsStrategyCompareTool(BaseTool):
                 "minimum": 0,
                 "exclusiveMaximum": 1,
                 "default": 0.001,
+                "description": "Entry commission fraction (backtest-engine aligned).",
             },
-            "spot_min": {"type": "number", "minimum": 0},
-            "spot_max": {"type": "number", "exclusiveMinimum": 0},
+            "spot_min": {"type": "number", "minimum": 0, "description": "Lower spot bound for chart/scenarios."},
+            "spot_max": {"type": "number", "exclusiveMinimum": 0, "description": "Upper spot bound for chart/scenarios."},
             "spot_points": {
                 "type": "integer",
                 "minimum": 21,
                 "maximum": _MAX_SPOT_POINTS,
                 "default": 121,
+                "description": "Grid points between spot_min and spot_max.",
             },
             "scenario_iv_values": {
                 "type": "array",
                 "minItems": 1,
                 "maxItems": 9,
                 "items": {"type": "number", "exclusiveMinimum": 0},
+                "description": "Annualized IV scenarios; default 50/75/100/125/150% of entry vol.",
             },
         },
         "required": ["strategies", "entry_spot", "expiry_days"],

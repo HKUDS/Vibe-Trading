@@ -654,6 +654,7 @@ class BackgroundRunTool(BaseTool):
         "shell is cmd.exe, not PowerShell. Poll with check_background and stop "
         "only with cancel_background; never use taskkill/pkill/killall."
     ) + SHELL_DATA_GUIDANCE
+    catalog_summary = "Run a long shell command in a tracked background process and get a task_id; poll with check_background."
     parameters = {"type": "object", "properties": {
         "command": {"type": "string", "description": "Shell command to run in background"},
     }, "required": ["command"]}
@@ -673,8 +674,9 @@ class CheckBackgroundTool(BaseTool):
         "the 300-second automatic timeout. Omit task_id to list all. To stop "
         "a running task, pass its task_id to cancel_background."
     )
+    catalog_summary = "Check the status and remaining time of background_run tasks, or list them all."
     parameters = {"type": "object", "properties": {
-        "task_id": {"type": "string"},
+        "task_id": {"type": "string", "description": "Task id from background_run; omit to list all tasks."},
     }, "required": []}
     repeatable = True
 
@@ -693,6 +695,7 @@ class CancelBackgroundTool(BaseTool):
         "Cancel exactly one background_run task by task_id using its tracked "
         "process group/PID. Never kills processes by executable name."
     )
+    catalog_summary = "Cancel one background_run task by task_id; the only sanctioned way to stop a background process."
     parameters = {
         "type": "object",
         "properties": {

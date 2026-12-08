@@ -39,7 +39,7 @@ class PortfolioRiskXrayTool(BaseTool):
 
     name = "portfolio_risk_xray"
     description = (
-        "Portfolio risk x-ray: given symbols (and optional weights), fetch "
+        "Risk x-ray of a weighted basket of symbols: fetch "
         "recent closes through the data fallback chain and compute "
         "concentration (HHI/effective N), annualized volatility and signed per-asset volatility contributions, max drawdown "
         "and observed drawdown periods, historical VaR/expected shortfall, "
@@ -48,6 +48,7 @@ class PortfolioRiskXrayTool(BaseTool):
         "Long-only baskets are normalized to sum to 1; "
         "baskets with short positions preserve their signed exposure scale."
     )
+    catalog_summary = "Risk X-ray of a weighted basket: concentration, volatility, drawdown, VaR/ES, correlation; pairs with portfolio_summary."
     parameters = {
         "type": "object",
         "properties": {

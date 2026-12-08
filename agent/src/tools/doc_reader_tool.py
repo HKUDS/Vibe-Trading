@@ -474,6 +474,7 @@ class DocReaderTool(FileBoundTool, BaseTool):
         "(txt/md/json/yaml/csv/html/code files). Returns extracted text in "
         "a unified JSON envelope. For PDFs, accepts an optional `pages` range."
     )
+    catalog_summary = "Extract text from a PDF, Word, Excel, PowerPoint, image (OCR) or plain-text file as a JSON envelope."
     parameters = {
         "type": "object",
         "properties": {

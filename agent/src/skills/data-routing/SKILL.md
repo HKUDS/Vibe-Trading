@@ -1,6 +1,7 @@
 ---
 name: data-routing
 category: data-source
+tools: [get_options_chain, history_data, get_fund_flow, get_dragon_tiger, get_northbound_flow, get_margin_trading]
 description: "Which gateway-backed data tool covers a market, field or provider, and how to fall back. Use when the right data tool is unclear; not needed for routine get_market_data calls."
 ---
 # Data Routing (Router)

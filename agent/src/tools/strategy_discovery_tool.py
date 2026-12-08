@@ -139,6 +139,10 @@ class ListStrategiesTool(BaseTool):
         "evidence threshold are flagged insufficient/marginal, not "
         "recommended."
     )
+    catalog_summary = (
+        "List strategies in the Alpha Zoo registry and SDM store with evidence status; filtered "
+        "ranking is query_strategies."
+    )
     parameters = {
         "type": "object",
         "properties": {
@@ -198,6 +202,10 @@ class QueryStrategiesTool(BaseTool):
         "tags. Strategies below the evidence thresholds are flagged "
         "insufficient/marginal rather than recommended. The cost screen "
         "keeps only strategies that clear the sizing-corrected breakeven."
+    )
+    catalog_summary = (
+        "Rank strategies by computed per-regime evidence using Sharpe, trade-count and "
+        "cost-feasibility filters."
     )
     parameters = {
         "type": "object",
@@ -322,6 +330,10 @@ class GetStrategyEvidenceTool(BaseTool):
         "the evidence thresholds are flagged insufficient/marginal rather "
         "than recommended; the facade refuses regime assessments without "
         "computed evidence."
+    )
+    catalog_summary = (
+        "Return the per-regime backtest evidence rows (trades, coverage, Sharpe, cost breakeven) "
+        "behind one strategy_id."
     )
     parameters = {
         "type": "object",
@@ -661,6 +673,10 @@ class RefreshStrategyEvidenceTool(FileBoundTool, BaseTool):
         "(unhealthy artifacts, path outside the allowed run roots) are "
         "skipped with machine-readable reasons while the rest still process."
     )
+    catalog_summary = (
+        "Rebuild the strategy evidence cache from real backtest run directories; this is the only "
+        "write tool in discovery."
+    )
     parameters = {
         "type": "object",
         "properties": {
@@ -730,11 +746,15 @@ class AdaptStrategyTool(BaseTool):
         "strategy-generate, write the child's own SignalEngine, backtest it and call "
         "refresh_strategy_evidence with scope=strategies. Never inherits parent metrics."
     )
+    catalog_summary = (
+        "Prepare a new SDM child strategy from a parent with adequate evidence, changing only "
+        "universe, name or sizing."
+    )
     parameters = {
         "type": "object",
         "properties": {
             "strategy_id": {"type": "string", "description": "Parent sdm: id from list_strategies."},
-            "name": {"type": "string"},
+            "name": {"type": "string", "description": "Name of the new child strategy."},
             "universe": {"type": "string", "description": "Target universe description."},
             "config": {"type": "object", "description": "Backtest config with explicit codes, source, start_date and end_date; no guessed costs or data inputs."},
             "position_sizing": {"type": "string", "description": "Optional new sizing description; omit to preserve parent's."},

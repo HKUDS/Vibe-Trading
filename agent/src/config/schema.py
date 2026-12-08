@@ -405,6 +405,10 @@ class MCPServerConfig(ConfigBase):
     tool_timeout: float = Field(default=30.0, ge=0.1)
     init_timeout: float | None = Field(default=None, ge=0.1)
     enabled_tools: list[str] = Field(default_factory=lambda: ["*"])
+    # Operator-declared read-only tools (exact remote names, or "*"), for servers
+    # that do not send readOnlyHint. A tool named like an order action stays an
+    # order tool, and live broker servers never reach the generic wrappers.
+    readonly_tools: list[str] = Field(default_factory=list)
 
     def resolved_transport(self) -> Literal["stdio", "sse", "streamableHttp"]:
         """Resolve the effective transport from explicit type or implied fields."""
@@ -470,6 +474,7 @@ class MCPServerConfigOverride(ConfigBase):
     tool_timeout: float | None = Field(default=None, ge=0.1)
     init_timeout: float | None = Field(default=None, ge=0.1)
     enabled_tools: list[str] | None = None
+    readonly_tools: list[str] | None = None
 
 
 class DeliveryTargetConfig(ConfigBase):

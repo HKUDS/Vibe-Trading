@@ -162,6 +162,7 @@ class BashTool(BaseTool):
 
     name = "bash"
     description = _shell_description(os.name) + SHELL_DATA_GUIDANCE
+    catalog_summary = "Run a shell command in the working directory to install packages, run scripts or inspect files."
     parameters = {
         "type": "object",
         "properties": {

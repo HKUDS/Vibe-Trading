@@ -475,6 +475,10 @@ class SwarmTool(BaseTool):
         "so follow-up/continuation prompts do not lose routing context. "
         "Example: run_swarm(prompt='Analyze A-share new energy opportunities for Q2 2026', preset_name='equity_research_team')"
     )
+    catalog_summary = (
+        "Run a preset multi-agent swarm team (e.g. equity research, risk committee) for complex "
+        "analysis; one task: spawn_agent."
+    )
     parameters = {
         "type": "object",
         "properties": {

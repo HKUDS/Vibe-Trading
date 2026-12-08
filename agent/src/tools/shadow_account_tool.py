@@ -90,12 +90,16 @@ class ExtractShadowStrategyTool(FileBoundTool, BaseTool):
         "Returns shadow_id + rules preview; profile is persisted to "
         "~/.vibe-trading/shadow_accounts/."
     )
+    catalog_summary = (
+        "Extract 3-5 if-then trading rules from the user's profitable roundtrips into a Shadow "
+        "Account profile."
+    )
     parameters = {
         "type": "object",
         "properties": {
             "journal_path": {
                 "type": "string",
-                "description": "Path to the CSV/Excel broker export (同花顺/东方财富/富途/generic).",
+                "description": "Path to the CSV/Excel broker export (Tonghuashun/Eastmoney/Futu/generic).",
             },
             "min_support": {
                 "type": "integer",
@@ -166,12 +170,16 @@ class RunShadowBacktestTool(FileBoundTool, BaseTool):
 
     name = "run_shadow_backtest"
     description = (
-        "Run a multi-market backtest (A股/港股/美股/crypto) on a Shadow Account "
+        "Run a multi-market backtest (A-share/HK/US/crypto) on a Shadow Account "
         "profile and compute delta-PnL attribution vs the user's realized trades. "
         "Markets are backtested per settlement currency (CNY / HKD / USD pools; "
         "us + crypto share the USD pool); the headline PnL uses the profile's "
         "source-market currency. "
         "Requires `extract_shadow_strategy` to have been run first."
+    )
+    catalog_summary = (
+        "Backtest a Shadow Account profile across A-share, HK, US and crypto and attribute delta "
+        "PnL against realized trades."
     )
     parameters = {
         "type": "object",
@@ -256,14 +264,31 @@ class RenderShadowReportTool(FileBoundTool, BaseTool):
         "Requires a backtest to have been run; otherwise the report renders "
         "with empty metrics. Returns paths to html/pdf + structured JSON."
     )
+    catalog_summary = (
+        "Render the Shadow Account PDF report (8 sections with charts) for a shadow_id once its "
+        "backtest has run."
+    )
     parameters = {
         "type": "object",
         "properties": {
-            "shadow_id": {"type": "string"},
-            "include_today_signals": {"type": "boolean", "default": True},
-            "window_start": {"type": "string"},
-            "window_end": {"type": "string"},
-            "journal_path": {"type": "string"},
+            "shadow_id": {"type": "string", "description": "Shadow ID returned by extract_shadow_strategy."},
+            "include_today_signals": {
+                "type": "boolean",
+                "default": True,
+                "description": "Append today's rule matches to the report.",
+            },
+            "window_start": {
+                "type": "string",
+                "description": "Backtest window start (ISO date). Default: today - 1y.",
+            },
+            "window_end": {
+                "type": "string",
+                "description": "Backtest window end (ISO date). Default: today.",
+            },
+            "journal_path": {
+                "type": "string",
+                "description": "Original journal path (enables attribution). Optional.",
+            },
         },
         "required": ["shadow_id"],
     }
@@ -341,15 +366,23 @@ class ScanShadowSignalsTool(FileBoundTool, BaseTool):
         "List today's symbols that fall within the Shadow Account's entry "
         "cadence (research use only — not a trade recommendation)."
     )
+    catalog_summary = (
+        "List today's symbols inside a Shadow Account's entry cadence, for research only and not "
+        "as trade recommendations."
+    )
     parameters = {
         "type": "object",
         "properties": {
-            "shadow_id": {"type": "string"},
+            "shadow_id": {"type": "string", "description": "Shadow ID returned by extract_shadow_strategy."},
             "date": {
                 "type": "string",
                 "description": "ISO YYYY-MM-DD target date. Default: today.",
             },
-            "per_market": {"type": "integer", "default": 3},
+            "per_market": {
+                "type": "integer",
+                "default": 3,
+                "description": "Maximum matches returned per market.",
+            },
         },
         "required": ["shadow_id"],
     }

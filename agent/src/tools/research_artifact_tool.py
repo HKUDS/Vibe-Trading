@@ -26,6 +26,10 @@ class SaveResearchArtifactTool(BaseTool):
         "Pass an existing artifact_id to append a linked revision. Identical repeated saves are idempotent. "
         "Changed content or provenance defaults to unverified; storing a revision does not revalidate it."
     )
+    catalog_summary = (
+        "Save research as an immutable versioned artifact with evidence and a data-as-of date; "
+        "pass artifact_id to revise."
+    )
     is_readonly = False
     repeatable = True
     parameters = {
@@ -43,10 +47,10 @@ class SaveResearchArtifactTool(BaseTool):
             },
             "verification_status": {"type": "string", "description": "Verification state, default unverified"},
             "completeness": {"type": "string", "description": "Completeness state, default complete"},
-            "hypothesis_id": {"type": "string"},
-            "goal_id": {"type": "string"},
-            "session_id": {"type": "string"},
-            "run_id": {"type": "string"},
+            "hypothesis_id": {"type": "string", "description": "Optional hypothesis ID to link this artifact to"},
+            "goal_id": {"type": "string", "description": "Optional research goal ID to link this artifact to"},
+            "session_id": {"type": "string", "description": "Optional session ID that produced the artifact"},
+            "run_id": {"type": "string", "description": "Optional run ID that produced the artifact"},
         },
         "required": ["content", "data_as_of"],
         "additionalProperties": False,
@@ -84,18 +88,22 @@ class SearchResearchArtifactsTool(BaseTool):
         "Search previous research by text, subject, universe, or linked hypothesis/goal/session/run IDs. "
         "Results are the latest revisions only and preserve evidence gaps and data-as-of dates."
     )
+    catalog_summary = (
+        "Search saved research artifacts by text, subject, universe or linked hypothesis, goal, "
+        "session or run; latest revisions."
+    )
     repeatable = True
     parameters = {
         "type": "object",
         "properties": {
-            "query": {"type": "string"},
-            "subject": {"type": "string"},
-            "universe": {"type": "string"},
-            "hypothesis_id": {"type": "string"},
-            "goal_id": {"type": "string"},
-            "session_id": {"type": "string"},
-            "run_id": {"type": "string"},
-            "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50},
+            "query": {"type": "string", "description": "Substring matched against subject, universe and content"},
+            "subject": {"type": "string", "description": "Exact subject filter"},
+            "universe": {"type": "string", "description": "Exact universe filter"},
+            "hypothesis_id": {"type": "string", "description": "Only artifacts linked to this hypothesis"},
+            "goal_id": {"type": "string", "description": "Only artifacts linked to this research goal"},
+            "session_id": {"type": "string", "description": "Only artifacts from this session"},
+            "run_id": {"type": "string", "description": "Only artifacts from this run"},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50, "description": "Maximum artifacts returned"},
         },
         "required": [],
         "additionalProperties": False,
@@ -134,13 +142,17 @@ class GetResearchArtifactTool(BaseTool):
         "Retrieve a research-artifact series by artifact_id or one immutable revision by revision_id. "
         "Series retrieval can include every linked historical revision."
     )
+    catalog_summary = (
+        "Retrieve one saved research artifact series, with its revision history, or a single "
+        "revision by ID."
+    )
     repeatable = True
     parameters = {
         "type": "object",
         "properties": {
-            "artifact_id": {"type": "string"},
-            "revision_id": {"type": "string"},
-            "include_history": {"type": "boolean", "default": True},
+            "artifact_id": {"type": "string", "description": "Series ID; returns its latest revision. Give this or revision_id"},
+            "revision_id": {"type": "string", "description": "One immutable revision ID. Give this or artifact_id"},
+            "include_history": {"type": "boolean", "default": True, "description": "With artifact_id, also list every revision of the series"},
         },
         "required": [],
         "additionalProperties": False,
@@ -179,6 +191,10 @@ class CompareResearchArtifactRevisionsTool(BaseTool):
         "Compare two immutable revisions in the same research-artifact series. Returns a bounded unified content "
         "diff, evidence additions, removals and pure reorderings, and provenance changes. This is read-only and does not revalidate "
         "either revision."
+    )
+    catalog_summary = (
+        "Diff two revisions of one saved research artifact: content, evidence changes and "
+        "provenance changes."
     )
     is_readonly = True
     repeatable = True

@@ -237,6 +237,10 @@ class SymbolSearchTool(BaseTool):
         "an ambiguous name into a concrete symbol before calling get_market_data "
         'or get_sec_filings. Example: search_symbol(query="apple", limit=5).'
     )
+    catalog_summary = (
+        "Resolve a company name or ticker fragment to candidate trading symbols with market, "
+        "before calling data tools."
+    )
     parameters = {
         "type": "object",
         "properties": {
@@ -244,8 +248,8 @@ class SymbolSearchTool(BaseTool):
                 "type": "string",
                 "description": (
                     "Free-text company name or ticker fragment to resolve, e.g. "
-                    "'apple', '贵州茅台', '茅台', 'AAPL', '00700'. Chinese and "
-                    "English both accepted."
+                    "'apple', 'AAPL', '00700'. Chinese-character company names "
+                    "and English both accepted."
                 ),
             },
             "refresh": {

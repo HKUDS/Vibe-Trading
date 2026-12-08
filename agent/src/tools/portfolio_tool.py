@@ -27,13 +27,14 @@ class PortfolioSummaryTool(BaseTool):
         "observation after a later refresh. Use the Web Portfolio refresh button "
         "before requesting current data."
     )
+    catalog_summary = "The user's latest local read-only broker and imported holdings: totals, allocation, weights, unrealized P/L."
     parameters = {
         "type": "object",
         "properties": {
             "snapshot_id": {
                 "type": "string",
                 "description": (
-                    "Optional id of a stored snapshot. When given, read exactly that "
+                    "Id of a stored snapshot; when given, read exactly that "
                     "immutable observation instead of the latest one."
                 ),
             },

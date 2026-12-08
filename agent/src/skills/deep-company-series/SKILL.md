@@ -1,6 +1,7 @@
 ---
 name: deep-company-series
 category: analysis
+tools: [get_financial_statements, get_research_reports, web_search, run_swarm, report_audit, financial_rigor]
 description: "Publication-grade 8-part deep-dive series on one company, with a strict fact-check pass. Use only when the user wants a long-form public series; for a single report use report-generate."
 ---
 

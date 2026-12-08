@@ -343,11 +343,13 @@ class BacktestTool(FileBoundTool, BaseTool):
 
     name = "backtest"
     description = (
-        "Run backtest: validate config.json + signal_engine.py, invoke built-in engine. "
-        "For US stocks/ETFs use slippage_us for per-side slippage (5 bps = 0.0005); "
-        "generic commission is not a US slippage setting. Report actual execution_costs "
-        "and returned metric_sources identify the underlying metric files."
+        "Run a backtest on a run directory: validate config.json and signal_engine.py, "
+        "then invoke the built-in engine. For US stocks/ETFs use slippage_us for per-side "
+        "slippage (5 bps = 0.0005); generic commission is not a US slippage setting. "
+        "Report the actual execution_costs; the returned metric_sources identify the "
+        "underlying metric files."
     )
+    catalog_summary = "Run a backtest on a prepared run_dir (config.json plus signal_engine.py) and return metrics and artifact paths."
     parameters = {
         "type": "object",
         "properties": {

@@ -15,6 +15,10 @@ class ResearchLabTool(BaseTool):
         "factor_audit checks formula/warmup contracts; replay verifies persisted task artifacts without an LLM or network. "
         "Use catalog for available runs, parameters and replay prompts, or show with job_id to recover a report."
     )
+    catalog_summary = (
+        "Run research-only experiments on saved backtest runs: cost sensitivity, walk-forward, "
+        "factor audit and artifact replay."
+    )
     is_readonly = False
     repeatable = True
     parameters = {

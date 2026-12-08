@@ -78,7 +78,8 @@ class OptionsPricingTool(BaseTool):
     """Options pricing tool: Black-Scholes theoretical price and Greeks."""
 
     name = "options_pricing"
-    description = "Options pricing: compute theoretical price and Greeks using the Black-Scholes model."
+    description = "Compute an option's Black-Scholes theoretical price and Greeks."
+    catalog_summary = "Black-Scholes theoretical price and Greeks for one option; for multi-leg payoff use options_payoff."
     parameters = {
         "type": "object",
         "properties": {

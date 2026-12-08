@@ -80,19 +80,20 @@ class BrMarketDataTool(BaseTool):
 
     name = "get_br_market_data"
     description = (
-        "Official, free Brazilian market data from the local store synced from "
+        "Query official, free Brazilian market data from the local store synced from "
         "B3, CVM, Banco Central and Tesouro Direto. Actions: "
-        "'quotes' (daily B3 bars for any listed instrument — shares, FIIs, ETFs, "
-        "BDRs, options — e.g. tickers=['PETR4','HGLG11']; prices are as traded, "
-        "not adjusted); 'search' (find tickers, funds or companies by name); "
-        "'fund' (daily quota, net assets, flows and holders of any CVM fund by "
-        "CNPJ); 'financials' (DFP annual / ITR quarterly statements of a listed "
-        "company by ticker or CNPJ: DRE, BPA, BPP, DFC_MI ...); 'macro' (BCB "
-        "SGS series: selic, cdi, ipca, igpm, ptax or a numeric code); "
-        "'tesouro' (Tesouro Direto prices and yields); 'status' (what is synced). "
+        "'quotes' (daily B3 bars of shares, FIIs, ETFs, BDRs, options, e.g. "
+        "tickers=['PETR4','HGLG11']; as-traded, unadjusted prices); "
+        "'search' (tickers, funds or companies by name); "
+        "'fund' (CVM fund daily quota, net assets, flows, holders, by CNPJ); "
+        "'financials' (listed company DFP annual / ITR quarterly statements by "
+        "ticker or CNPJ: DRE, BPA, BPP, DFC_MI ...); 'macro' (BCB SGS series: "
+        "selic, cdi, ipca, igpm, ptax or a numeric code); 'tesouro' (Tesouro Direto "
+        "prices and yields); 'status' (what is synced). "
         'Example: {"action": "fund", "cnpj": "00.017.024/0001-53", '
         '"start_date": "2025-01-01"}.'
     )
+    catalog_summary = "Query Brazilian official data: B3 quotes, CVM funds and company statements, BCB macro series and Tesouro Direto."
     parameters = {
         "type": "object",
         "properties": {
@@ -104,14 +105,14 @@ class BrMarketDataTool(BaseTool):
                 "type": "array", "items": {"type": "string"},
                 "description": "B3 tickers for 'quotes' (PETR4 or PETR4.SA), or one ticker for 'financials'.",
             },
-            "query": {"type": "string", "description": "Name fragment for 'search' or bond name for 'tesouro'."},
+            "query": {"type": "string", "description": "Name fragment ('search') or bond name ('tesouro')."},
             "cnpj": {"type": "string", "description": "Fund CNPJ ('fund') or company CNPJ ('financials')."},
             "statement": {"type": "string", "enum": list(_STATEMENTS), "description": "Statement for 'financials' (default DRE)."},
             "doc": {"type": "string", "enum": ["DFP", "ITR"], "description": "DFP annual (default) or ITR quarterly."},
             "series": {"type": "string", "description": "BCB alias (selic, cdi, ipca, igpm, ptax, dolar, euro) or SGS code."},
             "start_date": {"type": "string", "description": "YYYY-MM-DD (default: one year before end_date)."},
             "end_date": {"type": "string", "description": "YYYY-MM-DD (default: today)."},
-            "limit": {"type": "integer", "description": f"Max rows (1-{_MAX_LIMIT}, default {_DEFAULT_LIMIT}); newest kept."},
+            "limit": {"type": "integer", "description": f"Max rows 1-{_MAX_LIMIT} (default {_DEFAULT_LIMIT}); newest kept."},
         },
         "required": ["action"],
     }

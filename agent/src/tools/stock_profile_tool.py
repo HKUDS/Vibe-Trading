@@ -298,6 +298,10 @@ class StockProfileTool(BaseTool):
         'get_stock_profile(ticker="AAPL.US", '
         'sections=["key_stats", "financials"]).'
     )
+    catalog_summary = (
+        "Fetch Yahoo Finance key stats, analyst estimates and ownership for US/HK/UK/AR/BR "
+        "listings; prices: get_market_data."
+    )
     parameters = {
         "type": "object",
         "properties": {

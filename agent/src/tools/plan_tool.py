@@ -9,7 +9,8 @@ from src.tools.redaction import redact_text
 class PlanTool(BaseTool):
     name = "plan"
     description = "Maintain a short visible plan. Do not use this for a single-step question."
-    parameters = {"type": "object", "properties": {"steps": {"type": "array", "minItems": 1, "maxItems": 12, "items": {"type": "object", "properties": {"step": {"type": "string"}, "status": {"type": "string", "enum": ["pending", "in_progress", "completed", "cancelled"]}}, "required": ["step", "status"], "additionalProperties": False}}}, "required": ["steps"], "additionalProperties": False}
+    catalog_summary = "Keep a short visible step-by-step plan with per-step status for multi-step tasks."
+    parameters = {"type": "object", "properties": {"steps": {"type": "array", "minItems": 1, "maxItems": 12, "description": "The whole plan, in order.", "items": {"type": "object", "properties": {"step": {"type": "string", "description": "Short step description."}, "status": {"type": "string", "enum": ["pending", "in_progress", "completed", "cancelled"]}}, "required": ["step", "status"], "additionalProperties": False}}}, "required": ["steps"], "additionalProperties": False}
     repeatable = True
     is_readonly = False
     def __init__(self, default_session_id: Optional[str] = None, event_callback: Optional[Callable[[str, dict], None]] = None) -> None:

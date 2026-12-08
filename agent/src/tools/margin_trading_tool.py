@@ -131,13 +131,14 @@ class MarginTradingTool(BaseTool):
 
     name = "get_margin_trading"
     description = (
-        "Fetch an A-share stock's daily margin-trading (融资融券) balances from "
+        "Fetch an A-share stock's daily margin-trading (financing and short-selling) balances from "
         "Eastmoney's public datacenter: outstanding financing balance, financing "
         "buy amount, securities-lending balance, and combined RZRQ balance, one "
         "row per trading day (most recent first). Read-only, no credentials, "
         "Mainland China A-shares only (SH/SZ). "
         'Example: get_margin_trading(code="600519.SH", days=30).'
     )
+    catalog_summary = "Daily margin-financing and short-selling balances for one A-share stock (Eastmoney); SH/SZ only."
     parameters = {
         "type": "object",
         "properties": {

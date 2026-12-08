@@ -153,6 +153,10 @@ class WebSearchTool(BaseTool):
         "Returns top results with title, URL, and snippet. Use "
         "this to find information, news, or URLs before reading them with read_url."
     )
+    catalog_summary = (
+        "Search the web for information, news or URLs; returns titles, URLs and snippets, then "
+        "read a page with read_url."
+    )
     parameters = {
         "type": "object",
         "properties": {

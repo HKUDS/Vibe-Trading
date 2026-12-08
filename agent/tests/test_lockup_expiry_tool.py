@@ -1,4 +1,4 @@
-"""Tests for the Eastmoney-backed lockup-expiry (限售解禁) tool.
+"""Tests for the Eastmoney-backed lockup-expiry tool.
 
 No request ever leaves the process: the success/shape paths mock the shared
 client (:mod:`backtest.loaders.eastmoney_client`), and the end-to-end path mocks
@@ -56,7 +56,7 @@ class TestToolContract:
 
     def test_description_self_contained(self) -> None:
         desc = LockupExpiryTool().description
-        assert "解禁" in desc
+        assert "restricted-share unlock" in desc
         assert "Example" in desc
 
 
