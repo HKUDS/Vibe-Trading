@@ -211,19 +211,26 @@ class TestCatalogTiers:
         assert "- price_option: Black-Scholes" in text
         assert "- remote_0\n" in text + "\n" and "Remote capability" not in text
 
-    def test_tighter_budget_counts_external_tools_per_server(self):
+    def test_tighter_budget_lists_each_server_on_one_line_by_short_name(self):
         deferred = _registry(external=40)
         builtin_summaries = estimate_text_tokens(deferred.catalog(None)) // 2
         text = deferred.catalog(builtin_summaries)
-        assert "40 tools from MCP server acme" in text
-        assert "remote_0" not in text
+        line = next(l for l in text.splitlines() if "MCP server acme" in l)
+        assert "40 tools" in line and "names start with remote_" in line
+        assert "0, 1, 2" in line and "- remote_0\n" not in text + "\n"
+
+    def test_a_server_line_is_capped_and_counts_what_it_leaves_out(self, monkeypatch):
+        policy = dict(loading_policy(), server_names_chars=10)
+        monkeypatch.setattr("src.product.tool_loading.loading_policy", lambda: policy)
+        line = next(l for l in _registry(external=40).catalog(1).splitlines() if "MCP server acme" in l)
+        assert "and 36 more" in line, line
 
     def test_a_budget_below_names_only_still_lists_every_builtin_name(self):
         deferred = _registry(external=5)
         text = deferred.catalog(1)
         for index in range(18):
             assert f"- read_observation_{index}\n" in text + "\n"
-        assert "5 tools from MCP server acme" in text
+        assert "MCP server acme, 5 tools" in text
 
     def test_load_tools_is_never_in_its_own_catalog(self):
         assert "- load_tools" not in _registry().catalog(None)

@@ -252,8 +252,8 @@ class ContextBuilder:
                 "Loading does not execute a tool. Loading a skill with load_skill also loads the tools "
                 "that skill uses (listed in its result as loaded_tools). "
                 "No catalog entry is hidden by search or ranking; only when the catalog is tight are "
-                "tools from external MCP servers counted per server instead of listed, and "
-                "load_tools(query=...) finds them by keyword.\n\n"
+                "an external MCP server's tools listed on one line by short name, and "
+                "load_tools(query=...) finds them by keyword. Check that line before searching the web.\n\n"
                 + self.registry.catalog(tool_catalog_budget())
             )
 

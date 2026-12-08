@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -84,9 +85,11 @@ class DeferredToolRegistry(ToolRegistry):
         """List available tools for discovery at the most detail the budget allows.
 
         Tiers, in order: every tool with its summary; built-in summaries with
-        external MCP tools by name; built-in summaries with external tools
-        counted per server; built-in names with external tools counted per
-        server. Every built-in name is always listed.
+        external MCP tools by name; built-in summaries with one line per
+        external server; built-in names with one line per external server.
+        Every built-in name is always listed. A server line names that
+        server's tools after their shared prefix, up to ``server_names_chars``
+        characters, so the model can still tell what the server covers.
 
         Args:
             budget_tokens: Estimated-token ceiling, or ``None`` for no ceiling.
@@ -97,14 +100,10 @@ class DeferredToolRegistry(ToolRegistry):
         from src.session.context_budget import estimate_text_tokens
 
         builtin, external = self._partition()
-        servers: dict[str, int] = {}
+        servers: dict[str, list[str]] = {}
         for tool in external:
-            server = _server_name(tool)
-            servers[server] = servers.get(server, 0) + 1
-        collapsed = [
-            f"- {count} tools from MCP server {server}: find them with load_tools(query=...)"
-            for server, count in servers.items()
-        ]
+            servers.setdefault(_server_name(tool), []).append(tool.name)
+        collapsed = [_server_line(server, names) for server, names in servers.items()]
         tiers = (
             [_summary_line(t) for t in builtin] + [_summary_line(t) for t in external],
             [_summary_line(t) for t in builtin] + [f"- {t.name}" for t in external],
@@ -290,6 +289,25 @@ def _server_name(tool: BaseTool) -> str:
     """Return the MCP server name of an external tool, or ``""`` for a built-in one."""
     spec = getattr(tool, "_spec", None)
     return str(getattr(spec, "server_name", "") or "")
+
+
+def _server_line(server: str, names: list[str]) -> str:
+    """Render one collapsed catalog line naming an external server's tools within a length cap."""
+    prefix = os.path.commonprefix(names) if len(names) > 1 else ""
+    prefix = prefix[: prefix.rfind("_") + 1]
+    limit = loading_policy()["server_names_chars"]
+    shown: list[str] = []
+    for name in names:
+        short = name[len(prefix):]
+        if sum(len(s) + 2 for s in shown) + len(short) > limit:
+            break
+        shown.append(short)
+    more = f", and {len(names) - len(shown)} more" if len(shown) < len(names) else ""
+    named = f"names start with {prefix}: " if prefix else ""
+    return (
+        f"- MCP server {server}, {len(names)} tools ({named}{', '.join(shown)}{more}); "
+        "load them by full name, or find them with load_tools(query=...)"
+    )
 
 
 def _summary(tool: BaseTool) -> str:
