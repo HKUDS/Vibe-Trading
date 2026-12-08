@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import math
@@ -257,6 +258,57 @@ def _reexpose_mt5_config(src_root: Path, dst_root: Path) -> None:
         (dst_root / "mt5.json").write_text(json.dumps(subset), encoding="utf-8")
     except OSError:
         pass
+
+
+@functools.lru_cache(maxsize=16)
+def _interpreter_user_base(python_cmd: str, real_home: str) -> str | None:
+    """Return the user base ``python_cmd`` uses under the server's real HOME.
+
+    Python derives its user site-packages (``pip install --user``) from HOME
+    unless ``PYTHONUSERBASE`` is set, so the ephemeral sandbox HOME would hide
+    dependencies installed there. The answer depends on the interpreter
+    (framework builds use ``~/Library/Python``), so it is asked, not computed,
+    and cached per interpreter and HOME.
+
+    Args:
+        python_cmd: Interpreter that will run the backtest.
+        real_home: The server's HOME.
+
+    Returns:
+        The user base directory, or None when the interpreter cannot say.
+    """
+    env = dict(os.environ, HOME=real_home, USERPROFILE=real_home)
+    try:
+        probe = subprocess.run(
+            [python_cmd, "-c", "import site; print(site.getuserbase())"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    base = probe.stdout.strip()
+    return base if probe.returncode == 0 and base else None
+
+
+def _keep_user_site(env: dict[str, str], python_cmd: str, real_home: Path | None) -> None:
+    """Point the child's user site back at the real HOME's after HOME is swapped.
+
+    Without this, dependencies installed with ``pip install --user`` (numpy and
+    dateutil on a conda or system Python, for example) are invisible to the
+    backtest although the interpreter probe passed under the real HOME. Reads
+    under the real HOME were never blocked; the sandbox HOME exists to keep the
+    runtime root's secrets out of HOME-derived defaults, which this does not
+    touch. An operator's ``PYTHONNOUSERSITE`` is respected.
+
+    Args:
+        env: Subprocess environment, updated in place.
+        python_cmd: Interpreter that will run the backtest.
+        real_home: The server's HOME, or None when unknown.
+    """
+    if real_home is None or env.get("PYTHONNOUSERSITE"):
+        return
+    base = _interpreter_user_base(python_cmd, str(real_home))
+    if base:
+        env["PYTHONUSERBASE"] = base
 
 
 def _prepare_sandbox_home(real_home: Path | None) -> Path:
@@ -717,6 +769,7 @@ class Runner:
             # ephemeral HOME does not force a full re-download every run.
             if real_home is not None:
                 env["XDG_CACHE_HOME"] = str(real_home / ".cache")
+            _keep_user_site(env, python_cmd, real_home)
 
         run_kwargs: dict[str, Any] = dict(
             cwd=str(effective_cwd),

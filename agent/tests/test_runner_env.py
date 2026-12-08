@@ -580,3 +580,90 @@ def test_execute_starts_the_generated_code_through_landlock(monkeypatch, tmp_pat
     assert result.success, result.stderr
     assert "ran-the-confined-command" in result.stdout, "execute() must spawn the command Landlock wrapped"
     assert seen and seen[0]["run_dir"] == run_dir
+
+
+def _user_site_python() -> str:
+    """Return an interpreter whose user site is enabled.
+
+    A virtualenv without system site-packages turns the user site off, so a
+    test run from the repo ``.venv`` uses the base interpreter it was built from.
+    """
+    import site
+
+    if site.ENABLE_USER_SITE:
+        return sys.executable
+    base = getattr(sys, "_base_executable", "")
+    if base and base != sys.executable and os.path.exists(base):
+        return base
+    pytest.skip("no interpreter with the user site enabled")
+
+
+def _user_site_under(home: Path, python: str) -> Path:
+    """Return the user site-packages directory ``python`` uses for ``home``."""
+    import subprocess
+
+    env = {k: v for k, v in os.environ.items() if k not in {"PYTHONUSERBASE", "PYTHONNOUSERSITE"}}
+    env["HOME"] = str(home)
+    out = subprocess.run(
+        [python, "-c", "import site; print(site.getusersitepackages())"],
+        env=env, capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    return Path(out)
+
+
+def test_execute_keeps_user_site_packages_importable_under_the_ephemeral_home(
+    monkeypatch, tmp_path: Path,
+) -> None:
+    """A dependency installed with ``pip install --user`` must import in the backtest.
+
+    The ephemeral HOME used to move Python's user base along with it, so numpy /
+    dateutil installed under ``~/.local`` vanished and every backtest failed with
+    ``No module named 'numpy'`` while the interpreter probe (run under the real
+    HOME) had passed.
+    """
+    real_home = tmp_path / "real-home"
+    real_home.mkdir()
+    monkeypatch.setenv("HOME", str(real_home))
+    monkeypatch.delenv("PYTHONUSERBASE", raising=False)
+    monkeypatch.delenv("PYTHONNOUSERSITE", raising=False)
+    python = _user_site_python()
+    monkeypatch.setattr(Runner, "_pick_python_interpreter", lambda self: python)
+    user_site = _user_site_under(real_home, python)
+    user_site.mkdir(parents=True)
+    (user_site / "vt_user_site_probe.py").write_text("VALUE = 'from-user-site'\n", encoding="utf-8")
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    entry = _probe_entry(
+        tmp_path,
+        "import os, vt_user_site_probe\n"
+        "print(vt_user_site_probe.VALUE, os.environ['HOME'])\n",
+    )
+
+    result = Runner(timeout=60).execute(entry, run_dir, cwd=tmp_path)
+
+    assert result.success, result.stderr
+    value, home = result.stdout.split()[-2:]
+    assert value == "from-user-site"
+    assert "vibe-sandbox-home-" in home  # the HOME sandbox itself is unchanged
+
+
+def test_execute_respects_disabled_user_site(monkeypatch, tmp_path: Path) -> None:
+    """``PYTHONNOUSERSITE`` set by the operator still disables the user site in the child."""
+    real_home = tmp_path / "real-home"
+    real_home.mkdir()
+    monkeypatch.setenv("HOME", str(real_home))
+    monkeypatch.setenv("PYTHONNOUSERSITE", "1")
+    monkeypatch.delenv("PYTHONUSERBASE", raising=False)
+    python = _user_site_python()
+    monkeypatch.setattr(Runner, "_pick_python_interpreter", lambda self: python)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    entry = _probe_entry(
+        tmp_path,
+        "import os, site\nprint(site.ENABLE_USER_SITE, os.environ.get('PYTHONUSERBASE', '-'))\n",
+    )
+
+    result = Runner(timeout=60).execute(entry, run_dir, cwd=tmp_path)
+
+    assert result.success, result.stderr
+    assert result.stdout.split()[-2:] == ["False", "-"]
