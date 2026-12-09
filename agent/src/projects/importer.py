@@ -162,6 +162,7 @@ class Importer:
         self.map_path = self.state_dir / "id_map.json"
         self.id_map: dict[str, str] = {}
         self.report = ImportReport()
+        self._pid: str | None = None
 
     # -- helpers ----------------------------------------------------------------
 
@@ -173,7 +174,18 @@ class Importer:
             self.report.unrooted_paths.append(str(path))
         return ref.to_dict()
 
-    def _project_id(self) -> str:
+    @property
+    def project_id(self) -> str:
+        """The import project, created when the first record is written.
+
+        Created lazily so an install with nothing to import (a fresh
+        ``sessions.db`` always exists) gets no empty project.
+        """
+        if self._pid is None:
+            self._pid = self._existing_project() or self._create_project()
+        return self._pid
+
+    def _existing_project(self) -> str | None:
         pid = self.id_map.get("__imported_project__")
         if pid and self.store.get_project(pid) is not None:
             return pid
@@ -182,11 +194,15 @@ class Importer:
             if project.name == name and project.question == _IMPORT_QUESTION:
                 self.id_map["__imported_project__"] = project.project_id
                 return project.project_id
+        return None
+
+    def _create_project(self) -> str:
+        name = settings().get("imported_project_name", "Imported")
         project = self.store.create_project(name, _IMPORT_QUESTION, source="agent")
         self.id_map["__imported_project__"] = project.project_id
         return project.project_id
 
-    def _recover_map(self, project_id: str) -> None:
+    def _recover_map(self) -> None:
         """Rebuild the id map from what the store holds.
 
         The store is the record of what was imported; the map file is only a
@@ -196,7 +212,8 @@ class Importer:
         for idea in self.store.list_ideas():
             for legacy in idea.legacy_ids:
                 self.id_map[legacy] = idea.idea_id
-        for note in self.store.list_notes(project_id):
+        existing = self._existing_project()
+        for note in self.store.list_notes(existing) if existing else ():
             first = self.store.revisions(note.note_id)[0]
             if first.legacy_provenance:
                 self.id_map[first.legacy_provenance["artifact_id"]] = note.note_id
@@ -226,11 +243,10 @@ class Importer:
         with locked(self.store.root / ".lock"):
             if self.map_path.exists():
                 self.id_map = json.loads(self.map_path.read_text(encoding="utf-8"))
-            project_id = self._project_id()
-            self._recover_map(project_id)
+            self._recover_map()
             for step in (self._hypotheses, self._strategy_store, self._research_artifacts, self._evidence):
                 try:
-                    step(project_id)
+                    step()
                 except Exception as exc:  # noqa: BLE001 - one bad source must not stop the rest
                     self.report.errors.append(f"{step.__name__.lstrip('_')}: {type(exc).__name__}: {exc}")
                 self._save_map()
@@ -241,7 +257,7 @@ class Importer:
 
     # -- hypotheses ---------------------------------------------------------------
 
-    def _hypotheses(self, project_id: str) -> None:
+    def _hypotheses(self) -> None:
         for path in self.sources.hypotheses:
             if not path.is_file():
                 continue
@@ -251,17 +267,17 @@ class Importer:
                 if not legacy:
                     continue
                 try:
-                    self._hypothesis(project_id, hyp)
+                    self._hypothesis(hyp)
                 except Exception as exc:  # noqa: BLE001 - one bad record must not stop the rest
                     self.report.errors.append(f"hypothesis {legacy} in {path}: {type(exc).__name__}: {exc}")
 
-    def _hypothesis(self, project_id: str, hyp: Any) -> None:
+    def _hypothesis(self, hyp: Any) -> None:
         """Import one hypothesis, or add the run cards linked to it since."""
         legacy = hyp.hypothesis_id
         idea = self.store.get_idea(self.id_map[legacy]) if legacy in self.id_map else None
         if idea is None:
             idea = self.store.create_idea(
-                project_id,
+                self.project_id,
                 kind="hypothesis",
                 title=hyp.title or legacy,
                 thesis=hyp.thesis,
@@ -277,9 +293,9 @@ class Importer:
             self.id_map[legacy] = idea.idea_id
             self.report.hypotheses += 1
         for card in hyp.run_cards:
-            self._run_card_edge(project_id, idea, card)
+            self._run_card_edge(idea, card)
 
-    def _run_card_edge(self, project_id: str, idea: Idea, card: dict[str, Any]) -> None:
+    def _run_card_edge(self, idea: Idea, card: dict[str, Any]) -> None:
         run_dir = card.get("backtest_run_dir") or (
             str(Path(card["run_card_path"]).parent) if card.get("run_card_path") else ""
         )
@@ -291,13 +307,13 @@ class Importer:
             "run_card_ref": self._ref(card.get("run_card_path")),
             "linked_at": card.get("linked_at"),
         }
-        _, added = self.store.add_edge(project_id, kind="run", src=idea.idea_id, dst=dst,
+        _, added = self.store.add_edge(self.project_id, kind="run", src=idea.idea_id, dst=dst,
                                        attrs={k: v for k, v in attrs.items() if v is not None})
         self.report.run_edges += int(added)
 
     # -- SDM ----------------------------------------------------------------------
 
-    def _strategy_store(self, project_id: str) -> None:
+    def _strategy_store(self) -> None:
 
         for path in self.sources.strategy_store:
             if not path.is_file():
@@ -314,7 +330,7 @@ class Importer:
                 created: list[tuple[str, Any]] = []
                 for row in rows:
                     try:
-                        imported = self._sdm_record(project_id, conn, row)
+                        imported = self._sdm_record(conn, row)
                     except Exception as exc:  # noqa: BLE001 - one bad record must not stop the rest
                         self.report.errors.append(f"SDM record {row['id']} in {path}: {type(exc).__name__}: {exc}")
                         continue
@@ -326,17 +342,17 @@ class Importer:
                         if contract is not None and contract.get("run_dir"):
                             contract = dict(contract)
                             contract["run_ref"] = self._ref(contract.pop("run_dir"))
-                        self.store.add_edge(project_id, kind="derived_from", src=idea_id,
+                        self.store.add_edge(self.project_id, kind="derived_from", src=idea_id,
                                             dst=parent or artifact.derived_from,
                                             attrs={"contract": contract} if contract is not None else {})
                     if artifact.hypothesis_id and self.id_map.get(artifact.hypothesis_id):
-                        self.store.add_edge(project_id, kind="idea", src=idea_id,
+                        self.store.add_edge(self.project_id, kind="idea", src=idea_id,
                                             dst=self.id_map[artifact.hypothesis_id],
                                             attrs={"relation": "hypothesis"})
             finally:
                 conn.close()
 
-    def _sdm_record(self, project_id: str, conn: sqlite3.Connection, row: Any) -> tuple[str, Any]:
+    def _sdm_record(self, conn: sqlite3.Connection, row: Any) -> tuple[str, Any]:
         """Import one SDM record with its history, or add history recorded since.
 
         Benches and snapshots are written with ``once``, so a re-run (also one
@@ -353,7 +369,7 @@ class Importer:
             lifecycle = artifact.status.value
             if lifecycle in ("active", "monitoring") and not benches:
                 lifecycle = "benching"
-            idea = self._create_sdm_idea(project_id, artifact, lifecycle, legacy)
+            idea = self._create_sdm_idea(artifact, lifecycle, legacy)
             if lifecycle != artifact.status.value:
                 self.report.moved_to_benching.append(legacy)
             self.report.strategies += 1
@@ -371,10 +387,10 @@ class Importer:
                     self.report.decay_snapshots += 1
         return idea.idea_id, artifact
 
-    def _create_sdm_idea(self, project_id: str, artifact: Any, lifecycle: str, legacy: str) -> Idea:
+    def _create_sdm_idea(self, artifact: Any, lifecycle: str, legacy: str) -> Idea:
         """Create the idea for one SDM artifact, keeping its recorded state."""
         return self.store.create_idea(
-            project_id,
+            self.project_id,
             kind=artifact.type.value,
             title=artifact.name,
             universe=artifact.universe,
@@ -411,7 +427,7 @@ class Importer:
 
     # -- research artifacts ---------------------------------------------------------
 
-    def _research_artifacts(self, project_id: str) -> None:
+    def _research_artifacts(self) -> None:
         by_artifact: dict[str, dict[int, dict[str, tuple[dict[str, Any], list[str]]]]] = defaultdict(lambda: defaultdict(dict))
         seen_files: set[Path] = set()
         for path in self.sources.research_artifacts:
@@ -433,9 +449,9 @@ class Importer:
             finally:
                 conn.close()
         for artifact_id in sorted(by_artifact):
-            self._import_series(project_id, artifact_id, by_artifact[artifact_id])
+            self._import_series(artifact_id, by_artifact[artifact_id])
 
-    def _import_series(self, project_id: str, artifact_id: str,
+    def _import_series(self, artifact_id: str,
                        numbers: dict[int, dict[str, tuple[dict[str, Any], list[str]]]]) -> None:
         note_id = self.id_map.get(artifact_id)
         have = {r.revision_number: r for r in self.store.revisions(note_id)} if note_id else {}
@@ -472,10 +488,10 @@ class Importer:
                 note_id = ids.new_id("note")
                 self.id_map[artifact_id] = note_id
                 self.report.notes += 1
-            self._write_imported_revision(project_id, note_id, record, sorted(set(sources)))
+            self._write_imported_revision(note_id, record, sorted(set(sources)))
             self.report.revisions += 1
 
-    def _write_imported_revision(self, project_id: str, note_id: str, record: dict[str, Any], sources: list[str]) -> None:
+    def _write_imported_revision(self, note_id: str, record: dict[str, Any], sources: list[str]) -> None:
         from .financial_facts import decode_financial_facts
 
         evidence = json.loads(record["evidence_json"])
@@ -502,7 +518,7 @@ class Importer:
         revision = NoteRevision(
             revision_id=f"{note_id}_r{number}",
             note_id=note_id,
-            project_id=project_id,
+            project_id=self.project_id,
             revision_number=number,
             previous_revision_id=f"{note_id}_r{number - 1}" if number > 1 else None,
             subject=record["subject"],
@@ -533,22 +549,22 @@ class Importer:
                 "sources": sources,
             },
         )
-        with locked(self.store.project_dir(project_id) / ".lock"):
+        with locked(self.store.project_dir(self.project_id) / ".lock"):
             self.store._write_revision(revision)
         if idea_id:
-            self.store.add_edge(project_id, kind="idea", src=note_id, dst=idea_id)
+            self.store.add_edge(self.project_id, kind="idea", src=note_id, dst=idea_id)
         for position, item in enumerate(evidence):
             if not isinstance(item, dict):
                 continue
             for key in _PATH_KEYS:
                 value = item.get(key)
                 if isinstance(value, str) and Path(value).is_absolute():
-                    self.store.add_edge(project_id, kind="evidence_path", src=note_id, dst=self._ref(value),
+                    self.store.add_edge(self.project_id, kind="evidence_path", src=note_id, dst=self._ref(value),
                                         attrs={"revision": number, "evidence_index": position, "field": key})
 
     # -- evidence -----------------------------------------------------------------
 
-    def _evidence(self, project_id: str) -> None:
+    def _evidence(self) -> None:
 
         rows = []
         for path in self.sources.evidence:

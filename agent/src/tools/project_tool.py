@@ -125,8 +125,8 @@ class ProjectTool(BaseTool):
         "lifecycle change for an idea without applying it."
     )
     catalog_summary = (
-        "Search and read research projects, ideas with regime evidence, and versioned notes; "
-        "compare or export notes."
+        "Find, rank hypotheses, strategies, factors by Sharpe and bull/bear evidence; decay check; read, "
+        "compare, export notes."
     )
     is_readonly = True
     repeatable = True
@@ -382,18 +382,19 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
 
     name = "project_write"
     description = (
-        "Change research projects. save creates or revises a project, idea or note (a note revision "
-        "is immutable; financial-facts/v1 notes are validated). link ties runs, a memory thesis or a "
+        "Change research projects. save creates or revises a project, idea or note: with an idea's id it "
+        "changes only the fields given; with a note's id it appends a revision whose body replaces the "
+        "text (revisions are immutable; financial-facts/v1 notes are validated). link ties runs, a memory thesis or a "
         "goal to an idea, note or project; a run must come from this session. attach and detach set the "
         "project this session works on; a save attaches an unattached session when its policy allows. "
         "adapt derives a child strategy from a parent with fresh, "
-        "sufficient evidence. refresh_evidence rebuilds regime evidence from runs. enable and disable "
+        "sufficient evidence, which it checks itself. refresh_evidence rebuilds regime evidence from runs. enable and disable "
         "set an idea's lifecycle by hand. scan runs the decay scan over active and monitoring ideas. "
         "Research only: nothing here trades."
     )
     catalog_summary = (
-        "Save projects, ideas and notes; link runs and theses; attach a session; adapt; refresh "
-        "evidence; decay-scan."
+        "Start projects; save hypotheses, strategies, factors, notes, financial facts; link runs; "
+        "refresh evidence; adapt; scan."
     )
     is_readonly = False
     repeatable = True
@@ -421,7 +422,8 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
             "invalidation": {"type": "string", "description": "What would invalidate the idea"},
             "definition": {"type": "object", "description": (
                 "Strategy/factor fields: entry_rules, exit_rules, position_sizing, source_paper, source_url, "
-                "formula_latex, theme, columns_required, decay_horizon, signal_engine_path")},
+                "formula_latex, theme, columns_required, decay_horizon (integer trading days), "
+                "signal_engine_path")},
             "governance": {"type": "object", "description": (
                 "developer, owner, validator, approver, model_tier, intended_use, limitations, "
                 "validation_status, validation_date; any one requires intended_use and limitations")},
@@ -621,9 +623,13 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
             if name in ("theme", "columns_required"):
                 value = tuple(_strings(value, name))
             elif name == "decay_horizon":
-                horizon = _int({"decay_horizon": value}, "decay_horizon")
+                try:
+                    horizon = _int({"decay_horizon": value}, "decay_horizon")
+                except ValueError:
+                    horizon = None
                 if horizon is None or not 1 <= horizon <= MAX_DECAY_HORIZON:
-                    raise ValueError(f"decay_horizon must be between 1 and {MAX_DECAY_HORIZON} trading days")
+                    raise ValueError(f"decay_horizon must be an integer number of trading days from 1 to "
+                                     f"{MAX_DECAY_HORIZON}, e.g. 5; got {value!r}")
                 value = horizon
             elif name == "signal_engine_path":
                 safe_run_dir(str(Path(str(value)).parent), roots=self.roots)

@@ -115,6 +115,14 @@ def test_run_with_project_pins_the_session(cli, monkeypatch) -> None:
     assert seen == {}, "an unknown project stops the run before it starts"
     assert main(["--json", "-p", "hello", "--project", pid]) == 0
     assert seen["project"]["id"] == pid
+    seen.clear()
+    # The global flag before the subcommand pins too; it used to be dropped silently.
+    assert main(["--project", pid, "run", "--json", "-p", "hello"]) == 0
+    assert seen["project"]["id"] == pid and seen["project"]["pinned"] is True
+    seen.clear()
+    assert main(["--project", pid, "run", "--json", "-p", "hello", "--project", "prj_ffffffffffff"]) == 2
+    assert main(["--project", pid, "list"]) == 2
+    assert seen == {}
     monkeypatch.setattr("sys.stdin", type("Tty", (), {"isatty": staticmethod(lambda: True)})())
     assert main(["--project", pid]) == 2, "--project alone would open an unpinned chat"
 

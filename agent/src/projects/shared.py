@@ -7,12 +7,14 @@ here, so they share one index connection. Tests that move the runtime root
 
 from __future__ import annotations
 
+import logging
 import threading
 
 from .store import ProjectStore, default_root
 
 _stores: dict[str, ProjectStore] = {}
-_lock = threading.Lock()
+_lock = threading.RLock()  # re-entrant: the first-start import may itself open the store
+logger = logging.getLogger(__name__)
 
 
 def get_store() -> ProjectStore:
@@ -27,7 +29,32 @@ def get_store() -> ProjectStore:
         store = _stores.get(key)
         if store is None or not store.root.exists():
             store = _stores[key] = ProjectStore(root)
+            _import_once(store)
         return store
+
+
+def _import_once(store: ProjectStore) -> None:
+    """Import the old stores the first time a root is opened (#2518 migration).
+
+    ``_import/report.json`` marks a finished import; a run killed before it
+    retries on the next start and the id map keeps it from importing twice.
+    A failure is logged and never blocks the store.
+
+    Args:
+        store: The store just opened.
+    """
+    if (store.root / "_import" / "report.json").exists():
+        return
+    from .importer import Importer
+
+    try:
+        report = Importer(store).run()
+    except Exception:  # noqa: BLE001 - an import failure must not take the store down
+        logger.exception("importing the old research stores failed; retrying on next start")
+        return
+    if report.errors:
+        logger.warning("research store import finished with %d errors; see %s",
+                       len(report.errors), store.root / "_import" / "report.json")
 
 
 def reset() -> None:

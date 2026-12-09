@@ -287,3 +287,53 @@ def test_evidence_refreshed_after_import_is_not_overwritten(store, legacy):
     target.upsert_rows([replace(row, trades_in_regime=99)])
     Importer(store, legacy["sources"]).run()
     assert target.get_rows(strategy_id=idea_id)[0].trades_in_regime == 99
+
+
+def _point_sources_at(monkeypatch: pytest.MonkeyPatch, sources: LegacySources) -> None:
+    import src.projects.importer as importer
+
+    monkeypatch.setattr(importer, "discover_sources", lambda: sources)
+
+
+def test_the_first_open_of_a_root_imports_once(home, legacy, monkeypatch) -> None:
+    from src.projects import shared
+
+    _point_sources_at(monkeypatch, legacy["sources"])
+    shared.reset()
+    store = shared.get_store()
+    imported = [p for p in store.list_projects() if p.name == "Imported"]
+    assert len(imported) == 1
+    assert {i.legacy_ids[0] for i in store.list_ideas() if i.legacy_ids} >= {legacy["hyp"], legacy["parent"]}
+    before = _tree(store.root)
+    shared.reset()
+    shared.get_store()
+    assert _tree(store.root) == before, "a later start re-imports nothing"
+
+
+def test_a_fresh_install_gets_no_empty_import_project(home, tmp_path, monkeypatch) -> None:
+    import sqlite3
+
+    from src.projects import shared
+
+    sessions_db = tmp_path / "sessions.db"
+    sqlite3.connect(sessions_db).execute("CREATE TABLE sessions (id TEXT)").connection.commit()
+    _point_sources_at(monkeypatch, LegacySources(research_artifacts=[sessions_db],
+                                                 hypotheses=[tmp_path / "missing.json"]))
+    shared.reset()
+    store = shared.get_store()
+    assert store.list_projects() == []
+    assert (store.root / "_import" / "report.json").exists()
+
+
+def test_an_import_failure_does_not_block_the_store(home, monkeypatch) -> None:
+    import src.projects.importer as importer
+    from src.projects import shared
+
+    def boom(self):
+        raise RuntimeError("disk")
+
+    monkeypatch.setattr(importer.Importer, "run", boom)
+    shared.reset()
+    store = shared.get_store()
+    assert store.list_projects() == []
+    assert not (store.root / "_import" / "report.json").exists(), "retried on the next start"

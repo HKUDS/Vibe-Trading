@@ -22,7 +22,7 @@ class RememberTool(BaseTool):
         "review: compute due fixed-horizon reviews of theses. recall: search notes, theses and the journal. "
         "forget: delete a note you saved. Notes and theses the user wrote are read-only."
     )
-    catalog_summary = "Save or recall cross-session notes and investment theses; for past chats use session_search."
+    catalog_summary = "Save or recall the user's own preferences, rules and theses; research ideas, notes and financial facts are in project."
     is_readonly = False
     # Mutates the memory directory, not the workspace a readonly result describes.
     invalidates_readonly_cache = False

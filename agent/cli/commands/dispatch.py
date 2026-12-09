@@ -49,6 +49,15 @@ def main(argv: list[str] | None = None) -> int:
         if hasattr(args, "run_no_rich"):
             args.run_no_rich = True
 
+    if args.project and args.command not in (None, "run"):
+        # A global --project before a subcommand would otherwise be dropped silently
+        # (eval 2026-12-10, #2518: `--project X run -p ...` ran unpinned).
+        common.console.print(f"[red]--project does not apply to '{args.command}'[/red]")
+        return common.EXIT_USAGE_ERROR
+    if args.command == "run" and args.project and args.run_project and args.project != args.run_project:
+        common.console.print("[red]--project is given twice with different projects[/red]")
+        return common.EXIT_USAGE_ERROR
+
     if args.command == "init":
         return setup_memory.cmd_init()
     if args.command == "setup":
@@ -101,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
             max_iter=args.run_max_iter,
             json_mode=args.run_json,
             no_rich=args.run_no_rich,
-            project=args.run_project,
+            project=args.run_project or args.project,
         )
     if args.command == "list":
         return execution._coerce_exit_code(inspection.cmd_list(args.list_limit))
