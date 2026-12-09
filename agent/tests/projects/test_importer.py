@@ -13,12 +13,12 @@ from pathlib import Path
 
 import pytest
 
-from src.hypotheses import HypothesisRegistry
+from tests.projects.legacy_writers import LegacyHypotheses as HypothesisRegistry
 from src.projects import Importer, LegacySources, evidence_db_path
-from src.research_artifacts import ResearchArtifactStore
-from src.strategy_discovery.evidence_store import EvidenceStore
-from src.strategy_discovery.models import EvidenceRow
-from src.strategy_store.models import (
+from tests.projects.legacy_writers import LegacyResearchArtifacts as ResearchArtifactStore
+from src.projects.evidence_store import EvidenceStore
+from src.projects.evidence_models import EvidenceRow
+from src.projects.sdm_models import (
     Artifact,
     ArtifactStatus,
     ArtifactType,
@@ -28,7 +28,7 @@ from src.strategy_store.models import (
     ModelTier,
     ValidationStatus,
 )
-from src.strategy_store.sqlite_store import SqliteStrategyStore
+from tests.projects.legacy_writers import LegacySdm as SqliteStrategyStore
 
 
 def _digest(paths: list[Path]) -> dict[str, str]:
@@ -66,8 +66,7 @@ def legacy(home: Path, tmp_path: Path):
         run_dir=str(runs / "parent"), developer="Ada", approver="Bob", model_tier=ModelTier.TIER_2_SIGNIFICANT,
         intended_use="research", limitations="daily bars", validation_status=ValidationStatus.UNVALIDATED,
     ))
-    sdm.update_artifact(Artifact(**{**sdm.get_artifact(parent).__dict__, "validation_status": ValidationStatus.VALIDATED}))
-    sdm.update_artifact(Artifact(**{**sdm.get_artifact(parent).__dict__, "validation_status": ValidationStatus.APPROVED}))
+    sdm.set_columns(parent, validation_status=ValidationStatus.APPROVED.value)
     sdm.record_bench(BenchResult(artifact_id=parent, sharpe=1.4, train_start="2020-01-01", run_dir=str(runs / "bench-1")))
     sdm.record_bench(BenchResult(artifact_id=parent, sharpe=1.1, run_dir="/somewhere/else/bench-2"))
     sdm.record_decay_snapshot(DecaySnapshot(artifact_id=parent, decay_signal=DecaySignal.WARNING, consecutive_warnings=1))
@@ -77,7 +76,7 @@ def legacy(home: Path, tmp_path: Path):
         Artifact(id="art_child", type=ArtifactType.STRATEGY, name="momentum-hk", universe="HSI", derived_from=parent),
         adaptation_binding={"run_dir": str(runs / "adaptation-x"), "config_sha256": "abc"},
     )
-    sdm._conn.close()
+    sdm.close()
 
     evidence_path = old / "strategy_discovery.db"
     EvidenceStore(evidence_path).upsert_rows([
@@ -236,7 +235,7 @@ def test_one_bad_record_does_not_stop_the_rest(store, legacy, tmp_path):
     other = SqliteStrategyStore(second_sdm)
     other.register_artifact(Artifact(id="art_dupe", type=ArtifactType.STRATEGY, name="momentum", universe="CSI300"))
     other.register_artifact(Artifact(id="art_fine", type=ArtifactType.STRATEGY, name="carry", universe="CSI300"))
-    other._conn.close()
+    other.close()
     sources = legacy["sources"]
     sources.strategy_store.append(second_sdm)
     importer = Importer(store, sources)

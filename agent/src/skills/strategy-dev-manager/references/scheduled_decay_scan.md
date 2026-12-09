@@ -2,9 +2,9 @@
 
 ## Overview
 
-Periodic decay scanning ensures that factor performance degradation is detected early, before it silently erodes strategy returns. The `ScheduledResearchExecutor` provides a background polling loop that fires research prompts on a cron or interval schedule. By configuring a scheduled job with a decay-scan prompt, operators automate the `sdm_decay_scan` workflow without manual intervention.
+Periodic decay scanning ensures that factor performance degradation is detected early, before it silently erodes strategy returns. The `ScheduledResearchExecutor` provides a background polling loop that fires research prompts on a cron or interval schedule. By configuring a scheduled job with a decay-scan prompt, operators automate the decay scan (`project_write` action `scan`) without manual intervention.
 
-Each scheduled fire creates a fresh agent session that runs the configured prompt through the standard tool registry. The agent calls `sdm_decay_scan`, evaluates decay signals against the thresholds defined in `decay_thresholds.md`, applies warranted state transitions, and produces a summary report.
+Each scheduled fire creates a fresh agent session that runs the configured prompt through the standard tool registry. The agent calls `project_write` action `scan`, evaluates decay signals against the thresholds defined in `decay_thresholds.md`, applies warranted state transitions, and produces a summary report.
 
 ## Configuration
 
@@ -92,7 +92,7 @@ Cron fields: `minute hour day-of-month month day-of-week`. Each field accepts a 
 
 When the executor fires a scheduled decay scan job, the agent session performs the following steps:
 
-1. **Invoke `sdm_decay_scan`** -- Calls the decay scan tool with the configured universe (e.g., `sdm_decay_scan(universe="CSI300")`).
+1. **Run the scan** -- Calls `project_write` with `action="scan"` and the configured universe (e.g., `universe="CSI300"`). A user-owned idea is reported as held, never moved.
 
 2. **Evaluate decay signals** -- For each active factor, computes rolling IC mean, IR, IC positive ratio, and Sharpe ratio. Compares each metric against the thresholds defined in `decay_thresholds.md`.
 
@@ -119,13 +119,13 @@ Returns all configured jobs with their current status, `last_run_at`, and `next_
 
 ### Check scan history via the agent
 
-After a scan completes, the agent stores results as artifacts. Query them with:
+Each applied scan writes a decay snapshot per idea. Read one idea's history with:
 
 ```
-sdm_status(action="detail", artifact_id="<scan_artifact_id>")
+project(action="get", id="<idea_id>")
 ```
 
-This returns the full decay scan output including per-factor metrics, applied transitions, and the generated report.
+This returns its lifecycle, bench history, decay history (signal and metrics per scan) and evidence.
 
 ### Cancel a scheduled job
 

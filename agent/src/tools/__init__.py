@@ -91,7 +91,7 @@ def session_bound_tool_classes() -> frozenset[type[BaseTool]]:
     whoever calls it.
 
     Returns:
-        The goal tools, scheduled research, plan and ask_user.
+        The goal tools, scheduled research, plan, ask_user and project_write.
     """
     from src.tools.goal_tool import (
         AddGoalEvidenceTool,
@@ -102,6 +102,7 @@ def session_bound_tool_classes() -> frozenset[type[BaseTool]]:
     )
     from src.tools.scheduled_research_tool import ScheduledResearchTool
     from src.tools.plan_tool import PlanTool
+    from src.tools.project_tool import ProjectWriteTool
     from src.tools.ask_user_tool import AskUserTool
 
     return frozenset({
@@ -113,6 +114,7 @@ def session_bound_tool_classes() -> frozenset[type[BaseTool]]:
         ScheduledResearchTool,
         PlanTool,
         AskUserTool,
+        ProjectWriteTool,
     })
 
 

@@ -34,7 +34,7 @@ A strategy is judged against its own history: the Sharpe ratio is used when ther
 
 ## Trigger Modes
 
-1. **Manual**: Agent calls `sdm_decay_scan(universe=...)` tool
+1. **Manual**: Agent calls `project_write` with `action="scan"` (and optionally `universe`)
 2. **Scheduled**: `ScheduledResearchExecutor` configured with periodic scan job
 3. **Passive**: Each `alpha_bench` run updates the scanned factor's decay snapshot
 
@@ -45,4 +45,4 @@ A strategy is judged against its own history: the Sharpe ratio is used when ther
 
 ## Configuration
 
-All thresholds come from the `DecayThresholds` dataclass in `src/strategy_store/decay.py` and apply to every artifact; there are no per-artifact overrides.
+All thresholds come from the `DecayThresholds` dataclass in `src/projects/decay.py` and apply to every idea; there are no per-idea overrides.

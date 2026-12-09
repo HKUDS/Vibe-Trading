@@ -9,7 +9,7 @@ import pytest
 from backtest.engines.china_a import ChinaAEngine
 from backtest.models import TradeRecord
 from backtest.validation import _load_equity, _load_trades, monte_carlo_test
-from src.strategy_discovery.run_artifacts import read_trade_activity
+from src.projects.run_artifacts import read_trade_activity
 
 
 @pytest.mark.parametrize("direction", [1, -1])

@@ -117,21 +117,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "alpha":
         from src.factors.cli_handlers import dispatch as _alpha_dispatch
         return execution._coerce_exit_code(_alpha_dispatch(args))
-    if args.command == "hypothesis":
-        from src.hypotheses.cli_handlers import dispatch as _hyp_dispatch
-        return execution._coerce_exit_code(_hyp_dispatch(args))
-    if args.command == "research-artifact":
-        from src.research_artifacts.cli_handlers import dispatch as _research_artifact_dispatch
-        return execution._coerce_exit_code(_research_artifact_dispatch(args))
     if args.command == "research-lab":
         from src.research_lab.cli import dispatch as _research_lab_dispatch
         return execution._coerce_exit_code(_research_lab_dispatch(args))
     if args.command == "playbook":
         from cli.commands.research_playbook import dispatch as _playbook_dispatch
         return execution._coerce_exit_code(_playbook_dispatch(args))
-    if args.command == "strategy-evidence":
-        from cli.commands.strategy_evidence import dispatch as _strategy_evidence_dispatch
-        return execution._coerce_exit_code(_strategy_evidence_dispatch(args))
     if args.command == "paper":
         from cli.commands.paper_trade import dispatch as dispatch_paper
         return dispatch_paper(args)

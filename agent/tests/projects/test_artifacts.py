@@ -12,8 +12,8 @@ from dataclasses import replace
 import pytest
 
 from src.projects import IdeaArtifacts
-from src.strategy_store.decay import DecayEvaluator
-from src.strategy_store.models import (
+from src.projects.decay import DecayEvaluator
+from src.projects.sdm_models import (
     Artifact,
     ArtifactStatus,
     ArtifactType,

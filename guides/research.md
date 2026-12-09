@@ -37,26 +37,19 @@ the wall-clock activity watchdog.
 
 ### Versioned research artifacts
 
-**Since 0.1.19.** Earlier packages predate versioned research artifacts.
+**Since 0.1.19; research projects since the 2026-12 release (#2518).** Research artifacts are now *notes* inside a research project, and the store moved from SQLite to files under `~/.vibe-trading/projects/`. The first start after an upgrade imports existing artifacts, hypotheses and SDM strategies into an "Imported research" project, with revision numbers and hashes unchanged.
 
-Completed analyses can be saved as immutable revisions with their subject, universe, data-as-of date, evidence references, verification status, and optional hypothesis, goal, session, or run links. Repeating identical content and provenance returns the existing revision; changed evidence or a new data-as-of date appends a linked revision instead of overwriting the old conclusion. Search returns the latest revision of each series, while the full history remains available in the Web research-artifact library, API, agent tools, and CLI. Historical content is never presented as newly revalidated.
+A note keeps immutable revisions with their subject, universe, data-as-of date, evidence references, verification status, and optional idea, goal, session or run links. Repeating identical content and provenance returns the existing revision; changed evidence or a new data-as-of date appends a linked revision instead of overwriting the old conclusion. Historical content is never presented as newly revalidated.
 
-Any two revisions in the same series can be compared in either direction. The comparison returns a unified content diff of at most 400 lines, explicit LF/CRLF styles when line endings change, evidence additions, removals and pure reorderings without assuming evidence IDs, and changed provenance fields. The Web history section provides the same operation as `GET /api/research-artifacts/{artifact_id}/compare`, the `compare_research_artifact_revisions` agent tool, and the CLI below. Comparison is read-only: it neither modifies the revisions nor revalidates their research.
+The agent saves a note with `project_write` action `save` and `target: "note"` (a `financial-facts/v1` document goes in `facts` and is validated). It reads notes with `project`: `search` (`target: "notes"`), `get` (a note with its revision list), `compare` (any two revisions, in either direction) and `export`.
 
-```bash
-vibe-trading research-artifact save --subject "NVDA fundamental review" --content "Conclusion with evidence." --data-as-of 2026-10-27 --evidence '[{"source_uri":"https://example.com/filing"}]'
-vibe-trading research-artifact search --query "NVDA"
-vibe-trading research-artifact compare ra_example ra_example_r1 ra_example_r3
+The comparison returns a unified content diff of at most 400 lines, explicit LF/CRLF styles when line endings change, evidence additions, removals and pure reorderings without assuming evidence IDs, and changed provenance fields. Comparison is read-only: it neither modifies the revisions nor revalidates their research.
 
-vibe-trading research-artifact export ra_example --format json
-vibe-trading research-artifact export ra_example --format markdown
-vibe-trading research-artifact export ra_example --from-revision-id ra_example_r1 --to-revision-id ra_example_r3 --format json
-vibe-trading research-artifact export ra_example --from-revision-id ra_example_r1 --to-revision-id ra_example_r3 --format markdown
-```
+A series export includes every revision in chronological order, or a from/to range of them, with evidence, verification state and lineage links. JSON and Markdown are deterministic for the same stored series: no export timestamp is inserted, and every export carries a filename, media type, exact content and its SHA-256 digest. Export does not revalidate historical claims or alter their verification status. In Markdown exports each original revision is shown verbatim in a fenced block, so HTML, unfinished fences and headings inside saved research cannot hide the generated sections. JSON keeps the original content unchanged.
 
-A series export includes every immutable revision in chronological order, including evidence, verification state, and optional lineage links. JSON and Markdown are deterministic for the same stored series: no export timestamp is inserted. The API `GET /api/research-artifacts/{artifact_id}/export?format=json|markdown` and the CLI return a filename, media type, exact content, and its SHA-256 digest. The Web library downloads the same server-rendered bytes rather than rebuilding a second representation in the browser. Export does not revalidate historical claims or alter their verification status. In Markdown exports, each original revision is shown verbatim in a fenced Markdown block; its markup is not rendered as part of the export. This keeps arbitrary HTML, unfinished fences, and headings inside the saved research from hiding the generated evidence and revision sections. JSON retains the original content unchanged.
+A comparison can be exported too (`compare` with a `format`): JSON contains the same comparison object; Markdown includes both revision identities, content hashes and line counts, the unified diff, evidence changes and metadata changes. If the diff exceeds 400 generated lines the report says so and keeps the full-content hashes and line counts; use a series export when the complete text is required.
 
-To export one selected comparison instead of the full series, provide both `from_revision_id` and `to_revision_id` to the same API endpoint, or both corresponding CLI options. The JSON document identifies the comparison schema and contains the same comparison object returned by the compare endpoint. Markdown includes both immutable revision identities, content hashes and line counts, the unified diff, evidence changes, and metadata changes. If the diff exceeds 400 generated lines, the report says so explicitly and retains the full-content hashes and line counts; use a series export when complete original text is required. Comparison exports use the same deterministic filename, media type, exact bytes, and SHA-256 contract, and remain read-only.
+The Web project page, REST routes, MCP tools and the `vibe-trading project` CLI command arrive with the rest of #2518.
 
 ## 💡 Examples
 

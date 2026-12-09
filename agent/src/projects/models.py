@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field, fields, replace
 from typing import Any
 
-from src.strategy_store.models import (
+from src.projects.sdm_models import (
     Artifact,
     ArtifactStatus,
     ArtifactType,

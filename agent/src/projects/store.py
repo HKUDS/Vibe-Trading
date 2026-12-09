@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 
 from src.config.paths import get_runtime_root
 from src.memory.store import find_sensitive
-from src.strategy_store.models import (
+from src.projects.sdm_models import (
     BENCH_TYPES,
     ArtifactStatus,
     BenchCategory,
@@ -995,7 +995,7 @@ class ProjectStore:
                 invalid financial-facts document.
             ProjectRefused: For a secret, an over-long note or a user-owned note.
         """
-        from src.research_artifacts.financial_facts import decode_financial_facts
+        from src.projects.financial_facts import decode_financial_facts
 
         _check_source(source)
         if not isinstance(content, str) or not content.strip():
@@ -1153,12 +1153,33 @@ class ProjectStore:
         Raises:
             KeyError: If either revision is not in the note.
         """
-        from src.research_artifacts.comparison import compare_revisions
+        from src.projects.note_compare import compare_revisions
 
         old, new = self.get_revision(from_revision_id), self.get_revision(to_revision_id)
         if old is None or new is None or old.note_id != note_id or new.note_id != note_id:
             raise KeyError(f"revision not found in note: {note_id}")
-        return compare_revisions(old, new)  # type: ignore[arg-type]
+        return compare_revisions(old, new)
+
+    def export_comparison(self, note_id: str, from_revision_id: str, to_revision_id: str,
+                          format: str = "json") -> "NoteExport":
+        """Render a comparison of two revisions as Markdown or JSON.
+
+        Args:
+            note_id: Note id.
+            from_revision_id: Older revision id.
+            to_revision_id: Newer revision id.
+            format: ``json`` or ``markdown``.
+
+        Returns:
+            The rendered comparison.
+
+        Raises:
+            KeyError: If either revision is not in the note.
+            ValueError: For an unknown format.
+        """
+        from .notes_export import render_comparison_export
+
+        return render_comparison_export(self.compare_revisions(note_id, from_revision_id, to_revision_id), format)
 
     def _write_revision(self, revision: NoteRevision) -> None:
         meta = revision.to_dict()

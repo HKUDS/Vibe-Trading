@@ -39,7 +39,7 @@ Vibe-Trading is part of the **[HKUDS](https://github.com/HKUDS)** agent ecosyste
 |-------|---------|--------|
 | **Trust Layer** | Run cards display hashed backtest execution records and verified CSV metric references in Run Detail and Markdown; existing cards remain readable | Backtest trace + citation display shipped |
 | **Hypothesis Registry** | Durable research hypotheses with lifecycle status, data sources, skills, run-card links, and invalidation notes | Backend MVP Shipped |
-| **Research Autopilot** | Manual-first research loop: hypothesis → deterministic backtest → evidence report | Removed 2026-12-09 (#2519); the agent writes the backtest and `link_backtest` reads its run card |
+| **Research Autopilot** | Manual-first research loop: hypothesis → deterministic backtest → evidence report | Removed 2026-12-09 (#2519); the agent writes the backtest and `project_write` action `link` reads its run card |
 | **Data Bridge** | Bring-your-own data: local CSV/Parquet/SQL connectors with schema mapping | Local loader Shipped |
 | **Options Lab** | Multi-leg payoff chart, Greeks dashboard and spot × IV scenario explorer | Available at `/options`. Editable IV grids distinguish observed and interpolated points. Separate observed-slice diagnostics check European call model-price spread bounds and convexity under explicit spot/rate/dividend assumptions, with coverage and numerical limits; they do not repair or certify the surface. |
 | **Portfolio Studio** | Consolidated holdings, risk X-ray, constrained turnover-aware optimization and snapshot-based allocation proposals | Available. Portfolio proposals show value changes for user-supplied target weights. |

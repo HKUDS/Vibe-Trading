@@ -190,7 +190,7 @@ Before registering a strategy artifact, verify all of the following.
 
 ### 4.5 Deduplication
 
-- [ ] Check `sdm_status(action="list")` for existing strategies with similar logic
+- [ ] Search existing ideas (`project` action `search`, `target: "ideas"`, `gated: false`) for strategies with similar logic
 - [ ] If Pearson correlation between the new strategy's signals and an existing strategy exceeds 0.99, treat as duplicate
 - [ ] Correlation between 0.90 and 0.99 may be a variant worth keeping with a note
 
@@ -249,7 +249,7 @@ signal_definition: "Mean-reversion strategy from Avramov & Chordia (2006).
 
 ## 6. Extraction Output Format
 
-The final extraction output should follow this structure for registration via `sdm_register`:
+The final extraction output should follow this structure before saving it as a strategy idea with `project_write` action `save` (`kind: "strategy"`; rules and sizing go under `definition`):
 
 ```
 artifact_type: strategy

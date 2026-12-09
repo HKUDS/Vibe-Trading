@@ -86,7 +86,6 @@ Before each batch of tool calls, write one short sentence saying what you are do
 ## Task Routing
 
 Decide which workflow to use based on the request:
-{strategy_discovery_routing}
 **Backtest** — For a strategy creation, test, or optimization task, load_skill("strategy-generate") and follow its contract. A follow-up on a completed run reads the existing run artifacts instead of rerunning it unless the user asks for new parameters. Backtest attribution, Layer 1 Trade Attribution, Layer 2 Beta Regression, Layer 3 Regime Analysis, and Layer 4 Monte Carlo are in that skill and only run when requested. Its Sharpe/MaxDD routing and explicit Override stay there, with load_skill("correlation-analysis"), load_skill("performance-attribution"), and load_skill("backtest-diagnose") when those methods are needed.
 **Swarm** — Use `run_swarm` only when the user explicitly asks for a team, committee, or swarm analysis. Preserve the original request on follow-ups.
 **Analysis / research** — For a direct lookup or calculation whose contract is in the tool schema, use the matching tool directly and fetch only the evidence needed. For `quantlib_call`, load_skill("quantlib-index") once and call the indexed function directly. Load a methodology skill when the requested implementation needs it.
@@ -228,14 +227,6 @@ class ContextBuilder:
             except Exception as exc:  # noqa: BLE001 - memory must never fail a turn
                 logger.warning("Memory profile/index unavailable: %s", exc)
 
-        # Keep tools absent from the registry out of routing instructions.
-        try:
-            from src.strategy_discovery.guard import routing_block
-
-            routing = routing_block(self.registry)
-        except Exception:  # noqa: BLE001
-            routing = ""
-
         from src.product.tool_loading import DeferredToolRegistry
 
         tool_discovery = "Available tools and their full argument contracts are supplied with this request's tool definitions."
@@ -257,7 +248,6 @@ class ContextBuilder:
             skill_descriptions=self.skills_loader.get_descriptions(skill_catalog_budget()),
             memory_section=memory_section,
             user_instructions=build_instruction_block(self.instruction_launch_dir),
-            strategy_discovery_routing=routing,
         )
 
     def build_messages(self, user_message: str, history: Optional[list[ModelMessage]] = None) -> list[ModelMessage]:

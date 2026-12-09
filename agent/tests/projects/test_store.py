@@ -8,7 +8,7 @@ import pytest
 
 from src.projects import ProjectRefused, ProjectStore, RunRef
 from src.projects import runrefs
-from src.strategy_store.models import BenchCategory, BenchResult, DecaySignal, DecaySnapshot
+from src.projects.sdm_models import BenchCategory, BenchResult, DecaySignal, DecaySnapshot
 
 
 def _strategy(store, project, **values):

@@ -246,7 +246,7 @@ def test_trades_csv_entry_row_is_the_opening_fill_after_a_scale_in(tmp_path):
     stamped with the first open's date, so pairing the two would describe a
     fill that never took place. Each round trip still writes exactly two rows.
     """
-    from src.strategy_discovery.run_artifacts import read_trade_activity
+    from src.projects.run_artifacts import read_trade_activity
 
     engine = _AdjustmentEngine()
     weights = {"A": [0.25, 0.50, 0.0, 0.25, 0.0]}

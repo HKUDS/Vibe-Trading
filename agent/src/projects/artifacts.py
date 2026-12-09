@@ -1,7 +1,7 @@
 """SDM's store interface over strategy and factor ideas.
 
 The decay evaluator, the adaptation gates and backtest bench recording were
-written against ``StrategyStoreProtocol``. This adapter serves that protocol
+written against the SDM artifact-store interface. This adapter serves that interface
 from the project store, so that code keeps its behaviour while the SDM SQLite
 store goes away. An artifact id here is an idea id.
 """
@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from typing import Any
 
-from src.strategy_store.models import (
+from src.projects.sdm_models import (
     Artifact,
     ArtifactStatus,
     ArtifactType,
@@ -59,10 +59,10 @@ def binding_from_stored(stored: dict[str, Any]) -> dict[str, Any]:
 
 
 class IdeaArtifacts:
-    """``StrategyStoreProtocol`` backed by a :class:`ProjectStore`."""
+    """The SDM artifact-store interface backed by a :class:`ProjectStore`."""
 
     def __init__(self, store: ProjectStore, *, source: str = "agent", session_id: str | None = None,
-                 turn_id: str | None = None) -> None:
+                 turn_id: str | None = None, project_id: str | None = None) -> None:
         """Bind the adapter to a store and an author.
 
         Args:
@@ -70,8 +70,11 @@ class IdeaArtifacts:
             source: Author recorded on new and changed ideas.
             session_id: Session recorded on new ideas.
             turn_id: Turn recorded on new ideas.
+            project_id: Project a new, underived idea goes to when
+                :meth:`register_artifact` names none.
         """
         self.store = store
+        self.project_id = project_id
         self.source = source
         self.session_id = session_id
         self.turn_id = turn_id
@@ -97,6 +100,8 @@ class IdeaArtifacts:
         if project_id is None and artifact.derived_from:
             parent = self.store.get_idea(artifact.derived_from)
             project_id = parent.project_id if parent else None
+        if project_id is None:
+            project_id = self.project_id
         if project_id is None:
             raise ValueError("a strategy or factor must be registered inside a project")
         if adaptation_binding is not None and not artifact.derived_from:

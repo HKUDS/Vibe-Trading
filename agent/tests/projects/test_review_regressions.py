@@ -9,9 +9,9 @@ import pytest
 
 from src.projects import Importer, IdeaArtifacts, LegacySources, ProjectRefused, ProjectStore
 from src.projects.files import append_jsonl, read_jsonl
-from src.research_artifacts import ResearchArtifactStore
-from src.strategy_store.models import Artifact, ArtifactType, BenchResult
-from src.strategy_store.sqlite_store import SqliteStrategyStore
+from tests.projects.legacy_writers import LegacyResearchArtifacts as ResearchArtifactStore
+from src.projects.sdm_models import Artifact, ArtifactType, BenchResult
+from tests.projects.legacy_writers import LegacySdm as SqliteStrategyStore
 
 
 def test_carriage_returns_survive_a_round_trip(store, project):
@@ -121,7 +121,7 @@ def test_infinite_and_missing_metrics_import_like_sqlite_kept_them(store, tmp_pa
     aid = old.register_artifact(Artifact(id="a1", type=ArtifactType.STRATEGY, name="s", universe="U"))
     old.record_bench(BenchResult(artifact_id=aid, sharpe=1.0, calmar=math.inf))
     old.record_bench(BenchResult(artifact_id=aid, sharpe=2.0, calmar=math.nan))
-    old._conn.close()
+    old.close()
     importer = Importer(store, LegacySources(strategy_store=[db]))
     report = importer.run()
     assert report.errors == [] and report.benches == 2
@@ -130,7 +130,7 @@ def test_infinite_and_missing_metrics_import_like_sqlite_kept_them(store, tmp_pa
 
 
 def test_one_bad_hypothesis_does_not_block_the_rest(store, tmp_path):
-    from src.hypotheses import HypothesisRegistry
+    from tests.projects.legacy_writers import LegacyHypotheses as HypothesisRegistry
 
     path = tmp_path / "hypotheses.json"
     registry = HypothesisRegistry(path)
@@ -169,7 +169,7 @@ def test_a_run_killed_halfway_does_not_import_twice(store, tmp_path, monkeypatch
 
 
 def test_history_recorded_after_an_import_is_picked_up_on_a_rerun(store, tmp_path, home):
-    from src.hypotheses import HypothesisRegistry
+    from tests.projects.legacy_writers import LegacyHypotheses as HypothesisRegistry
 
     hyp_path, sdm_path = tmp_path / "h.json", tmp_path / "sdm.db"
     registry = HypothesisRegistry(hyp_path)
@@ -181,7 +181,7 @@ def test_history_recorded_after_an_import_is_picked_up_on_a_rerun(store, tmp_pat
     Importer(store, sources).run()
     registry.link_backtest(hyp.hypothesis_id, backtest_run_dir=str(home / "runs" / "late"), metrics={})
     old.record_bench(BenchResult(artifact_id="a1", sharpe=2.0))
-    old._conn.close()
+    old.close()
     importer = Importer(store, sources)
     report = importer.run()
     assert (report.hypotheses, report.strategies, report.run_edges, report.benches) == (0, 0, 1, 1)

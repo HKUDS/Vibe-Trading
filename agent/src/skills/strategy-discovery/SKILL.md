@@ -2,81 +2,44 @@
 name: strategy-discovery
 description: "Which stored strategies and alphas exist and how they perform by regime, with evidence freshness. Use for questions about existing strategies, not for writing new ones."
 category: research
-tools: [refresh_strategy_evidence, adapt_strategy, list_strategies, query_strategies, get_strategy_evidence]
+tools: [project, project_write]
 ---
 
 # Strategy Discovery
 
 ## Purpose
 
-Strategy Discovery is the single entry point for two questions: **what strategies exist**, and **what state are they in**. It fronts the Alpha Zoo registry and the SDM strategy store with one facade and answers with computed evidence instead of labels, and it reports the freshness of that evidence on every returned row.
+Strategy Discovery answers two questions: **what strategies exist**, and **what state are they in**. Strategies and factors are ideas inside research projects; Alpha Zoo alphas sit beside them. The `project` tool searches both and answers with computed per-regime evidence instead of labels, reporting the freshness of that evidence on every row.
 
-It supersedes the earlier closed-registry attempt. That design attached boolean scenario tags (works in bear markets: yes/no) to a curated list. This skill replaces tags with **per-regime evidence rows**: every claim that a strategy works in a regime must come from a computed, reproducible backtest stored as evidence, never from curation or inference.
+Every claim that a strategy works in a regime must come from a computed, reproducible backtest stored as evidence, never from curation or inference. **Never recommend a strategy whose supporting regime evidence is missing or insufficient.** Report trades, date coverage, breakeven and warnings verbatim; insufficient or marginal evidence is never a recommendation.
 
-The three query tools are read-only: they never register, mutate, or delete strategies. To add or change strategies, use the `strategy-dev-manager` and `alpha-zoo` workflows — Strategy Discovery only reports what those workflows have produced. The fifth tool, `refresh_strategy_evidence`, writes only the disposable cache, while `adapt_strategy` writes a new SDM child and run binding (see Description-driven adaptation).
+`project` reads and changes nothing. `project_write` action `refresh_evidence` rebuilds only the disposable evidence cache; action `adapt` writes a new child idea and its run binding (see Description-driven adaptation). To create or register strategies, use `strategy-dev-manager`, `strategy-generate` and `alpha-zoo`.
 
 ## When to Use
 
-Decision tree for routing user requests:
+- **What strategies exist** → `project` action `search`, `target: "ideas"`, `gated: false` (`scope` `ideas`, `zoo` or `all`; `kind`, `stage`, `lifecycle`, `universe`, `project_id`, `query` filter the ideas)
+- **Which strategy fits a regime or threshold** ("what works in bear markets?", "anything with Sharpe above 1?") → `project` action `search`, `target: "ideas"` with the evidence gates (default `gated: true`) and `regime`, `min_sharpe`, ...
+- **The evidence behind one strategy** → `project` action `get` with its `idea_...` id (or an `alpha_zoo:<id>`)
+- **Populate or refresh evidence** ("turn my backtest runs into evidence", "the evidence is stale") → `project_write` action `refresh_evidence` with `id` (rebuilds that idea from its linked runs), `runs`, or `manifest_path`. This is not strategy creation
+- **Adapt a registered strategy** to a new universe, name or sizing while keeping its signal fixed → `project_write` action `adapt`, then load `strategy-generate`, write and backtest the child in the bound `run_dir`, and refresh the child's evidence with `evidence_scope: "strategies"`
+- **Create, backtest or register** a strategy → not this skill; route to `strategy-generate` / `strategy-dev-manager` / `alpha-zoo`
 
-- User asks **what strategies exist** / "list available strategies" → `list_strategies(limit=..., offset=..., source=...)`
-- User asks **which strategy fits a regime or threshold** ("what works in bear markets?", "anything with Sharpe above 1?") → `query_strategies(regime=..., min_sharpe=..., ...)`
-- User asks for **the evidence behind one specific strategy** → `get_strategy_evidence(strategy_id=..., regime=...)`
-- User asks to **populate or refresh the evidence cache** ("turn my backtest runs into evidence", "the evidence is stale, refresh it") → `refresh_strategy_evidence(manifest_path=...)` — this rebuilds the disposable cache from run artifacts; it is NOT strategy creation or registration
-- User asks to **adapt a registered strategy** to a new universe, name, or sizing while keeping its signal fixed → `adapt_strategy(...)`, then load `strategy-generate`, write and backtest the child in the bound `run_dir`, and call `refresh_strategy_evidence(..., scope="strategies")`
-- User asks to **create, backtest, or register** a strategy → this is NOT this skill; route to `strategy-generate` / `strategy-dev-manager` / `alpha-zoo`
+## Gated search
 
-The access path is the three read tools (`list_strategies`, `query_strategies`, `get_strategy_evidence`) plus one cache-refresh tool (`refresh_strategy_evidence`), available through the agent registry and the MCP server under the same names. CLI: `vibe-trading strategy-evidence refresh --manifest <path> [--scope strategies]` runs the same refresh as the tool. `vibe-trading strategy-evidence adapt --strategy-id sdm:<id> --name <child> --universe <description> --config <json-path>` prepares an adaptation; queries stay with the agent tools. Do not invent flags or subcommands beyond that.
+`project` action `search` with `target: "ideas"` applies these gates unless `gated: false`:
 
-## Tools
+| Parameter | Default | Meaning |
+|-----------|---------|---------|
+| `regime` | none | `bear_market`, `bull_market` or `structural`; omit for all regimes |
+| `min_sharpe` | none | Minimum Sharpe on the evidence rows |
+| `min_evidence_quality` | `adequate` | `adequate` \| `marginal` \| `insufficient` \| `any`. `any` only removes the quality floor; rows must still pass the other gates |
+| `min_trades` | 10 | Minimum executed-trade count for evidence to count |
+| `cost_feasible` | true | Keep only rows that clear the cost screen. Fail-closed: an unverifiable breakeven (`null`, see Multi-position caveat) is excluded; set `false` to inspect such rows with their warnings |
+| `include_stale` | false | Keep stale evidence (see Decay & Freshness Contract), sorted after fresh rows; relaxes the staleness gate only |
+| `scope` | `all` | `ideas`, `zoo` or `all` |
+| `limit` | 20 | Maximum rows |
 
-### list_strategies
-
-Browse the catalogue.
-
-| Parameter | Type | Default | Meaning |
-|-----------|------|---------|---------|
-| `limit` | integer | 20 | Maximum number of rows to return |
-| `offset` | integer | 0 | Pagination offset |
-| `source` | string | none | Optional filter: `alpha_zoo \| sdm`; omit for both |
-
-Returns identification metadata plus evidence status. This is a catalogue listing, not a ranking — use `query_strategies` for filtered, evidence-ranked results.
-
-### query_strategies
-
-Evidence-gated query.
-
-| Parameter | Type | Default | Meaning |
-|-----------|------|---------|---------|
-| `regime` | string | none | `bear_market`, `bull_market`, or `structural`; omit for all regimes |
-| `min_sharpe` | number | none | Minimum Sharpe on the evidence rows |
-| `min_evidence_quality` | string | `adequate` | `adequate` \| `marginal` \| `insufficient` \| `any`. `any` only removes the quality floor — rows must still pass the other filters (`min_trades`, `cost_feasible`, `min_sharpe`) to be kept |
-| `min_trades` | integer | 10 | Minimum executed-trade count for evidence to count |
-| `cost_feasible` | boolean | true | Keep only rows that clear the cost screen. Fail-closed: rows whose breakeven is unverifiable (`null`, see Multi-position caveat) are excluded; set `false` to inspect them with their warnings |
-| `include_stale` | boolean | false | Keep rows whose evidence is stale (see Decay & Freshness Contract). They are surfaced with their `stale-evidence:` warnings, sorted after non-stale rows; the flag relaxes the staleness gate only, never any other gate |
-| `limit` | integer | 10 | Maximum number of rows to return |
-
-### get_strategy_evidence
-
-Per-regime evidence detail for one strategy.
-
-| Parameter | Type | Default | Meaning |
-|-----------|------|---------|---------|
-| `strategy_id` | string | — | Required. Identifier from `list_strategies` / `query_strategies` |
-| `regime` | string | none | Optional regime filter (same values as `query_strategies`) |
-
-Returns the per-regime evidence rows: trade count, coverage window, Sharpe, cost breakeven, the decay fields, and the resulting evidence-quality flag. This is an inspection surface — it returns ALL rows for the strategy and never filters.
-
-### refresh_strategy_evidence
-
-Rebuild the disposable evidence cache from local backtest run artifacts. This writes only the facade-owned cache; `adapt_strategy` is the other write. `scope=all` (the default) replaces the whole cache. `scope=strategies` replaces only successfully refreshed named strategies and should be used after adaptation (see Composition Guarantee).
-
-| Parameter | Type | Default | Meaning |
-|-----------|------|---------|---------|
-| `manifest_path` | string | none | Path to a JSON manifest: an object `{"runs": [...]}` or a bare JSON array of run specs |
-| `runs` | array | none | Inline run specs, same shape as the manifest's `runs` array |
-
-Exactly one of `manifest_path` or `runs` is required — supplying both or neither is an error. Each spec is `{strategy_id, run_dir, position_size?}`: a non-empty `strategy_id` (the catalogue identity the evidence belongs to), the `run_dir` of a reproducible backtest run, and an optional `position_size` passed through to the harness. Every entry is hard-gated and path-contained (see Populating & Refreshing Evidence); failing entries are skipped with a stable reason — `hard-gate:*` or `path-outside-allowed-roots:` — while the rest still process. The envelope reports `{status, runs, strategies, rows, skipped}`.
+`project` action `get` on an idea returns every evidence row for it, unfiltered, with its runs, bench and decay history and a governance readout. It is the inspection surface.
 
 ## Evidence Row Contract
 
@@ -91,7 +54,7 @@ Every row is self-describing — the metadata travels with the numbers:
 | `decay_status` | Freshness verdict computed at read time: `fresh` \| `aging` \| `stale` (see Decay & Freshness Contract). Never stored — derived from the evidence window on every query |
 | `evidence_age_days` | Days since the end of the row's latest evidence window; the number that drives `decay_status` |
 | `staleness_days` | Days since the row's `last_verified` timestamp. Reported only — never gates anything (see Decay & Freshness Contract) |
-| `warnings` | Stable machine-readable prefixes: `insufficient-trades:`, `short-coverage:`, `cost-sensitive:`, `borderline-evidence:`, `multi-position-breakeven:`, `stale-evidence:`, `aged-evidence:`, `sdm-lifecycle:` |
+| `warnings` | Stable machine-readable prefixes: `insufficient-trades:`, `short-coverage:`, `cost-sensitive:`, `borderline-evidence:`, `multi-position-breakeven:`, `stale-evidence:`, `aged-evidence:`, `idea-lifecycle:` |
 
 ## Evidence Thresholds
 
@@ -116,7 +79,7 @@ breakeven_bps = ln(1 + g) / (2 · n · s) · 10⁴
 
 where `g` is the gross edge over the evidence window, `n` is the number of trades, and `s` is the average position sizing. A strategy is cost-feasible only when its breakeven is thick enough (`cost_feasible=true` keeps the passing rows; a sub-5 bps breakeven reads as `cost_sensitive` above).
 
-The facade deliberately **does not report an `estimated_net_sharpe`**. A net Sharpe requires picking concrete cost assumptions, and any choice there would present an unverified estimate as evidence. The honest number is the breakeven itself — it tells the caller how much per-trade cost the gross edge tolerates, and leaves the cost assumption to them.
+The catalog deliberately **does not report an `estimated_net_sharpe`**. A net Sharpe requires picking concrete cost assumptions, and any choice there would present an unverified estimate as evidence. The honest number is the breakeven itself — it tells the caller how much per-trade cost the gross edge tolerates, and leaves the cost assumption to them.
 
 ## Multi-position caveat
 
@@ -127,7 +90,7 @@ The harness therefore **refuses to store an aggregate breakeven**: any run that 
 Consequences for queries:
 
 - `cost_feasible=true` (default) is **fail-closed**: a null breakeven means the cost screen is unverifiable, which is not a pass — such rows are excluded from default results.
-- The rows are not lost: query with `cost_feasible=false` or call `get_strategy_evidence` to see them with their warnings.
+- The rows are not lost: query with `cost_feasible=false` or call `project` action `get` to see them with their warnings.
 - Single-position runs keep the exact sizing-corrected breakeven and are unaffected.
 
 ## Decay & Freshness Contract
@@ -140,7 +103,7 @@ Vocabulary and thresholds, applied to `evidence_age_days` (days since the end of
 |----------------|-----------|---------|
 | `fresh` | age < 90 days | Evidence window is current; the row participates in recommendations |
 | `aging` | 90 ≤ age < 180 days | Window is older than one re-backtest cycle; the row is still returned and recommendable, with an `aged-evidence:` warning |
-| `stale` | age ≥ 180 days, or window unparseable | The row is excluded from default recommendations; inspectable via `include_stale=true` or `get_strategy_evidence` |
+| `stale` | age ≥ 180 days, or window unparseable | The row is excluded from default recommendations; inspectable via `include_stale: true` or `project` action `get` |
 
 The 90/180-day thresholds encode the documented **quarterly re-backtest cadence**: a window end more than 90 days old means at least one scheduled re-backtest cycle was missed; more than 180 days means at least two. Exact-threshold ages take the stricter side (`age >= 180` ⇒ stale, else `age >= 90` ⇒ aging, else fresh).
 
@@ -154,23 +117,23 @@ Stable machine-readable prefixes:
 |--------|------------------|---------|
 | `stale-evidence:` | row warnings | Window end is missing/unparseable or at least 180 days old; the row is excluded from default recommendations |
 | `aged-evidence:` | row warnings | Window end is at least 90 days old; the row is returned but flagged for re-backtest |
-| `sdm-lifecycle:` | row warnings / `lifecycle_note` | The `sdm:*` strategy's artifact is decayed or disabled in the SDM store; excluded from recommendations regardless of freshness |
+| `idea-lifecycle:` | row warnings / `lifecycle_note` | The idea is decayed or disabled; excluded from recommendations regardless of freshness |
 | `hard-gate:*` | refresh envelope `skipped` list | The run failed one of the ingestion hard gates and produced no evidence rows (see Populating & Refreshing Evidence) |
 
-`include_stale` (on `query_strategies`, default `false`) controls the staleness gate only: `true` surfaces staleness-excluded rows with their `stale-evidence:` warnings, sorted after non-stale rows. It does not relax any other gate, and it never affects lifecycle exclusions. Aging rows are never excluded — they carry `aged-evidence:` warnings.
+`include_stale` (on the gated search, default `false`) controls the staleness gate only: `true` surfaces staleness-excluded rows with their `stale-evidence:` warnings, sorted after non-stale rows. It does not relax any other gate, and it never affects lifecycle exclusions. Aging rows are never excluded — they carry `aged-evidence:` warnings.
 
-SDM lifecycle mirroring: for rows whose `strategy_id` starts with `sdm:`, the facade looks up the SDM artifact status. `decayed` or `disabled` artifacts are excluded from default recommendations regardless of evidence freshness, with the `sdm-lifecycle:` prefix, and counted separately in the envelope; they remain inspectable via `get_strategy_evidence`. A decayed or disabled SDM artifact is never recommended.
+Lifecycle mirroring: for rows of an idea, the catalog reads the idea's lifecycle. `decayed` or `disabled` ideas are excluded from default recommendations regardless of evidence freshness, with the `idea-lifecycle:` prefix, and counted separately in the envelope; they remain inspectable via `project` action `get`. A decayed or disabled idea is never recommended.
 
 ## Populating & Refreshing Evidence
 
-The evidence cache is populated and refreshed through `refresh_strategy_evidence` (agent tool / MCP tool) or the equivalent CLI, `vibe-trading strategy-evidence refresh --manifest <path>`. There is no auto-discovery of runs — population is manifest-first, because runs carry no stable strategy identity of their own (directory names are timestamp+uuid, and an auto-derived id would orphan its rows on every rerun).
+The evidence cache is populated and refreshed through `project_write` action `refresh_evidence`. There is no auto-discovery of runs — population is manifest-first, because runs carry no stable strategy identity of their own (directory names are timestamp+uuid, and an auto-derived id would orphan its rows on every rerun).
 
 Manifest format — a JSON object with a `runs` array, or a bare JSON array of the same specs:
 
 ```json
 {
   "runs": [
-    {"strategy_id": "sdm:my_strategy", "run_dir": "~/.vibe-trading/runs/20260701-123456-abcdef", "position_size": 0.25},
+    {"strategy_id": "idea_3f9a1c2b7d40", "run_dir": "~/.vibe-trading/runs/20260701-123456-abcdef", "position_size": 0.25},
     {"strategy_id": "alpha_zoo:gtja191_171", "run_dir": "~/.vibe-trading/runs/20260702-234567-bcdef0"}
   ]
 }
@@ -191,31 +154,29 @@ A run failing any gate produces **no evidence rows** — never partial rows — 
 **Periodic recipe** (this is what keeps evidence fresh):
 
 1. Re-backtest the strategy over a **recent window** — the window end is what `evidence_age_days` measures
-2. `refresh_strategy_evidence` with a manifest naming the new run
-3. `query_strategies` — the rows now carry the moved window
+2. `project_write` action `refresh_evidence` naming the new run (or the idea's `id`, which uses its linked runs)
+3. `project` action `search` — the rows now carry the moved window
 
 Refreshing over unchanged artifacts is legal but limited: it re-verifies and bumps `last_verified`, and can never move the evidence window forward. That is why the recipe starts with a re-backtest, and why `last_verified` never gates.
 
 **Scheduling**: the re-backtest + refresh cadence can run through the existing `/scheduled-runs` mechanism — no new scheduler exists, and its semantics apply. The executor is off by default (`VIBE_TRADING_ENABLE_SCHEDULER=1` enables it); a job status of COMPLETED means the run was enqueued, and FAILED jobs are terminal after repeated failures — check job status rather than assuming a cadence is alive.
 
-**After an upgrade**: the evidence cache is disposable by contract — any cache schema drift drops it, so an upgraded install can start with an empty store. `refresh_strategy_evidence` is how it is repopulated; an empty result is the expected state until the first refresh (see Honest-Empty Semantics).
+**After an upgrade**: the evidence cache is disposable by contract — any cache schema drift drops it, so an upgraded install can start with an empty store. `refresh_evidence` is how it is repopulated; an empty result is the expected state until the first refresh (see Honest-Empty Semantics).
 
 ## Honest-Empty Semantics
 
-The facade refuses regime assessments without computed evidence. If a strategy has no backtest evidence for a regime, `get_strategy_evidence` returns an honest empty for that regime instead of a guess; `query_strategies` likewise never fabricates rows to satisfy a filter.
+The catalog refuses regime assessments without computed evidence. With no backtest evidence for a regime, `project` action `get` returns an honest empty for it instead of a guess, and the gated search never fabricates rows to satisfy a filter.
 
-An empty result is an answer, not an error: it means "no computed evidence exists for this request." The population path is `refresh_strategy_evidence` (agent tool / MCP tool) or `vibe-trading strategy-evidence refresh --manifest <path>` — point a manifest of healthy backtest runs at the cache and the rows appear (see Populating & Refreshing Evidence). Until a refresh has run, an empty store is the expected state after a fresh install or an upgrade. Never relax a threshold or narrate from a scenario tag instead.
+An empty result is an answer, not an error: no computed evidence exists for the request. The population path is `project_write` action `refresh_evidence` (see Populating & Refreshing Evidence). Until a refresh has run, an empty store is the expected state after a fresh install or an upgrade. Never relax a threshold or narrate from a scenario tag instead.
 
 ## Composition Guarantee
 
-- **Query tools read-only**: `list_strategies`, `query_strategies`, and `get_strategy_evidence` read the Alpha Zoo Registry, the SDM strategy store, and the facade-owned evidence cache DB — and modify nothing in any of them.
-- **Refresh tool writes only the disposable cache**: `refresh_strategy_evidence` rebuilds the facade-owned evidence cache DB from local run artifacts, and nothing else. It never writes to the Alpha Zoo registry, the SDM store, or the run artifacts it reads; no network, no credentials, no broker paths.
-- **Cache is disposable**: the evidence cache DB is owned by the facade, deletable, and rebuildable from run artifacts plus the two authoritative sources. Its location can be overridden with the `VIBE_TRADING_STRATEGY_DISCOVERY_DB_PATH` environment variable; unset means the default location.
-- **No other state**: no network calls, no writes outside the cache, no side effects on the registries it reads.
-
+- **`project` is read-only**: it reads ideas, Alpha Zoo and the evidence cache and modifies nothing.
+- **`refresh_evidence` writes only the disposable cache**: it rebuilds evidence rows from local run artifacts and nothing else. It never writes ideas, Alpha Zoo or the runs it reads; no network, no credentials, no broker paths.
+- **The cache is disposable**: it lives at `projects/_evidence/evidence.db` under the runtime root and is rebuildable from run artifacts.
 
 ## Description-driven adaptation
 
-`adapt_strategy` accepts `(strategy_id, name, universe, config, position_sizing?)` and is the fifth tool and writes a new SDM child plus an immutable input/run binding. It requires adequate, fresh evidence belonging to the parent and refuses disabled/decayed parents. Read the parent's description and regime definitions with `get_strategy_evidence` first. Only name, universe and optional sizing change; the signal/entry/exit descriptions remain fixed. The child starts unvalidated with no metrics or inherited sign-off.
+`project_write` action `adapt` takes the parent strategy's `id`, the child's `name` and `universe`, a backtest `config` (explicit `source`, `codes`, `start_date`, `end_date`) and an optional `position_sizing`. It requires adequate, fresh evidence that belongs to the parent and refuses disabled or decayed parents. Read the parent with `project` action `get` first. Only name, universe and sizing change; the signal, entry and exit descriptions stay fixed. The child starts unvalidated, with no metrics and no inherited sign-off.
 
-Load `strategy-generate` and follow its adaptation workflow: generate the child's code in the assigned run, backtest, then `refresh_strategy_evidence(..., scope="strategies")`. This replaces only successful named strategies, not the whole cache. No background model call or live trading is started by preparation. REST preparation is `POST /api/strategy-adaptations`; `POST /api/strategy-adaptations/evidence` performs scoped refresh. The Web welcome screen offers “Adapt a registered strategy”.
+Load `strategy-generate` and follow its adaptation workflow: generate the child's code in the assigned run, backtest it (the bound config records the child's first bench), then `project_write` action `refresh_evidence` with `runs: [{strategy_id: <child idea id>, run_dir: <assigned run>}]` and `evidence_scope: "strategies"`. That replaces only the child's rows, never the whole cache. Never report the parent's performance as the child's.

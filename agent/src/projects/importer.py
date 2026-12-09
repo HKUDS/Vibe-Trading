@@ -33,11 +33,12 @@ from typing import Any
 
 from src.config.accessor import get_env_config
 from src.config.paths import get_runtime_root
-from src.hypotheses.registry import HypothesisRegistry
 
 from . import ids
 from .files import locked, settings, write_atomic
 from .models import Idea, NoteRevision
+from .evidence_store import EvidenceStore
+from .legacy import artifact_from_row, bench_from_row, decay_from_row, read_hypotheses
 from .runrefs import to_ref
 from .store import FINANCIAL_FACTS_SCHEMA, ProjectStore
 
@@ -245,7 +246,7 @@ class Importer:
             if not path.is_file():
                 continue
             self.report.sources_read.append(str(path))
-            for hyp in HypothesisRegistry(path).list():
+            for hyp in read_hypotheses(path):
                 legacy = hyp.hypothesis_id
                 if not legacy:
                     continue
@@ -341,12 +342,10 @@ class Importer:
         Benches and snapshots are written with ``once``, so a re-run (also one
         after a crash halfway through a record) adds only what is missing.
         """
-        from src.strategy_store.sqlite_store import SqliteStrategyStore
-
         legacy = row["id"]
-        artifact = SqliteStrategyStore._row_to_artifact(row)  # type: ignore[arg-type]
+        artifact = artifact_from_row(row)
         benches = [
-            SqliteStrategyStore._row_to_bench_result(_Row(dict(b)))  # type: ignore[arg-type]
+            bench_from_row(_Row(dict(b)))
             for b in conn.execute("SELECT * FROM bench_history WHERE artifact_id = ? ORDER BY id", (legacy,))
         ] if _has_table(conn, "bench_history") else []
         idea = self.store.get_idea(self.id_map[legacy]) if legacy in self.id_map else None
@@ -367,7 +366,7 @@ class Importer:
                 self.report.benches += 1
         if _has_table(conn, "decay_snapshots"):
             for snap_row in conn.execute("SELECT * FROM decay_snapshots WHERE artifact_id = ? ORDER BY id", (legacy,)):
-                snap = SqliteStrategyStore._row_to_decay_snapshot(_Row(dict(snap_row)))  # type: ignore[arg-type]
+                snap = decay_from_row(_Row(dict(snap_row)))
                 if self.store.record_decay(replace(snap, artifact_id=idea.idea_id), once=True) is not None:
                     self.report.decay_snapshots += 1
         return idea.idea_id, artifact
@@ -477,7 +476,7 @@ class Importer:
             self.report.revisions += 1
 
     def _write_imported_revision(self, project_id: str, note_id: str, record: dict[str, Any], sources: list[str]) -> None:
-        from src.research_artifacts.financial_facts import decode_financial_facts
+        from .financial_facts import decode_financial_facts
 
         evidence = json.loads(record["evidence_json"])
         inputs = {
@@ -550,7 +549,6 @@ class Importer:
     # -- evidence -----------------------------------------------------------------
 
     def _evidence(self, project_id: str) -> None:
-        from src.strategy_discovery.evidence_store import EvidenceStore
 
         rows = []
         for path in self.sources.evidence:
@@ -585,13 +583,31 @@ class Importer:
             self.report.evidence_rows += target.upsert_rows(fresh)
 
 
-def evidence_db_path(store: ProjectStore) -> Path:
-    """Return the regime-evidence cache inside the project root.
+def legacy_id_map(store: ProjectStore) -> dict[str, str]:
+    """Return the import's map from old ids to idea and note ids.
 
     Args:
         store: Project store.
 
     Returns:
-        ``<root>/_evidence/evidence.db``.
+        ``{old id: new id}``; empty when nothing was imported.
+    """
+    path = store.root / "_import" / "id_map.json"
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return {k: v for k, v in loaded.items() if isinstance(v, str) and not k.startswith("__")}
+
+
+def evidence_db_path(store: ProjectStore) -> Path:
+    """Return the regime-evidence cache of a store.
+
+    Args:
+        store: Project store.
+
+    Returns:
+        ``<root>/_evidence/evidence.db``, which is ``default_db_path()`` for the
+        default store.
     """
     return store.root / "_evidence" / "evidence.db"

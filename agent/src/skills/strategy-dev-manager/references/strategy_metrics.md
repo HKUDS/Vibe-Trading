@@ -93,7 +93,7 @@ Factor decay and strategy decay use different primary signals:
 
 ### 2.2 Strategy-Specific Decay Signals (planned, not evaluated by the tools)
 
-`sdm_decay_scan` and `sdm_status` evaluate only the Sharpe signal today. These additional signals are worth checking by hand:
+`project_write` action `scan` and `project` action `decay_check` evaluate only the Sharpe signal today. These additional signals are worth checking by hand:
 
 | Signal | Description | Threshold |
 |--------|-------------|-----------|
@@ -112,7 +112,7 @@ Strategies use the same state machine as factors (`DecayEvaluator.should_transit
 | monitoring -> decayed | DECAYED or worse | 2 consecutive readings |
 | monitoring -> active | HEALTHY | 1 reading (recovery) |
 | decayed -> disabled | CRITICAL | 3 consecutive readings |
-| disabled -> active | Manual enable via `sdm_status(action="enable")` | -- |
+| disabled -> active | Manual enable via `project_write` action `enable` | -- |
 
 The signal is the Sharpe ratio (rolling / baseline, thresholds 0.7 / 0.5 / 0.3) when at least 10 finite Sharpe readings exist and the baseline is positive; otherwise the absolute rolling Sharpe (1.0 / 0.5 / 0.0). A steady Sharpe of 0.8 therefore stays HEALTHY, and a fall from 3.0 to 1.1 reads DECAYED. Drawdown conditions are planned, not implemented.
 
@@ -157,4 +157,4 @@ The tools do not use calendar windows. Baseline and rolling Sharpe are the means
 
 ## 5. Configuration
 
-All thresholds in this document come from the `DecayThresholds` dataclass in `src/strategy_store/decay.py`. They apply to every artifact: `sdm_register` takes no per-artifact threshold overrides.
+All thresholds in this document come from the `DecayThresholds` dataclass in `src/projects/decay.py`. They apply to every idea: there are no per-idea threshold overrides.
