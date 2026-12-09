@@ -18,7 +18,7 @@ from src.kernel.contracts import LLMResponse, RunLimits, Stop
 from src.agent.tools import BaseTool
 from src.kernel.progress import HeartbeatTimer
 from src.product.pacing import TurnPacing
-from src.product.identity.ledger import agent_authored_request
+from src.product.identity.ledger import _RESOLVER_TOOL, agent_authored_request
 from src.product.resources.instructions import build_instruction_block
 from src.product.resources.memory import WorkspaceMemory
 from src.product.resources.skills import SkillsLoader
@@ -914,6 +914,9 @@ def run_node(
         tool = registry.get(name)
         if isinstance(tool, BaseTool):
             registry.register(_WorkspaceTool(tool, workspace.resolve(), pin_undeclared=True, writes=writes))
+    # The registry may add the identity resolver the whitelist's data tools need.
+    if registry.get(_RESOLVER_TOOL) is not None:
+        available.add(_RESOLVER_TOOL)
     skills = (_filter_skill_descriptions(SkillsLoader(), agent_spec.skills)
               if registry.get("load_skill") is not None else "")
     system = build_worker_prompt(
