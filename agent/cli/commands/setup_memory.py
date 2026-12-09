@@ -185,10 +185,10 @@ def cmd_memory_edit(name: str, *, memory_dir: common.Optional[common.Path] = Non
         Success after the editor exits, a usage error if nothing matches, or failure if the
         editor cannot be started or exits non-zero.
     """
-    import os
     import shlex
     import subprocess
 
+    from src.config.accessor import get_env_or
     from src.memory.theses import get_thesis
 
     store = _store(memory_dir)
@@ -207,7 +207,7 @@ def cmd_memory_edit(name: str, *, memory_dir: common.Optional[common.Path] = Non
         if path is None:
             return _not_found(name)
     before = path.read_bytes()
-    editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
+    editor = get_env_or("VISUAL", "EDITOR", "vi")
     try:
         code = subprocess.call([*shlex.split(editor), str(path)])
     except OSError as exc:
