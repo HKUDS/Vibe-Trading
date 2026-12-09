@@ -213,34 +213,11 @@ class ForexEngine(BaseEngine):
             True to stop the run, which this hook never requests.
         """
         stop = super().after_rebalance_bar(timestamp, data_map, codes)
-        marks: Dict[str, float] = {}
-        equity = self.capital
-        margin_in_use = 0.0
-        for symbol, pos in self.positions.items():
-            frame = data_map.get(symbol)
-            if frame is not None and timestamp in frame.index:
-                mark = _liquidation_mark(frame.loc[timestamp], pos)
-            else:
-                history = frame.loc[:timestamp, "close"].dropna() if frame is not None else None
-                mark = float(history.iloc[-1]) if history is not None and len(history) else pos.entry_price
-            marks[symbol] = mark
-            margin = self._calc_margin(symbol, pos.size, pos.entry_price, pos.leverage)
-            margin_in_use += margin
-            equity += margin + self._calc_pnl(
-                symbol, pos.direction, pos.size, pos.entry_price, mark
-            )
-        if margin_in_use <= 0 or equity / margin_in_use > self.stop_out_level:
-            return stop
-        self.stop_outs.append({
-            "timestamp": str(timestamp),
-            "margin_level": round(equity / margin_in_use, 6),
-            "symbols": sorted(marks),
-        })
-        for symbol, mark in marks.items():
-            pos = self.positions[symbol]
-            exit_price = self.apply_slippage_for_symbol(symbol, mark, -pos.direction)
-            self._active_symbol = symbol
-            self._close_position(symbol, exit_price, timestamp, "stop_out")
+        event = stop_out_forex_book(
+            self, list(self.positions), self, timestamp, data_map, self.stop_out_level
+        )
+        if event is not None:
+            self.stop_outs.append(event)
         return stop
 
     def _engine_diagnostics(self) -> Dict[str, Any]:
@@ -254,3 +231,61 @@ class ForexEngine(BaseEngine):
     def get_contract_multiplier(self, symbol: str) -> float:
         """Forex: multiplier is 1.0 (size is in currency units)."""
         return 1.0
+
+
+def stop_out_forex_book(
+    engine: BaseEngine,
+    symbols: List[str],
+    rules: "ForexEngine",
+    timestamp: pd.Timestamp,
+    data_map: Dict[str, pd.DataFrame],
+    level: float,
+) -> Dict[str, Any] | None:
+    """Close a forex book whose margin level is at or below ``level``.
+
+    The collateral is the engine's free cash plus each forex position's
+    margin and unrealized PnL, marked at its adverse intra-bar price (low for
+    a long, high for a short; the last close when the symbol has no bar). Other
+    positions in a shared pool are assets, not cash collateral, and are left
+    out. A breach closes every listed position at its mark after spread and
+    slippage, booked as ``exit_reason="stop_out"`` (#2516).
+
+    Args:
+        engine: Engine that owns the positions and the cash.
+        symbols: Forex symbols held in ``engine.positions``.
+        rules: Forex rule book supplying spread and slippage.
+        timestamp: Bar timestamp.
+        data_map: Symbol to OHLC frame.
+        level: Stop-out margin level (equity / margin in use).
+
+    Returns:
+        The stop-out event (timestamp, margin level, symbols), or ``None``.
+    """
+    marks: Dict[str, float] = {}
+    equity = engine.capital
+    margin_in_use = 0.0
+    for symbol in symbols:
+        pos = engine.positions[symbol]
+        frame = data_map.get(symbol)
+        if frame is not None and timestamp in frame.index:
+            mark = _liquidation_mark(frame.loc[timestamp], pos)
+        else:
+            history = frame.loc[:timestamp, "close"].dropna() if frame is not None else None
+            mark = float(history.iloc[-1]) if history is not None and len(history) else pos.entry_price
+        marks[symbol] = mark
+        margin = engine._calc_margin(symbol, pos.size, pos.entry_price, pos.leverage)
+        margin_in_use += margin
+        equity += margin + engine._calc_pnl(symbol, pos.direction, pos.size, pos.entry_price, mark)
+    if margin_in_use <= 0 or equity / margin_in_use > level:
+        return None
+    event = {
+        "timestamp": str(timestamp),
+        "margin_level": round(equity / margin_in_use, 6),
+        "symbols": sorted(marks),
+    }
+    for symbol, mark in marks.items():
+        pos = engine.positions[symbol]
+        exit_price = rules.apply_slippage_for_symbol(symbol, mark, -pos.direction)
+        engine._active_symbol = symbol
+        engine._close_position(symbol, exit_price, timestamp, "stop_out")
+    return event

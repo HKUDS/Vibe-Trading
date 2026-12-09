@@ -162,6 +162,7 @@ class CompositeEngine(BaseEngine):
 
         # Forex dedup state
         self._last_swap_dates: dict = {}
+        self._forex_stop_outs: List[Dict[str, Any]] = []
 
         self._run_interval = str(config.get("interval", "1D"))
         self._ar_rules = self._rule_engines.get("ar_equity")
@@ -206,6 +207,8 @@ class CompositeEngine(BaseEngine):
             # The rule book holds no fills; the pool's ledger is evaluated.
             if details := argentina_diagnostics(self, self._ar_rules):
                 by_market["ar_equity"] = details
+        if self._forex_stop_outs:
+            by_market.setdefault("forex", {})["stop_outs"] = list(self._forex_stop_outs)
         if not by_market:
             return {}
         result: Dict[str, Any] = {"market_diagnostics": by_market}
@@ -348,6 +351,38 @@ class CompositeEngine(BaseEngine):
         return self._rule_for(symbol)._leverage_for_symbol(symbol)
 
     # ── Stateful hooks (implemented directly, NO delegation) ──
+
+    def after_rebalance_bar(
+        self,
+        timestamp: pd.Timestamp,
+        data_map: Dict[str, pd.DataFrame],
+        codes: List[str],
+    ) -> bool:
+        """Run per-bar hooks, then stop out the forex sleeve at its margin level.
+
+        The forex sleeve's collateral is the pool's free cash plus its forex
+        positions; a breach closes the forex positions only (#2516).
+
+        Args:
+            timestamp: Bar timestamp.
+            data_map: Symbol to OHLC frame.
+            codes: Symbols in the run.
+
+        Returns:
+            True to stop the run, which this hook never requests.
+        """
+        stop = super().after_rebalance_bar(timestamp, data_map, codes)
+        forex_rules = self._rule_engines.get("forex")
+        if forex_rules is not None:
+            from backtest.engines.forex import stop_out_forex_book
+
+            held = [s for s in self.positions if self._symbol_market.get(s) == "forex"]
+            event = stop_out_forex_book(
+                self, held, forex_rules, timestamp, data_map, forex_rules.stop_out_level
+            )
+            if event is not None:
+                self._forex_stop_outs.append(event)
+        return stop
 
     def on_bar(self, symbol: str, bar: pd.Series, timestamp: pd.Timestamp) -> None:
         """Per-bar hooks dispatched by market type."""
