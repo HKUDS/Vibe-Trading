@@ -286,7 +286,7 @@ Memory is a folder of plain files in `~/.vibe-trading/memory/`:
   session reads it.
 - `notes/` holds preferences, rules, facts, views and context the agent saved.
   Each note records when it was saved, by whom, and which tools ran before it.
-  Facts and context notes are flagged STALE after 90 days, views after 30.
+  Facts are flagged STALE after 90 days, context notes after 30, views after 14.
 - `theses/` holds one investment thesis per instrument. The entry price is
   fetched when the thesis is opened. Reviews at 1, 3 and 6 months compare the
   return with the market's benchmark using only closes up to each review date.

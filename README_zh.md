@@ -66,7 +66,7 @@
 
 ## 📰 新闻
 
-- **2026-12-09** 🧠 **记忆围绕你的规则和投资论点重建** — 跨会话记忆现在是 `~/.vibe-trading/memory/` 下的普通文件。`USER.md` 存你的画像和规则，agent 只读不改。每条笔记记录它出自哪个会话、之前调用了哪些工具。`theses/` 为每个标的保存一份投资论点：入场价由工具获取，1/3/6 个月复盘只使用复盘日之前的价格。日记每轮一行，新会话能看到你上次做到哪里。你写的笔记 agent 不能修改；凭证、卡号、护照号和身份证号一律拒存；事实类和观点类笔记分别在 90 天和 30 天后标为过期；召回的记忆会注明不是证据。在 PersonaMem 的金融咨询题上，新记忆答对约 71%，旧记忆为 57%；在我们的多会话测试中输入减少 13%。新增 `vibe-trading memory edit` 和 `vibe-trading memory theses`。已有笔记在首次启动时自动迁移并备份；旧的打分、衰减与整理层以及 `VT_MEMORY*` 配置已移除。 [9eb6a6b97](https://github.com/HKUDS/Vibe-Trading/commit/9eb6a6b9757dd7f033003344164a1d4be5975cce) · [673ff8b8f](https://github.com/HKUDS/Vibe-Trading/commit/673ff8b8fb37732429e203ad6b4cf2fb219239c4)
+- **2026-12-09** 🧠 **记忆围绕你的规则和投资论点重建** — 跨会话记忆现在是 `~/.vibe-trading/memory/` 下的普通文件。`USER.md` 存你的画像和规则，agent 只读不改。每条笔记记录它出自哪个会话、之前调用了哪些工具。`theses/` 为每个标的保存一份投资论点：入场价由工具获取，1/3/6 个月复盘只使用复盘日之前的价格。日记每轮一行，新会话能看到你上次做到哪里。你写的笔记 agent 不能修改；凭证、卡号、护照号和身份证号一律拒存；事实、背景和观点类笔记分别在 90、30 和 14 天后标为过期；召回的记忆会注明不是证据。在 PersonaMem 的金融咨询题上，新记忆答对约 71%，旧记忆为 57%；在我们的多会话测试中输入减少 13%。新增 `vibe-trading memory edit` 和 `vibe-trading memory theses`。已有笔记在首次启动时自动迁移并备份；旧的打分、衰减与整理层以及 `VT_MEMORY*` 配置已移除。 [9eb6a6b97](https://github.com/HKUDS/Vibe-Trading/commit/9eb6a6b9757dd7f033003344164a1d4be5975cce) · [673ff8b8f](https://github.com/HKUDS/Vibe-Trading/commit/673ff8b8fb37732429e203ad6b4cf2fb219239c4)
 
 - **2026-12-08** 🧰 **工具按需加载、外部 MCP 可重试与港股筛选修复** — Agent 先看到一份每个工具一句话的目录，用到某个工具时才加载它的完整定义；加载技能时会一并加载技能里写明的工具，`load_tools` 也可以按关键词搜索目录。我们的测试中，在 16K 上下文窗口下单次任务的输入减少 43%，耗时缩短 36%；128K 窗口下回答质量不变。工具很多的外部 MCP 服务器在目录里只占一行，列出各工具的短名。新增的 `readonlyTools` 服务器设置可以把工具声明为只读，这类工具遇到临时错误后可以重试；其他外部工具在同一轮里仍不会重复调用。港股 `screen_market` 的股票池不再混入内地期货合约，所有工具参数也都补上了说明。 [#2517](https://github.com/HKUDS/Vibe-Trading/pull/2517)
 

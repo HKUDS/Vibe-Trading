@@ -30,7 +30,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
     (`vibe-trading memory edit profile`); every session reads it.
   - `notes/`: preferences, rules, facts, views and context. Each note records
     who saved it, in which session, and which tools ran before it was saved.
-    Facts and context notes are flagged STALE after 90 days and views after 30.
+    Facts are flagged STALE after 90 days, context notes after 30 and views
+    after 14.
   - `theses/`: one file per instrument. The entry price is fetched, never
     typed by the model. Reviews at 1, 3 and 6 months use only closes up to the
     review date, against the market's default benchmark, and each row is

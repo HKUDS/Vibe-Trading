@@ -5,9 +5,9 @@
 shelf_life_days:
   preference: null
   rule: null
-  context: 90   # a situation or target ("BTC to 100k by Q4") dates like a fact
-  fact: 90
-  view: 30
+  context: 30   # a market regime, event window or dated target ("BTC to 100k by Q4")
+  fact: 90      # one reporting quarter
+  view: 14      # a market view can be overturned within weeks
 
 # Fixed thesis review points, in calendar months after the thesis was opened.
 review_horizon_months: [1, 3, 6]
