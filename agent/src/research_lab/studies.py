@@ -115,14 +115,14 @@ def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) ->
         "holdout_start": str(calendar[limit]) if request.holdout_bars else None,
     }
     seal = hashlib.sha256(json.dumps(sealed, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    (root / "sealed_plan.json").write_text(json.dumps({**sealed, "sha256": seal}, indent=2))
+    (root / "sealed_plan.json").write_text(json.dumps({**sealed, "sha256": seal}, indent=2), encoding="utf-8")
     folds = []
     test_returns = []
     count = len(boundaries) * (len(request.candidates) + 1)
     if request.holdout_bars:
         count += len(request.candidates) + 1
     completed = 0
-    defaults = constructor_defaults((manifest.parent / "signal_engine.py").read_text())
+    defaults = constructor_defaults((manifest.parent / "signal_engine.py").read_text(encoding="utf-8"))
     baseline_parameters = {**defaults, **config.get("signal_parameters", {})}
     trial_config = dict(config)
     trial_config.pop("warmup_bars", None)
@@ -180,7 +180,7 @@ def walk_forward(request: WalkForwardRequest, root: Path, progress: Progress) ->
             "plan_sha256": seal,
         }
         selection_path = root / f"selection-{'holdout' if holdout else number}.json"
-        selection_path.write_text(json.dumps(selection, sort_keys=True, indent=2))
+        selection_path.write_text(json.dumps(selection, sort_keys=True, indent=2), encoding="utf-8")
         selection_hash = digest(selection_path)
         progress(
             {

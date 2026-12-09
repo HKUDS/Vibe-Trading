@@ -56,7 +56,7 @@ def catalog() -> dict:
                     for relative in ("config.json", "code/signal_engine.py", "req.json", "thread.jsonl")
                 ):
                     continue
-                config = json.loads((root / "config.json").read_text()) if (root / "config.json").is_file() else {}
+                config = json.loads((root / "config.json").read_text(encoding="utf-8")) if (root / "config.json").is_file() else {}
                 if not isinstance(config, dict):
                     continue
                 if not config and not (root / "req.json").is_file():
@@ -78,7 +78,7 @@ def catalog() -> dict:
                     and all((root / f"artifacts/ohlcv_{code.removeprefix('local:')}.csv").is_file() for code in codes),
                     "has_trace": (thread_directory(root) / "thread.jsonl").is_file(),
                     "parameters": {
-                        **(constructor_defaults(signal.read_text()) if signal.is_file() else {}),
+                        **(constructor_defaults(signal.read_text(encoding="utf-8")) if signal.is_file() else {}),
                         **parameters,
                     },
                 }
@@ -132,9 +132,9 @@ def get_job(identifier: str) -> dict:
     path = job_root(identifier) / "study.json"
     if not path.is_file():
         raise ValueError("research job not found")
-    state = json.loads(path.read_text())
+    state = json.loads(path.read_text(encoding="utf-8"))
     if state["status"] in {"pending", "running"} and not pid_is_running(state["owner_pid"]):
-        latest = json.loads(path.read_text())
+        latest = json.loads(path.read_text(encoding="utf-8"))
         if latest["status"] not in {"pending", "running"} or latest["owner_pid"] != state["owner_pid"]:
             return latest
         state = latest

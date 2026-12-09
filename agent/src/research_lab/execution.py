@@ -94,7 +94,7 @@ def freeze_run(
             raise ValueError(f"source file escapes its run: {relative}")
     config_bytes = (run / "config.json").read_bytes()
     config = json.loads(config_bytes)
-    card = json.loads((run / "run_card.json").read_text())
+    card = json.loads((run / "run_card.json").read_text(encoding="utf-8"))
     entries = {row["path"]: row for row in card.get("artifacts", [])}
     timezones = card.get("calendar_timezones", {})
     if not isinstance(timezones, dict):
@@ -230,7 +230,7 @@ def freeze_run(
             raise ValueError("source run's evaluation calendar does not match its price snapshots")
         calendar = observed
         manifest["source_equity_sha256"] = equity_hash
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2, allow_nan=False))
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
     return config, manifest_path, calendar.sort_values(), strategy_hash
 
 
@@ -285,11 +285,11 @@ def trial(study: Path, name: str, config: dict, manifest: Path, *, parameters: d
     frozen["parent_manifest_sha256"] = parent_hash
     frozen["visible_window"] = {key: settings[key] for key in ("start_date", "end_date")}
     local_manifest = local_snapshot / "manifest.json"
-    local_manifest.write_text(json.dumps(frozen, ensure_ascii=False, allow_nan=False))
+    local_manifest.write_text(json.dumps(frozen, ensure_ascii=False, allow_nan=False), encoding="utf-8")
     settings["frozen_data_manifest"] = str(local_manifest)
     if parameters is not None:
         settings["signal_parameters"] = {**settings.get("signal_parameters", {}), **parameters}
-    (root / "config.json").write_text(json.dumps(settings, indent=2, allow_nan=False))
+    (root / "config.json").write_text(json.dumps(settings, indent=2, allow_nan=False), encoding="utf-8")
     agent = Path(__file__).resolve().parents[2]
     process = Runner(timeout=_backtest_timeout_seconds()).execute(
         agent / "backtest/runner.py",
@@ -305,7 +305,7 @@ def trial(study: Path, name: str, config: dict, manifest: Path, *, parameters: d
         path = manifest.parent / entry["path"]
         if not path.is_file() or digest(path) != entry["sha256"]:
             raise ValueError("sealed prices changed during trial execution")
-    card = json.loads((root / "run_card.json").read_text())
+    card = json.loads((root / "run_card.json").read_text(encoding="utf-8"))
     timezones = card.get("calendar_timezones", {})
     if not isinstance(timezones, dict):
         raise ValueError("invalid calendar timezone metadata")
