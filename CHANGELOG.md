@@ -36,7 +36,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
     review date, against the market's default benchmark, and each row is
     written once.
   - `journal/`: one line per finished turn. A new session sees the last few
-    lines.
+    lines. Forgetting a note also blanks the journal lines of the turn that
+    saved it, so the forgotten fact does not come back through the journal.
 
   Notes and theses you wrote or edited are read-only to the agent. Text that
   looks like a credential or a card number is refused. Recalled memory reaches

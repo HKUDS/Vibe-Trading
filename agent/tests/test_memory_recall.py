@@ -52,6 +52,24 @@ def test_symbol_match_outranks_word_overlap(store: MemoryStore) -> None:
     assert ranked[0].name == "moutai"
 
 
+def test_filler_words_alone_recall_nothing(store: MemoryStore) -> None:
+    # Live eval 2026-12-09: "What is 17 times 23?" pulled up a dividend note through "is"/"the".
+    store.save("Dividend profile", "User is a dividend investor; the yield must be above 4%.", "preference")
+    assert relevant_notes(store, "What is the answer? Just tell me.") == []
+    assert relevant_notes(store, "any dividend ideas?")[0].name == "Dividend profile"
+
+
+def test_forgetting_a_note_blanks_the_journal_line_that_saved_it(store: MemoryStore) -> None:
+    # Live eval 2026-12-09: after "forget", the journal still read "I hold 200 shares of INTC".
+    journal.append(store, "Remember: I hold 200 shares of INTC.", status="success", session_id="aaaaaaaa1111")
+    journal.append(store, "Compare growth and value.", status="success", session_id="bbbbbbbb2222")
+    store.save("INTC position", "200 shares of INTC", "fact", session_id="aaaaaaaa1111")
+    store.forget(store.find("INTC position"))
+    text = "\n".join(journal.recent(store))
+    assert "200 shares" not in text and store_module.FORGOTTEN in text
+    assert "Compare growth and value." in text
+
+
 def test_recall_block_labels_provenance_and_staleness(
     store: MemoryStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:

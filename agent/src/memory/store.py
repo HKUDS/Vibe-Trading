@@ -49,6 +49,9 @@ _CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 _CARD_RE = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
 
 
+FORGOTTEN = "(question removed: a note saved in this turn was forgotten)"
+
+
 class MemoryRefused(ValueError):
     """A write the memory layer refuses: user-owned target or sensitive content."""
 
@@ -84,7 +87,12 @@ def tokenize(text: str) -> set[str]:
     Returns:
         Lower-cased token set.
     """
-    return set(_TOKEN_RE.findall(text.lower()))
+    return set(_TOKEN_RE.findall(text.lower())) - _stopwords()
+
+
+@lru_cache(maxsize=1)
+def _stopwords() -> frozenset[str]:
+    return frozenset(settings().get("recall_stopwords") or ())
 
 
 def _luhn(digits: str) -> bool:
@@ -491,7 +499,28 @@ class MemoryStore:
                 f"(vibe-trading memory forget \"{note.name}\")"
             )
         note.path.unlink(missing_ok=True)
+        if note.session_id:
+            self._redact_journal(note.session_id[:8])
         self.rebuild_index()
+
+    def _redact_journal(self, session_prefix: str) -> None:
+        """Blank the question of every journal line from one session.
+
+        A forgotten note must not survive as the wording of the turn that saved it.
+
+        Args:
+            session_prefix: The session id as the journal writes it (8 chars).
+        """
+        for path in self.journal_dir.glob("*.md"):
+            lines = path.read_text(encoding="utf-8").splitlines()
+            changed = False
+            for i, line in enumerate(lines):
+                parts = line[2:].split(" · ") if line.startswith("- ") else []
+                if len(parts) > 3 and parts[1] == session_prefix:
+                    lines[i] = "- " + " · ".join(parts[:3] + [FORGOTTEN])
+                    changed = True
+            if changed:
+                write_atomic(path, "\n".join(lines) + "\n")
 
     def mark_user_owned(self, path: Path) -> None:
         """Stamp a note the user edited as theirs.
