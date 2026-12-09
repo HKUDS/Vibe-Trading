@@ -1,0 +1,13 @@
+# Research-project store settings. Initial values, to be checked against real use.
+
+limits:
+  name_chars: 120          # project display name
+  question_chars: 1000     # project research question
+  title_chars: 200         # idea or note title / subject
+  field_chars: 8000        # any other free-text idea field (thesis, signal definition, ...)
+  note_chars: 200000       # one note revision; a longer note is refused, never cut
+  search_results: 50       # default search limit
+  max_search_results: 200  # hard ceiling on any search limit
+
+# Name of the project that receives records imported from the old stores.
+imported_project_name: Imported
