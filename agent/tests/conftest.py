@@ -30,7 +30,7 @@ if str(AGENT_DIR) not in sys.path:
 #     strategy_store _DEFAULT_DB_PATH, swarm presets USER_PRESETS_DIR,
 #   * Runtime Path.home() call sites: redaction's internal-root anchors
 #     (_internal_roots_for_cwd), alpha_bench report output (_default_output_dir),
-#     autopilot run dirs, uploads shadow_reports.
+#     uploads shadow_reports.
 #
 # Because the import-time constants are baked during test-module collection, the
 # sandbox cannot be a pytest fixture (fixtures run AFTER collection); it has to

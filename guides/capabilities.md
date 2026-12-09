@@ -437,7 +437,7 @@ Vibe-Trading/
 │   │   │   ├── journal.py          #   one line per finished turn
 │   │   │   └── recall.py           #   what each turn sees from memory
 │   │   │
-│   │   ├── tools/                  # 126 auto-discovered agent tools
+│   │   ├── tools/                  # 122 auto-discovered agent tools
 │   │   │   ├── backtest_tool.py    #   run backtests
 │   │   │   ├── remember_tool.py    #   memory: save/recall/forget notes, open/review theses
 │   │   │   ├── skill_writer_tool.py #  skill CRUD (save/patch/delete/file)

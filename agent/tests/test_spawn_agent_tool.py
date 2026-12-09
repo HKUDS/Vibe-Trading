@@ -298,7 +298,7 @@ def test_child_registry_enumeration_has_no_order_path_under_either_shell_configu
     # writers would shape the user's later prompts.
     assert {
         "start_research_goal", "get_research_goal", "update_research_goal_status",
-        "update_research_goal", "add_goal_evidence", "run_research_autopilot",
+        "update_research_goal", "add_goal_evidence",
         "scheduled_research", "remember", "save_skill", "patch_skill", "delete_skill",
         "skill_file",
     } <= dropped

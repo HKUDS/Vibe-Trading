@@ -83,7 +83,7 @@ def test_validation_error_names_the_directory_it_checked(tool_run_dir):
     envelope = json.loads(run_backtest(str(tool_run_dir), roots=FileRoots.from_config(get_env_config().api)))
 
     assert str(tool_run_dir) in envelope["error"]
-    assert "hint" in envelope, "mirrors autopilot_tool's missing-artifact envelope"
+    assert "hint" in envelope, "a missing artifact names what to do next"
 
 
 def test_missing_signal_engine_names_the_directory_it_checked(tool_run_dir):

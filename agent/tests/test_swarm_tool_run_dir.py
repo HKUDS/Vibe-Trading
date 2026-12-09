@@ -29,7 +29,7 @@ from src.tools.spawn_agent_tool import _WorkspaceTool as WorkspaceBinding
 
 
 class _DeclaredTool(BaseTool):
-    """Declares ``run_dir`` — like backtest, pattern, scaffold_signal_engine."""
+    """Declares ``run_dir`` — like backtest and pattern."""
 
     name = "declared_probe"
     description = "Probe that takes a run_dir."

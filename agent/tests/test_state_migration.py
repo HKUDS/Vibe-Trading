@@ -49,7 +49,7 @@ def test_noop_when_legacy_dirs_missing_or_empty(tmp_path: Path) -> None:
 def test_merges_non_colliding_children_when_both_locations_have_data(
     tmp_path: Path,
 ) -> None:
-    """Destination data (e.g. autopilot runs) must not block migrating the rest."""
+    """Destination data (e.g. existing runs) must not block migrating the rest."""
     legacy = tmp_path / "install"
     root = tmp_path / "runtime"
     (legacy / "sessions" / "sess-old").mkdir(parents=True)
