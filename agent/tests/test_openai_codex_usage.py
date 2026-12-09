@@ -191,3 +191,44 @@ def test_completed_event_without_usage_stays_unreported() -> None:
     )
 
     assert chunk.usage_metadata is None
+
+
+def _stream_through(monkeypatch, events):
+    """Serve ``events`` over a 200 SSE response and stream them through the adapter."""
+    import json as _json
+
+    import httpx
+
+    from src.config.accessor import get_env_config
+    from src.providers.openai_codex import OpenAICodexLLM
+    from src.tools.path_utils import FileRoots
+
+    body = "".join(f"data: {_json.dumps(event)}\n\n" for event in events)
+    real_client = httpx.Client
+
+    def client(**kwargs):
+        kwargs["transport"] = httpx.MockTransport(lambda request: httpx.Response(
+            200, text=body, headers={"Content-Type": "text/event-stream"}))
+        return real_client(**kwargs)
+
+    monkeypatch.setattr(httpx, "Client", client)
+    llm = OpenAICodexLLM(roots=FileRoots.from_config(get_env_config().api), model="openai-codex/gpt-5.5")
+    monkeypatch.setattr(llm, "_headers", lambda **_: {"Authorization": "Bearer offline"})
+    return list(llm.stream([{"role": "user", "content": "Hi"}]))
+
+
+def test_a_stream_closed_without_a_terminal_event_is_not_an_answer(monkeypatch) -> None:
+    """#2469: partial text must not be released as a finished reply with finish_reason stop."""
+    import pytest
+
+    with pytest.raises(ConnectionError, match="terminal event"):
+        _stream_through(monkeypatch, [{"type": "response.output_text.delta", "delta": "Partial ans"}])
+
+
+def test_a_stream_with_a_terminal_event_still_completes(monkeypatch) -> None:
+    chunks = _stream_through(monkeypatch, [
+        {"type": "response.output_text.delta", "delta": "Answer"},
+        {"type": "response.completed", "response": {"status": "completed"}},
+    ])
+    assert "".join(chunk.content for chunk in chunks) == "Answer"
+    assert chunks[-1].response_metadata["finish_reason"] == "stop"

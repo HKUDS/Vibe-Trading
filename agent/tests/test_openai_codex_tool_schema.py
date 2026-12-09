@@ -48,6 +48,8 @@ def _calls(arguments: str) -> list[dict]:
         "",
         'data: {"type":"response.output_item.done","item":{"type":"function_call","call_id":"c1"}}',
         "",
+        'data: {"type":"response.completed","response":{"status":"completed"}}',
+        "",
         "data: [DONE]",
         "",
     ]

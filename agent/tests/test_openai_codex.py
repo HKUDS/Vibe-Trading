@@ -406,6 +406,8 @@ def test_sse_events_parse_text_and_function_calls() -> None:
                 "",
                 'data: {"type":"response.output_item.done","item":{"type":"function_call","call_id":"call_1"}}',
                 "",
+                'data: {"type":"response.completed","response":{"status":"completed"}}',
+                "",
                 "data: [DONE]",
                 "",
             ]
@@ -543,6 +545,8 @@ def test_stream_refreshes_once_after_clock_fresh_token_gets_401(
             return [
                 'data: {"type":"response.output_text.delta","delta":"recovered"}',
                 "",
+                'data: {"type":"response.completed","response":{"status":"completed"}}',
+                "",
                 "data: [DONE]",
                 "",
             ]
@@ -572,7 +576,7 @@ def test_stream_refreshes_once_after_clock_fresh_token_gets_401(
 
     chunks = list(adapter.stream([{"role": "user", "content": "hello"}]))
 
-    assert [chunk.content for chunk in chunks] == ["recovered"]
+    assert [chunk.content for chunk in chunks if chunk.content] == ["recovered"]
     assert sent_authorizations == ["Bearer server-invalid-access", "Bearer fresh-access"]
     assert header_calls == [
         (False, None),

@@ -622,6 +622,7 @@ def _response_usage(usage: Any) -> dict[str, Any] | None:
 
 def _message_chunks_from_events(events: Iterable[dict[str, Any]]) -> Iterable[CodexAIMessage]:
     tool_buffers: dict[str, dict[str, Any]] = {}
+    terminal = False
     for event in events:
         event_type = event.get("type")
         if event_type == "response.output_item.added":
@@ -666,6 +667,7 @@ def _message_chunks_from_events(events: Iterable[dict[str, Any]]) -> Iterable[Co
                     "args": _decode_tool_args(args_raw),
                 }])
         elif event_type in {"response.completed", "response.incomplete"}:
+            terminal = True
             response = event.get("response") or {}
             status = "incomplete" if event_type == "response.incomplete" else response.get("status")
             response_metadata: dict[str, Any] = {"finish_reason": _map_finish_reason(status)}
@@ -684,6 +686,9 @@ def _message_chunks_from_events(events: Iterable[dict[str, Any]]) -> Iterable[Co
         elif event_type in {"error", "response.failed"}:
             detail = event.get("error") or event.get("message") or event
             raise RuntimeError(f"OpenAI Codex response failed: {str(detail)[:500]}")
+    if not terminal:
+        # A clean close before the terminal event is a cut stream, not a finished answer (#2469).
+        raise ConnectionError("OpenAI Codex stream ended without a terminal event")
 
 
 class OpenAICodexLLM:
@@ -801,6 +806,7 @@ class OpenAICodexLLM:
             CodexStreamError: If the backend returns an HTTP error after any applicable retry or
                 token recovery fails.
             RuntimeError: If the backend reports a failed response in the stream.
+            ConnectionError: If the stream closes before a terminal response event.
         """
         timeout = (config or {}).get("timeout") or self.timeout
         replay = _strip_model_prefix(self.model) not in _REASONING_REPLAY_REJECTED

@@ -139,6 +139,7 @@ def test_backend_issued_call_ids_are_kept() -> None:
         {"type": "response.output_item.done",
          "item": {"type": "function_call", "call_id": "call_1", "id": "fc_real", "name": "bash",
                   "arguments": '{"command": "pwd"}'}},
+        {"type": "response.completed", "response": {"status": "completed"}},
     )
     message = _accumulate(lines)
     assert message.tool_calls == [{"id": "call_1|fc_real", "name": "bash", "args": {"command": "pwd"}}]
