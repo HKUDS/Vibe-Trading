@@ -208,6 +208,19 @@ def calc_bars_per_year(interval: str = "1D", source: str = "tushare") -> int:
     return trading_days * bars_per_day
 
 
+def trading_days_per_year(source: str | None) -> int:
+    """Trading days a year for a data source, 252 when the source is unknown.
+
+    Args:
+        source: Data source name; aliases resolve like ``calc_bars_per_year``.
+
+    Returns:
+        Trading days per year.
+    """
+    key = str(source or "").strip().lower()
+    return _TRADING_DAYS.get(_SOURCE_ALIASES.get(key, key), 252)
+
+
 def effective_bars_per_year(index: Any, default: int = 252) -> int:
     """Bars per elapsed calendar year observed on ``index``.
 
@@ -670,6 +683,7 @@ def calc_metrics(
     bench_ret: Optional[pd.Series] = None,
     positions: Optional[pd.DataFrame] = None,
     turnover_series: Optional[pd.Series] = None,
+    bars_per_day: float = 1.0,
 ) -> Dict[str, Any]:
     """Full set of performance metrics.
 
@@ -684,6 +698,9 @@ def calc_metrics(
             turnover fallback when ``turnover_series`` is not supplied.
         turnover_series: Actual per-bar execution turnover (optional). When
             supplied, it takes precedence over position-implied turnover.
+        bars_per_day: Bars per trading day, to report ``avg_holding_days`` in
+            days (24 for 1H crypto, 1/5 for weekly equity bars). The default
+            1.0 leaves it in bars, which is days for daily bars.
 
     Returns:
         Metrics dictionary (compatible with daily_portfolio format).
@@ -833,7 +850,11 @@ def calc_metrics(
         "profit_loss_ratio": trade_stats["profit_loss_ratio"],
         "profit_factor": trade_stats["profit_factor"],
         "max_consecutive_loss": trade_stats["max_consecutive_loss"],
-        "avg_holding_days": trade_stats["avg_holding_bars"],
+        "avg_holding_days": (
+            round(trade_stats["avg_holding_bars"] / bars_per_day, 2)
+            if bars_per_day > 0 and bars_per_day != 1.0
+            else trade_stats["avg_holding_bars"]
+        ),
         "trade_count": len(trades),
         "benchmark_return": round(bench_return, 6),
         "excess_return": round(excess, 6),
