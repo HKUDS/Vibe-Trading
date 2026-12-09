@@ -7,6 +7,12 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Server and `vibe-trading run` startup no longer contact OKX or Yahoo. The
+  preflight table only printed those probes, and nothing read them; a data
+  source is tried when a request needs it. From mainland China `www.okx.com`
+  resolves through `awscn.okpool.top`, which security software flagged as a
+  trojan when the Docker image started (#2178). The LLM provider is now the
+  only service the preflight contacts.
 - The package now requires Python 3.11–3.14 (`requires-python = ">=3.11,<3.15"`).
   `vibe-trading serve` crashed with a segmentation fault at startup on Python
   3.15.2 (#2472), a version CI does not run, so pip now refuses 3.15 with a
