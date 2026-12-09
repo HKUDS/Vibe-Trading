@@ -291,9 +291,11 @@ def _new_session(prompt_preview: str) -> Optional[str]:
         from src.session.models import Session, SessionStatus
 
         store = _session_store()
+        # The interactive REPL attaches on the first research save, like Web chat.
         session = Session(
             title=title,
             status=SessionStatus.ACTIVE,
+            config={"attach_policy": "auto"},
         )
         store.create_session(session)
     except Exception:  # noqa: BLE001 — never block the turn on persistence

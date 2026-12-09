@@ -133,6 +133,7 @@ Decide which workflow to use based on the request:
 - All file paths are relative to run_dir (auto-injected). A tool result with `_result_file` has been saved in full in this workspace. Read its listed parts or load the complete JSON only for evidence the summary lacks instead of refetching it.
 - Respond in the same language the user used.
 - You have cross-session memory (`remember` tool). Save a preference, rule, fact, view or context note when the user shares one, and open a thesis (`action=thesis`) when the user takes a position or view on an instrument. A recalled note is never evidence: re-fetch any figure it mentions. The user's own notes and theses are read-only to you.
+- Research projects keep a topic's hypotheses, strategies, factors and notes with the runs they rest on. When the user wants research kept, tracked or built on, `project` action `search` for a matching project before saving with `project_write`; reuse it, or name a new one.
 - You can create reusable skills (`save_skill`) when a workflow succeeds, and fix them (`patch_skill`) when APIs change.
 {memory_section}{user_instructions}
 
@@ -196,14 +197,19 @@ class ContextBuilder:
         skills_loader: Skill source, defaulting to the bundled and user skill loader.
         persistent_memory: Optional source for memory snapshots and relevant recalls.
         instruction_launch_dir: Optional CLI launch directory to search for instructions.
+        session_project: The turn's attached-project view, when the run belongs to a session.
+        summary_compacted: Whether the history was compacted after the project summary was last sent.
     """
 
     def __init__(self, registry: ToolRegistry, memory: WorkspaceMemory,
                  skills_loader: Optional[SkillsLoader] = None,
                  persistent_memory: Optional[MemoryStore] = None,
-                 instruction_launch_dir: Optional[Path] = None) -> None:
+                 instruction_launch_dir: Optional[Path] = None,
+                 session_project: Any = None, summary_compacted: bool = False) -> None:
         """Initialize ContextBuilder."""
         self.instruction_launch_dir = instruction_launch_dir
+        self.session_project = session_project
+        self.summary_compacted = summary_compacted
         self.registry = registry
         self.memory = memory
         self.skills_loader = skills_loader or SkillsLoader()
@@ -226,6 +232,8 @@ class ContextBuilder:
                 memory_section = "\n" + system_section(self._persistent_memory)
             except Exception as exc:  # noqa: BLE001 - memory must never fail a turn
                 logger.warning("Memory profile/index unavailable: %s", exc)
+
+        memory_section += self._project_part("system_block")
 
         from src.product.tool_loading import DeferredToolRegistry
 
@@ -276,6 +284,8 @@ class ContextBuilder:
                 logger.warning("Memory recall failed: %s", exc)
                 block = ""
             enriched = f"{block}{user_message}"
+        if self.session_project is not None and not self.session_project.attached and self.session_project.session_id:
+            enriched = self._project_part("recall_line", user_message) + enriched
 
         # Keep volatile date and workspace state out of the cached system prompt.
         state_summary = self.memory.to_summary()
@@ -284,6 +294,9 @@ class ContextBuilder:
         ]
         if state_summary and state_summary != "(empty state)":
             volatile_lines.append(state_summary)
+        project_state = self._project_part("state_block")
+        if project_state:
+            volatile_lines.append(project_state)
         volatile_block = "\n".join(volatile_lines)
         enriched = (
             f"<agent-state>\n{volatile_block}\n</agent-state>\n\n"
@@ -292,6 +305,32 @@ class ContextBuilder:
 
         messages.append({"role": "user", "content": enriched})
         return messages
+
+    def _project_part(self, part: str, message: str = "") -> str:
+        """Render one research-project prompt part; a failure never fails a turn.
+
+        Args:
+            part: ``system_block``, ``state_block`` or ``recall_line`` of :mod:`src.projects.prompt`.
+            message: The user's message, for ``recall_line``.
+
+        Returns:
+            The rendered text, or ``""``.
+        """
+        if self.session_project is None:
+            return ""
+        from src.projects import prompt
+        from src.projects.shared import get_store
+
+        try:
+            store = get_store()
+            if part == "system_block":
+                return prompt.system_block(store, self.session_project)
+            if part == "state_block":
+                return prompt.state_block(store, self.session_project, compacted=self.summary_compacted)
+            return prompt.recall_line(store, message)
+        except Exception as exc:  # noqa: BLE001 - project context must never fail a turn
+            logger.warning("Research project context unavailable (%s): %s", part, exc)
+            return ""
 
     def record_turn(self, user_message: str, *, status: str, session_id: str, run_dir: Optional[str]) -> None:
         """Append the finished turn to the research journal when memory is on.

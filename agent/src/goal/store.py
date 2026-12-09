@@ -553,6 +553,9 @@ class GoalStore:
     def delete_session_goals(self, session_id: str) -> int:
         """Delete all goal ledger rows for a session.
 
+        Both session deleters (the API and the SDK) call this, so it also marks
+        the research-project edges that point at the deleted goals as stale.
+
         Args:
             session_id: Session whose goal ledger should be removed.
 
@@ -566,6 +569,8 @@ class GoalStore:
                 (session_id,),
             ).fetchone()
             count = int(row[0]) if row else 0
+            goal_ids = [r[0] for r in self._conn.execute(
+                "SELECT goal_id FROM goals WHERE session_id = ?", (session_id,)).fetchall()]
             for table in (
                 "goal_audits",
                 "goal_evidence",
@@ -574,6 +579,9 @@ class GoalStore:
                 "goals",
             ):
                 self._conn.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
+        from src.projects.goals import on_session_deleted
+
+        on_session_deleted(session_id, goal_ids)
         return count
 
     @_synchronized
@@ -767,6 +775,12 @@ class GoalStore:
         updated = self.get_goal(goal_id)
         if updated is None:
             raise RuntimeError("updated goal could not be reloaded")
+        if status is GoalStatus.COMPLETE:
+            from src.projects.goals import on_goal_completed
+
+            # A goal completed in a session attached to a research project
+            # leaves a note snapshot there (#2518).
+            on_goal_completed(self, updated)
         return updated
 
     @_synchronized

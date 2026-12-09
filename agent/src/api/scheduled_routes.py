@@ -72,9 +72,20 @@ async def _dispatch_scheduled_research_job(job) -> Optional[str]:
         raise RuntimeError("Session runtime not enabled")
     # Pass a copy so the session runtime's internal config writes (e.g.
     # include_shell_tools) do not mutate the persisted scheduled-run config.
+    config = dict(job.config)
+    if job.project_id:
+        config["attach_policy"] = "explicit"
     session = svc.create_session(
-        title=f"scheduled-research:{job.id}", config=dict(job.config)
+        title=f"scheduled-research:{job.id}", config=config
     )
+    if job.project_id:
+        # The run works in the job's project, pinned like a user's attach
+        # (#2518). A project deleted since the job was saved must not stop the
+        # research: the run goes ahead unattached and the miss is logged.
+        try:
+            svc.set_project(session.session_id, job.project_id)
+        except Exception:  # noqa: BLE001 - the job's research run matters more than the attach
+            logger.warning("Scheduled job %s could not attach project %s", job.id, job.project_id, exc_info=True)
     logger.info(
         "dispatching scheduled research job %s via session %s",
         job.id,
@@ -267,6 +278,9 @@ class CreateScheduledRunRequest(BaseModel):
     end_at: Optional[int] = Field(
         None, description="Epoch-ms boundary after which no further run is dispatched"
     )
+    project_id: Optional[str] = Field(
+        None, description="Research project each run works in; its briefing is saved there as a note revision"
+    )
 
 
 class UpdateScheduledRunRequest(BaseModel):
@@ -306,6 +320,7 @@ class UpdateScheduledRunRequest(BaseModel):
     end_at: Optional[int] = Field(
         None, description="Replacement epoch-ms end boundary; null removes it"
     )
+    project_id: Optional[str] = Field(None, description="Replacement research project; null removes it")
 
 
 class PlaybookResponse(BaseModel):
@@ -370,6 +385,7 @@ class CreateRunFromPlaybookRequest(BaseModel):
     delivery_target_ref: Optional[str] = None
     delivery_format: Optional[Literal["html", "pdf"]] = None
     protect_pdf: bool = False
+    project_id: Optional[str] = None
 
 
 class ScheduledRunResponse(BaseModel):
@@ -403,6 +419,36 @@ class ScheduledRunResponse(BaseModel):
     delivery_attempts: int = 0
     delivery_provider_message_id: Optional[str] = None
     last_verdict: Optional[Dict[str, Any]] = None
+    project_id: Optional[str] = None
+    project_note_id: Optional[str] = None
+
+
+def _checked_project_target(project_id: Optional[str]) -> Optional[str]:
+    """Return a job's project target after checking that it exists.
+
+    Args:
+        project_id: Requested ``prj_`` id, or None.
+
+    Returns:
+        The id, or None.
+
+    Raises:
+        HTTPException: 422 for a malformed or unknown project.
+    """
+    from src.scheduled_research.models import validate_project_target
+
+    if project_id is None:
+        return None
+    try:
+        validate_project_target(project_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    from src.projects.shared import get_store
+
+    record = get_store().get_project(project_id)
+    if record is None:
+        raise HTTPException(status_code=422, detail=f"project {project_id} not found")
+    return record.project_id
 
 
 def _job_to_response(job: ScheduledResearchJob) -> "ScheduledRunResponse":
@@ -592,6 +638,7 @@ def register_scheduled_routes(
             delivery_target_label=delivery_target_label,
             delivery_format=request.delivery_format,
             protect_pdf=request.protect_pdf,
+            project_id=_checked_project_target(request.project_id),
         )
         _get_scheduled_research_store().upsert(job)
         return _job_to_response(job)
@@ -830,6 +877,9 @@ def register_scheduled_routes(
         job.timezone = timezone
         job.end_at = end_at
         job.next_run_at = next_run_at
+        if "project_id" in fields and request.project_id != job.project_id:
+            job.project_id = _checked_project_target(request.project_id)
+            job.project_note_id = None
         if delivery_changed:
             job.delivery_format = delivery_format
             job.protect_pdf = protect_pdf
@@ -984,6 +1034,7 @@ def register_scheduled_routes(
                 status_code=422,
                 detail="PDF protection requested but no PDF password is configured",
             )
+        job.project_id = _checked_project_target(request.project_id)
 
         now_ms = int(time.time() * 1000)
         if request.end_at is not None:

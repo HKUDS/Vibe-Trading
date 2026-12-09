@@ -445,6 +445,7 @@ class SwarmRuntime:
 
         run = build_run_from_preset(preset_name, user_vars, validate_variables=True)
         validate_dag(run.tasks)
+        run.session_id = session_id or None
 
         # Pin the provider settings used at launch for cost audits, including environment overrides.
         _cfg = get_env_config()

@@ -177,7 +177,7 @@ def test_decay_history_is_newest_first(store, project):
 # -- edges --------------------------------------------------------------------------
 
 
-def test_edges_deduplicate_and_go_stale_with_their_session(store, project, home):
+def test_edges_deduplicate_and_go_stale_with_their_goal(store, project, home):
     idea = _strategy(store, project)
     run = runrefs.to_ref(home / "runs" / "r1").to_dict()
     edge, added = store.add_edge(project.project_id, kind="run", src=idea.idea_id, dst=run, session_id="s1",
@@ -185,9 +185,11 @@ def test_edges_deduplicate_and_go_stale_with_their_session(store, project, home)
     again, added_again = store.add_edge(project.project_id, kind="run", src=idea.idea_id, dst=run)
     assert added and not added_again and again.edge_id == edge.edge_id
     assert store.projects_for_run(home / "runs" / "r1") == [project.project_id]
-    assert store.mark_session_stale("s1") == 1
-    assert store.edges(project.project_id, include_stale=False) == []
-    assert store.projects_for_run(home / "runs" / "r1") == []
+    assert store.mark_goals_stale(["goal_x"]) == 0
+    goal_edge, _ = store.add_edge(project.project_id, kind="goal", src="goal_x", dst=idea.idea_id, session_id="s1")
+    assert store.mark_goals_stale(["goal_x"]) == 1
+    assert [e.edge_id for e in store.edges(project.project_id, include_stale=False)] == [edge.edge_id]
+    assert store.projects_for_run(home / "runs" / "r1") == [project.project_id]
     with pytest.raises(ValueError, match="edge kind"):
         store.add_edge(project.project_id, kind="likes", src=idea.idea_id, dst="x")
 

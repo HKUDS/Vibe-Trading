@@ -54,6 +54,8 @@ class TurnRecorder:
         self.identity_state = copy.deepcopy(state.get("identity"))
         loaded = state.get("loaded_tools")
         self.loaded_tools = list(loaded) if isinstance(loaded, list) else None
+        project = state.get("project")
+        self.project_state = copy.deepcopy(project) if isinstance(project, dict) else None
         workspace = state.get("workspace_dir")
         self.session_workspace = workspace if isinstance(workspace, str) else None
         self.usage: Optional[Dict[str, Any]] = None

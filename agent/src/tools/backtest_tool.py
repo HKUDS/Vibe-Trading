@@ -205,8 +205,10 @@ def _record_bench_if_declared(
         )
         if store.record_bench(result, once=True) is None:
             return _outcome("skipped", reason="identical bench already recorded")
+        from src.projects.session import provenance
+
         store.add_edge(idea.project_id, kind="run", src=idea_id, dst=to_ref(run_path).to_dict(),
-                       attrs={"metrics": metrics, "bench_type": bench_type})
+                       attrs={"metrics": metrics, "bench_type": bench_type}, **provenance())
         return _outcome("recorded", bench_type=bench_type)
     except Exception as exc:  # noqa: BLE001
         return _outcome("failed", reason=f"{type(exc).__name__}: {exc}")

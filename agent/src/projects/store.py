@@ -29,7 +29,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Iterable
 
 from src.config.paths import get_runtime_root
 from src.memory.store import find_sensitive
@@ -1301,20 +1301,26 @@ class ProjectStore:
             self._indexed(self.index.put_edge, project_id, edge)
             return edge, True
 
-    def mark_session_stale(self, session_id: str) -> int:
-        """Mark every live edge made in a deleted session as stale.
+    def mark_goals_stale(self, goal_ids: Iterable[str]) -> int:
+        """Mark the live edges that point at deleted goals as stale.
+
+        Deleting a session deletes its goals and nothing else: the runs, notes
+        and theses it linked stay, and so do their edges.
 
         Args:
-            session_id: The deleted session.
+            goal_ids: The deleted goals.
 
         Returns:
             How many edges were marked.
         """
+        gone = {goal_id for goal_id in goal_ids if goal_id}
+        if not gone:
+            return 0
         count = 0
         for project in self.list_projects():
             with self._project_lock(project.project_id):
                 for edge in self.edges(project.project_id, include_stale=False):
-                    if edge.session_id == session_id:
+                    if edge.src in gone or (isinstance(edge.dst, str) and edge.dst in gone):
                         append_jsonl(self._links_path(project.project_id), {"op": "stale", "edge_id": edge.edge_id})
                         self._indexed(self.index.put_edge, project.project_id, replace(edge, stale=True))
                         count += 1

@@ -83,6 +83,18 @@ def _session_id(default: str | None) -> str | None:
     return current_llm_session_id() or default or None
 
 
+def _turn() -> Any:
+    """The current turn's session project, or None outside a session turn."""
+    from src.projects.session import current
+
+    return current()
+
+
+def _turn_id() -> str | None:
+    turn = _turn()
+    return turn.turn_id if turn is not None else None
+
+
 def _governance_readout(idea: Any) -> dict[str, Any]:
     """Model-governance findings reported on every strategy and factor."""
     registered = any(getattr(idea, f) for f in ("developer", "owner", "validator", "approver",
@@ -372,13 +384,15 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
     description = (
         "Change research projects. save creates or revises a project, idea or note (a note revision "
         "is immutable; financial-facts/v1 notes are validated). link ties runs, a memory thesis or a "
-        "goal to an idea, note or project. adapt derives a child strategy from a parent with fresh, "
+        "goal to an idea, note or project; a run must come from this session. attach and detach set the "
+        "project this session works on; a save attaches an unattached session when its policy allows. "
+        "adapt derives a child strategy from a parent with fresh, "
         "sufficient evidence. refresh_evidence rebuilds regime evidence from runs. enable and disable "
         "set an idea's lifecycle by hand. scan runs the decay scan over active and monitoring ideas. "
         "Research only: nothing here trades."
     )
     catalog_summary = (
-        "Save projects, ideas and notes; link runs, theses and goals; adapt strategies; refresh "
+        "Save projects, ideas and notes; link runs and theses; attach a session; adapt; refresh "
         "evidence; decay-scan."
     )
     is_readonly = False
@@ -387,11 +401,13 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
         "type": "object",
         "properties": {
             "action": {"type": "string",
-                       "enum": ["save", "link", "adapt", "refresh_evidence", "enable", "disable", "scan"],
+                       "enum": ["save", "link", "attach", "detach", "adapt", "refresh_evidence", "enable",
+                                "disable", "scan"],
                        "description": "What to do"},
             "target": {"type": "string", "enum": ["project", "idea", "note"], "description": "What save writes"},
             "id": {"type": "string", "description": "Existing prj_, idea_ or note_ id; omit to create"},
-            "project_id": {"type": "string", "description": "Project a new idea or note belongs to"},
+            "project_id": {"type": "string",
+                           "description": "Project a new idea or note goes to; default: the attached one"},
             "name": {"type": "string", "description": "Project name, or adapt's child name"},
             "question": {"type": "string", "description": "Project research question"},
             "title": {"type": "string", "description": "Idea title"},
@@ -448,7 +464,7 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
         Args:
             roots: File roots the host authorizes.
             default_session_id: Session the tool writes for.
-            event_callback: Host event sink (unused until attach lands).
+            event_callback: Host event sink; receives ``project.attached`` when a call changes the attach.
             store: Project store (tests); the shared store when None.
         """
         super().__init__(roots=roots)
@@ -481,7 +497,8 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
         from src.projects import ProjectRefused
 
         handlers: dict[str, Callable[[dict[str, Any]], str]] = {
-            "save": self._save, "link": self._link, "adapt": self._adapt,
+            "save": self._save, "link": self._link, "attach": self._attach, "detach": self._detach,
+            "adapt": self._adapt,
             "refresh_evidence": self._refresh_evidence, "enable": self._enable,
             "disable": self._disable, "scan": self._scan,
         }
@@ -489,6 +506,9 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
         if handler is None:
             return _error(f"action must be one of {', '.join(handlers)}")
         try:
+            turn = _turn()
+            if turn is not None:
+                turn.check_open()
             return handler(kwargs)
         except ProjectRefused as exc:
             return json.dumps({"status": "refused", "error": str(exc)}, ensure_ascii=False)
@@ -499,23 +519,66 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
 
     def _save(self, kwargs: dict[str, Any]) -> str:
         target = kwargs.get("target")
-        if target == "project":
-            return self._save_project(kwargs)
-        if target == "idea":
-            return self._save_idea(kwargs)
-        if target == "note":
-            return self._save_note(kwargs)
-        raise ValueError("save needs target project, idea or note")
+        handlers = {"project": self._save_project, "idea": self._save_idea, "note": self._save_note}
+        if target not in handlers:
+            raise ValueError("save needs target project, idea or note")
+        reply, project_id = handlers[target](kwargs)
+        turn = _turn()
+        if turn is not None:
+            change = turn.after_save(project_id)
+            if change is not None:
+                reply["session_project"] = self._announce(change)
+        return _ok(**reply)
 
-    def _save_project(self, kwargs: dict[str, Any]) -> str:
+    def _target_project(self, kwargs: dict[str, Any]) -> str:
+        """Project a new idea or note goes to: the named one, else the attached one.
+
+        Raises:
+            ValueError: When neither is given.
+        """
+        project_id = _text(kwargs, "project_id")
+        if project_id:
+            return project_id
+        turn = _turn()
+        if turn is not None and turn.project_id:
+            return turn.project_id
+        raise ValueError(
+            "no project is attached to this session: pass project_id (find one with project action search), "
+            "or create a project first (save target project)"
+        )
+
+    @staticmethod
+    def _check_target(project_id: str) -> None:
+        turn = _turn()
+        if turn is not None:
+            turn.check_target(project_id)
+
+    def _announce(self, change: dict[str, Any]) -> dict[str, Any]:
+        """Describe an attach change for the reply and the host's event sink."""
+        project = self.store.get_project(change["to"]) if change.get("to") else None
+        payload = {**change, "name": project.name if project is not None else None}
+        payload["message"] = (f"saved to project {project.name} ({project.project_id})" if change["reason"] == "save"
+                              else f"attached project {project.name}" if project is not None else "detached")
+        if self.event_callback is not None:
+            try:
+                self.event_callback("project.attached", payload)
+            except Exception:  # noqa: BLE001 - an event sink must never fail a write
+                pass
+        return payload
+
+    def _save_project(self, kwargs: dict[str, Any]) -> tuple[dict[str, Any], str]:
         item_id = _text(kwargs, "id")
         if item_id:
+            self._check_target(item_id)
             project = self.store.update_project(item_id, name=_text(kwargs, "name"),
                                                 question=_text(kwargs, "question"))
-            return _ok(project=asdict(project), created=False)
+            return {"project": asdict(project), "created": False}, project.project_id
+        turn = _turn()
+        if turn is not None and turn.pinned:
+            turn.check_target("")
         project = self.store.create_project(_text(kwargs, "name") or "", _text(kwargs, "question") or "",
-                                            session_id=_session_id(self.default_session_id))
-        return _ok(project=asdict(project), created=True)
+                                            session_id=_session_id(self.default_session_id), turn_id=_turn_id())
+        return {"project": asdict(project), "created": True}, project.project_id
 
     def _idea_values(self, kwargs: dict[str, Any]) -> dict[str, Any]:
         from src.factors.registry import MAX_DECAY_HORIZON
@@ -571,23 +634,24 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
             values.update(supplied)
         return values
 
-    def _save_idea(self, kwargs: dict[str, Any]) -> str:
+    def _save_idea(self, kwargs: dict[str, Any]) -> tuple[dict[str, Any], str]:
         values = self._idea_values(kwargs)
         item_id = _text(kwargs, "id")
         if item_id:
             if kwargs.get("title") is not None:
                 values["title"] = _text(kwargs, "title")
+            self._check_target(self._owner_project(item_id))
             idea = self.store.update_idea(item_id, **values)
-            return _ok(idea=idea.to_dict(), created=False)
-        project_id = _text(kwargs, "project_id")
-        if not project_id:
-            raise ValueError("a new idea needs project_id")
+            return {"idea": idea.to_dict(), "created": False}, idea.project_id
+        project_id = self._target_project(kwargs)
+        self._check_target(project_id)
         kind = kwargs.get("kind") or "hypothesis"
         idea = self.store.create_idea(project_id, kind=kind, title=_text(kwargs, "title") or "",
-                                      session_id=_session_id(self.default_session_id), **values)
-        return _ok(idea=idea.to_dict(), created=True)
+                                      session_id=_session_id(self.default_session_id), turn_id=_turn_id(),
+                                      **values)
+        return {"idea": idea.to_dict(), "created": True}, idea.project_id
 
-    def _save_note(self, kwargs: dict[str, Any]) -> str:
+    def _save_note(self, kwargs: dict[str, Any]) -> tuple[dict[str, Any], str]:
         from src.projects.financial_facts import encode_financial_facts
         from src.projects.store import FINANCIAL_FACTS_SCHEMA
 
@@ -610,11 +674,14 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
             body = kwargs.get("body")
             if not isinstance(body, str):
                 raise ValueError("a note needs a body (or facts for a financial-facts/v1 note)")
+        note_id = _text(kwargs, "id")
+        project_id = self._owner_project(note_id) if note_id else self._target_project(kwargs)
+        self._check_target(project_id)
         revision, created = self.store.save_note(
             content=body,
             data_as_of=str(kwargs.get("data_as_of") or ""),
-            project_id=_text(kwargs, "project_id"),
-            note_id=_text(kwargs, "id"),
+            project_id=None if note_id else project_id,
+            note_id=note_id,
             subject=subject,
             universe=_text(kwargs, "universe"),
             evidence=evidence,
@@ -623,8 +690,9 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
             idea_id=_text(kwargs, "idea_id"),
             goal_id=_text(kwargs, "goal_id"),
             session_id=_session_id(self.default_session_id),
+            turn_id=_turn_id(),
         )
-        return _ok(revision=revision.to_dict(), created=created)
+        return {"revision": revision.to_dict(), "created": created}, revision.project_id
 
     # -- link --------------------------------------------------------------------
 
@@ -691,6 +759,7 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
 
         item_id = _text(kwargs, "id") or ""
         project_id = self._owner_project(item_id)
+        self._check_target(project_id)
         session_id = _session_id(self.default_session_id)
         linked: list[dict[str, Any]] = []
         warnings: list[str] = []
@@ -700,22 +769,24 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
             if not isinstance(raw, str) or not raw.strip():
                 raise ValueError("each run needs a run_dir")
             run_path = safe_run_dir(raw, roots=self.roots)
+            self._check_producer(run_path, session_id)
             attrs = self._run_attrs(run_path, spec, warnings)
             edge, added = self.store.add_edge(project_id, kind="run", src=item_id,
                                               dst=to_ref(run_path, file_roots=self.roots).to_dict(),
-                                              attrs=attrs, session_id=session_id)
+                                              attrs=attrs, session_id=session_id, turn_id=_turn_id())
             linked.append({"edge_id": edge.edge_id, "kind": "run", "dst": edge.dst, "added": added,
                            "metrics": attrs.get("metrics", {}),
                            **({"validation": attrs["validation"]} if "validation" in attrs else {})})
         symbol = _text(kwargs, "thesis_symbol")
         if symbol:
             edge, added = self.store.add_edge(project_id, kind="thesis", src=project_id,
-                                              dst=f"memory:thesis/{symbol.upper()}", session_id=session_id)
+                                              dst=f"memory:thesis/{symbol.upper()}", session_id=session_id,
+                                              turn_id=_turn_id())
             linked.append({"edge_id": edge.edge_id, "kind": "thesis", "dst": edge.dst, "added": added})
         goal_id = _text(kwargs, "goal_id")
         if goal_id:
             edge, added = self.store.add_edge(project_id, kind="goal", src=goal_id, dst=item_id,
-                                              session_id=session_id)
+                                              session_id=session_id, turn_id=_turn_id())
             linked.append({"edge_id": edge.edge_id, "kind": "goal", "src": goal_id, "added": added})
         if not linked:
             raise ValueError("link needs runs, thesis_symbol or goal_id")
@@ -724,19 +795,69 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
             reply["warnings"] = warnings
         return _ok(**reply)
 
+    def _check_producer(self, run_path: Path, session_id: str | None) -> None:
+        """Refuse a run another session (or no session) produced.
+
+        A model links only the runs its own session produced: the turn run
+        directories, anything under them, its swarm runs and the studies of
+        those. Outside a session (no session id) nothing is checked.
+
+        Raises:
+            ProjectRefused: For a run this session did not produce.
+        """
+        if not session_id:
+            return
+        from src.projects import ProjectRefused
+        from src.projects.producers import producing_session
+
+        producer = producing_session(run_path, roots=self.roots)
+        if producer != session_id:
+            raise ProjectRefused(
+                f"{run_path.name} was not produced in this session; only runs this session produced can be "
+                "linked here (the user can link other runs from the project page or the CLI)"
+            )
+
+    # -- attach --------------------------------------------------------------
+
+    def _attach(self, kwargs: dict[str, Any]) -> str:
+        from src.projects import ProjectRefused, ids
+
+        project_id = _text(kwargs, "id") or _text(kwargs, "project_id") or ""
+        if ids.kind_of(project_id) != "prj":
+            raise ValueError("attach needs a prj_ id (find one with project action search)")
+        if self.store.get_project(project_id) is None:
+            raise KeyError(f"project not found: {project_id}")
+        turn = _turn()
+        if turn is None or turn.session_id is None:
+            raise ProjectRefused("attach needs a session; this run has none")
+        change = turn.attach(project_id)
+        return _ok(attached=project_id, **({"session_project": self._announce(change)} if change else {}))
+
+    def _detach(self, kwargs: dict[str, Any]) -> str:
+        from src.projects import ProjectRefused
+
+        turn = _turn()
+        if turn is None or turn.session_id is None:
+            raise ProjectRefused("detach needs a session; this run has none")
+        change = turn.detach()
+        return _ok(attached=None, **({"session_project": self._announce(change)} if change else {}))
+
     # -- adapt / evidence ------------------------------------------------------
 
     def _adapt(self, kwargs: dict[str, Any]) -> str:
         from src.projects import IdeaArtifacts
         from src.projects.adaptation_workflow import prepare_adaptation
 
+        strategy_id = _text(kwargs, "id") or ""
+        if strategy_id:
+            self._check_target(self._owner_project(strategy_id))
         result = prepare_adaptation(
-            strategy_id=_text(kwargs, "id") or "",
+            strategy_id=strategy_id,
             name=str(kwargs.get("name") or ""),
             universe=str(kwargs.get("universe") or ""),
             config=kwargs.get("config"),
             position_sizing=kwargs.get("position_sizing"),
-            store=IdeaArtifacts(self.store, session_id=_session_id(self.default_session_id)),
+            store=IdeaArtifacts(self.store, session_id=_session_id(self.default_session_id), turn_id=_turn_id()),
             evidence_store=self._evidence_store(),
         )
         return json.dumps(result, ensure_ascii=False, default=str)
@@ -752,6 +873,7 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
         if item_id:
             if runs is not None or kwargs.get("manifest_path") is not None:
                 raise ValueError("give id, runs or manifest_path, not more than one")
+            self._check_target(self._owner_project(item_id))
             runs = idea_runs(self.store, item_id)
             if not runs:
                 raise ValueError(f"{item_id} has no linked runs to rebuild evidence from")
@@ -771,17 +893,28 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
 
     # -- lifecycle -----------------------------------------------------------------
 
-    def _enable(self, kwargs: dict[str, Any]) -> str:
-        idea = self.store.set_lifecycle(_text(kwargs, "id") or "", "active", reason=_text(kwargs, "reason"))
+    def _set_lifecycle(self, kwargs: dict[str, Any], lifecycle: str) -> str:
+        idea_id = _text(kwargs, "id") or ""
+        if idea_id:
+            self._check_target(self._owner_project(idea_id))
+        idea = self.store.set_lifecycle(idea_id, lifecycle, reason=_text(kwargs, "reason"))
         return _ok(idea=idea.to_dict())
 
+    def _enable(self, kwargs: dict[str, Any]) -> str:
+        return self._set_lifecycle(kwargs, "active")
+
     def _disable(self, kwargs: dict[str, Any]) -> str:
-        idea = self.store.set_lifecycle(_text(kwargs, "id") or "", "disabled", reason=_text(kwargs, "reason"))
-        return _ok(idea=idea.to_dict())
+        return self._set_lifecycle(kwargs, "disabled")
 
     def _scan(self, kwargs: dict[str, Any]) -> str:
         from src.projects.decay_scan import scan
 
+        project_id = _text(kwargs, "project_id")
+        turn = _turn()
+        if turn is not None and turn.pinned:
+            # A pinned session scans (and records decay in) its own project only.
+            project_id = project_id or turn.project_id
+            self._check_target(project_id)
         result = scan(self.store, universe=_text(kwargs, "universe"), kind=kwargs.get("kind"),
-                      project_id=_text(kwargs, "project_id"), dry_run=_bool(kwargs, "dry_run", False))
+                      project_id=project_id, dry_run=_bool(kwargs, "dry_run", False))
         return _ok(**result)
