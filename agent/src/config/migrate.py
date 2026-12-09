@@ -10,7 +10,7 @@ Merge semantics are child-level: each session/run/upload entry moves
 individually, and only a same-named entry already present at the destination
 is skipped (session and run ids are timestamped/random, so real collisions
 mean the entry was already migrated). This keeps destinations that other
-features already populate — autopilot runs, channel media uploads — from
+features already populate — backtest runs, channel media uploads — from
 blocking migration of the rest. Each child lands via a hidden
 ``.migrating-*`` staging name plus an atomic rename, so an interrupted move
 can never surface a half-copied entry; staging leftovers are recovered on

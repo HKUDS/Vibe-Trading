@@ -91,9 +91,8 @@ def session_bound_tool_classes() -> frozenset[type[BaseTool]]:
     whoever calls it.
 
     Returns:
-        The goal tools, the research autopilot and scheduled research.
+        The goal tools, scheduled research, plan and ask_user.
     """
-    from src.tools.autopilot_tool import RunResearchAutopilotTool
     from src.tools.goal_tool import (
         AddGoalEvidenceTool,
         GetResearchGoalTool,
@@ -111,7 +110,6 @@ def session_bound_tool_classes() -> frozenset[type[BaseTool]]:
         AddGoalEvidenceTool,
         UpdateResearchGoalStatusTool,
         UpdateResearchGoalTool,
-        RunResearchAutopilotTool,
         ScheduledResearchTool,
         PlanTool,
         AskUserTool,

@@ -72,19 +72,14 @@ create_hypothesis(
 )
 ```
 
-```
-generate_backtest_config(
-    hypothesis_id="hyp_001",
-    start_date="2015-01-01",
-    end_date="2025-01-01"
-)
+Write `runs/hyp_001/config.json` (codes from the hypothesis universe; `artifact_id` records the run in the artifact's bench history):
+
+```json
+{"codes": ["AAPL", "MSFT", "NVDA"], "start_date": "2015-01-01", "end_date": "2025-01-01",
+ "source": "auto", "interval": "1D", "artifact_id": "momentum_12_1", "bench_type": "initial"}
 ```
 
-```
-scaffold_signal_engine(hypothesis_id="hyp_001", run_dir="runs/hyp_001")
-```
-
-Then implement `signal_engine.py` using the factor template, filling in the momentum computation:
+Then write `runs/hyp_001/code/signal_engine.py` from the factor template, filling in the momentum computation:
 
 ```python
 # Inside generate():
@@ -102,7 +97,7 @@ backtest(run_dir="runs/hyp_001")
 ```
 
 ```
-link_autopilot_backtest(hypothesis_id="hyp_001", run_dir="runs/hyp_001")
+link_backtest(hypothesis_id="hyp_001", backtest_run_dir="runs/hyp_001")
 ```
 
 ```
@@ -210,19 +205,14 @@ create_hypothesis(
 )
 ```
 
-```
-generate_backtest_config(
-    hypothesis_id="hyp_002",
-    start_date="2018-01-01",
-    end_date="2025-01-01"
-)
+Write `runs/hyp_002/config.json` (codes from the hypothesis universe; `artifact_id` records the run in the artifact's bench history):
+
+```json
+{"codes": ["AAPL", "MSFT", "NVDA"], "start_date": "2018-01-01", "end_date": "2025-01-01",
+ "source": "auto", "interval": "1D", "artifact_id": "order_flow_mean_reversion", "bench_type": "initial"}
 ```
 
-```
-scaffold_signal_engine(hypothesis_id="hyp_002", run_dir="runs/hyp_002")
-```
-
-Then implement `signal_engine.py` using the strategy template, filling in the order flow logic:
+Then write `runs/hyp_002/code/signal_engine.py` from the strategy template, filling in the order flow logic:
 
 ```python
 # Inside generate():
@@ -245,7 +235,7 @@ backtest(run_dir="runs/hyp_002")
 ```
 
 ```
-link_autopilot_backtest(hypothesis_id="hyp_002", run_dir="runs/hyp_002")
+link_backtest(hypothesis_id="hyp_002", backtest_run_dir="runs/hyp_002")
 ```
 
 ```

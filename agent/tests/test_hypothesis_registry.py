@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from src.config.accessor import get_env_config
 from src.hypotheses import HypothesisRegistry, default_hypotheses_path
+from src.tools.path_utils import FileRoots
 from src.tools.hypothesis_tool import (
     CreateHypothesisTool,
     LinkBacktestTool,
@@ -136,7 +138,7 @@ def test_link_backtest_tool_forwards_validation_evidence(storage_path: Path) -> 
     hyp = registry.create(title="ETF momentum", thesis="ETF momentum persists monthly.")
 
     result = json.loads(
-        LinkBacktestTool().execute(
+        LinkBacktestTool(roots=FileRoots.from_config(get_env_config().api)).execute(
             hypothesis_id=hyp.hypothesis_id,
             backtest_run_dir="/tmp/backtest_run",
             metrics={"sharpe": 1.2},
@@ -205,7 +207,7 @@ def test_tool_wrappers_use_env_isolated_storage(storage_path: Path) -> None:
     ))
     assert updated["hypothesis"]["status"] == "validated"
 
-    linked = json.loads(LinkBacktestTool().execute(
+    linked = json.loads(LinkBacktestTool(roots=FileRoots.from_config(get_env_config().api)).execute(
         hypothesis_id=hypothesis_id,
         run_card_path="/tmp/tool_run_card.json",
     ))

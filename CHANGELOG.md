@@ -64,6 +64,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
+- Removed the research autopilot: `run_research_autopilot`,
+  `generate_backtest_config`, `scaffold_signal_engine` and
+  `link_autopilot_backtest`, and the research goals it opened. The agent writes
+  `config.json` and `code/signal_engine.py` itself (the strategy-dev-manager
+  skill shows how), and `link_backtest` now reads metrics and validation
+  results from the run's `run_card.json` when `metrics` is omitted. First step
+  of #2518.
 - Removed the Stooq US-equity loader. stooq.com has answered every scripted
   request with a JavaScript challenge page since 2026-11, so it had served no
   data since leaving the default chain. Configurations naming

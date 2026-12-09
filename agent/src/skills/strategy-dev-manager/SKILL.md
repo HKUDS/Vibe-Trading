@@ -9,7 +9,7 @@ tools: [read_document, factor_analysis, backtest, alpha_bench, sdm_status, sdm_r
 
 ## Purpose
 
-SDM orchestrates the full lifecycle from academic paper or research report to validated factor or strategy. It ingests documents, extracts quantitative signals, implements and backtests them through the existing tool chain, evaluates results against statistical thresholds, and monitors long-term decay. SDM does not reinvent any step. It delegates to the tools already available (read_document, factor_analysis, backtest, alpha_bench, and the hypothesis/autopilot stack) and adds a thin coordination layer with persistent artifact tracking.
+SDM orchestrates the full lifecycle from academic paper or research report to validated factor or strategy. It ingests documents, extracts quantitative signals, implements and backtests them through the existing tool chain, evaluates results against statistical thresholds, and monitors long-term decay. SDM does not reinvent any step. It delegates to the tools already available (read_document, factor_analysis, backtest, alpha_bench, and the hypothesis tools) and adds a thin coordination layer with persistent artifact tracking.
 
 Use this skill whenever a user wants to go from "here is a paper" to "I have a working, monitored factor or strategy in the system."
 
@@ -85,15 +85,14 @@ After ingesting a paper via `read_document`, check the `ocr_quality` field in th
 Build the SignalEngine, run the backtest, and link results.
 
 1. Call `create_hypothesis(title, thesis, universe, signal_definition)` to create a research hypothesis that tracks this work.
-2. Call `generate_backtest_config(hypothesis_id, start_date, end_date)` to produce the `config.json` for the backtest runner. For an artifact registered with `sdm_register`, add its `artifact_id` to `config.json` so the backtest is recorded in the artifact's bench history. Add `"bench_type": "initial"` for the first evaluation run and `"periodic"` for scheduled re-benches; without it the run is recorded as `manual`, which decay monitoring ignores.
-3. Call `scaffold_signal_engine(hypothesis_id, run_dir)` to generate the skeleton `signal_engine.py` in the run directory.
-4. Implement the full `signal_engine.py` using the appropriate template from `templates/`:
+2. Write `config.json` in a new run directory with the hypothesis universe's `codes`, `start_date`, `end_date`, `source` and `"interval": "1D"`. For an artifact registered with `sdm_register`, add its `artifact_id` to `config.json` so the backtest is recorded in the artifact's bench history. Add `"bench_type": "initial"` for the first evaluation run and `"periodic"` for scheduled re-benches; without it the run is recorded as `manual`, which decay monitoring ignores.
+3. Write `code/signal_engine.py` in the run directory from the appropriate template in `templates/`:
    - Factor artifacts → `templates/factor_signal_engine.py`
    - Strategy artifacts → `templates/strategy_signal_engine.py`
-5. Validate syntax: `bash("python -c \"import ast; ast.parse(open('code/signal_engine.py').read()); print('OK')\"")`
-6. Call `backtest(run_dir)` to execute the backtest. When `config.json` declares an `artifact_id`, the result carries a `bench_record` that reports whether the run was `recorded`, `skipped` (failed run, no trades, missing metrics, or the same measurement already stored (even in another directory)) or `failed` (for example an unregistered `artifact_id`), with a `reason`.
-7. Call `link_autopilot_backtest(hypothesis_id, run_dir)` to link the run results back to the hypothesis.
-8. Call `sdm_status(action="detail", artifact_id=...)` and update the artifact status to "benching".
+4. Validate syntax: `bash("python -c \"import ast; ast.parse(open('code/signal_engine.py').read()); print('OK')\"")`
+5. Call `backtest(run_dir)` to execute the backtest. When `config.json` declares an `artifact_id`, the result carries a `bench_record` that reports whether the run was `recorded`, `skipped` (failed run, no trades, missing metrics, or the same measurement already stored (even in another directory)) or `failed` (for example an unregistered `artifact_id`), with a `reason`.
+6. Call `link_backtest(hypothesis_id, backtest_run_dir=run_dir)` to link the run back to the hypothesis; with `metrics` omitted it reads the metrics and validation results from `run_card.json`.
+7. Call `sdm_status(action="detail", artifact_id=...)` and update the artifact status to "benching".
 
 ### Phase 4: EVALUATE
 
@@ -146,10 +145,8 @@ Track artifact health over time and handle decay.
 | `sdm_status` | 2, 3, 4, 5 | Query or update artifact lifecycle status |
 | `alpha_bench` | 2 | Deduplication check against existing alphas |
 | `create_hypothesis` | 3 | Create a research hypothesis |
-| `generate_backtest_config` | 3 | Generate backtest config.json |
-| `scaffold_signal_engine` | 3 | Generate SignalEngine skeleton |
 | `backtest` | 3 | Execute the backtest |
-| `link_autopilot_backtest` | 3 | Link backtest results to hypothesis |
+| `link_backtest` | 3 | Link backtest results to hypothesis |
 | `factor_analysis` | 4 | IC/IR analysis for factor artifacts |
 | `sdm_decay_scan` | 5 | Batch decay monitoring |
 

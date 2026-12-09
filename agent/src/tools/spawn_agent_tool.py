@@ -16,8 +16,8 @@ What the child's registry leaves out is a fixed rule over the parent's tools
 * Every tool that places, modifies or cancels an order or changes trading
   state, so a trade cannot be delegated around the parent's conversation with
   the user.
-* Every tool bound to the parent's session (research goal, autopilot,
-  scheduled research) and every tool that writes what later prompts are built
+* Every tool bound to the parent's session (research goal, scheduled
+  research) and every tool that writes what later prompts are built
   from (persistent memory, skills).
 * An MCP tool its server does not declare read-only, because nothing else says
   what it does.
@@ -434,7 +434,7 @@ class SpawnAgentTool(BaseTool):
         "date range and expected output into the task. It resolves instruments itself. It has "
         "your tools except spawn_agent, run_swarm, the shell and background tools, every tool "
         "that places, modifies or cancels orders or changes trading state (so never delegate a "
-        "trade), the research-goal, autopilot, scheduled-research, memory and skill-writing "
+        "trade), the research-goal, scheduled-research, memory and skill-writing "
         "tools, and MCP tools not declared read-only. It can write files and set run_dir only "
         "inside relative_run_dir in your run directory; read its files there with read_file. "
         "A stop or timeout takes effect once the tool call it is running returns. Its tokens "
