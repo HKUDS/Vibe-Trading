@@ -559,6 +559,36 @@ def test_mid_year_discounting_is_higher_by_exactly_sqrt_1_plus_wacc():
     assert ratio == pytest.approx(math.sqrt(1.0 + wacc_rate), rel=1e-9)
 
 
+@pytest.mark.parametrize("convention", ["mid_year", "year_end"])
+def test_exit_multiple_terminal_value_is_discounted_at_end_of_final_year(convention):
+    """A sale price at the end of year 3 is discounted at t = 3 (#2515)."""
+    result = run_dcf(
+        base_inputs(),
+        capital_structure_basis="target",
+        discounting_convention=convention,
+        terminal_value_method="exit_multiple",
+    )
+    assert result.terminal_discount_factor == pytest.approx(0.7711218163967243, abs=1e-12)
+    assert result.pv_of_terminal_value == pytest.approx(1056.0 / 1.0905**3, rel=1e-12)
+
+
+def test_exit_multiple_convention_switch_moves_only_the_explicit_years():
+    runs = {
+        convention: run_dcf(
+            base_inputs(),
+            capital_structure_basis="target",
+            discounting_convention=convention,
+            terminal_value_method="exit_multiple",
+        )
+        for convention in ("mid_year", "year_end")
+    }
+    mid, end = runs["mid_year"], runs["year_end"]
+    assert mid.pv_of_terminal_value == pytest.approx(end.pv_of_terminal_value, rel=1e-12)
+    assert mid.pv_of_explicit_fcff / end.pv_of_explicit_fcff == pytest.approx(
+        math.sqrt(1.0905), rel=1e-9
+    )
+
+
 def test_discount_fcff_requires_a_recognised_convention():
     bridge = fcff_bridge(
         ebit=[100.0],
