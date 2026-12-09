@@ -7,6 +7,7 @@ over a configurable lookback window. Used by the /correlation API endpoint.
 from __future__ import annotations
 
 import logging
+import math
 import re
 from typing import Dict, Literal
 
@@ -265,6 +266,30 @@ def _rolling_correlation_matrix(
     return labels, matrix
 
 
+#: Fewest trading days a year on a venue we serve (Shanghai/Shenzhen trade
+#: about 242). Sizing a calendar fetch from it covers every slower calendar.
+_MIN_TRADING_DAYS_PER_YEAR = 240
+#: Calendar days added for a holiday cluster (Golden Week, Lunar New Year)
+#: falling inside a short window, where the yearly average does not hold.
+_HOLIDAY_MARGIN_DAYS = 14
+
+
+#: Default rolling window (bars) of the regime timeline's pairwise correlation.
+REGIME_CORR_WINDOW = 60
+
+
+def calendar_days_for_bars(bars: int) -> int:
+    """Calendar span to fetch so a daily series holds at least ``bars`` bars.
+
+    Args:
+        bars: Trading bars the caller needs, warm-up included.
+
+    Returns:
+        Calendar days to reach back from today.
+    """
+    return math.ceil(bars * 365 / _MIN_TRADING_DAYS_PER_YEAR) + _HOLIDAY_MARGIN_DAYS
+
+
 def _fetch_price_series(
     codes: list[str],
     start_date: str,
@@ -368,8 +393,10 @@ def compute_correlation_analysis(codes: list[str], days: int = 90, method: str =
     if len(set(normalized)) != len(normalized):
         raise ValueError("Use distinct assets; two spellings of the same symbol are not a comparison.")
     end = datetime.now().strftime("%Y-%m-%d")
-    buffer = 150 if include_regime else 60
-    start = (datetime.now() - timedelta(days=days + buffer)).strftime("%Y-%m-%d")
+    # ``days`` counts bars; the regime timeline also needs its correlation
+    # window of history behind its first bar (#2505).
+    needed = days + (REGIME_CORR_WINDOW if include_regime else 0) + 1
+    start = (datetime.now() - timedelta(days=calendar_days_for_bars(needed))).strftime("%Y-%m-%d")
     diagnostics: dict = {}
     frames = _fetch_price_series(codes, start, end, diagnostics)
     missing = [code for code in codes if code not in frames]
@@ -413,7 +440,9 @@ def compute_correlation_matrix(
     from datetime import datetime, timedelta
 
     end_date = datetime.now().strftime("%Y-%m-%d")
-    start_date = (datetime.now() - timedelta(days=days + 60)).strftime("%Y-%m-%d")
+    start_date = (
+        datetime.now() - timedelta(days=calendar_days_for_bars(days + 1))
+    ).strftime("%Y-%m-%d")
 
     price_series = _fetch_price_series(codes, start_date, end_date)
 

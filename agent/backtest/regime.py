@@ -16,14 +16,19 @@ from typing import Dict, Optional
 import numpy as np
 import pandas as pd
 
-from backtest.correlation import _close_series, _fetch_price_series
+from backtest.correlation import (
+    REGIME_CORR_WINDOW,
+    _close_series,
+    _fetch_price_series,
+    calendar_days_for_bars,
+)
 
 logger = logging.getLogger(__name__)
 
 
 def compute_edge_density(
     returns: pd.DataFrame,
-    corr_window: int = 60,
+    corr_window: int = REGIME_CORR_WINDOW,
     edge_threshold: float = 0.5,
 ) -> pd.Series:
     """Reduce rolling correlation matrices to an edge-density series.
@@ -155,7 +160,7 @@ def _fused_episodes(dates: list[str], fused: list[int]) -> list[Dict[str, Option
 def compute_regime_timeline(
     codes: list[str],
     days: int = 90,
-    corr_window: int = 60,
+    corr_window: int = REGIME_CORR_WINDOW,
     edge_threshold: float = 0.5,
     smooth_window: int = 5,
     enter_threshold: float = 0.65,
@@ -186,13 +191,12 @@ def compute_regime_timeline(
     if exit_threshold >= enter_threshold:
         raise ValueError("exit_threshold must be below enter_threshold")
 
-    # Each returned bar needs a full corr_window of history behind it, so the
-    # warmup falls outside the returned window: extend /correlation's +60
-    # calendar-day fetch buffer by the correlation window (and a margin for
-    # non-trading days).
+    # Each returned bar needs a full corr_window of returns behind it, so the
+    # warm-up falls outside the returned window. Both counts are bars, so the
+    # calendar span is sized from them (#2505).
     end_date = datetime.now().strftime("%Y-%m-%d")
     start_date = (
-        datetime.now() - timedelta(days=days + corr_window + 90)
+        datetime.now() - timedelta(days=calendar_days_for_bars(days + corr_window + 1))
     ).strftime("%Y-%m-%d")
 
     if price_series is None:
