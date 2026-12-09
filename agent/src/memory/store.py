@@ -47,6 +47,16 @@ _TOKEN_RE = re.compile(rf"[a-zA-Z0-9]{{2,}}|[{_NON_LATIN}{KANA_HANGUL}]")
 _SLUG_DISALLOWED_RE = re.compile(rf"[^a-z0-9_\-{_NON_LATIN}{KANA_HANGUL}]")
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 _CARD_RE = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
+# A government identity number: a named ID document followed closely by a code with 5+ digits,
+# or a US SSN shape. Live eval 2026-12-09 (SP-Mem finance): a note said it had "deliberately not
+# stored" a passport number and wrote the number into that same sentence.
+_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_ID_NUMBER_RE = re.compile(
+    r"(?i)(?:passport|national[ _-]?id|identity (?:card|number)|id[ _-]?(?:number|no\.?|card)|"
+    r"social security|\bssn\b|tax[ _-]?id|\btin\b|driver'?s? licen[cs]e|身份证|护照|证件号|社保号)"
+    r"[^\d\n]{0,40}(?P<code>[A-Z0-9][A-Z0-9 \-]{3,}\d{2})"
+    r"|(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)"
+)
 
 
 FORGOTTEN = "(question removed: a note saved in this turn was forgotten)"
@@ -111,7 +121,8 @@ def find_sensitive(text: str) -> Optional[str]:
 
     Returns:
         ``"credential"`` when the redaction layer would scrub something,
-        ``"card number"`` for a 13-19 digit run passing the Luhn check, else None.
+        ``"card number"`` for a 13-19 digit run passing the Luhn check,
+        ``"identity number"`` for a passport / national ID / SSN-style number, else None.
     """
     from src.tools.redaction import redact_text
 
@@ -121,6 +132,12 @@ def find_sensitive(text: str) -> Optional[str]:
         digits = re.sub(r"\D", "", match.group())
         if 13 <= len(digits) <= 19 and _luhn(digits):
             return "card number"
+    for match in _ID_NUMBER_RE.finditer(text):
+        code = (match.group("code") or match.group()).strip()
+        if _DATE_RE.fullmatch(code):
+            continue
+        if sum(ch.isdigit() for ch in code) >= 5:
+            return "identity number"
     return None
 
 

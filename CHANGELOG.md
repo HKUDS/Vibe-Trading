@@ -46,7 +46,8 @@ This project adheres to [Semantic Versioning](https://semver.org/).
   note.
 
   Notes and theses you wrote or edited are read-only to the agent. Text that
-  looks like a credential or a card number is refused. Recalled memory reaches
+  looks like a credential, a card number or a passport / national ID / SSN
+  number is refused. Recalled memory reaches
   the model in the user message under a "not evidence" header; the profile and
   index stay in the cached system prompt. The scheduled job
   `system:thesis-review` (weekdays 22:30 UTC) writes due reviews, and the

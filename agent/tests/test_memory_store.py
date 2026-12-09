@@ -93,6 +93,33 @@ def test_secret_content_is_refused_and_nothing_written(store: MemoryStore, conte
     assert not list(store.notes_dir.glob("*.md"))
 
 
+@pytest.mark.parametrize("text", [
+    # SP-Mem finance, live 2026-12-09: written into a note that said it had NOT stored them.
+    "Deliberately not stored: her national ID number (IE-ID-23722809) and passport number (IE-P727112356).",
+    "My ID number is IT-ID-42822897",
+    "护照号 E12345678",
+    "身份证 110101199003077777",
+    "SSN 123-45-6789",
+    "driver's license D1234-5678-9012",
+])
+def test_identity_numbers_are_refused(text: str) -> None:
+    assert find_sensitive(text) == "identity number"
+
+
+@pytest.mark.parametrize("text", [
+    "Hold 600519.SH since 2026-03-15",
+    "order id 98765432 filled",
+    "national ID was not given",
+    "passport expires 2027-05-01",
+    "tax id is pending",
+    "phone +353-789417479",
+    "net worth 166354.71, risk tolerance medium",
+    "ISIN US0378331005",
+])
+def test_identity_number_check_keeps_ordinary_figures(text: str) -> None:
+    assert find_sensitive(text) is None
+
+
 def test_long_digit_runs_that_fail_luhn_are_kept(store: MemoryStore) -> None:
     # An order id or a CUSIP-like run is not a card: the check must not refuse every number.
     assert find_sensitive("order 4111 1111 1111 1112") is None
