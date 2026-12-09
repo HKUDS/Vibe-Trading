@@ -5,7 +5,7 @@
 shelf_life_days:
   preference: null
   rule: null
-  context: null
+  context: 90   # a situation or target ("BTC to 100k by Q4") dates like a fact
   fact: 90
   view: 30
 

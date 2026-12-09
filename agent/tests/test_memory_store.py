@@ -183,13 +183,17 @@ def test_mark_user_owned_flips_source(store: MemoryStore) -> None:
 
 def test_shelf_life_by_kind(store: MemoryStore, monkeypatch: pytest.MonkeyPatch) -> None:
     _freeze(monkeypatch, datetime(2026, 1, 1, tzinfo=timezone.utc))
-    for kind in ("fact", "view", "rule"):
+    for kind in ("fact", "context", "view", "rule", "preference"):
         store.save(kind, "x", kind)
-    fact, view, rule = (store.find(k) for k in ("fact", "view", "rule"))
-    # fact 90 days, view 30 days, rule never: both sides of each boundary.
-    assert not fact.stale(date(2026, 3, 31)) and fact.stale(date(2026, 4, 2))
+    fact, context, view, rule, preference = (
+        store.find(k) for k in ("fact", "context", "view", "rule", "preference")
+    )
+    # fact and context 90 days, view 30 days, rule and preference never: both sides of each boundary.
+    # Context dated too after a migrated "BTC target price is 100k by Q4" note recalled as current.
+    for note in (fact, context):
+        assert not note.stale(date(2026, 3, 31)) and note.stale(date(2026, 4, 2))
     assert not view.stale(date(2026, 1, 31)) and view.stale(date(2026, 2, 1))
-    assert not rule.stale(date(2036, 1, 1))
+    assert not rule.stale(date(2036, 1, 1)) and not preference.stale(date(2036, 1, 1))
 
 
 # --- provenance and cache -------------------------------------------------
