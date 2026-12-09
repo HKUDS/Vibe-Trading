@@ -244,12 +244,17 @@ class ToolDelivery:
         success = _is_tool_success(result)
         key = self.replay._identical_call_key(tc.name, tc.arguments) if update_memory or success else None
         if update_memory:
+            get_tool = getattr(self.env.registry, "get", None)
+            tool_def = get_tool(tc.name) if callable(get_tool) else None
             self.progress.record(
                 tc.name,
                 key,
                 result,
                 success=success,
                 is_readonly=self.replay._is_tool_readonly(tc.name),
+                # A tool that leaves other reads valid (remember, history_data)
+                # cannot have fixed another tool's failing call either.
+                affects_other_tools=getattr(tool_def, "invalidates_readonly_cache", True),
             )
         if success:
             self.replay.record_success(tc.id, key)

@@ -158,3 +158,21 @@ def test_progress_forgets_the_notes_of_an_earlier_stall() -> None:
     message = progress.recovery_message()
     assert "c failed (boom) x1" in message
     assert "timeout" not in message
+
+
+def test_a_mutation_that_affects_no_other_tool_clears_only_its_own_failures() -> None:
+    """history_data / remember success must not unblock another tool's repeated failure."""
+    progress = ToolProgress()
+    quote = ("get_market_data", '{"codes":["AAPL.US"]}')
+    rows = ("history_data", '{"action":"rows","job":"j1"}')
+    for _ in range(FAILURE_BLOCK_THRESHOLD):
+        progress.record("get_market_data", quote, '{"status":"error"}', success=False)
+        progress.record("history_data", rows, '{"status":"error"}', success=False)
+
+    progress.record(
+        "history_data", ("history_data", '{"action":"status","job":"j1"}'),
+        '{"status":"ok","state":"complete"}', success=True, is_readonly=False,
+        affects_other_tools=False,
+    )
+
+    assert progress.failed == {quote: FAILURE_BLOCK_THRESHOLD}

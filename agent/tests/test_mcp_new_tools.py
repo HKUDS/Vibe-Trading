@@ -52,6 +52,9 @@ KNOWN_MUTATING_MCP_TOOLS = frozenset(
         "add_goal_evidence",
         "alpha_bench",
         "backtest",
+        # Starts, pins, cancels and deletes local history datasets (#2497);
+        # no broker or order path.
+        "history_data",
         # Writes only saved research jobs and sandbox backtest artifacts;
         # request actions cannot place or cancel broker orders.
         "research_lab",

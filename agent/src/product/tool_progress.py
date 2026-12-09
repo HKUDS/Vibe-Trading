@@ -74,6 +74,7 @@ class ToolProgress:
         *,
         success: bool,
         is_readonly: bool = True,
+        affects_other_tools: bool = True,
     ) -> None:
         """Record the result of an executed call in the progress ledger.
 
@@ -83,6 +84,8 @@ class ToolProgress:
             result: Payload used to identify a new observation or describe a failure.
             success: Whether the call succeeded.
             is_readonly: Whether the call was read-only. Successful mutations clear failed-call counts.
+            affects_other_tools: Whether the mutation can change what another tool's call would
+                return. When it cannot, only this tool's failed-call counts are cleared.
         """
         if not success:
             if key is not None:
@@ -90,7 +93,10 @@ class ToolProgress:
             self.note("error", name, _failure_detail(result))
             return
         if not is_readonly:
-            self.failed.clear()
+            if affects_other_tools:
+                self.failed.clear()
+            else:
+                self.failed = {failed: count for failed, count in self.failed.items() if failed[0] != name}
         if not is_readonly and key is None:
             self._new_observation = True
             return

@@ -65,6 +65,12 @@ class HistoryDataTool(BaseTool):
         "Storage returns global disk quota/retention; pin protects a dataset from automatic cleanup."
     )
     catalog_summary = "Plan, download, inspect and page through large local historical datasets; not for quick lookups (get_market_data)."
+    # Start, pin, unpin, cancel and delete change the catalog, and status polls a
+    # moving job: an identical repeat must run against the current state (#2497).
+    is_readonly = False
+    repeatable = True
+    # Writes only the history catalog, which no other tool reads.
+    invalidates_readonly_cache = False
     parameters = {
         "type": "object",
         "properties": {
