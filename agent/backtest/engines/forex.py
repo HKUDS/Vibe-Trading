@@ -12,12 +12,19 @@ Market rules:
 
 from __future__ import annotations
 
+import math
+from typing import Any, Dict, List
+
 import pandas as pd
 
 from backtest.engines.base import BaseEngine
 # ``_normalize_symbol`` lives in ``_market_hooks`` (single source of truth);
 # re-imported here so external callers (tests) keep their existing import path.
-from backtest.engines._market_hooks import _normalize_symbol, calc_forex_swap
+from backtest.engines._market_hooks import (
+    _liquidation_mark,
+    _normalize_symbol,
+    calc_forex_swap,
+)
 
 
 # ── Typical spreads in pips (1 pip = 0.0001 for most pairs, 0.01 for JPY) ──
@@ -95,11 +102,26 @@ class ForexEngine(BaseEngine):
       - lot_size: default 100000 (standard lot)
       - swap_enabled: default True
       - slippage_pips: additional slippage beyond spread, default 0.3
+      - stop_out_level: margin level (equity / margin in use) at or below
+        which the broker closes every position, default 0.5 (ESMA's retail
+        level); 0 closes out only when equity is used up
     """
 
     def __init__(self, config: dict):
         config = {**config, "leverage": config.get("leverage", 100.0)}
+        level = config.get("stop_out_level", 0.5)
+        if (
+            isinstance(level, bool)
+            or not isinstance(level, (int, float))
+            or not math.isfinite(level)
+            or level < 0
+        ):
+            raise ValueError(
+                f"stop_out_level must be a finite number >= 0, got {level!r}"
+            )
         super().__init__(config)
+        self.stop_out_level = float(level)
+        self.stop_outs: List[Dict[str, Any]] = []
         self.spread_override = config.get("spread_pips_override")
         self.lot_size: float = config.get("lot_size", STANDARD_LOT)
         self.swap_enabled: bool = config.get("swap_enabled", True)
@@ -168,6 +190,66 @@ class ForexEngine(BaseEngine):
             _lot_units(_normalize_symbol(symbol), self.lot_size), self._last_swap_dates,
         )
         self.capital += swap
+
+    def after_rebalance_bar(
+        self,
+        timestamp: pd.Timestamp,
+        data_map: Dict[str, pd.DataFrame],
+        codes: List[str],
+    ) -> bool:
+        """Book swap, then close the whole book if the margin level breaches.
+
+        A leveraged FX account is never carried past its margin: once equity,
+        marked at each position's adverse intra-bar price, falls to
+        ``stop_out_level`` times the margin in use, every position is closed
+        at that mark after spread and slippage (#2516).
+
+        Args:
+            timestamp: Bar timestamp.
+            data_map: Symbol to OHLC frame.
+            codes: Symbols in the run.
+
+        Returns:
+            True to stop the run, which this hook never requests.
+        """
+        stop = super().after_rebalance_bar(timestamp, data_map, codes)
+        marks: Dict[str, float] = {}
+        equity = self.capital
+        margin_in_use = 0.0
+        for symbol, pos in self.positions.items():
+            frame = data_map.get(symbol)
+            if frame is not None and timestamp in frame.index:
+                mark = _liquidation_mark(frame.loc[timestamp], pos)
+            else:
+                history = frame.loc[:timestamp, "close"].dropna() if frame is not None else None
+                mark = float(history.iloc[-1]) if history is not None and len(history) else pos.entry_price
+            marks[symbol] = mark
+            margin = self._calc_margin(symbol, pos.size, pos.entry_price, pos.leverage)
+            margin_in_use += margin
+            equity += margin + self._calc_pnl(
+                symbol, pos.direction, pos.size, pos.entry_price, mark
+            )
+        if margin_in_use <= 0 or equity / margin_in_use > self.stop_out_level:
+            return stop
+        self.stop_outs.append({
+            "timestamp": str(timestamp),
+            "margin_level": round(equity / margin_in_use, 6),
+            "symbols": sorted(marks),
+        })
+        for symbol, mark in marks.items():
+            pos = self.positions[symbol]
+            exit_price = self.apply_slippage_for_symbol(symbol, mark, -pos.direction)
+            self._active_symbol = symbol
+            self._close_position(symbol, exit_price, timestamp, "stop_out")
+        return stop
+
+    def _engine_diagnostics(self) -> Dict[str, Any]:
+        """State each broker stop-out, so the run says the signal did not exit.
+
+        Returns:
+            ``{"stop_outs": [...]}`` when the book was closed out, else empty.
+        """
+        return {"stop_outs": list(self.stop_outs)} if self.stop_outs else {}
 
     def get_contract_multiplier(self, symbol: str) -> float:
         """Forex: multiplier is 1.0 (size is in currency units)."""
