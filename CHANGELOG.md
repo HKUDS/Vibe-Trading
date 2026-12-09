@@ -64,6 +64,10 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Removed
 
+- Removed the Stooq US-equity loader. stooq.com has answered every scripted
+  request with a JavaScript challenge page since 2026-11, so it had served no
+  data since leaving the default chain. Configurations naming
+  `source: "stooq"` should use `auto` or another US source such as `yahoo`.
 - Removed the memory lifecycle layer: quality scoring, decay, garbage
   collection, the type subdirectories, semantic links, compression, the FTS
   index (`memory_index.db`, no longer written) and the

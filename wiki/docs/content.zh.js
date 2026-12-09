@@ -32,7 +32,7 @@ export const DOCS_STRUCTURE = [
             title: "0.1.20 包含什么",
             body: `
               <ul>
-                <li><strong>26 个行情数据源</strong>，一次调用即可，每个市场各有一条回退链。多数市场不需要任何 API key。</li>
+                <li><strong>25 个行情数据源</strong>，一次调用即可，每个市场各有一条回退链。多数市场不需要任何 API key。</li>
                 <li><strong>13 个回测引擎</strong>：A 股、全球股票、印度、韩国、越南、台湾、巴西、阿根廷、加密货币、国内期货、海外期货、外汇和一个用于跨市场组合的复合引擎，另有一个期权组合引擎。</li>
                 <li><strong>87 个金融技能</strong>，分 9 类；<strong>31 个多智能体团队预设</strong>，用于投委会式研究。</li>
                 <li><strong>Alpha Zoo</strong>：478 个现成因子，一条命令即可在你的股票池上评测。</li>
@@ -552,7 +552,7 @@ vibe-trading --swarm-retry RUN_ID --swarm-resume   # 保留已完成的任务</c
         id: "tools/data-sources",
         title: "数据源",
         description: "哪个数据源服务哪个市场、代码格式、如何指定数据源。",
-        lead: "一次 get_market_data 调用可以用到 26 个数据源。source 设为 auto 时，每个代码按所属市场路由，沿该市场的回退链依次尝试，最不容易封禁你的数据源排在最前。",
+        lead: "一次 get_market_data 调用可以用到 25 个数据源。source 设为 auto 时，每个代码按所属市场路由，沿该市场的回退链依次尝试，最不容易封禁你的数据源排在最前。",
         sections: [
           {
             id: "providers",

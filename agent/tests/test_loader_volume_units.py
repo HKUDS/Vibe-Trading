@@ -16,7 +16,6 @@ from backtest.loaders.akshare_loader import DataLoader as AkshareLoader
 from backtest.loaders.baostock_loader import DataLoader as BaostockLoader
 from backtest.loaders.eastmoney_loader import DataLoader as EastmoneyLoader
 from backtest.loaders.local_loader import DataLoader as LocalLoader
-from backtest.loaders.stooq_loader import DataLoader as StooqLoader
 from backtest.loaders.tencent_loader import DataLoader as TencentLoader
 from backtest.loaders.tushare import DataLoader as TushareLoader
 from backtest.loaders.yahoo_loader import DataLoader as YahooLoader
@@ -37,7 +36,6 @@ from backtest.loaders.yfinance_loader import DataLoader as YfinanceLoader
         (YahooLoader, "hk_equity", "shares"),
         (YfinanceLoader, "us_equity", "shares"),
         (YfinanceLoader, "hk_equity", "shares"),
-        (StooqLoader, "us_equity", "shares"),
     ],
 )
 def test_loader_volume_unit_declaration(loader_cls, market, expected):

@@ -39,15 +39,6 @@ def test_catalog_covers_every_public_network_loader():
     assert health.coverage_errors() == []
 
 
-def test_retired_stooq_is_excluded_with_reason_not_canaried():
-    """stooq left the canary set when stooq.com began answering every scripted
-    client with a JavaScript bot challenge; it stays visible as an exclusion."""
-    assert "stooq" not in health.CANARY_SYMBOLS
-    reason = health.EXCLUDED_PUBLIC_SOURCES.get("stooq")
-    assert reason and "bot challenge" in reason
-    assert health.coverage_errors() == []
-
-
 def test_new_loader_cannot_silently_disappear(monkeypatch):
     from backtest.loaders.registry import LOADER_REGISTRY
 

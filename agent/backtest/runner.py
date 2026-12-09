@@ -1964,7 +1964,7 @@ def _select_market_engine(source: str, config: dict, codes: List[str]):
         market = _detect_submarket(codes)
         return GlobalEquityEngine(config, market=market)
     else:
-        # Sources without a dedicated branch (local, stooq, tencent, ...):
+        # Sources without a dedicated branch (local, tencent, ...):
         # follow the instrument market rather than the loader name, so e.g. a
         # local AAPL.US dataset gets US-equity execution rules instead of crypto.
         if markets & {"us_equity", "hk_equity", "ca_equity", "uk_equity"}:

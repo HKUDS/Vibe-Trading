@@ -54,7 +54,7 @@ def _offline_prices(monkeypatch: pytest.MonkeyPatch) -> None:
 
     `_compute_features` now reaches the loader registry for price-context
     features. Without this, the suite could make real network calls in a
-    connected environment (auth-free loaders like stooq/yahoo). Forcing
+    connected environment (auth-free loaders like sina/yahoo). Forcing
     `resolve_loader` to raise keeps the suite deterministic and network-free;
     extraction degrades to NaN price features exactly as in production offline.
     Tests that exercise the price path override this with a fixture loader.

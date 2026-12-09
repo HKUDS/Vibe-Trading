@@ -8,7 +8,7 @@ here, which enforces a minimum spacing between consecutive requests to the same
 reuses one :class:`requests.Session` per process so TCP/TLS setup is amortized.
 
 This module is intentionally provider-agnostic: it knows nothing about
-Eastmoney/Sina/Stooq field layouts, only how to space requests politely. A
+Eastmoney/Sina field layouts, only how to space requests politely. A
 loader picks its own ``host_key`` and ``min_interval`` and stays ignorant of
 the locking mechanics.
 

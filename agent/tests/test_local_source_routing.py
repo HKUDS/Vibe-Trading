@@ -57,7 +57,7 @@ class TestLocalSourceEngineRouting:
     # not depend on that.
     @pytest.mark.parametrize(
         "source",
-        ["local", "tencent", "eastmoney", "baostock", "sina", "stooq",
+        ["local", "tencent", "eastmoney", "baostock", "sina",
          "yahoo", "auto"],
     )
     def test_branchless_sources_route_a_share_to_china_a_engine(

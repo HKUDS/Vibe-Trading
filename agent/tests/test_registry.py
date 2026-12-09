@@ -17,9 +17,7 @@ from backtest.loaders.registry import (
     FALLBACK_CHAINS,
     LOADER_REGISTRY,
     VALID_SOURCES,
-    get_default_source_order,
     get_loader_cls_with_fallback,
-    is_valid_source_order,
     register,
     resolve_loader,
 )
@@ -236,15 +234,12 @@ class TestFallbackChains:
         for market, chain in FALLBACK_CHAINS.items():
             assert len(chain) > 0, f"Fallback chain for {market} is empty"
 
-    def test_stooq_retired_from_chain_but_still_registered(self) -> None:
-        """stooq left the default us_equity chain (2026-11-30: every scripted
-        request gets a JavaScript proof-of-work page instead of CSV), but the
-        loader stays registered so explicit source="stooq" keeps working."""
+    def test_removed_stooq_is_not_a_source(self) -> None:
+        """stooq was removed 2026-12-09 (stooq.com answers every scripted
+        request with a JavaScript challenge page instead of CSV)."""
         _ensure_registered()
-        assert all("stooq" not in chain for chain in FALLBACK_CHAINS.values())
-        assert "stooq" in LOADER_REGISTRY
-        order = get_default_source_order("us_equity") + ["stooq"]
-        assert not is_valid_source_order("us_equity", order)
+        assert "stooq" not in LOADER_REGISTRY
+        assert "stooq" not in VALID_SOURCES
 
     def test_crypto_chain_includes_yfinance_fallback(self) -> None:
         """yfinance is a fallback for crypto when OKX, Binance and CCXT fail."""
@@ -352,7 +347,6 @@ class TestValidSources:
         new_sources = {
             "eastmoney",
             "sina",
-            "stooq",
             "yahoo",
             "finnhub",
             "alphavantage",

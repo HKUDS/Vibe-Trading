@@ -55,7 +55,6 @@ def _df() -> pd.DataFrame:
         ("alphavantage", "raw"),
         ("longbridge", "raw"),
         # Neither measured nor pinned by an endpoint choice: must not guess.
-        ("stooq", "unknown"),
         ("finnhub", "unknown"),
         ("local", "unknown"),
     ],

@@ -47,7 +47,6 @@ VALID_SOURCES: set[str] = {
     "futu",
     "eastmoney",
     "sina",
-    "stooq",
     "yahoo",
     "finnhub",
     "alphavantage",
@@ -111,7 +110,6 @@ def _ensure_registered() -> None:
             "backtest.loaders.futu",
             "backtest.loaders.eastmoney_loader",
             "backtest.loaders.sina_loader",
-            "backtest.loaders.stooq_loader",
             "backtest.loaders.yahoo_loader",
             "backtest.loaders.finnhub_loader",
             "backtest.loaders.alphavantage_loader",
@@ -171,7 +169,7 @@ def is_no_network_fallback_source(source: str) -> bool:
 
 # Chains are ordered by IP-ban risk first (lighter, throttle-tolerant public
 # endpoints lead; key-gated REST and rate-limit-prone sources trail), then by
-# data quality. Eastmoney/Sina/Stooq/Yahoo are unauthenticated public sources
+# data quality. Eastmoney/Sina/Yahoo are unauthenticated public sources
 # that must be politely throttled; Finnhub/AlphaVantage/Tiingo/FMP are key-gated
 # REST fallbacks placed deeper in the chain.
 FALLBACK_CHAINS: dict[str, list[str]] = {
@@ -185,10 +183,6 @@ FALLBACK_CHAINS: dict[str, list[str]] = {
         "local",
     ],
     "us_equity": [
-        # stooq retired from the default chain 2026-11-30: every non-browser
-        # request now gets a JavaScript proof-of-work challenge page instead
-        # of CSV, from GitHub runners and a second network alike. The
-        # loader stays registered for explicit source="stooq" use.
         "yahoo",
         "sina",
         "eastmoney",

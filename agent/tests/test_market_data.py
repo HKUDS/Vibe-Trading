@@ -367,7 +367,7 @@ def test_fetch_auto_hk_walks_hk_chain_not_us_chain() -> None:
 
     A source-name-only chain lookup would match HK's yahoo membership against
     the us_equity chain first, where the attempt budget exhausts on the
-    US-only stooq/sina loaders and never reaches eastmoney/akshare.
+    US-only sina loader and never reaches eastmoney/akshare.
     """
     from backtest.loaders.base import NoAvailableSourceError
 
@@ -387,7 +387,7 @@ def test_fetch_auto_hk_walks_hk_chain_not_us_chain() -> None:
         loader_resolver=resolver,
     )
     assert attempts[:2] == ["tencent", "eastmoney"]
-    assert "stooq" not in attempts and "sina" not in attempts
+    assert "sina" not in attempts
     assert "_unresolved" not in out
     assert "00700.HK" in out
 

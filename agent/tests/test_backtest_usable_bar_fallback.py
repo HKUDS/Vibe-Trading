@@ -11,19 +11,22 @@ import pandas as pd
 import pytest
 
 from backtest import runner
-from backtest.loaders import stooq_loader, yahoo_client
+from backtest.loaders import sina_loader, yahoo_client
 from backtest.loaders.base import NoAvailableSourceError
+
+
+def _bar(date, close):
+    return {"d": date, "o": "20", "h": "24", "l": "19", "c": str(close), "v": "100"}
 
 
 @pytest.fixture
 def chart_feeds(monkeypatch):
     monkeypatch.setenv("VIBE_TRADING_DATA_CACHE", "0")
-    monkeypatch.setitem(runner.FALLBACK_CHAINS, "us_equity", ["yahoo", "stooq"])
-    monkeypatch.setattr(stooq_loader, "_challenge_until", 0.0)
+    monkeypatch.setitem(runner.FALLBACK_CHAINS, "us_equity", ["yahoo", "sina"])
     dates = ["2026-01-05", "2026-01-06", "2026-01-12"]
     timestamps = [int(pd.Timestamp(date, tz="UTC").timestamp()) for date in dates]
     calls = []
-    csv = ["Date,Open,High,Low,Close,Volume\n"]
+    bars = []
 
     def chart(url, *, params, **kwargs):
         symbol = url.rsplit("/", 1)[-1]
@@ -48,20 +51,20 @@ def chart_feeds(monkeypatch):
             }
         }
 
-    def stooq(url, *, params, **kwargs):
-        calls.append(("stooq", params["s"], params["i"]))
-        return SimpleNamespace(status_code=200, text="".join(csv), raise_for_status=lambda: None)
+    def sina(url, *, params, **kwargs):
+        calls.append(("sina", params["symbol"]))
+        return SimpleNamespace(status_code=200, text=f"var x=({json.dumps(bars)});", raise_for_status=lambda: None)
 
     monkeypatch.setattr(yahoo_client, "throttled_get_json", chart)
-    monkeypatch.setattr(stooq_loader, "throttled_get", stooq)
-    return dates, csv, calls
+    monkeypatch.setattr(sina_loader, "throttled_get", sina)
+    return dates, bars, calls
 
 
 @pytest.mark.parametrize("source", ["auto", "yahoo"])
 @pytest.mark.parametrize("interval", ["1D", "1W"])
 def test_retries_only_the_symbol_with_no_valid_bars(source, interval, chart_feeds):
-    dates, csv, calls = chart_feeds
-    csv.extend(f"{date},20,24,19,{close},100\n" for date, close in zip(dates, [21, 22, 23]))
+    dates, bars, calls = chart_feeds
+    bars.extend(_bar(date, close) for date, close in zip(dates, [21, 22, 23]))
 
     result = runner.fetch_data_map(
         {
@@ -73,8 +76,8 @@ def test_retries_only_the_symbol_with_no_valid_bars(source, interval, chart_feed
         }, roots=FileRoots.from_config(get_env_config().api)
     )
 
-    assert calls == [("yahoo", "AAPL", "1d"), ("yahoo", "MSFT", "1d"), ("stooq", "msft.us", "d")]
-    assert result.effective_sources == (["stooq", "yahoo"] if source == "auto" else ["yahoo", "stooq"])
+    assert calls == [("yahoo", "AAPL", "1d"), ("yahoo", "MSFT", "1d"), ("sina", "MSFT")]
+    assert result.effective_sources == (["sina", "yahoo"] if source == "auto" else ["yahoo", "sina"])
     assert result.data_map["AAPL.US"]["close"].tolist() == [11, 12]
     backup = result.data_map["MSFT.US"]
     expected_dates = dates if interval == "1D" else dates[1:]
@@ -85,8 +88,8 @@ def test_retries_only_the_symbol_with_no_valid_bars(source, interval, chart_feed
 
 @pytest.mark.parametrize("source", ["auto", "yahoo"])
 def test_a_fallback_with_no_valid_bars_does_not_complete_the_basket(source, chart_feeds):
-    dates, csv, calls = chart_feeds
-    csv.append(f"{dates[0]},20,19,18,20,100\n")
+    dates, bars, calls = chart_feeds
+    bars.append({"d": dates[0], "o": "20", "h": "19", "l": "18", "c": "20", "v": "100"})
 
     with pytest.raises(NoAvailableSourceError, match=r"missing symbols: .*MSFT\.US"):
         runner.fetch_data_map(
@@ -98,12 +101,12 @@ def test_a_fallback_with_no_valid_bars_does_not_complete_the_basket(source, char
             }, roots=FileRoots.from_config(get_env_config().api)
         )
 
-    assert calls == [("yahoo", "MSFT", "1d"), ("stooq", "msft.us", "d")]
+    assert calls == [("yahoo", "MSFT", "1d"), ("sina", "MSFT")]
 
 
 def test_backtest_uses_the_fallback_bars_and_reports_their_source(monkeypatch, tmp_path, chart_feeds):
-    dates, csv, _ = chart_feeds
-    csv.extend(f"{date},20,24,19,{close},100\n" for date, close in zip(dates, [21, 22, 23]))
+    dates, bars, _ = chart_feeds
+    bars.extend(_bar(date, close) for date, close in zip(dates, [21, 22, 23]))
     run_dir = tmp_path / "run"
     (run_dir / "code").mkdir(parents=True)
     (run_dir / "config.json").write_text(
@@ -131,4 +134,4 @@ def test_backtest_uses_the_fallback_bars_and_reports_their_source(monkeypatch, t
     card = json.loads((run_dir / "run_card.json").read_text(encoding="utf-8"))
     assert card["metrics"]["benchmark_label"] == "equal-weight basket of 2 symbols"
     assert card["metrics"]["benchmark_return"] == pytest.approx(0.175)
-    assert card["data_sources"] == ["stooq", "yahoo"]
+    assert card["data_sources"] == ["sina", "yahoo"]

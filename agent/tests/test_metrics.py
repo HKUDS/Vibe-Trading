@@ -144,10 +144,6 @@ class TestBarsPerYear:
         assert calc_bars_per_year("1D", "fmp") == 252
         assert calc_bars_per_year("1m", "fmp") == 252 * 390
 
-    def test_us_stooq(self) -> None:
-        assert calc_bars_per_year("1D", "stooq") == 252
-        assert calc_bars_per_year("1m", "stooq") == 252 * 390
-
     def test_us_longbridge(self) -> None:
         assert calc_bars_per_year("1D", "longbridge") == 252
         assert calc_bars_per_year("1m", "longbridge") == 252 * 390

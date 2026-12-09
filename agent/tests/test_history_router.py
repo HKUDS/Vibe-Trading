@@ -135,7 +135,7 @@ def test_unverified_dataset_is_readable_but_never_marked_complete(tmp_path):
 def test_configured_source_order_is_the_auto_baseline(monkeypatch):
     from backtest.loaders import registry
 
-    monkeypatch.setattr(registry, "get_source_order_override", lambda market: ["yfinance", "yahoo", "stooq"])
+    monkeypatch.setattr(registry, "get_source_order_override", lambda market: ["yfinance", "yahoo", "tencent"])
     assert router.candidates("AAPL.US", "1m") == ["yfinance", "yahoo"]
 
 

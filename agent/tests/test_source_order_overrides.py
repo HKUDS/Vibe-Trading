@@ -79,7 +79,7 @@ def test_is_valid_source_order_requires_exact_permutation() -> None:
     assert not registry.is_valid_source_order("crypto", ["okx"])  # subset
     assert not registry.is_valid_source_order("crypto", ["okx"] * 5)  # dupes
     assert not registry.is_valid_source_order(
-        "crypto", ["okx", "binance", "ccxt", "yfinance", "stooq"]
+        "crypto", ["okx", "binance", "ccxt", "yfinance", "sina"]
     )  # foreign member
     assert not registry.is_valid_source_order("no_such_market", ["okx"])
 

@@ -34,7 +34,6 @@ CONTRACT_SUITES = {
     "okx": "test_okx_loader_bounded.py",
     "pykrx": "test_pykrx_loader.py",
     "sina": "test_sina_loader.py",
-    "stooq": "test_stooq_loader.py",
     "tencent": "test_tencent_loader.py",
     "tiingo": "test_tiingo_loader.py",
     "tushare": "test_tushare_loader.py",

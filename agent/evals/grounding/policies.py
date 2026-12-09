@@ -70,7 +70,6 @@ _SOURCE_ALIASES = {
     "okx": ("okx", "欧易"),
     "pykrx": ("pykrx", "krx"),
     "sina": ("sina", "新浪"),
-    "stooq": ("stooq",),
     "tencent": ("tencent", "腾讯"),
     "tushare": ("tushare",),
     "yahoo": ("yahoo", "雅虎"),

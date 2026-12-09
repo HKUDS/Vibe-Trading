@@ -13,7 +13,7 @@ history_context = ContextVar("history_context", default=None)
 INTERVAL_MINUTES = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "1H": 60, "4H": 240, "1D": 1440}
 INTERVALS = (*INTERVAL_MINUTES, "1W", "1M")
 _VERIFIED_MINUTES = {"5m", "15m", "30m", "1H"}
-_DAILY_ONLY = {"tencent", "stooq", "pykrx", "b3_cotahist"}
+_DAILY_ONLY = {"tencent", "pykrx", "b3_cotahist"}
 
 
 class HistoryPaused(Exception):

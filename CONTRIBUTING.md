@@ -390,8 +390,7 @@ application's dependency range. The canary imports the checkout's loader code
 directly, without installing the full application dependency set.
 
 Each active unauthenticated network loader has a liquid canary symbol. The
-canary catalog records why it excludes local sources and the explicit-only
-Stooq loader. Adding a public loader requires updating the
+canary catalog records why it excludes local sources. Adding a public loader requires updating the
 canary catalog, enforced by the offline test suite. Probes bypass the loader
 cache and run with a temporary home and no inherited credentials. Each source
 has a 120-second total subprocess deadline, including two attempts, and the

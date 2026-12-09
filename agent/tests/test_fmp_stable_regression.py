@@ -160,12 +160,12 @@ def test_auto_chain_still_walks_past_an_unavailable_fmp():
         source="auto",
         interval="1D",
         loader_resolver=resolver,
-        fallback_chain_provider=lambda src: ["yahoo", "fmp", "stooq"],
+        fallback_chain_provider=lambda src: ["yahoo", "fmp", "sina"],
         include_provenance=True,
     )
 
     assert "fmp" in attempted, "test is void unless the walk actually reached fmp"
-    assert attempted[-1] == "stooq", f"walk stopped at fmp: {attempted}"
+    assert attempted[-1] == "sina", f"walk stopped at fmp: {attempted}"
     assert "AAPL.US" in result, "an unavailable fmp must not abort the auto walk"
     prov = result.get("_provenance", {}).get("AAPL.US", {})
-    assert prov.get("source") == "stooq"
+    assert prov.get("source") == "sina"

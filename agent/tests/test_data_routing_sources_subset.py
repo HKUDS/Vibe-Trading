@@ -78,7 +78,6 @@ def test_new_sources_are_documented() -> None:
     new_sources = {
         "eastmoney",
         "sina",
-        "stooq",
         "yahoo",
         "finnhub",
         "alphavantage",
