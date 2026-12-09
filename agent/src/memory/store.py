@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
-from threading import Lock
+from threading import Lock, get_ident
 from typing import Any, Iterable, Optional
 
 import yaml
@@ -260,6 +260,8 @@ class Note:
 
 _cache: dict[Path, tuple[int, int, Note]] = {}
 _cache_lock = Lock()
+# One writer of MEMORY.md at a time inside a process (the API server runs sessions on threads).
+_index_lock = Lock()
 
 
 def _read_note(path: Path) -> Optional[Note]:
@@ -349,14 +351,18 @@ class MemoryStore:
         return text[: limit("profile_chars")]
 
     def index(self) -> str:
-        """Return ``MEMORY.md`` clipped to the configured line count.
+        """Return the index clipped to the configured line count, rebuilt from disk.
+
+        Built from the files rather than read back, so a ``MEMORY.md`` another
+        process overwrote with an older listing never reaches the model; the file
+        is rewritten when it differs.
 
         Returns:
-            The index text, or '' when there is none.
+            The index text, or '' when there are no notes or theses.
         """
-        try:
-            lines = self.index_path.read_text(encoding="utf-8").strip().splitlines()
-        except (OSError, UnicodeDecodeError):
+        text = self.rebuild_index()
+        lines = text.strip().splitlines()
+        if len(lines) <= 2:
             return ""
         return "\n".join(lines[: limit("index_lines")])
 
@@ -534,8 +540,12 @@ class MemoryStore:
         write_atomic(path, render_frontmatter(meta, body))
         self.rebuild_index()
 
-    def rebuild_index(self) -> None:
-        """Regenerate ``MEMORY.md`` from the notes and theses on disk."""
+    def rebuild_index(self) -> str:
+        """Regenerate ``MEMORY.md`` from the notes and theses on disk.
+
+        Returns:
+            The index text.
+        """
         from src.memory.theses import list_theses
 
         lines = ["# Memory index", ""]
@@ -548,7 +558,15 @@ class MemoryStore:
         if theses:
             lines += ["", "## Theses", ""]
             lines += [thesis.index_line() for thesis in theses]
-        write_atomic(self.index_path, "\n".join(lines) + "\n")
+        text = "\n".join(lines) + "\n"
+        with _index_lock:
+            try:
+                current = self.index_path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                current = None
+            if current != text:
+                write_atomic(self.index_path, text)
+        return text
 
 
 def write_atomic(path: Path, text: str) -> None:
@@ -558,6 +576,6 @@ def write_atomic(path: Path, text: str) -> None:
         path: Destination.
         text: Full file content.
     """
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{get_ident()}.tmp")
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)

@@ -181,6 +181,43 @@ def test_offsetless_timestamp_reads_as_utc(store: MemoryStore) -> None:
 
 # --- profile --------------------------------------------------------------
 
+def test_concurrent_saves_from_threads_lose_nothing(store: MemoryStore) -> None:
+    # The API server runs sessions on threads of one process; a per-pid temp file
+    # name made 341 of 800 concurrent saves fail with FileNotFoundError.
+    import threading
+
+    errors: list[BaseException] = []
+
+    def work(worker: int) -> None:
+        for i in range(10):
+            try:
+                store.save(f"w{worker} note {i}", f"body {worker} {i}", "context")
+            except BaseException as exc:  # noqa: BLE001 - collected for the assertion
+                errors.append(exc)
+
+    threads = [threading.Thread(target=work, args=(w,)) for w in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    assert len(store.notes()) == 80
+    assert sum(line.startswith("- [") for line in store.index().splitlines()) == 80
+
+
+def test_index_is_rebuilt_when_another_writer_left_an_old_listing(store: MemoryStore) -> None:
+    store.save("first", "one", "context")
+    stale = store.index_path.read_text(encoding="utf-8")
+    store.save("second", "two", "context")
+    store.index_path.write_text(stale, encoding="utf-8")  # a slower process's older scan landed last
+    assert "second" in store.index()
+    assert "second" in store.index_path.read_text(encoding="utf-8")
+
+
+def test_index_is_empty_without_notes(store: MemoryStore) -> None:
+    assert store.index() == ""
+
+
 def test_profile_is_clipped(store: MemoryStore) -> None:
     cap = store_module.limit("profile_chars")
     store.profile_path.write_text("r" * (cap + 50), encoding="utf-8")

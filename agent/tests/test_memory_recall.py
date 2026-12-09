@@ -52,6 +52,21 @@ def test_symbol_match_outranks_word_overlap(store: MemoryStore) -> None:
     assert ranked[0].name == "moutai"
 
 
+def test_recall_block_stays_bounded_with_thousands_of_matches(store: MemoryStore) -> None:
+    for i in range(600):
+        store.save(f"dividend note {i}", "dividend yield payout " * 60, "context")
+    block = recall_block(store, "dividend yield ideas", new_session=False)
+    count = store_module.limit("recall_results")
+    assert block.count("\n- [") == count
+    assert len(block) < len(RECALL_HEADER) + count * (store_module.limit("recall_preview_chars") + 200)
+
+
+def test_recall_block_lists_each_item_once(store: MemoryStore) -> None:
+    store.save("NVDA margin", "NVDA gross margin NVDA margin", "view", symbols=["NVDA.US"])
+    block = recall_block(store, "NVDA margin NVDA.US margin", new_session=False)
+    assert block.count("NVDA margin:") == 1
+
+
 def test_filler_words_alone_recall_nothing(store: MemoryStore) -> None:
     # Live eval 2026-12-09: "What is 17 times 23?" pulled up a dividend note through "is"/"the".
     store.save("Dividend profile", "User is a dividend investor; the yield must be above 4%.", "preference")

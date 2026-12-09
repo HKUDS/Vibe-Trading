@@ -39,6 +39,12 @@ This project adheres to [Semantic Versioning](https://semver.org/).
     lines. Forgetting a note also blanks the journal lines of the turn that
     saved it, so the forgotten fact does not come back through the journal.
 
+  Sessions saving at the same time no longer lose notes: the API server runs
+  sessions on threads, and a shared temporary file name made 341 of 800
+  concurrent saves fail in a stress test. The index the model sees is rebuilt
+  from the files, so an older listing written by a slower process never hides a
+  note.
+
   Notes and theses you wrote or edited are read-only to the agent. Text that
   looks like a credential or a card number is refused. Recalled memory reaches
   the model in the user message under a "not evidence" header; the profile and
