@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 from html.parser import HTMLParser
+from itertools import chain, pairwise
 from typing import Any
 
 from src.tools._result_paging import page_metadata
@@ -242,7 +243,16 @@ def extract_excerpts(
     excerpts = []
     total = 0
     page_end = offset + min(limit, _MAX_EXCERPTS)
-    for text, heading_tag, linked in _blocks(html):
+    blocks = chain(_blocks(html), [("", False, False)])
+    for (text, heading_tag, linked), (next_text, _, _) in pairwise(blocks):
+        # A signature label in a table row is otherwise treated as body text.
+        if (
+            item
+            and selected
+            and text.casefold().rstrip(":.") in {"signature", "signatures"}
+            and _SIGNATURE_ATTESTATION.match(next_text)
+        ):
+            break
         match = _ITEM_HEADING.match(text) if len(text) <= _MAX_HEADING else None
         # EDGAR contents tables often repeat the exact heading as a fragment link.
         if match and (
