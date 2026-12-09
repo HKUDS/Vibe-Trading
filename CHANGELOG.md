@@ -5,6 +5,13 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The package now requires Python 3.11–3.14 (`requires-python = ">=3.11,<3.15"`).
+  `vibe-trading serve` crashed with a segmentation fault at startup on Python
+  3.15.2 (#2472), a version CI does not run, so pip now refuses 3.15 with a
+  clear message instead. The 3.14 classifier, which CI already tests, is added.
+
 ### Security
 
 - Refreshed the Python locks (`requirements-lock.txt`, the channels lock and

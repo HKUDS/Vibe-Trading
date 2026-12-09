@@ -350,7 +350,7 @@ https://github.com/user-attachments/assets/ac79426e-f3f7-4349-b0d5-d997a2725784
 
 ## 🚀 快速开始
 
-使用 Python 3.11+ 安装，在向导中选择模型服务商，再打开交互终端。
+使用 Python 3.11–3.14 安装，在向导中选择模型服务商，再打开交互终端。
 
 ```bash
 pip install vibe-trading-ai

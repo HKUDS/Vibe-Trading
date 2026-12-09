@@ -120,8 +120,8 @@ jobs:
         # The floor and the ceiling of `requires-python` in pyproject.toml.
         # The ceiling leg exists because the <3.14 cap came off in 0bb1d870:
         # supporting a version nothing exercises is how the cap got stale in
-        # the first place. Raise the upper leg whenever the floor or a new
-        # CPython release moves.
+        # the first place. The cap is <3.15 since #2472 (a segfault at startup
+        # on 3.15.2): raise it together with this leg once 3.15 runs green.
         python-version: ["3.11", "3.14"]
 
     steps:

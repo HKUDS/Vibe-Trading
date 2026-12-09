@@ -340,7 +340,7 @@ https://github.com/user-attachments/assets/ac79426e-f3f7-4349-b0d5-d997a2725784
 
 ## 🚀 빠른 시작
 
-Python 3.11 이상에서 설치한 뒤 설정 마법사에서 모델 제공자를 선택하고 CLI를 엽니다.
+Python 3.11~3.14에서 설치한 뒤 설정 마법사에서 모델 제공자를 선택하고 CLI를 엽니다.
 
 ```bash
 pip install vibe-trading-ai

@@ -340,7 +340,7 @@ https://github.com/user-attachments/assets/ac79426e-f3f7-4349-b0d5-d997a2725784
 
 ## 🚀 Inicio rápido
 
-Instala el paquete con Python 3.11 o posterior, elige el proveedor del modelo en el asistente y abre la CLI.
+Instala el paquete con Python 3.11 a 3.14, elige el proveedor del modelo en el asistente y abre la CLI.
 
 ```bash
 pip install vibe-trading-ai
