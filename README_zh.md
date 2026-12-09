@@ -66,14 +66,16 @@
 
 ## 📰 新闻
 
+- **2026-12-09** 🧠 **记忆围绕你的规则和投资论点重建** — 跨会话记忆现在是 `~/.vibe-trading/memory/` 下的普通文件。`USER.md` 存你的画像和规则，agent 只读不改。每条笔记记录它出自哪个会话、之前调用了哪些工具。`theses/` 为每个标的保存一份投资论点：入场价由工具获取，1/3/6 个月复盘只使用复盘日之前的价格。日记每轮一行，新会话能看到你上次做到哪里。你写的笔记 agent 不能修改；凭证、卡号、护照号和身份证号一律拒存；事实类和观点类笔记分别在 90 天和 30 天后标为过期；召回的记忆会注明不是证据。在 PersonaMem 的金融咨询题上，新记忆答对约 71%，旧记忆为 57%；在我们的多会话测试中输入减少 13%。新增 `vibe-trading memory edit` 和 `vibe-trading memory theses`。已有笔记在首次启动时自动迁移并备份；旧的打分、衰减与整理层以及 `VT_MEMORY*` 配置已移除。 [9eb6a6b97](https://github.com/HKUDS/Vibe-Trading/commit/9eb6a6b9757dd7f033003344164a1d4be5975cce) · [673ff8b8f](https://github.com/HKUDS/Vibe-Trading/commit/673ff8b8fb37732429e203ad6b4cf2fb219239c4)
+
 - **2026-12-08** 🧰 **工具按需加载、外部 MCP 可重试与港股筛选修复** — Agent 先看到一份每个工具一句话的目录，用到某个工具时才加载它的完整定义；加载技能时会一并加载技能里写明的工具，`load_tools` 也可以按关键词搜索目录。我们的测试中，在 16K 上下文窗口下单次任务的输入减少 43%，耗时缩短 36%；128K 窗口下回答质量不变。工具很多的外部 MCP 服务器在目录里只占一行，列出各工具的短名。新增的 `readonlyTools` 服务器设置可以把工具声明为只读，这类工具遇到临时错误后可以重试；其他外部工具在同一轮里仍不会重复调用。港股 `screen_market` 的股票池不再混入内地期货合约，所有工具参数也都补上了说明。 [#2517](https://github.com/HKUDS/Vibe-Trading/pull/2517)
 
 - **2026-12-07** 🧹 **技能目录瘦身与依赖安全更新** — 四个内容重叠的技能并入覆盖同一范围的技能（`earnings-forecast` → `earnings-revision`, `macro-analysis` → `global-macro`, `perp-funding-basis` → `crypto-derivatives`, `sec-edgar` → `edgar-sec-filings`），技能总数变为 87；已保存的 swarm 配置若写了旧技能名，请改用新名字。每个技能现在都有一句英文描述；上下文窗口较小时，系统提示只列每条描述的第一句或只列名字，但不会漏掉任何技能。首次 `load_skill` 会列出该技能附带的参考文件，技能也不再让 Agent 执行 `pip install`。Python、网页端、桌面端和 wiki 的依赖已更新，清除了 Dependabot 的未处理告警；Python 锁文件升级到 openai 3.x。 [#2507](https://github.com/HKUDS/Vibe-Trading/pull/2507) · [#2508](https://github.com/HKUDS/Vibe-Trading/pull/2508)
 
-- **2026-12-06** 🛠️ **SEC 文件、策略衰减与数据工具修复** — 读取 8-K 的某个 item 时，不再因正文中的「Item 9.01 of this report」这类交叉引用而截断，能识别「Item 9.01(d)」这类带字母子项的标题，并在报告的签署块之前结束。策略衰减改为将近期 Sharpe 与策略自身基线比较；swarm 任务要求交付新文件但未给文件名时，只有真正写出该类文件才算完成。北交所 920xxx 代码会补全为 `.BJ`，龙虎榜 Tushare 兜底的席位方向返回 BUY/SELL，恐贪指数缺值时报错而不是返回 0，harmonic 示例能区分 Bat 与 Gartley，对比页会显示各回测的波动率。 [#2460](https://github.com/HKUDS/Vibe-Trading/issues/2460) · [#2486](https://github.com/HKUDS/Vibe-Trading/issues/2486) · [#2488](https://github.com/HKUDS/Vibe-Trading/issues/2488) · [#2471](https://github.com/HKUDS/Vibe-Trading/issues/2471) · [#2453](https://github.com/HKUDS/Vibe-Trading/issues/2453)
-
 <details>
 <summary>更早的新闻</summary>
+
+- **2026-12-06** 🛠️ **SEC 文件、策略衰减与数据工具修复** — 读取 8-K 的某个 item 时，不再因正文中的「Item 9.01 of this report」这类交叉引用而截断，能识别「Item 9.01(d)」这类带字母子项的标题，并在报告的签署块之前结束。策略衰减改为将近期 Sharpe 与策略自身基线比较；swarm 任务要求交付新文件但未给文件名时，只有真正写出该类文件才算完成。北交所 920xxx 代码会补全为 `.BJ`，龙虎榜 Tushare 兜底的席位方向返回 BUY/SELL，恐贪指数缺值时报错而不是返回 0，harmonic 示例能区分 Bat 与 Gartley，对比页会显示各回测的波动率。 [#2460](https://github.com/HKUDS/Vibe-Trading/issues/2460) · [#2486](https://github.com/HKUDS/Vibe-Trading/issues/2486) · [#2488](https://github.com/HKUDS/Vibe-Trading/issues/2488) · [#2471](https://github.com/HKUDS/Vibe-Trading/issues/2471) · [#2453](https://github.com/HKUDS/Vibe-Trading/issues/2453)
 
 - **2026-12-05** 🛠️ **研究修复与 mootdx 退役** — 报告审计现在会核验明确写出的零值，并保留美元 million/billion 单位。事件研究先按日期排列观测值，Clayton 和 Frank copula 在接近独立时保持精度，韩文与日文假名查询也能找到相关记忆。mootdx A 股数据源及配套技能已移除；旧配置应改用 `auto` 或 `tencent` 等数据源，A 股默认数据源顺序不变。OpenTelemetry API 依赖限定在 1.46 以下，以兼容 FastAPI 日志调用。 [#2498](https://github.com/HKUDS/Vibe-Trading/issues/2498) · [#2499](https://github.com/HKUDS/Vibe-Trading/issues/2499) · [#2458](https://github.com/HKUDS/Vibe-Trading/issues/2458) · [#2463](https://github.com/HKUDS/Vibe-Trading/issues/2463) · [#2489](https://github.com/HKUDS/Vibe-Trading/issues/2489) · [218ed435c](https://github.com/HKUDS/Vibe-Trading/commit/218ed435cdb89316a3432f08c9dd124809e7f5df) · [bfc999507](https://github.com/HKUDS/Vibe-Trading/commit/bfc999507416d9b820af95da9b4f842b1fd2c790)
 
