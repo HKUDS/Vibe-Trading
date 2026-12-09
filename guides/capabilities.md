@@ -118,9 +118,9 @@ Each Gildata feature requires a token and a separate opt-in under Settings → D
 Detailed inventories are folded below to keep the main README scannable. Open them when you want to inspect the available building blocks.
 
 <details>
-<summary><b>Finance Skill Library</b> <sub>87 skills across 9 categories</sub></summary>
+<summary><b>Finance Skill Library</b> <sub>86 skills across 9 categories</sub></summary>
 
-- 📊 87 specialized finance skills organized into 9 categories
+- 📊 86 specialized finance skills organized into 9 categories
 - 🌐 Complete coverage from traditional markets to crypto & DeFi
 - 🔬 Comprehensive capabilities spanning data sourcing to quantitative research
 
@@ -133,7 +133,7 @@ Detailed inventories are folded below to keep the main README scannable. Open th
 | Crypto | 6 | `crypto-derivatives`, `liquidation-heatmap`, `stablecoin-flow`, `defi-yield`, `onchain-analysis` |
 | Flow | 8 | `hk-connect-flow`, `us-etf-flow`, `edgar-sec-filings`, `financial-statement`, `adr-hshare` |
 | Tool | 11 | `backtest-diagnose`, `report-generate`, `pine-script`, `doc-reader`, `web-reader`, `vnpy-export`, `trade-journal` |
-| Research | 3 | `alpha-zoo`, `strategy-dev-manager`, `strategy-discovery` |
+| Research | 2 | `alpha-zoo`, `research-projects` |
 | Risk Analysis | 1 | `ashare-pre-st-filter` |
 
 The read-only `report_audit` tool preserves signed financial values in Markdown
@@ -419,13 +419,13 @@ Vibe-Trading/
 ├── agent/                          # Backend (Python)
 │   ├── cli/                        # CLI package — interactive TUI + subcommands
 │   ├── api_server.py               # FastAPI server — runs, sessions, upload, swarm, SSE
-│   ├── mcp_server.py               # MCP server — 81 tools for OpenClaw / Claude Desktop
+│   ├── mcp_server.py               # MCP server — 83 tools for OpenClaw / Claude Desktop
 │   │
 │   ├── src/
 │   │   ├── agent/                  # ReAct agent core
 │   │   │   ├── loop.py             #   5-layer compression + read/write tool batching
 │   │   │   ├── context.py          #   system prompt + auto-recall from persistent memory
-│   │   │   ├── skills.py           #   skill loader (87 bundled + user-created via CRUD)
+│   │   │   ├── skills.py           #   skill loader (86 bundled + user-created via CRUD)
 │   │   │   ├── tools.py            #   tool base class + registry
 │   │   │   ├── memory.py           #   lightweight workspace state per run
 │   │   │   ├── frontmatter.py      #   shared YAML frontmatter parser
@@ -436,6 +436,12 @@ Vibe-Trading/
 │   │   │   ├── theses.py           #   investment theses + fixed-horizon reviews
 │   │   │   ├── journal.py          #   one line per finished turn
 │   │   │   └── recall.py           #   what each turn sees from memory
+│   │   │
+│   │   ├── projects/               # Research projects (~/.vibe-trading/projects/)
+│   │   │   ├── store.py            #   projects, ideas, versioned notes and links as files
+│   │   │   ├── catalog.py          #   evidence-gated idea + Alpha Zoo search
+│   │   │   ├── decay_scan.py       #   decay scan over active / monitoring ideas
+│   │   │   └── importer.py         #   one-time import of the pre-#2518 research stores
 │   │   │
 │   │   ├── tools/                  # 107 auto-discovered agent tools
 │   │   │   ├── backtest_tool.py    #   run backtests
@@ -455,7 +461,7 @@ Vibe-Trading/
 │   │   ├── api/                    # FastAPI route modules
 │   │   │   └── alpha_routes.py     #   /alpha/list, /alpha/{id}, /alpha/bench, SSE stream
 │   │   │
-│   │   ├── skills/                 # 87 finance skills in 9 categories (SKILL.md each)
+│   │   ├── skills/                 # 86 finance skills in 9 categories (SKILL.md each)
 │   │   ├── swarm/                  # Swarm DAG execution engine
 │   │   │   └── presets/            #   31 swarm preset YAML definitions
 │   │   ├── session/                # Multi-turn chat + FTS5 session search

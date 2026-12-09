@@ -188,6 +188,70 @@ def _live_action_frame_from_tool_result(event: Any) -> Optional[str]:
     return frame.to_sse()
 
 
+_SESSION_PROJECT_KEY = '"session_project":'
+
+
+def project_change_from_tool_item(item: Any) -> Optional[Dict[str, Any]]:
+    """The attach change a ``project_write`` result reports, or None.
+
+    The tool reply carries it as its first field, ``session_project``
+    (#2518), so it survives a reply cut by the tool-result cap. The object
+    is decoded as JSON, never matched by pattern, so a project name holding
+    braces or quotes still reads.
+
+    Args:
+        item: A display item (thread page or ``item.completed`` payload).
+
+    Returns:
+        ``{from, to, pinned, reason, name, message}``, or None.
+    """
+    if not isinstance(item, dict) or item.get("name") != "project_write":
+        return None
+    if item.get("status") not in (None, "ok"):
+        return None
+    content = str(item.get("content") or "")
+    start = content.find(_SESSION_PROJECT_KEY)
+    if start < 0:
+        return None
+    index = start + len(_SESSION_PROJECT_KEY)
+    while index < len(content) and content[index].isspace():
+        index += 1
+    try:
+        change, _ = json.JSONDecoder().raw_decode(content, index)
+    except ValueError:
+        return None
+    return change if isinstance(change, dict) and "to" in change else None
+
+
+def _project_attached_frame_from_tool_result(event: Any) -> Optional[str]:
+    """Build a project.attached SSE frame from a project_write result that changed the attach.
+
+    Relaying from the stored result keeps the frame tied to the tool result;
+    the thread page carries the same change as ``project_change`` so a
+    reloaded chat rebuilds the line from history.
+    """
+    data = getattr(event, "data", None)
+    if (
+        not isinstance(data, dict)
+        or getattr(event, "event_type", None) != "item.completed"
+        or data.get("kind") != "tool.completed"
+    ):
+        return None
+    item = data.get("item") if isinstance(data.get("item"), dict) else {}
+    change = project_change_from_tool_item(item)
+    if change is None:
+        return None
+
+    from src.session.events import SSEEvent
+
+    frame = SSEEvent(
+        event_type="project.attached",
+        data={**change, "turn_id": item.get("turn_id")},
+        session_id=getattr(event, "session_id", "") or "",
+    )
+    return frame.to_sse()
+
+
 def register_session_reads(app: FastAPI, host) -> None:
     """Register reads with the host authentication dependencies."""
     @app.get("/sessions", response_model=List[SessionResponse], dependencies=[Depends(host.require_auth)])
@@ -264,6 +328,10 @@ def register_session_reads(app: FastAPI, host) -> None:
         svc, _session = existing_session(host, session_id)
         items = await asyncio.to_thread(svc.store.thread_log(session_id).read)
         page = display_page(items, after=after, before=before, limit=limit)
+        for view in page["items"]:
+            change = project_change_from_tool_item(view)
+            if change is not None:
+                view["project_change"] = change
         return ThreadPageResponse(session_id=session_id, **page)
 
     @app.get("/sessions/{session_id}/events", dependencies=[Depends(host.require_event_stream_auth)])
@@ -315,6 +383,9 @@ def register_session_reads(app: FastAPI, host) -> None:
                 live_action = _live_action_frame_from_tool_result(event)
                 if live_action is not None:
                     yield live_action
+                attached = _project_attached_frame_from_tool_result(event)
+                if attached is not None:
+                    yield attached
 
         return StreamingResponse(
             event_generator(),

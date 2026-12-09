@@ -35,9 +35,33 @@ the wall-clock activity watchdog.
 | **Validate** | Adds metrics, benchmark comparison, Monte Carlo, Bootstrap, Walk-Forward, run cards, and warnings where applicable. |
 | **Deliver** | Returns reports, artifacts, tool traces, and exports for TradingView, TDX, MetaTrader 5, MCP clients, or later sessions. |
 
-### Versioned research artifacts
+### Research projects
 
-**Since 0.1.19; research projects since the 2026-12 release (#2518).** Research artifacts are now *notes* inside a research project, and the store moved from SQLite to files under `~/.vibe-trading/projects/`. The first start after an upgrade imports existing artifacts, hypotheses and SDM strategies into an "Imported research" project, with revision numbers and hashes unchanged.
+**Since the 2026-12 release (#2518).** A research project collects the work on one research question across sessions:
+
+- **ideas**: hypotheses, strategies and factors. A hypothesis carries its thesis, universe, signal definition and a `stage` (exploring, testing, validated, rejected, monitoring). A strategy or factor also carries its definition, governance fields, bench history, decay history, per-regime evidence and a `lifecycle` (created, benching, active, monitoring, decayed, disabled);
+- **notes**: dated write-ups with immutable revisions (below). Structured `financial-facts/v1` documents are notes too;
+- **links**: from ideas and notes to the runs, memory theses, goals and parent ideas they rest on.
+
+Projects replace the hypothesis registry, the strategy store (SDM), strategy discovery and research artifacts, and their data lives in files under `~/.vibe-trading/projects/`. The first start after an upgrade imports the old hypotheses, SDM strategies and factors, regime evidence and research artifacts into a project named "Imported", with revision numbers and hashes unchanged. The old stores are left in place and no longer written.
+
+**Projects page.** `/projects` in the Web UI lists projects with their idea, note and run counts. A project shows its question, ideas with stage, lifecycle and evidence, notes with their revisions (compare any two and export JSON or Markdown) and linked runs; Run Detail shows the projects that reference a run. Research Lab keeps its own page, and a finished study of a linked run is linked to the same projects.
+
+**Sessions.** A chat session works on at most one project at a time.
+
+- In the Web chat and the interactive CLI, the first research save attaches the session to the project it went to, and the chat shows "saved to project X". Asking questions or running a plain backtest attaches nothing.
+- Other sessions (one-shot `vibe-trading run`, `--continue`, API clients, IM channels, the Python SDK) attach only when asked to.
+- You can attach or detach the session yourself from the Web chat, with `vibe-trading project attach|detach`, or with `--project` on `vibe-trading run`, `--continue` and `--session-chat`. Your attach is *pinned*: the agent cannot save into another project, create a new one, or detach until you do. A scheduled-research job with a project target runs each fire attached and pinned to it, and saves each briefing as a new revision of the job's note.
+- In an IM group chat the session is shared, so an attached project applies to everyone in the chat.
+- A run is linked to a project only when its `config.json` carries an `idea_id` (the backtest then records a bench for that idea), when a save or link names it (the agent may link only runs its own session produced), or when it is a Research Lab study of a linked run. The agent treats saved records as earlier work, not as evidence for the current answer, and never recommends a stored strategy whose regime evidence is missing or insufficient (the `research-projects` skill).
+
+**Agent tools.** `project` reads (search, get, compare, export, decay_check) and `project_write` writes (save, link, attach, detach, adapt, refresh_evidence, enable, disable, scan). Child agents and swarm nodes get only `project`.
+
+**CLI.** `vibe-trading project list | show | search | create | archive | note | link | refresh | adapt | scan | enable | disable | attach | detach`; run `vibe-trading project --help` for the arguments. A CLI write is yours: the agent can read it but not overwrite it.
+
+**REST and MCP.** See [the API reference](cli-and-api.md#research-projects) and [the MCP tools](mcp.md).
+
+#### Notes
 
 A note keeps immutable revisions with their subject, universe, data-as-of date, evidence references, verification status, and optional idea, goal, session or run links. Repeating identical content and provenance returns the existing revision; changed evidence or a new data-as-of date appends a linked revision instead of overwriting the old conclusion. Historical content is never presented as newly revalidated.
 
@@ -49,7 +73,6 @@ A series export includes every revision in chronological order, or a from/to ran
 
 A comparison can be exported too (`compare` with a `format`): JSON contains the same comparison object; Markdown includes both revision identities, content hashes and line counts, the unified diff, evidence changes and metadata changes. If the diff exceeds 400 generated lines the report says so and keeps the full-content hashes and line counts; use a series export when the complete text is required.
 
-The Web project page, REST routes, MCP tools and the `vibe-trading project` CLI command arrive with the rest of #2518.
 
 ## 💡 Examples
 
@@ -120,7 +143,7 @@ bootstrap confidence, and walk-forward window count.
 
 New BaseEngine `artifacts/trades.csv` files include an `event` column:
 `entry` marks an opening row and `exit` marks a completed trade, including
-zero-PnL exits. Validation and strategy-discovery readers use this marker.
+zero-PnL exits. Validation and research-project evidence readers use this marker.
 Files without it retain legacy loading; their zero-PnL exits remain ambiguous.
 The separate options-engine trade format is unchanged. Validation also recovers entry dates from
 matching adjacent `entry`/`exit` rows, so walk-forward trade counts and win rates

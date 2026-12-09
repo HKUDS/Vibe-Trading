@@ -38,15 +38,15 @@ Vibe-Trading is part of the **[HKUDS](https://github.com/HKUDS)** agent ecosyste
 | Phase | Feature | Status |
 |-------|---------|--------|
 | **Trust Layer** | Run cards display hashed backtest execution records and verified CSV metric references in Run Detail and Markdown; existing cards remain readable | Backtest trace + citation display shipped |
-| **Hypothesis Registry** | Durable research hypotheses with lifecycle status, data sources, skills, run-card links, and invalidation notes | Backend MVP Shipped |
+| **Hypothesis Registry** | Durable research hypotheses with lifecycle status, data sources, skills, run-card links, and invalidation notes | Merged into [research projects](research.md#research-projects) (#2518): a hypothesis is an idea in a project |
 | **Research Autopilot** | Manual-first research loop: hypothesis → deterministic backtest → evidence report | Removed 2026-12-09 (#2519); the agent writes the backtest and `project_write` action `link` reads its run card |
 | **Data Bridge** | Bring-your-own data: local CSV/Parquet/SQL connectors with schema mapping | Local loader Shipped |
 | **Options Lab** | Multi-leg payoff chart, Greeks dashboard and spot × IV scenario explorer | Available at `/options`. Editable IV grids distinguish observed and interpolated points. Separate observed-slice diagnostics check European call model-price spread bounds and convexity under explicit spot/rate/dividend assumptions, with coverage and numerical limits; they do not repair or certify the surface. |
 | **Portfolio Studio** | Consolidated holdings, risk X-ray, constrained turnover-aware optimization and snapshot-based allocation proposals | Available. Portfolio proposals show value changes for user-supplied target weights. |
 | **Paper trading** | Persistent daily simulated accounts and a stateless paper step | Daily accounts since 0.1.17. Five-minute A-share steps since 0.1.19. |
-| **Research artifacts** | Search, save and revise dated conclusions with evidence | Available since 0.1.19 via Web, CLI, API and agent tools. |
+| **Research artifacts** | Search, save and revise dated conclusions with evidence | Available since 0.1.19; since #2518 they are notes in [research projects](research.md#research-projects), on the `/projects` page, the `vibe-trading project` CLI, the API and the agent tools. |
 | **Alpha Zoo** | 478 pre-built alphas (Qlib 158 + Kakushadze 101 + GTJA 191 + academic + fundamental) with one-line bench, agent integration, and Web UI | **Shipped 0.1.8**, extended through 0.1.12 |
-| **Strategy Development Manager** | Register papers / broker research as factors & strategies with a persistent store + automated IC/Sharpe decay lifecycle | **Shipped 0.1.11** |
+| **Strategy Development Manager** | Register papers / broker research as factors & strategies with a persistent store + automated IC/Sharpe decay lifecycle | **Shipped 0.1.11**; merged into [research projects](research.md#research-projects) (#2518): factors and strategies are project ideas, and the workflow is the `research-projects` skill |
 | **Correlation Regime** | Edge-density + hysteresis regime timeline layered on `/correlation` — spot when markets fuse into one bloc | **Shipped 0.1.12** |
 | **Research Delivery** | Scheduled briefs and live research sessions through Slack / Telegram / email-style IM channels | Scheduler + IM Runtime Shipped |
 | **Community** | Shareable skills, presets, and strategy cards | Exploring |

@@ -62,10 +62,30 @@ def turn():
         unbind(token)
 
 
-def _write(store: ProjectStore, roots: FileRoots, events: list | None = None):
-    tool = ProjectWriteTool(roots=roots, store=store, default_session_id="sess-1",
-                            event_callback=(lambda kind, data: events.append((kind, data))) if events is not None else None)
-    return lambda **kwargs: json.loads(tool.execute(**kwargs))
+def _write(store: ProjectStore, roots: FileRoots, raw: list | None = None):
+    tool = ProjectWriteTool(roots=roots, store=store, default_session_id="sess-1")
+
+    def call(**kwargs: Any) -> dict:
+        reply = tool.execute(**kwargs)
+        if raw is not None:
+            raw.append(reply)
+        return json.loads(reply)
+
+    return call
+
+
+def _relayed(reply: str, name: str = "project_write") -> dict | None:
+    from src.api.session_reads import _project_attached_frame_from_tool_result
+    from src.session.events import SSEEvent
+
+    event = SSEEvent(event_type="item.completed", session_id="sess-1",
+                     data={"kind": "tool.completed", "item": {"name": name, "content": reply, "turn_id": "turn-1"}})
+    frame = _project_attached_frame_from_tool_result(event)
+    if frame is None:
+        return None
+    lines = dict(line.split(": ", 1) for line in frame.strip().splitlines() if ": " in line)
+    assert lines["event"] == "project.attached"
+    return json.loads(lines["data"])
 
 
 # -- the per-turn object -----------------------------------------------------------
@@ -116,17 +136,23 @@ def test_a_save_without_project_needs_one(store, roots, turn) -> None:
 
 def test_creating_a_project_attaches_an_auto_session_and_later_saves_default_to_it(store, roots, turn) -> None:
     project = turn()
-    events: list = []
-    write = _write(store, roots, events)
+    raw: list = []
+    write = _write(store, roots, raw)
     created = write(action="save", target="project", name="Momentum", question="Does it persist?")
     pid = created["project"]["project_id"]
     assert created["session_project"]["to"] == pid
     assert created["session_project"]["message"] == f"saved to project Momentum ({pid})"
-    assert events and events[0][0] == "project.attached"
+    relayed = _relayed(raw[0])
+    assert relayed is not None and relayed["to"] == pid and relayed["turn_id"] == "turn-1"
+    assert _relayed(raw[0][:200]) is not None, "a reply cut by the tool-result cap still relays"
+    assert _relayed(raw[0], name="project") is None
     idea = write(action="save", target="idea", kind="hypothesis", title="12-1 momentum")
     assert idea["idea"]["project_id"] == pid and "session_project" not in idea
+    assert _relayed(raw[-1]) is None
     assert store.get_idea(idea["idea"]["idea_id"]).turn_id == "turn-1"
     assert project.state()["id"] == pid
+    braces = write(action="save", target="project", name='Carry {v2} "quoted"')
+    assert _relayed(json.dumps(braces))["name"] == 'Carry {v2} "quoted"', "names with braces still relay"
 
 
 def test_an_explicit_session_saves_but_stays_unattached(store, roots, turn) -> None:

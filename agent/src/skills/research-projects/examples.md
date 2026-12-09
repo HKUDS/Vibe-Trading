@@ -1,4 +1,4 @@
-# Strategy Development Manager: Example Workflows
+# Research Projects: Example Workflows
 
 ## Example 1: Paper to Factor
 
@@ -46,7 +46,13 @@ alpha_bench(zoo="academic", universe="equity_us", period="2015-2025")
 
 Result: the existing `academic_carhart_mom` alpha has IC 0.92 with our formula. This is a variant (not a duplicate, since IC < 0.99), so we proceed with a note.
 
-Create the project once for the paper, then register the factor in it:
+Look for an existing project on the topic before creating one:
+
+```
+project(action="search", target="projects", query="momentum")
+```
+
+Nothing matches, so create the project once for the paper, then register the factor in it. In a Web or interactive CLI session this first save also attaches the session to the new project:
 
 ```
 project_write(
@@ -279,10 +285,10 @@ The run's metrics are already on the strategy's linked run and bench row.
 
 ### Phase 5: MONITOR (later)
 
-After several weeks of live benching:
+After several `periodic` re-benches (backtests whose `config.json` carries the idea's `idea_id` and `"bench_type": "periodic"`):
 
 ```
 project_write(action="scan", universe="equity_us")
 ```
 
-Output shows `order_flow_mean_reversion` with status "healthy" (all metrics above thresholds). The momentum factor from Example 1 shows "warning" on IC ratio (dropped to 0.62). No action needed yet, but the next scan will determine if it transitions to "monitoring."
+Output shows `order_flow_mean_reversion` with status "healthy" (all metrics above thresholds). The momentum factor from Example 1 shows "warning" on IC ratio (dropped to 0.62). No action needed yet: it moves to "monitoring" only after 3 consecutive readings at warning or worse.

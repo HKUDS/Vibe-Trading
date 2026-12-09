@@ -383,6 +383,7 @@ vibe-trading --trace RUN_ID    # replay the agent's steps</code></pre>
                 <li><strong>Persistent memory</strong> in <code>~/.vibe-trading/memory/</code> carries preferences and findings across sessions (<code>/memory</code>, <code>vibe-trading memory</code>).</li>
                 <li><strong>Search</strong> across all past sessions with <code>/search</code>; resume one with <code>/history</code>.</li>
                 <li><strong>Goals</strong> (<code>/goal</code>) keep a longer research question, its evidence and its status across runs.</li>
+                <li><strong>Research projects</strong> keep ideas (hypotheses, strategies, factors), dated notes and the runs behind them across sessions, in <code>~/.vibe-trading/projects/</code>. In the web chat and the interactive CLI, the first research save attaches the session to its project; you can attach or detach it yourself, which pins it (<code>vibe-trading project attach</code>, <code>--project</code>). A saved record is earlier work, not evidence for a new answer, and a stored strategy is recommended only on adequate, fresh regime evidence.</li>
                 <li>Restart-safe: a run interrupted by a restart is recorded as interrupted, with the text streamed so far.</li>
               </ul>
             `
@@ -660,7 +661,7 @@ vibe-trading run -p "Analyze my trading behavior, extract my shadow strategy, an
             id: "library",
             title: "Library",
             body: `
-              <p>87 skills in 9 categories:</p>
+              <p>86 skills in 9 categories:</p>
               <table>
                 <thead><tr><th>Category</th><th>Skills</th></tr></thead>
                 <tbody>
@@ -671,7 +672,7 @@ vibe-trading run -p "Analyze my trading behavior, extract my shadow strategy, an
                   <tr><td>Asset classes</td><td>9</td></tr>
                   <tr><td>Flow</td><td>8</td></tr>
                   <tr><td>Crypto</td><td>6</td></tr>
-                  <tr><td>Research</td><td>3</td></tr>
+                  <tr><td>Research</td><td>2</td></tr>
                   <tr><td>Risk analysis</td><td>1</td></tr>
                 </tbody>
               </table>
@@ -846,9 +847,8 @@ vibe-trading connector check</code></pre>
                   <tr><td><code>connector</code></td><td>Broker connector profiles and connections</td></tr>
                   <tr><td><code>portfolio</code></td><td>Read-only multi-broker portfolio</td></tr>
                   <tr><td><code>alpha</code></td><td>Alpha Zoo: <code>list</code>, <code>show</code>, <code>bench</code>, <code>compare</code>, <code>export-manifest</code></td></tr>
-                  <tr><td><code>hypothesis</code></td><td>Hypothesis registry: <code>list</code>, <code>show</code>, <code>invalidate</code></td></tr>
                   <tr><td><code>playbook</code></td><td>Scheduled research templates</td></tr>
-                  <tr><td><code>strategy-evidence</code></td><td>Refresh strategy evidence from backtest runs</td></tr>
+                  <tr><td><code>project</code></td><td>Research projects: <code>list</code>, <code>show</code>, <code>search</code>, <code>create</code>, <code>archive</code>, <code>note</code>, <code>link</code>, <code>refresh</code>, <code>adapt</code>, <code>scan</code>, <code>enable</code>, <code>disable</code>, <code>attach</code>, <code>detach</code></td></tr>
                 </tbody>
               </table>
             `
@@ -864,6 +864,7 @@ vibe-trading --continue RUN_ID "follow-up"
 vibe-trading --upload report.pdf
 vibe-trading --list                 # runs; also --show, --code, --pine, --trace RUN_ID
 vibe-trading --sessions             # sessions; --session-chat SESSION_ID continues one
+vibe-trading --project PROJECT_ID -p "prompt"   # work in a research project (pinned); also with --continue / --session-chat
 vibe-trading --skills
 vibe-trading --max-iter 40 -p "prompt"</code></pre>
             `
@@ -897,7 +898,7 @@ vibe-trading --max-iter 40 -p "prompt"</code></pre>
         id: "reference/mcp-server",
         title: "MCP server",
         description: "Give Claude Desktop, Cursor, OpenClaw and other MCP clients Vibe-Trading's tools.",
-        lead: "vibe-trading-mcp runs as a stdio subprocess of your MCP client and exposes 86 tools. Research tools work without a model key; run_swarm needs one.",
+        lead: "vibe-trading-mcp runs as a stdio subprocess of your MCP client and exposes 83 tools. Research tools work without a model key; run_swarm needs one.",
         sections: [
           {
             id: "config",
@@ -922,7 +923,7 @@ vibe-trading --max-iter 40 -p "prompt"</code></pre>
                 <li><strong>Research</strong>: skills, research goals, web search, URL and document reading, file read and write.</li>
                 <li><strong>Market data</strong>: <code>get_market_data</code> and 22 fundamentals and flow tools.</li>
                 <li><strong>Analysis</strong>: backtest, factor analysis, Alpha Zoo, options, patterns, technical indicators, sentiment, order-book depth, quantlib functions, cash-flow performance.</li>
-                <li><strong>Strategies</strong>: list, query and refresh strategy evidence.</li>
+                <li><strong>Research projects</strong>: <code>project</code> searches ideas with their regime evidence and reads versioned notes; <code>project_write</code> only adapts a strategy or rebuilds its regime evidence.</li>
                 <li><strong>Brokers</strong>: <code>trading_connections</code>, <code>trading_check</code>, account, positions, orders, quotes and history — read-only.</li>
                 <li><strong>Swarms and runs</strong>: presets, <code>run_swarm</code>, status, results, retry.</li>
                 <li><strong>Shadow Account</strong>: journal analysis, rule extraction, shadow backtest, report.</li>
@@ -948,7 +949,8 @@ vibe-trading --max-iter 40 -p "prompt"</code></pre>
                 <li><strong>Portfolio</strong> — read-only holdings across your broker connections.</li>
                 <li><strong>Alpha Zoo</strong> — browse, bench and compare alphas.</li>
                 <li><strong>Options</strong> lab and <strong>Correlation</strong> regimes.</li>
-                <li><strong>Scheduled</strong> — recurring research jobs.</li>
+                <li><strong>Projects</strong> — research projects with their ideas, regime evidence, versioned notes and linked runs.</li>
+                <li><strong>Scheduled</strong> — recurring research jobs, optionally working in a research project.</li>
                 <li><strong>Settings</strong> — model, data sources, IM channels and the API key.</li>
               </ul>
             `
@@ -965,6 +967,7 @@ vibe-trading --max-iter 40 -p "prompt"</code></pre>
             title: "IM channels",
             body: `
               <p>WebSocket, Telegram, Slack, Discord, Matrix, WhatsApp, Signal, QQ/NapCat, WeChat/WeCom, Feishu/Lark, DingTalk, Microsoft Teams, email and Mochat run the same sessions. Configure and start them from Settings → IM Channels, or with <code>vibe-trading channels status | start | stop</code>. A sender who is not on a channel's <code>allow_from</code> list gets a pairing code in a direct message and is ignored until you approve it with <code>vibe-trading channels pairing approve</code>.</p>
+              <p>An IM session attaches to a research project only when asked to. In a group chat everyone shares one session, so an attached project applies to the whole chat.</p>
             `
           },
           {
@@ -992,6 +995,8 @@ vibe-trading playbook create premarket-brief</code></pre>
                   <tr><td><code>POST /swarm/runs</code></td><td>Start a swarm run</td></tr>
                   <tr><td><code>POST /alpha/bench</code></td><td>Start an Alpha Zoo bench</td></tr>
                   <tr><td><code>/scheduled-runs</code></td><td>Scheduled jobs and templates</td></tr>
+                  <tr><td><code>/api/projects</code></td><td>Research projects, ideas, notes, links, evidence refresh and decay scans</td></tr>
+                  <tr><td><code>PUT /sessions/{id}/project</code></td><td>Attach (pinned) or detach a session's research project</td></tr>
                   <tr><td><code>POST /live/halt</code>, <code>POST /live/resume</code></td><td>Kill switch</td></tr>
                 </tbody>
               </table>

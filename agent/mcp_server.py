@@ -20,8 +20,11 @@ etf_holdings / prediction_market / research_papers), read-only finance math and
 market analytics (quantlib_call / cashflow_performance / orderbook_depth /
 sentiment / technical_indicators / get_fundamentals), read-only
 trading-connector reads, swarm orchestration, trade-journal and shadow-account
-analysis. Every exposed tool is read-only or research-only; no order-placing
-or order-cancelling tool is ever surfaced via MCP.
+analysis, and research projects (project / project_write). Every exposed tool
+is read-only or research-only except project_write, which writes only the
+research-project store and its disposable regime-evidence cache (adapt and
+refresh_evidence); no order-placing or order-cancelling tool is ever surfaced
+via MCP.
 
 Usage:
     python mcp_server.py                    # stdio transport (default)
@@ -66,7 +69,7 @@ from dataclasses import replace
 from threading import Lock
 from importlib import import_module
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Callable
 
 # Ensure agent/ is on sys.path
 AGENT_DIR = Path(__file__).resolve().parent
@@ -1601,6 +1604,148 @@ def list_backtest_runs(scope: str = "all", run_id: str = "", limit: int = 5, off
     return registry.execute(
         "list_backtest_runs", {"scope": scope, "run_id": run_id or None, "limit": limit, "offset": offset}
     )
+
+
+# ---------------------------------------------------------------------------
+# Research projects (#2518)
+# ---------------------------------------------------------------------------
+
+
+def _project_reply(call: Callable[[], str], name: str) -> str:
+    """Run a project tool call with an honest error envelope.
+
+    A raw exception text can leak internal paths, so the client gets a
+    generic message and the server log keeps the traceback.
+    """
+    try:
+        return call()
+    except Exception:  # noqa: BLE001 - honest error beats a raw traceback
+        logger.exception("research project tool %s failed", name)
+        return json.dumps({"status": "error", "error": "research projects unavailable; see server logs"},
+                          ensure_ascii=False)
+
+
+@mcp.tool
+def project(
+    action: str,
+    target: str | None = None,
+    id: str | None = None,
+    project_id: str | None = None,
+    query: str | None = None,
+    kind: str | None = None,
+    stage: str | None = None,
+    lifecycle: str | None = None,
+    scope: str | None = None,
+    gated: bool | None = None,
+    regime: str | None = None,
+    min_sharpe: float | None = None,
+    min_evidence_quality: str | None = None,
+    min_trades: int | None = None,
+    cost_feasible: bool | None = None,
+    include_stale: bool | None = None,
+    universe: str | None = None,
+    subject: str | None = None,
+    idea_id: str | None = None,
+    goal_id: str | None = None,
+    session_id: str | None = None,
+    run_id: str | None = None,
+    from_revision: int | None = None,
+    to_revision: int | None = None,
+    format: str | None = None,
+    limit: int | None = None,
+    offset: int | None = None,
+) -> str:
+    """Read research projects: ideas with regime evidence, versioned notes and links.
+
+    A project holds ideas (hypotheses, strategies, factors) with their linked
+    runs, bench history and per-regime evidence, plus versioned notes. Idea
+    search is evidence-gated unless gated is false: a strategy whose regime
+    evidence is missing or insufficient is never recommended.
+
+    Args:
+        action: search, get, compare, export or decay_check.
+        target: What search looks for: projects, ideas (default) or notes.
+        id: prj_, idea_ or note_ id (or an alpha_zoo: id) for get, compare, export, decay_check.
+        project_id: Limit a search to one project.
+        query: Text matched against names, titles and note bodies.
+        kind: Idea kind: hypothesis, strategy or factor.
+        stage: Idea stage: exploring, testing, validated, rejected, monitoring.
+        lifecycle: created, benching, active, monitoring, decayed, disabled.
+        scope: Idea search source: all (default), ideas or zoo.
+        gated: Apply the evidence gates (default true).
+        regime: bear_market, bull_market or structural.
+        min_sharpe: Minimum Sharpe in the regime.
+        min_evidence_quality: adequate (default), marginal, insufficient or any.
+        min_trades: Minimum trades in the regime (default 10).
+        cost_feasible: Require a breakeven fee above costs (default true; unknown fails).
+        include_stale: Keep evidence older than 180 days.
+        universe: Universe filter.
+        subject: Note subject filter.
+        idea_id: Notes linked to this idea.
+        goal_id: Notes linked to this goal.
+        session_id: Notes saved in this session.
+        run_id: Notes linked to this run id.
+        from_revision: First revision number (compare, export).
+        to_revision: Last revision number (compare, export).
+        format: json or markdown (compare, export).
+        limit: Maximum results (default 20).
+        offset: Results to skip.
+
+    Returns:
+        JSON envelope.
+    """
+    args = {k: v for k, v in locals().items() if v is not None}
+    from src.tools.project_tool import ProjectTool
+
+    return _project_reply(lambda: ProjectTool().execute(**args), "project")
+
+
+@mcp.tool
+def project_write(
+    action: str,
+    id: str | None = None,
+    name: str | None = None,
+    universe: str | None = None,
+    config: dict[str, Any] | None = None,
+    position_sizing: str | None = None,
+    runs: list[dict[str, Any]] | None = None,
+    manifest_path: str | None = None,
+    evidence_scope: str = "all",
+) -> str:
+    """Adapt a strategy or rebuild regime evidence in the research-project store.
+
+    adapt creates a child strategy idea from a parent whose regime evidence is
+    fresh and sufficient, bound to a new run directory whose backtest records
+    the child's own first bench. refresh_evidence rebuilds the disposable
+    per-regime evidence cache from local run artifacts: give exactly one of
+    manifest_path or runs, or id to use an idea's linked runs. Nothing here
+    places or cancels an order. Saving ideas and notes is left to the app.
+
+    Args:
+        action: adapt or refresh_evidence.
+        id: adapt: the parent strategy idea id; refresh_evidence: an idea whose linked runs are used.
+        name: adapt: the child's name.
+        universe: adapt: the child's universe.
+        config: adapt: backtest config with source, codes and dates.
+        position_sizing: adapt: new position sizing.
+        runs: refresh_evidence: [{strategy_id, run_dir}].
+        manifest_path: refresh_evidence: evidence manifest; give this or runs.
+        evidence_scope: refresh_evidence: strategies replaces the named rows; all (default) rebuilds.
+
+    Returns:
+        JSON envelope.
+    """
+    if action not in ("adapt", "refresh_evidence"):
+        return json.dumps({"status": "error", "error": "action must be adapt or refresh_evidence"})
+    args = {k: v for k, v in locals().items() if v is not None}
+    from src.tools.path_utils import FileRoots
+    from src.tools.project_tool import ProjectWriteTool
+
+    def call() -> str:
+        tool = ProjectWriteTool(roots=FileRoots.from_config(get_env_config().api), source="mcp")
+        return tool.execute(**args)
+
+    return _project_reply(call, "project_write")
 
 
 # ---------------------------------------------------------------------------

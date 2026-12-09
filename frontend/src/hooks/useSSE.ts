@@ -90,7 +90,7 @@ export function useSSE(config?: SSEConfig) {
       "run.started", "run.completed", "run.failed", "run.cancelled",
       "run.usage",
       "swarm.started", "swarm.event",
-      "message.received", "session.created",
+      "message.received", "session.created", "session.project", "project.attached",
       "goal.created", "goal.evidence", "goal.updated",
       "mandate.proposal", "mandate.committed", "scheduled_research.proposal", "live.halted", "live.resumed", "live.action",
       "heartbeat", "done",

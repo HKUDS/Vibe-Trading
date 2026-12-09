@@ -17,7 +17,9 @@ or default-enabled updater exists.
 ## Assets
 
 - The per-launch API authentication secret.
-- Local Vibe-Trading sessions, reports, configuration, and research data.
+- Local Vibe-Trading sessions, reports, configuration, and research data,
+  including research projects (`~/.vibe-trading/projects/`), which the
+  authenticated API can read and write.
 - Any credentials already present in the environment inherited by the Python
   process.
 - LLM, Tushare, and Gildata credentials managed by the desktop host.

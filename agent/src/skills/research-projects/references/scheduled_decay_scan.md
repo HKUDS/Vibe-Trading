@@ -6,6 +6,10 @@ Periodic decay scanning ensures that factor performance degradation is detected 
 
 Each scheduled fire creates a fresh agent session that runs the configured prompt through the standard tool registry. The agent calls `project_write` action `scan`, evaluates decay signals against the thresholds defined in `decay_thresholds.md`, applies warranted state transitions, and produces a summary report.
 
+No built-in job scans for decay: the user creates this job. Give it a `project_id` to keep the scan inside one research project: each fire's session is then attached to that project and pinned, the scan defaults to it, and each finished briefing is saved as a new revision of the job's note in the project.
+
+The scan never runs a backtest. For new readings, the prompt should first re-bench each idea with a backtest whose `config.json` carries its `idea_id` and `"bench_type": "periodic"`, then run the scan.
+
 ## Configuration
 
 ### Enable the scheduler
@@ -24,8 +28,9 @@ Without this flag, the `/scheduled-runs` endpoints still record jobs but nothing
 curl -X POST http://localhost:8899/scheduled-runs \
   -H "Content-Type: application/json" \
   -d '{
-    "prompt": "Run a decay scan on all active factors in the CSI300 universe. For any factors showing decay signals, generate a summary report.",
+    "prompt": "Re-bench the active factors of this project in the CSI300 universe with periodic backtests, then run a decay scan. For any factors showing decay signals, generate a summary report.",
     "schedule": "0 2 * * 1",
+    "project_id": "prj_5b0e9a41c2d7",
     "config": {}
   }'
 ```
@@ -162,7 +167,7 @@ POST /scheduled-runs
     [PENDING] --(executor tick, is_due=true)--> [RUNNING]
         |                                           |
         |                              dispatch success: [COMPLETED]
-        |                              dispatch failure: [FAILED]
+        |                              dispatch failure: retried; [FAILED] at the limit
         |                                           |
         |                              next_run_at advanced, re-enters
         |                              PENDING for the next fire
@@ -173,4 +178,4 @@ POST /scheduled-runs
     [CANCELLED] (terminal, never re-dispatched)
 ```
 
-Failed jobs are terminal. To retry, create a new job with the same prompt and schedule.
+A failed dispatch is retried with capped exponential backoff (`VIBE_TRADING_SCHEDULER_RETRY_BASE_DELAY_MS`, `VIBE_TRADING_SCHEDULER_RETRY_MAX_DELAY_MS`); the job becomes FAILED, and terminal, only after `VIBE_TRADING_SCHEDULER_MAX_CONSECUTIVE_FAILURES` consecutive failures (default 3). COMPLETED means the run was dispatched, not that the scan succeeded: check the run's report.

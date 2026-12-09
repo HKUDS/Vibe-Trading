@@ -300,3 +300,47 @@ def session_state_project(session_id: str, sessions_dir: Path) -> dict[str, Any]
         if item.type == "state" and "project" in item.data:
             value = item.data["project"]
     return value if isinstance(value, dict) and value.get("id") else None
+
+
+def pin_offline(session_id: str, project_id: str | None, sessions_dir: Path) -> dict[str, Any] | None:
+    """Attach (pinned) or detach a session from a process with no session service: the CLI.
+
+    It appends the same state item ``SessionService.set_project`` writes. It
+    sees only the session record on disk, so it refuses while the session's
+    last attempt is still pending or running; an API server in another
+    process attaches through ``PUT /sessions/{id}/project`` instead.
+
+    Args:
+        session_id: Session to change.
+        project_id: Project to attach, or None to detach.
+        sessions_dir: Session store root.
+
+    Returns:
+        The new ``project`` state value (None when detached).
+
+    Raises:
+        ValueError: If the session or the project does not exist.
+        ProjectRefused: While a turn of the session is pending or running.
+    """
+    import uuid
+
+    from src.projects.shared import get_store
+    from src.session.store import SessionStore
+
+    store = SessionStore(base_dir=Path(sessions_dir))
+    session = store.get_session(session_id)
+    if session is None:
+        raise ValueError(f"Session {session_id} not found")
+    if session.last_attempt_id:
+        attempt = store.get_attempt(session_id, session.last_attempt_id)
+        status = getattr(getattr(attempt, "status", None), "value", getattr(attempt, "status", None))
+        if status in ("pending", "running"):
+            raise ProjectRefused("a turn of this session is running; change the project when it finishes")
+    value = None
+    if project_id is not None:
+        record = get_store().get_project(project_id)
+        if record is None:
+            raise ValueError(f"Project {project_id} not found")
+        value = {"id": record.project_id, "pinned": True, "summary_digest": None, "summary_turn": None}
+    store.thread_log(session_id).append("state", f"project-{uuid.uuid4().hex[:12]}", project=value)
+    return value

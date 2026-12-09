@@ -42,6 +42,14 @@ import { ModelRuntimeBar } from "@/components/chat/ModelRuntimeBar";
 import { ThinkingTimeline } from "@/components/chat/ThinkingTimeline";
 import { ConversationTimeline } from "@/components/chat/ConversationTimeline";
 import { ActivityLine } from "@/components/chat/ActivityLine";
+import { ProjectAttachControl } from "@/components/chat/ProjectAttachControl";
+import {
+  ProjectAttachedLine,
+  parseProjectAttached,
+  projectChangesFromThread,
+  sameProjectChange,
+  type ProjectAttachedEvent,
+} from "@/components/chat/ProjectAttachedLine";
 import { LlmUsageCounter } from "@/components/chat/LlmUsageCounter";
 import { MandateProposalCard } from "@/components/chat/MandateProposalCard";
 import { ScheduledResearchProposalCard } from "@/components/chat/ScheduledResearchProposalCard";
@@ -178,7 +186,26 @@ interface ScheduledProposalItem {
   timestamp: number;
   proposal: ScheduledResearchProposal;
 }
-type LiveItem = ProposalItem | ScheduledProposalItem | LiveActionItem;
+interface ProjectAttachedItem {
+  kind: "project_attached";
+  timestamp: number;
+  event: ProjectAttachedEvent;
+}
+type LiveItem = ProposalItem | ScheduledProposalItem | LiveActionItem | ProjectAttachedItem;
+
+function projectAttachedKey(event: ProjectAttachedEvent): string {
+  return [event.turn_id ?? "", event.reason, event.from ?? "", event.to ?? ""].join(":");
+}
+
+/** One chat line per attach change, whether it arrived live, from history, or both. */
+function withProjectLines(items: LiveItem[], lines: Array<{ timestamp: number; event: ProjectAttachedEvent }>): LiveItem[] {
+  const added = lines.filter((line) => !items.some(
+    (item) => item.kind === "project_attached" && sameProjectChange(item.event, line.event),
+  ));
+  return added.length
+    ? [...items, ...added.map((line): LiveItem => ({ kind: "project_attached", ...line }))]
+    : items;
+}
 
 function isCriterionStatusMet(status: string): boolean {
   return !["", "pending", "open", "unsatisfied"].includes(status.toLowerCase());
@@ -255,6 +282,8 @@ export function Agent() {
 
   /* Connector runtime channel state (SPEC Consent §1/§4/§5) */
   const [liveItems, setLiveItems] = useState<LiveItem[]>([]);
+  // Bumped when the stream reports an attach change, so the project control refetches.
+  const [projectRefresh, setProjectRefresh] = useState(0);
   const [visibleRowCount, setVisibleRowCount] = useState(TIMELINE_WINDOW_SIZE);
   const visibleRowsSessionRef = useRef<string | null>(null);
   const [llmSettings, setLlmSettings] = useState<LLMSettings | null>(null);
@@ -545,6 +574,7 @@ export function Agent() {
         [...previewIds].map(async (runId) => [runId, await api.getRunPreview(runId).catch(() => null)] as const),
       );
       const previews = new Map(previewEntries);
+      const projectLines = projectChangesFromThread(thread.items);
       let latestRuntimeIdentity: RuntimeIdentity | null = null;
       for (const item of thread.items) {
         if (item.type === "turn_start" && (item.provider || item.model)) {
@@ -584,6 +614,7 @@ export function Agent() {
         return { turnMeta };
       });
       act().updateThread((view) => mergeThreadPage(view, thread, Date.now()));
+      if (projectLines.length) setLiveItems((items) => withProjectLines(items, projectLines));
       if (pending) {
         act().updateThread((view) => withPendingInputs(view, pending.items ?? []));
       }
@@ -1027,6 +1058,22 @@ export function Agent() {
         setLiveItems((items) => [...items, { kind: "live_action", timestamp: Date.now(), action }]);
         liveRuntimeRef.current?.handleLiveAction(action);
         scrollToBottom();
+      },
+
+      "project.attached": (d) => {
+        touch();
+        const event = parseProjectAttached(d);
+        if (!event) return;
+        // Sort the line right after the tool result the frame follows.
+        const last = act().messages.reduce((latest, message) => Math.max(latest, message.timestamp), 0);
+        setLiveItems((items) => withProjectLines(items, [{ timestamp: last ? last + 0.5 : Date.now(), event }]));
+        setProjectRefresh((value) => value + 1);
+        scrollToBottom();
+      },
+
+      "session.project": () => {
+        touch();
+        setProjectRefresh((value) => value + 1);
       },
 
       heartbeat: () => {},
@@ -1572,7 +1619,9 @@ export function Agent() {
         ? `${sessionId ?? "draft"}_lp_${item.proposal.proposal_id}`
         : item.kind === "scheduled_proposal"
           ? `${sessionId ?? "draft"}_srp_${item.proposal.proposal_id}`
-          : `${sessionId ?? "draft"}_la_${item.action.audit_id || item.timestamp}`;
+          : item.kind === "project_attached"
+            ? `${sessionId ?? "draft"}_pa_${projectAttachedKey(item.event)}_${item.timestamp}`
+            : `${sessionId ?? "draft"}_la_${item.action.audit_id || item.timestamp}`;
       rows.push({ sort: item.timestamp, render: "live", item, key });
     }
     return rows.sort((a, b) => a.sort - b.sort);
@@ -1619,7 +1668,8 @@ export function Agent() {
         onClearSelection={clearSessionModel}
       />
       {sessionId && (
-        <div className="flex justify-end border-b border-border/40 px-6 py-1">
+        <div className="flex items-center justify-between gap-3 border-b border-border/40 px-6 py-1">
+          <ProjectAttachControl sessionId={sessionId} refreshKey={projectRefresh} />
           <button
             type="button"
             onClick={() => void compactSession()}
@@ -1704,6 +1754,13 @@ export function Agent() {
                 return (
                   <div key={row.key} className={shouldAnimate ? "msg-enter" : undefined}>
                     <ScheduledResearchProposalCard proposal={row.item.proposal} />
+                  </div>
+                );
+              }
+              if (row.item.kind === "project_attached") {
+                return (
+                  <div key={row.key} className={shouldAnimate ? "msg-enter" : undefined}>
+                    <ProjectAttachedLine event={row.item.event} />
                   </div>
                 );
               }
@@ -1832,7 +1889,8 @@ export function Agent() {
           <LiveRuntimePanel
             ref={liveRuntimeRef}
             sessionId={sessionId}
-            hasLiveItems={liveItems.length > 0}
+            // Project lines are research context, not live-trading activity.
+            hasLiveItems={liveItems.some((item) => item.kind !== "project_attached")}
           >
             <Composer
               ref={composerRef}

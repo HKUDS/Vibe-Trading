@@ -382,6 +382,7 @@ vibe-trading --trace RUN_ID    # 回放智能体的每一步</code></pre>
                 <li><strong>持久记忆</strong>存在 <code>~/.vibe-trading/memory/</code>，跨会话保留偏好和结论（<code>/memory</code>、<code>vibe-trading memory</code>）。</li>
                 <li>用 <code>/search</code> 全文<strong>搜索</strong>所有历史会话；用 <code>/history</code> 恢复其中一个。</li>
                 <li><strong>研究目标</strong>（<code>/goal</code>）跨多次运行保存一个较大的研究问题、它的证据和进度。</li>
+                <li><strong>研究项目</strong>跨会话保存想法（假设、策略、因子）、带日期的笔记及其依据的运行，存放在 <code>~/.vibe-trading/projects/</code>。在网页对话和交互式 CLI 里，第一次研究保存会把会话关联到对应项目；你也可以自己关联或解除关联，这样会锁定关联（<code>vibe-trading project attach</code>、<code>--project</code>）。已保存的记录是以前的工作，不是新回答的证据；只有充分且新鲜的市场状态证据才会让已存策略被推荐。</li>
                 <li>可安全重启：被重启打断的运行会记录为"已中断"，并保留已经输出的文字。</li>
               </ul>
             `
@@ -659,7 +660,7 @@ vibe-trading run -p "分析我的交易行为，提炼我的影子策略，并�
             id: "library",
             title: "技能库",
             body: `
-              <p>共 87 个技能，分 9 类：</p>
+              <p>共 86 个技能，分 9 类：</p>
               <table>
                 <thead><tr><th>类别</th><th>数量</th></tr></thead>
                 <tbody>
@@ -670,7 +671,7 @@ vibe-trading run -p "分析我的交易行为，提炼我的影子策略，并�
                   <tr><td>资产类别</td><td>9</td></tr>
                   <tr><td>资金流</td><td>8</td></tr>
                   <tr><td>加密货币</td><td>6</td></tr>
-                  <tr><td>研究</td><td>3</td></tr>
+                  <tr><td>研究</td><td>2</td></tr>
                   <tr><td>风险分析</td><td>1</td></tr>
                 </tbody>
               </table>
@@ -845,9 +846,8 @@ vibe-trading connector check</code></pre>
                   <tr><td><code>connector</code></td><td>券商连接器配置档与连接</td></tr>
                   <tr><td><code>portfolio</code></td><td>只读的多券商持仓</td></tr>
                   <tr><td><code>alpha</code></td><td>Alpha Zoo：<code>list</code>、<code>show</code>、<code>bench</code>、<code>compare</code>、<code>export-manifest</code></td></tr>
-                  <tr><td><code>hypothesis</code></td><td>假设登记簿：<code>list</code>、<code>show</code>、<code>invalidate</code></td></tr>
                   <tr><td><code>playbook</code></td><td>定时研究模板</td></tr>
-                  <tr><td><code>strategy-evidence</code></td><td>根据回测运行刷新策略证据</td></tr>
+                  <tr><td><code>project</code></td><td>研究项目：<code>list</code>、<code>show</code>、<code>search</code>、<code>create</code>、<code>archive</code>、<code>note</code>、<code>link</code>、<code>refresh</code>、<code>adapt</code>、<code>scan</code>、<code>enable</code>、<code>disable</code>、<code>attach</code>、<code>detach</code></td></tr>
                 </tbody>
               </table>
             `
@@ -863,6 +863,7 @@ vibe-trading --continue RUN_ID "追问"
 vibe-trading --upload report.pdf
 vibe-trading --list                 # 运行列表；另有 --show、--code、--pine、--trace RUN_ID
 vibe-trading --sessions             # 会话列表；--session-chat SESSION_ID 继续某个会话
+vibe-trading --project PROJECT_ID -p "指令"     # 在研究项目中工作（锁定关联）；--continue、--session-chat 同样可用
 vibe-trading --skills
 vibe-trading --max-iter 40 -p "指令"</code></pre>
             `
@@ -896,7 +897,7 @@ vibe-trading --max-iter 40 -p "指令"</code></pre>
         id: "reference/mcp-server",
         title: "MCP 服务",
         description: "把 Vibe-Trading 的工具提供给 Claude Desktop、Cursor、OpenClaw 等 MCP 客户端。",
-        lead: "vibe-trading-mcp 作为 MCP 客户端的 stdio 子进程运行，提供 86 个工具。研究类工具不需要模型 key；run_swarm 需要。",
+        lead: "vibe-trading-mcp 作为 MCP 客户端的 stdio 子进程运行，提供 83 个工具。研究类工具不需要模型 key；run_swarm 需要。",
         sections: [
           {
             id: "config",
@@ -921,7 +922,7 @@ vibe-trading --max-iter 40 -p "指令"</code></pre>
                 <li><strong>研究</strong>：技能、研究目标、网页搜索、网址与文档阅读、文件读写。</li>
                 <li><strong>行情</strong>：<code>get_market_data</code>，以及 22 个基本面与资金流工具。</li>
                 <li><strong>分析</strong>：回测、因子分析、Alpha Zoo、期权、形态识别、技术指标、情绪、盘口深度、quantlib 函数、现金流业绩。</li>
-                <li><strong>策略</strong>：列出、查询和刷新策略证据。</li>
+                <li><strong>研究项目</strong>：<code>project</code> 搜索想法及其市场状态证据、读取带版本的笔记；<code>project_write</code> 只用于改编策略或重建其市场状态证据。</li>
                 <li><strong>券商</strong>：<code>trading_connections</code>、<code>trading_check</code>、账户、持仓、订单、报价和历史——只读。</li>
                 <li><strong>团队与运行</strong>：预设、<code>run_swarm</code>、状态、结果、重试。</li>
                 <li><strong>影子账户</strong>：交割单分析、规则提炼、影子回测、报告。</li>
@@ -947,7 +948,8 @@ vibe-trading --max-iter 40 -p "指令"</code></pre>
                 <li><strong>持仓</strong>——汇总各券商连接的只读持仓。</li>
                 <li><strong>Alpha Zoo</strong>——浏览、评测和对比因子。</li>
                 <li><strong>期权</strong>实验室与<strong>相关性</strong>状态。</li>
-                <li><strong>定时</strong>——周期性研究任务。</li>
+                <li><strong>项目</strong>——研究项目及其想法、市场状态证据、带版本的笔记和关联的运行。</li>
+                <li><strong>定时</strong>——周期性研究任务，可指定在某个研究项目中运行。</li>
                 <li><strong>设置</strong>——模型、数据源、IM 渠道和 API key。</li>
               </ul>
             `
@@ -964,6 +966,7 @@ vibe-trading --max-iter 40 -p "指令"</code></pre>
             title: "IM 渠道",
             body: `
               <p>WebSocket、Telegram、Slack、Discord、Matrix、WhatsApp、Signal、QQ/NapCat、微信/企业微信、飞书/Lark、钉钉、Microsoft Teams、邮件和 Mochat 共用同一套会话。在设置 → IM 渠道里配置和启动，或使用 <code>vibe-trading channels status | start | stop</code>。不在渠道 <code>allow_from</code> 名单里的发送者会在私聊里收到一个配对码，在你用 <code>vibe-trading channels pairing approve</code> 批准之前，其消息都会被忽略。</p>
+              <p>IM 会话只有在明确要求时才关联研究项目。群聊里所有人共用一个会话，因此关联的项目对整个群聊生效。</p>
             `
           },
           {
@@ -991,6 +994,8 @@ vibe-trading playbook create premarket-brief</code></pre>
                   <tr><td><code>POST /swarm/runs</code></td><td>启动团队运行</td></tr>
                   <tr><td><code>POST /alpha/bench</code></td><td>启动 Alpha Zoo 评测</td></tr>
                   <tr><td><code>/scheduled-runs</code></td><td>定时任务与模板</td></tr>
+                  <tr><td><code>/api/projects</code></td><td>研究项目、想法、笔记、关联、证据刷新与衰减扫描</td></tr>
+                  <tr><td><code>PUT /sessions/{id}/project</code></td><td>为会话关联（锁定）或解除研究项目</td></tr>
                   <tr><td><code>POST /live/halt</code>、<code>POST /live/resume</code></td><td>紧急停止</td></tr>
                 </tbody>
               </table>

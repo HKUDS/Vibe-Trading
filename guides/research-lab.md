@@ -10,6 +10,12 @@ Costs and parameter studies reuse a completed backtest's exported inputs and
 strategy. Saved fundamental and event columns are replayed without refreshing
 them. No model, live broker or price-provider call is part of a study.
 
+A study records no chat session. When its source run is linked to a
+[research project](research.md#research-projects), the finished study is linked
+to the same projects, and the report and Run Detail show which projects those
+are (`GET /api/projects/linked?study_id=...`). Studies of unlinked runs still
+launch here.
+
 ## Reusable inputs and execution costs
 
 Run a backtest first, then select its saved run. Its run-card manifest must

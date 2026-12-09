@@ -101,6 +101,7 @@ def main(argv: list[str] | None = None) -> int:
             max_iter=args.run_max_iter,
             json_mode=args.run_json,
             no_rich=args.run_no_rich,
+            project=args.run_project,
         )
     if args.command == "list":
         return execution._coerce_exit_code(inspection.cmd_list(args.list_limit))
@@ -117,6 +118,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "alpha":
         from src.factors.cli_handlers import dispatch as _alpha_dispatch
         return execution._coerce_exit_code(_alpha_dispatch(args))
+    if args.command == "project":
+        from cli.commands.project import dispatch as _project_dispatch
+        return execution._coerce_exit_code(_project_dispatch(args))
     if args.command == "research-lab":
         from src.research_lab.cli import dispatch as _research_lab_dispatch
         return execution._coerce_exit_code(_research_lab_dispatch(args))
@@ -186,7 +190,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "sessions" and args.sessions_command == "migrate":
         return execution._coerce_exit_code(sessions.cmd_migrate_sessions())
     if args.session_chat:
-        return execution._coerce_exit_code(sessions.cmd_session_chat(args.session_chat, args.max_iter))
+        return execution._coerce_exit_code(
+            sessions.cmd_session_chat(args.session_chat, args.max_iter, project=args.project))
     if args.upload:
         return execution._coerce_exit_code(sessions.cmd_upload(args.upload))
     if args.chat:
@@ -194,7 +199,9 @@ def main(argv: list[str] | None = None) -> int:
 
         return execution._coerce_exit_code(_interactive_loop(args.max_iter))
     if args.cont:
-        return execution._coerce_exit_code(execution.cmd_continue(args.cont[0], args.cont[1], args.max_iter, json_mode=args.json, no_rich=args.no_rich))
+        return execution._coerce_exit_code(execution.cmd_continue(
+            args.cont[0], args.cont[1], args.max_iter, json_mode=args.json, no_rich=args.no_rich,
+            project=args.project))
 
     # No flags and no subcommand: check for a prompt, otherwise enter interactive mode.
     if args.prompt or args.prompt_file or not common.sys.stdin.isatty():
@@ -204,7 +211,11 @@ def main(argv: list[str] | None = None) -> int:
             max_iter=args.max_iter,
             json_mode=args.json,
             no_rich=args.no_rich,
+            project=args.project,
         )
+    if args.project:
+        common.console.print("[red]--project needs a prompt, run, --continue or --session-chat[/red]")
+        return common.EXIT_USAGE_ERROR
 
     # Default: interactive mode
     from cli.main import _interactive_loop

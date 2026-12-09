@@ -206,7 +206,7 @@ Vibe-Trading convierte preguntas financieras en informes, pruebas históricas ej
 | Agregar cuentas y comparar pesos | Abre `/portfolio` para ver posiciones y cambios de asignación. [Brókeres compatibles](#compatibilidad-por-bróker) |
 | Explorar opciones y correlaciones | Usa `/options` para pagos y griegas de varias patas, o `/correlation` para identificar regímenes de mercado. |
 | Coordinar investigaciones | Inicia un [equipo Swarm](guides/research.md#swarm-workflows) o programa un informe en `/scheduled`. |
-| Recuperar la evidencia | Busca [investigaciones con historial](guides/research.md#versioned-research-artifacts) por fecha en `/research-artifacts`, compara dos revisiones y exporta la serie completa o una comparación seleccionada como JSON o Markdown. |
+| Guardar la investigación en un proyecto | Abre `/projects` para ver las ideas, notas fechadas y ejecuciones que una pregunta de investigación ha reunido entre sesiones, compara revisiones de notas y expórtalas como JSON o Markdown. Un chat web o de la CLI se une al proyecto en el que guarda por primera vez; puedes vincularlo o desvincularlo desde el chat web o con `vibe-trading project attach`. [Proyectos de investigación](guides/research.md#research-projects) |
 
 ## ⚡ Ejemplo rápido
 
@@ -227,7 +227,7 @@ Abre **Run Detail** para comparar ambas estrategias, revisar las operaciones dur
 | Obtener datos | Descarga las velas históricas de BTC-USDT y verifica su procedencia y sus fechas. |
 | Ejecutar | Escribe y prueba la estrategia. El directorio de ejecución guarda la estrategia, las operaciones y la curva de capital. |
 | Validar | Compara con comprar y mantener. Revisa rotación, caída máxima y avisos de validación junto con la rentabilidad. |
-| Revisar | Reabre la ejecución o cambia los parámetros. También puedes guardar una conclusión fechada y revisarla cuando aparezca nueva evidencia. |
+| Revisar | Reabre la ejecución o cambia los parámetros. Guarda la conclusión en un proyecto de investigación y revísala cuando aparezca nueva evidencia. |
 
 ## 📡 Fuentes de datos y alternativas
 
@@ -261,7 +261,7 @@ También puedes elegir una fuente. Instala `vibe-trading-ai[ashare]` para consul
 | Motores de backtesting | Modela límites de precio de acciones A, financiación cripto y márgenes de futuros. Comparte capital entre mercados y revisa cada ejecución. |
 | Laboratorio de opciones | Construye spreads pata a pata. Compara el pago al vencimiento con las griegas y varía el precio al contado y la volatilidad implícita. Exporta la solicitud y el resultado exactos del análisis como JSON o toda la cuadrícula de vencimiento y escenarios como CSV. La herramienta `options_strategy_compare` del agente/MCP compara hasta cuatro estrategias en una misma cuadrícula de precio al contado/IV y muestra el P&L relativo a la estrategia base. |
 | Riesgo de cartera | Analiza caídas, VaR y pérdida esperada en la cola. Separa asignación y selección con la atribución de Brinson y observa cambios en la correlación. |
-| Seguimiento de estrategias | Registra una estrategia con su evidencia y sigue la evolución del ratio de Sharpe o del coeficiente de información del factor. |
+| Seguimiento de estrategias | Guarda una estrategia o un factor como idea en un proyecto de investigación. Los backtests etiquetados con su id forman su historial de mediciones, un análisis de deterioro avisa si caen el ratio de Sharpe o el coeficiente de información, y una estrategia guardada solo se recomienda con evidencia por régimen suficiente y reciente. |
 
 ### Cuentas y operativa
 
@@ -278,7 +278,7 @@ También puedes elegir una fuente. Instala `vibe-trading-ai[ashare]` para consul
 |---|---|
 | Swarm | Convoca un comité alcista y bajista o un equipo cuantitativo y lee sus informes. |
 | Informes programados | Elige un informe de apertura, un seguimiento de resultados o una revisión de cartera. Programa el envío a Slack, Telegram o correo configurados. |
-| Historial de análisis | Busca sesiones y reabre ejecuciones. También puedes guardar conclusiones fechadas con evidencia y comparar revisiones de una tesis. |
+| Historial de análisis | Busca sesiones y reabre ejecuciones. Guarda conclusiones fechadas con su evidencia en un proyecto de investigación y compara revisiones de una tesis. |
 | Registro de ejecución | Consulta los datos, el modelo, el registro y las referencias de las métricas. Reabre operaciones y curva de capital para comprobar una cifra. |
 
 ### Compatibilidad por bróker
@@ -371,7 +371,7 @@ Abre la terminal con `vibe-trading` y escribe `/help` para ver los comandos.
 | `/show <run-id>` | Ver una ejecución guardada. |
 | `/pine` | Exportar la estrategia como indicador de Pine Script. |
 
-Desde el shell, `vibe-trading alpha list` enumera las bibliotecas de factores y `vibe-trading playbook list` las plantillas de investigación periódica.
+Desde el shell, `vibe-trading alpha list` enumera las bibliotecas de factores, `vibe-trading playbook list` las plantillas de investigación periódica y `vibe-trading project list` tus proyectos de investigación.
 
 ## 💡 Ejemplos
 
@@ -444,7 +444,7 @@ Vibe-Trading forma parte del ecosistema de agentes de **[HKUDS](https://github.c
 | Área | Disponible | Próximo |
 |---|---|---|
 | Simulación | Las cuentas diarias conservan efectivo, ejecuciones y valor liquidativo entre sesiones. Una simulación aparte reproduce una sesión de acciones A en pasos de cinco minutos. | Ejecución opcional limitada por la cuota del volumen negociado ([#2128](https://github.com/HKUDS/Vibe-Trading/pull/2128), borrador). |
-| Investigación | Las fichas guardan métricas y evidencia del backtest. Las investigaciones fechadas conservan su historial de revisiones y se pueden buscar. | Datos financieros estructurados en las investigaciones guardadas ([#2164](https://github.com/HKUDS/Vibe-Trading/pull/2164), en revisión). |
+| Investigación | Las fichas guardan métricas y evidencia del backtest. Los proyectos de investigación conservan entre sesiones ideas, notas versionadas (incluidos datos financieros estructurados) y las ejecuciones en que se basan. | Evidencia por régimen de las etapas de muestra reservada, sombra y real; hoy solo se calcula evidencia de backtest. |
 | Opciones | Pagos multipata, griegas y escenarios de precio al contado × IV. | Cuadrícula interactiva de volatilidad implícita en `/options`. |
 
 ## Cita

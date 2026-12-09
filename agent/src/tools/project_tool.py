@@ -458,16 +458,28 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
         default_session_id: str | None = None,
         event_callback: Callable[[str, dict[str, Any]], None] | None = None,
         store: Any = None,
+        source: str = "agent",
     ) -> None:
         """Bind the tool to the host's roots and session.
 
         Args:
             roots: File roots the host authorizes.
             default_session_id: Session the tool writes for.
-            event_callback: Host event sink; receives ``project.attached`` when a call changes the attach.
+            event_callback: Host event sink (accepted like every session-bound tool; unused).
             store: Project store (tests); the shared store when None.
+            source: Author of every write: ``agent`` for the model, ``user`` for
+                the REST routes and the CLI, ``mcp`` for an MCP client. Only
+                ``user`` may overwrite a user-owned entry.
+
+        Raises:
+            ValueError: For another source.
         """
+        from src.projects.models import SOURCES
+
+        if source not in SOURCES:
+            raise ValueError(f"source must be one of {', '.join(SOURCES)}")
         super().__init__(roots=roots)
+        self.source = source
         self.default_session_id = default_session_id
         self.event_callback = event_callback
         self._store = store
@@ -527,7 +539,8 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
         if turn is not None:
             change = turn.after_save(project_id)
             if change is not None:
-                reply["session_project"] = self._announce(change)
+                # First, so a reply cut by the tool-result cap still carries it.
+                reply = {"session_project": self._announce(change), **reply}
         return _ok(**reply)
 
     def _target_project(self, kwargs: dict[str, Any]) -> str:
@@ -554,29 +567,29 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
             turn.check_target(project_id)
 
     def _announce(self, change: dict[str, Any]) -> dict[str, Any]:
-        """Describe an attach change for the reply and the host's event sink."""
+        """Describe an attach change for the tool reply.
+
+        The chat learns of it from the reply: the session stream relays a
+        ``project_write`` result carrying ``session_project`` as a
+        ``project.attached`` frame (``api/session_reads.py``), live and on replay.
+        """
         project = self.store.get_project(change["to"]) if change.get("to") else None
         payload = {**change, "name": project.name if project is not None else None}
         payload["message"] = (f"saved to project {project.name} ({project.project_id})" if change["reason"] == "save"
                               else f"attached project {project.name}" if project is not None else "detached")
-        if self.event_callback is not None:
-            try:
-                self.event_callback("project.attached", payload)
-            except Exception:  # noqa: BLE001 - an event sink must never fail a write
-                pass
         return payload
 
     def _save_project(self, kwargs: dict[str, Any]) -> tuple[dict[str, Any], str]:
         item_id = _text(kwargs, "id")
         if item_id:
             self._check_target(item_id)
-            project = self.store.update_project(item_id, name=_text(kwargs, "name"),
+            project = self.store.update_project(item_id, source=self.source, name=_text(kwargs, "name"),
                                                 question=_text(kwargs, "question"))
             return {"project": asdict(project), "created": False}, project.project_id
         turn = _turn()
         if turn is not None and turn.pinned:
             turn.check_target("")
-        project = self.store.create_project(_text(kwargs, "name") or "", _text(kwargs, "question") or "",
+        project = self.store.create_project(_text(kwargs, "name") or "", _text(kwargs, "question") or "", source=self.source,
                                             session_id=_session_id(self.default_session_id), turn_id=_turn_id())
         return {"project": asdict(project), "created": True}, project.project_id
 
@@ -641,12 +654,12 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
             if kwargs.get("title") is not None:
                 values["title"] = _text(kwargs, "title")
             self._check_target(self._owner_project(item_id))
-            idea = self.store.update_idea(item_id, **values)
+            idea = self.store.update_idea(item_id, source=self.source, **values)
             return {"idea": idea.to_dict(), "created": False}, idea.project_id
         project_id = self._target_project(kwargs)
         self._check_target(project_id)
         kind = kwargs.get("kind") or "hypothesis"
-        idea = self.store.create_idea(project_id, kind=kind, title=_text(kwargs, "title") or "",
+        idea = self.store.create_idea(project_id, source=self.source, kind=kind, title=_text(kwargs, "title") or "",
                                       session_id=_session_id(self.default_session_id), turn_id=_turn_id(),
                                       **values)
         return {"idea": idea.to_dict(), "created": True}, idea.project_id
@@ -678,6 +691,7 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
         project_id = self._owner_project(note_id) if note_id else self._target_project(kwargs)
         self._check_target(project_id)
         revision, created = self.store.save_note(
+            source=self.source,
             content=body,
             data_as_of=str(kwargs.get("data_as_of") or ""),
             project_id=None if note_id else project_id,
@@ -771,7 +785,7 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
             run_path = safe_run_dir(raw, roots=self.roots)
             self._check_producer(run_path, session_id)
             attrs = self._run_attrs(run_path, spec, warnings)
-            edge, added = self.store.add_edge(project_id, kind="run", src=item_id,
+            edge, added = self.store.add_edge(project_id, source=self.source, kind="run", src=item_id,
                                               dst=to_ref(run_path, file_roots=self.roots).to_dict(),
                                               attrs=attrs, session_id=session_id, turn_id=_turn_id())
             linked.append({"edge_id": edge.edge_id, "kind": "run", "dst": edge.dst, "added": added,
@@ -779,13 +793,13 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
                            **({"validation": attrs["validation"]} if "validation" in attrs else {})})
         symbol = _text(kwargs, "thesis_symbol")
         if symbol:
-            edge, added = self.store.add_edge(project_id, kind="thesis", src=project_id,
+            edge, added = self.store.add_edge(project_id, source=self.source, kind="thesis", src=project_id,
                                               dst=f"memory:thesis/{symbol.upper()}", session_id=session_id,
                                               turn_id=_turn_id())
             linked.append({"edge_id": edge.edge_id, "kind": "thesis", "dst": edge.dst, "added": added})
         goal_id = _text(kwargs, "goal_id")
         if goal_id:
-            edge, added = self.store.add_edge(project_id, kind="goal", src=goal_id, dst=item_id,
+            edge, added = self.store.add_edge(project_id, source=self.source, kind="goal", src=goal_id, dst=item_id,
                                               session_id=session_id, turn_id=_turn_id())
             linked.append({"edge_id": edge.edge_id, "kind": "goal", "src": goal_id, "added": added})
         if not linked:
@@ -857,7 +871,8 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
             universe=str(kwargs.get("universe") or ""),
             config=kwargs.get("config"),
             position_sizing=kwargs.get("position_sizing"),
-            store=IdeaArtifacts(self.store, session_id=_session_id(self.default_session_id), turn_id=_turn_id()),
+            store=IdeaArtifacts(self.store, source=self.source, session_id=_session_id(self.default_session_id),
+                                turn_id=_turn_id()),
             evidence_store=self._evidence_store(),
         )
         return json.dumps(result, ensure_ascii=False, default=str)
@@ -897,7 +912,7 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
         idea_id = _text(kwargs, "id") or ""
         if idea_id:
             self._check_target(self._owner_project(idea_id))
-        idea = self.store.set_lifecycle(idea_id, lifecycle, reason=_text(kwargs, "reason"))
+        idea = self.store.set_lifecycle(idea_id, lifecycle, source=self.source, reason=_text(kwargs, "reason"))
         return _ok(idea=idea.to_dict())
 
     def _enable(self, kwargs: dict[str, Any]) -> str:

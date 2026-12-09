@@ -10,6 +10,7 @@ vibe-trading run -p "..."  # single run
 vibe-trading serve         # API server
 vibe-trading alpha list    # browse 478 pre-built alphas; show / bench / compare / export-manifest sub-commands available
 vibe-trading playbook list # five scheduled-research templates; show / create sub-commands available
+vibe-trading project list  # research projects; show / search / create / note / link / refresh / adapt / scan / attach sub-commands available
 vibe-trading channels status --local  # inspect IM channel config and install hints
 vibe-trading provider doctor  # print redacted provider/proxy/package diagnostics
 vibe-trading provider list    # shared provider catalog as JSON (no credentials)
@@ -79,6 +80,7 @@ vibe-trading --code <run_id>
 vibe-trading --pine <run_id>           # Export indicators (TradingView + TDX + MT5)
 vibe-trading --trace <run_id>
 vibe-trading --continue <run_id> "refine the strategy"
+vibe-trading run -p "Re-test the idea on 2025 data" --project <project_id>   # work in a research project (pinned)
 vibe-trading --upload report.pdf
 ```
 
@@ -183,6 +185,8 @@ The built-in adapters cover `websocket`, `telegram`, `slack`, `discord`, `matrix
 
 Commands are case-insensitive and must be sent as the entire message (e.g. `hello /new` is treated as a regular message, not a reset).
 
+**Research projects in chats.** An IM session attaches to a [research project](research.md#research-projects) only when asked to; it is never attached by a save alone. In a group chat everyone shares one session, so an attached project applies to the whole chat: the agent works in it for every member's messages, and every member's saves go to it.
+
 > **`/pairing` is operator-gated.** In-chat pairing-control commands are rejected unless the sender is listed as an operator — set `channels.operators` (cross-channel authority) or a channel section's own `operators` list in your channels config. With no operators configured, in-chat `/pairing` is refused (fail-closed) and pairing is managed only through the authenticated CLI (`vibe-trading channels pairing …`) and the auth-gated REST endpoint. This prevents any allow-listed group member from taking over pairing across channels.
 
 **Configure from the Web UI**: the **IM Channels** panel on the Settings page configures channels without hand-editing files. Expand a channel to open its config panel: fields render from backend metadata, and secret values are never returned to the browser, only masked (`****` plus the last 4 characters). DingTalk is the first fully-guided channel: create an app at [open-dev.dingtalk.com](https://open-dev.dingtalk.com/), add the bot capability, enable Stream Mode (no public callback URL needed), copy the AppKey into Client ID and the AppSecret into Client Secret, then publish the app. QQ has joined it as a fully-guided channel: register a bot on the QQ Open Platform ([q.qq.com](https://q.qq.com/)), copy the AppID and AppSecret into the form, verify with **Test connection** before saving, then enable; no public callback URL is needed (WebSocket via the official botpy SDK). Email and WebSocket have joined as fully-guided channels: Email's **Test connection** probes the IMAP login, the mailbox folder and the SMTP login against your provider without sending anything, while WebSocket — a local server rather than a remote service — validates the TLS certificate/key material and the address availability on this machine; an address held by the already-running server reads as the expected state, not a failure. Saving a WebSocket config hot-swaps the server, so connected clients (including the Web UI chat) briefly disconnect and reconnect. Feishu has joined them as a fully-guided channel: create a custom app on the Feishu Open Platform ([open.feishu.cn](https://open.feishu.cn/), or [open.larksuite.com](https://open.larksuite.com/) for international Lark), add the bot capability, select the matching domain in the form, copy the App ID and App Secret, verify with **Test connection** before saving, then enable; no public callback URL is needed (WebSocket long connection via the official lark-oapi SDK). **Test connection** probes the values in the form before anything is saved and answers with an honest result code (`ok`, `invalid_credentials`, `network`, or `unsupported`). **Enable** applies immediately: a running channel runtime hot-swaps that one adapter with no process restart, and enabling auto-verifies credentials unless you explicitly choose **Enable anyway** after a failed check. Disabling a channel keeps its stored credentials, so re-enabling needs no re-entry. Only the built-in adapters are listed here; entry-points plugin channels remain file-configured.
@@ -233,6 +237,8 @@ vibe-trading serve --port 8899
 | `POST` | `/scheduled-runs/playbooks/{slug}` | Schedule a job from a template |
 | `POST` | `/sessions/{id}/cancel` | Stop the session's in-flight run (recorded as cancelled, not failed) |
 | `POST` | `/sessions/{id}/title/auto` | Summarize the first exchange into a session title (never overwrites a manual rename) |
+| `GET` · `PUT` | `/sessions/{id}/project` | Read, attach (pinned) or detach (`null`) the session's research project |
+| `GET` | `/api/projects` | List research projects with idea, note and run counts ([more routes](#research-projects)) |
 | `GET` | `/correlation/regime` | Correlation edge-density regime timeline |
 | `GET` | `/agents.json` · `POST` `/v1/query` | OpenBB Workspace bridge — registered only with the optional `openbb` extra; `/v1/query` requires auth |
 
@@ -354,6 +360,27 @@ curl -X POST http://localhost:8899/scheduled-runs/playbooks/premarket-brief \
 ```
 
 Posting `{}` schedules a template on its own suggested cadence with its declared defaults. The rendered body becomes the job prompt verbatim, and an undeclared variable is rejected rather than silently ignored.
+
+### Research projects
+
+[Research projects](research.md#research-projects) keep ideas, versioned notes and the runs behind them across sessions. Every route goes through the agent's `project` / `project_write` tools, so validation, the evidence gates and size limits are the same; a write over REST is the user's and the agent may read but not overwrite it. Reads need the API key; writes need the settings-write auth, which also rejects cross-site browser requests.
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/projects?status=active\|archived\|all` | Projects with idea, note and run counts |
+| `GET` | `/api/projects/search` | Search projects, ideas (evidence-gated unless `gated=false`) or notes (`target`, `query`, filters) |
+| `GET` | `/api/projects/{project_id}` | A project with its ideas, notes and links |
+| `GET` | `/api/projects/ideas/{idea_id}` · `/decay-check` | An idea with runs, bench, decay and regime evidence; a decay recommendation |
+| `GET` | `/api/projects/notes/{note_id}` · `/compare` · `/export` | A note and its revisions; compare two; export JSON or Markdown |
+| `GET` | `/api/projects/linked?run_id=…\|study_id=…` | Projects that reference a run or a Research Lab study |
+| `POST` · `PATCH` | `/api/projects` · `/api/projects/{project_id}` | Create; rename, edit the question, archive or restore |
+| `POST` · `PATCH` | `/api/projects/{project_id}/ideas` · `/api/projects/ideas/{idea_id}` | Create or update an idea |
+| `POST` | `/api/projects/{project_id}/notes` · `/api/projects/notes/{note_id}/revisions` | Save a note or a new revision |
+| `POST` | `/api/projects/links` | Link runs, a memory thesis or a goal (body `id` names the project, idea or note) |
+| `POST` | `/api/projects/ideas/{idea_id}/enable` · `/disable` · `/adapt` | Set the lifecycle; adapt a strategy under the evidence gates |
+| `POST` | `/api/projects/evidence/refresh` · `/api/projects/scan` | Rebuild regime evidence from runs; decay-scan active and monitoring ideas |
+
+`PUT /sessions/{id}/project` with `{"project_id": "prj_..."}` attaches a project to an idle session and pins it; `{"project_id": null}` detaches. It returns 409 while a turn is running or queued and 404 for an unknown project. `POST /sessions` accepts `config.attach_policy`: `auto` (the Web UI sends it) attaches the session on its first research save, and `explicit`, the default for any other client, attaches only on request. A scheduled job takes an optional `project_id`: each fire runs attached and pinned to it and saves its briefing as a new revision of the job's note.
 
 ## Research Lab
 
