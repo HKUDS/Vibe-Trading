@@ -248,6 +248,7 @@ class Note:
     updated_at: datetime
     source: str
     session_id: str
+    sessions: tuple[str, ...]
     inputs: tuple[str, ...]
     symbols: tuple[str, ...]
     meta_tokens: frozenset[str]
@@ -308,6 +309,7 @@ def _read_note(path: Path) -> Optional[Note]:
         updated_at=_parse_time(meta.get("updated_at"), stat.st_mtime),
         source="agent" if _scalar(meta.get("source")) == "agent" else "user",
         session_id=_scalar(meta.get("session_id")),
+        sessions=tuple(dict.fromkeys(_as_tuple(meta.get("sessions")) + ((_scalar(meta.get("session_id")),) if meta.get("session_id") else ()))),
         inputs=_as_tuple(meta.get("inputs")),
         symbols=tuple(s.upper() for s in _as_tuple(meta.get("symbols"))),
         meta_tokens=frozenset(tokenize(f"{name} {description} {' '.join(_as_tuple(meta.get('symbols')))}")),
@@ -488,6 +490,9 @@ class MemoryStore:
             )
         body = clean_body(content)
         now = utc_now()
+        sessions = list(existing.sessions) if existing else []
+        if session_id and session_id not in sessions:
+            sessions.append(session_id)
         text = render_frontmatter(
             {
                 "name": name,
@@ -498,6 +503,7 @@ class MemoryStore:
                 "updated_at": _iso(now),
                 "source": source,
                 "session_id": session_id or None,
+                "sessions": sessions or None,
                 "inputs": list(turn_inputs.get() if inputs is None else inputs) or None,
             },
             body,
@@ -522,8 +528,8 @@ class MemoryStore:
                 f"(vibe-trading memory forget \"{note.name}\")"
             )
         note.path.unlink(missing_ok=True)
-        if note.session_id:
-            self._redact_journal(note.session_id[:8])
+        for session in note.sessions:
+            self._redact_journal(session[:8])
         self.rebuild_index()
 
     def _redact_journal(self, session_prefix: str) -> None:

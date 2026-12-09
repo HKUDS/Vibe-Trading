@@ -159,6 +159,20 @@ def test_agent_may_update_its_own_note_and_keeps_created_at(
     assert note.created_at.date() == date(2026, 1, 1) and note.updated_at.date() == date(2026, 2, 1)
 
 
+def test_forgetting_blanks_every_session_that_saved_the_note(store: MemoryStore) -> None:
+    from src.memory import journal
+
+    journal.append(store, "Remember: 200 INTC.", status="success", session_id="aaaaaaaa1")
+    journal.append(store, "Make that 300 INTC.", status="success", session_id="bbbbbbbb2")
+    journal.append(store, "Unrelated question.", status="success", session_id="cccccccc3")
+    store.save("INTC", "200 shares", "fact", session_id="aaaaaaaa1")
+    store.save("INTC", "300 shares", "fact", session_id="bbbbbbbb2")
+    assert store.find("INTC").sessions == ("aaaaaaaa1", "bbbbbbbb2")
+    store.forget(store.find("INTC"))
+    text = "\n".join(journal.recent(store))
+    assert "INTC" not in text and "Unrelated question." in text
+
+
 def test_mark_user_owned_flips_source(store: MemoryStore) -> None:
     path = store.save("n", "x", "context")
     store.mark_user_owned(path)
