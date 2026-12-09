@@ -278,7 +278,7 @@ class ContextCompactor:
         )
         logger.info("Auto compact: folding %d summary chunks", len(chunks))
         summary = self.previous_summary or ""
-        degraded_compact = False
+        folded = 0
         timeout = self.timeout_seconds()
         for conv_text in chunks:
             if self.should_stop():
@@ -296,7 +296,6 @@ class ContextCompactor:
                 summary_resp = request_summary(self.llm, prompt, timeout)
             except SummaryUnavailable:
                 self.record_usage(run_dir, None, iteration, purpose="compaction")
-                degraded_compact = True
                 break
             except Exception:
                 self.record_usage(run_dir, None, iteration, purpose="compaction")
@@ -307,14 +306,22 @@ class ContextCompactor:
             )
             if self.should_stop():
                 return
-            if summary_resp.content:
+            if (summary_resp.content or "").strip():
                 summary = summary_resp.content
-        if degraded_compact and not summary:
-            summary = (
-                "[compaction degraded: LLM summarization timed out or failed; "
-                "earlier tool results were truncated. Raw conversation items "
-                "remain available in the session thread."
+            elif not summary:
+                # An empty first summary folds nothing: those turns would vanish unnoted.
+                break
+            # An empty update keeps the summary it was asked to update.
+            folded += 1
+        if folded < len(chunks):
+            # The unfolded turns leave the conversation either way; say so (#2467, #2491).
+            note = (
+                f"[compaction degraded: summarization failed or returned nothing for "
+                f"{len(chunks) - folded} of {len(chunks)} parts of the earlier conversation; "
+                "the turns in those parts are not in this summary. Raw conversation items "
+                "remain available in the session thread.]"
             )
+            summary = f"{summary}\n\n{note}" if summary else note
         return summary, chunks
 
     def auto_compact(
