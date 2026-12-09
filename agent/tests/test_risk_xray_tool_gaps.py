@@ -109,3 +109,70 @@ def test_risk_tool_rejects_an_all_zero_basket_before_fetch():
     actual = json.loads(tool.execute(symbols=["A", "B"], weights={"A": 0.0, "B": -0.0}))
     assert actual["status"] == "error"
     assert "nonzero position" in actual["error"]
+
+
+def _mixed_calendar_quotes():
+    days = pd.date_range("2026-01-01", periods=120, freq="D")
+    weekdays = days[days.dayofweek < 5]
+    crypto = [100.0 * (1.01 if i % 2 else 0.995) ** i for i in range(len(days))]
+    equity = [200.0 + 3 * (i % 7) - (4 if d.dayofweek == 0 else 0) for i, d in enumerate(weekdays)]
+    return days, weekdays, crypto, equity
+
+
+def test_risk_tool_measures_mixed_calendars_between_shared_dates():
+    """A 7-day and a 5-day symbol keep their Friday-to-Monday returns (#2514)."""
+    days, weekdays, crypto, equity = _mixed_calendar_quotes()
+    quotes = {
+        "BTC-USDT": [{"date": str(d.date()), "close": c} for d, c in zip(days, crypto)],
+        "SPY": [{"date": str(d.date()), "close": c} for d, c in zip(weekdays, equity)],
+    }
+    shared = pd.DataFrame(
+        {
+            "BTC-USDT": pd.Series(crypto, index=days).reindex(weekdays),
+            "SPY": pd.Series(equity, index=weekdays),
+        }
+    )
+    shared.index = shared.index.strftime("%Y-%m-%d")
+    expected = compute_risk_xray(shared, {"BTC-USDT": 0.5, "SPY": 0.5})
+    tool = PortfolioRiskXrayTool(data_fetcher=lambda **kwargs: dict(quotes))
+    actual = json.loads(
+        tool.execute(symbols=["BTC-USDT", "SPY"], start_date="2026-01-01", end_date="2026-05-01")
+    )
+    assert actual["status"] == "ok", actual
+    data = actual["data"]
+    assert data["inputs"]["return_observations"] == len(weekdays) - 1
+    assert data["volatility"] == pytest.approx(expected["volatility"])
+    assert data["drawdown"]["max_drawdown"] == pytest.approx(expected["drawdown"]["max_drawdown"])
+
+
+def test_risk_tool_mixed_calendars_still_break_on_a_missing_price():
+    """A reported weekday bar with no close still removes both its returns."""
+    days, weekdays, crypto, equity = _mixed_calendar_quotes()
+    spy = [{"date": str(d.date()), "close": c} for d, c in zip(weekdays, equity)]
+    spy[30]["close"] = None
+    quotes = {
+        "BTC-USDT": [{"date": str(d.date()), "close": c} for d, c in zip(days, crypto)],
+        "SPY": spy,
+    }
+    tool = PortfolioRiskXrayTool(data_fetcher=lambda **kwargs: dict(quotes))
+    actual = json.loads(
+        tool.execute(symbols=["BTC-USDT", "SPY"], start_date="2026-01-01", end_date="2026-05-01")
+    )
+    assert actual["status"] == "ok", actual
+    assert actual["data"]["inputs"]["return_observations"] == len(weekdays) - 3
+
+
+def test_risk_xray_skips_dates_a_symbol_has_no_bar_for():
+    days = pd.date_range("2026-01-01", periods=60, freq="D")
+    closes = pd.DataFrame(
+        {"A": [100.0 + i + i % 3 for i in range(60)], "B": [50.0 + (i % 5) for i in range(60)]},
+        index=days,
+    )
+    observed = closes.notna()
+    observed.loc[days.dayofweek >= 5, "B"] = False
+    closes.loc[days.dayofweek >= 5, "B"] = float("nan")
+    with_mask = compute_risk_xray(closes, {"A": 0.5, "B": 0.5}, observed=observed)
+    without = compute_risk_xray(closes, {"A": 0.5, "B": 0.5})
+    weekday_count = int((days.dayofweek < 5).sum())
+    assert with_mask["inputs"]["return_observations"] == weekday_count - 1
+    assert without["inputs"]["return_observations"] < weekday_count - 1

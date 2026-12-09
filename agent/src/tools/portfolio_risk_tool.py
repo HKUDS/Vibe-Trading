@@ -129,7 +129,7 @@ class PortfolioRiskXrayTool(BaseTool):
             # shared row cap would sample the series down on longer windows.
             max_rows=0,
         )
-        closes = self._closes_frame(raw, symbols)
+        closes, observed = self._price_panel(raw, symbols)
         unresolved = raw.get("_unresolved") if isinstance(raw, Mapping) else None
 
         # Calendar bars have the same annual count across markets; preserve
@@ -140,7 +140,9 @@ class PortfolioRiskXrayTool(BaseTool):
             if token == "1M" or token.lower() == "1w"
             else PERIODS_PER_YEAR
         )
-        report = compute_risk_xray(closes, weights, periods_per_year=periods_per_year)
+        report = compute_risk_xray(
+            closes, weights, periods_per_year=periods_per_year, observed=observed
+        )
         envelope = {
             "status": "ok",
             "data": report,
@@ -209,8 +211,24 @@ class PortfolioRiskXrayTool(BaseTool):
         return start.isoformat(), end.isoformat()
 
     @staticmethod
-    def _closes_frame(raw: Mapping[str, Any], symbols: list[str]) -> pd.DataFrame:
-        """Shape the fetch envelope into a date-indexed close-price panel."""
+    def _price_panel(
+        raw: Mapping[str, Any], symbols: list[str]
+    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+        """Shape the fetch envelope into a close panel and a reported-bar panel.
+
+        Args:
+            raw: Fetch envelope, symbol to bar records.
+            symbols: Requested symbols, in order.
+
+        Returns:
+            ``(closes, observed)`` on one union-calendar index. ``closes`` is NaN
+            where a symbol has no bar or a bar with an unusable close;
+            ``observed`` is True only where the symbol reported a bar, so a
+            calendar difference can be told apart from a bad price.
+
+        Raises:
+            ValueError: If no symbol returned any close.
+        """
         series: dict[str, pd.Series] = {}
         for sym in symbols:
             records = raw.get(sym)
@@ -240,4 +258,8 @@ class PortfolioRiskXrayTool(BaseTool):
                 series[sym] = pd.Series(prices, index=times, name=sym).sort_index()
         if not series:
             raise ValueError("no close prices returned for any requested symbol")
-        return pd.DataFrame(series)
+        closes = pd.DataFrame(series)
+        observed = pd.DataFrame(
+            {sym: pd.Series(1.0, index=values.index) for sym, values in series.items()}
+        ).reindex(closes.index)
+        return closes, observed.notna()
