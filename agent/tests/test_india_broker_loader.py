@@ -118,3 +118,51 @@ def test_lowercase_1d_maps_to_daily(monkeypatch) -> None:
     out = loader.fetch(["RELIANCE.NS"], "2024-04-01", "2024-04-30", interval="1d")
     assert "RELIANCE.NS" in out
     assert fake.calls[0]["period"] == "1d"
+
+
+class _SessionSdk:
+    """Returns the newest ``limit`` NSE bars of March 2026, like Zerodha."""
+
+    seen: tuple | None = None
+
+    def get_historical_bars(self, symbol, *, exchange="NSE", period="1d", limit=90):
+        _SessionSdk.seen = (period, limit)
+        freq = "1min" if period == "1m" else "5min"
+        idx = pd.date_range("2026-03-02 09:15", "2026-03-31 15:25", freq=freq)
+        idx = idx[(idx.dayofweek < 5) & (idx.time >= dt.time(9, 15)) & (idx.time <= dt.time(15, 25))]
+        bars = [
+            {"time": int(t.timestamp()), "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1}
+            for t in idx
+        ]
+        return {"status": "ok", "bars": bars[-limit:]}
+
+
+def test_intraday_limit_is_sized_in_bars_not_calendar_days(monkeypatch) -> None:
+    """A month of 5-minute bars is ~1,600 bars, not 30 (#2504)."""
+    monkeypatch.setattr(mod, "_resolve_broker", lambda: ("zerodha", _SessionSdk()))
+    monkeypatch.setattr(mod.pd.Timestamp, "now", classmethod(lambda cls, tz=None: pd.Timestamp("2026-03-31 16:00")))
+    frame = DataLoader().fetch(["RELIANCE.NS"], "2026-03-02", "2026-03-31", interval="5m")["RELIANCE.NS"]
+    period, limit = _SessionSdk.seen
+    assert period == "5m"
+    assert limit == 22 * 75
+    assert frame.index[0] == pd.Timestamp("2026-03-02 09:15")
+    assert frame.index.normalize().nunique() == 22
+
+
+def test_daily_limit_counts_weekdays(monkeypatch) -> None:
+    monkeypatch.setattr(mod.pd.Timestamp, "now", classmethod(lambda cls, tz=None: pd.Timestamp("2026-06-30")))
+    assert mod._bar_limit("1d", "2026-01-01", "2026-06-30") == len(pd.bdate_range("2026-01-01", "2026-06-30"))
+    assert mod._bar_limit("1d", "2026-06-29", "2026-06-30") == mod._MIN_BARS
+    assert mod._bar_limit("1m", "2025-01-01", "2026-06-30") == mod._MAX_BARS
+
+
+def test_capped_window_warns_with_the_first_date(monkeypatch, caplog) -> None:
+    monkeypatch.setattr(mod, "_resolve_broker", lambda: ("zerodha", _SessionSdk()))
+    monkeypatch.setattr(mod.pd.Timestamp, "now", classmethod(lambda cls, tz=None: pd.Timestamp("2026-03-31 16:00")))
+    with caplog.at_level("WARNING"):
+        frame = DataLoader().fetch(["RELIANCE.NS"], "2026-03-02", "2026-03-31", interval="1m")
+    assert _SessionSdk.seen[1] == mod._MAX_BARS
+    first = frame["RELIANCE.NS"].index[0]
+    assert first.normalize() > pd.Timestamp("2026-03-02")
+    assert "capped at 2000 bars" in caplog.text
+    assert str(first) in caplog.text

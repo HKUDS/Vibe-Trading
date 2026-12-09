@@ -16,14 +16,17 @@ on exchange ``NSE`` / ``BSE`` (the suffix selects the exchange; the base symbol
 is passed bare).
 
 Limitation: broker endpoints return a bounded window of *recent* bars (period +
-limit), not an arbitrary historical start. This loader requests enough bars to
-cover the window and clips to ``[start_date, end_date]``; very old ranges may
-come back short. For deep history prefer Yahoo.
+limit), not an arbitrary historical start. This loader sizes ``limit`` from the
+interval (an NSE session holds 375 one-minute bars, 75 five-minute bars, ...)
+and the window's weekdays, capped at ``_MAX_BARS``, and clips to
+``[start_date, end_date]``. When the cap cannot reach the start, the loader
+logs a warning naming the first date it got. For deep history prefer Yahoo.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 from typing import Dict, List, Optional
 
 import pandas as pd
@@ -46,6 +49,29 @@ _PERIOD_MAP = {
     "30m": "30m",
     "1m": "1m",
 }
+# Bars in one 09:15-15:30 IST NSE session (375 minutes) per broker period.
+_BARS_PER_SESSION = {"1m": 375, "5m": 75, "15m": 25, "30m": 13, "1h": 7, "1d": 1}
+# The connectors' own ceiling on one history request.
+_MAX_BARS = 2000
+# Floor so a short window still gets a little history before its start.
+_MIN_BARS = 30
+
+
+def _bar_limit(period: str, start_date: str, end_date: str) -> int:
+    """Bars to request so ``[start_date, end_date]`` is covered at ``period``.
+
+    Args:
+        period: Broker period token from ``_PERIOD_MAP``.
+        start_date: Window start, ``YYYY-MM-DD``.
+        end_date: Window end, ``YYYY-MM-DD``.
+
+    Returns:
+        Weekdays in the window (plus today's, since the endpoint counts back
+        from now) times the period's bars per session, within
+        ``[_MIN_BARS, _MAX_BARS]``.
+    """
+    sessions = len(pd.bdate_range(start_date, max(pd.Timestamp(end_date), pd.Timestamp.now().normalize())))
+    return min(max(math.ceil(sessions * _BARS_PER_SESSION[period]), _MIN_BARS), _MAX_BARS)
 
 
 def _resolve_broker():
@@ -170,9 +196,8 @@ class DataLoader:
                 interval,
             )
             return {}
-        # Request enough bars to cover the window (business days + headroom).
-        span_days = max((pd.Timestamp(end_date) - pd.Timestamp(start_date)).days, 1)
-        limit = min(max(span_days, 30), 2000)
+        # Bars, not calendar days: a month of 5-minute bars is ~1,600 (#2504).
+        limit = _bar_limit(period, start_date, end_date)
 
         result: Dict[str, pd.DataFrame] = {}
         for code in codes:
@@ -198,7 +223,16 @@ class DataLoader:
 
             if not isinstance(envelope, dict) or str(envelope.get("status", "")).lower() != "ok":
                 continue
-            frame = _bars_to_frame(envelope.get("bars", []), start_date, end_date)
+            bars = envelope.get("bars", [])
+            frame = _bars_to_frame(bars, start_date, end_date)
             if frame is not None and not frame.empty:
+                if limit == _MAX_BARS and isinstance(bars, list) and len(bars) >= _MAX_BARS:
+                    first = frame.index[0]
+                    if first.normalize() > pd.Timestamp(start_date):
+                        logger.warning(
+                            "%s bridge: %s %s history is capped at %d bars and starts %s, "
+                            "after the requested %s; use Yahoo for the earlier bars",
+                            broker, code, period, _MAX_BARS, first, start_date,
+                        )
                 result[code] = frame
         return result
