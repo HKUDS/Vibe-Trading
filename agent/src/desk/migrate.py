@@ -1,0 +1,530 @@
+"""Offline migration from classic Swarm YAML to Desk authoring definitions."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from collections import defaultdict
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timezone
+from hashlib import sha256
+from math import isfinite
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from typing import Iterable
+
+import yaml
+from pydantic import ValidationError
+
+from src.config.paths import get_runtime_root
+from src.desk.contracts import PortSpec, RoleRef
+from src.desk.definitions import compile_definition, list_role_ids, load_role_card
+from src.projects.files import locked, write_atomic
+from src.swarm.models import SwarmAgentSpec, SwarmTask
+from src.swarm.task_store import validate_dag
+
+_DEFAULT_MATCH_THRESHOLD = 0.30
+_SNAPSHOT = PortSpec(name="snapshot", schema="snapshot/v1")
+_CUSTOM_INSTRUCTIONS_STOP = (
+    "STOP: the DeskNode contract has no custom instructions field. "
+    "Preserve the original system prompt from the backup and confirm a role or add contract support."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class AgentMatch:
+    """A legacy agent and the best scoring Desk role and mode.
+
+    Args:
+        agent_id: Identity in the source preset.
+        role_id: Namespaced Desk role.
+        mode: Named override, or None for the base card.
+        score: Structural overlap on a scale of zero to one.
+    """
+
+    agent_id: str
+    role_id: str
+    mode: str | None
+    score: float
+
+
+@dataclass(frozen=True, slots=True)
+class PresetMigration:
+    """Migration outcome for one source file.
+
+    Args:
+        source: Source filename.
+        status: Migrated, skipped, needs review, or failed.
+        definition_id: Written or previously recorded Desk definition, if any.
+        backup: Backup path, if the source was readable.
+        matches: Best role and mode match for each agent.
+        review: Findings that require manual confirmation.
+    """
+
+    source: str
+    status: str
+    definition_id: str | None = None
+    backup: str | None = None
+    matches: tuple[AgentMatch, ...] = ()
+    review: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class MigrationReport:
+    """Results and report location for one migration invocation.
+
+    Args:
+        presets: File results in processing order.
+        report_path: Destination of the Markdown report.
+    """
+
+    presets: tuple[PresetMigration, ...]
+    report_path: Path
+
+
+@dataclass(frozen=True, slots=True)
+class _Candidate:
+    role: RoleRef
+    mode: str | None
+    skills: frozenset[str]
+    tools: frozenset[str]
+    inputs: tuple[PortSpec, ...]
+    outputs: tuple[PortSpec, ...]
+
+
+def _mapping(raw: object, label: str) -> dict:
+    if not isinstance(raw, dict) or any(not isinstance(key, str) for key in raw):
+        raise ValueError(f"{label} must be a mapping with string keys")
+    return raw
+
+
+def _sequence(raw: object, label: str) -> list:
+    if not isinstance(raw, list):
+        raise ValueError(f"{label} must be a list")
+    return raw
+
+
+def _threshold(desk_dir: Path) -> float:
+    path = desk_dir / "migration.yaml"
+    if not path.exists():
+        return _DEFAULT_MATCH_THRESHOLD
+    config = _mapping(yaml.safe_load(path.read_text(encoding="utf-8")), path.name)
+    value = config.get("match_threshold", _DEFAULT_MATCH_THRESHOLD)
+    if type(value) not in (int, float) or not isfinite(value) or not 0 < value <= 1:
+        raise ValueError(f"{path.name}: match_threshold must be a number in (0, 1]")
+    return value
+
+
+def _candidates() -> tuple[_Candidate, ...]:
+    candidates = []
+    for role_id in sorted(list_role_ids()):
+        if not role_id.startswith("builtin/"):
+            continue
+        card = load_role_card(role_id)
+        ref = RoleRef(role_id=role_id, revision=card.revision)
+        for mode in (None, *sorted(card.modes, key=lambda item: item.name)):
+            fields = {
+                field: getattr(card, field) if getattr(mode, field, None) is None else getattr(mode, field)
+                for field in ("skills", "data_requirements", "input_ports", "output_fields")
+            }
+            candidates.append(_Candidate(
+                ref, mode.name if mode else None, frozenset(fields["skills"]),
+                frozenset(need.tool_name for need in fields["data_requirements"] if need.tool_name),
+                fields["input_ports"], fields["output_fields"],
+            ))
+    if not candidates:
+        raise ValueError("No packaged Desk roles are available for migration")
+    return tuple(candidates)
+
+
+def _phrase(text: str) -> str:
+    return " " + " ".join(re.findall(r"[^\W_]+", text.casefold())) + " "
+
+
+def _match(agent: SwarmAgentSpec, tasks: list[SwarmTask], candidates: tuple[_Candidate, ...]) -> tuple[
+    _Candidate, float, tuple[str, ...],
+]:
+    skills, tools = set(agent.skills), set(agent.tools)
+    prompts = [_phrase(agent.system_prompt), *(_phrase(task.prompt_template) for task in tasks)]
+
+    def score(candidate: _Candidate) -> float:
+        # Score explicit skills/tools by Jaccard overlap and prompt phrases by
+        # coverage of the candidate's named output ports. Each signal has equal weight.
+        signals = [
+            len(requested & offered) / len(requested | offered)
+            for requested, offered in ((skills, candidate.skills), (tools, candidate.tools))
+            if requested
+        ]
+        if candidate.outputs:
+            hits = sum(any(_phrase(port.name) in prompt for prompt in prompts) for port in candidate.outputs)
+            signals.append(hits / len(candidate.outputs))
+        else:
+            signals.append(0.0)
+        return sum(signals) / len(signals)
+
+    ranked = sorted(((score(item), item) for item in candidates), key=lambda item: item[0], reverse=True)
+    best, winner = ranked[0]
+    # A mode sharing all the same structured signals with its base does not
+    # outrank it. Expose ties between modes and between roles for review.
+    ties = tuple(
+        item.role.role_id + (f" / {item.mode}" if item.mode else "")
+        for value, item in ranked[1:] if best and value == best
+    )
+    return winner, best, ties
+
+
+def _variables(raw: object, review: list[str]) -> list[dict]:
+    variables = []
+    for entry in _sequence(raw, "variables"):
+        fields = {"name": entry} if isinstance(entry, str) else _mapping(entry, "variable")
+        variables.append({
+            "name": fields.get("name"), "value_type": "string",
+            "required": fields.get("required", False),
+        })
+        omitted = fields.keys() - {"name", "required"}
+        if omitted:
+            review.append(f"Variable {fields.get('name')!r}: review source fields {', '.join(sorted(omitted))}.")
+    return variables
+
+
+def _graph(definition_id: str, variables: list[dict], tasks: list[SwarmTask], choices: dict[str, _Candidate]) -> dict:
+    nodes = [{"node_id": "collect", "kind": "collect", "outputs": [asdict(_SNAPSHOT)]}]
+    edges = []
+    report_inputs = []
+    predecessors = {upstream for task in tasks for upstream in task.depends_on}
+
+    for task in tasks:
+        node_id = f"task.{task.id}"
+        choice = choices[task.agent_id]
+        nodes.append({
+            "node_id": node_id, "kind": "role", "role_ref": asdict(choice.role), "mode": choice.mode,
+        })
+        parents = [f"task.{item}" for item in task.depends_on] or ["collect"]
+        edges.extend({"source": parent, "target": node_id} for parent in parents)
+        if task.id not in predecessors:
+            edges.append({"source": node_id, "target": "report"})
+        for port in choice.inputs:
+            if port.name == _SNAPSHOT.name and port.schema == _SNAPSHOT.schema:
+                edges.append({
+                    "source": "collect", "target": node_id,
+                    "binding": {"output_port": _SNAPSHOT.name, "input_port": port.name},
+                })
+        for port in choice.outputs:
+            # Keep every typed role output available to the fixed report endpoint.
+            name = f"{node_id}.{port.name}"
+            report_inputs.append({"name": name, "schema": port.schema})
+            edges.append({
+                "source": node_id, "target": "report",
+                "binding": {"output_port": port.name, "input_port": name, "required": False},
+            })
+
+    nodes.append({
+        "node_id": "report", "kind": "report", "inputs": report_inputs,
+        "outputs": [{"name": "report_md", "schema": "report_md/v1"}],
+    })
+    return {"definition_id": definition_id, "revision": 1, "variables": variables, "nodes": nodes, "edges": edges}
+
+
+def _convert(
+    data: bytes,
+    definition_id: str,
+    candidates: tuple[_Candidate, ...],
+    threshold: float,
+    matches: list[AgentMatch],
+    review: list[str],
+) -> dict | None:
+    raw = _mapping(yaml.safe_load(data), "Swarm preset")
+    agent_rows = _sequence(raw.get("agents", []), "agents")
+    if not agent_rows:
+        raise ValueError("No agents declared")
+
+    agents = {}
+    for item in agent_rows:
+        fields = _mapping(item, "agent")
+        agent = SwarmAgentSpec.model_validate({
+            "id": fields.get("id"), "role": fields.get("role", ""),
+            "system_prompt": fields.get("system_prompt", ""),
+            "tools": fields.get("tools", []), "skills": fields.get("skills", []),
+        })
+        if not agent.id.strip() or agent.id in agents:
+            raise ValueError(f"Empty or duplicate agent ID {agent.id!r}")
+        agents[agent.id] = agent
+        omitted = fields.keys() - {"id", "role", "system_prompt", "tools", "skills"}
+        if omitted:
+            review.append(f"Agent {agent.id!r}: review source settings {', '.join(sorted(omitted))}.")
+
+    tasks = []
+    by_agent = defaultdict(list)
+    for item in _sequence(raw.get("tasks", []), "tasks"):
+        fields = _mapping(item, "task")
+        task = SwarmTask.model_validate({
+            "id": fields.get("id"), "agent_id": fields.get("agent_id"),
+            "prompt_template": fields.get("prompt_template", ""),
+            "depends_on": fields.get("depends_on", []),
+            "input_from": fields.get("input_from", {}), "tools": fields.get("tools"),
+        })
+        if not task.id.strip() or task.agent_id not in agents:
+            raise ValueError(f"Invalid task ID or agent reference in task {task.id!r}")
+        task.effective_tools(agents[task.agent_id])
+        tasks.append(task)
+        by_agent[task.agent_id].append(task)
+
+    available_tools = set().union(*(item.tools for item in candidates))
+    choices = {}
+    blocked = False
+    for agent in agents.values():
+        choice, score, ties = _match(agent, by_agent[agent.id], candidates)
+        choices[agent.id] = choice
+        matches.append(AgentMatch(agent.id, choice.role.role_id, choice.mode, score))
+        if score < threshold:
+            blocked = True
+            review.append(f"Agent {agent.id!r} scored below {threshold:.3f}. {_CUSTOM_INSTRUCTIONS_STOP}")
+        if ties:
+            review.append(f"Agent {agent.id!r} also tied with {', '.join(ties)}.")
+        unknown = set(agent.tools) - available_tools
+        if unknown:
+            review.append(f"Agent {agent.id!r}: tools not declared by any packaged Desk role: {', '.join(sorted(unknown))}.")
+        tool_changes = set(agent.tools) ^ choice.tools
+        if tool_changes:
+            review.append(f"Agent {agent.id!r}: review changed card tool declarations: {', '.join(sorted(tool_changes))}.")
+        if not by_agent[agent.id]:
+            review.append(f"Agent {agent.id!r} has no task and cannot be represented as a step.")
+        if agent.system_prompt:
+            review.append(f"Agent {agent.id!r}: compare the selected card with the source system_prompt in the backup.")
+
+    if not tasks:
+        raise ValueError("No tasks declared")
+    validate_dag(tasks)
+    for task in tasks:
+        if task.prompt_template:
+            review.append(f"Task {task.id!r}: its prompt_template requires manual confirmation.")
+        if task.input_from:
+            review.append(f"Task {task.id!r}: remap input_from aliases {', '.join(sorted(task.input_from))} to typed ports.")
+        if task.tools is not None:
+            review.append(f"Task {task.id!r}: confirm its legacy task-specific tool restrictions.")
+    omitted = raw.keys() - {"agents", "tasks", "variables", "name"}
+    if omitted:
+        review.append(f"Review source preset fields {', '.join(sorted(omitted))}.")
+    stem = definition_id.split("/", 1)[1]
+    if raw.get("name", stem) != stem:
+        review.append("The source name differs from its filename. The Desk ID follows Swarm filename lookup.")
+    variables = _variables(raw.get("variables", []), review)
+    if blocked:
+        return None
+    document = _graph(definition_id, variables, tasks, choices)
+    compile_definition(document)
+    return document
+
+
+def _create_file(path: Path, data: bytes) -> None:
+    """Publish a complete file without replacing an existing destination."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stream = NamedTemporaryFile(dir=path.parent, delete=False)
+    temporary = Path(stream.name)
+    try:
+        with stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _backup(source: Path, directory: Path, data: bytes, digest: str) -> Path:
+    path = directory / source.name
+    try:
+        _create_file(path, data)
+    except FileExistsError:
+        if path.read_bytes() != data:
+            path = directory / digest / source.name
+            try:
+                _create_file(path, data)
+            except FileExistsError:
+                if path.read_bytes() != data:
+                    raise ValueError(f"Existing backup does not match the source at {path}") from None
+    return path
+
+
+def _read_state(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    raw = _mapping(json.loads(path.read_text(encoding="utf-8")), path.name)
+    if raw.get("version") != 1:
+        raise ValueError(f"{path.name}: unsupported migration state version")
+    state = _mapping(raw.get("presets"), f"{path.name} presets")
+    for entry in state.values():
+        receipt = _mapping(entry, f"{path.name} receipt")
+        result = _mapping(receipt.get("result"), f"{path.name} receipt result")
+        if type(receipt.get("committed")) is not bool or not isinstance(receipt.get("output_hash"), str):
+            raise ValueError(f"{path.name}: invalid migration receipt")
+        try:
+            RoleRef(role_id=result.get("definition_id"), revision=1)
+            _saved_result(receipt)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"{path.name}: invalid migration receipt result") from exc
+    return state
+
+
+def _write_state(path: Path, state: dict) -> None:
+    write_atomic(path, json.dumps({"version": 1, "presets": state}, indent=2, ensure_ascii=False) + "\n")
+
+
+def _saved_result(receipt: dict) -> PresetMigration:
+    result = receipt["result"]
+    return PresetMigration(**{
+        **result, "matches": tuple(AgentMatch(**match) for match in result["matches"]),
+        "review": tuple(result["review"]),
+    })
+
+
+def _one_file(
+    source: Path, target_dir: Path, backups: Path, state_path: Path, state: dict,
+    candidates: tuple[_Candidate, ...], threshold: float,
+) -> PresetMigration:
+    result = PresetMigration(source.name, "failed")
+    matches: list[AgentMatch] = []
+    review: list[str] = []
+    try:
+        data = source.read_bytes()
+        digest = sha256(data).hexdigest()
+        receipt = state.get(digest)
+        if receipt is not None:
+            previous = _saved_result(receipt)
+            if receipt["committed"]:
+                return replace(previous, source=source.name, status="skipped")
+            # Recover a definition published just before the receipt was committed.
+            pending_id = previous.definition_id.split("/", 1)[1]
+            published = target_dir / f"{pending_id}.yaml"
+            if published.is_file() and sha256(published.read_bytes()).hexdigest() == receipt["output_hash"]:
+                receipt["committed"] = True
+                _write_state(state_path, state)
+                return replace(previous, source=source.name, status="skipped")
+
+        backup = _backup(source, backups, data, digest)
+        result = replace(result, backup=str(backup))
+        definition_id = RoleRef(role_id=f"user/{source.stem}", revision=1).role_id
+        destination = target_dir / f"{source.stem}.yaml"
+        document = _convert(data, definition_id, candidates, threshold, matches, review)
+        if destination.exists() or destination.is_symlink():
+            raise ValueError(f"Duplicate definition ID {definition_id!r}. Review the existing definition before reimporting.")
+        if document is None:
+            return replace(result, status="needs review", matches=tuple(matches), review=tuple(review))
+
+        rendered = yaml.safe_dump(document, allow_unicode=True, sort_keys=False).encode("utf-8")
+        success = replace(result, status="migrated", definition_id=definition_id, matches=tuple(matches), review=tuple(review))
+        state[digest] = {"result": asdict(success), "output_hash": sha256(rendered).hexdigest(), "committed": False}
+        _write_state(state_path, state)
+        try:
+            _create_file(destination, rendered)
+        except FileExistsError:
+            del state[digest]
+            _write_state(state_path, state)
+            raise ValueError(f"Duplicate definition ID {definition_id!r} during publication.") from None
+        state[digest]["committed"] = True
+        _write_state(state_path, state)
+        return success
+    except yaml.YAMLError as exc:
+        mark = getattr(exc, "problem_mark", None)
+        line = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+        review.append(f"Invalid YAML{line}.")
+    except ValidationError as exc:
+        # Pydantic errors can contain raw legacy prompts. Report only field diagnostics.
+        review.extend(
+            f"{'.'.join(map(str, error['loc']))}: {error['msg']}"
+            for error in exc.errors(include_input=False, include_context=False)
+        )
+    except (OSError, ValueError) as exc:
+        review.append(str(exc))
+    return replace(result, matches=tuple(matches), review=tuple(review))
+
+
+def _markdown(results: tuple[PresetMigration, ...], threshold: float) -> str:
+    lines = ["# Desk migration report", "", f"Minimum role match score: {threshold:.3f}", ""]
+    if not results:
+        lines.append("No Swarm YAML presets found.")
+    for result in results:
+        lines += [f"## {result.source}", "", f"- Result: {result.status}"]
+        if result.definition_id:
+            lines.append(f"- Definition: {result.definition_id}")
+        if result.backup:
+            lines.append(f"- Backup: {result.backup}")
+        for match in result.matches:
+            mode = f" / {match.mode}" if match.mode else " / base"
+            lines.append(f"- Agent {match.agent_id}: {match.role_id}{mode} ({match.score:.3f})")
+        lines.extend(f"- Manual confirmation: {item}" for item in result.review)
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _migrate(sources: Iterable[Path], target_dir: Path, backup_dir: Path) -> MigrationReport:
+    desk_dir = target_dir.parent
+    report_path = desk_dir / "migration_report.md"
+    state_path = desk_dir / "migration_state.json"
+    backups = backup_dir / f".migrated_backup_{datetime.now(timezone.utc).date().isoformat()}"
+    with locked(desk_dir / ".migration.lock"):
+        threshold = _threshold(desk_dir)
+        state = _read_state(state_path)
+        paths = tuple(sources)
+        candidates = _candidates() if paths else ()
+        results = tuple(_one_file(path, target_dir, backups, state_path, state, candidates, threshold) for path in paths)
+        if results or not report_path.is_file():
+            write_atomic(report_path, _markdown(results, threshold))
+    return MigrationReport(results, report_path)
+
+
+def migrate_user_presets(source_dir: Path, target_dir: Path) -> MigrationReport:
+    """Migrate the Swarm YAML files directly within a presets directory.
+
+    Args:
+        source_dir: Classic user presets directory. Originals remain in place.
+        target_dir: Desk definitions directory. The report and state live beside it.
+
+    Returns:
+        Per-file outcomes and the path to the written Markdown report.
+
+    Raises:
+        OSError: If the batch cannot access its configuration, lock, state or report.
+        ValueError: If the migration configuration, state or role catalog is invalid.
+        yaml.YAMLError: If the migration configuration YAML is malformed.
+    """
+    source_dir = Path(source_dir)
+    sources = sorted(path for path in source_dir.glob("*.yaml") if path.is_file())
+    return _migrate(sources, Path(target_dir), source_dir)
+
+
+def ensure_user_presets_migrated() -> MigrationReport:
+    """Scan the active runtime root for user presets and migrate unseen content.
+
+    Returns:
+        The report for the scan. Resolve per-preset failures from its entries.
+
+    Raises:
+        OSError: If the batch cannot access its configuration, lock, state or report.
+        ValueError: If the migration configuration, state or role catalog is invalid.
+        yaml.YAMLError: If the migration configuration YAML is malformed.
+    """
+    root = get_runtime_root()
+    return migrate_user_presets(root / "swarm" / "presets", root / "desk" / "definitions")
+
+
+def import_user_preset(source: Path) -> MigrationReport:
+    """Migrate a single user-specified Swarm YAML file into the active runtime root.
+
+    Args:
+        source: Explicit path to the classic preset to import.
+
+    Returns:
+        A one-entry migration report using the same backups and receipts as a batch.
+
+    Raises:
+        OSError: If the batch cannot access its configuration, lock, state or report.
+        ValueError: If the file extension, configuration, state or role catalog is invalid.
+        yaml.YAMLError: If the migration configuration YAML is malformed.
+    """
+    source = Path(source).expanduser()
+    if source.suffix != ".yaml":
+        raise ValueError("Desk import expects a .yaml Swarm preset")
+    root = get_runtime_root()
+    return _migrate((source,), root / "desk" / "definitions", root / "swarm" / "presets")

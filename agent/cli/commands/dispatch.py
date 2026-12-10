@@ -91,6 +91,10 @@ def main(argv: list[str] | None = None) -> int:
         return common.EXIT_USAGE_ERROR
     if args.command == "channels":
         return execution._coerce_exit_code(channels._dispatch_channels(args))
+    if args.command == "desk":
+        from cli.commands.desk import dispatch as dispatch_desk
+
+        return dispatch_desk(args)
     if args.command == "data":
         if args.data_command == "scan":
             from src.data_gateway.__main__ import run_scan

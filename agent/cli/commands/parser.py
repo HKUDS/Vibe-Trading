@@ -2,7 +2,7 @@
 from __future__ import annotations
 import argparse
 
-from cli.commands import channels_parser, connector_parser, core, data_parser, memory_parser
+from cli.commands import channels_parser, connector_parser, core, data_parser, desk_parser, memory_parser
 from cli.commands import portfolio_parser, provider_parser, research_parser, session_parser
 
 
@@ -36,4 +36,5 @@ def build_parser() -> argparse.ArgumentParser:
     portfolio_parser.register(subparsers)
     connector_parser.register(subparsers)
     research_parser.register(subparsers)
+    desk_parser.register(subparsers)
     return parser
