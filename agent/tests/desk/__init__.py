@@ -1,0 +1,1 @@
+"""Desk contract tests."""
