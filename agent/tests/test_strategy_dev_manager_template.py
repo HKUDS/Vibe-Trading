@@ -9,7 +9,7 @@ _TEMPLATE_PATH = (
     Path(__file__).parents[1]
     / "src"
     / "skills"
-    / "strategy-dev-manager"
+    / "research-projects"
     / "templates"
     / "strategy_signal_engine.py"
 )

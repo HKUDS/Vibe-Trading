@@ -47,6 +47,11 @@ _TOKEN_RE = re.compile(rf"[a-zA-Z0-9]{{2,}}|[{_NON_LATIN}{KANA_HANGUL}]")
 _SLUG_DISALLOWED_RE = re.compile(rf"[^a-z0-9_\-{_NON_LATIN}{KANA_HANGUL}]")
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 _CARD_RE = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
+# How cards are printed when they are grouped: fours (Visa, Mastercard, Discover, 19-digit
+# Maestro ends short), or 4-6-5 / 4-6-4 (Amex, Diners). Any other grouping is not a card.
+# Live eval 2026-12-10 (#2518 V1): an SEC accession number, 0001045810-26-000095, passes Luhn,
+# grouped and in its URL form 000104581026000095.
+_CARD_GROUPS = ((4, 6, 5), (4, 6, 4))
 # A government identity number: a named ID document followed closely by a code with 5+ digits,
 # or a US SSN shape. Live eval 2026-12-09 (SP-Mem finance): a note said it had "deliberately not
 # stored" a passport number and wrote the number into that same sentence.
@@ -121,7 +126,8 @@ def find_sensitive(text: str) -> Optional[str]:
 
     Returns:
         ``"credential"`` when the redaction layer would scrub something,
-        ``"card number"`` for a 13-19 digit run passing the Luhn check,
+        ``"card number"`` for a 13-19 digit run passing the Luhn check, not starting
+        with 0 and unbroken or grouped the way cards are printed,
         ``"identity number"`` for a passport / national ID / SSN-style number, else None.
     """
     from src.tools.redaction import redact_text
@@ -129,8 +135,14 @@ def find_sensitive(text: str) -> Optional[str]:
     if redact_text(text) != text:
         return "credential"
     for match in _CARD_RE.finditer(text):
-        digits = re.sub(r"\D", "", match.group())
-        if 13 <= len(digits) <= 19 and _luhn(digits):
+        groups = tuple(len(g) for g in re.split(r"[ -]", match.group()))
+        if len(groups) > 1 and groups not in _CARD_GROUPS and (
+                any(n != 4 for n in groups[:-1]) or groups[-1] > 4):
+            continue
+        digits = "".join(re.split(r"[ -]", match.group()))
+        # Major industry identifier 0 is never issued to a payment card (ISO/IEC 7812);
+        # zero-padded ids such as EDGAR accession numbers start with it.
+        if 13 <= len(digits) <= 19 and digits[0] != "0" and _luhn(digits):
             return "card number"
     for match in _ID_NUMBER_RE.finditer(text):
         code = (match.group("code") or match.group()).strip()

@@ -38,6 +38,8 @@ def register_global_arguments(parser: argparse.ArgumentParser) -> None:
     _register_prompt_arguments(parser)
     parser.add_argument("--chat", action="store_true", help="Interactive chat mode")
     parser.add_argument("--continue", dest="cont", nargs=2, metavar=("RUN_ID", "PROMPT"), help="Continue a run")
+    parser.add_argument("--project", dest="project", metavar="PROJECT_ID",
+                        help="Work in this research project (pinned) with a prompt, --continue or --session-chat")
     parser.add_argument("--list", action="store_true", help="List runs")
     parser.add_argument("--show", metavar="RUN_ID", help="Show run details")
     parser.add_argument("--code", metavar="RUN_ID", help="Show generated code")
@@ -67,6 +69,8 @@ def register_subcommands(subparsers: argparse._SubParsersAction) -> None:
     run_parser = subparsers.add_parser("run", help="Run a prompt")
     _register_prompt_arguments(run_parser, "run_")
     _register_max_iterations(run_parser, "run_max_iter")
+    run_parser.add_argument("--project", dest="run_project", metavar="PROJECT_ID",
+                            help="Work in this research project (pinned)")
     serve_parser = subparsers.add_parser("serve", help="Start the API server")
     serve_parser.add_argument("--host", default="0.0.0.0", help="Bind address")
     serve_parser.add_argument("--port", type=int, default=8000, help="Listen port")

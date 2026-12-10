@@ -35,12 +35,13 @@ def cmd_sessions() -> None:
     common.console.print(table)
 
 
-def cmd_session_chat(session_id: str, max_iter: int) -> None:
+def cmd_session_chat(session_id: str, max_iter: int, project: common.Optional[str] = None) -> None:
     """Continue a session through the canonical interactive loop.
 
     Args:
         session_id: ID of the session to resume.
         max_iter: Maximum agent iterations per turn in the interactive loop.
+        project: Research project to attach first, pinned (``--project``), or None.
     """
     from src.session.store import SessionStore
 
@@ -50,6 +51,15 @@ def cmd_session_chat(session_id: str, max_iter: int) -> None:
     if session is None:
         common.console.print(f"[red]Session {session_id} not found[/red]")
         return
+    if project:
+        from src.projects import ProjectRefused
+        from src.projects.session import pin_offline
+
+        try:
+            pin_offline(session_id, project, common.SESSIONS_DIR)
+        except (ValueError, ProjectRefused) as exc:
+            common.console.print(f"[red]{exc}[/red]")
+            return
 
     messages = store.get_messages(session_id, limit=None)
     common.console.print(

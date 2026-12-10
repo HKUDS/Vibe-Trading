@@ -487,9 +487,160 @@ function appendQueryParam(url: string, key: string, value: string): string {
   return `${url}${sep}${encodeURIComponent(key)}=${encodeURIComponent(value)}`;
 }
 
-export interface ResearchArtifactRevision {
+export type ProjectStatus = "active" | "archived";
+export type IdeaKind = "hypothesis" | "strategy" | "factor";
+export type ExportFormat = "json" | "markdown";
+
+/** A research project (#2518): ideas, versioned notes and their links. */
+export interface ResearchProject {
+  project_id: string;
+  name: string;
+  question: string;
+  status: ProjectStatus;
+  source: string;
+  session_id: string | null;
+  turn_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A project row of `GET /api/projects`, with its counts. */
+export interface ProjectSummary extends ResearchProject {
+  idea_count: number;
+  note_count: number;
+  run_count: number;
+}
+
+export interface ProjectIdeaSummary {
+  idea_id: string;
+  kind: IdeaKind;
+  title: string;
+  stage: string;
+  lifecycle: string | null;
+  universe: string;
+}
+
+export interface ProjectNoteSummary {
+  note_id: string;
+  subject: string;
+  revision: number;
+  data_as_of: string;
+  idea_id: string | null;
+}
+
+/** One relation of `links.jsonl`; `dst` is an id, a symbol, a goal id or a run reference. */
+export interface ProjectEdge {
+  edge_id: string;
+  kind: string;
+  src: string;
+  dst: unknown;
+  attrs: Record<string, unknown>;
+  source: string;
+  session_id: string | null;
+  turn_id: string | null;
+  created_at: string;
+  stale: boolean;
+}
+
+export interface ProjectDetail {
+  project: ResearchProject;
+  ideas: ProjectIdeaSummary[];
+  notes: ProjectNoteSummary[];
+  links: ProjectEdge[];
+}
+
+export interface ProjectIdea {
+  idea_id: string;
+  project_id: string;
+  kind: IdeaKind;
+  title: string;
+  universe: string;
+  stage: string;
+  lifecycle: string | null;
+  thesis: string;
+  signal_definition: string;
+  data_sources: string[];
+  instruments: string[];
+  invalidation_notes: string;
+  entry_rules: string | null;
+  exit_rules: string | null;
+  position_sizing: string | null;
+  derived_from: string | null;
+  disabled_at: string | null;
+  disabled_reason: string | null;
+  validation_status: string;
+  source: string;
+  created_at: string;
+  updated_at: string;
+  [field: string]: unknown;
+}
+
+/** A run linked to an idea, with the metrics snapshot taken when it was linked. */
+export interface IdeaRunLink {
+  run: { root?: string; path?: string; unrooted?: boolean } | string;
+  metrics?: Record<string, unknown>;
+  validation?: Record<string, unknown>;
+  notes?: string;
+}
+
+export interface IdeaGovernance {
+  registered: boolean;
+  four_eyes_violation: boolean;
+  note?: string;
+}
+
+export interface IdeaBench {
+  bench_type: string;
+  category: string | null;
+  sharpe: number | null;
+  annual_return: number | null;
+  max_drawdown: number | null;
+  ic_mean: number | null;
+  ir: number | null;
+  test_start: string | null;
+  test_end: string | null;
+  created_at: string;
+  [field: string]: unknown;
+}
+
+export interface IdeaDecaySnapshot {
+  decay_signal: string | null;
+  ic_ratio: number | null;
+  rolling_ir: number | null;
+  consecutive_warnings: number;
+  detail: string | null;
+  created_at: string;
+  [field: string]: unknown;
+}
+
+export interface RegimeEvidenceRow {
+  regime: string;
+  trades_in_regime: number;
+  return_in_regime: number | null;
+  excess_in_regime: number | null;
+  sharpe_in_regime: number | null;
+  max_drawdown_in_regime: number | null;
+  evidence_quality: string;
+  decay_status?: string;
+  warnings: string[];
+  last_verified: string;
+  [field: string]: unknown;
+}
+
+export interface IdeaDetail {
+  idea: ProjectIdea;
+  runs: IdeaRunLink[];
+  links: ProjectEdge[];
+  governance?: IdeaGovernance;
+  bench_history?: IdeaBench[];
+  decay_history?: IdeaDecaySnapshot[];
+  evidence?: { found?: boolean; rows?: RegimeEvidenceRow[]; note?: string; lifecycle_note?: string; [field: string]: unknown };
+}
+
+export interface NoteRevision {
   revision_id: string;
-  artifact_id: string;
+  note_id: string;
+  project_id: string;
   revision_number: number;
   previous_revision_id: string | null;
   subject: string;
@@ -497,35 +648,45 @@ export interface ResearchArtifactRevision {
   content: string;
   content_hash: string;
   provenance_hash: string;
-  identity_hash: string;
   data_as_of: string;
   created_at: string;
   evidence: Array<Record<string, unknown>>;
   evidence_missing: boolean;
   verification_status: string;
   completeness: string;
-  hypothesis_id: string | null;
+  idea_id: string | null;
   goal_id: string | null;
   session_id: string | null;
   run_id: string | null;
+  source: string;
 }
 
-export interface ResearchArtifactComparison {
-  artifact_id: string;
-  from: {
-    revision_id: string;
-    revision_number: number;
-    created_at: string;
-    content_hash: string;
-    provenance_hash: string;
-  };
-  to: {
-    revision_id: string;
-    revision_number: number;
-    created_at: string;
-    content_hash: string;
-    provenance_hash: string;
-  };
+export interface NoteRevisionSummary {
+  revision_id: string;
+  revision_number: number;
+  data_as_of: string;
+  verification_status: string;
+  created_at: string;
+}
+
+export interface NoteDetail {
+  /** The latest revision. */
+  note: NoteRevision;
+  revisions: NoteRevisionSummary[];
+}
+
+interface RevisionComparisonSide {
+  revision_id: string;
+  revision_number: number;
+  created_at: string;
+  content_hash: string;
+  provenance_hash: string;
+}
+
+export interface NoteComparison {
+  note_id: string;
+  from: RevisionComparisonSide;
+  to: RevisionComparisonSide;
   content: {
     changed: boolean;
     from_hash: string;
@@ -547,31 +708,44 @@ export interface ResearchArtifactComparison {
   metadata: Record<string, { from: unknown; to: unknown }>;
 }
 
-export interface ResearchArtifactExport {
+/** A downloadable rendering (`NoteExport.to_dict`). */
+export interface NoteExport {
   filename: string;
   media_type: string;
   content: string;
   sha256: string;
 }
 
-export interface ResearchArtifactSaveResult {
-  revision: ResearchArtifactRevision;
-  created: boolean;
+export interface CreateIdeaRequest {
+  kind: IdeaKind;
+  title: string;
+  thesis?: string;
+  universe?: string;
+  stage?: string;
 }
 
-export interface SaveResearchArtifactRequest {
-  artifact_id?: string;
+export interface SaveNoteRequest {
   subject?: string;
-  universe?: string;
-  content: string;
+  body: string;
   data_as_of: string;
+  idea_id?: string;
+  universe?: string;
   evidence?: Array<Record<string, unknown>>;
   verification_status?: string;
-  completeness?: string;
-  hypothesis_id?: string;
-  goal_id?: string;
-  session_id?: string;
-  run_id?: string;
+}
+
+export interface LinkedProject {
+  project_id: string;
+  name: string;
+  status: ProjectStatus;
+}
+
+/** The research project attached to a chat session. */
+export interface SessionProject {
+  project_id: string;
+  pinned: boolean;
+  name: string | null;
+  status: ProjectStatus | "missing";
 }
 
 export type LabAction = "cost_sensitivity" | "walk_forward" | "factor_audit" | "replay";
@@ -633,30 +807,38 @@ export const api = {
   downloadResearchLabFoldSummary: (id: string): Promise<Blob> =>
     performRequest(`/api/research-lab/jobs/${encodeURIComponent(id)}/report?format=folds_csv`, { headers: authHeaders() }, (response) => response.blob()),
   uploadFile,
-  searchResearchArtifacts: (params: { query?: string; subject?: string; universe?: string; hypothesis_id?: string; goal_id?: string; session_id?: string; run_id?: string; limit?: number } = {}) => {
-    const search = new URLSearchParams();
-    Object.entries(params).forEach(([key, value]) => {
-      if (value !== undefined && value !== "") search.set(key, String(value));
-    });
-    const suffix = search.toString();
-    return request<{ count: number; artifacts: ResearchArtifactRevision[] }>(`/api/research-artifacts${suffix ? `?${suffix}` : ""}`);
+  listProjects: (status: ProjectStatus | "all" = "active") =>
+    request<{ projects: ProjectSummary[] }>(`/api/projects?status=${status}`),
+  getProject: (projectId: string) => request<ProjectDetail>(`/api/projects/${encodeURIComponent(projectId)}`),
+  createProject: (body: { name: string; question: string }) =>
+    request<{ project: ResearchProject; created: boolean }>("/api/projects", { method: "POST", body: JSON.stringify(body) }),
+  updateProject: (projectId: string, body: { name?: string; question?: string; status?: ProjectStatus }) =>
+    request<{ project: ResearchProject }>(`/api/projects/${encodeURIComponent(projectId)}`, { method: "PATCH", body: JSON.stringify(body) }),
+  createProjectIdea: (projectId: string, body: CreateIdeaRequest) =>
+    request<{ idea: ProjectIdea; created: boolean }>(`/api/projects/${encodeURIComponent(projectId)}/ideas`, { method: "POST", body: JSON.stringify(body) }),
+  getProjectIdea: (ideaId: string) => request<IdeaDetail>(`/api/projects/ideas/${encodeURIComponent(ideaId)}`),
+  setIdeaLifecycle: (ideaId: string, action: "enable" | "disable", reason?: string) =>
+    request<{ idea: ProjectIdea }>(`/api/projects/ideas/${encodeURIComponent(ideaId)}/${action}`, {
+      method: "POST",
+      body: JSON.stringify({ reason: reason || null }),
+    }),
+  getProjectNote: (noteId: string) => request<NoteDetail>(`/api/projects/notes/${encodeURIComponent(noteId)}`),
+  createProjectNote: (projectId: string, body: SaveNoteRequest) =>
+    request<{ revision: NoteRevision; created: boolean }>(`/api/projects/${encodeURIComponent(projectId)}/notes`, { method: "POST", body: JSON.stringify(body) }),
+  reviseProjectNote: (noteId: string, body: SaveNoteRequest) =>
+    request<{ revision: NoteRevision; created: boolean }>(`/api/projects/notes/${encodeURIComponent(noteId)}/revisions`, { method: "POST", body: JSON.stringify(body) }),
+  compareProjectNote: (noteId: string, fromRevision: number, toRevision: number) => {
+    const search = new URLSearchParams({ from_revision: String(fromRevision), to_revision: String(toRevision) });
+    return request<{ comparison: NoteComparison }>(`/api/projects/notes/${encodeURIComponent(noteId)}/compare?${search}`);
   },
-  compareResearchArtifactRevisions: (artifactId: string, fromRevisionId: string, toRevisionId: string) => {
-    const search = new URLSearchParams({ from_revision_id: fromRevisionId, to_revision_id: toRevisionId });
-    return request<{ comparison: ResearchArtifactComparison }>(`/api/research-artifacts/${encodeURIComponent(artifactId)}/compare?${search}`);
+  exportProjectNoteComparison: (noteId: string, fromRevision: number, toRevision: number, format: ExportFormat) => {
+    const search = new URLSearchParams({ from_revision: String(fromRevision), to_revision: String(toRevision), format });
+    return request<{ export: NoteExport }>(`/api/projects/notes/${encodeURIComponent(noteId)}/compare?${search}`);
   },
-  getResearchArtifact: (artifactId: string) =>
-    request<{ artifact: ResearchArtifactRevision; revisions: ResearchArtifactRevision[] }>(`/api/research-artifacts/${encodeURIComponent(artifactId)}`),
-  getResearchRevision: (revisionId: string) =>
-    request<{ revision: ResearchArtifactRevision }>(`/api/research-artifacts/revision/${encodeURIComponent(revisionId)}`),
-  exportResearchArtifact: (artifactId: string, format: "json" | "markdown" = "json") =>
-    request<ResearchArtifactExport>(`/api/research-artifacts/${encodeURIComponent(artifactId)}/export?format=${format}`),
-  exportResearchArtifactComparison: (artifactId: string, fromRevisionId: string, toRevisionId: string, format: "json" | "markdown" = "json") => {
-    const search = new URLSearchParams({ format, from_revision_id: fromRevisionId, to_revision_id: toRevisionId });
-    return request<ResearchArtifactExport>(`/api/research-artifacts/${encodeURIComponent(artifactId)}/export?${search}`);
-  },
-  saveResearchArtifact: (body: SaveResearchArtifactRequest) =>
-    request<ResearchArtifactSaveResult>("/api/research-artifacts", { method: "POST", body: JSON.stringify(body) }),
+  exportProjectNote: (noteId: string, format: ExportFormat) =>
+    request<{ export: NoteExport }>(`/api/projects/notes/${encodeURIComponent(noteId)}/export?format=${format}`),
+  getLinkedProjects: (target: { run_id: string } | { study_id: string }) =>
+    request<{ projects: LinkedProject[] }>(`/api/projects/linked?${new URLSearchParams(target)}`),
   getCorrelationAnalysis: (codes: string, days: number, method: "pearson" | "spearman", includeRegime: boolean, signal?: AbortSignal) =>
     request<CorrelationAnalysisResponse>(`/correlation/analysis?${new URLSearchParams({ codes, days: String(days), method, include_regime: String(includeRegime) })}`, { signal }),
   getCorrelation: (codes: string, days: number, method: "pearson" | "spearman") =>
@@ -740,7 +922,16 @@ export const api = {
   getRunAttribution: (id: string) => request<AttributionResponse>(`/runs/${encodeURIComponent(id)}/attribution`),
   getRunPine: (id: string) => request<PineScriptResult>(`/runs/${id}/pine`),
   listSessions: () => request<SessionItem[]>("/sessions", undefined, METADATA_TIMEOUT_MS),
-  createSession: (title?: string) => request<SessionItem>("/sessions", { method: "POST", body: JSON.stringify({ title: title || "" }) }),
+  // Web chat attaches to a research project on the first research save (#2518).
+  createSession: (title?: string) => request<SessionItem>("/sessions", { method: "POST", body: JSON.stringify({ title: title || "", config: { attach_policy: "auto" } }) }),
+  getSessionProject: (sid: string) =>
+    request<{ project: SessionProject | null }>(`/sessions/${encodeURIComponent(sid)}/project`),
+  /** Pin a project to an idle session, or detach it with null; 409 while a turn runs or input waits. */
+  setSessionProject: (sid: string, projectId: string | null) =>
+    request<{ project: SessionProject | null }>(`/sessions/${encodeURIComponent(sid)}/project`, {
+      method: "PUT",
+      body: JSON.stringify({ project_id: projectId }),
+    }),
   forkSession: (sid: string, turnId: string, title?: string) => request<SessionItem>(`/sessions/${encodeURIComponent(sid)}/fork`, { method: "POST", body: JSON.stringify({ turn_id: turnId, title: title || "" }) }),
   deleteSession: (sid: string) => request<{ status: string }>(`/sessions/${sid}`, { method: "DELETE" }),
   renameSession: (sid: string, title: string) => request<{ status: string }>(`/sessions/${sid}`, { method: "PATCH", body: JSON.stringify({ title }) }),
@@ -1053,6 +1244,9 @@ export interface ScheduledRun {
   delivery_updated_at: number | null;
   delivery_attempts: number;
   delivery_provider_message_id: string | null;
+  /** Research project every run works in (#2518), and the job's note in it once written. */
+  project_id?: string | null;
+  project_note_id?: string | null;
   // The latest run's parsed verdict, embedded with its predecessor so the list
   // renders a delta in one query. Null until a completed run records one.
   last_verdict: VerdictRecord | null;
@@ -1071,6 +1265,7 @@ export interface CreateScheduledRunRequest {
   delivery_format?: "html" | "pdf" | null;
   protect_pdf?: boolean;
   delivery_target_ref?: string | null;
+  project_id?: string | null;
 }
 
 export interface UpdateScheduledRunRequest {
@@ -1085,6 +1280,8 @@ export interface UpdateScheduledRunRequest {
   delivery_target_ref?: string | null;
   delivery_format?: "html" | "pdf" | null;
   protect_pdf?: boolean;
+  /** null removes the project. */
+  project_id?: string | null;
 }
 
 export interface ScheduledResearchProposalJob {
@@ -2504,6 +2701,15 @@ export interface ThreadDisplayItem {
   replaces_through_seq?: number;
   /** Display-only facts retained by session migration. */
   display?: { run_id?: string; metrics?: Record<string, number>; started_at?: number; reasoning_effort?: string };
+  /** tool_result of `project_write` that changed the session's project (#2518). */
+  project_change?: {
+    from?: string | null;
+    to?: string | null;
+    pinned?: boolean;
+    reason?: string;
+    name?: string | null;
+    message?: string;
+  } | null;
   /** turn_end */
   usage?: Record<string, unknown> | null;
   error?: string | null;

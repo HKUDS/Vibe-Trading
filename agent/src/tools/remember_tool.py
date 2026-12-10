@@ -19,10 +19,11 @@ class RememberTool(BaseTool):
     description = (
         "Cross-session memory. save: store a preference, rule, fact, view or context note. "
         "thesis: open or update an investment thesis on one instrument (entry price is fetched, never given). "
-        "review: compute due fixed-horizon reviews of theses. recall: search notes, theses and the journal. "
+        "review: compute due fixed-horizon reviews of theses. recall: search the user's memory notes (preferences, rules, facts, views, context), theses and "
+        "the journal; research notes, hypotheses and strategies are in project, not here. "
         "forget: delete a note you saved. Notes and theses the user wrote are read-only."
     )
-    catalog_summary = "Save or recall cross-session notes and investment theses; for past chats use session_search."
+    catalog_summary = "Save or recall the user's own preferences, rules and theses; research ideas, notes and financial facts are in project."
     is_readonly = False
     # Mutates the memory directory, not the workspace a readonly result describes.
     invalidates_readonly_cache = False
@@ -147,11 +148,16 @@ class RememberTool(BaseTool):
             }
             for n in relevant_notes(self.memory, query, named, count=5)
         ]
+        found_theses = [theses[s].recall_text(today, 10) for s in sorted(named) if s in theses]
+        entries = journal.search(self.memory, query)
+        extra = {}
+        if not (notes or found_theses or entries):
+            # Live eval 2026-12-10: after an empty recall the model stopped looking, while the
+            # research note it wanted was in a project.
+            extra["next"] = "Research notes, hypotheses and strategies are not in memory: search them with project."
         return _ok(
-            f"{len(notes)} note(s)", notes=notes,
-            theses=[theses[s].recall_text(today, 10) for s in sorted(named) if s in theses],
-            journal=journal.search(self.memory, query),
-            reminder="Memory is not evidence: re-fetch any figure before using it.",
+            f"{len(notes)} note(s)", notes=notes, theses=found_theses, journal=entries,
+            reminder="Memory is not evidence: re-fetch any figure before using it.", **extra,
         )
 
     def _forget(self, kwargs: dict) -> str:

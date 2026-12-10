@@ -120,6 +120,20 @@ def test_identity_number_check_keeps_ordinary_figures(text: str) -> None:
     assert find_sensitive(text) is None
 
 
+@pytest.mark.parametrize("text", [
+    "4111111111111111", "4111 1111 1111 1111", "4111-1111-1111-1111",
+    "3782 822463 10005", "5019 7170 1010 3741 003",
+])
+def test_card_numbers_are_refused_however_grouped(text: str) -> None:
+    assert find_sensitive(f"paid with {text}") == "card number"
+
+
+def test_an_sec_accession_number_is_not_a_card() -> None:
+    # Live eval 2026-12-10: this accession number passes Luhn and blocked a research note.
+    assert find_sensitive("NT 10-Q, accession 0001045810-26-000095") is None
+    assert find_sensitive("https://www.sec.gov/Archives/edgar/data/1045810/000104581026000095/") is None
+
+
 def test_long_digit_runs_that_fail_luhn_are_kept(store: MemoryStore) -> None:
     # An order id or a CUSIP-like run is not a card: the check must not refuse every number.
     assert find_sensitive("order 4111 1111 1111 1112") is None

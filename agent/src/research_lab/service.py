@@ -7,6 +7,7 @@ from src.tools.path_utils import FileRoots
 from src.config.accessor import get_env_config
 
 import json
+import logging
 import os
 import re
 import uuid
@@ -18,6 +19,8 @@ from src.config.paths import get_runs_dir
 from src.research_lab.execution import constructor_defaults, source_run
 from src.research_lab.models import REQUEST_MODELS
 from src.utils.process import pid_is_running
+
+logger = logging.getLogger(__name__)
 
 
 def _write(path: Path, payload: dict) -> None:
@@ -200,6 +203,7 @@ def execute_job(identifier: str) -> dict:
             )
         _write(root / "report.json", result)
         state.update(status="completed", result=result)
+        _link_to_projects(state, root)
     except Exception as exc:
         from src.tools.redaction import redact_text
 
@@ -208,6 +212,24 @@ def execute_job(identifier: str) -> dict:
     _write(root / "study.json", state)
     (root / "execution.lock").unlink(missing_ok=True)
     return state
+
+
+def _link_to_projects(state: dict, root: Path) -> None:
+    """Link a finished study to the research-project entries its source run is linked to.
+
+    Args:
+        state: The study record, with its validated request.
+        root: The study directory.
+    """
+    run_dir = (state.get("request") or {}).get("run_dir")
+    if not isinstance(run_dir, str) or not run_dir:
+        return
+    try:
+        from src.projects.run_links import link_study
+
+        link_study(source_run(run_dir, roots=FileRoots.from_config(get_env_config().api)), root, state["id"])
+    except Exception:  # noqa: BLE001 - a project link must never fail a finished study
+        logger.warning("Could not link study %s to research projects", state.get("id"), exc_info=True)
 
 
 def run(action: str, payload: dict) -> dict:

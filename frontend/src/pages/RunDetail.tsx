@@ -47,6 +47,7 @@ import { EquityChart } from "@/components/charts/EquityChart";
 import { MonthlyReturnsHeatmap } from "@/components/charts/MonthlyReturnsHeatmap";
 import { TopDrawdownsPanel } from "@/components/charts/TopDrawdownsPanel";
 import { RiskDrawdownPanel } from "@/components/charts/RiskDrawdownPanel";
+import { LinkedProjects } from "@/components/projects/LinkedProjects";
 import { MetricsCard } from "@/components/chat/MetricsCard";
 import { ValidationPanel } from "@/components/charts/ValidationPanel";
 import { Skeleton, SkeletonMetrics, SkeletonChart } from "@/components/common/Skeleton";
@@ -394,6 +395,7 @@ export function RunDetail() {
             </button>
           </div>
         )}
+        {runId && <LinkedProjects runId={runId} />}
         {run.metrics && <MetricsCard metrics={run.metrics as Record<string, number>} />}
 
         <div className="flex flex-wrap items-center gap-1">

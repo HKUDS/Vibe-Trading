@@ -101,3 +101,12 @@ def test_parameter_names_keep_the_identity_gate_on_theses_only() -> None:
     assert extract_symbol_arguments({"symbol": "AAPL"}) == ["AAPL"]
     assert "symbol" in props and "symbols" not in props
     assert extract_symbol_arguments({"instruments": ["AAPL"]}) == []
+
+
+def test_an_empty_recall_points_at_project(tool: RememberTool) -> None:
+    # Live eval 2026-12-10: the model stopped after an empty recall; the note was in a project.
+    empty = json.loads(tool.execute(action="recall", query="dividend stocks rate cuts"))
+    assert "project" in empty["next"]
+    json.loads(tool.execute(action="save", name="style", content="prefers dividend stocks", kind="preference"))
+    found = json.loads(tool.execute(action="recall", query="dividend stocks"))
+    assert found["notes"] and "next" not in found

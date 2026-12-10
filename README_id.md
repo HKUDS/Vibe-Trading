@@ -206,7 +206,7 @@ Ubah pertanyaan keuangan menjadi laporan riset, backtest yang dapat dijalankan, 
 | Menggabungkan akun atau membandingkan alokasi | Buka `/portfolio` untuk melihat posisi dan usulan alokasi. [Dukungan broker](#dukungan-broker) |
 | Meneliti opsi dan korelasi | Buka `/options` untuk profil laba rugi dan Greeks strategi multikaki, atau `/correlation` untuk kondisi pasar. |
 | Mengatur riset berulang | Jalankan [tim Swarm](guides/research.md#swarm-workflows) atau jadwalkan laporan di `/scheduled`. |
-| Meninjau bukti riset | Cari [riwayat riset bertanggal](guides/research.md#versioned-research-artifacts) di `/research-artifacts`, bandingkan dua revisi, dan ekspor seri lengkap atau perbandingan terpilih sebagai JSON atau Markdown. |
+| Simpan riset dalam proyek | Buka `/projects` untuk melihat ide, catatan bertanggal, dan hasil eksekusi yang dikumpulkan sebuah pertanyaan riset lintas sesi, bandingkan revisi catatan, dan ekspor sebagai JSON atau Markdown. Percakapan Web atau CLI bergabung ke proyek tempat penyimpanan pertamanya; Anda dapat menautkan atau melepasnya dari percakapan Web atau dengan `vibe-trading project attach`. [Proyek riset](guides/research.md#research-projects) |
 
 ## ⚡ Contoh singkat
 
@@ -227,7 +227,7 @@ Buka **Run Detail** untuk membandingkan hasil dengan beli dan tahan, meninjau tr
 | Siapkan data | Ambil data kandil historis BTC-USDT dan periksa sumber serta tanggalnya. |
 | Jalankan | Tulis strategi lalu jalankan backtest. Direktori hasil menyimpan strategi, transaksi, dan kurva ekuitas. |
 | Validasi | Bandingkan dengan beli dan tahan. Periksa perputaran, penurunan, dan peringatan validasi bersama imbal hasil. |
-| Tinjau kembali | Buka hasil tersimpan atau ubah parameter. Anda juga dapat menyimpan kesimpulan bertanggal dan merevisinya ketika ada bukti baru. |
+| Tinjau kembali | Buka hasil tersimpan atau ubah parameter. Simpan kesimpulan ke proyek riset dan revisi ketika ada bukti baru. |
 
 ## 📡 Sumber data dan peralihan otomatis
 
@@ -261,7 +261,7 @@ Anda juga dapat memilih sumber tertentu. Instal `vibe-trading-ai[ashare]` untuk 
 | Mesin backtest | Modelkan batas harga saham A, biaya pendanaan kripto, atau margin kontrak berjangka. Gunakan modal bersama lintas pasar dan periksa setiap eksekusi. |
 | Lab opsi | Susun spread per kaki, bandingkan hasil saat jatuh tempo dan Greeks, lalu uji perubahan harga spot dan volatilitas tersirat. Ekspor permintaan dan hasil analisis yang persis sebagai JSON atau seluruh grid jatuh tempo dan skenario sebagai CSV. Alat `options_strategy_compare` agent/MCP membandingkan hingga empat strategi pada grid spot/IV yang sama dengan P&L relatif terhadap baseline. |
 | Risiko portofolio | Periksa drawdown, VaR, dan expected shortfall. Pisahkan pengaruh alokasi dan pemilihan saham lewat atribusi Brinson dan lihat perubahan korelasi pasar. |
-| Pemantauan strategi | Daftarkan strategi beserta bukti dan pantau perubahan rasio Sharpe atau koefisien informasi faktor saat hasil baru masuk. |
+| Pemantauan strategi | Simpan strategi atau faktor sebagai ide dalam proyek riset. Backtest yang diberi id-nya membentuk riwayat pengukuran, pemindaian penurunan menandai rasio Sharpe atau koefisien informasi yang melemah, dan strategi tersimpan hanya direkomendasikan dengan bukti per rezim pasar yang memadai dan baru. |
 
 ### Akun dan transaksi
 
@@ -278,7 +278,7 @@ Anda juga dapat memilih sumber tertentu. Instal `vibe-trading-ai[ashare]` untuk 
 |---|---|
 | Swarm | Jalankan komite investasi dengan tesis berlawanan atau tim kuantitatif, lalu baca laporan anggota. |
 | Laporan terjadwal | Pilih laporan prapembukaan, pelacak laba, atau pemeriksaan portofolio. Jadwalkan pengiriman ke Slack, Telegram, atau surel yang telah diatur. |
-| Riwayat riset | Cari percakapan lama dan buka hasil tersimpan. Simpan kesimpulan bertanggal beserta bukti dan bandingkan revisi tesis investasi. |
+| Riwayat riset | Cari percakapan lama dan buka hasil tersimpan. Simpan kesimpulan bertanggal beserta bukti ke proyek riset dan bandingkan revisi tesis investasi. |
 | Catatan eksekusi | Periksa sumber data, model, log, dan rujukan metrik di balik backtest. Buka kembali transaksi dan kurva ekuitas untuk memeriksa angka. |
 
 ### Dukungan broker
@@ -371,7 +371,7 @@ Jalankan `vibe-trading` untuk membuka terminal. Ketik `/help` untuk menelusuri p
 | `/show <run-id>` | Periksa hasil eksekusi tersimpan. |
 | `/pine` | Ekspor strategi sebagai indikator Pine Script. |
 
-Dari shell, `vibe-trading alpha list` menampilkan pustaka faktor dan `vibe-trading playbook list` menampilkan templat riset terjadwal.
+Dari shell, `vibe-trading alpha list` menampilkan pustaka faktor, `vibe-trading playbook list` menampilkan templat riset terjadwal, dan `vibe-trading project list` menampilkan proyek riset Anda.
 
 ## 💡 Contoh
 
@@ -444,7 +444,7 @@ Vibe-Trading adalah bagian dari ekosistem agent **[HKUDS](https://github.com/HKU
 | Bidang | Sudah tersedia | Berikutnya |
 |---|---|---|
 | Trading simulasi | Akun harian menyimpan kas, transaksi, dan nilai aset bersih lintas sesi. Simulasi terpisah memutar ulang sesi saham A per lima menit. | Pencocokan opsional berdasarkan porsi volume ([#2128](https://github.com/HKUDS/Vibe-Trading/pull/2128), draf). |
-| Riset | Kartu eksekusi merekam metrik dan bukti backtest. Riset bertanggal menyimpan riwayat revisi dan dapat dicari. | Fakta keuangan terstruktur dalam artefak riset ([#2164](https://github.com/HKUDS/Vibe-Trading/pull/2164), sedang ditinjau). |
+| Riset | Kartu eksekusi merekam metrik dan bukti backtest. Proyek riset menyimpan ide, catatan berversi (termasuk fakta keuangan terstruktur), dan hasil eksekusi yang mendasarinya lintas sesi. | Bukti per rezim dari tahap holdout, bayangan, dan live; saat ini hanya bukti backtest yang dihitung. |
 | Lab opsi | Profil laba rugi multikaki, Greeks, dan skenario spot × IV. | Grid permukaan volatilitas interaktif di `/options`. |
 
 ## Sitasi

@@ -20,10 +20,11 @@ etf_holdings / prediction_market / research_papers), read-only finance math and
 market analytics (quantlib_call / cashflow_performance / orderbook_depth /
 sentiment / technical_indicators / get_fundamentals), read-only
 trading-connector reads, swarm orchestration, trade-journal and shadow-account
-analysis. Every exposed tool is read-only or research-only except
-refresh_strategy_evidence, which writes ONLY the disposable facade-owned
-strategy-evidence cache from local run artifacts; no order-placing or
-order-cancelling tool is ever surfaced via MCP.
+analysis, and research projects (project / project_write). Every exposed tool
+is read-only or research-only except project_write, which writes only the
+research-project store and its disposable regime-evidence cache (adapt and
+refresh_evidence); no order-placing or order-cancelling tool is ever surfaced
+via MCP.
 
 Usage:
     python mcp_server.py                    # stdio transport (default)
@@ -68,7 +69,7 @@ from dataclasses import replace
 from threading import Lock
 from importlib import import_module
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Callable
 
 # Ensure agent/ is on sys.path
 AGENT_DIR = Path(__file__).resolve().parent
@@ -1606,177 +1607,145 @@ def list_backtest_runs(scope: str = "all", run_id: str = "", limit: int = 5, off
 
 
 # ---------------------------------------------------------------------------
-# Strategy discovery tools
+# Research projects (#2518)
 # ---------------------------------------------------------------------------
 
 
-def _strategy_discovery_execute(tool_name: str, params: dict[str, Any]) -> str:
-    """Delegate to a strategy-discovery agent tool with an honest error envelope.
+def _project_reply(call: Callable[[], str], name: str) -> str:
+    """Run a project tool call with an honest error envelope.
 
-    Registry or facade failures never propagate to the MCP client as a bare
-    exception — silent, confident failure is exactly the mode this feature
-    exists to prevent (see the phantom-tool rejection of PR #896). The
-    envelope carries a generic message only; raw exception text can leak
-    internal paths and stays in the server logs via ``logger.exception``.
+    A raw exception text can leak internal paths, so the client gets a
+    generic message and the server log keeps the traceback.
     """
     try:
-        registry = _get_registry()
-        return registry.execute(tool_name, params)
+        return call()
     except Exception:  # noqa: BLE001 - honest error beats a raw traceback
-        logger.exception("strategy discovery tool %s unavailable", tool_name)
-        return json.dumps(
-            {
-                "status": "error",
-                "error": "strategy discovery unavailable; see server logs",
-            },
-            ensure_ascii=False,
-        )
+        logger.exception("research project tool %s failed", name)
+        return json.dumps({"status": "error", "error": "research projects unavailable; see server logs"},
+                          ensure_ascii=False)
 
 
 @mcp.tool
-def list_strategies(limit: int = 20, offset: int = 0, source: str | None = None) -> str:
-    """List discoverable strategies across the Alpha Zoo and the SDM strategy store.
-
-    Read-only catalogue of what strategies exist and what state they are in.
-    Rows carry identification metadata plus evidence status; use
-    get_strategy_evidence for the per-regime evidence behind any strategy.
-    Nothing returned is a recommendation — rows below the evidence threshold
-    are flagged insufficient/marginal rather than recommended.
-
-    Args:
-        limit: Maximum number of strategies to return (default 20).
-        offset: Pagination offset for stable browsing (default 0).
-        source: Optional source filter — "alpha_zoo" or "sdm". Omit to
-            browse both sources.
-    """
-    return _strategy_discovery_execute(
-        "list_strategies",
-        {"limit": limit, "offset": offset, "source": source},
-    )
-
-
-@mcp.tool
-def query_strategies(
+def project(
+    action: str,
+    target: str | None = None,
+    id: str | None = None,
+    project_id: str | None = None,
+    query: str | None = None,
+    kind: str | None = None,
+    stage: str | None = None,
+    lifecycle: str | None = None,
+    scope: str | None = None,
+    gated: bool | None = None,
     regime: str | None = None,
     min_sharpe: float | None = None,
-    min_evidence_quality: str = "adequate",
-    min_trades: int = 10,
-    cost_feasible: bool = True,
-    limit: int = 10,
-    include_stale: bool = False,
+    min_evidence_quality: str | None = None,
+    min_trades: int | None = None,
+    cost_feasible: bool | None = None,
+    include_stale: bool | None = None,
+    universe: str | None = None,
+    subject: str | None = None,
+    idea_id: str | None = None,
+    goal_id: str | None = None,
+    session_id: str | None = None,
+    run_id: str | None = None,
+    from_revision: int | None = None,
+    to_revision: int | None = None,
+    format: str | None = None,
+    limit: int | None = None,
+    offset: int | None = None,
 ) -> str:
-    """Query strategies whose computed per-regime evidence passes the filters.
+    """Read research projects: ideas with regime evidence, versioned notes and links.
 
-    Evidence-gated discovery: strategies are ranked by per-regime evidence
-    rows from reproducible backtests instead of boolean scenario tags.
-    Strategies below the evidence thresholds (trade count, coverage) are
-    flagged insufficient/marginal rather than recommended, and the
-    sizing-corrected cost screen keeps only strategies that clear their
-    breakeven.
+    A project holds ideas (hypotheses, strategies, factors) with their linked
+    runs, bench history and per-regime evidence, plus versioned notes. Idea
+    search is evidence-gated unless gated is false: a strategy whose regime
+    evidence is missing or insufficient is never recommended.
 
     Args:
-        regime: Optional market-regime filter — "bear_market",
-            "bull_market", or "structural". Omit to query across all regimes.
-        min_sharpe: Optional minimum Sharpe on the per-regime evidence rows.
-        min_evidence_quality: Minimum evidence quality to keep — "adequate"
-            (default), "marginal", "insufficient", or "any". "any" only
-            removes the quality floor; rows must still pass the other
-            filters (min_trades, cost_feasible, min_sharpe) to be kept.
-        min_trades: Minimum executed-trade count for evidence to count
-            (default 10; fewer trades reads as insufficient evidence).
-        cost_feasible: Keep only strategies that pass the sizing-corrected
-            cost-breakeven screen (default True).
-        limit: Maximum number of strategies to return (default 10).
-        include_stale: Also keep rows whose evidence window is stale (default
-            False). Stale rows fail closed out of default recommendations;
-            True inspects them with their stale-evidence: warnings, sorted
-            after non-stale rows. Relaxes the staleness gate only.
+        action: search, get, compare, export or decay_check.
+        target: What search looks for: projects, ideas (default) or notes.
+        id: prj_, idea_ or note_ id (or an alpha_zoo: id) for get, compare, export, decay_check.
+        project_id: Limit a search to one project.
+        query: Text matched against names, titles and note bodies.
+        kind: Idea kind: hypothesis, strategy or factor.
+        stage: Idea stage: exploring, testing, validated, rejected, monitoring.
+        lifecycle: created, benching, active, monitoring, decayed, disabled.
+        scope: Idea search source: all (default), ideas or zoo.
+        gated: Apply the evidence gates (default true).
+        regime: bear_market, bull_market or structural.
+        min_sharpe: Minimum Sharpe in the regime.
+        min_evidence_quality: adequate (default), marginal, insufficient or any.
+        min_trades: Minimum trades in the regime (default 10).
+        cost_feasible: Require a breakeven fee above costs (default true; unknown fails).
+        include_stale: Keep evidence older than 180 days.
+        universe: Universe filter.
+        subject: Note subject filter.
+        idea_id: Notes linked to this idea.
+        goal_id: Notes linked to this goal.
+        session_id: Notes saved in this session.
+        run_id: Notes linked to this run id.
+        from_revision: First revision number (compare, export).
+        to_revision: Last revision number (compare, export).
+        format: json or markdown (compare, export).
+        limit: Maximum results (default 20).
+        offset: Results to skip.
+
+    Returns:
+        JSON envelope.
     """
-    return _strategy_discovery_execute(
-        "query_strategies",
-        {
-            "regime": regime,
-            "min_sharpe": min_sharpe,
-            "min_evidence_quality": min_evidence_quality,
-            "min_trades": min_trades,
-            "cost_feasible": cost_feasible,
-            "limit": limit,
-            "include_stale": include_stale,
-        },
-    )
+    args = {k: v for k, v in locals().items() if v is not None}
+    from src.tools.project_tool import ProjectTool
+
+    return _project_reply(lambda: ProjectTool().execute(**args), "project")
 
 
 @mcp.tool
-def get_strategy_evidence(strategy_id: str, regime: str | None = None) -> str:
-    """Return the computed per-regime evidence rows for one strategy.
+def project_write(
+    action: str,
+    id: str | None = None,
+    name: str | None = None,
+    universe: str | None = None,
+    config: dict[str, Any] | None = None,
+    position_sizing: str | None = None,
+    runs: list[dict[str, Any]] | None = None,
+    manifest_path: str | None = None,
+    evidence_scope: str = "all",
+) -> str:
+    """Adapt a strategy or rebuild regime evidence in the research-project store.
 
-    Read-only evidence detail: shows what reproducible backtests support the
-    strategy in each regime — trade count, coverage, Sharpe, and the
-    sizing-corrected cost breakeven. Rows below the evidence thresholds are
-    flagged insufficient/marginal rather than recommended; the facade refuses
-    regime assessments without computed evidence, so absent regimes are an
-    honest empty, not a guess.
-
-    Args:
-        strategy_id: Strategy identifier from list_strategies or
-            query_strategies.
-        regime: Optional regime filter — "bear_market", "bull_market", or
-            "structural". Omit for every regime with evidence.
-    """
-    return _strategy_discovery_execute(
-        "get_strategy_evidence",
-        {"strategy_id": strategy_id, "regime": regime},
-    )
-
-
-@mcp.tool
-def adapt_strategy(strategy_id: str, name: str, universe: str, config: dict, position_sizing: str | None = None) -> str:
-    """Prepare a child from fresh adequate SDM evidence, preserving signal logic.
-
-    config must contain explicit ``codes``, ``source``, ``start_date`` and
-    ``end_date`` values. Nothing is inferred or defaulted.
-    Returns description and a bound run_dir. Load strategy-generate, write the
-    child's code, backtest there, then refresh its evidence with scope=strategies.
-    Does not generate code or run a backtest by itself, or copy parent metrics.
-    """
-    return _strategy_discovery_execute("adapt_strategy", {
-        "strategy_id": strategy_id, "name": name, "universe": universe,
-        "config": config, "position_sizing": position_sizing,
-    })
-
-
-@mcp.tool
-def refresh_strategy_evidence(manifest_path: str | None = None, runs: list | None = None, scope: str = "all") -> str:
-    """Rebuild the strategy-discovery evidence cache from backtest run artifacts.
-
-    WRITE tool with disposable-cache-only scope: it replaces the facade-owned
-    strategy-evidence cache from local run artifacts and NEVER touches the
-    Alpha Zoo or SDM sources of truth. No network access, credentials, or
-    broker paths. ``adapt_strategy`` is the other write and updates the SDM
-    store. ``scope=all`` replaces the whole cache. ``scope=strategies``
-    replaces only successfully refreshed named strategies and is required
-    after adaptation.
-
-    Provide EXACTLY ONE of the two parameters:
-    - manifest_path: path to a JSON manifest — an object with a "runs" array
-      ({"runs": [{strategy_id, run_dir, position_size?}, ...]}) or a bare
-      JSON array of the same entries.
-    - runs: inline array of {strategy_id, run_dir, position_size?} objects.
-
-    Supplying both or neither returns an error envelope. Runs that fail the
-    ingestion gates (unhealthy artifacts, run_dir outside the allowed run
-    roots) are skipped with machine-readable reasons while the rest still
-    process.
+    adapt creates a child strategy idea from a parent whose regime evidence is
+    fresh and sufficient, bound to a new run directory whose backtest records
+    the child's own first bench. refresh_evidence rebuilds the disposable
+    per-regime evidence cache from local run artifacts: give exactly one of
+    manifest_path or runs, or id to use an idea's linked runs. Nothing here
+    places or cancels an order. Saving ideas and notes is left to the app.
 
     Args:
-        manifest_path: Path to the JSON manifest file (see above).
-        runs: Inline run specs (see above).
-        scope: all replaces the whole cache; strategies updates successful named strategies only.
+        action: adapt or refresh_evidence.
+        id: adapt: the parent strategy idea id; refresh_evidence: an idea whose linked runs are used.
+        name: adapt: the child's name.
+        universe: adapt: the child's universe.
+        config: adapt: backtest config with source, codes and dates.
+        position_sizing: adapt: new position sizing.
+        runs: refresh_evidence: [{strategy_id, run_dir}].
+        manifest_path: refresh_evidence: evidence manifest; give this or runs.
+        evidence_scope: refresh_evidence: strategies replaces the named rows; all (default) rebuilds.
+
+    Returns:
+        JSON envelope.
     """
-    return _strategy_discovery_execute(
-        "refresh_strategy_evidence",
-        {"manifest_path": manifest_path, "runs": runs, "scope": scope},
-    )
+    if action not in ("adapt", "refresh_evidence"):
+        return json.dumps({"status": "error", "error": "action must be adapt or refresh_evidence"})
+    args = {k: v for k, v in locals().items() if v is not None}
+    from src.tools.path_utils import FileRoots
+    from src.tools.project_tool import ProjectWriteTool
+
+    def call() -> str:
+        tool = ProjectWriteTool(roots=FileRoots.from_config(get_env_config().api), source="mcp")
+        return tool.execute(**args)
+
+    return _project_reply(call, "project_write")
 
 
 # ---------------------------------------------------------------------------

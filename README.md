@@ -215,7 +215,7 @@ Vibe-Trading turns finance questions into research reports, runnable backtests a
 | Combine accounts or compare allocations | Open `/portfolio` for holdings and proposed allocation changes. [Broker support](#broker-support-at-a-glance) |
 | Explore options and correlations | Open `/options` for multi-leg payoffs and Greeks, or `/correlation` for market regimes. |
 | Coordinate or repeat research | Run a [Swarm team](guides/research.md#swarm-workflows) or schedule a brief in `/scheduled`. |
-| Revisit research with dated evidence | Search `/research-artifacts`, compare any two revisions, and export a full series or selected comparison as JSON or Markdown. [Versioned research](guides/research.md#versioned-research-artifacts) |
+| Keep research in a project | Open `/projects` to see the ideas, dated notes and runs a research question has collected across sessions, compare note revisions and export them as JSON or Markdown. A Web or CLI chat joins the project its first save goes to; attach or detach it from the Web chat or with `vibe-trading project attach`. [Research projects](guides/research.md#research-projects) |
 
 For image attachments, `analyze_image` accepts browser handles such as
 `uploads/<filename>` (and legacy `agent/uploads/<filename>`), resolving them
@@ -254,7 +254,7 @@ A missing interior return or non-positive/non-finite model wealth makes the peri
 | Ground | Fetch historical bars for BTC-USDT. Check the source and dates before interpreting the result. |
 | Execute | Write the strategy and run the backtest. The run directory holds the strategy, trades and equity curve. |
 | Validate | Compare the result with buy-and-hold. Inspect turnover, drawdown and validation warnings alongside return. |
-| Revisit | Open the saved run or ask a follow-up with different parameters. You can also save a dated research conclusion and revise it when new evidence arrives. |
+| Revisit | Open the saved run or ask a follow-up with different parameters. Save the conclusion to a research project and revise it when new evidence arrives. |
 
 ## 📡 Data Sources & Smart Fallback
 
@@ -290,7 +290,7 @@ Yahoo `4H`/`4h` requests aggregate hourly OHLCV into four-hour bars aligned to U
 | Backtest engines | Model A-share price limits, crypto funding or futures margin. Use a shared capital pool for a cross-market strategy and inspect the individual fills behind its returns. The Run Detail factor attribution uses the saved opening-bar benchmark return when available. |
 | Options Lab | Build a spread leg by leg. Save named alternatives to overlay their backend-computed expiry curves with distinct colors on the same spot axis, then compare return metrics. Select any two saved strategies to inspect their raw and baseline-relative spot × IV grids on one completed snapshot, using at most 201 spot points. Both strategies keep the shared stock position from that snapshot. Inspect the Greeks and see how each position responds to a change in spot price and implied volatility. Export the exact analysis request and result as JSON, or export the primary and saved-alternative expiry/scenario grids together with comparison outcomes as CSV. Both exports check every successful alternative for complete, aligned grids. The `options_strategy_compare` Agent/MCP tool compares up to four strategies on a shared spot/IV grid with baseline-relative P&L. |
 | Portfolio risk | Inspect drawdowns, estimate value at risk and expected shortfall, or use Brinson attribution to separate allocation from stock selection. Risk X-Ray reports each holding's signed contribution to portfolio volatility, including hedges that offset risk. The correlation view shows when markets start moving together. |
-| Strategy tracking | Register a strategy with its evidence and track how its Sharpe ratio or factor information coefficient changes as new results come in. |
+| Strategy tracking | Keep a strategy or factor as an idea in a research project. Backtests tagged with its id build its bench history, a decay scan flags a falling Sharpe ratio or information coefficient, and a stored strategy is recommended only on adequate, fresh regime evidence. |
 
 Risk X-Ray includes `risk_contributions` in the Agent tool response and saved JSON/Markdown reports. Components use `weight × Cov(asset return, portfolio return) / portfolio volatility`, with the same sample and annualization as total volatility. Each `assets` row names its `symbol`; `risk_contribution` is annualized decimal volatility and `contribution_pct` is in percentage points. They add up to total volatility, not portfolio return. A hedge can have a negative risk share, and another holding can exceed 100%; shares are unavailable for zero volatility or an insufficient sample. This is a historical weighted-basket diagnosis, not realized PnL attribution or a forecast. The `portfolio_risk_xray` tool does not request prices for symbols with an explicit zero weight or include them in the sample.
 
@@ -309,7 +309,7 @@ Risk X-Ray includes `risk_contributions` in the Agent tool response and saved JS
 |---|---|
 | Swarm | Run a bull–bear investment committee or a quant research desk and inspect the workers’ reports. |
 | Scheduled briefs | Start from a premarket brief, an earnings tracker or a portfolio checkup. Choose a schedule and send the report to a configured channel such as Slack, Telegram or email. |
-| Research history | Search older sessions and reopen a saved run. Copy prompts or answers to the clipboard, save a dated conclusion with its evidence, and compare revisions when the investment case changes. |
+| Research history | Search older sessions and reopen a saved run. Copy prompts or answers to the clipboard, save a dated conclusion with its evidence to a research project, and compare revisions when the investment case changes. |
 | Run records | Inspect the data source, model, execution record and metric references behind a backtest. Reopen the saved trades and equity curve to check a reported figure. |
 
 <!-- BEGIN GENERATED broker-capability-matrix -->
@@ -404,7 +404,7 @@ Start `vibe-trading` for the interactive terminal. Type `/help` at the prompt to
 | `/show <run-id>` | Inspect the results of a saved run. |
 | `/pine` | Export the current strategy as a Pine Script indicator. |
 
-From the shell, `vibe-trading alpha list` browses the factor libraries and `vibe-trading playbook list` shows the scheduled research templates.
+From the shell, `vibe-trading alpha list` browses the factor libraries, `vibe-trading playbook list` shows the scheduled research templates and `vibe-trading project list` shows your research projects.
 
 ### NIFTY 100 alpha benchmarking
 
@@ -490,7 +490,7 @@ Vibe-Trading is part of the **[HKUDS](https://github.com/HKUDS)** agent ecosyste
 | Area | Available now | Next |
 |---|---|---|
 | Paper trading | Daily accounts persist cash, fills and NAV between sessions. A separate simulation replays an A-share session in five-minute steps. | Opt-in volume-share matching ([#2128](https://github.com/HKUDS/Vibe-Trading/pull/2128), draft). |
-| Research | Run cards record metrics and evidence for a completed backtest. Dated research artifacts keep revision history and are searchable. | Structured financial facts in research artifacts ([#2164](https://github.com/HKUDS/Vibe-Trading/pull/2164), in review). |
+| Research | Run cards record metrics and evidence for a completed backtest. Research projects keep ideas, versioned notes (structured financial facts included) and the runs behind them across sessions. | Regime evidence from holdout, shadow and live stages; only backtest evidence is computed today. |
 | Options Lab | Explore multi-leg payoffs, Greeks and spot × IV scenarios; edit IV grids and check observed slices for model-price inconsistencies at `/options`. | These checks do not calibrate or certify an arbitrage-free surface. |
 
 Observed-slice diagnostics use your spot price and continuously compounded risk-free rate and dividend yield to reconstruct European call model prices. They check vertical spread bounds and butterfly convexity within each observed expiry, report incomplete or unavailable coverage, and show up to 20 findings without reducing the check counts. The grid is unchanged. Use the read-only `quantlib_call` function `volatility.diagnose_iv_surface` or `POST /options/volatility-surface/diagnostics` with the same observations and decimal rates. These are model-price checks, not executable quotes or trading advice.

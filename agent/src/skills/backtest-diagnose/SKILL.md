@@ -2,7 +2,7 @@
 name: backtest-diagnose
 description: "Diagnose a failed or underperforming backtest, find the root cause and fix it. Use when a backtest errors or its results look wrong."
 category: tool
-tools: [backtest, refresh_strategy_evidence]
+tools: [backtest, project_write]
 ---
 
 # Backtest Diagnosis
@@ -66,7 +66,7 @@ These issues require the user to check the API token, switch data sources, or wa
 
 ## Evidence hookup
 
-This Hard-Gate Checklist is also the evidence ingestion gate for Strategy Discovery: a run failing any gate produces **no evidence rows** — never partial rows — and is skipped with a stable machine-readable token (`hard-gate:exit-nonzero`, `hard-gate:metrics-missing`, `hard-gate:zero-trades`, `hard-gate:equity-empty`, `hard-gate:equity-nan`). Diagnose and fix the failing gate as usual, rerun the backtest, then repopulate the evidence cache with `refresh_strategy_evidence` (agent tool / MCP tool, or `vibe-trading strategy-evidence refresh --manifest <path>`) so the fixed run becomes queryable evidence. See the `strategy-discovery` skill for the manifest format and the full gate list.
+This Hard-Gate Checklist is also the evidence ingestion gate for research-project regime evidence: a run failing any gate produces **no evidence rows** — never partial rows — and is skipped with a stable machine-readable token (`hard-gate:exit-nonzero`, `hard-gate:metrics-missing`, `hard-gate:zero-trades`, `hard-gate:equity-empty`, `hard-gate:equity-nan`). Diagnose and fix the failing gate as usual, rerun the backtest, then repopulate the evidence cache with `project_write` action `refresh_evidence` so the fixed run becomes queryable evidence. See the `research-projects` skill for the manifest format and the full gate list.
 
 ## Fixing Principles
 

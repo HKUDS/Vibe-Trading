@@ -49,6 +49,9 @@ from src.product.write_directives import WriteTargetState
 from src.providers.chat import ChatLLM
 from src.providers.response import ProviderStreamError, reported_model_source
 from src.providers.session_context import bind_llm_session_id, reset_llm_session_id
+from src.projects.session import DEFAULT_ATTACH_POLICY, SessionProject, attach_policy
+from src.projects.session import bind as bind_session_project
+from src.projects.session import unbind as unbind_session_project
 from src.session.compaction import ContextCompactor
 from src.session.request import SessionRequest
 from src.tools.background_tools import get_background_manager
@@ -58,6 +61,32 @@ RUNS_DIR = get_runs_dir()
 SESSIONS_DIR = get_sessions_dir()
 
 logger = logging.getLogger(__name__)
+
+
+def _compacted_since(trace: Any, turn_id: str | None) -> bool:
+    """Whether a compaction item follows the start of ``turn_id`` in the thread.
+
+    Args:
+        trace: The turn's recorder.
+        turn_id: Turn whose user message last carried the project summary.
+
+    Returns:
+        True when the history that held the summary was compacted, or the turn
+        is no longer in the thread (a fork); False when there is no summary turn.
+    """
+    if not turn_id:
+        return False
+    runtime = getattr(trace, "_runtime", None)
+    thread = getattr(runtime, "thread", None)
+    if thread is None:
+        return False
+    seen = False
+    for item in thread.read():
+        if item.type == "turn_start" and item.turn_id == turn_id:
+            seen = True
+        elif seen and item.type == "compaction":
+            return True
+    return not seen
 
 
 class AgentRuntime:
@@ -212,10 +241,16 @@ class AgentRuntime:
         """
         token = bind_llm_session_id(session_id)
         result = None
+        self._session_project_token = None
         try:
             result = self._run_bound(user_message, history, session_id)
             return result
         finally:
+            if self._session_project_token is not None:
+                # A save that timed out and finishes late must not change a later turn.
+                self._session_project.seal()
+                unbind_session_project(self._session_project_token)
+                self._session_project_token = None
             hooks = getattr(self, "_hooks", None)
             if hooks is not None:
                 thread = self._conversation.thread
@@ -361,6 +396,14 @@ class AgentRuntime:
         )
         trace.prepare_workspace(run_dir)
 
+        session_bound = self._local_thread_path is None and bool(session_id)
+        self._session_project = SessionProject(
+            session_id if session_bound else None, trace.turn_id,
+            policy=attach_policy(session_id, SESSIONS_DIR) if session_bound else DEFAULT_ATTACH_POLICY,
+            state=getattr(trace, "project_state", None) if session_bound else None,
+        )
+        self._session_project_token = bind_session_project(self._session_project)
+
         self.tool_env.data_window = UserDataWindow.parse(user_message)
         # History only narrows constraints and cannot carry authorization.
         self.tool_env.identity = IdentityLedger(
@@ -376,7 +419,9 @@ class AgentRuntime:
 
         context = ContextBuilder(self.registry, self.memory,
                                   persistent_memory=self._persistent_memory,
-                                  instruction_launch_dir=self.instruction_launch_dir)
+                                  instruction_launch_dir=self.instruction_launch_dir,
+                                  session_project=self._session_project if session_bound else None,
+                                  summary_compacted=_compacted_since(trace, self._session_project.summary_turn))
         goal_context, active_goal_id = get_current_goal_context(session_id) if session_id else ("", None)
         llm_user_message = user_message
         if goal_context:

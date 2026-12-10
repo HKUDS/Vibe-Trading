@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
-import { CalendarClock, Loader2, Pencil, Plus, Save, Trash2, X } from "lucide-react";
+import { CalendarClock, FolderKanban, Loader2, Pencil, Plus, Save, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { api, ApiError, type ChannelAdapterStatus, type ScheduledRun } from "@/lib/api";
+import { api, ApiError, type ChannelAdapterStatus, type ProjectSummary, type ScheduledRun } from "@/lib/api";
 import {
   describeCadence,
   formatIntervalMs,
@@ -115,6 +116,9 @@ export function Scheduled() {
   const [deliveryFormat, setDeliveryFormat] = useState<EmailDeliveryFormat>("");
   const [protectPdf, setProtectPdf] = useState(false);
   const [emailPdfPasswordConfigured, setEmailPdfPasswordConfigured] = useState(false);
+  // Optional research project every run works in (#2518); "" means none.
+  const [projectId, setProjectId] = useState("");
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [saving, setSaving] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
 
@@ -189,6 +193,18 @@ export function Scheduled() {
     };
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    // All statuses, so a job whose project was archived still shows its name.
+    Promise.resolve()
+      .then(() => api.listProjects("all"))
+      .then((result) => { if (!cancelled) setProjects(result.projects ?? []); })
+      .catch(() => { if (!cancelled) setProjects([]); });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Auto-disarm an armed delete after a few seconds (blur is unreliable on
   // Safari/iOS, where buttons do not take focus on click).
   useEffect(() => {
@@ -220,6 +236,7 @@ export function Scheduled() {
     setDeliveryTargetRef(null);
     setDeliveryFormat("");
     setProtectPdf(false);
+    setProjectId("");
     setComposerError(null);
   }
 
@@ -234,6 +251,7 @@ export function Scheduled() {
     setDeliveryTargetRef(run.delivery_target_ref);
     setDeliveryFormat(run.delivery_format === "html" || run.delivery_format === "pdf" ? run.delivery_format : "");
     setProtectPdf(run.protect_pdf === true);
+    setProjectId(run.project_id ?? "");
     setComposerError(null);
 
     if (cadence.kind === "daily") {
@@ -282,6 +300,8 @@ export function Scheduled() {
         delivery_format: channel === "email" && deliveryFormat ? deliveryFormat : null,
         protect_pdf: channel === "email" && deliveryFormat === "pdf" && protectPdf,
         delivery_target_ref: channel ? deliveryTargetRef : null,
+        // On edit, null removes the project; an unchanged id leaves the job's note in place.
+        project_id: projectId || null,
       };
       if (editingId) {
         await api.updateScheduledRun(editingId, payload);
@@ -528,6 +548,33 @@ export function Scheduled() {
           </div>
         </div>
 
+        <div className="space-y-1.5">
+          <label htmlFor="scheduled-project" className={labelClass}>
+            {t("scheduled.projectLabel")}
+          </label>
+          <select
+            id="scheduled-project"
+            value={projectId}
+            onChange={(e) => setProjectId(e.target.value)}
+            className={fieldClass}
+          >
+            <option value="">{t("scheduled.projectNone")}</option>
+            {projects
+              .filter((project) => project.status === "active" || project.project_id === projectId)
+              .map((project) => (
+                <option key={project.project_id} value={project.project_id}>
+                  {project.status === "archived"
+                    ? `${project.name} · ${t("projects.status_archived")}`
+                    : project.name}
+                </option>
+              ))}
+            {projectId && !projects.some((project) => project.project_id === projectId) && (
+              <option value={projectId}>{projectId}</option>
+            )}
+          </select>
+          <p className={hintClass}>{t("scheduled.projectHint")}</p>
+        </div>
+
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
             <label htmlFor="scheduled-delivery-channel" className={labelClass}>
@@ -754,6 +801,18 @@ export function Scheduled() {
                           defaultValue: "Ends {{when}}",
                           when: formatInZone(run.end_at, zone, locale),
                         })}
+                      </p>
+                    )}
+                    {run.project_id && (
+                      <p className={cn(hintClass, "flex items-center gap-1")}>
+                        <FolderKanban className="h-3.5 w-3.5" aria-hidden />
+                        {t("scheduled.projectSummary")}{" "}
+                        <Link
+                          to={`/projects/${encodeURIComponent(run.project_id)}${run.project_note_id ? `?note=${encodeURIComponent(run.project_note_id)}` : ""}`}
+                          className="text-foreground hover:text-primary hover:underline"
+                        >
+                          {projects.find((project) => project.project_id === run.project_id)?.name ?? run.project_id}
+                        </Link>
                       </p>
                     )}
                     {run.last_error && (

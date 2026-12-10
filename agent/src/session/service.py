@@ -288,6 +288,66 @@ class SessionService:
             or self.pending_inputs.waiting(session_id)
         )
 
+    def set_project(self, session_id: str, project_id: Optional[str]) -> Optional[Dict[str, Any]]:
+        """Attach a research project to an idle session, or detach it, between turns.
+
+        The user's attach is pinned: the model may not save to another project
+        until the user detaches. The write is one ``state`` thread item; while
+        a turn runs or input waits, a running turn's state merge could
+        overwrite it, so the call is refused then.
+
+        Call it on the event-loop thread (an ``async def`` route): it holds the
+        session's in-flight claim without awaiting, so no ``send_message`` can
+        queue input behind a claim that starts no turn. Like the rest of the
+        service it sees only this process's turns (one service per sessions
+        directory, as restart recovery already assumes).
+
+        Args:
+            session_id: Session to change.
+            project_id: Project to attach, or None to detach.
+
+        Returns:
+            The session's new ``project`` state value (None when detached).
+
+        Raises:
+            ValueError: If the session or the project does not exist.
+            SessionBusyError: If a turn is running or queued input is waiting.
+        """
+        import uuid
+
+        if self.store.get_session(session_id) is None:
+            raise ValueError(f"Session {session_id} not found")
+        if project_id is not None:
+            from src.projects.shared import get_store
+
+            record = get_store().get_project(project_id)
+            if record is None:
+                raise ValueError(f"Project {project_id} not found")
+            project_id = record.project_id
+        self._reserve_session(session_id)
+        try:
+            if self._maintenance_busy_besides_claim(session_id):
+                raise SessionBusyError("Cannot change the project while a turn is running or input is waiting")
+            value = None if project_id is None else {
+                "id": project_id, "pinned": True, "summary_digest": None, "summary_turn": None,
+            }
+            runtime = self.runtime(session_id)
+            runtime.thread.append("state", f"project-{uuid.uuid4().hex[:12]}", project=value)
+            runtime.update_state({"project": value})
+        finally:
+            self._release_session(session_id)
+        self.event_bus.emit(session_id, "session.project", {"session_id": session_id, "project": value})
+        return value
+
+    def _maintenance_busy_besides_claim(self, session_id: str) -> bool:
+        """Return whether a task, loop or queued input is active, ignoring the caller's own claim."""
+        task = self._active_tasks.get(session_id)
+        return bool(
+            (task is not None and not task.done())
+            or session_id in self._active_loops
+            or self.pending_inputs.waiting(session_id)
+        )
+
     async def compact_session(self, session_id: str, focus: str = "") -> Dict[str, Any]:
         """Compact a session's replayed history through the existing L3 path.
 

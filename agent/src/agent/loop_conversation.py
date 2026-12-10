@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from src.projects.session import current as current_session_project
+
 
 class ConversationState:
     """Own the durable thread sink and messages delivered during a turn.
@@ -83,7 +85,7 @@ class ConversationState:
                 self.thread.assistant(message, phase="final")
 
     def sync_state(self, env) -> None:
-        """Persist workspace, identity, and loaded-tool state.
+        """Persist workspace, identity, loaded-tool and attached-project state.
 
         Args:
             env: Tool environment supplying the current workspace, ledger, and registry.
@@ -99,6 +101,10 @@ class ConversationState:
         exposed_names = getattr(env.registry, "exposed_names", None)
         if callable(exposed_names):
             snapshot["loaded_tools"] = exposed_names()
+        project = current_session_project()
+        # An unattached session that never changed keeps its snapshot as before.
+        if project is not None and (project.changed or project.attached):
+            snapshot["project"] = project.state()
         self.thread.state(snapshot)
 
     def end_turn(self, env, usage) -> None:
@@ -111,6 +117,11 @@ class ConversationState:
         if self.thread is None:
             return
         self.thread.usage = dict(usage)
+        # Seal before the last snapshot: a late tool call can no longer change
+        # the attach after the state that records it was written.
+        project = current_session_project()
+        if project is not None:
+            project.seal()
         self.sync_state(env)
 
     def take_queued_inputs(self, messages: list, *, cancelled: bool, budget_spent: bool) -> None:

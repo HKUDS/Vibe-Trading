@@ -719,6 +719,10 @@ class ScheduledResearchExecutor:
             items=items,
             previous=previous,
         )
+        if job.project_id:
+            from src.projects.scheduled import save_briefing
+
+            job.project_note_id = save_briefing(job, session_id, text, now_ms) or job.project_note_id
 
     def _record_verdict_if_terminal(self, job: ScheduledResearchJob, now_ms: int) -> int:
         """Persist the run's verdict once its session reaches a terminal state.

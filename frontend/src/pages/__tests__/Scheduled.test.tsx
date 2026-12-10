@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Scheduled } from "@/pages/Scheduled";
 import { ApiError, api, type ScheduledRun, type VerdictRecord } from "@/lib/api";
@@ -15,6 +16,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       deleteScheduledRun: vi.fn(),
       getChannelStatus: vi.fn(),
       getChannelsConfig: vi.fn(),
+      listProjects: vi.fn(),
     },
   };
 });
@@ -26,6 +28,7 @@ const mocked = api as unknown as {
   deleteScheduledRun: ReturnType<typeof vi.fn>;
   getChannelStatus: ReturnType<typeof vi.fn>;
   getChannelsConfig: ReturnType<typeof vi.fn>;
+  listProjects: ReturnType<typeof vi.fn>;
 };
 
 function run(overrides: Partial<ScheduledRun> = {}): ScheduledRun {
@@ -64,6 +67,7 @@ function run(overrides: Partial<ScheduledRun> = {}): ScheduledRun {
 beforeEach(() => {
   vi.clearAllMocks();
   mocked.listScheduledRuns.mockResolvedValue([]);
+  mocked.listProjects.mockResolvedValue({ projects: [] });
   mocked.getChannelsConfig.mockResolvedValue({
     channels: { email: { pdf_password_configured: true } },
   });
@@ -528,5 +532,47 @@ describe("email format editing", () => {
     mocked.listScheduledRuns.mockResolvedValue([run({ delivery_status: "sending" })]);
     render(<Scheduled />);
     expect(await screen.findByRole("button", { name: /Edit scheduled run/ })).toBeDisabled();
+  });
+
+  it("sends the chosen research project, shows it in the list, and removes it on edit", async () => {
+    mocked.listProjects.mockResolvedValue({ projects: [
+      { project_id: "prj_1", name: "Momentum study", status: "active" },
+      { project_id: "prj_old", name: "Old study", status: "archived" },
+    ] });
+    mocked.createScheduledRun.mockResolvedValue(run({ project_id: "prj_1" }));
+    render(<MemoryRouter><Scheduled /></MemoryRouter>);
+    await screen.findByText(/No scheduled runs yet/);
+    await waitFor(() => expect(mocked.listProjects).toHaveBeenCalledWith("all"));
+
+    const picker = screen.getByLabelText("Research project (optional)");
+    expect(within(picker).queryByRole("option", { name: /Old study/ })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Research prompt"), { target: { value: "weekly momentum check" } });
+    fireEvent.change(picker, { target: { value: "prj_1" } });
+    fireEvent.submit(screen.getByRole("button", { name: /Schedule run/ }));
+    await waitFor(() => expect(mocked.createScheduledRun).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: "weekly momentum check", project_id: "prj_1" }),
+    ));
+  });
+
+  it("lists a job's project and lets an edit clear it", async () => {
+    mocked.listProjects.mockResolvedValue({ projects: [
+      { project_id: "prj_old", name: "Old study", status: "archived" },
+    ] });
+    mocked.listScheduledRuns.mockResolvedValue([run({ project_id: "prj_old", project_note_id: "note_7" })]);
+    mocked.updateScheduledRun.mockResolvedValue(run());
+    render(<MemoryRouter><Scheduled /></MemoryRouter>);
+
+    const link = await screen.findByRole("link", { name: "Old study" });
+    expect(link).toHaveAttribute("href", "/projects/prj_old?note=note_7");
+
+    fireEvent.click(screen.getByRole("button", { name: /Edit scheduled run/ }));
+    const picker = screen.getByLabelText("Research project (optional)");
+    expect(picker).toHaveValue("prj_old");
+    expect(within(picker).getByRole("option", { name: "Old study · Archived" })).toBeInTheDocument();
+    fireEvent.change(picker, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(mocked.updateScheduledRun).toHaveBeenCalledWith(
+      "auckland-scan", expect.objectContaining({ project_id: null }),
+    ));
   });
 });

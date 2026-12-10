@@ -17,7 +17,7 @@ from src.config.accessor import get_env_config
 from src.config.limits import TOOL_RESULT_LIMIT
 from src.core.runner import Runner
 from src.core.state import RunStateStore
-from src.strategy_store.models import BENCH_TYPES
+from src.projects.sdm_models import BENCH_TYPES
 from src.tools.backtest_summary import collect_ohlcv_paths, try_build_backtest_summary
 from src.tools.path_utils import safe_run_dir
 
@@ -85,7 +85,7 @@ def _read_bench_metrics(run_path: Path) -> dict[str, float] | None:
         file is missing or has no data row. NaN and infinities are dropped
         because decay monitoring treats them as missing observations.
     """
-    from src.strategy_discovery.run_artifacts import parse_finite_float
+    from src.projects.run_artifacts import parse_finite_float
 
     metrics_path = run_path / "artifacts" / "metrics.csv"
     if not metrics_path.is_file():
@@ -108,10 +108,12 @@ def _read_bench_metrics(run_path: Path) -> dict[str, float] | None:
 def _record_bench_if_declared(
     config: dict[str, Any], run_path: Path, *, success: bool
 ) -> dict[str, Any] | None:
-    """Record the run in the bench history of the artifact its config declares.
+    """Record the run in the bench history of the idea its config declares.
 
-    A backtest cannot tell which registered artifact it serves, so the link is
-    declared through ``artifact_id`` in ``config.json``. The bench type comes
+    A backtest cannot tell which idea it serves, so the link is declared
+    through ``idea_id`` in ``config.json``. An ``artifact_id`` (the strategy
+    store's id, before ideas) is still read and mapped through the import's id
+    map, so configs written before the project store keep recording. The bench type comes
     from ``bench_type`` in the config and defaults to ``manual`` (see
     ``DECAY_BENCH_TYPES``). ``category`` stays ``None``: grading a run alive or
     dead belongs to the evaluation step, not to the runner that produced the
@@ -128,18 +130,23 @@ def _record_bench_if_declared(
         success: Whether the backtest engine finished successfully.
 
     Returns:
-        ``None`` when the config declares no ``artifact_id``. Otherwise a dict
-        with ``status`` (``recorded``, ``skipped`` or ``failed``) and
-        ``artifact_id``, plus ``bench_type`` when recorded or ``reason``
-        otherwise. Errors are reported here instead of raised, so bookkeeping
+        ``None`` when the config declares neither id. Otherwise a dict with
+        ``status`` (``recorded``, ``skipped`` or ``failed``) and ``idea_id``
+        (and ``artifact_id`` when that is what the config named), plus
+        ``bench_type`` when recorded or ``reason`` otherwise. A recorded run is
+        also linked to the idea as a run edge carrying its metrics. Errors are reported here instead of raised, so bookkeeping
         never turns a successful backtest into a failed one.
     """
+    idea_id = str(config.get("idea_id") or "").strip()
     artifact_id = str(config.get("artifact_id") or "").strip()
-    if not artifact_id:
+    if not idea_id and not artifact_id:
         return None
 
     def _outcome(status: str, **detail: str) -> dict[str, Any]:
-        return {"status": status, "artifact_id": artifact_id, **detail}
+        named = {"idea_id": idea_id or None}
+        if artifact_id:
+            named["artifact_id"] = artifact_id
+        return {"status": status, **named, **detail}
 
     if not success:
         return _outcome("skipped", reason="backtest did not succeed")
@@ -153,9 +160,12 @@ def _record_bench_if_declared(
         )
 
     try:
-        from src.strategy_discovery.run_artifacts import read_metrics_trade_count
-        from src.strategy_store._shared import get_store
-        from src.strategy_store.models import BenchResult
+        from src.projects.ids import kind_of
+        from src.projects.importer import legacy_id_map
+        from src.projects.run_artifacts import read_metrics_trade_count
+        from src.projects.runrefs import to_ref
+        from src.projects.sdm_models import BenchResult
+        from src.projects.shared import get_store
 
         metrics = _read_bench_metrics(run_path)
         if metrics is None:
@@ -174,19 +184,31 @@ def _record_bench_if_declared(
             return _outcome("skipped", reason="backtest produced no trades")
 
         store = get_store()
-        if store.get_artifact(artifact_id) is None:
-            return _outcome("failed", reason="artifact_id is not registered")
+        if not idea_id:
+            idea_id = artifact_id if kind_of(artifact_id) == "idea" else legacy_id_map(store).get(artifact_id, "")
+            if not idea_id:
+                return _outcome("failed", reason="artifact_id was not imported into a project")
+        try:
+            idea = store.get_idea(idea_id)
+        except ValueError:
+            idea = None
+        if idea is None or idea.kind == "hypothesis":
+            return _outcome("failed", reason="idea_id names no strategy or factor idea")
 
         result = BenchResult(
-            artifact_id=artifact_id,
+            artifact_id=idea_id,
             bench_type=bench_type,
             test_start=str(config.get("start_date") or "") or None,
             test_end=str(config.get("end_date") or "") or None,
             run_dir=str(run_path),
             **metrics,
         )
-        if store.record_bench_once(result) is None:
+        if store.record_bench(result, once=True) is None:
             return _outcome("skipped", reason="identical bench already recorded")
+        from src.projects.session import provenance
+
+        store.add_edge(idea.project_id, kind="run", src=idea_id, dst=to_ref(run_path).to_dict(),
+                       attrs={"metrics": metrics, "bench_type": bench_type}, **provenance())
         return _outcome("recorded", bench_type=bench_type)
     except Exception as exc:  # noqa: BLE001
         return _outcome("failed", reason=f"{type(exc).__name__}: {exc}")
@@ -276,7 +298,7 @@ def run_backtest(run_dir: str, *, roots: FileRoots) -> str:
         return json.dumps(response, ensure_ascii=False)
 
     # Record lifecycle status so tool-driven runs are ingestible by the
-    # evidence pipeline: refresh_strategy_evidence fail-closes without
+    # evidence pipeline: refresh_evidence fail-closes without
     # state.json, which previously only the runtime loop wrote (#1412).
     # Same contract as the runtime — success, or failure with a reason.
     state_store = RunStateStore()

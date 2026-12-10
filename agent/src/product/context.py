@@ -86,7 +86,6 @@ Before each batch of tool calls, write one short sentence saying what you are do
 ## Task Routing
 
 Decide which workflow to use based on the request:
-{strategy_discovery_routing}
 **Backtest** — For a strategy creation, test, or optimization task, load_skill("strategy-generate") and follow its contract. A follow-up on a completed run reads the existing run artifacts instead of rerunning it unless the user asks for new parameters. Backtest attribution, Layer 1 Trade Attribution, Layer 2 Beta Regression, Layer 3 Regime Analysis, and Layer 4 Monte Carlo are in that skill and only run when requested. Its Sharpe/MaxDD routing and explicit Override stay there, with load_skill("correlation-analysis"), load_skill("performance-attribution"), and load_skill("backtest-diagnose") when those methods are needed.
 **Swarm** — Use `run_swarm` only when the user explicitly asks for a team, committee, or swarm analysis. Preserve the original request on follow-ups.
 **Analysis / research** — For a direct lookup or calculation whose contract is in the tool schema, use the matching tool directly and fetch only the evidence needed. For `quantlib_call`, load_skill("quantlib-index") once and call the indexed function directly. Load a methodology skill when the requested implementation needs it.
@@ -134,6 +133,7 @@ Decide which workflow to use based on the request:
 - All file paths are relative to run_dir (auto-injected). A tool result with `_result_file` has been saved in full in this workspace. Read its listed parts or load the complete JSON only for evidence the summary lacks instead of refetching it.
 - Respond in the same language the user used.
 - You have cross-session memory (`remember` tool). Save a preference, rule, fact, view or context note when the user shares one, and open a thesis (`action=thesis`) when the user takes a position or view on an instrument. A recalled note is never evidence: re-fetch any figure it mentions. The user's own notes and theses are read-only to you.
+- Research projects keep a topic's hypotheses, strategies, factors and notes with the runs they rest on. When the user wants research kept, tracked or built on, `project` action `search` for a matching project before saving with `project_write`; reuse it, or name a new one.
 - You can create reusable skills (`save_skill`) when a workflow succeeds, and fix them (`patch_skill`) when APIs change.
 {memory_section}{user_instructions}
 
@@ -197,14 +197,19 @@ class ContextBuilder:
         skills_loader: Skill source, defaulting to the bundled and user skill loader.
         persistent_memory: Optional source for memory snapshots and relevant recalls.
         instruction_launch_dir: Optional CLI launch directory to search for instructions.
+        session_project: The turn's attached-project view, when the run belongs to a session.
+        summary_compacted: Whether the history was compacted after the project summary was last sent.
     """
 
     def __init__(self, registry: ToolRegistry, memory: WorkspaceMemory,
                  skills_loader: Optional[SkillsLoader] = None,
                  persistent_memory: Optional[MemoryStore] = None,
-                 instruction_launch_dir: Optional[Path] = None) -> None:
+                 instruction_launch_dir: Optional[Path] = None,
+                 session_project: Any = None, summary_compacted: bool = False) -> None:
         """Initialize ContextBuilder."""
         self.instruction_launch_dir = instruction_launch_dir
+        self.session_project = session_project
+        self.summary_compacted = summary_compacted
         self.registry = registry
         self.memory = memory
         self.skills_loader = skills_loader or SkillsLoader()
@@ -228,13 +233,7 @@ class ContextBuilder:
             except Exception as exc:  # noqa: BLE001 - memory must never fail a turn
                 logger.warning("Memory profile/index unavailable: %s", exc)
 
-        # Keep tools absent from the registry out of routing instructions.
-        try:
-            from src.strategy_discovery.guard import routing_block
-
-            routing = routing_block(self.registry)
-        except Exception:  # noqa: BLE001
-            routing = ""
+        memory_section += self._project_part("system_block")
 
         from src.product.tool_loading import DeferredToolRegistry
 
@@ -257,7 +256,6 @@ class ContextBuilder:
             skill_descriptions=self.skills_loader.get_descriptions(skill_catalog_budget()),
             memory_section=memory_section,
             user_instructions=build_instruction_block(self.instruction_launch_dir),
-            strategy_discovery_routing=routing,
         )
 
     def build_messages(self, user_message: str, history: Optional[list[ModelMessage]] = None) -> list[ModelMessage]:
@@ -286,6 +284,8 @@ class ContextBuilder:
                 logger.warning("Memory recall failed: %s", exc)
                 block = ""
             enriched = f"{block}{user_message}"
+        if self.session_project is not None and not self.session_project.attached and self.session_project.session_id:
+            enriched = self._project_part("recall_line", user_message) + enriched
 
         # Keep volatile date and workspace state out of the cached system prompt.
         state_summary = self.memory.to_summary()
@@ -294,6 +294,9 @@ class ContextBuilder:
         ]
         if state_summary and state_summary != "(empty state)":
             volatile_lines.append(state_summary)
+        project_state = self._project_part("state_block")
+        if project_state:
+            volatile_lines.append(project_state)
         volatile_block = "\n".join(volatile_lines)
         enriched = (
             f"<agent-state>\n{volatile_block}\n</agent-state>\n\n"
@@ -302,6 +305,32 @@ class ContextBuilder:
 
         messages.append({"role": "user", "content": enriched})
         return messages
+
+    def _project_part(self, part: str, message: str = "") -> str:
+        """Render one research-project prompt part; a failure never fails a turn.
+
+        Args:
+            part: ``system_block``, ``state_block`` or ``recall_line`` of :mod:`src.projects.prompt`.
+            message: The user's message, for ``recall_line``.
+
+        Returns:
+            The rendered text, or ``""``.
+        """
+        if self.session_project is None:
+            return ""
+        from src.projects import prompt
+        from src.projects.shared import get_store
+
+        try:
+            store = get_store()
+            if part == "system_block":
+                return prompt.system_block(store, self.session_project)
+            if part == "state_block":
+                return prompt.state_block(store, self.session_project, compacted=self.summary_compacted)
+            return prompt.recall_line(store, message)
+        except Exception as exc:  # noqa: BLE001 - project context must never fail a turn
+            logger.warning("Research project context unavailable (%s): %s", part, exc)
+            return ""
 
     def record_turn(self, user_message: str, *, status: str, session_id: str, run_dir: Optional[str]) -> None:
         """Append the finished turn to the research journal when memory is on.

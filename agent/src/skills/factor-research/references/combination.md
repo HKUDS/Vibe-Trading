@@ -56,7 +56,7 @@ it fixes the *weight contract*:
 | Decayed IC, maximum IC, regression, ML, risk parity, anything else | Compute a `time x factor` weight table yourself, then `method="explicit", weights=table` |
 
 A table rather than a callback is deliberate: a table is auditable, reproducible,
-serialisable over MCP and storable as a research artifact. A callback is none of
+serialisable over MCP and storable in a research-project note. A callback is none of
 those, and this project has to answer "which workflow produced that number?".
 
 The built-in methods are baselines, not recommendations. They exist because they

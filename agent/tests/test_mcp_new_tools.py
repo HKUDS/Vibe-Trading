@@ -58,8 +58,11 @@ KNOWN_MUTATING_MCP_TOOLS = frozenset(
         # Writes only saved research jobs and sandbox backtest artifacts;
         # request actions cannot place or cancel broker orders.
         "research_lab",
-        "refresh_strategy_evidence",
-        "adapt_strategy",
+        # Research projects (#2518): the MCP tool takes only adapt and
+        # refresh_evidence, which replaced adapt_strategy and
+        # refresh_strategy_evidence (the project store and its disposable
+        # regime-evidence cache; no broker or order path).
+        "project_write",
         "run_swarm",
         "start_research_goal",
         "trading_select_connection",
@@ -474,3 +477,14 @@ def test_wire_tool_result_scrubs_both_mcp_representations(monkeypatch):
     result = asyncio.run(call())
     for text in (result.content[0].text, result.structured_content["result"]):
         assert json.loads(text) == {"api_key": "[redacted]", "count": 3}
+
+
+def test_mcp_project_write_takes_only_adapt_and_refresh_evidence() -> None:
+    """The MCP project_write cannot save, link, attach, enable, disable or scan."""
+    import json
+
+    import mcp_server
+
+    for action in ("save", "link", "attach", "detach", "enable", "disable", "scan"):
+        reply = json.loads(mcp_server.project_write(action=action, id="idea_000000000001"))
+        assert reply["status"] == "error" and "adapt or refresh_evidence" in reply["error"], action
