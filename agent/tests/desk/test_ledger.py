@@ -1,0 +1,220 @@
+"""Exercise Desk snapshot storage through its file-backed public methods."""
+
+import json
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import FrozenInstanceError, replace
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from threading import Barrier
+
+import pytest
+
+from src.desk.contracts import ArtifactRef, EvidenceKind, EvidenceRecord
+from src.desk.ledger import FileEvidenceLedger, evidence_content_hash
+
+
+AS_OF = datetime(2026, 12, 10, tzinfo=timezone.utc)
+
+
+def _record(evidence_id, **changes):
+    record = EvidenceRecord(**({
+        "evidence_id": evidence_id,
+        "kind": EvidenceKind.OBSERVATION,
+        "subject": "DEMO",
+        "source": "fixture",
+        "locator": "fixture#facts",
+        "value": {"series": [{"label": "观测", "value": 17.2}]},
+        "retrieved_at": AS_OF + timedelta(hours=1),
+        "observed_at": AS_OF,
+        "available_at": AS_OF,
+        "content_hash": "",
+        "visibility": {"role"},
+    } | changes))
+    return replace(record, content_hash=evidence_content_hash(record))
+
+
+@pytest.fixture
+def ledger(tmp_path):
+    """Create an isolated ledger with an authorized role."""
+    return FileEvidenceLedger(tmp_path / "run", as_of=AS_OF, node_grants={"role": True})
+
+
+def test_chain_and_records_survive_reopening(tmp_path, ledger):
+    """Restore the head, cumulative evidence and exact pinned snapshots."""
+    with pytest.raises(LookupError):
+        ledger.get_snapshot()
+    observation = _record("observation")
+    first = ledger.publish((observation,), parent_snapshot_id=None)
+    receipt = ArtifactRef(
+        node_id="collect", port="calculation", locator="inputs/result.json", schema="receipt/v1",
+        revision=1, content_hash="receipt-digest", snapshot_id=first.snapshot_id,
+    )
+    calculation = _record(
+        "calculation", kind=EvidenceKind.COMPUTATION, parent_evidence_ids={"observation"},
+        execution_receipt=receipt, venue="fixture-venue", field="return", unit="percent",
+        currency="USD", adjustment="total-return",
+        available_at=AS_OF.astimezone(timezone(timedelta(hours=8))),
+    )
+    second = ledger.publish((calculation,), parent_snapshot_id=first.snapshot_id)
+
+    reopened = FileEvidenceLedger(tmp_path / "run", as_of=AS_OF, node_grants={"role": True})
+    assert reopened.get_snapshot(first.snapshot_id) == first
+    assert reopened.get_snapshot() == second
+    assert first.evidence_ids == {"observation"}
+    assert second.evidence_ids == {"observation", "calculation"}
+    assert (first.version, second.version, second.parent_snapshot_id) == (1, 2, first.snapshot_id)
+    assert reopened.project(first.snapshot_id, node_id="role").records == (observation,)
+    assert reopened.project(second.snapshot_id, node_id="role").records == (calculation, observation)
+    replay = reopened.project(second.snapshot_id, node_id="role").records[0]
+    assert replay.content_hash == evidence_content_hash(replay)
+    with pytest.raises(FrozenInstanceError):
+        first.version = 2
+    with pytest.raises(TypeError):
+        replay.value["series"][0]["value"] = 0
+    with pytest.raises(LookupError, match="Unknown ledger snapshot"):
+        reopened.get_snapshot("unpublished")
+    wrong_cutoff = FileEvidenceLedger(
+        tmp_path / "run", as_of=AS_OF + timedelta(seconds=1), node_grants={"role": True},
+    )
+    with pytest.raises(ValueError, match="Run cutoff"):
+        wrong_cutoff.get_snapshot()
+
+
+@pytest.mark.parametrize("previous_head", [False, True])
+def test_process_crash_during_stage_leaves_published_history_intact(tmp_path, ledger, previous_head):
+    """Leave partial bytes in the real staged file and reopen after a hard exit."""
+    parent = ledger.publish((_record("first"),), parent_snapshot_id=None) if previous_head else None
+    run_dir = tmp_path / "run"
+    path = run_dir / "ledger.json"
+    original_bytes = path.read_bytes() if previous_head else None
+    child = """
+import os
+import sys
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+from src.desk import ledger
+
+def crash(_state, handle, **_kwargs):
+    handle.write('{"partial":')
+    handle.flush()
+    os.fsync(handle.fileno())
+    os._exit(73)
+
+store = ledger.FileEvidenceLedger(Path(sys.argv[1]), as_of=datetime.fromisoformat(sys.argv[2]), node_grants={})
+ledger.json = SimpleNamespace(dumps=ledger.json.dumps, loads=ledger.json.loads, dump=crash)
+store.publish((), parent_snapshot_id=sys.argv[3] or None)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", child, str(run_dir), AS_OF.isoformat(), parent.snapshot_id if parent else ""],
+        cwd=Path(__file__).resolve().parents[2], capture_output=True, timeout=10, check=False,
+    )
+    assert result.returncode == 73, result.stderr.decode()
+    assert [item.read_text() for item in run_dir.glob(".ledger-*.tmp")] == ['{"partial":']
+
+    reopened = FileEvidenceLedger(run_dir, as_of=AS_OF, node_grants={"role": True})
+    if previous_head:
+        assert path.read_bytes() == original_bytes
+        assert reopened.get_snapshot() == parent
+    else:
+        assert not path.exists()
+        with pytest.raises(LookupError):
+            reopened.get_snapshot()
+    next_snapshot = reopened.publish((_record("after-crash"),), parent_snapshot_id=parent.snapshot_id if parent else None)
+    assert reopened.get_snapshot() == next_snapshot
+    assert next_snapshot.version == (2 if previous_head else 1)
+
+
+def test_publish_rejects_stale_parent_duplicate_ids_and_bad_hash(ledger):
+    """Reject the entire batch for each invalid publication."""
+    record = _record("original")
+    first = ledger.publish((record,), parent_snapshot_id=None)
+    new = _record("new")
+    with pytest.raises(ValueError, match="current ledger head"):
+        ledger.publish((new,), parent_snapshot_id=None)
+    with pytest.raises(ValueError, match="duplicate ledger evidence ID"):
+        ledger.publish((new, record), parent_snapshot_id=first.snapshot_id)
+    with pytest.raises(ValueError, match="duplicate ledger evidence ID"):
+        ledger.publish((new, new), parent_snapshot_id=first.snapshot_id)
+    with pytest.raises(ValueError, match="Evidence content hash mismatch"):
+        ledger.publish((replace(new, value={"changed": True}),), parent_snapshot_id=first.snapshot_id)
+    assert ledger.get_snapshot() == first
+
+
+@pytest.mark.parametrize("field, tampered, message", [
+    ("value", {"replaced": True}, "Evidence content hash mismatch"),
+    ("visibility", ["role", "outsider"], "Evidence content hash mismatch"),
+    ("snapshot_id", "forged", "Ledger snapshot hash mismatch"),
+])
+def test_reads_reject_tampering(tmp_path, ledger, field, tampered, message):
+    """Verify content and snapshot hashes on each public read."""
+    snapshot = ledger.publish((_record("original"),), parent_snapshot_id=None)
+    path = tmp_path / "run" / "ledger.json"
+    state = json.loads(path.read_text(encoding="utf-8"))
+    entry = state["snapshots"][0]
+    target = entry if field == "snapshot_id" else entry["records"][0]
+    target[field] = tampered
+    path.write_text(json.dumps(state), encoding="utf-8")
+    with pytest.raises(ValueError, match=message):
+        ledger.get_snapshot()
+    with pytest.raises(ValueError, match=message):
+        ledger.project(snapshot.snapshot_id, node_id="role")
+
+
+def test_projection_applies_current_grants_visibility_and_cutoff(tmp_path):
+    """Keep role-specific records isolated and share equal debate views."""
+    grants = {"role": True, "bull": True, "bear": True, "denied": False}
+    ledger = FileEvidenceLedger(tmp_path / "run", as_of=AS_OF, node_grants=grants)
+    future = AS_OF + timedelta(seconds=1)
+    shared = _record("shared", visibility={"role", "bull", "bear"})
+    gap = _record("gap", kind=EvidenceKind.FAILURE, available_at=None, observed_at=None)
+    first = ledger.publish((
+        shared, gap,
+        _record("future-observation", observed_at=future),
+        _record("future-availability", available_at=future),
+        _record("unknown-availability", available_at=None),
+        _record("no-visibility", visibility=set()),
+    ), parent_snapshot_id=None)
+    role = ledger.project(first.snapshot_id, node_id="role")
+    bull = ledger.project(first.snapshot_id, node_id="bull")
+    bear = ledger.project(first.snapshot_id, node_id="bear")
+    assert role.records == (gap, shared)
+    assert role.as_of == AS_OF
+    assert bull.records == bear.records == (shared,)
+    assert len(role.projection_hash) == 64
+    assert bull.projection_hash == bear.projection_hash != role.projection_hash
+
+    second = ledger.publish((_record("late", visibility={"bull"}),), parent_snapshot_id=first.snapshot_id)
+    assert ledger.project(first.snapshot_id, node_id="bull") == bull
+    assert ledger.project(second.snapshot_id, node_id="bull").projection_hash != bull.projection_hash
+    assert ledger.project(second.snapshot_id, node_id="role").projection_hash == role.projection_hash
+    with pytest.raises(LookupError, match="Unknown ledger consumer"):
+        ledger.project(first.snapshot_id, node_id="unknown")
+    with pytest.raises(PermissionError, match="Ledger projection denied"):
+        ledger.project(first.snapshot_id, node_id="denied")
+    grants["role"] = False
+    with pytest.raises(PermissionError, match="Ledger projection denied"):
+        ledger.project(first.snapshot_id, node_id="role")
+
+
+def test_concurrent_publishes_with_same_parent_commit_once(ledger):
+    """Enforce the head comparison inside the writer lock."""
+    first = ledger.publish((_record("first"),), parent_snapshot_id=None)
+    ready = Barrier(2)
+
+    def append(evidence_id):
+        ready.wait(timeout=5)
+        return ledger.publish((_record(evidence_id),), parent_snapshot_id=first.snapshot_id)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(append, evidence_id) for evidence_id in ("second-a", "second-b")]
+        errors = [future.exception(timeout=5) for future in futures]
+        committed = [future.result() for future, error in zip(futures, errors) if error is None]
+    assert len(committed) == 1
+    assert ledger.get_snapshot() == committed[0]
+    assert len(committed[0].evidence_ids) == 2
+    error, = [error for error in errors if error is not None]
+    assert isinstance(error, ValueError)
+    assert "current ledger head" in str(error)
