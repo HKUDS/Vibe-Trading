@@ -330,19 +330,3 @@ def _migrate_session(session_dir: Path, *, session_id: str | None = None) -> Mig
     )
     return result
 
-
-def migrate_all(sessions_dir: Path) -> list[MigrationResult]:
-    """Migrate every session directory below a sessions root.
-
-    Args:
-        sessions_dir: Root containing session directories.
-
-    Returns:
-        Migration outcomes in directory order for children with session.json, or an empty list if
-        the root is absent.
-    """
-    root = Path(sessions_dir)
-    if not root.exists():
-        return []
-    return [migrate_session(path) for path in sorted(root.iterdir()) if path.is_dir() and (path / "session.json").exists()]
-
