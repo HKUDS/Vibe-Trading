@@ -167,7 +167,7 @@ def walk_forward_predict(
                         random_state=42,
                     )
                 elif model_type == "ridge":
-                    model = LogisticRegression(penalty="l2", C=1.0, random_state=42)
+                    model = LogisticRegression(C=1.0, random_state=42)  # L2 is the default; sklearn 1.10 removed `penalty`
                 else:
                     raise ValueError(f"Unsupported model_type: {model_type}")
 
