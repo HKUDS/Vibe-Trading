@@ -27,6 +27,189 @@ _ROLES = {
 }
 
 
+# Role cards store flat, sometimes overlapping source ranges. This pairs each
+# mode with the agent(s) it inherits from within those ranges.
+_MODE_SOURCES = {
+    "bull_bear_debate": {
+        "bull": ("investment_committee/bull_advocate",),
+        "bear": ("investment_committee/bear_advocate",),
+    },
+    "business_quality": {
+        "moat_governance": ("fundamental_research_team/quality_analyst",),
+        "buffett": ("value_investing_committee/buffett",),
+        "munger": ("value_investing_committee/munger",),
+        "duan": ("value_investing_committee/duan_yongping",),
+        "li_lu": ("value_investing_committee/li_lu",),
+    },
+    "chair_decision": {
+        "crypto_alpha": ("crypto_research_lab/alpha_synthesizer",),
+        "crypto_risk_decision": ("crypto_trading_desk/desk_risk_manager",),
+        "earnings": ("earnings_research_desk/earnings_strategist",),
+        "emergency": ("geopolitical_war_room/chief_strategist",),
+        "investment": ("investment_committee/portfolio_manager",),
+        "macro": ("macro_strategy_forum/chief_strategist",),
+        "cio": ("portfolio_review_board/chief_investment_officer",),
+        "technical_panel": ("technical_analysis_panel/signal_aggregator",),
+        "value": ("value_investing_committee/chair",),
+    },
+    "commodity_analysis": {
+        "supply": ("commodity_research_team/supply_analyst",),
+        "demand": ("commodity_research_team/demand_analyst",),
+        "balance": ("commodity_research_team/cycle_strategist",),
+        "energy_shock": ("geopolitical_war_room/energy_analyst",),
+        "inflation": ("macro_rates_fx_desk/commodity_inflation_analyst",),
+    },
+    "company_fundamentals": {
+        "filing_earnings": ("earnings_research_desk/fundamental_analyst",),
+        "three_statement": ("fundamental_research_team/financial_analyst",),
+    },
+    "credit_analysis": {
+        "bond_floor": ("convertible_bond_team/bond_analyst",),
+        "issuer": ("credit_research_team/credit_analyst",),
+        "sector": ("credit_research_team/sector_credit_analyst",),
+    },
+    "crypto_derivatives": {
+        "sentiment": ("crypto_research_lab/crypto_sentiment_analyst",),
+        "carry": ("crypto_trading_desk/funding_basis_analyst",),
+    },
+    "crypto_onchain": {
+        "network_cycle": ("crypto_research_lab/onchain_analyst",),
+        "stablecoin_flows": ("crypto_trading_desk/flow_analyst",),
+        "market_scan": (
+            "global_equities_desk/crypto_researcher",
+            "global_allocation_committee/crypto_analyst",
+        ),
+    },
+    "defi_protocol": {
+        "protocol": ("crypto_research_lab/defi_analyst",),
+    },
+    "earnings_revision": {
+        "consensus": ("earnings_research_desk/revision_tracker",),
+    },
+    "equity_research": {
+        "convertible_underlying": ("convertible_bond_team/equity_analyst",),
+        "stock_selection": ("equity_research_team/stock_picker",),
+        "china_a": (
+            "global_equities_desk/a_share_researcher",
+            "global_allocation_committee/a_share_analyst",
+        ),
+        "us_hk": ("global_equities_desk/us_hk_researcher", "global_allocation_committee/us_hk_analyst",),
+        "quant_screen": ("quant_strategy_desk/screener",),
+    },
+    "event_research": {
+        "scout": ("event_driven_task_force/event_scanner",),
+        "impact": ("event_driven_task_force/impact_analyst",),
+    },
+    "execution_analysis": {
+        "crypto_liquidations": ("crypto_trading_desk/liquidation_analyst",),
+        "pairs_review": ("pairs_research_lab/microstructure_reviewer",),
+        "trade_review": ("portfolio_review_board/execution_analyst",),
+        "stat_arb_cost": ("statistical_arbitrage_desk/microstructure_analyst",),
+    },
+    "factor_research": {
+        "discovery": ("factor_research_committee/factor_miner",),
+        "validation": ("factor_research_committee/factor_validator",),
+        "combination": ("factor_research_committee/factor_combiner",),
+        "quant_research": ("quant_strategy_desk/factor_miner",),
+        "social_alpha": ("social_alpha_team/alpha_synthesizer",),
+    },
+    "fund_selection": {
+        "etf": ("etf_allocation_desk/etf_screener",),
+        "active_fund": ("fund_selection_panel/fund_screener",),
+    },
+    "independent_review": {
+        "backtest_bias": ("factor_research_committee/backtest_reviewer",),
+        "committee_risk": ("investment_committee/risk_officer",),
+        "quant_risk": ("quant_strategy_desk/risk_auditor",),
+        "stat_arb_risk": ("statistical_arbitrage_desk/risk_monitor",),
+    },
+    "macro_analysis": {
+        "market": ("equity_research_team/macro_analyst",),
+        "asset_returns": ("etf_allocation_desk/macro_allocator",),
+        "global": ("macro_strategy_forum/global_economist",),
+        "domestic": ("macro_strategy_forum/domestic_economist",),
+        "rotation_cycle": ("sector_rotation_team/cycle_analyst",),
+    },
+    "options_analysis": {
+        "embedded": ("convertible_bond_team/option_analyst",),
+        "volatility": ("derivatives_strategy_desk/vol_analyst",),
+        "strategy": ("derivatives_strategy_desk/strategy_designer",),
+        "greeks_review": ("derivatives_strategy_desk/greeks_manager",),
+        "earnings_event": ("earnings_research_desk/event_options_analyst",),
+    },
+    "performance_attribution": {
+        "fund": ("fund_selection_panel/attribution_analyst",),
+        "portfolio": ("portfolio_review_board/attribution_analyst",),
+    },
+    "policy_geopolitics": {
+        "crisis": ("geopolitical_war_room/geopolitical_analyst",),
+        "supply_chain": ("geopolitical_war_room/supply_chain_analyst",),
+        "regulation": ("macro_strategy_forum/policy_analyst",),
+    },
+    "portfolio_allocation": {
+        "etf_optimize": ("etf_allocation_desk/portfolio_optimizer",),
+        "fof": ("fund_selection_panel/fof_optimizer",),
+        "cross_asset": ("global_allocation_committee/allocator",),
+        "global_equities": ("global_equities_desk/global_strategist",),
+        "macro": ("macro_rates_fx_desk/macro_pm",),
+    },
+    "portfolio_risk": {
+        "risk_budget": ("etf_allocation_desk/risk_budgeter",),
+        "position_risk": ("portfolio_review_board/risk_inspector",),
+        "drawdown": ("risk_committee/drawdown_analyst",),
+        "tail": ("risk_committee/tail_risk_analyst",),
+        "regime": ("risk_committee/regime_detector",),
+        "risk_consolidation": ("risk_committee/aggregator",),
+    },
+    "rates_fx": {
+        "credit_rates": ("credit_research_team/rate_analyst",),
+        "global_rates": ("macro_rates_fx_desk/rates_analyst",),
+        "fx": ("macro_rates_fx_desk/fx_strategist",),
+    },
+    "sector_analysis": {
+        "opportunity": ("equity_research_team/sector_analyst",),
+        "prosperity": ("sector_rotation_team/prosperity_analyst",),
+    },
+    "sentiment_analysis": {
+        "market_flows": ("sector_rotation_team/flow_analyst", "sentiment_intelligence_team/flow_analyst",),
+        "news": ("sentiment_intelligence_team/news_analyst",),
+        "community": ("sentiment_intelligence_team/social_analyst",),
+        "composite": ("sentiment_intelligence_team/signal_synthesizer",),
+        "twitter": ("social_alpha_team/twitter_analyst",),
+        "telegram": ("social_alpha_team/telegram_analyst",),
+        "reddit": ("social_alpha_team/reddit_analyst",),
+    },
+    "statistical_research": {
+        "ml_features": ("ml_quant_lab/feature_engineer",),
+        "ml_model": ("ml_quant_lab/data_scientist",),
+        "pair_correlation": ("pairs_research_lab/correlation_scanner",),
+        "pair_cointegration": ("pairs_research_lab/cointegration_tester",),
+        "requested_calculation": ("research/analyst",),
+        "stat_arb_scan": ("statistical_arbitrage_desk/pair_scanner",),
+    },
+    "strategy_backtest": {
+        "convertible": ("convertible_bond_team/cb_strategist",),
+        "fixed_income": ("credit_research_team/fixed_income_strategist",),
+        "event": ("event_driven_task_force/strategy_builder",),
+        "ml_oos": ("ml_quant_lab/backtest_engineer",),
+        "pairs": ("pairs_research_lab/pair_strategist",),
+        "quant": ("quant_strategy_desk/backtester",),
+        "rotation": ("sector_rotation_team/rotation_strategist",),
+        "stat_arb": ("statistical_arbitrage_desk/arb_strategist",),
+    },
+    "technical_analysis": {
+        "classic": ("technical_analysis_panel/classic_ta_analyst",),
+        "ichimoku": ("technical_analysis_panel/ichimoku_analyst",),
+        "harmonic": ("technical_analysis_panel/harmonic_analyst",),
+        "wave": ("technical_analysis_panel/wave_analyst",),
+        "smc": ("technical_analysis_panel/smc_analyst",),
+    },
+    "valuation": {
+        "multimodel": ("fundamental_research_team/valuation_analyst",),
+    },
+}
+
+
 @pytest.fixture
 def desk_home(tmp_path, monkeypatch):
     monkeypatch.delenv("VIBE_TRADING_HOME", raising=False)
@@ -62,6 +245,57 @@ def test_all_builtin_cards_load_and_reference_shipped_skills(desk_home):
             assert source.parent == PRESETS_DIR
             lines = source.read_text(encoding="utf-8").splitlines()
             assert 1 <= int(start) <= int(end or start) <= len(lines), (role_id, ref)
+
+
+def _referenced_source_prompts(source_refs):
+    cited_lines = {}
+    for ref in source_refs:
+        filename, _, span = ref.rpartition(":")
+        first, _, last = span.partition("-")
+        path = _AGENT_DIR.parent / filename
+        cited_lines.setdefault(path, set()).update(range(int(first), int(last or first) + 1))
+
+    prompts = {}
+    for path, lines in cited_lines.items():
+        document = yaml.compose(path.read_text(encoding="utf-8"), Loader=yaml.SafeLoader)
+        agents = next(node for key, node in document.value if key.value == "agents")
+        for agent in agents.value:
+            fields = {key.value: node for key, node in agent.value}
+            prompt = fields["system_prompt"]
+            first = prompt.start_mark.line + (2 if prompt.style in ("|", ">") else 1)
+            prompt_lines = set(range(first, first + len(prompt.value.splitlines())))
+            if lines & prompt_lines:
+                source = f"{path.stem}/{fields['id'].value}"
+                assert prompt_lines <= lines, (source, sorted(prompt_lines - lines))
+                prompts[source] = prompt.value
+    return prompts
+
+
+def _source_prompt_size(prompt):
+    # Keep persona and skill text in the denominator. Exclude scheduling-only
+    # placeholders and the scheduling clause of a mixed deliverable line.
+    return sum(
+        len(line.removesuffix(" and save it with write_file.").strip())
+        for line in prompt.splitlines()
+        if line.strip() != "{upstream_context}"
+    )
+
+
+@pytest.mark.parametrize("role", sorted(_ROLES))
+def test_builtin_mode_methods_cover_source_prompts(desk_home, role):
+    card = load_role_card(f"builtin/{role}")
+    mode_sources = _MODE_SOURCES[role]
+    prompts = _referenced_source_prompts(card.source_refs)
+    assert {mode.name for mode in card.modes} == set(mode_sources)
+    assert {source for sources in mode_sources.values() for source in sources} == set(prompts)
+
+    for mode in card.modes:
+        # This checks the authored shared and mode-specific content together.
+        methods = (*card.methods, *(mode.methods or ()))
+        migrated_size = sum(map(len, methods))
+        source_size = sum(_source_prompt_size(prompts[source]) for source in mode_sources[mode.name])
+        assert source_size > 0, (role, mode.name)
+        assert 2 * migrated_size >= source_size, (role, mode.name, migrated_size, source_size)
 
 
 def test_card_tools_are_registered_in_a_clean_interpreter(desk_home):

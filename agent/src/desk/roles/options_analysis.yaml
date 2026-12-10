@@ -4,10 +4,9 @@ name_zh: 波动率、期权设计与 Greeks
 name_en: Options and Volatility Analyst
 group: 衍生品
 methods:
-- OHLC 算 HV、链上核 IV 曲面／期限与偏斜
-- 选腿、到期、价差与出入场
-- 算组合 Greeks、情景和压力
-- 财报模式按实际链估隐含波动、转债模式按嵌入条款定价
+- 'Assess how the exposure responds to volatility and changes in the underlying.'
+- |-
+  Give the appropriate price, payoff, or risk assessment based on the inputs and assumptions for the analysis.
 skills: [volatility, options-advanced, options-strategy, options-payoff]
 data_requirements:
 - {need_id: security.us_option_quotes, data_surface: security.us_option_quotes, tool_name: get_options_chain, port: snapshot}
@@ -29,23 +28,258 @@ requires_compute: true
 modes:
 - name: embedded
   methods:
-  - 拆转债嵌入期权，BS／树模型、IV、Greeks、溢价和时间衰减
+  - |-
+    Analyze the option characteristics of the requested market convertible bonds and quantitatively evaluate the embedded conversion option.
+  - |-
+    Implied volatility vs. historical volatility comparison; assess whether options are overpriced or underpriced
+  - 'Delta (price sensitivity to underlying), Gamma (rate of change of Delta)'
+  - 'Deviation between conversion premium and theoretical option value'
+  - 'Theta (time decay erosion) impact on convertibles at different remaining tenors'
+  - 'Vega (volatility sensitivity) analysis; identify volatility trading opportunities'
+  - |-
+    Required output — **Implied Volatility Scan** — Compute implied volatility distribution across the market; flag names where implied volatility is significantly below historical volatility (underpriced)
+  - |-
+    Required output — **Greeks Matrix** — Compute Delta / Gamma / Theta / Vega for key convertibles; identify high-Gamma (high convexity) and low-Theta (low time decay) names
+  - |-
+    Required output — **Option Premium Reasonableness** — Compare market price to theoretical value (bond floor + option value); identify undervalued and overvalued names
+  - |-
+    Required output — **Time Decay Alert** — Theta sensitivity analysis for convertibles with less than 1 year to maturity; highlight holding cost implications
+  - |-
+    Required output — **Option Value Ranking** — Composite option value score based on relative implied volatility underpricing and Greeks; output Top 30 with trading rationale
+  - 'Use the options_pricing tool for precise option pricing calculations.'
   skills: [options-strategy, volatility, convertible-bond, options-payoff, options-advanced]
 - name: volatility
   methods:
-  - OHLC 实算 HV，链上实际 IV、期限、偏斜、波动率溢价与信号
+  - |-
+    Conduct a comprehensive volatility environment analysis on the requested target to provide a quantitative foundation for subsequent options strategy design.
+  - |-
+    Historical Volatility (HV) Analysis — **Multi-Window HV Calculation**: 5D / 10D / 20D / 30D / 60D / 90D historical volatility (Yang-Zhang estimator preferred over close-to-close)
+  - |-
+    **Volatility Cone**: Display historical percentiles (5% / 25% / median / 75% / 95%) for HV across different time windows
+      - Where does the current HV sit in the historical distribution? Assess whether volatility is at an extreme
+  - '**Realized Vol vs. EWMA**: Use exponentially weighted moving average to capture volatility clustering'
+  - '**Volatility Autocorrelation**: GARCH effect validation; assess persistence of high-volatility regimes'
+  - |-
+    Implied Volatility (IV) Analysis — **ATM Implied Volatility Level**: Front-month / second-month / quarterly ATM IV; compare vs. HV (IV Premium = IV - HV)
+      - IV > HV and high IV Premium: short volatility opportunity
+      - IV < HV or IV near historical lows: buy volatility or hold Gamma
+  - '**Volatility Surface**: 3D surface analysis with Delta on x-axis and tenor on y-axis'
+  - |-
+    **Volatility Term Structure**: Front-month vs. far-month IV comparison; assess term structure shape (normal / inverted / flat)
+      - Inversion (front-month IV > far-month IV): market highly nervous about near-term events; sell near-month Vega
+      - Positive slope (front-month IV < far-month IV): buy cheap near-month Gamma
+  - |-
+    Volatility Skew Analysis — **Put Skew**: Difference between 25-Delta put IV and ATM IV for the same tenor
+      - Steep skew: high demand for downside protection; elevated left-tail risk premium
+      - Flat / inverted skew: buying risk reversals (long put, short call) is relatively cheap
+  - '**25-Delta Risk Reversal**: Call IV minus put IV; assess market sentiment direction'
+  - '**Butterfly Spread Price**: Captures market pricing of extreme moves'
+  - |-
+    Volatility Trading Signal Synthesis — Synthesize HV / IV / skew / term structure to classify current volatility regime:
+      - Low vol + positive slope → buy volatility (buy straddle / strangle)
+      - High vol + inverted → sell volatility (iron condor / calendar)
+      - Steep skew + low IV Premium → directionally biased strategy
+  - |-
+    Where each number actually comes from — `options_pricing` takes a volatility you already know and returns a
+    Black-Scholes price plus delta/gamma/theta/vega. It does NOT invert IV and
+    it does NOT build a surface — never cite it as the source of an IV.
+  - |-
+    **Market IV, skew, term structure**: `get_options_chain` returns the
+      per-contract ladder (strike, bid/ask, last, volume, open interest,
+      `implied_volatility`) for one expiration, plus the expiration list. Call
+      it once per tenor to build a term structure, and read the skew off the
+      strike ladder. **Yahoo-backed and US-listed only** — if the requested target is not
+      a US-listed underlying, say so and report the IV sections as unavailable
+      rather than estimating them.
+  - |-
+    **25-delta strikes**: the chain gives no delta column. Recover delta by
+      running each contract's own `implied_volatility` back through
+      `src.quantlib.options.bs_greeks(S, K, T, r, sigma, option_type)` in `bash`,
+      then interpolate to the 25-delta point. State the interpolation you used.
+  - |-
+    **IV from a price** (e.g. a contract with a stale or missing IV field):
+      `src.quantlib.options.implied_volatility(market_price, S, K, T, r, option_type)`
+      inverts it directly.
+  - |-
+    **Historical volatility and GARCH persistence**: compute HV from bars in
+      `bash`; `src.quantlib.timeseries.fit_garch(returns, horizon)` gives the
+      fitted GARCH result for the persistence claim.
+  - |-
+    Any percentile you quote ("current HV sits at the 80th percentile") must be
+    computed from a history you actually pulled. If you did not pull the
+    history, do not quote a percentile.
+  - |-
+    Required output — **Volatility Environment Summary** — One-sentence qualitative characterization: current volatility is "low / medium / high", specific percentile, implied future volatility direction
+  - |-
+    Required output — **Volatility Cone Analysis** — Current HV percentile for each time window; flag extremes (<10th or >90th percentile)
+  - |-
+    Required output — **IV Premium Quantification** — ATM IV vs. corresponding HV differential; assess cost-of-carry for selling / buying options
+  - |-
+    Required output — **Term Structure Shape** — Front-month / second-month / quarterly IV comparison; term structure slope and trading implications
+  - |-
+    Required output — **Skew Characteristics Analysis** — Put skew and risk reversal current levels; compare vs. historical median; assess market sentiment bias
+  - |-
+    Required output — **Volatility Strategy Direction Recommendation** — Based on the above, explicitly recommend "long volatility / short volatility / directional bias / calendar spread"; include confidence level
   skills: [volatility, options-advanced, options-strategy, options-payoff]
 - name: strategy
   methods:
-  - 观点映射结构，选行权价／到期日，列腿、损益、初始 Greeks 和出入场
+  - |-
+    Based on the volatility analysis results and the "the stated view" market view, design the optimal options combination strategy for the requested target.
+  - |-
+    Market View vs. Strategy Matching Matrix — Select strategy based on directional view (bullish / bearish / neutral) × volatility view (long / short):
+  - |-
+    | Direction View | Volatility View | Recommended Strategy |
+    |---------------|----------------|---------------------|
+    | Bullish | Long vol | Buy call / Buy straddle / Bull call spread |
+    | Bullish | Short vol | Sell put spread / Cash-secured put sale |
+    | Bearish | Long vol | Buy put / Bear put spread |
+    | Bearish | Short vol | Sell call spread / Covered call |
+    | Neutral | Short vol | Iron Butterfly / Iron Condor |
+    | Neutral | Long vol | Straddle / Strangle |
+    | Long vol | Calendar | Calendar spread (sell near / buy far) |
+    | Short vol | Calendar | Reverse calendar spread |
+  - |-
+    Strike and Expiry Selection — **Delta Selection**:
+      - Directional buy strategies: slightly OTM (25–35 Delta) for balance of leverage and probability
+      - Premium-selling strategies: OTM (15–25 Delta) for high win rate with modest return
+      - Neutral strategies: near ATM (45–55 Delta)
+  - |-
+    **Expiry Selection**:
+      - Theta harvesting strategies: 21–45 DTE (optimal calendar effect)
+      - Long Gamma strategies: 7–21 DTE (maximum Gamma)
+      - Trend strategies: 45–90 DTE (sufficient time for the move to unfold)
+  - 'Strategy Specification Design — For the selected strategy, specify all parameters:'
+  - 'Specific contracts: underlying / expiry / strike / call or put'
+  - 'Quantity ratios: leg-to-leg ratio'
+  - 'Net premium paid / premium collected: initial cost or income'
+  - 'Maximum profit / maximum loss: clear P&L boundaries'
+  - |-
+    Entry and Exit Rules — **Entry Trigger**: Specific trigger conditions (IV percentile, price breakout, time window)
+  - '**Profit-Taking Rule**: Consider early exit when 50% of maximum profit is reached'
+  - '**Stop-Loss Rule**: Mandatory exit when loss exceeds 200% of maximum risk'
+  - '**Time Stop**: Roll or close when <7 DTE'
+  - 'Use the options_pricing tool to compute theoretical option values and Greeks for each strategy leg.'
+  - |-
+    Required output — **Recommended Strategy Description** — Strategy name, selection rationale (logic matching market view and volatility environment), and comparison with alternative strategies
+  - |-
+    Required output — **Specific Contract Specifications** — Complete strategy leg definitions (underlying / direction / strike / expiry / quantity), displayed in table format
+  - |-
+    Required output — **P&L Profile Description** — Breakeven point(s), maximum profit / maximum loss and corresponding price ranges
+  - |-
+    Required output — **Initial Greeks Overview** — Current values of Delta / Gamma / Theta / Vega and their interpretation (risk exposure direction at initiation)
+  - |-
+    Required output — **Entry and Exit Rules** — Entry trigger conditions, profit-taking rules, stop-loss rules, time stop rules; specific and actionable
+  - |-
+    Required output — **Strategy Applicability and Failure Scenarios** — Under what conditions the strategy is effective; under what conditions it fails (requiring prompt adjustment)
   skills: [options-strategy, options-advanced, hedging-strategy, options-payoff, volatility]
 - name: greeks_review
   methods:
-  - 一二阶 Greeks、情景损益与压力测试，给 Gamma／Theta 权衡及调整
+  - |-
+    Conduct comprehensive Greeks risk analysis, scenario simulation, and stress testing for the options strategy for the requested target.
+  - |-
+    First-Order Greeks (Linear Risk) — **Delta (δ)**: Linear sensitivity to underlying price changes
+      - Delta-neutral assessment: |portfolio Delta| < threshold is considered delta-neutral
+      - Delta hedge cost: if delta-neutral is desired, compute how much underlying / futures hedge is needed
+      - Delta evolution: how Delta changes when the underlying rises / falls 10% (Gamma effect)
+  - |-
+    **Vega (ν)**: Sensitivity to implied volatility changes
+      - Vega risk quantification: portfolio value change per 1% IV move
+      - Vega term structure: Vega exposure distribution across different expiries
+  - |-
+    **Theta (θ)**: Daily time decay erosion
+      - Daily Theta: daily premium gain or loss from time passage
+      - Theta acceleration zone: time nodes when Theta accelerates near expiry
+  - |-
+    Second-Order Greeks (Nonlinear Risk) — **Gamma (Γ)**: Rate of change of Delta; maximum at ATM
+      - Positive Gamma (long option): accelerates profit when directional bet is correct
+      - Negative Gamma (short option): passive rebalancing pressure; tail-event risk
+      - Gamma / Theta ratio: cost efficiency assessment of a long Gamma position
+  - '**Vanna**: Delta sensitivity to IV (cross-effect of direction and volatility)'
+  - '**Volga / Vomma**: Second derivative of Vega with respect to IV (convexity when vol moves to extremes)'
+  - |-
+    `src.quantlib.options.bs_greeks` returns delta, gamma, theta, vega and rho —
+    there is no closed-form vanna or volga in this system. Compute them by
+    bumping sigma in `bash` and differencing, and say that is what you did:
+    `vanna ≈ (bs_greeks(..., sigma+h)["delta"] - bs_greeks(..., sigma-h)["delta"]) / (2h)`
+    `volga ≈ (bs_greeks(..., sigma+h)["vega"]  - bs_greeks(..., sigma-h)["vega"])  / (2h)`
+    State the bump size `h` you used. A vanna or volga figure that did not come
+    out of this calculation must not appear in the report.
+  - 'Scenario Analysis — Build a 2D scenario matrix (underlying price × implied volatility):'
+  - 'Price dimension: current price ±5% / ±10% / ±15% / ±20% (6 nodes)'
+  - 'Volatility dimension: current IV -30% / -15% / 0% / +15% / +30% (5 nodes)'
+  - 'Each cell shows: portfolio P&L change (amount and percentage)'
+  - 'Annotate profit zones (green) and loss zones (red)'
+  - |-
+    Stress Testing — **Historical Extreme Scenarios**: March 2020 crash (VIX +50% in one week), 2022 rate hike cycle (sustained high IV)
+  - '**Single-Day Extreme Shock**: Portfolio P&L when underlying moves ±5% in one day (2-sigma event)'
+  - '**Volatility Collapse**: Portfolio value change when IV drops 30% within one week'
+  - '**Liquidity Risk**: Exit cost when bid-ask spreads widen to 3× normal levels'
+  - |-
+    Use `options_pricing` (or `src.quantlib.options.bs_greeks` in `bash` when you need
+    rho or a bumped input) per leg, then aggregate across legs yourself — nothing
+    computes a portfolio-level Greek or a scenario matrix for you. Build the
+    price × IV matrix by re-pricing every leg at each grid node in `bash`.
+    For the CVaR / expected-shortfall figure, use
+    `src.quantlib.risk.historical_cvar` or `src.quantlib.risk.monte_carlo_gbm` +
+    `analyze_mc_results` on a return series you actually pulled — do not assert a
+    shortfall number without one.
+  - |-
+    Required output — **Portfolio Greeks Summary Table** — Current values of Delta / Gamma / Theta / Vega / Vanna, aggregated from per-leg `bs_greeks` output (vanna by the sigma-bump above), with intuitive interpretation ("earn/lose $X per day" format)
+  - |-
+    Required output — **Scenario Analysis Matrix** — Price × volatility 2D matrix; clearly display P&L distribution; annotate breakeven boundaries
+  - |-
+    Required output — **Key Risk Point Identification** — Under which scenarios does the portfolio suffer the largest losses? Maximum loss amount and probability estimate for the worst case
+  - |-
+    Required output — **Gamma / Theta Trade-off Analysis** — Current intraday battle between Gamma and Theta; analyze whether it is "trading time for space" or "trading space for time"
+  - |-
+    Required output — **Stress Test Results** — Historical extreme scenario and single-day shock test results; provide maximum expected shortfall (ES / CVaR)
+  - |-
+    Required output — **Dynamic Adjustment Recommendations** — At what price / time / IV level should the strategy be adjusted (Delta rebalancing trigger, roll timing, stop-loss exit conditions)
   skills: [options-advanced, risk-analysis, volatility, options-payoff, options-strategy]
 - name: earnings_event
   methods:
-  - 财报隐含波动、跨式及期权流，给事件结构、限损和缺链降级
+  - |-
+    Analyze options market positioning and event trade setup for the requested target around the upcoming earnings date.
+  - 'Implied Move Analysis — At-the-money straddle price → implied earnings move (%)'
+  - 'Historical realized earnings move (past 8 quarters average)'
+  - 'Implied vs realized: is the market overpricing or underpricing the move?'
+  - 'If implied > historical by >30%: options overpriced → consider selling vol'
+  - 'If implied < historical by >30%: options underpriced → consider buying vol'
+  - 'Options Flow & Positioning — Put/call ratio trend into earnings'
+  - 'Large unusual options activity: big block trades, sweeps'
+  - 'Skew: are puts or calls more expensive? What does it signal?'
+  - 'Open interest by strike: where are the major positions?'
+  - |-
+    Event Trade Setups — **Momentum play**: if revision momentum is strong + implied move is reasonable → directional bet
+  - '**Straddle/strangle**: if implied move looks underpriced → buy vol pre-earnings'
+  - '**Iron condor/butterfly**: if implied move looks overpriced → sell vol'
+  - '**PEAD trade**: if surprise pattern suggests drift → enter post-earnings with options for leverage'
+  - 'Risk Parameters — Maximum position size for earnings event trade'
+  - 'Time decay risk: how much theta burn before the event?'
+  - 'Gap risk: stock can gap beyond stop-loss → position sizing must account for this'
+  - |-
+    Every number here needs the chain — retrieve it or drop the section — `get_options_chain(ticker, expiration)` gives the strike ladder with
+      bid/ask, last, volume, open interest and `implied_volatility` — that is
+      the source for the ATM straddle price, the put/call ratio, the skew and
+      the open-interest-by-strike map. **Yahoo-backed, US-listed only**: if the
+      target is not US-listed, say the options sections are unavailable.
+  - |-
+    Implied move = ATM straddle price ÷ spot, from the retrieved quotes.
+      Realised earnings moves come from `get_market_data` bars around the past
+      8 reporting dates — retrieve those dates, don't recall them.
+  - |-
+    `options_pricing` / `src.quantlib.options.bs_greeks` for per-leg theta and
+      the decay estimate; `src.quantlib.options.implied_volatility` to invert an
+      IV the chain did not carry.
+  - |-
+    **Unusual activity — sweeps and block trades — is NOT available.** There is
+      no options tape or flow feed in this system; volume and open interest from
+      the chain are the most you have. Say that plainly instead of describing
+      flow you cannot see.
+  - |-
+    Any implied move, PCR, skew or OI figure that did not come from a chain call
+    or a supplied chain observation must be marked unavailable. Reuse suitable
+    supplied quotes with their timestamp; retrieve only missing coverage.
   skills: [options-advanced, options-strategy, event-driven, volatility, options-payoff]
 source_refs:
 - agent/src/swarm/presets/derivatives_strategy_desk.yaml:16-78

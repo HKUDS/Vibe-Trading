@@ -4,10 +4,8 @@ name_zh: 新闻、社群与资金情绪
 name_en: Sentiment and Flow Analyst
 group: 另类与情绪
 methods:
-- 按时间与来源抽新闻、政策和卖方调性
-- 分群量化讨论热度、行为偏差与平台特异性
-- 把北向、主力、融资流与价位辨别
-- 对情绪分位和反转保来源分歧
+- 'Derive the sentiment or positioning signal from observed inputs and identify its direction and strength.'
+- 'Explain where positioning, extreme readings, or divergences point to a possible change in trend.'
 skills: [sentiment-analysis, social-media-intelligence]
 data_requirements:
 - {need_id: issuer.events, data_surface: issuer.events, tool_name: get_stock_news, port: snapshot}
@@ -29,32 +27,243 @@ output_fields:
 modes:
 - name: market_flows
   methods:
-  - 北向、主力、两融和机构动作，给流量热图和量价背离
-  - 北向、主力、两融、大宗与龙虎榜，记录覆盖度与流向
+  - |-
+    Analyze institutional accumulation and distribution in the requested market and timeframe; identify potential trend reversals relevant to the research objective.
+  - |-
+    Northbound — Track daily and weekly Stock Connect net buying, monthly net buying by sector, concentration of top holdings, and correlation with the local index by phase.
+  - 'Rotation signals add vs trim'
+  - 'Sectors near foreign ownership caps (28%)—scarcity'
+  - 'MSCI/FTSE rebalance passive flows'
+  - |-
+    Main force — Rank net flows for mega orders (>10M CNY) and large orders (>1M CNY) across 1/5/20 days, including the top 5 sectors.
+  - 'Price vs flow divergence (trap detection)'
+  - |-
+    On dragon-tiger boards, distinguish institutional and hot-money seats, concentration, and historical follow-through.
+  - 'Mutual-fund equity weights (quarterly)'
+  - 'Sector ETF creation/redemption'
+  - |-
+    Margin — Track sector financing levels and growth (>5% week over week is abnormal); margin buying above 10% of daily turnover signals leverage heat.
+  - 'Short interest rises as bearish signal'
+  - 'Lead/lag vs sector returns'
+  - 'Top-10 financing concentration'
+  - 'Corporate / strategic — Insider buy/sell by sector'
+  - |-
+    Measure block-trade volume and discount or premium; a discount >5% often indicates institutional selling, while a premium may signal strategic buying.
+  - 'Exercise price vs spot (overhang)'
+  - 'M&A activity (buyer bullish / seller bearish)'
+  - |-
+    Required output — **Flow heat map** — Merge Northbound, main-force and margin scores. Show each component and block trades by direction, strength, and change from the prior period.
+  - 'Required output — **Northbound rotation** — top 3 buys/sells last month with % changes'
+  - |-
+    Required output — **Main-force clusters** — Flag concentrated Northbound and mega-order activity; distinguish accumulation, potential pre-rally absorption, and distribution.
+  - 'Required output — **Margin compass** — fastest financing growth vs fastest short growth'
+  - 'Required output — **Corporate signals** — heaviest insider buy/sell sectors; meaning'
+  - |-
+    Required output — **Flow-price divergences** — up price + outflows (top risk); down price + inflows (bottom opportunity)
+  - |-
+    Required output — **Flow support for the research objective** — Check whether the target sectors align with the economic cycle and industry prosperity.
+  - 'Prefer last 20 trading days; emphasize freshness.'
+  - 'Required output — **Flow sentiment score** — −100 large net outflows to +100 strong smart-money in'
+  - |-
+    Required output — **Sector rotation map** — Top 3 inflows and bottom 3 outflows overall; defensive ↔ cyclical rhythm.
+  - |-
+    Required output — **Margin risk** — financing balance historical percentile; estimate margin-call pressure if market falls X%
+  - 'Required output — **Reliability caveats** — lags, data limits, misread risks'
   skills: [tushare, sentiment-analysis, social-media-intelligence]
 - name: news
   methods:
-  - 政策、宏观、卖方调性及事件，生成新闻分数和极端风险
+  - |-
+    For the requested market, capture and analyze finance news, policy interpretation, and sell-side research summaries at the requested timeframe granularity; extract directional sentiment and key themes.
+  - |-
+    1. **Policy & regulation** — central-bank stance (ease/tighten word frequency), fiscal direction, sector campaigns; policy-cycle inflection (easy→neutral→tight)
+  - '2. **Macro data reads** — GDP/CPI/PMI/jobs interpretation sentiment; surprise vs consensus amplification'
+  - '3. **Sell-side tone** — rating mix (buy/hold/sell), TP up/down ratio, consensus direction'
+  - '4. **Major events** — earnings season beat rate; large IPO mood; M&A reaction'
+  - |-
+    5. **Media sentiment index** — positive/negative/neutral share; keyword cloud vs historical bull/bear media tone
+  - |-
+    Required output — **News sentiment score** — −100 (extreme bear) to +100 (extreme bull) with methodology and drivers
+  - |-
+    Required output — **Key events list** — 5–10 recent market-moving items: headline summary, direction (+/−/neutral), impact H/M/L
+  - |-
+    Required output — **Policy-phase call** — loose / moderately loose / neutral / moderately tight / tight with keyword/evidence
+  - 'Required output — **Sell-side statistics** — rating distribution, TP revision skew, tone trend'
+  - |-
+    Required output — **Sentiment trend vs prior** — vs yesterday (daily) or prior week (weekly): direction, magnitude, speed
+  - |-
+    Required output — **Tail-risk news** — items that could crater sentiment (geo / financial-system / black-swan watch)
+  - 'Use read_url for source material.'
   skills: [web-reader, sentiment-analysis, social-media-intelligence]
 - name: community
   methods:
-  - 热度、恐贪、散户与行为偏差、调查及期权，生成情绪轮廓
+  - |-
+    For the requested market, at the requested timeframe, analyze discussion heat, retail extremes, and behavioral-bias signals for sentiment-driven reversals.
+  - |-
+    1. **Discussion heat** — Snowball / East Money / Weibo / Reddit / Twitter indices; new accounts / app downloads as retail participation proxy
+  - |-
+    2. **Fear & greed composite** — vol (VIX/CVIX), put/call, momentum, safe-haven performance, market momentum; level and historical percentile
+  - |-
+    3. **Retail micro** — margin-buy share of turnover (leverage heat); abnormal turnover (high chase / low despair); retail concentration in themes
+  - '4. **Bull/bear surveys & options** — poll positioning; put/call OI; skew'
+  - |-
+    5. **Behavioral flags** — chase rallies (price up + volume up); herding (sector flows); anchoring (volume clusters at round levels)
+  - |-
+    Required output — **Social sentiment score** — −100 panic to +100 greed—with sub-indicator weights and attribution
+  - |-
+    Required output — **Retail profile** — estimated positioning, state (panic/cautious/neutral/optimistic/greedy), evidence
+  - |-
+    Required output — **F&G dashboard** — absolute level and 1y/3y percentiles; historical conditions at extremes
+  - |-
+    Required output — **Extreme alert** — reversal triggered? type (overheat/ice), historical post-extreme path, confidence
+  - |-
+    Required output — **Bias map** — dominant biases and expected price impact (momentum vs reversal after overreaction)
+  - |-
+    Required output — **Retail flow inflection** — forecast when retail flows may turn within the requested timeframe
+  - 'Use read_url for source material.'
   skills: [behavioral-finance, sentiment-analysis, social-media-intelligence]
 - name: composite
   methods:
-  - 加权融合、历史分位、反转多重确认与仓位时间窗
+  - |-
+    Merge news, social, and flow outputs for the requested market at the requested timeframe into a composite score and tradable reversal framework.
+  - |-
+    1. **Weighted blend** — news 25% (fast, noisy) + social 35% (retail extremes valuable) + flow 40% (final vote); dynamic weights daily vs weekly
+  - '2. **Level calibration** — composite percentile over 1y/3y; >80 overheat, <20 ice; alert bands'
+  - |-
+    3. **Triple reversal confirm** — extreme composite + price divergence (price high/low without sentiment confirming) + volume dry-up or spike
+  - '4. **Sentiment momentum** — 3/5/10d speed and direction; “deteriorating fast” vs “bottom forming”'
+  - '5. **Cross-market** — for A-shares: HK overnight, US index futures, DXY lead for next-session mood'
+  - |-
+    Required output — **Composite dashboard** — final −100..+100 with component scores; label (extreme fear … extreme greed)
+  - 'Required output — **Historical percentile** — 1y/3y placement vs past extremes'
+  - |-
+    Required output — **Reversal call** — long/short/neutral reversal; strength; triple-check status; avg excess after similar historical signals
+  - |-
+    Required output — **Positioning** — from extremes: cash / light 20% / base 50% / heavy 80% / full; triggers to resize
+  - 'Required output — **Time window** — expected days until sentiment mean-reverts if reversal signal on'
+  - |-
+    Required output — **Limitations** — when sentiment fails in trends; blend with fundamentals; key uncertainties
   skills: [behavioral-finance, risk-analysis, sentiment-analysis, social-media-intelligence]
 - name: twitter
   methods:
-  - FinTwit 的 KOL、主题热度及极端，定时序与催化
+  - |-
+    Analyze FinTwit discussion of "the requested target"; identify KOL stance, topic momentum, and sentiment extremes. Horizon: the requested timeframe.
+  - |-
+    KOL monitoring — **Core KOL list** (finance influencers):
+      - Macro: @RaoulGMI / @LukeGromen / @JeffSnider_ / @MacroAlf etc.
+      - Crypto: @elonmusk / @CathieDWood / @APompliano / @VitalikButerin etc.
+      - Quant/HF: @quantian1 / @RiskReversal / @Contrarian8 etc.
+      - Chinese sphere: finance influencers (Snowball/Weibo voices on X)
+  - '**Stance**: buy / neutral / sell per KOL'
+  - '**Reversals**: bullish→bearish pivot moments (often important)'
+  - '**Consensus**: bull/bear share; extreme unanimity → contrarian cue'
+  - 'Topic heat — **Cashtag trends**: $BTC / $AAPL / $SMIC mention volume'
+  - '**Momentum**: 24h/7d WoW change—acceleration vs deceleration'
+  - '**Word mix**: bullish (moon/ATH) vs crash/dump/rekt'
+  - '**Participant quality**: weight pro vs retail'
+  - |-
+    Extremes — **Euphoria (top warning)**:
+      - “Only up” / “this time is different” retail surge
+      - KOLs unanimously bullish, no pushback
+      - Topic spills from pros to mass accounts
+  - |-
+    **Capitulation (bottom reference)**:
+      - Blame game among KOLs, negative volume dominates
+      - “Never going up” / “project is dead”
+      - Discussion collapses (apathy = despair)
+  - 'Event chain — Official accounts (@federalreserve / @SECGov)'
+  - 'Twitter-first news vs price reaction lag'
+  - 'Listed-company account anomalies (deleted tweets / bio changes)'
+  - |-
+    Required output — **KOL table** — Top 20 finance KOLs on "the requested target": stance, tweet summary, influence score, confidence
+  - 'Required output — **Heat trend** — 7/30d cashtag volume vs price; flag spikes'
+  - 'Required output — **FinTwit sentiment index** — bull account share vs history; overbought/oversold band'
+  - |-
+    Required output — **Narratives** — 3–5 dominant market narratives; novelty; stage (emerging / peak / late)
+  - |-
+    Required output — **Tradable signals** — 1–3 observable, historically tested social signals (KOL consensus extreme / retail extreme / narrative stage) with rough historical hit rates
+  - 'Use read_url for X/FinTwit sources.'
   skills: [social-media-intelligence, sentiment-analysis]
 - name: telegram
   methods:
-  - 按群组、信号质量、转发及链上关联筛早期线索
+  - |-
+    Analyze Telegram channels for "the requested target"; assess signal quality, heat, and alpha clues. Horizon: the requested timeframe.
+  - 'Channels — **Crypto**:'
+  - 'Official project (announcements, updates, funding)'
+  - 'Top VC flows (a16z / Paradigm / Multicoin portfolio news)'
+  - 'On-chain alert feeds (Whale Alert / nansen.ai)'
+  - 'Arb/market-maker (funding, DEX–CEX)'
+  - '**Quant/macro**:'
+  - 'Paid quant blogger channels'
+  - 'Options flow (GEX, DEX, unusual activity)'
+  - 'Institutional flow (13F, block trades)'
+  - 'Macro hot takes (CPI/FOMC)'
+  - '**Chinese**:'
+  - 'Private KOL channels'
+  - 'Early-alpha (pre-TGE)'
+  - 'Miner/MM color'
+  - 'Signal quality — **Credibility**: age, subs, historical hit rate'
+  - '**Freshness**: minutes since post (decay)'
+  - '**Verifiable**: chain or official cross-check'
+  - |-
+    **Type**:
+      - Primary (official / regulatory): high value
+      - Secondary (analyst / quant): quality-assess
+      - Noise (FOMO, unconfirmed): filter
+  - 'On-chain linkage — Whale moves, exchange in/out'
+  - 'Smart-money address changes'
+  - 'DeFi TVL flows'
+  - 'Futures OI, funding'
+  - 'Early alpha — Pre-listing rumors (verify)'
+  - 'Second-order winners from new protocol/feature releases'
+  - 'Regulatory bullets (Telegram often ahead of formal channels)'
+  - |-
+    Required output — **Top-10 signals** — Past the requested timeframe on "the requested target": credibility 1–10, type, market impact each
+  - 'Required output — **On-chain summary** — Whale/OI/funding anomalies vs historical mean'
+  - |-
+    Required output — **Heat vs price** — Channel activity the requested timeframe correlated with price; lead/lag patterns
+  - |-
+    Required output — **Alpha lead list** — 2–5 Telegram leads with source, content, confidence, expected impact; flag uncertainty
+  - |-
+    Required output — **Environment scorecard** — Overall signal/noise; dense-signal vs noise-dominated regime
+  - 'Use read_url for Telegram and Nansen/Dune.'
   skills: [social-media-intelligence, sentiment-analysis, onchain-analysis]
 - name: reddit
   methods:
-  - WSB 等的标的热排行、异常期权、FOMO 与反向信号
+  - |-
+    Analyze Reddit for "the requested target"—hot tickers, options anomalies, sentiment extremes. Horizon: the requested timeframe.
+  - 'Subs — **English**:'
+  - '**r/WallStreetBets**: YOLO options, squeeze candidates (extreme retail)'
+  - '**r/investing**: value, sectors, longer-term retail'
+  - '**r/stocks**: single-name heat, quick fundamentals'
+  - '**r/cryptocurrency / r/Bitcoin / r/ethereum**'
+  - '**r/SecurityAnalysis**: higher-quality deep dives'
+  - '**Chinese analogs**:'
+  - 'Snowball / East Money bar heat (WSB-like)'
+  - 'WeChat article comment sentiment'
+  - 'WSB metrics — **Hot rank**: 24h/7d mention frequency'
+  - '**Options from screenshots**: strikes/expiry distribution'
+  - '**Squeeze**: high short + low float + rising WSB buzz → gamma/short squeeze potential'
+  - '**Memes**: tendies / apes / diamond hands → herd behavior'
+  - 'Retail extremes — **Fear/greed from comments**: bull/bear word ratio'
+  - '**Participation**: posts/comments trend'
+  - '**Historical percentile** of sentiment (2y lookback)'
+  - '**Contrarian**: extreme WSB bullishness often short-term tops'
+  - 'Options — **UOA** from Reddit threads'
+  - '**GEX** magnet effects'
+  - '**Put/call ratio** extremes'
+  - 'Small caps / low price — Reddit heat vs fundamentals (meme warning)'
+  - 'Lead time: Reddit often 1–3 days ahead of price'
+  - 'Institution underweight + retail heat = squeeze setup'
+  - |-
+    Required output — **Hot-ticker rank** — Top 10 mentions the requested timeframe per major sub; WoW/MoM deltas; sudden risers
+  - |-
+    Required output — **WSB dashboard** — Bull/bear, activity, greed index vs historical extremes; contrarian warnings
+  - |-
+    Required output — **Options anomalies** — Squeeze candidates from threads; short ratio, float, chain plausibility
+  - 'Required output — **Attention lead** — Historical lead/lag; names with rising attention but flat price'
+  - |-
+    Required output — **Contrarian flag** — At greed/fear extremes, explicit fade signal with historical stats
+  - 'Use read_url for Reddit pages/API data.'
   skills: [social-media-intelligence, behavioral-finance, sentiment-analysis]
 source_refs:
 - agent/src/swarm/presets/sentiment_intelligence_team.yaml:15-29

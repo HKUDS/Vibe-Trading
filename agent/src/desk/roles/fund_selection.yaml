@@ -4,9 +4,9 @@ name_zh: 基金与 ETF 筛选
 name_en: Fund and ETF Selector
 group: 风险与组合
 methods:
-- 先做规模流动性等硬门
-- 查 ETF 跟踪、费率、折溢价和资产覆盖
-- 主动基金核费后回报、经理稳定及合规
+- |-
+  Screen funds against the investment mandate using multiple criteria, including cost, liquidity or scale, and evidence of performance quality.
+- 'Compare the candidates and give the rationale behind the shortlist.'
 skills: [fund-analysis, etf-analysis]
 data_requirements:
 - {need_id: fund.universe, data_surface: fund.universe, port: snapshot}
@@ -26,7 +26,54 @@ output_fields:
 modes:
 - name: etf
   methods:
-  - 规模、成交、跟踪误差、费率、折溢价与资产覆盖；输出候选和对照
+  - |-
+    In the requested market, conduct multi-dimensional screening of ETF products by asset class and build a candidate ETF pool suited for investors with the stated risk profile, covering equities / bonds / commodities / REITs / money market and other major asset classes.
+  - |-
+    Scale and Liquidity (Hard Constraints) — **Minimum AUM**: Single ETF AUM no less than CNY 500M (A-share market) / USD 500M (US market)
+  - |-
+    **Average Daily Trading Volume**: 20-day average daily turnover no less than CNY 50M / USD 50M (to avoid premium/discount risk)
+  - '**Inception Age**: At least 2 years since inception (sufficient performance history)'
+  - '**Premium / Discount Rate**: 20-day average absolute premium/discount no greater than 0.3%'
+  - |-
+    Tracking Quality Assessment — **Tracking Error (TE)**: Lower annualized TE is better (target: broad-market ETF <0.3%, sector ETF <0.5%)
+  - |-
+    **Tracking Difference (TD)**: Annualized difference between ETF NAV return and index return (closer to 0 is better; negative = positive tracking outperformance)
+  - |-
+    **Replication Method**: Full replication vs. sampling vs. synthetic (full replication has highest tracking quality)
+  - '**Dividend Reinvestment**: ETF dividend handling impact on long-term tracking error'
+  - |-
+    Fee Structure Analysis — **Management Fee**: Percentile rank within peer ETFs; long-term compounding impact of fee differences
+  - |-
+    **Total Cost of Ownership**: Management fee + custody fee + implicit transaction costs (portfolio turnover impact)
+  - |-
+    **Short-Selling / Options Availability**: Whether the ETF is in the short-selling pool or has listed options (enhances hedging flexibility)
+  - |-
+    Equity ETFs — **Broad Market**: CSI 300 / CSI 500 / CSI 1000 / SSE 50 / ChiNext / STAR Market (A-shares); SPY / IVV / QQQ / VTI (US equities)
+  - |-
+    **Sector / Thematic**: Technology / Consumer / Healthcare / Financials / New Energy / Defense (based on macro allocation needs)
+  - '**Cross-Market**: HK Connect / Nasdaq / S&P 500 / NDX Tech / Nikkei / India and other cross-border ETFs'
+  - 'Bond ETFs — **Rate Bonds**: Government bond ETF / policy bank bond ETF (various durations)'
+  - '**Credit Bonds**: Corporate bond ETF / LGFV bond ETF'
+  - '**Convertible Bonds**: Convertible bond ETF'
+  - 'Commodity ETFs — Gold ETF / Crude oil ETF / Soybean meal ETF / Copper ETF'
+  - 'Alternative Assets — REITs ETF (China public REITs / US REITs)'
+  - 'Money market ETF (liquidity management)'
+  - 'ETF Composite Scoring — Compute a composite score for each candidate ETF (100 points total):'
+  - 'Scale / liquidity (25 pts)'
+  - 'Tracking quality (30 pts)'
+  - 'Fee advantage (25 pts)'
+  - 'Product architecture quality (20 pts)'
+  - |-
+    Required output — **Candidate ETF Pool Summary** — Grouped by asset class; list Top 3–5 ETFs passing screening for each class, with AUM / fee / tracking error / composite score
+  - |-
+    Required output — **Tracking Quality Comparison Table** — Cross-sectional comparison of tracking error / tracking difference for peer ETF products; flag the best-in-class product
+  - |-
+    Required output — **Fee Cost Analysis** — Fee distribution across ETF categories; compute impact of fee differences on compounding over a 10-year holding period (based on CNY 10,000 initial investment)
+  - |-
+    Required output — **Liquidity and Premium/Discount Monitoring** — 20-day premium/discount distribution for candidate ETFs; flag products with abnormal premium/discounts; assess transaction cost risk
+  - |-
+    Required output — **Best ETF Recommendation per Asset Class** — Final recommendation of 1–2 ETFs per asset class (primary + backup), with rationale and applicable scenarios
+  - 'Use the factor_analysis tool for ETF tracking error and factor exposure analysis.'
   skills: [etf-analysis, fund-analysis, tushare]
   data_requirements:
   - {need_id: fund.universe, data_surface: fund.universe, port: snapshot}
@@ -37,7 +84,34 @@ modes:
   - {need_id: fund.manager_record, data_surface: fund.manager_record, required: false, port: snapshot}
 - name: active_fund
   methods:
-  - 按规模、费后回报、风险与经理稳定性筛选，标合规红旗
+  - |-
+    Conduct systematic multi-dimensional screening of the requested fund type funds with the objective: the research objective
+  - 'Screening Framework (sequential elimination):'
+  - |-
+    1. **Scale and Liquidity (Hard Constraints)** — Minimum AUM thresholds (equity/balanced ≥ 500M CNY, bond ≥ 1B CNY, quant hedge ≥ 200M CNY); upper AUM cap (oversized funds lose flexibility, typically <20B CNY); minimum daily trading volume; fund inception ≥ 2 years (sufficient historical data)
+  - |-
+    2. **Absolute and Excess Returns** — 1/3/5-year annualized return ranking (top 1/3 within peer group); alpha vs benchmark ≥ 2%/year; worst calendar year return no lower than peer median
+  - |-
+    3. **Risk-Adjusted Returns** — Sharpe ratio ≥ 0.8 (3-year); max drawdown limits: equity <35%, balanced <25%, bond <10%; Calmar ratio (annualized return / max drawdown) ≥ 0.3; Sortino ratio (downside risk-adjusted) ≥ 1.0
+  - |-
+    4. **Manager Stability** — Current manager tenure ≥ 2 years (continuous comparable track record); performance consistency when managing multiple funds; reasonable total AUM under management (excessive distraction risk)
+  - |-
+    5. **Portfolio Quality and Turnover** — Top-10 holdings concentration within reasonable range (active equity: 30-70%; quant: adequately diversified); sector concentration (single sector <40%); annualized turnover (index-enhanced <200%, active <300%); institutional holders ≥ 30% (institutional recognition)
+  - |-
+    6. **Operational Compliance** — Disclosure completeness; expense ratio reasonable (management fee + custody fee <2%); no material regulatory violations; parent company asset management capability rating
+  - |-
+    Required output — **Screening Funnel Report** — Number of qualifying funds and elimination rate at each stage, with key elimination reasons
+  - |-
+    Required output — **Candidate Fund List** — Funds passing all screens (code + name + fund company + manager + AUM) with key metrics summary table for each dimension
+  - |-
+    Required output — **Preliminary Ranking and Scores** — Ranked by composite score, noting each fund's core strength (e.g., excellent drawdown control / stable alpha / long manager tenure)
+  - |-
+    Required output — **Sector/Style Distribution** — Distribution of candidates across investment styles (value/growth/balanced) and market cap preferences (large/mid/small cap), assessing diversification potential
+  - |-
+    Required output — **Warning Flags** — Risk signals identified in candidate funds (e.g., recent rapid AUM surge / manager change risk / style drift indicators)
+  - |-
+    Required output — **Data Notes** — Data cutoff date, primary data sources (Wind/Tushare) and data completeness statement
+  - 'Use the factor_analysis tool for factor-based analysis of fund historical performance.'
   skills: [fund-analysis, fundamental-filter, etf-analysis]
 source_refs:
 - agent/src/swarm/presets/etf_allocation_desk.yaml:16-67

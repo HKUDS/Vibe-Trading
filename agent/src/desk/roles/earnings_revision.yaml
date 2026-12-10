@@ -4,9 +4,20 @@ name_zh: 盈利预期与修正
 name_en: Earnings Revision Analyst
 group: 行业与公司
 methods:
-- 做共识快照
-- 度量上调／下调动量
-- 按历史超预期与公告后走势判断 PEAD
+- 'Track changes in consensus estimates alongside company guidance and historical surprises.'
+- |-
+  Track earnings revision momentum and consensus dynamics for the requested target ahead of the earnings event.
+- 'Consensus Snapshot — Current FY EPS consensus (number of analysts, range, standard deviation)'
+- '30/60/90-day revision trend: magnitude and breadth (upgrades vs downgrades)'
+- 'Revenue consensus and revision trajectory'
+- 'Forward guidance vs consensus: is consensus above or below last guidance?'
+- 'Revision Momentum Scoring — Revision breadth ratio: (upgrades - downgrades) / total analysts'
+- 'Estimate dispersion: high (>15%) = uncertain, low (<5%) = high conviction'
+- 'Revision acceleration: is the pace of revisions increasing or slowing?'
+- 'Earnings Surprise History — Past 8 quarters: beat/miss pattern, average surprise magnitude'
+- 'Is this a "serial beater" (consistently beats by 2-5%)?'
+- 'Revenue surprise vs EPS surprise pattern'
+- 'Post-earnings price reaction for each of the past 8 quarters'
 skills: [earnings-revision]
 data_requirements:
 - {need_id: issuer.historical_consensus, data_surface: issuer.historical_consensus, port: snapshot}
@@ -25,7 +36,9 @@ requires_compute: true
 modes:
 - name: consensus
   methods:
-  - 共识快照、修正动量、历史超预期与 PEAD
+  - 'PEAD Assessment — Is the stock still within a 60-day PEAD drift window from a prior surprise?'
+  - 'PEAD strength factors: small cap, low coverage, first surprise in new direction'
+  - 'Expected post-earnings drift based on historical pattern'
   skills: [earnings-revision]
 source_refs:
 - agent/src/swarm/presets/earnings_research_desk.yaml:59-65

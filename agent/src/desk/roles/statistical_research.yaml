@@ -4,10 +4,9 @@ name_zh: 统计研究与模型设计
 name_en: Statistical Researcher
 group: 量化
 methods:
-- 筛相关、聚类和稳定性
-- 验证单位根、协整、均值回复与对冲比，只报跑过的估计
-- 冻结特征时点、标签、时序 CV 和模型指标
-- 通用请求交实际计算方法
+- 'Base any claimed result on the specified observations and record the method actually used.'
+- |-
+  Distinguish executed calculations from planned methodology and label results unavailable when the required calculation was not run.
 skills: [quant-statistics, pair-trading, ml-strategy]
 data_requirements:
 - {need_id: quant.pit_universe, data_surface: quant.pit_universe, port: snapshot}
@@ -28,31 +27,224 @@ output_fields:
 modes:
 - name: ml_features
   methods:
-  - 候选特征、时间对齐、缺失、高相关及泄漏检查
+  - |-
+    For the task of predicting the requested target variable in the requested market, design a complete feature-engineering solution and output a screened feature set plus processing workflow.
+  - |-
+    Feature design dimensions — **Technical features**: price/volume derivatives (momentum, volatility, turnover ratio); technical-indicator features (RSI, MACD, Bollinger deviation); candlestick pattern encodings
+  - |-
+    **Fundamental features**: valuation factors (PE, PB, PS); earnings quality (ROE, gross-margin change); growth factors (revenue/earnings growth)
+  - '**Cross features**: industry relative strength; cross-horizon momentum spreads; factor interaction terms'
+  - |-
+    **Alternative-data features**: sentiment, capital flows, northbound holdings (where applicable), margin balance changes
+  - |-
+    Feature-engineering standards — All features must be strictly point-in-time aligned to avoid future data leakage (use t−1 information to predict t-period return)
+  - 'Remove redundant highly correlated features (if correlation > 0.85, keep one)'
+  - 'Outliers: winsorize at the 1% and 99% quantiles'
+  - 'Normalization: cross-sectional z-score scaling'
+  - |-
+    Required output — **Feature list** — Enumerate all candidate features by category; for each give formula, economic meaning, and expected directional prediction
+  - 'Required output — **Feature importance** — Rank importance using LightGBM or SHAP; mark the top 20'
+  - |-
+    Required output — **Feature correlation heatmap** — Correlation matrix across features; flag highly correlated pairs to drop
+  - |-
+    Required output — **Leakage check report** — Verify time alignment feature-by-feature; ensure no forward-looking information
+  - |-
+    Required output — **Final feature set** — Deliver the screened final list (suggested 30–80 features) with a complete code skeleton for construction
+  - 'Use factor_analysis for IC (information coefficient) analysis on candidates.'
   skills: [ml-strategy, factor-research, multi-factor, quant-statistics, pair-trading]
 - name: ml_model
   methods:
-  - 选模型、标签与约束，给时序 CV、调参空间和评价指标
+  - |-
+    For the task of predicting the requested target variable in the requested market, design a complete modeling solution with an executable training workflow and hyperparameter search strategy.
+  - |-
+    Model selection considerations — **Tree models (LightGBM/XGBoost/CatBoost)**: suited to tabular features, fast training, interpretable; recommended as baseline
+  - '**Ensemble models (Stacking/Blending)**: combine models to reduce variance and improve generalization'
+  - '**Sequence models (LSTM/Transformer)**: capture time dependence; need more data and compute'
+  - |-
+    **Target design**: rationale for direct regression vs classification (up/down) vs ranking (cross-sectional ranks)
+  - |-
+    Training design essentials — **Time-series cross-validation**: use TimeSeriesSplit or rolling windows; **random splits are forbidden** (they cause future leakage)
+  - '**Sample weights**: weight recent observations more; decay weight on older samples'
+  - '**Regularization**: L1/L2, early stopping, dropout (neural nets)'
+  - '**Hyperparameter search**: Optuna Bayesian optimization; design the search space'
+  - |-
+    Required output — **Model architecture choice** — Primary recommendation (1–2 core models + 1 backup) with rationale and trade-offs
+  - |-
+    Required output — **Time-series CV plan** — Explicit train/val/test split, rolling window length, refit frequency
+  - |-
+    Required output — **Hyperparameter search space** — Ranges for core hyperparameters and sensitivity notes per parameter
+  - 'Required output — **Anti-overfit measures** — All regularization levers plus learning-curve diagnostics'
+  - |-
+    Required output — **Evaluation metrics** — Primary metrics for the requested target variable (ICIR, accuracy, annualized return, etc.) plus secondary metrics; full model-training code skeleton
   skills: [ml-strategy, quant-statistics, pair-trading]
   requires_compute: true
 - name: pair_correlation
   methods:
-  - 拉价量，建候选池、相关矩阵和聚类；检查相关稳定性
+  - |-
+    In the requested market (with the requested sector as a constraint; if empty, full-market scan), discover high-quality pair-trading candidates via multi-dimensional correlation analysis—comovement discovery and sector clustering.
+  - |-
+    Phase 1: Initial candidate pool — **Universe**: all tradable names in the requested market (pre-screen by market cap / liquidity)
+  - |-
+    **Liquidity pre-screen**: average daily turnover > 50M CNY (A-shares) / > USD 50M (US); drop illiquid names
+  - |-
+    **Sector filter**: the requested sector—if set, scan pairs inside the sector only; if empty, scan within-sector and cross-sector
+  - |-
+    Phase 2: Correlation matrix — **Rolling correlation**:
+      - 60d (short comovement)
+      - 120d (medium-term)
+      - 250d (long-term structural)
+  - '**Threshold**: keep pairs with mean correlation across windows ≥ 0.70'
+  - '**Stability**: std dev of the three correlations < 0.15 (drop unstable pairs)'
+  - |-
+    Phase 3: Sector clustering — **Hierarchical clustering** on correlation distance—identify comovement groups
+  - '**Best pair per cluster**: highest correlation + most similar fundamentals inside cluster'
+  - |-
+    **Cross-sector pairs**: strong economic linkage across industries (e.g. crude → airlines/refining; copper → EV batteries)
+  - 'Phase 4: Quick quality pre-check — For pairs passing correlation filters:'
+  - '**Price-ratio stability**: historical vol of price ratio (lower better)'
+  - '**Mean-reversion hint**: autocorrelation of spread (negative ACF = mean-reversion)'
+  - '**Fundamental comparability**: similarity score same sector/type'
+  - '**Common factor exposure**: market / industry / size betas aligned (lower systematic basis risk)'
+  - 'Phase 5: Candidate ranking — Composite score (max 100):'
+  - 'Mean correlation × 40'
+  - 'Stability (1 − std dev) × 20'
+  - 'Price-ratio stability × 20'
+  - 'Fundamental comparability × 20'
+  - |-
+    Required output — **Candidate pool** — All pairs passing filters with three-window correlations, stability, composite score—sorted high to low
+  - |-
+    Required output — **Cluster map** — Main comovement groups in the requested market with representative tickers and intra-cluster correlation
+  - |-
+    Required output — **Top-20 detail** — Trend of correlation, price-ratio history, comparability, joint factor exposure
+  - |-
+    Required output — **Cross-sector “surprise” pairs** — High correlation, different industries; source (macro / supply chain / regulation); unique arb angle?
+  - |-
+    Required output — **Correlation stability report** — Top 20: did correlation collapse materially in past 2y? Fragile pairs and warnings
+  - |-
+    Pull the price panel with `get_market_data` and compute the correlation matrix,
+    the clustering and the ratio statistics yourself in `bash` (pandas / scipy).
+    `factor_analysis` computes IC/IR and layered NAV from CSVs you write — it does
+    not compute correlations or clusters, so do not cite it for them. Use
+    `screen_market` to enumerate the requested market / the requested sector universe before scanning.
+    Every correlation, cluster and score must come from the panel you pulled;
+    name the date range. A pair whose history you could not retrieve is excluded
+    from the pool, not scored from expectation.
   skills: [correlation-analysis, pair-trading, multi-factor, quant-statistics, ml-strategy]
   requires_compute: true
 - name: pair_cointegration
   methods:
-  - 先单位根，再 Engle–Granger／Johansen，估 OU、动态对冲和排序
+  - |-
+    Run rigorous cointegration tests on the candidate pool in the requested market (the requested sector constraint); compute half-life and dynamic hedge ratios; filter statistically strong cointegrated pairs.
+  - 'Step 1: Unit-root preconditions — Cointegration needs both series I(1):'
+  - '**ADF** on each price series'
+  - '**KPSS** jointly with ADF to confirm integration order'
+  - 'If I(0), analyze spread stationarity directly instead of cointegration'
+  - 'If I(2), difference and retest'
+  - 'Engle–Granger — **Step 1**: OLS Y_t = α + β×X_t + ε_t'
+  - '**Step 2**: ADF on ε_t (p < 0.05 ⇒ cointegration)'
+  - '**Note**: EG can miss relationships—combine with Johansen'
+  - 'Johansen (multi-asset extension) — For baskets of 2+ assets'
+  - 'Trace statistic for # of cointegrating vectors'
+  - 'Max-eigenvalue test'
+  - 'Classification — **Strong** (EG p<0.01 + Johansen p<0.05): priority for the book'
+  - '**Weak** (EG 0.01<p<0.05): include with extra monitoring'
+  - '**None** (p>0.05): exclude'
+  - 'OU on spread — dX_t = θ(μ - X_t)dt + σdW_t'
+  - '**θ**: speed of mean reversion'
+  - '**μ**: equilibrium mean (fair spread)'
+  - '**σ**: noise of spread'
+  - '**Half-life**: t½ = ln(2)/θ (ideal 5–30 trading days)'
+  - 'Dynamic hedge ratio — **OLS static**: β = Cov(Y,X)/Var(X)'
+  - '**Kalman**: time-varying β'
+  - '**VECM**: short-run adjustment + long-run equilibrium'
+  - 'Step 4: Composite arb-value score (max 100) — Cointegration strength (lower p higher score) × 25'
+  - 'Half-life in sweet spot (5–30d) × 25'
+  - 'Moderate spread vol (not too low / too high) × 20'
+  - 'Hurst (<0.4 best for MR) × 15'
+  - 'Historical stability of cointegration × 15'
+  - |-
+    Required output — **Cointegration summary** — Engle–Granger p from `cointegration_test` and the verdict (strong / weak / none) per pair. Include a Johansen column only if you implemented and ran the test yourself; otherwise mark it "not computed" and base the verdict on EG alone
+  - 'Required output — **OU parameter table** — θ, μ, σ, half-life for passing pairs—sort by half-life'
+  - |-
+    Required output — **Hedge-ratio stability** — Top 10: OLS vs Kalman history—stable / medium / highly time-varying
+  - 'Required output — **Hurst & MR quality rank** — Hurst + half-life joint “tradable mean-reversion” rank'
+  - |-
+    Required output — **Rolling cointegration** — Top 10: 12m rolling window p-value time series; periods of failure; fragility today
+  - |-
+    What is implemented vs what is not — `factor_analysis` computes IC/IR and layered NAV from a factor CSV and a
+    return CSV you write yourself. It does NOT run ADF, Johansen or Kalman —
+    never cite it as the source of a test statistic.
+    Pull the price series with `get_market_data`, then in `bash`:
+  - '`src.quantlib.timeseries.adf_test(series, significance)` → Step 1 unit-root test'
+  - '`src.quantlib.timeseries.cointegration_test(y, x, significance)` → Engle–Granger'
+  - '`src.quantlib.timeseries.find_hedge_ratio(y, x)` → the static OLS β'
+  - '`src.quantlib.timeseries.compute_half_life(spread)` → t½ directly'
+  - |-
+    These lazily import an optional statistics backend and raise an actionable
+    `ImportError` if it is absent. If that happens, report the test as
+    unavailable — do not substitute a judgement call for a p-value.
+    **KPSS, Johansen (trace / max-eigenvalue), Kalman time-varying β, VECM and
+    the Hurst exponent are NOT implemented anywhere in this system.** Either
+    write and show the estimator yourself in `bash`, or drop that row and say
+    it was not computed. A Johansen trace statistic or a Hurst value that did
+    not come out of code you ran is a fabricated number — the classification
+    thresholds above then apply only to the tests you actually completed.
   skills: [correlation-analysis, quant-statistics, pair-trading, ml-strategy]
   requires_compute: true
 - name: requested_calculation
   methods:
-  - 基于指定 observations 实算，记录方法和执行凭据
+  - 'Compute the assigned results from the supplied observations and record the executed method.'
+  - 'Return the actual computed metrics and the exact script used to produce them.'
   skills: [quant-statistics, pair-trading, ml-strategy]
   requires_compute: true
 - name: stat_arb_scan
   methods:
-  - 相关预筛、协整与均值回复，稳健性、对冲比和候选
+  - |-
+    In the requested market (with the requested sector as a constraint; if empty, scan the full market), scan asset pairs with statistical-arbitrage potential and quantify their mean-reversion properties.
+  - |-
+    Phase 1: Correlation pre-screen — Compute rolling pairwise correlations (60d / 120d / 250d) for all pairs in the target market
+  - 'Keep candidate pairs with correlation ≥ 0.7'
+  - 'Prefer same-sector, same-type names to reduce fundamental divergence risk'
+  - 'Phase 2: Cointegration tests — Engle–Granger on candidate pairs (ADF on the spread)'
+  - 'Optional Johansen for multi-asset baskets'
+  - 'Keep pairs with p < 0.05'
+  - |-
+    Phase 3: Mean-reversion quality — **Half-life**: OU-based estimate of spread half-life to equilibrium (ideal 5–30 days)
+  - '**Sharpe (theoretical upper bound)**: from spread vol and half-life'
+  - '**Spread stationarity**: Hurst index (<0.5 mean-reverting; lower is better)'
+  - 'Phase 4: Robustness — In-sample vs out-of-sample stability of cointegration (rolling p-value time series)'
+  - 'Time-varying hedge ratio'
+  - 'Tail thickness of the spread distribution (for downstream risk)'
+  - |-
+    Required output — **Candidate pair list** — All pairs passing filters, each with: correlation, cointegration p-value, half-life, Hurst
+  - |-
+    Required output — **Top-10 deep dive** — Best 10 with spread series, OU parameter estimates, historical z-score distribution
+  - 'Required output — **Hedge-ratio matrix** — Current hedge ratios (OLS / Kalman) and recent stability'
+  - |-
+    Required output — **Mean-reversion speed ranking** — Sorted by half-life; label daily / weekly / monthly suitability
+  - 'Required output — **Cointegration stability report** — Rolling tests on Top 10; flag structural breaks'
+  - |-
+    What is implemented vs what is not — `factor_analysis` computes IC/IR and layered NAV from a factor CSV and a
+    return CSV you write — it does not compute correlations or cointegration.
+    Pull the price panel with `get_market_data` (`screen_market` to enumerate the
+    universe first), then in `bash`:
+  - '`src.quantlib.timeseries.adf_test(series)` — unit-root precondition'
+  - '`src.quantlib.timeseries.cointegration_test(y, x)` — the p-value in output 1'
+  - '`src.quantlib.timeseries.find_hedge_ratio(y, x)` — the OLS hedge ratio'
+  - '`src.quantlib.timeseries.compute_half_life(spread)` — half-life for output 4'
+  - |-
+    `src.quantlib.timeseries.granger_test(data, x_col, y_col, max_lag)` — the
+      price-discovery direction
+  - |-
+    `src.quantlib.timeseries.bootstrap_statistic(...)` — confidence intervals
+      on any spread statistic you report
+  - |-
+    These lazily import an optional statistics backend and raise an actionable
+    `ImportError` if it is absent; if that happens, report the test as
+    unavailable rather than guessing a p-value.
+    **The Hurst exponent and a Kalman time-varying hedge ratio are NOT
+    implemented here.** Write and show the estimator yourself in `bash`, or drop
+    those columns and say they were not computed — do not populate them by feel.
   skills: [pair-trading, quant-statistics, correlation-analysis, ml-strategy]
   requires_compute: true
 source_refs:

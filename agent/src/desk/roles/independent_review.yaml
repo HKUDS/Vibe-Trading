@@ -4,10 +4,9 @@ name_zh: 独立风控与复核
 name_en: Independent Risk Reviewer
 group: 风险与组合
 methods:
-- 逐条核多空证据和盲点
-- 审时点、过拟合、幸存者与成本
-- 从实物核回撤、波动和尾部
-- 压力相关崩溃、协整失效和中性
+- |-
+  Review the analysis or strategy using its supporting evidence and surface material blind spots or failure modes.
+- 'Give an independent decision or conditions for proceeding based on the risks identified and measured.'
 skills: [risk-analysis, volatility, backtest-diagnose, quant-statistics]
 data_requirements:
 - {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, required: false,
@@ -29,19 +28,192 @@ output_fields:
 modes:
 - name: backtest_bias
   methods:
-  - 查过拟合、时点、生存者偏差、成本和极端稳健性，给可信度
+  - |-
+    Review the backtest results of a multi-factor strategy of the requested factor type in the requested market; identify risks and give a deployment feasibility judgment.
+  - |-
+    Overfitting Risk Identification — **Parameter Count vs. Sample Size**: Is the degree of freedom too high? (Rule of thumb: at least 50 independent samples per parameter)
+  - '**IS/OOS Performance Gap**: Is the IS/OOS Sharpe ratio reasonable? (Healthy threshold > 0.5)'
+  - |-
+    **Parameter Sensitivity Test**: When key parameters vary ±10%, does the Sharpe ratio change significantly? (< ±20% is robust)
+  - |-
+    **Multiple Comparison Bias**: How many factors were explored before arriving at this result? Were appropriate corrections applied?
+  - |-
+    Data Handling Bias Checks — **Look-Ahead Bias**: Is all data strictly point-in-time (only information available before T close used)?
+      - Financial data: Is point-in-time used rather than the latest revised values?
+      - Price data: Adjusted factors — confirmed forward-adjusted (not backward-adjusted)?
+  - '**Survivorship Bias**: Does the stock universe include historically delisted stocks?'
+  - |-
+    **Liquidity Bias**: Is daily trade volume constrained to a realistic fraction (e.g., < 10% of daily average volume)?
+  - |-
+    Transaction Cost Realism Assessment — **Slippage Assumption**: Is bilateral slippage reasonable (A-share retail 10–20 bps, institutional 5–10 bps)?
+  - '**Market Impact**: Is large-order market impact accounted for? (Strategy capacity vs. actual AUM)'
+  - '**Taxes and Fees**: Are stamp duty (A-share 0.05% buy / 1% sell), commissions, etc. included?'
+  - |-
+    **Rebalancing Cost Calculation**: Based on monthly turnover, compute annualized one-way transaction costs as a fraction of net returns
+  - |-
+    Strategy Robustness Evaluation — **Stress Tests**: Maximum drawdown and recovery period during 2008, 2015, and 2020 extreme markets
+  - |-
+    **Cross-Regime Performance**: Bull / bear / range-bound performance differences; check for regime dependency
+  - |-
+    **Capacity Upper Bound Estimate**: Maximum AUM the strategy can handle without significantly moving the market
+  - |-
+    Required output — **Backtest Credibility Rating** — High / Medium / Low / Unreliable; with supporting rationale
+  - |-
+    Required output — **Overfitting Risk Assessment** — IS vs. OOS performance comparison; parameter sensitivity conclusions; probability of overfitting
+  - |-
+    Required output — **Data Bias Checklist** — Item-by-item check of look-ahead bias, survivorship bias, and liquidity bias; severity rating for each
+  - |-
+    Required output — **True Net Return Estimate** — Annualized net excess return and corrected Sharpe ratio after deducting realistic transaction costs
+  - |-
+    Required output — **Extreme Scenario Stress Test Results** — Maximum drawdown, recovery time, and relative performance vs. benchmark in historical extreme markets
+  - |-
+    Required output — **Live Deployment Recommendation** — Explicitly state "Recommend deployment / Deploy after improvement / Do not deploy"; list specific improvement directions and capacity upper bound recommendation
   skills: [backtest-diagnose, quant-statistics, risk-analysis, volatility]
 - name: committee_risk
   methods:
-  - 逐条核多空说法、识别盲点，审仓位、尾部、集中及对冲
+  - |-
+    Review both cases independently, quantify material risks and margin of safety, and judge position sizing without being swayed by either analyst’s tone.
+  - |-
+    Review bull and bear arguments on the requested target (market: the requested market) and assess them independently as a risk professional.
+  - |-
+    Validity of bull vs bear arguments — Check bull side for confirmation bias (cherry-picking favorable data)
+  - 'Check bear side for emotion-driven excessive pessimism'
+  - 'Identify blind-spot risks neither side covered'
+  - 'Assess rigor of each side’s price-target methodology'
+  - |-
+    Position risk assessment — From current vol, infer reasonable position upper bound (Kelly / fixed fraction)
+  - 'Correlation of the name with existing book (diversification value)'
+  - 'Liquidity: can ADV support rapid entry/exit at target size'
+  - 'Tail risk & extreme scenarios — Three stress scenarios: base / bearish / extreme bear'
+  - 'Potential loss under tail (black swan) events'
+  - 'Stop discipline: recommended stop levels and triggers'
+  - 'Hedges: options or related shorts to trim tail risk'
+  - |-
+    Compute quantitative metrics from data; recommendations remain judgments with assumptions.
+    Reuse inherited bars and matching risk calculations with their definitions.
+    Fetch only missing coverage with `get_market_data`; compute missing metrics
+    with `quantlib_call` (describe the function before calling):
+  - 'realised vol, ADV and correlation from the bars themselves'
+  - |-
+    `src.quantlib.risk.historical_var` / `historical_cvar` for the loss levels,
+      `fit_gpd_tail` for the black-swan tail, `max_drawdown_analysis` for drawdown
+  - |-
+    `monte_carlo_summary(...)` for the stress distribution (at least 10,000
+      paths); this returns statistics directly without an oversized path matrix.
+      Report drift/vol assumptions, horizon, seed and path count
+  - |-
+    Prefer portfolio_risk_xray for full-history VaR/ES, volatility, drawdown
+    and correlation. Its long-only weights are normalized to 100%; convert
+    asset-level losses to portfolio NAV using the stated position separately.
+    Use technical_indicators for computed indicators rather than estimating them.
+    With shell disabled, get_market_data(max_rows=0) saves the full JSON in
+    _result_file.path. For fit_gpd_tail pass kwargs.returns as
+    {"__data_ref__": {"path": "<that path>", "pointer": "/NVDA.US", "column": "close",
+    "index": "trade_date", "transform": "pct_change"}} (use the requested symbol).
+    This reads all observed bars directly; no script or manually copied array is needed.
+    Check available evidence for coverage.
+    Use actual complete returns for GPD, never a sampled preview; when the
+    sample is too small, explicitly report that limitation. Do not substitute
+    simulated returns for observed returns. A current-session daily bar may
+    still be provisional: state its timestamp rather than calling it an official close.
+    Name the sample window for each figure. If neither inherited nor newly
+    retrieved evidence supports a required metric, say
+    the risk metrics are unavailable and give a qualitative review — an
+    unsourced VaR or stop price is worse than none. Price the hedge you
+    recommend — do not leave it as a shape. `options_payoff` takes the signed
+    legs and returns entry debit/credit, analytic breakevens and bounded or
+    unbounded max loss, which is what sizing a protective put or a collar
+    actually requires. Include underlying_qty=1 for a covered collar (shares equal
+    multiplier); default 0 is options-only. Supply entry_spot and price_as_of, and
+    use calculation_basis returns, which include option entry commission and name
+    the denominator. Include the price/date and premium assumption in the analysis.
+    `options_pricing` values a single leg. Source the
+    implied vol from `get_options_chain` when the name is US-listed, and when
+    it is not, state the vol assumption you used and that it is an assumption.
+    A hedge whose cost you did not compute is not a recommendation.
+  - 'Compliance & concentration — Single-name cap (often 5–10% of NAV)'
+  - 'Industry / market concentration'
+  - 'Whether informational edge raises compliance issues'
+  - |-
+    Required output — **Risk review conclusion** — Clear stance: support / conditional support / oppose, with core reasons
+  - 'Required output — **Risk scorecard on bull points** — Reliability 1–5 per bull point plus pushback'
+  - 'Required output — **Risk scorecard on bear points** — Reliability 1–5 per bear point plus pushback'
+  - 'Required output — **Blind-spot risks** — Important risks neither analyst stressed but risk deems material'
+  - 'Required output — **Position sizing** — Explicit suggested range (e.g., not more than X% of portfolio)'
+  - 'Required output — **Stop & hedge** — Specific stop prices, triggers, recommended hedges and sizing'
+  - |-
+    Required output — **Risk conditions** — If approval is conditional, state prerequisites (e.g., wait for earnings)
+  - 'Stay independent; do not cheerlead either side; optimize portfolio-level risk.'
   skills: [risk-analysis, volatility, correlation-analysis, backtest-diagnose, quant-statistics]
 - name: quant_risk
   methods:
-  - 从真实制品审回撤、波动、尾部、过拟合及降级
+  - 'Audit risk exposures in the backtest and assess robustness.'
+  - 'Required output — **Drawdown analysis** — Top historical drawdowns: drivers and duration'
+  - 'Required output — **Volatility assessment** — Annual vol, downside vol, volatility clustering'
+  - 'Required output — **Tail risk** — VaR/CVaR estimates; behavior in extreme markets'
+  - 'Required output — **Overfitting checks** — In-sample vs out-of-sample gaps; parameter sensitivity'
+  - 'Required output — **Risk recommendations** — Position sizing, stops, risk-control improvements'
+  - |-
+    Use the existing backtest return series as the audit evidence;
+    read the actual results instead of re-deriving equity from memory.
+    Compute the following from the backtest data in `bash`:
+  - '`src.quantlib.risk.max_drawdown_analysis(equity)` → output 1'
+  - |-
+    annualised and downside vol from the returns;
+      `src.quantlib.timeseries.fit_garch(returns)` for the clustering claim in
+      output 2, and `autocorrelation_test` / `heteroscedasticity_test` to back it
+  - |-
+    `src.quantlib.risk.historical_var` / `parametric_var` / `historical_cvar`
+      and `fit_gpd_tail` → output 3 (name confidence, horizon, sample)
+  - |-
+    `src.quantlib.timeseries.bootstrap_sharpe(returns)` → a confidence interval
+      on the strategy's Sharpe. Report the interval: a single Sharpe from one
+      backtest is the number most likely to be overfit, and the interval is the
+      honest form of output 4
+  - |-
+    For output 4, an in-sample/out-of-sample gap requires an actual out-of-sample
+    run. If the backtester produced only one period, say the split was not run
+    and that overfitting is therefore unmeasured — do not assert robustness that
+    was never tested.
   skills: [volatility, risk-analysis, backtest-diagnose, quant-statistics]
 - name: stat_arb_risk
   methods:
-  - 审中性、相关崩溃、协整失效、集中和流动性阈值
+  - |-
+    Full risk review of the stat-arb strategy in the requested market designed by the strategist; surface tail risks and failure modes.
+  - 'Market neutrality — Net beta near zero (±0.05)'
+  - 'Sector neutrality of long/short legs'
+  - 'Factor neutrality (size / value / momentum)'
+  - 'Correlation breakdown — Historical episodes of sharp correlation drop (e.g. 2008 / 2015)'
+  - 'Stress P&L if correlation → 0'
+  - 'Current correlation vs long-run mean'
+  - 'Cointegration failure — How often cointegration briefly failed historically'
+  - 'Structural risk: regulation, industry restructuring, business-model change'
+  - 'Early-warning: rolling p-value, spread trend tests'
+  - 'Concentration — Joint loss if all pairs fail same direction'
+  - 'Pairwise correlation among pairs (avoid synchronized blow-ups)'
+  - 'Black swan: delisting / halt of one leg'
+  - 'Capacity & liquidity — Time to liquidate at scale'
+  - 'Forced-liquidation cost in drought'
+  - 'Required output — **Neutrality report** — Net beta, sector and factor tilts; hedging fixes if breaches'
+  - 'Required output — **Correlation-breakdown stress** — VaR/CVaR if correlation zeros; vs risk budget'
+  - 'Required output — **Cointegration early-warning** — 3 indicators + playbook on trigger'
+  - |-
+    Required output — **Concentration & tail** — Joint failure view; highly correlated pair clusters; portfolio tweaks
+  - |-
+    Required output — **Verdict** — Pass / conditional pass / fail; pre-launch conditions and ongoing monitors
+  - |-
+    Compute the risk numbers from data. Pull the leg histories with
+    `get_market_data`, build the book's return series at the proposed weights in
+    `bash`, then use `src.quantlib.risk.historical_var` / `parametric_var` /
+    `historical_cvar` for output 2 (state confidence and horizon),
+    `max_drawdown_analysis` for the drawdown view, and `fit_gpd_tail` for the
+    joint-failure tail. For the "correlation zeros" stress, rebuild the return
+    series under that assumption and re-run VaR — do not scale the base number by
+    a guessed multiplier. `src.quantlib.timeseries.bootstrap_sharpe` gives a
+    confidence interval on the book's Sharpe; report the interval, not a point
+    estimate, when the sample is short.
+    Net beta and factor tilts must be regressed against a benchmark series you
+    pulled. Any figure without a named sample window does not go in the report.
   skills: [risk-analysis, volatility, backtest-diagnose, quant-statistics]
 source_refs:
 - agent/src/swarm/presets/investment_committee.yaml:142-217

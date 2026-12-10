@@ -4,10 +4,9 @@ name_zh: 行业与景气
 name_en: Sector Analyst
 group: 行业与公司
 methods:
-- 锁行业分类和比较基准
-- 按盈利、高频、修正及估值排名
-- 绘制产业链及竞争格局
-- 给行业候选与配置理由
+- |-
+  Rank promising sectors using evidence on industry prosperity, growth drivers, and industry-chain transmission.
+- 'Explain the ranking and identify the sectors that present actionable opportunities.'
 skills: [sector-rotation, fundamental-filter]
 data_requirements:
 - {need_id: sector.classification, data_surface: sector.classification, port: snapshot}
@@ -25,7 +24,15 @@ output_fields:
 modes:
 - name: opportunity
   methods:
-  - 按宏观排名行业，核增长、产业链受益、格局和权重
+  - 'Based on the macroeconomic analysis, identify the most promising sectors in the requested market.'
+  - 'Required output — **Sector Prosperity Ranking** — Top 5 sectors with scoring rationale'
+  - 'Required output — **Core Growth Drivers** — The growth logic for each recommended sector'
+  - |-
+    Required output — **Industry Chain Analysis** — Degree of benefit across upstream, midstream, and downstream
+  - 'Required output — **Competitive Landscape** — Concentration, entry barriers, leading companies'
+  - |-
+    Required output — **Recommended Sectors and Rationale** — Explicitly recommend 2–3 sectors with suggested allocation weights
+  - 'Use the factor_analysis tool for factor-based analysis to support judgments.'
   skills: [tushare, yfinance, fundamental-filter, multi-factor, us-etf-flow, sector-rotation]
   output_fields:
   - {name: sector_ranking, schema: sector_ranking/v1}
@@ -34,7 +41,34 @@ modes:
   - {name: candidate_sectors, schema: candidate_sectors/v1}
 - name: prosperity
   methods:
-  - 财务、修正、高频和估值对照，景气排名与拐点
+  - 'Rank major industries in the requested market by current prosperity. Focus: the research objective.'
+  - 'Earnings prosperity — Revenue growth: last 3 quarters y/y trend'
+  - 'Net profit: adjusted earnings growth'
+  - 'Gross margin: pricing power vs cost pressure'
+  - 'ROE decomposition: margin, turnover, leverage'
+  - 'Guidance / flash: beat/meet/miss mix'
+  - 'High-frequency prosperity — factor_analysis for multi-factor prosperity scores'
+  - 'Manufacturing: sub-PMI, utilization'
+  - 'Consumer: retail sub-indices, mobility, online sales'
+  - 'Tech: semi shipments, servers, smartphone sales'
+  - 'Financials: credit, premium growth, margin trading'
+  - 'Energy/chemical: crack/spreads, inventory days'
+  - 'Property/build: 30-city sales, steel/cement prices'
+  - 'Analyst revisions — Consensus EPS direction; FY1/FY2 revision speed and size'
+  - 'Dispersion across analysts'
+  - 'Historical beat propensity by sector'
+  - 'Valuation vs prosperity — PE/PB percentile vs prosperity score'
+  - '“High prosperity + cheap” vs “low prosperity + dear” matrix'
+  - 'PEG reasonableness'
+  - 'Required output — **Prosperity rank table** — all sectors with 0–100 score and sub-scores'
+  - 'Required output — **Top 3 improving** — data evidence and sustainability'
+  - 'Required output — **Bottom 3 deteriorating** — causes; priced in?'
+  - 'Required output — **HF highlights** — biggest surprises last month and implication'
+  - 'Required output — **Revision direction** — collective FY1/FY2 skew by sector'
+  - 'Required output — **Prosperity × valuation matrix** — “best pocket” high prosperity + cheap'
+  - |-
+    Required output — **the research objective deep dive** — prosperity read on the research objective sectors
+  - 'Must output a quantitative score table.'
   skills: [sector-rotation, fundamental-filter, multi-factor]
 source_refs:
 - agent/src/swarm/presets/equity_research_team.yaml:34-49

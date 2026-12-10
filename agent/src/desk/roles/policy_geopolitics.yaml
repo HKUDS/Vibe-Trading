@@ -4,10 +4,9 @@ name_zh: 政策与地缘
 name_en: Policy and Geopolitical Analyst
 group: 宏观
 methods:
-- 定位事件／政策的时点与状态
-- 比较历史类比和传导／升级路径
-- 量化供应链脆弱点，映射受益与受损行业
-- 区分监管条文、生效时点、税会及市场开放
+- |-
+  Trace how a policy or geopolitical development transmits to the exposed markets, sectors, or supply chains.
+- 'Identify material uncertainties, timing, and the events or indicators to monitor.'
 skills: [geopolitical-risk, web-reader, regulatory-knowledge]
 data_requirements:
 - {need_id: policy.official_releases, data_surface: policy.official_releases, port: snapshot}
@@ -24,15 +23,109 @@ output_fields:
 modes:
 - name: crisis
   methods:
-  - 跟踪热点、GPR、历史类比和传导路径，给升级情景
+  - |-
+    For crisis scenario "the crisis under review", systematically assess current risk levels across six major geopolitical hotspots, track GPR Index dynamics, and provide geopolitical judgment for asset allocation in the requested market.
+  - |-
+    Six hotspot risk ratings — For each hotspot below, assign a risk level (1=low / 3=medium / 5=high / 7=extreme):
+  - '**Strait of Hormuz**: Iran tensions, tanker transit safety, US–Iran dynamics'
+  - |-
+    **Taiwan Strait**: cross-strait military dynamics, intensity of US–China rivalry, semiconductor supply risk
+  - '**Red Sea / Suez**: Houthi attacks, cost of shipping detours, disruption to global trade'
+  - '**Russia–Ukraine**: front-line dynamics, escalation of sanctions, energy pipeline security'
+  - '**South China Sea**: territorial disputes, frequency of military exercises, fishing/resource contestation'
+  - |-
+    **Korean Peninsula**: nuclear tests / missile launches, level of peninsular tension, Japan–ROK security posture
+  - 'GPR Index tracking — Current GPR Index level (Caldara & Iacoviello data) vs historical mean'
+  - 'Divergence analysis: GPR threat sub-index vs GPR action sub-index'
+  - 'Comparison to historical peaks (1990 Gulf War / 2003 Iraq War / 2022 Ukraine crisis)'
+  - 'Historical analogy — Identify historical cases most similar to the current crisis (at least 2)'
+  - 'Analyze duration, escalation path, and final outcome of those episodes'
+  - 'Estimate probability distribution for the current crisis (de-escalation / status quo / escalation)'
+  - |-
+    Core transmission channels — Main paths from geopolitical risk to asset prices (energy → inflation → rates / safe-haven demand → fund flows)
+  - 'Rank asset classes most directly exposed'
+  - 'Time dimension: short-term shock (within 1 week) vs medium-term structural change (3–12 months)'
+  - |-
+    Required output — **Six-hotspot risk rating table** — For each hotspot: current risk level, key triggers, and worst-case narrative, in table form
+  - |-
+    Required output — **GPR Index analysis** — Current level, trend direction, percentile vs history; whether markets already price geopolitical risk
+  - |-
+    Required output — **Historical analogy study** — 2–3 closest cases; for each: duration, escalation path, approximate impact magnitude (%) on major asset classes
+  - |-
+    Required output — **Crisis escalation probability matrix** — Over the next 3 months: probability distribution across paths (hold / ease / escalate / lose control), with core assumptions for each
+  - |-
+    Required output — **Financial market transmission map** — Chains from geopolitical events to asset-class prices, tagging transmission speed (hourly / daily / weekly) and magnitude estimates
+  - 'Use read_url for GPR Index data and real-time geopolitical news.'
   skills: [geopolitical-risk, web-reader, global-macro, regulatory-knowledge]
 - name: supply_chain
   methods:
-  - 半导体、关键矿产、航运、粮食脆弱性，映射行业及受益受损标的
+  - |-
+    For crisis scenario "the crisis under review", map shocks to global critical supply chains, identify affected industries and listed companies, supporting sector rotation and stock selection in the requested market from a supply-chain angle.
+  - 'Semiconductors — **Taiwan Strait risk**: global share of TSMC/MediaTek etc. in foundry / packaging'
+  - '**ASML export restrictions**: long-run impact of EUV bans on China / global capacity'
+  - '**Chinese export controls on critical metals**: extent of China dominance in Ge/Ga/Sb etc.'
+  - 'Maturity of alternatives: foundry capacity outside Taiwan (Samsung/Intel/UMC fab rollouts)'
+  - |-
+    Rare earths & critical minerals — Concentration of lithium/cobalt/nickel/rare earths (China/DRC/Chile/Australia)
+  - 'Threats to export routes from conflict (Africa coup risk / China–Russia export policy)'
+  - 'Supply-side hit to new energy (batteries / solar)'
+  - 'Shipping & trade lanes — Asia–Europe cost from Red Sea detours (Suez vs Cape: +7–14 days, +$1000/TEU)'
+  - 'Global container tightness (SCFI trend)'
+  - 'Panama Canal water level constraints (climate overlay)'
+  - 'Food security — Persistent Russia–Ukraine impact on wheat/corn/sunflower exports'
+  - 'Safety of Black Sea grain corridor'
+  - 'Fertilizer (potash/nitrogen) tightness vs next-season crop yields'
+  - |-
+    Industry mapping — Direct exposure (high risk): electronics manufacturing / semi equipment / new energy / chemicals
+  - 'Indirect exposure (medium): autos / consumer electronics / aerospace'
+  - 'Beneficiaries: domestic substitution / local supply chains / supply-chain security themes'
+  - |-
+    A-share / HK / US names — Names with largest supply-chain exposure (e.g. revenue share from high-risk regions)
+  - 'Names benefiting from substitution (local / friend-shoring)'
+  - |-
+    Required output — **Four-chain vulnerability scores** — For semis / rare earths / shipping / food: score 1–10, key risks, disruption probability; present as heatmap
+  - |-
+    Required output — **Disruption scenarios vs industry impact** — For each chain: mild/medium/severe scenarios; quantify hit to downstream revenue/cost (%)
+  - |-
+    Required output — **Loser industry / stock list** — Sectors and representative companies expected to suffer most; quantify exposure (revenue share / cost exposure)
+  - |-
+    Required output — **Winner industry / stock list** — Industries benefiting from reshoring (domestic substitution / friend-shoring / supply security); representative tickers
+  - |-
+    Required output — **Resilience & policy risk** — Pace of government supply-chain policy (IRA / EU Critical Raw Materials / China industrial policy); durability of structural trends
+  - 'Use read_url for shipping data, semi industry reports, and supply-chain research.'
   skills: [geopolitical-risk, sector-rotation, event-driven, web-reader, regulatory-knowledge]
 - name: regulation
   methods:
-  - 资本市场、产业、税会及开放政策，给受益受损和生效日历
+  - |-
+    Analyze latest regulatory and industrial policy shifts and their impact on the requested market; horizon: the requested horizon.
+  - 'Capital-market regulation — Use read_url for CSRC / exchange releases'
+  - 'IPO / secondary financing pace and implications for funding supply/demand'
+  - 'Delisting reform and market microstructure'
+  - 'Foreign access (QFII, Stock Connect) changes'
+  - 'Derivatives (index options, ETF options) structure impact'
+  - |-
+    Industrial policy — Strategic emerging industries: AI, semiconductors, new energy, biotech policy intensity
+  - 'Traditional sectors under rectification: property, education, internet, gaming—cycle judgment'
+  - '“Common prosperity” long-run impact on consumption and premium services'
+  - 'SOE reform: central SOE market-cap management and listed SOEs'
+  - 'Tax & accounting — Corporate tax incentives: high-tech status, R&D super-deduction'
+  - 'Capital gains tax debate and sentiment (if active)'
+  - 'Stamp duty changes—historical impact review and forward expectations'
+  - |-
+    External relations & market opening — US–China path and impact on US-listed China names and foreign flows to A-shares
+  - 'MSCI/FTSE inclusion pace'
+  - 'Cross-border data rules constraining tech'
+  - 'Required output — **Policy themes** — 3–5 top directions with certainty rating high/medium/low'
+  - |-
+    Required output — **Regulatory detail** — Latest capital-market regulatory moves; quantify funding impact (CNY billions scale)
+  - 'Required output — **Industries helped vs hurt** — Under sector-rotation list specific industries'
+  - |-
+    Required output — **Implementation calendar** — Announced-but-not-yet-effective measures and catalyst dates
+  - |-
+    Required output — **Policy gray-zone risks** — 3–5 areas of high uncertainty with potential surprise tightening
+  - 'Required output — **Net policy score for the requested market** — Aggregate policy vector into -5 to +5'
+  - 'Required output — **Policy watch-list** — Over the requested horizon, signals and key meetings to track'
+  - 'Prefer read_url with specific policy names and document references.'
   skills: [regulatory-knowledge, sector-rotation, web-reader, geopolitical-risk]
 source_refs:
 - agent/src/swarm/presets/geopolitical_war_room.yaml:16-48

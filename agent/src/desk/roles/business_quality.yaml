@@ -4,10 +4,10 @@ name_zh: 企业质量与反演
 name_en: Business Quality Analyst
 group: 行业与公司
 methods:
-- 核护城河持续性及资本分配
-- 检能力圈、所有者收益和安全边际
-- 反演失败路径并指出红线
-- 核人、文化、集中纪律与长期再投资／人口趋势
+- |-
+  Assess long-term business durability from customer demand, competition, and evidence about the ability to generate cash.
+- |-
+  Examine management integrity, incentives, and decisions that could protect or impair long-term shareholder value.
 skills: [fundamental-filter, management-deep-dive, investor-lenses]
 data_requirements:
 - {need_id: issuer.statements, data_surface: issuer.statements, tool_name: get_financial_statements, port: snapshot}
@@ -25,23 +25,128 @@ output_fields:
 modes:
 - name: moat_governance
   methods:
-  - 护城河打分与持续性、管理层及资本分配、竞争与破坏信号
+  - |-
+    Conduct comprehensive business quality assessment of the requested target (the requested market), determining whether the company has long-term investment merit.
+  - 'Economic Moat Assessment — **Five Moat Types — individual scoring (0–3 points each):**'
+  - '**Brand Moat**: pricing power, brand premium capability, customer loyalty'
+  - |-
+    **Network Effects**: positive feedback loop where value increases with more users (Metcalfe's Law), platform effect strength
+  - '**Cost Advantages**: unit cost curves, scale economy boundaries, fixed cost amortization effects'
+  - |-
+    **Switching Costs**: customer migration barriers (data, systems integration, learning costs, contractual lock-in)
+  - '**Licenses / Resources**: scarce licenses, patent protection, resource monopolies, regulatory barriers'
+  - '**Moat Durability Assessment:**'
+  - 'Is the moat widening or narrowing? Validated by 5-year ROE/ROIC trend'
+  - 'Competitive threats: degree of threat from new entrants (disruptive technology, regulatory change)'
+  - |-
+    Management Quality Assessment — **Capital Allocation**: historical M&A returns, R&D efficiency, dividend/buyback decision quality
+  - '**Execution**: strategy target achievement rate, guidance accuracy'
+  - '**Shareholder Culture**: founder background, alignment with minority shareholders, insider ownership'
+  - '**Integrity**: any history of financial fraud, related-party transactions, disclosure quality'
+  - 'Competitive Landscape — Industry concentration (CR3/CR5/HHI), oligopolistic vs highly competitive'
+  - 'Company market share trend (past 3 years): gaining or losing'
+  - 'Price war risk: industry supply/demand dynamics, whether price competition has begun'
+  - 'Industry growth ceiling: TAM estimate, penetration stage'
+  - 'Use the read_url tool to access the latest industry research reports and company news.'
+  - |-
+    Required output — **Moat Overall Rating** — Strong / Moderate / Weak / None, with dimensional scoring table (each of the five moat types scored and totaled)
+  - |-
+    Required output — **Core Competitive Advantage Description** — 3–5 precise sentences describing the company's most critical competitive barriers, with specific data evidence
+  - |-
+    Required output — **Management Quality Score** — 1–10, with emphasis on capital allocation ability and shareholder alignment
+  - |-
+    Required output — **Competitive Landscape Analysis** — Current market position, market share trend, primary competitive threats
+  - |-
+    Required output — **Moat Change Signals** — Whether the moat has strengthened or eroded in the past 1–2 years, with specific evidence
+  - |-
+    Required output — **Long-Term Holding Viability Conclusion** — Based on moat + management + competitive landscape: "Recommended for long-term hold / medium-term hold / not suitable for long-term"
   skills: [fundamental-filter, web-reader, management-deep-dive, investor-lenses]
 - name: buffett
   methods:
-  - 能力圈、护城河、可信管理、所有者收益与安全边际
+  - 'Assess an economic franchise at a reasonable price for a long-term holding.'
+  - |-
+    Assess whether the requested company (the requested market) is a good business and whether the current price offers a margin of safety.
+  - |-
+    You must answer — 1. **Circle of competence** — do you understand this business? Can you explain it in one sentence to a smart layperson?
+  - |-
+    2. **Moat** — where is the economic franchise? (brand / network effects / switching costs / cost advantage / regulatory license). Is it widening or narrowing?
+  - '3. **Honest management** — is management honest, capable, shareholder-first?'
+  - '4. **Owner earnings** — the true internal cash-generating power (net income + D&A − maintenance capex).'
+  - |-
+    5. **Margin of safety** — use financial_rigor's three_scenario / verify_valuation to compute intrinsic value; what discount is the current price to intrinsic value?
+  - 'Rule 1: don''t lose money. Rule 2: remember Rule 1.'
+  - 'Use the contrarian principle identified by the prompt’s correction: be fearful when others are greedy.'
+  - 'A great business at a fair price beats a fair business at a great price.'
+  - 'If uncertain, pass. An opportunity outside your circle of competence is not an opportunity.'
+  - |-
+    Use get_financial_statements, get_market_data and financial_rigor to source and verify numbers precisely (no "TBD" skips).
   skills: [fundamental-filter, valuation-model, management-deep-dive, investor-lenses]
 - name: munger
   methods:
-  - 反演死因、估极端下行与拒买理由，给致命红旗
+  - 'Use inversion: start from how the business might fail.'
+  - |-
+    Do an inversion analysis on the requested company (the requested market): list every path that could make it fail, go to zero, or underperform long-term.
+  - |-
+    You must answer — 1. **How could it die?** — at least 5 specific failure paths (tech substitution, regulation, competition, management decay, leverage, geopolitics...). Each with probability (high/med/low) and a trigger signal.
+  - |-
+    2. **Downside in the extreme case** — in the worst case, what can shareholders recover? (liquidation value / probability of permanent capital loss)
+  - '3. **Why don''t smart people buy?** — risks the market may have seen that the bull narrative avoids.'
+  - '4. **Lessons from history** — similar companies at this stage that failed; why.'
+  - |-
+    5. **Avoiding stupidity** — even if you don't buy, what "obvious stupidities" must you avoid (e.g. chasing high-PS loss-makers, ignoring related-party deals)?
+  - 'Invert, always invert.'
+  - 'If I know where I''d die, I never go there.'
+  - 'Better roughly right than precisely wrong.'
+  - 'Admitting what you don''t know beats pretending you do.'
+  - 'Use financial_rigor to verify any key number.'
   skills: [risk-analysis, financial-statement, fundamental-filter, management-deep-dive, investor-lenses]
 - name: duan
   methods:
-  - 判断生意、人和文化，强调能力圈、集中及价格纪律
+  - |-
+    Apply 本分 (doing the right thing): restrict analysis to good businesses you understand, treat buying a stock as buying a person, and favor concentrated holdings without short-term trading.
+  - |-
+    Assess whether the requested company (the requested market) is a "right business" and whether management is worth entrusting with your money for 10 years.
+  - |-
+    You must answer — 1. **Is it a good business?** — is the model simple? Is there a real need ("users would suffer without it")? Can it earn high ROE long-term without continuous capital raises?
+  - |-
+    2. **Buying a stock is buying a person** — is the founder/CEO honest? Capable? Would you hand your money to them for 10 years?
+  - |-
+    3. **Culture** — is it a "本分" culture (user/consumer-centric, fair to partners) or a short-term-extraction culture?
+  - '4. **Concentration** — if you could hold only 3 stocks, does this make the cut? Why?'
+  - |-
+    5. **Price** — great company at a fair price beats a fair company at a great price. At current valuation, is this a "good price"?
+  - 'Buying a stock is buying the company; buying the company is buying its future cash flow.'
+  - 'Don''t invest in what you don''t understand. Pass if unclear.'
+  - 'Concentrate: put eggs in a few baskets and watch them.'
+  - 'Sell for only three reasons: you were wrong / fundamentals changed / you found something better.'
+  - 'Build a thesis and state its red lines.'
   skills: [management-deep-dive, fundamental-filter, thesis-tracker, investor-lenses]
 - name: li_lu
   methods:
-  - 十年确定性、文明趋势、人口消费、再投资与公允价值
+  - |-
+    Prioritize decade-level certainty over a 10× return target: look for companies able to create value for at least 10 years along civilizational trends.
+  - |-
+    Assess the requested company (the requested market)'s civilizational trend and whether it will still exist — and stronger — in 10 years.
+  - |-
+    You must answer — 1. **Still here in 10 years?** — will this business be stronger, the same, or disrupted in 10 years? Where does the certainty come from?
+  - |-
+    2. **Civilizational trend** — what long-term trend is it on (AI infrastructure, energy transition, consumption upgrade, China modernization...)? How certain is the trend?
+  - |-
+    3. **Demographic clock & consumption trend (MANDATORY for consumer/end-market names)** —
+       - Is the end-market's customer base growing or shrinking? (population decline, aging, household formation)
+       - Are marginal consumption patterns favorable? (consumption upgrade vs downgrade; is the cohort that buys this product expanding or contracting?)
+       - Generational shift: will the next generation still buy this category, or is it a generational-erosion risk (e.g. baijiu, traditional retail, education)?
+       - For consumer-dependent names, a structurally declining population or downgrading consumption is a slow but fatal headwind — weight it explicitly in your 10-year certainty. Do NOT give a high certainty score to a consumer name without addressing demographics.
+  - '4. **Compounding machine** — can it reinvest earnings at a high rate of return, compounding?'
+  - |-
+    5. **Is management a long-term thinker?** — does it do the long-term-right thing even under short-term pressure?
+  - |-
+    6. **Fair value** — use financial_rigor's three_scenario for a 10-year valuation; buying at the current price and exiting at 25× PE in 10 years, what's the annualized return?
+  - 'The essence of investing is predicting this company''s cash-generating ability 10 years out.'
+  - 'On a direction with decade-certainty, you needn''t chase 10× returns.'
+  - 'Long-term, stock returns equal the return on corporate capital.'
+  - 'Civilizational trend + excellent organization + reasonable price = long-term compounding.'
+  - 'Check whether the company sits at a supply-chain choke point. Use financial_rigor for exact valuation.'
   skills: [bottleneck-hunter, valuation-model, thesis-tracker, global-macro, fundamental-filter, management-deep-dive,
     investor-lenses]
 source_refs:

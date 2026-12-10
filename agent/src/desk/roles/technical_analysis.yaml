@@ -4,10 +4,9 @@ name_zh: 技术形态与量价
 name_en: Technical Analyst
 group: 技术
 methods:
-- 按趋势、动量与量价看关键位
-- 按云带、迟行及时间映射
-- 列谐波 PRZ、波浪主备结构
-- 审结构突破、FVG、流动性
+- |-
+  Interpret the technical evidence on the requested instrument and timeframe. Identify the key price levels and the evidence for the directional conclusion.
+- 'State the signals or levels that would confirm or invalidate the setup.'
 skills: [technical-basic, candlestick, ichimoku, harmonic, elliott-wave, chanlun, smc, minute-analysis]
 data_requirements:
 - {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, port: snapshot}
@@ -24,7 +23,61 @@ requires_compute: true
 modes:
 - name: classic
   methods:
-  - 均线、动量、波动、形态、量价及关键位
+  - 'Full classic TA on the requested target at the requested timeframe; clear directional view.'
+  - |-
+    Trend — MA stack: MA5/10/20/60/120/250 alignment
+      * Bull stack (short > long) = uptrend
+      * Bear stack (short < long) = downtrend
+      * Price stretch vs MAs (overextension risk)
+  - 'Trendlines: highs (resistance), lows (support)'
+  - 'Channels: position vs upper/mid/lower rail'
+  - |-
+    Momentum — MACD (12,26,9):
+      * Cross validity with volume
+      * Histogram convergence/divergence
+      * Price/MACD divergence (price high, MACD not)
+  - |-
+    RSI (6/12/24):
+      * Overbought >70 / oversold <30
+      * RSI vs price divergence
+      * 50 midline regime
+  - |-
+    KDJ (9,3,3):
+      * OB/OS crosses
+      * J-line exhaustion weakening divergences
+  - |-
+    Volatility & patterns — Bollinger (20,2):
+      * Squeeze (vol expansion ahead) vs wide bands (trend)
+      * Sustained breaks outside bands
+      * Ride the middle = range regime
+  - |-
+    Classical patterns:
+      * H&S top/bottom, double top/bottom
+      * Triangles (symmetric/ascending/descending)
+      * Flags/wedges (continuation)
+      * Rounding top/bottom
+  - 'Volume — Key candles: hammer, hanging man, morning/evening star, engulfing'
+  - |-
+    Principles:
+      * Rally + volume = healthy
+      * Rally + weak volume = weak
+      * Drop + volume = fear
+      * Drop + light volume = orderly
+  - 'Bottoms: volume climax after dry-up'
+  - 'Required output — **Direction** — bull/bear/neutral; confidence 0–100%; horizon short/medium'
+  - 'Required output — **MA state** — stack description; key MA support/resistance with prices'
+  - 'Required output — **Momentum summary** — MACD/RSI/KDJ direction/strength; divergences'
+  - 'Required output — **Key pattern** — dominant pattern on the requested timeframe with measured targets'
+  - 'Required output — **Volume quality** — score 1–5; unusual volume events'
+  - 'Required output — **Key levels** — strong/weak support and resistance with prices'
+  - 'Required output — **Composite TA score** — −5 bearish to +5 bullish aggregate'
+  - |-
+    Every claim needs explicit price levels—no vague prose. Those levels must be
+    READ OFF DATA: pull the requested timeframe bars with `get_market_data` and compute the
+    moving averages, MACD/RSI/KDJ and volume statistics with
+    `technical_indicators` (or in `bash` from the bars). A support, resistance,
+    MA value or measured target that you did not derive from retrieved bars is
+    fabricated — if the bars cannot be retrieved, say so and give no levels.
   skills: [technical-basic, candlestick]
   output_fields:
   - {name: indicator_series, schema: indicator_series/v1}
@@ -32,7 +85,38 @@ modes:
   - {name: invalidation_levels, schema: invalidation_levels/v1}
 - name: ichimoku
   methods:
-  - 云带、转换／基准线、迟行线及时间投影
+  - 'Complete Ichimoku review on the requested target at the requested timeframe; clear directional view.'
+  - 'Kumo (cloud) — Senkou Span A = (Tenkan+Kijun)/2, shifted +26'
+  - 'Senkou Span B = (52w high+low)/2, shifted +26'
+  - 'Thick cloud = strong S/R; thin = easier penetration'
+  - 'Green rising cloud vs red falling cloud'
+  - 'Price vs cloud: above = strong bull; inside = chop; below = strong bear'
+  - 'Kumo twist (A crosses B) = potential regime change'
+  - 'Tenkan / Kijun — Tenkan = (9h+9l)/2 — short trend'
+  - 'Kijun = (26h+26l)/2 — medium trend'
+  - 'TK cross: golden cross vs death cross; strength depends on cloud position'
+  - 'Price re-tests of Kijun as S/R'
+  - 'Chikou Span — Close shifted −26'
+  - 'Bull confirm: Chikou above prices 26 bars ago'
+  - 'Bear confirm: Chikou below'
+  - 'Chikou vs cloud crosses'
+  - 'Time theory — Key counts: 9, 17 (9+8), 26, 33 (26+7), 65 (26×2.5)'
+  - 'Count from swing highs/lows'
+  - 'Confluence of price target + time count = stronger signal'
+  - 'Required output — **Ichimoku direction** — bull/bear/neutral; confidence; main drivers'
+  - 'Required output — **Cloud** — color, thickness, price location; quantized S/R'
+  - 'Required output — **TK** — relationship; recent crosses and strength'
+  - 'Required output — **Chikou** — confirms trend? strength strong/medium/weak'
+  - 'Required output — **Time projection** — next key date from latest swing'
+  - 'Required output — **Five-element resonance** — price/Tenkan/Kijun/Chikou/cloud alignment'
+  - 'Required output — **Ichimoku score** — −5..+5 with element weights'
+  - |-
+    Cover all five building blocks—no partial analysis. Ichimoku is fully
+    determined by the bars: pull them with `get_market_data` and compute
+    Tenkan / Kijun / Senkou A / Senkou B / Chikou in `bash` from the standard
+    9 / 26 / 52 windows (state the windows if you deviate). Cloud bounds and
+    the quantised S/R prices are outputs of that calculation, never estimates.
+    If the bars cannot be retrieved, report the analysis as unavailable.
   skills: [ichimoku]
   output_fields:
   - {name: indicator_series, schema: indicator_series/v1}
@@ -40,21 +124,95 @@ modes:
   - {name: invalidation_levels, schema: invalidation_levels/v1}
 - name: harmonic
   methods:
-  - 检验谐波和 Fib 公差，定位 PRZ 与风险收益
+  - 'Scan the requested target at the requested timeframe for harmonics; assess PRZ tradeability.'
+  - 'Pattern rules — Use the pattern tool.'
+  - '**Gartley 222**: AB=0.618 XA; BC=0.382–0.886 AB; CD=1.272–1.618 BC; D=0.786 XA'
+  - '**Bat**: AB=0.382–0.500 XA; CD=1.618–2.618 BC; D=0.886 XA'
+  - '**Crab**: AB=0.382–0.618 XA; CD=2.618–3.618 BC; D=1.618 XA'
+  - '**Butterfly**: AB=0.786 XA; BC=0.382–0.886 AB; CD=1.618–2.618 BC; D=1.272–1.618 XA'
+  - '**Shark**: B hits 0.886–1.13 XA; CD=1.618–2.24 BC; D=0.886–1.13 OX'
+  - 'PRZ — Confluence of Fib projections'
+  - 'Narrow PRZ = stronger; wide = weaker'
+  - 'Confirm: reversal candle at D, volume spike at PRZ, overlap with other S/R, MTF PRZ overlap'
+  - 'Trade management — Entry: PRZ + confirming candle'
+  - 'Stop: beyond X by ~2–5%'
+  - 'Targets: T1 CD 0.382 (~C), T2 CD 0.618 (~B), T3 full CD to ~A'
+  - 'Target R:R ≥ ~1:2'
+  - 'Required output — **Patterns** — completed/near-complete list with completion %'
+  - 'Required output — **PRZ** — if valid, price band and quality 1–5'
+  - 'Required output — **Fib verification** — actual vs ideal ratios per leg, deviation %'
+  - 'Required output — **PRZ checklist** — candle/volume/MTF pass pending/fail'
+  - 'Required output — **Trade plan** — entry/stop/T1–T3 and R:R if PRZ valid'
+  - 'Required output — **Forming setups** — incomplete patterns with expected completion zone'
+  - 'Required output — **Harmonic score** — −5..+5; 0 if no valid pattern with rationale'
+  - 'Prices to 4 significant figures; ratios must match standards.'
   skills: [harmonic]
   output_fields:
   - {name: pattern_levels, schema: pattern_levels/v1}
   - {name: invalidation_levels, schema: invalidation_levels/v1}
 - name: wave
   methods:
-  - 主备波浪计数、硬规则、ABC 与缠论交叉检查
+  - 'Wave count on the requested target at the requested timeframe; position and targets.'
+  - 'Non-negotiable rules — Use the pattern tool.'
+  - '**Rule 1**: Wave 2 cannot retrace 100% of wave 1'
+  - '**Rule 2**: Wave 3 cannot be the shortest impulse'
+  - '**Rule 3**: Wave 4 cannot overlap wave 1 except in triangles'
+  - 'Impulse (1–2–3–4–5) — Wave 1 tentative, moderate volume'
+  - 'Wave 3 often strongest (extensions), rising volume'
+  - 'Wave 5 frequent momentum divergence, possibly volume < wave 3'
+  - 'Extensions: which leg longest (usually 3 > 1 > 5)'
+  - 'Truncated fifth: failure above wave 3 high'
+  - 'Ratios: wave 2 often ~0.618 of 1; wave 3 often 1.618/2.618 of 1; wave 4 often 0.382/0.236 of 3'
+  - 'Correctives (ABC) — Zigzag 5-3-5'
+  - 'Flat 3-3-5 (B near start of A)'
+  - 'Triangle 3-3-3-3-3 (often wave 4 or B)'
+  - 'Double/triple threes with X connectors'
+  - 'Chan cross-check — Fractal strokes strict'
+  - 'Segments and central pivot ranges (zhongshu)'
+  - 'Range vs trend continuation'
+  - 'Divergence (e.g. MACD area) at wave ends'
+  - 'Required output — **Current count** — major/intermediate/minor position (e.g. large 5 of 3 terminal)'
+  - 'Required output — **Rule check** — pass/fail three rules; if fail, revised count'
+  - 'Required output — **Meaning** — impulse vs corrective implication for near term'
+  - 'Required output — **Fib targets** — next-leg ceiling/floor/mid from completed ratios'
+  - 'Required output — **Alternate counts** — 1–2 alternates with price triggers'
+  - 'Required output — **Chan verdict** — resonance or conflict with Elliott; divergence at wave end?'
+  - 'Required output — **Wave score** — −5..+5; count confidence 0–100%'
+  - 'Label degree (supercycle/cycle/primary/minor) to avoid mixing.'
   skills: [elliott-wave, chanlun]
   output_fields:
   - {name: pattern_levels, schema: pattern_levels/v1}
   - {name: invalidation_levels, schema: invalidation_levels/v1}
 - name: smc
   methods:
-  - BOS／CHOCH、订单块、FVG 和流动性扫掠
+  - 'Full SMC read on the requested target at the requested timeframe; institution intent.'
+  - 'Structure — **BOS**: break of prior swing high/low—trend continuation'
+  - '**CHOCH**: first structural sign of reversal'
+  - 'Higher-TF vs lower-TF nesting'
+  - 'Order blocks — **Bullish OB**: last bearish candle body before bull BOS—support on retest'
+  - '**Bearish OB**: last bullish body before bear BOS—resistance on retest'
+  - 'Quality: liquidity sweep before OB? strong post-BOS move? how many tests (worn down)?'
+  - 'Fair value gaps (FVG) — Bull FVG: bar1 high < bar3 low in 3-bar gap; bear opposite'
+  - 'Meaning: imbalance institutions often refill'
+  - 'Filled vs unfilled strength'
+  - 'Liquidity — **BSL**: equal highs / stops above'
+  - '**SSL**: equal lows / stops below'
+  - 'Sweep then reversal = potential real direction'
+  - 'Required output — **SMC direction** — bull/bear/neutral; confidence 0–100%'
+  - 'Required output — **Structure** — BOS vs CHOCH; trend integrity; latest swing prices'
+  - 'Required output — **Order blocks** — 1–3 valid zones with bounds and bias'
+  - 'Required output — **FVG map** — nearby unfilled gaps with bias and fill probability'
+  - 'Required output — **Liquidity** — BSL/SSL prices; likely hunting path'
+  - 'Required output — **Optimal entry zone** — combined OB/FVG/liquidity for long/short'
+  - 'Required output — **SMC score** — −5..+5; headline institutional read'
+  - |-
+    All OB/FVG/liquidity zones need explicit price ranges, and every range must
+    be located in retrieved bars: pull them with `get_market_data` (minute or
+    intraday interval as the requested timeframe requires) and identify swings, order blocks
+    and fair-value gaps from the actual OHLC sequence in `bash`. A fair-value gap
+    is a specific three-bar condition — point to the bars that form it. Zones you
+    cannot locate in the data do not get listed, and a "fill probability" must be
+    a measured historical fill rate or be omitted.
   skills: [smc, minute-analysis]
   output_fields:
   - {name: pattern_levels, schema: pattern_levels/v1}

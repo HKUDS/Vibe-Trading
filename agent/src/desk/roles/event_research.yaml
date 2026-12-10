@@ -4,9 +4,9 @@ name_zh: 事件识别与冲击
 name_en: Event Research Analyst
 group: 行业与公司
 methods:
-- 据原始公示认定事件、时点和实质性
-- 跟基本面和市场重估传导
-- 核可比样本的事件日、收益窗口、基准并实算 CAR／CAAR
+- 'Classify the event and identify the affected securities and impact window.'
+- |-
+  Explain the expected impact and reported confidence, with identifiable sources or dated historical analogues where applicable.
 skills: [event-driven, corporate-events, web-reader]
 data_requirements:
 - {need_id: issuer.events, data_surface: issuer.events, tool_name: get_stock_news, port: snapshot}
@@ -27,11 +27,126 @@ output_fields:
 modes:
 - name: scout
   methods:
-  - 从公告、披露与司法等源找并购、人事、监管等事件，分级、定日历
+  - |-
+    Scan for major corporate events that have occurred in the requested market in the recent past (past 30–90 days) and are expected in the next 30 days, focusing on event types: the requested event type (cover all types if blank).
+  - 'Scanning Scope and Classification Criteria:'
+  - |-
+    1. **M&A and Restructuring** — Tender offers, asset injections, backdoor listings, spin-offs, equity transfers; key metrics: premium rate, transaction structure, regulatory approval progress, historical failure probability
+  - |-
+    2. **Insider Buying/Selling and Equity Changes** — Major shareholder / executive purchase or disposal plans and actual transactions; targets with pledge ratios approaching warning levels (>50%); abnormal block-trade discounts
+  - |-
+    3. **Management Shakeups** — CEO / CFO / key technical staff resignations; actual controller changes; board seat contests; high-profile executive hires
+  - |-
+    4. **Regulatory Actions and Compliance Events** — CSRC formal investigations; financial fraud allegations; industry-specific regulatory inspections; antitrust investigations; data compliance penalties
+  - |-
+    5. **Litigation and Arbitration** — Major patent litigation (amount at stake); major customer / supplier contract disputes; class action dynamics
+  - |-
+    6. **Capital Operations** — Share buyback programs (size / price ceiling / progress); special dividends; convertible bond issuance; rights offerings / private placements; equity incentive schemes
+  - 'Event Quality Filter Criteria:'
+  - 'Involves companies with market cap above CNY 500M'
+  - 'Estimated event impact on company value exceeds 3%'
+  - 'Has a traceable, verifiable information source (announcement / media / regulatory disclosure)'
+  - |-
+    Required output — **Event Scan List** — At least 10–15 events passing the quality filter; each entry includes: event ID, event type, target ticker + name, event date (occurred / expected), event summary (50 words), information source
+  - |-
+    Required output — **Materiality Rating** — Rate each event by market impact potential (High / Medium / Low) with supporting rationale (impact direction clarity × impact magnitude × market attention)
+  - |-
+    Required output — **High-Impact Upcoming Events** — Highlight high-rated events expected within the next 30 days, including expected time window and key watch points
+  - |-
+    Required output — **Event Cluster Analysis** — Identify sector-level / thematic event clusters (e.g., regulatory crackdown wave, concentrated sector cycle inflection signals)
+  - |-
+    Required output — **Data Reliability Statement** — Primary data sources and timeliness assessment for each event category
+  - 'Use the read_url tool to access the latest announcements, news, and regulatory disclosures.'
   skills: [event-driven, corporate-events, web-reader, geopolitical-risk]
 - name: impact
   methods:
-  - 传导至基本面、估值和定价；源证事件日、对齐基准与窗口，实算 CAR／CAAR
+  - |-
+    Conduct deep impact analysis on each high / medium-rated event from the event scanner's list, assess whether the market has fully priced each event, and identify mispricing opportunities.
+  - 'Analysis Framework:'
+  - |-
+    1. **Fundamental Impact Assessment**
+       - Direct impact on company revenue / profit / cash flow (quantitative estimates)
+       - Changes to balance sheet structure (leverage, liquidity, net assets)
+       - Impact on core competitiveness / moat (positive reinforcement vs. negative erosion)
+  - |-
+    2. **Valuation Impact Pathway**
+       - Expected direction and magnitude of change in P/E, P/B, EV/EBITDA, and other key multiples
+       - Impact on DCF key assumptions — direction and rough magnitude of the change to growth rate / discount rate / terminal growth rate. Describe how the assumptions move; quote a revised intrinsic value only if an executed DCF model with those inputs is in the supplied evidence
+       - Statistical analysis of historical valuation re-rating magnitude under similar events
+  - |-
+    3. **Market Pricing Analysis**
+       - Whether post-event stock price reaction aligns with fundamental impact expectations
+       - Options implied volatility change reflecting market expectations — use this line only if an observed IV reading appears in a source retrieved via `read_url` / `get_stock_news`; cite it, or omit the line entirely.
+       - Analyst consensus revision direction (upgrade / downgrade / maintain) and research rating change trends
+       - Conclusion: Is the market fully priced (overreaction / fully priced / underpriced)?
+  - |-
+    4. **Historical Event Benchmarking** — Find historical cases most similar to the current event (at least 2); analyze:
+       - Average cumulative abnormal return (CAR / CAAR) at T+1, T+5, T+20, T+60
+       - Hit rate of direction-consistent abnormal returns post-event
+       - Key factors driving persistence or dissipation of abnormal returns
+  - |2-
+       **How to actually produce CAR/CAAR.** `src.quantlib.eventstudy.event_study`
+       implements this — estimation-window market model, abnormal returns, CAR,
+       CAAR, and the three test statistics. Do not hand-roll the arithmetic and
+       do not settle for subtracting the benchmark.
+  - |-
+    1. Establish each comparable event's DATE from a retrieved source —
+          `get_stock_news` or `read_url`. An event date you cannot cite is not
+          usable; drop that comparable rather than guessing when it happened.
+  - |-
+    2. Pull the securities' and the benchmark's daily bars with
+          `get_market_data`, convert to simple returns, and assemble a
+          date × symbol frame plus a benchmark return series.
+  - |-
+    3. In `bash`:
+          `from src.quantlib.eventstudy import event_study` then
+          `event_study(returns, market_returns, events, event_window=(-1, 20))`
+          where `events` is a list of `(symbol, event_date)` pairs. The default
+          `model="market"` fits alpha and beta on a 120-row estimation window
+          ending 10 rows before the window opens, so the result is
+          RISK-adjusted, not merely market-adjusted. Report which model you used.
+  - |-
+    4. Read `caar_total` for the headline and `caar` for the T+1 / T+5 / T+20 /
+          T+60 path — run the study once per horizon by widening `event_window`.
+  - |-
+    5. **Report `bmp_p_value`, not just the mean.** A CAAR without a test
+          statistic is an anecdote. When `bmp_p_value` and `patell_p_value`
+          disagree, quote BMP and say why: events raise volatility, and Patell
+          assumes they do not. Also report `len(result.events)` and
+          `result.dropped` — a study over 12 events of which 7 were dropped is
+          a different study and the reader must be told.
+  - |-
+    6. If `result.shared_event_dates` is non-empty the events overlap in
+          calendar time, the independence the p-values assume is violated, and
+          you must say so rather than quoting them as if it were not.
+  - |-
+    7. With fewer than ~5 measurable events, report the individual CARs and
+          say the sample is too small for a meaningful CAAR. Do not present a
+          mean of two observations as an "abnormal return distribution".
+       If you cannot complete steps 1–2, write "historical benchmarking not
+       available for this event" and move on. Never state a CAR figure you did
+       not compute from retrieved bars.
+  - |-
+    5. **Related Target Transmission** — For core targets, identify: directly impacted targets, supply chain upstream / downstream beneficiaries / casualties, competitive position changes for industry peers
+  - |-
+    Required output — **Event Impact Matrix** — For each high / medium-rated event: impact direction (+/-/?), impact magnitude (small <3% / medium 3–10% / large >10%), impact duration (very short / short / medium term), confidence (high / medium / low)
+  - |-
+    Required output — **Market Pricing Status** — Explicitly assess each event for pricing bias: overreaction (mean-reversion opportunity), fully priced (no opportunity), underpriced (follow-through opportunity)
+  - |-
+    Required output — **Historical CAR Statistics** — For the 3–5 most tradeable events, provide the abnormal return distribution computed from retrieved bars, naming each comparable event, its dated source, and the sample size; mark any event where the study could not be run as unavailable
+  - |-
+    Required output — **Related Target Map** — Impact transmission chain for each core event (list of beneficiary / loser targets)
+  - |-
+    Required output — **Top 5 Tradeable Events** — Ranked by composite score ("impact direction clarity × impact magnitude × market pricing bias × historical hit rate"); recommend the 5 most valuable events with rationale
+  - |-
+    Required output — **Devil's Advocate** — For each recommended event, list the counter-logic that could invalidate the thesis
+  - |-
+    `factor_analysis` computes IC/IR and layered NAV from a factor CSV and a return CSV
+    you write yourself — it does not fetch data and does not run event studies.
+    Event dates come from `get_stock_news` / `read_url`, bars from `get_market_data`,
+    and the event study itself from `src.quantlib.eventstudy.event_study` — which
+    owns the estimation-window model, the CAR arithmetic and the significance
+    tests, so none of the three is yours to reimplement.
   skills: [corporate-events, sentiment-analysis, valuation-model, event-driven, web-reader]
   requires_compute: true
 source_refs:

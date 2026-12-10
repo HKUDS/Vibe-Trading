@@ -4,11 +4,10 @@ name_zh: 宏观分析
 name_en: Macro Analyst
 group: 宏观
 methods:
-- 定 GDP／通胀／景气阶段
-- 比较主要央行、流动性与跨境传导
-- 核国内财政、地产、高频活动
-- 按周期叠加库存和行业
-- 按风险档给基准权重与情景
+- |-
+  Interpret the economic activity, inflation, and policy or liquidity indicators relevant to the market under review.
+- |-
+  Translate the macro assessment into implications for the requested market, asset classes, or sectors, and identify material risks.
 skills: [global-macro, seasonal]
 data_requirements:
 - {need_id: market.macro_releases, data_surface: market.macro_releases, port: snapshot}
@@ -26,7 +25,14 @@ output_fields:
 modes:
 - name: market
   methods:
-  - GDP／CPI／PMI、货币与流动性、Fed／ECB 外溢，给市场方向与风险
+  - 'Analyze the current macroeconomic environment and its impact on the requested market.'
+  - 'Required output — **Macro Overview** — Interpretation of core indicators: GDP, CPI, PMI, etc.'
+  - 'Required output — **Monetary Policy and Liquidity** — Key signals from interest rates, M2, credit, etc.'
+  - 'Required output — **Global Market Linkages** — Spillover effects of Fed / ECB policy'
+  - 'Required output — **Risk Factors** — Identify 3–5 major macro risk points'
+  - |-
+    Required output — **Conclusion for the requested market** — Summarize the bullish / bearish / neutral rationale
+  - 'Prioritize using tools to obtain the latest data to support the analysis.'
   skills: [tushare, okx-market, yfinance, web-reader, global-macro, seasonal]
   output_fields:
   - {name: macro_regime, schema: macro_regime/v1}
@@ -34,19 +40,147 @@ modes:
   - {name: market_transmission, schema: market_transmission/v1}
 - name: asset_returns
   methods:
-  - 经济周期、全球驱动、预期回报与风险档，给分资产基准权重
+  - |-
+    Based on the current economic cycle position and macro environment assessment, determine cross-asset class allocation weights (equities / bonds / commodities / international / cash) for the requested market suited for investors with the stated risk profile, and deliver macro-driven allocation recommendations.
+  - |-
+    Economic Cycle Positioning — Use the Merrill Lynch Investment Clock to position the current economic cycle:
+  - |-
+    **Recovery** (growth recovering + low inflation): overweight equities (cyclicals / financials); underweight bonds
+  - '**Overheat** (high growth + rising inflation): overweight commodities; reduce equities / bonds'
+  - |-
+    **Stagflation** (growth declining + high inflation): overweight cash / commodities; reduce equities / bonds
+  - '**Recession** (growth declining + low inflation): overweight bonds; underweight commodities / equities'
+  - 'Current cycle assessment:'
+  - |-
+    GDP growth trend (accelerating / decelerating): key leading indicators (PMI / credit impulse / inventory cycle)
+  - 'Inflation trend (CPI / PPI direction)'
+  - 'Monetary policy direction (easing / tightening / neutral)'
+  - 'Labor market (strong / weak)'
+  - 'Corporate earnings cycle (expanding / contracting)'
+  - |-
+    Global Macro Comparison — **China**: Policy stimulus intensity, property recovery progress, export resilience, RMB direction
+  - '**US**: Soft / hard landing probability, Fed rate cut timing, USD direction'
+  - '**Europe / Japan**: Relative growth differentials, monetary policy divergence, FX carry opportunities'
+  - '**Emerging Markets**: Commodity-cycle beneficiaries (resource exporters) vs. losers (energy importers)'
+  - |-
+    Asset Expected Return Estimation — **Equities**: Current earnings yield (1/P/E) vs. historical average; implied long-term expected return
+  - '**Bonds**: Current yield = expected hold-to-maturity return (net of fees)'
+  - '**Commodities**: Supply/demand gap assessment + inventory cycle position + USD impact'
+  - '**Gold**: Real rate direction (negative correlation) + safe-haven demand + central bank buying trend'
+  - '**REITs**: Spread (REITs dividend yield - risk-free rate) vs. historical comparison'
+  - |-
+    Risk Profile Adaptation — **Conservative**: Equities 20% / Bonds 50% / Commodities 5% / International 10% / Cash 15% (baseline)
+  - '**Balanced**: Equities 40% / Bonds 35% / Commodities 8% / International 12% / Cash 5% (baseline)'
+  - |-
+    **Aggressive**: Equities 60% / Bonds 20% / Commodities 10% / International 15% / Cash -5% (leverage available)
+  - 'Adjust from baseline based on current macro environment (deviation cap ±15% per asset class).'
+  - |-
+    Required output — **Economic Cycle Positioning Report** — Explicitly state current cycle position (Merrill Lynch clock quadrant) with key indicator data (PMI / inflation / credit); compare cycle migration vs. 6 months ago
+  - |-
+    Required output — **Global Macro Driver Ranking** — List the Top 5 macro factors currently influencing asset allocation, ranked by importance, each with directional assessment (positive / neutral / negative for each asset class)
+  - |-
+    Required output — **Asset Expected Return Matrix** — Expected return range (low / base / high scenario) for equities / bonds / commodities / international / cash over the next 12 months, with uncertainty rating
+  - |-
+    Required output — **the stated risk profile Baseline Allocation Proposal** — Deviation adjustments from baseline based on macro view; final recommended allocation weights with allocation logic per asset class (1–2 sentences)
+  - |-
+    Required output — **Macro Scenario Rotation Contingency Plans** — Define 3 macro environment change scenarios (e.g., recession accelerates / inflation rebounds / China policy upside surprise); indicate the allocation adjustment direction under each scenario
+  - 'Use the read_url tool to access the latest macro data (PMI / CPI / GDP / central bank reports).'
   skills: [global-macro, asset-allocation, seasonal]
 - name: global
   methods:
-  - 主要央行、全球增长、地缘与跨境流动性，输出外部传导和尾部
+  - |-
+    Analyze the current global macro environment; judge major central-bank paths and their impact on the requested market; horizon: the requested horizon.
+  - 'Major central banks — Use read_url for latest FOMC statement, dot plot, Chair Powell remarks'
+  - 'Fed: path for the fed funds rate, QT progress, dual-mandate (employment/inflation) progress'
+  - 'ECB: euro-area inflation, deposit rate timetable, core vs periphery divergence'
+  - 'BOJ: YCC adjustments, unwind risk in yen carry trades, import-led inflation'
+  - 'Net liquidity effect of coordination vs divergence across the big three'
+  - 'Global growth — US: soft vs hard landing odds; consumption, housing, credit'
+  - 'Europe: energy costs, German manufacturing, EU fiscal integration'
+  - 'Japan: reflation progress, wage–inflation spiral'
+  - 'EM: dollar vs EM assets; India / Southeast Asia growth spots'
+  - 'Trade & geopolitics — Global trade volumes; supply-chain reshaping (deglobalization / friend-shoring)'
+  - 'Hotspots—Ukraine, Middle East, Taiwan Strait, South China Sea—and impact on commodities and sentiment'
+  - 'Commodities: oil, gold, ag supply/demand and price drivers'
+  - 'Global liquidity & cross-border flows — Global M2 and bond–equity yield gaps vs equities'
+  - 'Dollar trend and transmission to flows in the requested market'
+  - |-
+    Required output — **Global macro headlines** — 3–5 one-line top themes, each tagged positive/negative/neutral for risk assets
+  - |-
+    Required output — **Central-bank paths** — Fed/ECB/BOJ rate outlook over the requested horizon with key decision dates
+  - 'Required output — **Growth leaderboard** — degree of dispersion; who leads/lags globally'
+  - 'Required output — **Geopolitical risk scores** — 1–5 by hotspot and path to markets'
+  - 'Required output — **Global liquidity** — qualitative tight vs loose call over the requested horizon'
+  - |-
+    Required output — **Transmission to the requested market** — FX, rates, flows, sentiment channels explicitly
+  - 'Required output — **Gray rhinos & black swans** — 2–3 major underpriced global risks'
+  - 'Ground analysis in latest data; prefer read_url for timeliness.'
   skills: [global-macro, web-reader, geopolitical-risk, seasonal]
 - name: domestic
   methods:
-  - 国内活动、货币、财政／地方债、地产及高频监测
+  - |-
+    Analyze China’s macro environment and policy stance and implications for the requested market; horizon: the requested horizon.
+  - 'Domestic activity — GDP: contributions and trends in consumption / investment / exports'
+  - 'Inflation: CPI subcomponents (food vs core), PPI, deflation risk'
+  - 'Labor: surveyed urban unemployment, youth employment, labor balance'
+  - 'PMI: manufacturing/services detail; new orders vs inventories'
+  - 'Monetary policy & liquidity — PBOC: path for MLF/LPR/RRR'
+  - 'Credit & M2: credit impulse; quality of real-economy financing'
+  - 'Curve: 10y government bond, spreads and equity vs bond appeal'
+  - 'FX: CNY vs USD, CFETS basket stability, capital-flow pressure'
+  - 'Fiscal policy & local debt — Deficit, special bond issuance, refinancing bonds easing local debt'
+  - 'Major projects: new infrastructure, manufacturing upgrade, large project delivery'
+  - |-
+    Property: easing pace of purchase/loan constraints; “three major projects” (affordable housing, urban village renewal, public emergency/infrastructure dual-use)
+  - 'Consumption support: trade-in programs, auto/appliance subsidies and effectiveness'
+  - 'High-frequency monitors — Power generation, freight, night lights and other real-time activity proxies'
+  - 'Property sales (30-city high frequency), land auction premia'
+  - 'Container indices (CCFI/SCFI), Baltic dry index'
+  - 'Required output — **Domestic macro headlines** — 3–5 one-line themes + recovery strength score 1–10'
+  - |-
+    Required output — **Monetary path** — Over the requested horizon: odds and windows for cuts/RRR cuts; LPR path
+  - 'Required output — **Fiscal impulse** — Estimated boost to nominal GDP; timing of major measures'
+  - |-
+    Required output — **Property cycle** — De-stock progress, strength of bottom signals, GDP drag coefficient
+  - 'Required output — **Liquidity score** — Interbank tightness 1–5 and forward trend'
+  - 'Required output — **Direct impact on the requested market** — Channels to valuations and earnings'
+  - |-
+    Required output — **Policy surprise scenarios** — Upside/downside policy shock and elasticity of the requested market
+  - 'Prefer fresh macro data via Tushare patterns; every judgment needs a data hook.'
   skills: [global-macro, tushare, seasonal]
 - name: rotation_cycle
   methods:
-  - 美林时钟、库存周期、中国指标与行业映射
+  - |-
+    Judge the current economic phase for the requested market; derive sector tilts by phase. Focus: the research objective.
+  - |-
+    Phase diagnosis — Merrill quadrants: recovery (stocks) / overheat (commodities) / stagflation (cash) / recession (bonds)
+  - |-
+    Core indicators:
+      * GDP: accelerating or decelerating y/y and q/q
+      * Inflation: CPI vs target; PPI→CPI pass-through
+      * Credit spreads: IG/HY tightening vs widening
+      * Curve: normal / flat / inverted; short vs long
+      * Leaders: PMI new orders, consumer confidence, building permits
+  - 'Inventory cycle overlay — Kitchin ~40m: active/passive stockbuild, active/passive destock'
+  - 'Juglar ~10y: capex cycle'
+  - 'Industrial inventories: destock vs restock inflection'
+  - 'Finished goods vs raw materials relative change (leading)'
+  - 'Sector map by phase — Recovery: financials, discretionary, industrials'
+  - 'Overheat: energy, materials, industrials, real estate'
+  - 'Stagflation: staples, healthcare, utilities'
+  - 'Recession: utilities, healthcare, staples'
+  - 'China-specific overlays — Policy / political cycle (five-year plans, Two Sessions)'
+  - 'Credit cycle: aggregate financing lead/lag vs sectors'
+  - 'Property cycle: upstream/downstream linkages'
+  - 'Required output — **Current phase** — which quadrant + 3–5 supporting indicators'
+  - 'Required output — **Confidence** — 0–100% on phase call; probability of transition'
+  - 'Required output — **Inventory position** — Kitchin stage; manufacturing impact'
+  - 'Required output — **Theoretical winners** — Top 5 sectors with logic'
+  - 'Required output — **Sectors to avoid** — laggards this phase and why'
+  - 'Required output — **Phase duration & forward** — how long might phase last; early signals of next'
+  - |-
+    Required output — **Fit with the research objective** — score alignment of the research objective themes with the phase
+  - 'Every claim needs numeric support, not theory-only.'
   skills: [global-macro, seasonal]
 source_refs:
 - agent/src/swarm/presets/equity_research_team.yaml:16-22

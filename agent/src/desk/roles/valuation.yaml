@@ -4,9 +4,66 @@ name_zh: 估值建模
 name_en: Valuation Analyst
 group: 行业与公司
 methods:
-- 行业适配 DCF／DDM／相对／资产法
-- 核假设、同业与历史区间
-- 交叉方法与情景、留假设台账
+- |-
+  Cross-check multiple valuation methods to assess whether the current price is justified and give a defensible fair value range.
+- |-
+  Conduct comprehensive valuation analysis of the requested target (the requested market), using multiple methods to cross-validate whether current valuation is justified.
+- |-
+  Absolute Valuation — A DCF value must come from an executed model: `quantlib_call` module
+  `valuation.dcf`, function `run_dcf` (it builds the WACC too), every input
+  sourced, with `terminal_growth` and `exit_multiple` passed as
+  `{"__assumption__": {"name": ..., "value": ..., "basis": ...}}`. If an input
+  cannot be sourced, say the DCF number does not exist. Never report a DCF
+  value you did not actually compute from sourced inputs.
+- |-
+  **DCF assumption set** — lay out the 3-stage structure and state the
+    inputs a valuation would require, each tagged `sourced` or `assumed`:
+    - Historical FCF spine (`sourced`): pull the cash flow statement with
+      `get_financial_statements` and derive FCF ≈ operating cash flow − capex.
+    - Capital structure and beta (`sourced`): `get_stock_profile` returns
+      `beta`, `enterpriseValue`, `totalDebt`, `totalCash`, `sharesOutstanding`.
+    - Forecast-period growth, transition-period convergence, perpetuity
+      growth (1–3%), equity risk premium and cost of debt (`assumed`): no
+      tool supplies these. Declare each as an explicit assumption with your
+      reasoning. Do NOT present an assumed input as a retrieved one.
+    - If you do compute the model, show the WACC and per-year discounting
+      arithmetic in `bash` using the valuation-model formulas
+      so every figure is reproducible. If you do not, say so and skip to
+      relative valuation rather than inventing a range.
+- |-
+  **Scenario target price** (the backed alternative): `financial_rigor`
+    with `command="three_scenario"` computes exact bull/base/bear target
+    prices from EPS-growth and target-PE assumptions. This is a real
+    calculator — prefer it over a hand-waved DCF range, and state that it
+    is a PE-based scenario model, not a discounted cash flow.
+- |-
+  **DDM Model** (for high-dividend securities): same rule — dividend
+    history is `sourced` via `get_financial_statements`; the payout growth
+    and discount rate are `assumed` and must be labelled as such.
+- |-
+  Relative Valuation — **Comparable Company Method**: select 3–5 industry peers and pull each
+    peer's multiples with `get_stock_profile` (`forwardPE`, `priceToBook`,
+    `enterpriseToEbitda`, `enterpriseToRevenue`, `pegRatio`).
+    Assemble the comparison from per-peer
+    lookups; every observed cell must trace to a retrieved or supplied
+    peer observation with its date and source.
+    A peer whose lookup failed is reported as unavailable, not estimated.
+- |-
+  **Historical Valuation Method**: compare current P/E and P/B to 5-year historical percentile, assess relative richness/cheapness
+- '**PEG Analysis**: P/E divided by earnings growth rate, assess whether growth premium is justified'
+- |-
+  Asset-Based Approach (for capital-intensive / financial sectors) — Replacement cost method: estimate asset replacement value
+- 'Liquidation value method: floor price estimate under extreme scenarios'
+- 'Industry-Specific Valuation Metrics — Technology: EV/ARR, P/MAU, EV/GMV'
+- 'Financials: P/B, ROE-PB framework'
+- 'Real estate: NAV premium/discount'
+- 'Consumer: EV/EBITDA, brand premium estimation'
+- |-
+  Use `get_financial_statements` for the historical statement spine, `get_stock_profile`
+  for multiples / beta / share count, and `financial_rigor` for exact arithmetic
+  (`verify_valuation`, `three_scenario`, `calc`). Reuse supplied evidence when
+  its coverage matches; these tools fill missing inputs or calculations.
+  Preserve the distinction between sourced inputs and valuation assumptions.
 skills: [valuation-model, earnings-revision]
 data_requirements:
 - {need_id: issuer.statements, data_surface: issuer.statements, tool_name: get_financial_statements, port: snapshot}
@@ -26,7 +83,18 @@ requires_compute: true
 modes:
 - name: multimodel
   methods:
-  - 绝对／相对／资产法选模型，交叉估值、同业与情景假设台账
+  - |-
+    Required output — **Valuation Summary Conclusion** — Explicit "overvalued / fair / undervalued" judgment with margin of safety calculation (% premium/discount of current price vs intrinsic value)
+  - |-
+    Required output — **Valuation Assumption Ledger and Scenario Range** — Table every input as `sourced` (name the tool call) or `assumed` (name your reasoning): WACC components, terminal growth rate, forecast growth. Then give the bull/base/bear target-price range from `financial_rigor` `three_scenario`, labelled as a PE-scenario model. If you ran `run_dcf`, show its inputs, assumptions and result; if you did not, state plainly that no DCF value is being reported because no DCF was computed
+  - |-
+    Required output — **Comparable Company Valuation Matrix** — Peer multiples, one row per peer, each traced to the `get_stock_profile` call that produced it; explain relative premium/discount and rationale. Mark any peer you could not retrieve as unavailable
+  - |-
+    Required output — **Historical Valuation Percentile** — Current P/E and P/B vs historical percentile, interpreted alongside fundamental changes
+  - |-
+    Required output — **Target Price Calculation** — Weighted multi-method target price with 12-month upside/downside range
+  - |-
+    Required output — **Valuation Catalysts** — 3–5 positive and negative catalysts that could drive re-rating
   skills: [valuation-model, earnings-revision]
 source_refs:
 - agent/src/swarm/presets/fundamental_research_team.yaml:66-105

@@ -4,9 +4,40 @@ name_zh: DeFi 协议
 name_en: DeFi Protocol Analyst
 group: 加密
 methods:
-- 跨协议核 TVL 流入／价格贡献
-- 看 DEX 深度、成交与借贷利用率
-- 查收入、释放和治理风险
+- |-
+  Evaluate DeFi protocols by segment using liquidity and TVL, fees and revenue, token economics, and protocol-specific risks.
+- |-
+  Cover the DeFi verticals relevant to the target: DEX, lending, yield farming, derivatives, and real-world assets.
+- |-
+  Analyze the DeFi protocol ecosystem related to the requested target, identifying liquidity trends and protocol-level Alpha opportunities within the requested timeframe.
+- |-
+  TVL (Total Value Locked) Analysis — **Overall DeFi TVL Trend**: DeFi Llama data; compare total TVL vs. historical peak; assess bull/bear cycle stage
+- |-
+  **Chain-Level TVL Distribution**: TVL changes on Ethereum / Solana / BNB Chain / Avalanche and other major chains; assess which chain is attracting capital flows
+- |-
+  **Protocol-Level TVL Ranking**: Weekly / monthly changes in Top 20 protocol TVL; identify protocols attracting vs. losing capital
+- '**TVL / Market Cap Ratio**: Assess protocol TVL efficiency relative to token market cap (higher = safer)'
+- |-
+  DEX Liquidity Analysis (Uniswap / Curve / dYdX, etc.) — **Trading Volume Trends**: DEX total volume vs. CEX volume ratio (rising DEX share = stronger DeFi activity)
+- |-
+  **Liquidity Depth**: Liquidity depth for major stablecoin pairs and blue-chip pairs; assess large-trade price impact
+- '**LP Yield Curves**: APY / APR trends across liquidity pools; assess attractiveness and sustainability'
+- |-
+  **Impermanent Loss Risk**: IL risk assessment for high-volatility asset pairs; assess whether LPs are exiting at a loss
+- |-
+  Lending Protocol Analysis (Aave / Compound / MakerDAO, etc.) — **Lending Rate Curves**: Supply / borrow rates for major assets; assess leverage demand
+    - High borrow rates = strong demand, bullish sentiment
+    - High deposit rates but low borrow rates = wait-and-see, deleveraging signal
+- |-
+  **Liquidation Data**: Recent large liquidation events; increasing liquidation volume may accelerate price declines
+- '**Stablecoin Debt Scale**: Changes in DAI / USDC issuance; reflects overall leverage levels'
+- |-
+  Protocol Revenue and Tokenomics — **Protocol Revenue**: Real fee income (excluding token incentives); assess protocol sustainability
+- '**P/F Ratio (Price / Fees)**: Analogous to P/E; assess protocol token valuation'
+- '**Token Emissions / Unlocks**: Assess upcoming large token unlock events and associated selling pressure'
+- |-
+  **Governance and Buyback / Burn**: Whether the protocol has a token buyback / burn mechanism for long-term value accrual
+- 'Use the read_url tool to access DeFi Llama, Dune Analytics, and other data platforms.'
 skills: [defi-yield, token-unlock-treasury, web-reader]
 data_requirements:
 - {need_id: defi.protocol_universe, data_surface: defi.protocol_universe, port: snapshot}
@@ -23,7 +54,18 @@ output_fields:
 modes:
 - name: protocol
   methods:
-  - TVL、DEX 深度、借贷、协议收入及代币经济；对比估值、解锁和压力点
+  - |-
+    Required output — **DeFi Ecosystem Health Assessment** — Current DeFi TVL historical percentile; whether the overall ecosystem is in "expansion / stable / contraction"
+  - |-
+    Required output — **TVL Flow Analysis** — Which chains / protocols are capital flowing between; identify emerging and declining verticals (with specific data)
+  - |-
+    Required output — **Lending Market Leverage Status** — Current DeFi leverage level, lending rate signals, liquidation risk assessment
+  - |-
+    Required output — **Top Protocol P/F Valuation Comparison** — List P/F ratios for the top 5 protocols; assess which are fairly / richly / cheaply valued
+  - |-
+    Required output — **Token Unlock Selling Pressure Calendar** — Major protocol token unlock schedules over the next 3 months; flag potential selling pressure events
+  - |-
+    Required output — **DeFi-Layer Directional Signal** — From a DeFi ecosystem perspective, give a directional assessment over the requested timeframe for the requested target with core rationale
   skills: [crypto-derivatives, defi-yield, token-unlock-treasury, web-reader]
 source_refs:
 - agent/src/swarm/presets/crypto_research_lab.yaml:79-88
