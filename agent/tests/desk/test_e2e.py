@@ -35,7 +35,7 @@ from src.desk.contracts import (
 )
 from src.desk.definitions import compile_definition, load_definition, load_role_card
 from src.desk.ledger import FileEvidenceLedger, evidence_content_hash
-from src.desk.nodes import CitedText, ModelResponse, build_prompt, model_tools
+from src.desk.nodes import CitedText, ModelResponse, build_prompt, model_tools, research_tools
 from src.desk.runner import run_desk
 from src.product.tool_policy import ToolPolicy
 from src.swarm.models import RunStatus, TaskStatus
@@ -330,6 +330,38 @@ def test_denied_tool_never_reaches_model_or_refetch(isolated, registry):
     root = isolated.run_dir(run.id)
     (ticket,) = json.loads((root / "desk" / "refetch.json").read_text())["submissions"]
     assert ticket["ticket"]["status"] == "refused"
+
+
+@pytest.mark.parametrize(("module", "class_name"), (
+    pytest.param(__name__, "get_market_data", id="foreign-module"),
+    pytest.param(MarketDataTool.__module__, "other_tool", id="class-name-mismatch"),
+))
+def test_same_name_tool_requires_builtin_module_and_class_name(module, class_name, isolated, registry):
+    """Reject replacements under the market data registry key.
+
+    Args:
+        module: Module declared by the replacement tool class.
+        class_name: Tool name declared by the replacement tool class.
+        isolated: Store fixture that sets a temporary HOME.
+        registry: Registry fixture with real built-ins and tool execution disabled.
+    """
+    definition = load_definition(f"builtin/{EQUITY}")
+    node = next(node for node in definition.nodes if node.node_id == "stock")
+    card = load_role_card(node.role_ref.role_id)
+    mode = next(mode for mode in card.modes if mode.name == node.mode)
+    name = "get_market_data"
+
+    original_research = research_tools(node, registry)
+    original_model = model_tools(node, card, mode, registry)
+    assert name in original_research
+    assert name in original_model
+
+    replacement_class = type("ReplacementTool", (UncallableTool,), {"__module__": module, "name": class_name})
+    replacement = replacement_class(name)
+    registry.register(replacement)
+    assert registry.get(name) is replacement
+    assert research_tools(node, registry) == original_research - {name}
+    assert model_tools(node, card, mode, registry) == original_model - {name}
 
 
 def test_compute_declaration_and_platform_boundary(isolated, registry):
