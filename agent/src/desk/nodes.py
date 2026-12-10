@@ -1,0 +1,264 @@
+"""Prompt construction and the scriptable model boundary for Desk nodes."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, field
+from typing import TYPE_CHECKING, Protocol
+
+from .contracts import (
+    Allocation,
+    Claim,
+    DebateSide,
+    DebateSpeech,
+    DeskNode,
+    EvidenceProjection,
+    NodeGap,
+    RefetchRequest,
+    RoleCard,
+    RoleMode,
+)
+from .ledger import _json_value, _record_payload
+
+if TYPE_CHECKING:
+    from src.agent.tools import ToolRegistry
+
+
+# Deliberately local built-ins. Registry membership alone also admits unrelated
+# host/MCP tools, and a general-purpose strategy runner executes supplied Python.
+_RESEARCH_MODULES = {
+    "etf_holdings": "etf_holdings_tool",
+    "get_financial_statements": "financial_statements_tool",
+    "get_fund_flow": "fund_flow_tool",
+    "get_fundamentals": "get_fundamentals_tool",
+    "get_institutional_holdings": "institutional_holdings_tool",
+    "get_macro_series": "fred_macro_tool",
+    "get_margin_trading": "margin_trading_tool",
+    "get_market_data": "market_data_tool",
+    "get_options_chain": "options_chain_tool",
+    "get_sec_filings": "sec_filings_tool",
+    "get_stock_news": "stock_news_tool",
+    "get_stock_profile": "stock_profile_tool",
+    "orderbook_depth": "orderbook_depth_tool",
+    "prediction_market": "prediction_market_tool",
+    "research_papers": "research_papers_tool",
+}
+_COMPUTE_TOOL = "quantlib_call"
+
+
+def _registered_tools(
+    names: set[str], modules: Mapping[str, str], registry: ToolRegistry,
+) -> frozenset[str]:
+    return frozenset(
+        name for name in names & modules.keys()
+        if (tool := registry.get(name)) is not None
+        and type(tool).__module__ == f"src.tools.{modules[name]}"
+        and type(tool).name == name
+        and not registry.policy.denies(name)
+    )
+
+
+def research_tools(node: DeskNode, registry: ToolRegistry) -> frozenset[str]:
+    """Select declared local research tools from the authorized registry.
+
+    Args:
+        node: Compiled node whose data needs provide the candidate names.
+        registry: User-scoped registry and current deny policy.
+
+    Returns:
+        Research names available to the node or to its collection adapter.
+    """
+    names = {need.tool_name for need in node.data_requirements if need.tool_name is not None}
+    return _registered_tools(names, _RESEARCH_MODULES, registry)
+
+
+def model_tools(
+    node: DeskNode, card: RoleCard | None, mode: RoleMode | None, registry: ToolRegistry,
+) -> frozenset[str]:
+    """Select a role's offered tools, including its declared compute capability.
+
+    Args:
+        node: Compiled node, with merged needs for a debate.
+        card: Pinned role card, if any.
+        mode: Mode for this invocation, including the seat mode in a debate.
+        registry: User-scoped registry and current deny policy.
+
+    Returns:
+        The tool names offered to the model client.
+    """
+    if card is None:
+        return frozenset()
+    needs = mode.data_requirements if mode and mode.data_requirements is not None else card.data_requirements
+    declared = {need.tool_name for need in needs if need.tool_name is not None}
+    tools = research_tools(node, registry) & declared
+    compute = mode.requires_compute if mode and mode.requires_compute is not None else card.requires_compute
+    if compute:
+        tools |= _registered_tools({_COMPUTE_TOOL}, {_COMPUTE_TOOL: "quantlib_tool"}, registry)
+    return tools
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CitedText:
+    """One output value and the evidence IDs that support its contents."""
+
+    text: str
+    evidence_ids: tuple[str, ...] = ()
+
+    def checked(self, visible_ids: set[str]) -> CitedText:
+        """Validate the output against the current projection.
+
+        Args:
+            visible_ids: Evidence IDs available at the output's pinned snapshot.
+
+        Returns:
+            The validated output.
+
+        Raises:
+            ValueError: If the text or citations are invalid.
+        """
+        if not isinstance(self.text, str) or not self.text.strip() or "[evidence:" in self.text:
+            raise ValueError("output must contain text with citations declared separately")
+        if (
+            not isinstance(self.evidence_ids, tuple)
+            or not all(isinstance(key, str) for key in self.evidence_ids)
+            or not visible_ids.issuperset(self.evidence_ids)
+        ):
+            raise ValueError("output cites evidence outside its projection")
+        if not self.evidence_ids and any(char.isdigit() for char in self.text):
+            raise ValueError("numeric output requires an evidence citation")
+        return self
+
+    def markdown(self) -> str:
+        """Render citations alongside the supported text.
+
+        Returns:
+            Markdown with a citation on each numeric line.
+        """
+        if not self.evidence_ids:
+            return self.text
+        suffix = " " + " ".join(f"[evidence:{key}]" for key in dict.fromkeys(self.evidence_ids))
+        lines = self.text.splitlines()
+        numeric = {index for index, line in enumerate(lines) if any(char.isdigit() for char in line)}
+        return "\n".join(
+            line + suffix if index in (numeric or {len(lines) - 1}) else line
+            for index, line in enumerate(lines)
+        )
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ModelRequest:
+    """A pinned model invocation with its exact prompt and offered tools."""
+
+    node: DeskNode
+    prompt: str
+    tools: frozenset[str]
+    projection: EvidenceProjection
+    inputs: Mapping[str, tuple[CitedText, ...]]
+    side: DebateSide | None = None
+    round_number: int | None = None
+    opponent_claims: tuple[Claim, ...] = ()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ModelResponse:
+    """Model output, optional refetch or debate speech, and measured usage."""
+
+    used: Allocation
+    outputs: Mapping[str, CitedText] = field(default_factory=dict)
+    claims: tuple[Claim, ...] = ()
+    refetch: RefetchRequest | None = None
+    speech: DebateSpeech | None = None
+
+
+class ModelClient(Protocol):
+    """Trusted adapter for a model or offline script."""
+
+    def estimate(self, request: ModelRequest) -> Allocation:
+        """Estimate one submission, including the full input and maximum output.
+
+        Args:
+            request: Exact invocation to estimate. Estimation is local and side-effect free.
+
+        Returns:
+            Estimated tokens, one request, and optional duration.
+        """
+        ...
+
+    def complete(self, request: ModelRequest) -> ModelResponse:
+        """Execute one model submission within the request's offered tool domain.
+
+        Args:
+            request: Invocation for this node or debate turn.
+
+        Returns:
+            Structured output and measured usage. The adapter may still be in
+            flight after cancellation, and must not publish output itself.
+        """
+        ...
+
+
+def build_prompt(
+    node: DeskNode,
+    card: RoleCard | None,
+    mode: RoleMode | None,
+    *,
+    variables: Mapping[str, str],
+    projection: EvidenceProjection,
+    inputs: Mapping[str, tuple[CitedText, ...]],
+    side: DebateSide | None = None,
+    round_number: int | None = None,
+    opponent_claims: tuple[Claim, ...] = (),
+    gaps: tuple[NodeGap, ...] = (),
+) -> str:
+    """Build an evidence-pinned prompt from the card and the selected mode.
+
+    Args:
+        node: Graph node declaring available ports.
+        card: Role card, or None for the report endpoint.
+        mode: Explicit role or seat mode.
+        variables: Resolved inputs to the Desk definition.
+        projection: Authorized records at the invocation's snapshot.
+        inputs: Values passed on named input ports.
+        side: Debate side, if applicable.
+        round_number: Debate round, if applicable.
+        opponent_claims: Sealed opponent claims available in the rebuttal.
+        gaps: Known gaps for the report synthesis.
+
+    Returns:
+        Prompt ready for the scriptable client.
+    """
+    parts = []
+    if card is not None:
+        methods = card.methods + ((mode.methods or ()) if mode else ())
+        skills = mode.skills if mode and mode.skills is not None else card.skills
+        seat = next((seat for seat in node.parameters.seats if seat.side is side), None)
+        lenses = node.lenses + (seat.lenses if seat else ())
+        parts += [
+            card.name_en,
+            "## Methods\n" + "\n\n".join(methods),
+            "## Mounted skills\n" + ", ".join(dict.fromkeys((*skills, *(lens.skill for lens in lenses)))),
+        ]
+        if lenses:
+            parts.append("## Lenses\n" + ", ".join(lens.ref for lens in lenses))
+    if side is not None:
+        parts.append(f"## Debate\n{side.value}, round {round_number}")
+        if opponent_claims:
+            parts.append("## Sealed opponent claims\n" + json.dumps([asdict(claim) for claim in opponent_claims]))
+    parts += [
+        "Use only supplied evidence for numeric claims. Declare evidence IDs for each supported output.",
+        "## Research inputs\n" + json.dumps(dict(variables), ensure_ascii=False),
+        "## Input values\n" + json.dumps(
+            {port: [asdict(value) for value in values] for port, values in inputs.items()}, ensure_ascii=False,
+        ),
+        "## Evidence\n" + json.dumps(
+            {"snapshot": projection.snapshot_id, "projection_hash": projection.projection_hash,
+             "as_of": projection.as_of, "records": [
+                _record_payload(record) for record in projection.records
+            ]}, default=_json_value, ensure_ascii=False,
+        ),
+        "## Output ports\n" + ", ".join(f"{port.name} ({port.schema})" for port in node.outputs),
+    ]
+    if gaps:
+        parts.append("## Known gaps\n" + "\n".join(gap.reason for gap in gaps))
+    return "\n\n".join(parts)

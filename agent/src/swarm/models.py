@@ -324,6 +324,7 @@ class SwarmRun(BaseModel):
     grounding_data: dict[str, list[dict]] | None = None
     # The session that started the run, so a project save can cite it (#2518).
     session_id: str | None = None
+    kind: str | None = None
 
 
 class WorkerResult(BaseModel):

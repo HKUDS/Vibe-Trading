@@ -137,6 +137,10 @@ class RefetchController:
         limits: Admission limits and per-fetch deadline.
         as_of: Fixed, timezone-aware cutoff of the run.
         nodes: Compiled nodes indexed by their node IDs.
+        tool_domain: Optional current dispatch permissions for each node.
+            With no callback, the node's declared tools form its domain.
+        report_node_id: Optional report consumer. The fetcher must grant it
+            visibility explicitly, and the runner validates bound citations.
 
     Raises:
         ValueError: If the cutoff or stored state is invalid.
@@ -151,6 +155,8 @@ class RefetchController:
         limits: RefetchLimits,
         as_of: datetime,
         nodes: Mapping[str, DeskNode],
+        tool_domain: Callable[[str], frozenset[str]] | None = None,
+        report_node_id: str | None = None,
     ) -> None:
         if not isinstance(as_of, datetime) or as_of.utcoffset() is None:
             raise ValueError("as_of must be a timezone-aware datetime")
@@ -165,6 +171,12 @@ class RefetchController:
             node_id: frozenset(need.tool_name for need in node.data_requirements if need.tool_name is not None)
             for node_id, node in self._nodes.items()
         }
+        self._tool_domain = tool_domain
+        if report_node_id is not None and (
+            report_node_id not in self._nodes or self._nodes[report_node_id].kind is not NodeKind.REPORT
+        ):
+            raise ValueError("Refetch report consumer must be the compiled report node")
+        self._report_node_id = report_node_id
         self._path = ledger.run_dir / "refetch.json"
         self._changed = Condition()
         self._publication_errors: dict[str, Exception] = {}
@@ -270,6 +282,27 @@ class RefetchController:
                 raise RuntimeError("Could not publish refetch; reopen the run to recover") from error
         return entry.ticket
 
+    def stop_pending(self) -> None:
+        """Seal outstanding tickets without publishing evidence after execution stops.
+
+        Raises:
+            OSError: If the stopped tickets cannot be persisted.
+        """
+        with self._changed:
+            submissions = {
+                ticket_id: replace(entry, ticket=replace(entry.ticket, status="failed", reason="Refetch stopped"))
+                if entry.ticket.status == "pending" else entry
+                for ticket_id, entry in self._submissions.items()
+            }
+            if submissions != self._submissions:
+                self._submissions = submissions
+                self._changed.notify_all()
+                self._save(submissions, self._counts)
+
+    def _effective_domain(self, node_id: str) -> frozenset[str]:
+        declared = self._domains[node_id]
+        return declared if self._tool_domain is None else declared & self._tool_domain(node_id)
+
     def _admit(self, request: RefetchRequest) -> tuple[RefetchRequest, _Fetch]:
         node = self._nodes.get(request.node_id)
         if node is None or node.node_id != request.node_id or node.kind not in _REFETCH_KINDS:
@@ -291,8 +324,10 @@ class RefetchController:
         if self._counts.get(request.node_id, 0) >= quota:
             raise ValueError("Node refetch quota exhausted")
 
-        surface, _ = next(iter(routes))
-        tools = tuple(sorted(self._domains[node.node_id]))
+        surface, route_tool = next(iter(routes))
+        tools = tuple(sorted(self._effective_domain(node.node_id)))
+        if route_tool is not None and route_tool not in tools:
+            raise ValueError("Need's fetch tool is disabled for this node")
         normalized = asdict(selector)
         for name in ("as_of", "start", "end"):
             if normalized[name] is not None:
@@ -350,6 +385,11 @@ class RefetchController:
                 _LOGGER.warning("Ignored late refetch completion for %s", fetch.fetch_id)
             if not pending or fetch.fetch_id in self._publication_errors:
                 return
+            if reason is None and self._tool_domain is not None and not any(
+                entry.fetch == fetch and self._effective_domain(entry.ticket.node_id) == frozenset(fetch.tools)
+                for entry in self._submissions.values()
+            ):
+                reason = "Refetch tool domain was revoked"
             try:
                 self._publish(fetch, records=records, reason=reason)
             except (OSError, ValueError) as exc:
@@ -374,12 +414,13 @@ class RefetchController:
         domain = frozenset(fetch.tools)
         consumers = frozenset(
             node_id for node_id, node in self._nodes.items()
-            if node.kind in _REFETCH_KINDS and self._domains[node_id] == domain
+            if node.kind in _REFETCH_KINDS and self._effective_domain(node_id) == domain
             and any(need.port is not None and need.data_surface == fetch.surface for need in node.data_requirements)
         )
         if reason is None:
             try:
-                records = tuple(self._scope_record(record, consumers) for record in records)
+                readers = consumers if self._report_node_id is None else consumers | {self._report_node_id}
+                records = tuple(self._scope_record(record, readers) for record in records)
                 result = self._ledger._publish_refetch(records, fetch_id=fetch.fetch_id, reason=None)
             except (TypeError, ValueError):
                 reason = "Fetcher returned evidence that failed ledger validation"

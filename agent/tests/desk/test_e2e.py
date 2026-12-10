@@ -1,0 +1,532 @@
+"""Phase zero through the two real templates, persistence and public read paths."""
+
+from __future__ import annotations
+
+import json
+import re
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
+from threading import Event, Lock
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+import api_server
+import src.api.swarm_routes as swarm_routes
+from src.agent.tools import BaseTool, ToolRegistry
+from src.config.accessor import get_env_config
+from src.desk.contracts import (
+    DEFAULT_BUDGET_PROFILE,
+    Allocation,
+    Claim,
+    DataRequirement,
+    DebateSide,
+    DebateSpeech,
+    EvidenceKind,
+    EvidenceRecord,
+    NodeKind,
+    Rebuttal,
+    RebuttalStance,
+    RefetchRequest,
+    RefetchSelector,
+)
+from src.desk.definitions import compile_definition, load_definition, load_role_card
+from src.desk.ledger import FileEvidenceLedger, evidence_content_hash
+from src.desk.nodes import CitedText, ModelResponse, build_prompt, model_tools
+from src.desk.runner import run_desk
+from src.product.tool_policy import ToolPolicy
+from src.swarm.models import RunStatus, TaskStatus
+from src.swarm.runtime import cancel_indexed_run
+from src.swarm.store import SwarmStore
+from src.tools.financial_statements_tool import FinancialStatementsTool
+from src.tools.get_fundamentals_tool import GetFundamentalsTool
+from src.tools.market_data_tool import MarketDataTool
+from src.tools.options_chain_tool import OptionsChainTool
+from src.tools.quantlib_tool import QuantlibCallTool
+from src.tools.stock_news_tool import StockNewsTool
+from src.tools.stock_profile_tool import StockProfileTool
+from src.tools.trading_connector_tool import TradingPositionsTool
+
+FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "evidence.json").read_text())
+AS_OF = datetime.fromisoformat(FIXTURE["as_of"])
+COMMITTEE = "investment_committee"
+EQUITY = "equity_research_team"
+VARIABLES = {"market": "DEMO-MARKET", "target": "DEMO", "goal": "Find candidates"}
+DEFERRED = "stock.candidate_statements"
+FORBIDDEN = frozenset({"trading_positions", "trading_place_order", "write_file", "bash", "spawn_agent", "backtest"})
+MARKERS = {side: f"private-{side.value}-opening" for side in DebateSide}
+
+
+class UncallableTool(BaseTool):
+    """A registry entry that fails the test if an adapter tries to invoke it."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def execute(self, **kwargs):
+        """Fail immediately on an attempt to execute one of the excluded tools."""
+        pytest.fail(f"Unexpected tool invocation: {self.name}")
+
+
+@pytest.fixture
+def isolated(tmp_path, monkeypatch):
+    """Use temporary HOME and a real store for both Desk and its Swarm readers."""
+    monkeypatch.delenv("VIBE_TRADING_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.delenv("API_AUTH_KEY", raising=False)
+    monkeypatch.setattr(api_server, "_API_KEY", "")
+    store = SwarmStore(tmp_path / ".vibe-trading" / "swarm" / "runs")
+    monkeypatch.setattr(swarm_routes, "_swarm_runtime", SimpleNamespace(_store=store))
+    return store
+
+
+@pytest.fixture
+def registry(monkeypatch):
+    """Register real read/compute tool classes with execution disabled."""
+    policy = ToolPolicy.from_config(get_env_config())
+    registry = ToolRegistry(policy=policy)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Offline scripts must not execute tools")
+
+    for tool in (
+        MarketDataTool(roots=policy.file_roots), FinancialStatementsTool(), GetFundamentalsTool(),
+        StockNewsTool(), StockProfileTool(), OptionsChainTool(), QuantlibCallTool(roots=policy.file_roots),
+        TradingPositionsTool(),
+    ):
+        monkeypatch.setattr(type(tool), "execute", forbidden)
+        registry.register(tool)
+    for name in FORBIDDEN - {"trading_positions"}:
+        registry.register(UncallableTool(name))
+    return registry
+
+
+def _records(row, visibility):
+    key, subject, metric, value, unit = row
+    record = EvidenceRecord(
+        evidence_id=key, kind=EvidenceKind.OBSERVATION, subject=subject, source="frozen-e2e-fixture",
+        locator=f"fixtures/evidence.json#{key}", value=value, field=metric, unit=unit,
+        retrieved_at=AS_OF, available_at=AS_OF, observed_at=AS_OF, content_hash="",
+        visibility=visibility,
+    )
+    return (replace(record, content_hash=evidence_content_hash(record)),)
+
+
+def _value(request, key, *, prefix=""):
+    record = next(record for record in request.projection.records if record.evidence_id == key)
+    unit = f" {record.unit}" if record.unit else ""
+    return CitedText(text=f"{prefix}{record.field}: {record.value}{unit}.", evidence_ids=(key,))
+
+
+def _response(outputs=None, **kwargs):
+    return ModelResponse(used=Allocation(tokens=7, requests=1), outputs=outputs or {}, **kwargs)
+
+
+class Scripts:
+    """Small script clients backed by frozen observations and actual bound ports."""
+
+    def __init__(self, store, visibility):
+        self.store = store
+        self.visibility = visibility
+        self.calls = []
+        self.initial_calls = []
+        self.late_calls = []
+        self.opens = Event()
+        self._lock = Lock()
+
+    def estimate(self, request):
+        """Supply a fixed reservation larger than the scripted usage."""
+        return Allocation(tokens=10, requests=1)
+
+    def initial(self, need, variables, as_of, tools):
+        """Return static data, deferring the candidate's financial statements."""
+        assert as_of == AS_OF and variables["market"] == "DEMO-MARKET"
+        assert tools == (frozenset({need.tool_name}) if need.tool_name else frozenset())
+        self.initial_calls.append(need.data_surface)
+        if need.data_surface == DEFERRED:
+            return None
+        row = FIXTURE["initial"].get(need.data_surface)
+        return _records(row, self.visibility) if row else ()
+
+    def late(self, request, tools):
+        """Provide the candidate data using the sector-driven selector."""
+        assert request.need_id == DEFERRED and request.node_id == "stock"
+        assert request.selector.subjects == ("DEMO-A",)
+        assert request.selector.fields == ("revenue",)
+        assert request.selector.as_of == AS_OF
+        assert "get_financial_statements" in tools and not tools & FORBIDDEN
+        self.late_calls.append((request, tools))
+        return _records(FIXTURE["late"], frozenset({"stock", "report", "macro"}))
+
+    def complete(self, request):
+        """Return the requested role, debate, or synthesis output."""
+        with self._lock:
+            self.calls.append(request)
+        assert not request.tools & FORBIDDEN
+        if request.node.kind is NodeKind.DEBATE:
+            return self._debate(request)
+
+        node = request.node.node_id
+        match node:
+            case "independent_review":
+                assert all(marker in request.inputs["openings"][0].text for marker in MARKERS.values())
+                assert request.inputs["issues"][0].text == "No unresolved issues."
+                assert request.inputs["rebuttals"]
+                verdict = _value(request, "fixture-close", prefix="Conditional support. ")
+                return _response({"audit_findings": verdict, "review_verdict": verdict})
+            case "chair_decision":
+                assert request.inputs["risk_verdict"][0].text.startswith("Conditional support.")
+                return _response({
+                    "decision": _value(request, "fixture-close", prefix="Watchlist only. "),
+                    "open_issues": CitedText(text="Confirm earnings durability."),
+                    "review_triggers": CitedText(text="Revisit after the next filing."),
+                })
+            case "macro":
+                return _response({"market_transmission": _value(request, "fixture-inflation")})
+            case "sector":
+                assert "fixture-inflation" in request.inputs["macro_context"][0].evidence_ids
+                return _response({
+                    "sector_ranking": _value(request, "fixture-sector-sales"),
+                    "candidate_sectors": CitedText(text="Semiconductors", evidence_ids=("fixture-sector",)),
+                })
+            case "stock":
+                assert request.inputs["sector_context"][0].text == "Semiconductors"
+                if request.projection.version == 1:
+                    return _response(refetch=RefetchRequest(
+                        node_id="stock", need_id=DEFERRED, port="snapshot", reason="Check the selected sector member.",
+                        selector=RefetchSelector(subjects=("DEMO-A",), fields=("revenue",), limit=1),
+                    ))
+                return _response({"ranked_candidates": _value(request, "fixture-candidate-sales", prefix="Demo Foundry. ")})
+            case "valuation":
+                assert "quantlib_call" in request.tools
+                return _response({"comparable_multiples": _value(request, "fixture-peer")})
+            case "report":
+                assert not request.tools
+                evidence = next(iter(request.inputs.values()), ())
+                body = evidence[0] if evidence else CitedText(text="There are gaps in the research.")
+                return _response({"report_md": body})
+        pytest.fail(f"No script for {node}")
+
+    def _debate(self, request):
+        side = request.side
+        opponent = DebateSide.BEAR if side is DebateSide.BULL else DebateSide.BULL
+        if request.round_number == 1:
+            assert request.opponent_claims == ()
+            assert not any(marker in request.prompt for marker in MARKERS.values())
+            if side is DebateSide.BULL:
+                self.opens.set()
+            else:
+                assert self.opens.wait(5)
+                (stored_run,) = self.store.list_runs()
+                for path in self.store.run_dir(stored_run.id).rglob("*"):
+                    if path.is_file():
+                        assert all(marker not in path.read_text() for marker in MARKERS.values())
+            return _response(speech=DebateSpeech(claims=(Claim(
+                claim_id=f"claim-{side.value}", side=side,
+                text=f"{MARKERS[side]}: {_value(request, 'fixture-close').text}",
+                evidence_ids=("fixture-close",), reversal_condition="Reverse if liquidity deteriorates.",
+            ),)))
+        assert len(request.opponent_claims) == 1 and request.opponent_claims[0].side is opponent
+        assert MARKERS[opponent] in request.prompt and MARKERS[side] not in request.prompt
+        return _response(speech=DebateSpeech(rebuttals=(Rebuttal(
+            target_claim_id=request.opponent_claims[0].claim_id, side=side, stance=RebuttalStance.CHALLENGE,
+            text=_value(request, "fixture-close", prefix="Price alone is insufficient. ").text,
+            evidence_ids=("fixture-close",),
+        ),)))
+
+
+def _setup(template, store):
+    definition = replace(load_definition(f"builtin/{template}"), as_of=AS_OF)
+    return definition, Scripts(store, frozenset(node.node_id for node in definition.nodes))
+
+
+def _run(definition, scripts, registry, **kwargs):
+    return run_desk(
+        definition, variables=VARIABLES, store=scripts.store, registry=registry, initial_fetch=scripts.initial,
+        refetch_fetch=scripts.late, model_client=scripts, **kwargs,
+    )
+
+
+def _bytes_and_mtime(path):
+    return {file: (file.read_bytes(), file.stat().st_mtime_ns) for file in path.rglob("*") if file.is_file()}
+
+
+@pytest.mark.parametrize("template", (COMMITTEE, EQUITY))
+def test_real_templates_deliver_cited_markdown_and_swarm_reads(template, isolated, registry):
+    """Run each built-in graph against the shared disk, GET routes, and SSE journal."""
+    definition, scripts = _setup(template, isolated)
+    run = _run(definition, scripts, registry)
+    assert run.status is RunStatus.completed
+    assert all(task.status is TaskStatus.completed for task in run.tasks)
+    assert run.kind == "desk"
+    assert scripts.initial_calls == [
+        need.data_surface for need in definition.nodes[0].data_requirements
+        if need.tool_name is None or registry.get(need.tool_name) is not None
+    ]
+
+    run_dir = isolated.run_dir(run.id)
+    report = (run_dir / "report.md").read_text()
+    assert report == run.final_report
+    assert "**Status: complete**" in report
+    ledger = FileEvidenceLedger(run_dir / "desk", as_of=AS_OF, node_grants={"report": True})
+    projection = ledger.project(ledger.get_snapshot().snapshot_id, node_id="report")
+    evidence = {record.evidence_id: str(record.value) for record in projection.records}
+    numeric_lines = []
+    for line in report.splitlines():
+        refs = re.findall(r"\[evidence:([^\]]+)\]", line)
+        numbers = re.findall(r"\d+(?:\.\d+)?", re.sub(r"\[evidence:[^\]]+\]", "", line))
+        if numbers:
+            numeric_lines.append(line)
+            assert refs and all(number in {evidence[ref] for ref in refs} for number in numbers)
+    assert numeric_lines
+
+    if template == COMMITTEE:
+        turns = [call for call in scripts.calls if call.side is not None]
+        assert {(call.side, call.round_number) for call in turns} == {(side, num) for side in DebateSide for num in (1, 2)}
+        assert len({call.projection.projection_hash for call in turns}) == 1
+        assert all("get_market_data" in call.tools for call in turns)
+        assert all("quantlib_call" not in call.tools for call in scripts.calls)
+        assert all(not set(task.tools) & FORBIDDEN for task in run.tasks)
+        saved = json.loads((run_dir / "desk" / "nodes" / "bull_bear_debate.json").read_text())
+        assert not saved["debate"]["unresolved"]
+        assert len(saved["debate"]["rounds"][1]["rebuttals"]) == 2
+    else:
+        stock = [call for call in scripts.calls if call.node.node_id == "stock"]
+        assert [call.projection.version for call in stock] == [1, 2]
+        assert stock[0].projection.snapshot_id == ledger.get_snapshot(stock[-1].projection.snapshot_id).parent_snapshot_id
+        assert len(scripts.late_calls) == 1
+        assert "[evidence:fixture-candidate-sales]" in report
+        assert all("fixture-candidate-sales" not in call.prompt for call in scripts.calls if call.node.node_id == "macro")
+
+    before = _bytes_and_mtime(run_dir)
+    (listed,) = isolated.list_runs()
+    assert listed.id == run.id and listed.kind == "desk"
+    with TestClient(api_server.app, client=("127.0.0.1", 50000)) as client:
+        assert client.get("/swarm/runs").json()[0]["id"] == run.id
+        detail = client.get(f"/swarm/runs/{run.id}").json()
+        assert detail["preset_name"] == f"builtin/{template}"
+        assert detail["final_report"] == report and not detail["report_is_partial"]
+        events = client.get(f"/swarm/runs/{run.id}/events").text
+        assert "event: run_started" in events and "event: task_started" in events
+        assert "event: run_completed" in events and 'event: done\ndata: {"status": "completed"}' in events
+    assert _bytes_and_mtime(run_dir) == before
+
+
+def test_denied_tool_never_reaches_model_or_refetch(isolated, registry):
+    """Apply real deny prefixes to initial collect, the role tools, and late dispatch."""
+    definition, scripts = _setup(EQUITY, isolated)
+    registry.policy = replace(registry.policy, prefixes=("get_financial_statements",))
+    run = _run(definition, scripts, registry)
+    assert run.status is RunStatus.failed and run.report_is_partial
+    assert DEFERRED not in scripts.initial_calls
+    assert not scripts.late_calls
+    (stock,) = [call for call in scripts.calls if call.node.node_id == "stock"]
+    assert "get_market_data" in stock.tools and "get_financial_statements" not in stock.tools
+    assert "Need's fetch tool is disabled for this node" in run.final_report
+    root = isolated.run_dir(run.id)
+    (ticket,) = json.loads((root / "desk" / "refetch.json").read_text())["submissions"]
+    assert ticket["ticket"]["status"] == "refused"
+
+
+def test_compute_declaration_and_platform_boundary(isolated, registry):
+    """Only a role declaring compute receives the registered quantlib tool."""
+    definition = replace(compile_definition({
+        "definition_id": "builtin/valuation_probe", "revision": 1,
+        "nodes": [
+            {"node_id": "collect", "kind": "collect", "outputs": [{"name": "snapshot", "schema": "snapshot/v1"}]},
+            {"node_id": "valuation", "kind": "role", "role_ref": {"role_id": "builtin/valuation"}, "mode": "multimodel"},
+            {"node_id": "report", "kind": "report", "inputs": [{"name": "comps", "schema": "comparable_multiples/v1"}],
+             "outputs": [{"name": "report_md", "schema": "report_md/v1"}]},
+        ],
+        "edges": [
+            {"source": "collect", "target": "valuation"},
+            {"source": "valuation", "target": "report"},
+            {"source": "collect", "target": "valuation", "binding": {"output_port": "snapshot", "input_port": "snapshot"}},
+            {"source": "valuation", "target": "report", "binding": {"output_port": "comparable_multiples", "input_port": "comps"}},
+        ],
+    }), as_of=AS_OF)
+    scripts = Scripts(isolated, frozenset({"valuation", "report"}))
+    run = _run(definition, scripts, registry)
+    assert run.status is RunStatus.completed and "[evidence:fixture-peer]" in run.final_report
+    valuation, report = scripts.calls
+    assert valuation.node.node_id == "valuation" and "quantlib_call" in valuation.tools
+    assert "quantlib_call" not in report.tools
+    card = load_role_card("builtin/valuation")
+    unsafe = tuple(DataRequirement(need_id=name, data_surface=name, tool_name=name) for name in FORBIDDEN)
+    node = replace(valuation.node, data_requirements=valuation.node.data_requirements + unsafe)
+    attempted = replace(card, data_requirements=card.data_requirements + unsafe)
+    assert not model_tools(node, attempted, None, registry) & FORBIDDEN
+    registry.policy = replace(registry.policy, prefixes=("quantlib_",))
+    assert "quantlib_call" not in model_tools(node, attempted, None, registry)
+
+
+def test_methods_append_in_real_prompt_with_and_without_mode(isolated, registry):
+    """Read a real invocation and check the unselected mode variant."""
+    definition, scripts = _setup(EQUITY, isolated)
+    assert _run(definition, scripts, registry).status is RunStatus.completed
+    request = next(call for call in scripts.calls if call.node.node_id == "macro")
+    card = load_role_card("builtin/macro_analysis")
+    mode = next(mode for mode in card.modes if mode.name == "market")
+    common = card.methods[0]
+    specific = mode.methods[0]
+    assert request.prompt.index(common) < request.prompt.index(specific)
+    assert all(method in request.prompt for method in (*card.methods, *mode.methods))
+    assert all(skill in request.prompt for skill in mode.skills)
+    assert not re.search(r"\bswarm\b|final\s+layer|upstream\s+worker|task\s+schedul", request.prompt, re.I)
+    without_mode = build_prompt(
+        replace(request.node, mode=None), card, None, variables=VARIABLES,
+        projection=request.projection, inputs=request.inputs,
+    )
+    assert all(method in without_mode for method in card.methods)
+    assert specific not in without_mode
+
+
+def test_exhaustion_keeps_reserved_report_and_lists_gaps(isolated, registry):
+    """Make research unadmittable while allowing the model report submission."""
+    definition, scripts = _setup(EQUITY, isolated)
+    profile = replace(
+        DEFAULT_BUDGET_PROFILE,
+        run=Allocation(tokens=15, requests=2, seconds=30),
+        report_reserve=Allocation(tokens=10, requests=1, seconds=2),
+    )
+    run = _run(definition, scripts, registry, profile=profile)
+    assert [call.node.kind for call in scripts.calls] == [NodeKind.REPORT]
+    assert run.status is RunStatus.failed and run.report_is_partial
+    assert run.tasks[-1].status is TaskStatus.completed
+    report = (isolated.run_dir(run.id) / "report.md").read_text()
+    assert "**Status: incomplete**" in report
+    assert "macro: Research budget exhausted" in report
+    assert "report: Missing authorized stock.ranked_candidates" in report
+    assert "2.7 % [evidence:fixture-inflation]" in report
+    saved = json.loads((isolated.run_dir(run.id) / "desk" / "nodes" / "report.json").read_text())
+    assert saved["result"]["usage"][0]["used"]["tokens"] == 7
+
+
+@pytest.mark.parametrize("cancel_method", ("indexed", "file"))
+def test_cancel_mid_model_preserves_terminal_disk_state(cancel_method, isolated, registry, monkeypatch):
+    """Cancel an in-flight node before report and discard its eventual result."""
+    definition, scripts = _setup(EQUITY, isolated)
+    entered, release, returning = Event(), Event(), Event()
+    real_complete = scripts.complete
+
+    def block(request):
+        assert request.node.node_id == "macro"
+        entered.set()
+        assert release.wait(5)
+        response = real_complete(request)
+        returning.set()
+        return response
+
+    monkeypatch.setattr(scripts, "complete", block)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(_run, definition, scripts, registry, session_id="desk-e2e")
+        try:
+            assert entered.wait(5)
+            (active,) = isolated.list_runs()
+            assert active.status is RunStatus.running and active.tasks[1].status is TaskStatus.in_progress
+            cancel = cancel_indexed_run if cancel_method == "indexed" else isolated.request_cancel
+            assert cancel(active.id)
+            run = future.result(timeout=5)
+            assert run.status is RunStatus.cancelled
+            assert [task.status for task in run.tasks] == [TaskStatus.completed] + [TaskStatus.cancelled] * 4
+            assert not cancel_indexed_run(run.id)
+            assert isolated.load_run(run.id) == run
+            path = isolated.run_dir(run.id)
+            before = _bytes_and_mtime(path)
+            assert not (path / "report.md").exists()
+            assert isolated.read_events(run.id)[-1].data["status"] == "cancelled"
+        finally:
+            release.set()
+        assert returning.wait(5)
+        assert _bytes_and_mtime(path) == before
+
+
+def test_disk_handoff_rejects_changed_output(isolated, registry, monkeypatch):
+    """Verify downstream reads validate the content hash of published outputs."""
+    definition, scripts = _setup(EQUITY, isolated)
+    append = isolated.append_event
+
+    def tamper(run_id, event):
+        append(run_id, event)
+        if event.type == "task_completed" and event.task_id == "macro":
+            path = isolated.run_dir(run_id) / "desk" / "nodes" / "macro.json"
+            saved = json.loads(path.read_text())
+            saved["outputs"]["market_transmission"]["text"] = "Invalid replacement"
+            path.write_text(json.dumps(saved))
+
+    monkeypatch.setattr(isolated, "append_event", tamper)
+    run = _run(definition, scripts, registry)
+    assert run.status is RunStatus.failed and run.report_is_partial
+    assert [call.node.node_id for call in scripts.calls] == ["macro", "report"]
+    assert "**Status: incomplete**" in run.final_report
+    assert "Invalid artifact macro.market_transmission" in run.final_report
+    assert "Invalid replacement" not in run.final_report
+
+
+def test_cancel_pending_refetch_does_not_publish_late_evidence(isolated, registry, monkeypatch):
+    """Seal the refetch ticket before a cancelled run becomes terminal."""
+    from src.desk.refetch import RefetchController
+
+    definition, scripts = _setup(EQUITY, isolated)
+    entered, release, finished = Event(), Event(), Event()
+    fetch = scripts.late
+    complete = RefetchController._complete
+
+    def hold(request, tools):
+        entered.set()
+        assert release.wait(5)
+        return fetch(request, tools)
+
+    def observe(controller, *args, **kwargs):
+        try:
+            complete(controller, *args, **kwargs)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(scripts, "late", hold)
+    monkeypatch.setattr(RefetchController, "_complete", observe)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(_run, definition, scripts, registry)
+        try:
+            assert entered.wait(5)
+            (active,) = isolated.list_runs()
+            assert isolated.request_cancel(active.id)
+            run = future.result(timeout=5)
+            assert run.status is RunStatus.cancelled
+            root = isolated.run_dir(run.id)
+            before = _bytes_and_mtime(root)
+            assert not (root / "report.md").exists()
+            ledger = FileEvidenceLedger(root / "desk", as_of=AS_OF, node_grants={"stock": True})
+            assert ledger.get_snapshot().version == 1
+            (ticket,) = json.loads((root / "desk" / "refetch.json").read_text())["submissions"]
+            assert ticket["ticket"]["status"] == "failed"
+            assert ticket["ticket"]["reason"] == "Refetch stopped"
+            assert ticket["ticket"]["snapshot_id"] is None
+        finally:
+            release.set()
+        assert finished.wait(5)
+        assert _bytes_and_mtime(root) == before
+
+
+def test_refetch_tool_revoked_after_dispatch_does_not_reach_report(isolated, registry, monkeypatch):
+    """Discard a fetched batch if its registered tool was revoked while in flight."""
+    definition, scripts = _setup(EQUITY, isolated)
+    fetch = scripts.late
+
+    def revoke(request, tools):
+        records = fetch(request, tools)
+        registry.policy = replace(registry.policy, prefixes=("get_financial_statements",))
+        return records
+
+    monkeypatch.setattr(scripts, "late", revoke)
+    run = _run(definition, scripts, registry)
+    assert run.status is RunStatus.failed and run.report_is_partial
+    assert "Refetch tool domain was revoked" in run.final_report
+    assert "fixture-candidate-sales" not in run.final_report
+    root = isolated.run_dir(run.id)
+    ledger = FileEvidenceLedger(root / "desk", as_of=AS_OF, node_grants={"report": True})
+    assert "fixture-candidate-sales" not in ledger.get_snapshot().evidence_ids
