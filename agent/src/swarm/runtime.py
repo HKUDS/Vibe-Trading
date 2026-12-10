@@ -9,6 +9,7 @@ import random
 import shutil
 import threading
 import time
+from copy import deepcopy
 from concurrent.futures import (
     Future,
     ThreadPoolExecutor,
@@ -53,7 +54,7 @@ from src.tools.mcp import invalidate_mcp_specs_cache
 from src.tools.redaction import redact_internal_paths
 from src.tools.workspace_writes import workspace_write_receipt
 from src.swarm.node import (
-    UNKNOWN_TOOL_OUTCOME, UsageMeasure, _CancellationSignal, partial_summary, run_node, unknown_outcome,
+    UNKNOWN_TOOL_OUTCOME, FrozenTools, UsageMeasure, _CancellationSignal, partial_summary, run_node, unknown_outcome,
 )
 
 logger = logging.getLogger(__name__)
@@ -395,6 +396,7 @@ class SwarmRuntime:
         *,
         session_id: str | None = None,
         record_usage: Callable[[dict], None] | None = None,
+        frozen_tools: FrozenTools | None = None,
     ) -> SwarmRun:
         """Start a swarm run in a background thread.
 
@@ -407,6 +409,7 @@ class SwarmRuntime:
                 reused.
             session_id: Owning session, if the run should be indexed for cancellation.
             record_usage: Optional usage sink bound to the turn that launched the run.
+            frozen_tools: Run-local evidence bindings for a fresh historical evaluation.
 
         Returns:
             Newly created run, initially pending.
@@ -417,6 +420,8 @@ class SwarmRuntime:
                 or the prior run lacks supported node threads or contains an unknown tool outcome.
             RuntimeError: If the background thread cannot be started.
         """
+        if frozen_tools is not None and resume_from is not None:
+            raise ValueError("Start a fresh run to use frozen evidence")
         if resume_from is not None:
             prior_dir = self._store.run_dir(resume_from.id)
             for task in resume_from.tasks:
@@ -465,6 +470,7 @@ class SwarmRuntime:
         thread = threading.Thread(
             target=self._run_with_cleanup,
             args=(run, cancel_event, include_shell_tools, resume_from, record_usage),
+            kwargs={"frozen_tools": frozen_tools} if frozen_tools is not None else {},
             name=f"swarm-{run.id}",
             daemon=True,
         )
@@ -496,6 +502,8 @@ class SwarmRuntime:
         include_shell_tools: bool,
         resume_from: SwarmRun | None,
         record_usage: Callable[[dict], None] | None = None,
+        *,
+        frozen_tools: FrozenTools | None = None,
     ) -> None:
         finished = threading.Event()
 
@@ -509,7 +517,10 @@ class SwarmRuntime:
         watcher = threading.Thread(target=watch_cancel_request, name=f"swarm-cancel-{run.id}", daemon=True)
         watcher.start()
         try:
-            self._execute_run(run, cancel_event, include_shell_tools, resume_from, record_usage)
+            self._execute_run(
+                run, cancel_event, include_shell_tools, resume_from, record_usage,
+                **({"frozen_tools": frozen_tools} if frozen_tools is not None else {}),
+            )
         finally:
             finished.set()
             watcher.join()
@@ -576,6 +587,8 @@ class SwarmRuntime:
         include_shell_tools: bool = False,
         resume_from: SwarmRun | None = None,
         record_usage: Callable[[dict], None] | None = None,
+        *,
+        frozen_tools: FrozenTools | None = None,
     ) -> None:
         """Schedule the DAG by layer in the run’s background thread."""
         run_id = run.id
@@ -583,13 +596,16 @@ class SwarmRuntime:
         usage = _RunUsage(run, self._store, record_usage)
 
         # Rediscover MCP tools because operator configuration can change between runs.
-        invalidate_mcp_specs_cache()
+        if frozen_tools is None:
+            invalidate_mcp_specs_cache()
 
         run.status = RunStatus.running
         self._store.update_run(run)
         self._emit_event(run_id, self._make_event("run_started"))
 
-        if not run.prefetch_grounding:
+        if frozen_tools is not None:
+            run.grounding_data = deepcopy(frozen_tools.grounding)
+        elif not run.prefetch_grounding:
             # A preset that names its own sources gets no unrequested price snapshot.
             run.grounding_data = None
         elif resume_from is not None and run.user_vars == resume_from.user_vars:
@@ -650,6 +666,7 @@ class SwarmRuntime:
                     include_shell_tools=include_shell_tools,
                     grounding_block=grounding_block,
                     usage=usage,
+                    **({"frozen_tools": frozen_tools} if frozen_tools is not None else {}),
                 )
 
                 for tid, result in layer_results.items():
@@ -919,6 +936,7 @@ class SwarmRuntime:
         include_shell_tools: bool = False,
         grounding_block: str = "",
         usage: _RunUsage | None = None,
+        frozen_tools: FrozenTools | None = None,
     ) -> dict[str, WorkerResult]:
         """Execute all tasks in a single layer in parallel, with retry on failure."""
         results: dict[str, WorkerResult] = {}
@@ -1023,6 +1041,7 @@ class SwarmRuntime:
                     grounding_block=grounding_block,
                     cancel_event=layer_stop,
                     **({"record_usage": partial(usage.record, tid)} if usage is not None else {}),
+                    **({"frozen_tools": frozen_tools} if frozen_tools is not None else {}),
                 )
                 futures[future] = tid
                 task_agents[tid] = agent_spec.id
@@ -1089,6 +1108,7 @@ class SwarmRuntime:
         grounding_block: str = "",
         cancel_event: _CancellationSignal | None = None,
         record_usage: Callable[[UsageMeasure, dict], None] | None = None,
+        frozen_tools: FrozenTools | None = None,
     ) -> WorkerResult:
         """Run a worker with automatic retry on failure."""
         max_retries = agent_spec.max_retries
@@ -1163,6 +1183,7 @@ class SwarmRuntime:
                 resume=thread_path.is_file(),
                 successful_reads=successful_reads,
                 **({"record_usage": record_usage} if record_usage is not None else {}),
+                **({"frozen_tools": frozen_tools} if frozen_tools is not None else {}),
             )
 
             for field in totals:

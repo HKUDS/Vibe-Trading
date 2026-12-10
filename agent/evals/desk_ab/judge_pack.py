@@ -45,6 +45,11 @@ def _blind(text, presets):
     return _ARM_NAMES.sub("[workflow]", text).strip()
 
 
+def _report_binding(state):
+    # Judge receipts are appended after the reports have been blinded.
+    return _digest({"plan": state["plan"], "jobs": state["jobs"]})
+
+
 def build_packets(root, cases, state, *, rng=None):
     """Create independent, randomized graders' packets and a private key.
 
@@ -95,7 +100,21 @@ def build_packets(root, cases, state, *, rng=None):
         rng.shuffle(pairs)
         packets[judge] = {"instruction": _INSTRUCTION, "rubric": RUBRIC, "pairs": pairs}
         mappings[judge] = mapping
-    return packets, {"state": _digest(state), "mappings": mappings}
+    return packets, {"state": _report_binding(state), "mappings": mappings}
+
+
+def _judge_values(mapping, response):
+    if set(response) != set(mapping):
+        raise ValueError("Each judge must score each report exactly once")
+    values = {}
+    for identifier, criteria in response.items():
+        if set(criteria) != set(RUBRIC):
+            raise ValueError("Each report requires all four rubric scores")
+        scores = [_decimal(value) for value in criteria.values()]
+        if any(not 0 <= value <= 10 for value in scores):
+            raise ValueError("Rubric scores must be in [0, 10]")
+        values[identifier] = sum(scores) / len(scores)
+    return values
 
 
 def score_reports(key: dict, scores: dict, state: dict) -> dict:
@@ -110,20 +129,15 @@ def score_reports(key: dict, scores: dict, state: dict) -> dict:
     Raises:
         ValueError: If any judge, report, criterion, score or state binding is invalid.
     """
-    if key["state"] != _digest(state) or set(scores) != set(JUDGES) or set(key["mappings"]) != set(JUDGES):
+    if key["state"] != _report_binding(state) or set(scores) != set(JUDGES) or set(key["mappings"]) != set(JUDGES):
         raise ValueError("Two complete judge responses bound to this state are required")
     result = {job_id: [] for job_id in state["jobs"]}
     for judge in JUDGES:
         mapping = key["mappings"][judge]
-        if set(scores[judge]) != set(mapping) or sorted(mapping.values()) != sorted(result):
+        if sorted(mapping.values()) != sorted(result):
             raise ValueError("Each judge must score each report exactly once")
-        for identifier, criteria in scores[judge].items():
-            if set(criteria) != set(RUBRIC):
-                raise ValueError("Each report requires all four rubric scores")
-            values = [_decimal(value) for value in criteria.values()]
-            if any(not 0 <= value <= 10 for value in values):
-                raise ValueError("Rubric scores must be in [0, 10]")
-            result[mapping[identifier]].append(sum(values) / len(values))
+        for identifier, value in _judge_values(mapping, scores[judge]).items():
+            result[mapping[identifier]].append(value)
     return {job: sum(values) / len(values) for job, values in result.items()}
 
 

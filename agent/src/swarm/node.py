@@ -5,7 +5,8 @@ import json
 import logging
 import threading
 import time
-from dataclasses import replace
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, NamedTuple, Protocol
@@ -15,7 +16,7 @@ from src.config.schema import AgentConfig
 from src.config.accessor import get_env_config
 from src.data_gateway.guidance import DATA_ACCESS_POLICY
 from src.kernel.contracts import LLMResponse, RunLimits, Stop
-from src.agent.tools import BaseTool
+from src.agent.tools import BaseTool, ToolRegistry
 from src.kernel.progress import HeartbeatTimer
 from src.product.pacing import TurnPacing
 from src.product.identity.ledger import _RESOLVER_TOOL, agent_authored_request
@@ -48,6 +49,34 @@ class _CancellationSignal(Protocol):
     def is_set(self) -> bool: ...
 
     def wait(self, timeout: float | None = None) -> bool: ...
+
+
+@dataclass(frozen=True)
+class FrozenTools:
+    """Run-local bindings supplied by the trusted frozen-evidence caller.
+
+    Attributes:
+        tools: Read-only replay tools keyed by their registered names.
+        grounding: Dated market observations from the same evidence package.
+        prompt: Common user input to place before the preset instructions.
+    """
+
+    tools: Mapping[str, BaseTool]
+    grounding: dict[str, list[dict]]
+    prompt: str
+
+
+def _frozen_registry(registry: ToolRegistry, bindings: FrozenTools) -> ToolRegistry:
+    frozen = ToolRegistry(policy=registry.policy)
+    for name in registry.tool_names:
+        if name == "write_file":
+            # Keep the existing workspace-confined report delivery tool.
+            frozen.register(registry.get(name))
+        elif name not in {"bash", "read_url"} and (tool := bindings.tools.get(name)) is not None:
+            if tool.name != name or not tool.is_readonly:
+                raise ValueError(f"Invalid frozen tool binding: {name}")
+            frozen.register(tool)
+    return frozen
 
 
 def _default_max_iterations() -> int:
@@ -828,6 +857,7 @@ def run_node(
     agent_config: AgentConfig | None = None, cancel_event: _CancellationSignal | None = None,
     record_usage=None, resume: bool = False, *, policy: ToolPolicy,
     successful_reads: dict[tuple[str, str], str] | None = None,
+    frozen_tools: FrozenTools | None = None,
 ) -> WorkerResult:
     """Run one child turn and publish its task result.
 
@@ -846,6 +876,7 @@ def run_node(
         resume: Whether to replay the task's saved thread before running.
         policy: Tool policy applied when assembling the registry and model.
         successful_reads: Optional cache of successful read results that can be reused on retry.
+        frozen_tools: Optional offline evidence bindings scoped to this run.
 
     Returns:
         Worker result with status, available summary and artifacts, and any collected usage or error
@@ -905,10 +936,12 @@ def run_node(
     # A task's own tool list narrows its agent's whitelist (validated when the run was built).
     tool_names = task.effective_tools(agent_spec)
     registry = build_swarm_registry(
-        tool_names, policy=shell_policy, agent_config=agent_config,
-        include_shell_tools=include_shell_tools, skill_allowlist=agent_spec.skills or None,
+        tool_names, policy=shell_policy, agent_config=None if frozen_tools is not None else agent_config,
+        include_shell_tools=include_shell_tools and frozen_tools is None, skill_allowlist=agent_spec.skills or None,
         background_manager=background, background_scope=background.scope,
     )
+    if frozen_tools is not None:
+        registry = _frozen_registry(registry, frozen_tools)
     available = {name for name in tool_names if registry.get(name) is not None}
     for name in available:
         tool = registry.get(name)
@@ -940,6 +973,11 @@ def run_node(
     reports = {key: summary for key, summary in upstream_summaries.items()
                if not isinstance(task.input_from.get(key), dict)}
     data = upstream_data_message(reports, note, selected)
+    if frozen_tools is not None:
+        if data:
+            data["content"] = f"{frozen_tools.prompt}\n\n{data['content']}"
+        else:
+            prompt = f"{frozen_tools.prompt}\n\n{prompt}"
 
     resumed = _node_history(previous, run_dir)
     if resumed:

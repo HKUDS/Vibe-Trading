@@ -6,6 +6,7 @@ import json
 import random
 import re
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 
 import pytest
@@ -224,6 +225,25 @@ def test_pending_attempt_is_not_replayed_or_freed(experiment):
     assert not calls
 
 
+def test_resume_rejects_a_replaced_package_before_dispatching_the_second_arm(experiment):
+    root, cases = experiment
+    calls = []
+    assert run_wave(root, cases, {1: 8, 2: 100}, _runner(calls), **IDENTITY)["status"] == "budget_stopped"
+    case = cases[0]
+    (root / "evidence" / f"{case['id']}.json").unlink()
+
+    def changed_evidence(case):
+        evidence = _fixture_evidence(case)
+        evidence["facts"]["AAPL.US.close"]["value"] = "111"
+        evidence["tools"][0]["result"]["rows"][0] = "111"
+        return evidence
+
+    freeze(root, case, changed_evidence)
+    with pytest.raises(ValueError, match="Resume snapshot changed"):
+        run_wave(root, cases, {1: 100, 2: 100}, _runner(calls), **IDENTITY)
+    assert len(calls) == 1
+
+
 def test_reservation_breach_records_actual_usage_and_blocks_resume(experiment):
     root, cases = experiment
     calls = []
@@ -286,16 +306,204 @@ def test_audit_detects_bad_number_and_tool_call_even_if_wrapped(experiment, leak
     assert result["tool_leaks"] == ["unparsed_tool_call"]
 
 
-def test_cli_defaults_to_dry_run_and_blocks_confirmed(experiment, monkeypatch, capsys):
+def test_cli_defaults_to_full_plan_and_requires_online_coverage(experiment, monkeypatch, capsys):
     from evals.desk_ab.run_arms import main
 
     root, _ = experiment
     monkeypatch.setattr("sys.argv", ["run_arms", "offline"])
     main()
-    assert json.loads(capsys.readouterr().out)["mode"] == "dry-run"
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["mode"] == "dry-run"
+    assert plan["reservation_per_run"] == {"swarm": 12_000_000, "desk": 3_000_000, "judge": 1_000_000}
+    assert [(row["runs"], row["reserved_tokens"]) for row in plan["waves"]] == [
+        ({"swarm": 3, "desk": 3, "judge": 0}, 45_000_000),
+        ({"swarm": 3, "desk": 3, "judge": 2}, 47_000_000),
+    ]
+    assert plan["total_planned_tokens"] == 92_000_000 <= plan["global_token_limit"]
     assert not (root / "state.json").exists()
-    monkeypatch.setattr("sys.argv", ["run_arms", "offline", "--confirmed"])
+    monkeypatch.setattr("sys.argv", ["run_arms", "offline", "--confirmed", "--wave", "1"])
     with pytest.raises(SystemExit) as error:
         main()
     assert error.value.code == 2
-    assert "STOP" in capsys.readouterr().err
+    assert "requires public-market coverage" in capsys.readouterr().err
+    assert not (root / "state.json").exists()
+
+
+def test_okx_snapshot_requires_all_utc_hours_and_uses_final_close():
+    from evals.desk_ab.snapshot import market_evidence
+
+    case = next(case for case in load_plan()[0] if case["family"] == "crypto_research")
+    missing_hour = False
+
+    def hourly(**kwargs):
+        assert kwargs["source"] == "okx" and kwargs["interval"] == "1H"
+        assert kwargs["start_date"] == case["previous"] and kwargs["end_date"] == case["day"]
+        symbol = kwargs["codes"][0]
+        start = datetime.combine(datetime.fromisoformat(case["previous"]), time())
+        return {
+            "_provenance": {symbol: {"source": "okx"}},
+            symbol: [
+                {"trade_date": (start + timedelta(hours=hour)).isoformat(), "close": 1000 + hour}
+                for hour in range(48) if not missing_hour or hour != 24
+            ],
+        }
+
+    evidence = market_evidence(case, hourly)
+    assert evidence["facts"]["BTC-USDT.prior_close"]["value"] == "1023"
+    assert evidence["facts"]["BTC-USDT.close"]["value"] == "1047"
+    assert datetime.fromisoformat(evidence["facts"]["BTC-USDT.close"]["available_at"]) == datetime.fromisoformat(
+        case["cutoff"]
+    )
+    missing_hour = True
+    with pytest.raises(ValueError, match="missing BTC-USDT 1H bars"):
+        market_evidence(case, hourly)
+
+
+def test_equity_snapshot_reaches_raw_sina_reader_without_fallback(monkeypatch):
+    import pandas as pd
+
+    from backtest.loaders.sina_loader import DataLoader
+    from evals.desk_ab.snapshot import market_evidence
+
+    case = load_plan()[0][0]
+    requests = []
+
+    def recorded(self, codes, start_date, end_date, *, interval):
+        requests.append((codes[0], start_date, end_date, interval))
+        if codes == ["SPY.US"]:
+            return {}
+        frame = pd.DataFrame(
+            {"open": [100, 101], "high": [102, 103], "low": [98, 100], "close": [101, 102], "volume": [25, 50]},
+            index=pd.DatetimeIndex([start_date, end_date], name="trade_date"),
+        )
+        return {codes[0]: frame}
+
+    monkeypatch.setattr(DataLoader, "fetch", recorded)
+    with pytest.raises(ValueError, match="missing sina coverage or provenance for SPY.US"):
+        market_evidence(case)
+    assert requests == [(symbol, case["previous"], case["day"], "1D") for symbol in case["symbols"]]
+
+
+def test_run_level_accounting_charges_cached_input_and_counts_overrun(experiment):
+    from evals.desk_ab.live import _RunAccount
+
+    root, cases = experiment
+    cancelled = []
+    issued = []
+
+    def runner(arm, snapshot, prompt, meter):
+        issued.append(arm)
+        account = _RunAccount(meter, 10, [*IDENTITY.values(), "USD"], {
+            "input": "2", "cache_read": "0.5", "cache_write": "3", "output": "4",
+        })
+        account.bind_cancel(lambda: cancelled.append(arm))
+        account.record({
+            "input_tokens": 8, "output_tokens": 3, "total_tokens": 11,
+            "input_token_details": {"cache_read": 4, "cache_creation": 2},
+        })
+        account.finish()
+        pytest.fail("An overrun continued execution")
+
+    state = run_wave(root, cases, {1: 100, 2: 100}, runner, **IDENTITY)
+    assert state["status"] == "budget_breached"
+    assert cancelled == issued == ["swarm"]
+    assert state["usage"][0]["tokens"] == 11
+    assert Decimal(state["usage"][0]["paid"]) == Decimal("0.000024")
+
+
+def test_verified_tariff_required_and_cache_read_rate_loaded(tmp_path):
+    from evals.desk_ab.live import _prices
+
+    prices = tmp_path / "prices.yaml"
+    prices.write_text("currency: USD\nproviders: {}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="Missing verified tariff"):
+        _prices(prices, "provider", "model")
+    prices.write_text(
+        'currency: USD\nproviders: {provider: {model: {input: "2", cache_read: "0.25", output: "4"}}}\n',
+        encoding="utf-8",
+    )
+    assert _prices(prices, "provider", "model") == ("USD", {"input": "2", "cache_read": "0.25", "output": "4"})
+
+
+def test_real_entrypoints_send_the_same_first_question_bytes(tmp_path, monkeypatch):
+    from evals.desk_ab import live
+    from evals.desk_ab.recompute import report_instruction
+    from evals.desk_ab.run_arms import _run
+    from src.config.accessor import reset_env_config
+    from src.desk import model_client
+    from src.kernel.contracts import LLMResponse
+    from src.providers.settings import resolve_config
+    from src.swarm import node, runtime
+
+    settings = {
+        "LANGCHAIN_PROVIDER": "openai", "LANGCHAIN_MODEL_NAME": "desk-ab-test",
+        "OPENAI_API_KEY": "sk-fixture-only", "OPENAI_BASE_URL": "https://invalid.invalid/v1",
+    }
+    for key, value in settings.items():
+        monkeypatch.setenv(key, value)
+    reset_env_config()
+    monkeypatch.setattr(runtime, "_ensure_dotenv", lambda: None)
+    monkeypatch.setattr(live, "resolve_config", lambda: resolve_config(environment=settings))
+    monkeypatch.setattr(live, "_prices", lambda *args: ("USD", {"input": "1", "cache_read": "0.5", "output": "2"}))
+    case = load_plan()[0][0]
+    envelope = freeze(tmp_path, case, _fixture_evidence)
+    prompt = report_instruction(case)
+    observed = {"swarm": [], "desk": []}
+    judged = []
+    usage = {"input_tokens": 31, "output_tokens": 19, "total_tokens": 50}
+
+    def user(messages, arm):
+        content = next(message["content"] for message in messages if message["role"] == "user")
+        observed[arm].append(content.split("\n\n", 1)[0].encode("utf-8"))
+        return content
+
+    class ClassicTransport:
+        def stream_chat(self, messages, **kwargs):
+            user(messages, "swarm")
+            return LLMResponse(content=_report("swarm", envelope), usage_metadata=usage, finish_reason="stop")
+
+        def close(self):
+            pass
+
+    class DeskTransport:
+        def chat(self, messages, **kwargs):
+            content = user(messages, "desk")
+            ports = re.findall(r"(\w+) \(", content.split("## Output ports\n", 1)[1].split("\n", 1)[0])
+            outputs = {key: {"text": _report("desk", envelope), "evidence_ids": ["AAPL.US.close"]} for key in ports}
+            return LLMResponse(content=json.dumps({"outputs": outputs}), usage_metadata=usage)
+
+        def close(self):
+            pass
+
+    class JudgeTransport:
+        def chat(self, messages, **kwargs):
+            prompt = json.loads(messages[0]["content"])
+            judged.append(prompt)
+            result = _judge(prompt, baseline=8, penalty=0)
+            return LLMResponse(content=json.dumps(result), usage_metadata=usage)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(node, "ChatLLM", lambda **kwargs: ClassicTransport())
+    monkeypatch.setattr(model_client, "ChatLLM", lambda **kwargs: DeskTransport())
+    monkeypatch.setattr(live, "ChatLLM", lambda **kwargs: JudgeTransport())
+    try:
+        experiment = live.LiveExperiment(tmp_path, {"swarm": 12_000_000, "desk": 3_000_000, "judge": 1_000_000})
+        state = _run(
+            tmp_path, [case], {"1": 17_000_000}, experiment.run_arm, experiment.identity, 1,
+            live_binding=experiment.binding,
+        )
+        experiment.judge([case], state, 1)
+        experiment.judge([case], state, 1)
+    finally:
+        reset_env_config()
+    assert state["status"] == "complete"
+    assert observed["swarm"] and observed["desk"]
+    assert set(observed["swarm"] + observed["desk"]) == {prompt.encode("utf-8")}
+    assert case["question"].encode("utf-8") in observed["swarm"][0]
+    assert all(row["tokens"] > 0 and Decimal(row["paid"]) > 0 for row in state["usage"])
+    assert len(judged) == 2
+    assert [row["job"] for row in state["usage"][-2:]] == list(JUDGES)
+    assert [row["tokens"] for row in state["usage"][-2:]] == [50, 50]
+    assert (tmp_path / "judge_scores.json").is_file()

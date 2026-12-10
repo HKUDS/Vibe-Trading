@@ -1,0 +1,11 @@
+# Fill with the operator-verified tariff for the exact configured provider/model
+# before releasing a confirmed wave. Values are in USD per million tokens.
+# providers:
+#   provider-id:
+#     model-id:
+#       input: "..."
+#       cache_read: "..."
+#       cache_write: "..."  # required when provider usage includes cache creation
+#       output: "..."
+currency: USD
+providers: {}

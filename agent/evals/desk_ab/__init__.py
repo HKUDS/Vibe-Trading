@@ -1,1 +1,1 @@
-"""Offline tooling for the Desk versus classic Swarm experiment."""
+"""Tooling for the Desk versus classic Swarm experiment."""

@@ -6,7 +6,7 @@ import argparse
 from decimal import Decimal
 from pathlib import Path
 
-from .judge_pack import score_reports
+from .judge_pack import JUDGES, score_reports
 from .recompute import audit
 from .run_arms import ARMS
 from .snapshot import _decimal, _digest, _json, _read, load_plan, read_snapshot, run_path
@@ -45,6 +45,14 @@ def evaluate(root, cases, state, key=None, scores=None):
     usage = {}
     for receipt in state["usage"]:
         usage.setdefault(receipt["job"], []).append(receipt)
+    if state["mode"] == "confirmed" and scores is not None and scores != state.get("judge_scores"):
+        issues.append("Scores differ from the two recorded judge responses")
+    if state["mode"] == "confirmed" and any(
+        not any("tokens" in receipt and "paid" in receipt for receipt in usage.get(judge, ()))
+        or any("tokens" not in receipt for receipt in usage.get(judge, ()))
+        for judge in JUDGES
+    ):
+        issues.append("Missing accounted provider usage for the two judges")
 
     days = {}
     for case in cases:
@@ -101,6 +109,10 @@ def evaluate(root, cases, state, key=None, scores=None):
     return {
         "passed": not issues and all(row["passed"] for row in families.values()),
         "mode": state["mode"], "currency": state["identity"][2], "issues": issues, "tasks": families, "cases": days,
+        "tokens": sum(receipt.get("tokens", receipt.get("observed", {}).get("llm_usage", {}).get("total_tokens", 0))
+                      for receipt in state["usage"]),
+        "paid": str(sum(_decimal(amount) for receipt in state["usage"]
+                        if (amount := receipt.get("paid", receipt.get("observed", {}).get("paid"))) is not None)),
     }
 
 
@@ -113,8 +125,11 @@ def main() -> None:
     root = run_path(args.run_id)
     cases, _ = load_plan()
     state = _read(root / "state.json")
-    key = _read(root / "judge_private" / "key.json") if args.scores else None
-    result = evaluate(root, cases, state, key, _read(args.scores) if args.scores else None)
+    scores = args.scores
+    if scores is None and (root / "judge_scores.json").exists():
+        scores = root / "judge_scores.json"
+    key = _read(root / "judge_private" / "key.json") if scores else None
+    result = evaluate(root, cases, state, key, _read(scores) if scores else None)
     print(_json(result))
     raise SystemExit(0 if result["passed"] else 1)
 

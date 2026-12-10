@@ -2,15 +2,18 @@
 # agent/tests/fixtures/paper_trade/market/us_AAPL_sina.json (recorded market data).
 # Tuesdays one week apart use separate sessions. The UTC cutoff includes the
 # closed US and UTC crypto daily bars and excludes the next crypto daily bar.
-# SPY and OKX coverage is pending verification from the local point-in-time export.
+# SPY and OKX coverage must pass the live read-only snapshot preflight.
 budget:
-  wave_limits: {1: 42000000, 2: 42000000}
+  wave_limits: {1: 45000000, 2: 55000000}
+  run_reservations: {swarm: 12000000, desk: 3000000, judge: 1000000}
 dates:
   - {day: "2026-10-06", previous: "2026-10-05", cutoff: "2026-10-07T00:00:00Z", wave: 1}
   - {day: "2026-10-13", previous: "2026-10-12", cutoff: "2026-10-14T00:00:00Z", wave: 2}
 tasks:
   equity_research:
     preset: equity_research_team
+    market_source: sina
+    source_interval: 1D
     symbols: [AAPL.US, SPY.US]
     variables:
       market: US equities
@@ -22,6 +25,8 @@ tasks:
       aapl_vs_spy: {unit: pp, operation: relative_return, facts: [AAPL.US.close, AAPL.US.prior_close, SPY.US.close, SPY.US.prior_close], tolerance: "0.005"}
   investment_committee:
     preset: investment_committee
+    market_source: sina
+    source_interval: 1D
     symbols: [AAPL.US]
     variables: {target: AAPL.US, market: US equities}
     question: Present the bull and bear case for AAPL.US on the assigned historical close. Give a committee decision, a review trigger and an explicit condition for reversing the decision.
@@ -30,6 +35,8 @@ tasks:
       aapl_return: {unit: "%", operation: return, facts: [AAPL.US.close, AAPL.US.prior_close], tolerance: "0.005"}
   crypto_research:
     preset: crypto_research_lab
+    market_source: okx
+    source_interval: 1H
     symbols: [BTC-USDT, ETH-USDT]
     variables: {target: BTC-USDT, timeframe: daily}
     question: Compare OKX spot BTC-USDT with ETH-USDT on the assigned UTC close. Explain relative strength, risks and invalidation conditions.

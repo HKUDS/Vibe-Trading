@@ -44,10 +44,11 @@ def report_instruction(case: dict) -> str:
     )
     return (
         f"{case['question']}\nHistorical session: {case['day']}. Evidence cutoff: {case['cutoff']}. "
-        "Use only frozen evidence and explain limitations. Include these figures in a fenced figures "
+        "Use only frozen evidence and explain limitations. In the final report, include these figures in a fenced figures "
         "block, one line per metric: value with unit | observed or derived | explanation | metric_id. "
         f"Include each metric exactly once: {metrics}. Declare any other measured figures too. "
-        "For other figures use the frozen fact ID, or mark an original proposed threshold as proposed."
+        "For other figures use the frozen fact ID, or mark an original proposed threshold as proposed. "
+        "Intermediate notes should cite the evidence without emitting a figures block."
     )
 
 

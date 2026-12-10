@@ -1,4 +1,4 @@
-"""Schedule the offline A/B rehearsal and account for per-attempt model usage."""
+"""Schedule the Desk A/B experiment and account for its wave and run budgets."""
 
 from __future__ import annotations
 
@@ -8,8 +8,12 @@ import time
 from threading import Lock
 from typing import Protocol
 
+import yaml
+
 from .recompute import report_instruction
-from .snapshot import _decimal, _digest, _json, _read, _write, load_plan, read_snapshot, run_path
+from .snapshot import (
+    ONLINE_ACQUISITION, TASKS_PATH, _decimal, _digest, _json, _read, _write, load_plan, read_snapshot, run_path,
+)
 
 
 GLOBAL_TOKEN_LIMIT = 100_000_000
@@ -38,7 +42,7 @@ class ArmRunner(Protocol):
 
 
 class UsageMeter:
-    """Persist request reservations and usage before allowing the next attempt."""
+    """Persist token reservations and their usage before admitting more work."""
 
     def __init__(self, path, state, job, wave):
         self._path = path
@@ -48,7 +52,7 @@ class UsageMeter:
         self._lock = Lock()
 
     def reserve(self, maximum: int) -> int:
-        """Reserve the full maximum token charge for one physical attempt.
+        """Reserve the maximum token charge for a scheduled job.
 
         Args:
             maximum: Conservative input plus maximum output, including reasoning.
@@ -123,6 +127,23 @@ class UsageMeter:
             if breached:
                 raise BudgetStop("Actual tokens exceeded reservation")
 
+    def observe(self, reservation: int, llm_usage: dict, *, paid: str | None, currency: str) -> None:
+        """Persist progress while retaining the whole reservation until final accounting.
+
+        Args:
+            reservation: ID returned by reserve.
+            llm_usage: Cumulative provider-reported usage observed for this job.
+            paid: Charge attributable to the usage observed so far, if priced.
+            currency: Experiment ledger currency.
+        """
+        with self._lock:
+            row = self._state["usage"][reservation]
+            row["observed"] = {"llm_usage": llm_usage, "paid": paid, "currency": currency}
+            if llm_usage["total_tokens"] > row["reserved"]:
+                self._state["status"] = "budget_breached"
+                self._state["budget_stop"] = {"job": self._job, "scope": "reservation", "attempt": reservation}
+            _write(self._path, self._state)
+
 
 def run_wave(root, cases, wave_limits, runner: ArmRunner, *, provider, model, currency="USD", wave=None):
     """Run or resume a zero-token rehearsal through injected scripted arms.
@@ -155,13 +176,18 @@ def run_wave(root, cases, wave_limits, runner: ArmRunner, *, provider, model, cu
         return _run(root, cases, limits, runner, [provider, model, currency], wave)
 
 
-def _run(root, cases, limits, runner, identity, wave):
+def _run(root, cases, limits, runner, identity, wave, *, live_binding=None):
     path = root / "state.json"
+    mode = "confirmed" if live_binding is not None else "dry-run"
     state = _read(path) if path.exists() else {
-        "mode": "dry-run", "identity": identity, "plan": _digest(cases),
+        "mode": mode, "identity": identity, "plan": _digest(cases),
         "status": "pending", "jobs": {}, "usage": [],
     }
-    if (state["mode"], state["identity"], state["plan"]) != ("dry-run", identity, _digest(cases)):
+    if live_binding is not None and not path.exists():
+        state["live_binding"] = live_binding
+    if (state["mode"], state["identity"], state["plan"], state.get("live_binding")) != (
+        mode, identity, _digest(cases), live_binding,
+    ):
         raise ValueError("Resume requires the same experiment mode, model and preregistration")
     if state["status"] == "budget_breached":
         return state
@@ -181,24 +207,25 @@ def _run(root, cases, limits, runner, identity, wave):
         for arm in arms:
             job_id = f"{case['id']}/{arm}"
             job = state["jobs"].get(job_id, {})
-            if job.get("status") == "complete":
-                continue
-            if wave is not None and case["wave"] < wave:
+            complete = job.get("status") == "complete"
+            if not complete and wave is not None and case["wave"] < wave:
                 state["status"] = "awaiting_prior_wave"
                 _write(path, state)
                 return state
             try:
                 snapshot = read_snapshot(root, case)
+                if job and job["snapshot"] != snapshot["sha256"]:
+                    raise ValueError(f"Resume snapshot changed for {job_id}")
             except (OSError, ValueError, KeyError, TypeError):
                 state["status"] = "invalid_snapshot"
                 _write(path, state)
                 raise
+            if complete:
+                continue
             job = state["jobs"].setdefault(job_id, {
                 "case": case["id"], "arm": arm, "wave": case["wave"], "snapshot": snapshot["sha256"],
                 "attempts": 0, "elapsed_seconds": 0,
             })
-            if job["snapshot"] != snapshot["sha256"]:
-                raise ValueError(f"Resume snapshot changed for {job_id}")
             job["attempts"] += 1
             job["status"] = "running"
             _write(path, state)
@@ -218,6 +245,9 @@ def _run(root, cases, limits, runner, identity, wave):
                 job["status"] = state["status"]
                 return state
             except Exception:
+                if state["status"] == "budget_breached":
+                    job["status"] = "budget_breached"
+                    return state
                 state["status"] = "failed"
                 job["status"] = "failed"
                 raise
@@ -232,8 +262,43 @@ def _run(root, cases, limits, runner, identity, wave):
     return state
 
 
+def _live_plan(cases, limits):
+    reservations = yaml.safe_load(TASKS_PATH.read_text(encoding="utf-8"))["budget"]["run_reservations"]
+    if set(reservations) != {*ARMS, "judge"} or any(type(n) is not int or n <= 0 for n in reservations.values()):
+        raise ValueError("Invalid run reservations")
+    waves = []
+    for number, cap in limits.items():
+        case_count = sum(case["wave"] == number for case in cases)
+        runs = dict.fromkeys(ARMS, case_count)
+        runs["judge"] = 2 if number == max(limits) else 0
+        planned = sum(runs[key] * reservations[key] for key in runs)
+        waves.append({"wave": number, "runs": runs, "reserved_tokens": planned, "token_limit": cap})
+    total = sum(wave["reserved_tokens"] for wave in waves)
+    if total > GLOBAL_TOKEN_LIMIT:
+        raise ValueError("Scheduled reservations exceed the experiment token limit")
+    return reservations, waves, total
+
+
+def _confirmed(root, cases, limits, wave, reservations):
+    from .live import LiveExperiment
+
+    # Never start an arm until coverage for both dates and every case is verified.
+    for case in cases:
+        snapshot = read_snapshot(root, case)
+        if snapshot["evidence"].get("acquisition") != ONLINE_ACQUISITION:
+            raise ValueError(f"{case['id']} requires public-market coverage from snapshot --online")
+    live = LiveExperiment(root, reservations)
+    caps = {str(number): limit for number, limit in limits.items()}
+    with (root / "run.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        state = _run(root, cases, caps, live.run_arm, live.identity, wave, live_binding=live.binding)
+        if wave == max(limits) and state["status"] == "complete":
+            live.judge(cases, state, wave)
+        return state
+
+
 def main() -> None:
-    """Print the offline run plan or identify the confirmed-run blocker."""
+    """Print the full plan or release one confirmed wave over frozen evidence."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_id")
     mode = parser.add_mutually_exclusive_group()
@@ -249,11 +314,22 @@ def main() -> None:
         if args.wave is None or not 0 < args.wave_limit <= GLOBAL_TOKEN_LIMIT:
             parser.error("--wave-limit requires a wave and a valid per-wave cap")
         limits[args.wave] = args.wave_limit
-    if args.confirmed:
-        parser.exit(2, "STOP: confirmed runs require frozen Swarm injection, pre-dispatch budget and billing adapters\n")
+    try:
+        reservations, waves, total = _live_plan(cases, limits)
+        if args.confirmed:
+            if args.wave is None:
+                parser.error("--confirmed requires an explicit --wave")
+            state = _confirmed(run_path(args.run_id), cases, limits, args.wave, reservations)
+            print(_json({"mode": state["mode"], "status": state["status"], "wave": args.wave}))
+            if state["status"] not in {"complete", "wave_complete"}:
+                raise SystemExit(2)
+            return
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        parser.exit(2, f"STOP: {exc}\n")
     print(_json({
         "mode": "dry-run", "root": str(run_path(args.run_id)), "global_token_limit": GLOBAL_TOKEN_LIMIT,
         "wave_limits": limits, "cases": [case["id"] for case in cases if args.wave in (None, case["wave"])],
+        "reservation_per_run": reservations, "waves": waves, "total_planned_tokens": total,
     }))
 
 

@@ -1,4 +1,4 @@
-"""Freeze locally supplied point-in-time evidence and replay exact tool requests."""
+"""Freeze historical evidence and replay exact tool requests."""
 
 from __future__ import annotations
 
@@ -11,12 +11,15 @@ import re
 import tempfile
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
+from functools import cache
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import yaml
 
 
 TASKS_PATH = Path(__file__).with_name("tasks.yaml")
+ONLINE_ACQUISITION = "public-market-tool"
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
 
@@ -103,6 +106,7 @@ def _tool_key(name, arguments):
 def _validate(case, evidence):
     cutoff = _time(case["cutoff"])
     required = {fact for metric in case["metrics"].values() for fact in metric["facts"]}
+    required.update(f"{symbol}.{field}" for symbol in case["symbols"] for field in ("close", "prior_close"))
     facts = evidence["facts"]
     if missing := required - facts.keys():
         raise ValueError(f"Missing frozen facts for {case['id']}: {sorted(missing)}")
@@ -197,18 +201,155 @@ def tool_result(snapshot: dict, name: str, arguments: dict):
     raise KeyError(f"No frozen receipt for tool {name}")
 
 
+def _public_bars(**arguments):
+    from backtest.loaders.base import NoAvailableSourceError
+    from backtest.loaders.okx import DataLoader as OKXLoader
+    from backtest.loaders.sina_loader import DataLoader as SinaLoader
+    from src.config.accessor import get_env_config
+    from src.product.tool_policy import ToolPolicy
+    from src.tools.market_data_tool import MarketDataTool
+
+    policy = ToolPolicy.from_config(get_env_config())
+    allowed, reason, arguments = policy("get_market_data", arguments)
+    if not allowed:
+        raise ValueError(f"Market data policy refused snapshot acquisition: {reason}")
+    source = arguments["source"]
+    loader = {SinaLoader.name: SinaLoader, OKXLoader.name: OKXLoader}[source]
+
+    def pinned_loader(requested):
+        if requested != source:
+            raise NoAvailableSourceError(f"Snapshot source pinned to {source}")
+        return loader
+
+    return json.loads(MarketDataTool(roots=policy.file_roots).execute(**arguments, loader_resolver=pinned_loader))
+
+
+def market_evidence(case: dict, fetch=_public_bars) -> dict:
+    """Collect the registered closes from the repository's public research reader.
+
+    Args:
+        case: Resolved case with the two locked dates, source and interval.
+        fetch: Read-only market data callable, injectable for offline validation.
+    Returns:
+        Facts and replay receipts restricted to the case's two session closes.
+    Raises:
+        ValueError: If the requested source, rows, identity or cutoff coverage differs.
+    """
+    facts, tools = {}, []
+    source, interval = case["market_source"], case["source_interval"]
+    for symbol in case["symbols"]:
+        crypto = symbol.endswith("-USDT")
+        if (source, interval) != (("okx", "1H") if crypto else ("sina", "1D")):
+            raise ValueError(f"{case['id']}: unsupported close convention for {source} {interval}")
+        request = {
+            "codes": [symbol], "start_date": case["previous"], "end_date": case["day"],
+            "source": source, "interval": interval, "max_rows": 0, "export_csv": False,
+        }
+        if not crypto:
+            request["adjustment"] = "raw"
+        response = fetch(**request)
+        provenance = response.get("_provenance", {}).get(symbol, {})
+        rows = response.get(symbol)
+        unit = "USDT" if crypto else "USD"
+        if (response.get("status") == "error" or response.get("_unresolved")
+                or provenance.get("source") != source or provenance.get("fallback_used")
+                or provenance.get("resolved_symbol", symbol) != symbol
+                or provenance.get("quote_currency", unit if crypto else None) != unit
+                or not crypto and provenance.get("adjustment") != "raw"
+                or not isinstance(rows, list)):
+            raise ValueError(f"{case['id']}: missing {source} coverage or provenance for {symbol}")
+        by_time = {}
+        for row in rows:
+            stamp = datetime.fromisoformat(row["trade_date"])
+            if crypto:
+                # OKX loader preserves UTC values after dropping timezone metadata.
+                stamp = stamp.replace(tzinfo=timezone.utc) if stamp.tzinfo is None else stamp.astimezone(timezone.utc)
+                value = _decimal(row["close"])
+            else:
+                stamp = stamp.date()
+                value = _decimal(row["close"])
+            if stamp in by_time or value <= 0:
+                raise ValueError(f"{case['id']}: duplicate or invalid {symbol} bar at {stamp}")
+            by_time[stamp] = value
+        retrieved_at = datetime.now(timezone.utc).isoformat()
+        refs = []
+        for date_key, field in (("previous", "prior_close"), ("day", "close")):
+            day = date.fromisoformat(case[date_key])
+            if crypto:
+                start = datetime.combine(day, time.min, tzinfo=timezone.utc)
+                expected = [start + timedelta(hours=hour) for hour in range(24)]
+                bar = expected[-1]
+                close_time = start + timedelta(days=1)
+            else:
+                expected = [day]
+                bar = day
+                close_time = datetime.combine(day, time(16), tzinfo=ZoneInfo("America/New_York"))
+            if missing := [str(stamp) for stamp in expected if stamp not in by_time]:
+                raise ValueError(f"{case['id']}: missing {symbol} {interval} bars {', '.join(missing)}")
+            identifier = f"{symbol}.{field}"
+            refs.append(identifier)
+            facts[identifier] = {
+                "value": str(by_time[bar]), "date": day.isoformat(), "unit": unit, "source": source,
+                "locator": f"get_market_data/{source}/{symbol}/{interval}/{bar.isoformat()}/close",
+                "observed_at": close_time.isoformat(), "available_at": close_time.isoformat(),
+                "retrieved_at": retrieved_at, "adjustment": provenance.get("adjustment"),
+            }
+        tools.append({
+            "name": "search_symbol", "arguments": {"query": symbol}, "available_at": case["cutoff"],
+            "fact_ids": refs, "result": {"ok": True, "data": {"query": symbol, "candidates": [
+                {"symbol": symbol, "market": "crypto" if crypto else "us_equity",
+                 "currency": unit, "source": [source]},
+            ]}},
+        })
+    # Replay the two certified closes per requested listing, without exposing
+    # any auxiliary bars from the acquisition request.
+    symbol_groups = [(symbol,) for symbol in case["symbols"]] + [tuple(case["symbols"])]
+    for symbols in dict.fromkeys(symbol_groups):
+        refs = [f"{symbol}.{field}" for symbol in symbols for field in ("prior_close", "close")]
+        tools.append({
+            "name": "get_market_data", "available_at": case["cutoff"], "fact_ids": refs,
+            "arguments": {"codes": list(symbols), "start_date": case["previous"], "end_date": case["day"]},
+            "result": {symbol: [
+                {"evidence_id": identifier, "trade_date": facts[identifier]["date"],
+                 "close": facts[identifier]["value"], "currency": facts[identifier]["unit"],
+                 "source": facts[identifier]["source"]}
+                for identifier in refs if identifier.rsplit(".", 1)[0] == symbol
+            ] for symbol in symbols},
+        })
+    return {"acquisition": ONLINE_ACQUISITION, "facts": facts, "tools": tools}
+
+
 def main() -> None:
-    """Freeze cases from a local JSON export keyed by case ID."""
+    """Freeze cases from an export or the explicitly enabled public reader."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_id")
-    parser.add_argument("--source", required=True, type=Path, help="Local facts and tools export keyed by case ID")
+    acquisition = parser.add_mutually_exclusive_group(required=True)
+    acquisition.add_argument("--source", type=Path, help="Local facts and tools export keyed by case ID")
+    acquisition.add_argument("--online", action="store_true", help="Fetch the locked dates with the public market tool")
     args = parser.parse_args()
     cases, _ = load_plan()
     root = run_path(args.run_id)
-    source = _read(args.source)
-    for case in cases:
-        envelope = freeze(root, case, lambda requested: source[requested["id"]])
-        print(case["id"], envelope["sha256"])
+    @cache
+    def fetch(arguments):
+        return _public_bars(**json.loads(arguments))
+
+    if args.online:
+        def collect(case):
+            return market_evidence(case, lambda **arguments: fetch(_json(arguments)))
+    else:
+        source = _read(args.source)
+
+        def collect(case):
+            return {key: value for key, value in source[case["id"]].items() if key != "acquisition"}
+
+    try:
+        for case in cases:
+            envelope = freeze(root, case, collect)
+            if args.online and envelope["evidence"].get("acquisition") != ONLINE_ACQUISITION:
+                raise ValueError(f"{case['id']} already has a local export; use a fresh experiment ID")
+            print(case["id"], envelope["sha256"])
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        parser.exit(2, f"STOP: snapshot coverage failed: {exc}\n")
 
 
 if __name__ == "__main__":
