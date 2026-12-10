@@ -3083,11 +3083,12 @@ for _mirrored_cls in _mirrored_tool_classes():
 # ---------------------------------------------------------------------------
 
 
-def _get_swarm_store():
+def _get_swarm_store(*, create: bool = True):
     from src.swarm.store import SwarmStore, swarm_runs_root
 
     swarm_dir = swarm_runs_root()
-    swarm_dir.mkdir(parents=True, exist_ok=True)
+    if create:
+        swarm_dir.mkdir(parents=True, exist_ok=True)
     return SwarmStore(base_dir=swarm_dir)
 
 
@@ -3168,19 +3169,23 @@ def get_swarm_status(run_id: str) -> str:
     """Get the current status of a swarm run.
 
     Returns status, task progress, token usage, and an ``is_stale`` flag for
-    the specified run. Use this to poll a long-running swarm without blocking.
+    the specified run. Use this to poll a long-running swarm without blocking
+    or writing to its record.
 
     Args:
         run_id: The run ID returned by run_swarm.
+
+    Returns:
+        JSON run status or an error object.
     """
-    store = _get_swarm_store()
+    store = _get_swarm_store(create=False)
     try:
         run = store.load_run(run_id)
     except ValueError as exc:
         return json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False)
     if run is None:
         return json.dumps({"status": "error", "error": f"Run {run_id} not found"}, ensure_ascii=False)
-    reconciled = store.reconcile_run(run, write=True)
+    reconciled = store.reconcile_run(run, write=False)
     return json.dumps(
         _run_to_dict(reconciled, is_stale=store.is_run_stale(reconciled)),
         ensure_ascii=False,
@@ -3192,22 +3197,23 @@ def get_swarm_status(run_id: str) -> str:
 def get_run_result(run_id: str) -> str:
     """Get the final report and task summaries of a swarm run.
 
-    Reconciles the run on read: an orphaned ``running`` run whose host
-    process exited will be transitioned to its real terminal status
-    (``completed`` / ``failed`` / ``cancelled`` derived from the task
-    statuses), so the caller never sees a permanent zombie.
+    Derives the terminal status of an orphaned ``running`` run from its task
+    statuses and liveness, without writing the result back to disk.
 
     Args:
         run_id: The run ID returned by run_swarm.
+
+    Returns:
+        JSON run result with a ``ready`` flag, or an error object.
     """
-    store = _get_swarm_store()
+    store = _get_swarm_store(create=False)
     try:
         run = store.load_run(run_id)
     except ValueError as exc:
         return json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False)
     if run is None:
         return json.dumps({"status": "error", "error": f"Run {run_id} not found"}, ensure_ascii=False)
-    reconciled = store.reconcile_run(run, write=True)
+    reconciled = store.reconcile_run(run, write=False)
     payload = _run_to_dict(reconciled, is_stale=store.is_run_stale(reconciled))
     payload["ready"] = payload["status"] in {"completed", "failed", "cancelled"}
     return json.dumps(payload, ensure_ascii=False, indent=2)
@@ -3217,11 +3223,14 @@ def get_run_result(run_id: str) -> str:
 def list_runs(limit: int = 20) -> str:
     """List recent swarm runs sorted by creation time (newest first).
 
-    Each row includes task counts and an ``is_stale`` flag so callers can
-    spot abandoned runs without a follow-up status call.
+    Each row includes reconciled status, task counts, and an ``is_stale`` flag.
+    Listing leaves the run records unchanged.
 
     Args:
         limit: Maximum number of runs to return (default 20).
+
+    Returns:
+        JSON array of run summaries.
     """
     from src.swarm.models import (
         public_model_metadata,
@@ -3229,14 +3238,11 @@ def list_runs(limit: int = 20) -> str:
         public_reasoning_effort,
     )
 
-    store = _get_swarm_store()
+    store = _get_swarm_store(create=False)
     runs = store.list_runs(limit=limit)
     items = []
     for run in runs:
-        # write=True so a zombie listed alongside live runs gets finalized;
-        # the cost is bounded by ``limit`` (default 20) and most rows are
-        # already terminal — reconcile is a no-op for those.
-        reconciled = store.reconcile_run(run, write=True)
+        reconciled = store.reconcile_run(run, write=False)
         counts = {"total": len(reconciled.tasks)}
         for t in reconciled.tasks:
             counts[t.status.value] = counts.get(t.status.value, 0) + 1

@@ -8,10 +8,13 @@ still-``running`` run must be refused so we never fork an active run.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+
+import pytest
 
 import mcp_server
 import src.swarm.runtime as rt
+import src.swarm.store as store_mod
 from src.config.accessor import get_env_config
 from src.product.tool_policy import ToolPolicy
 from src.swarm.models import RunStatus, SwarmAgentSpec, SwarmRun, SwarmTask, TaskStatus
@@ -66,11 +69,14 @@ def test_retry_run_refuses_running_run(tmp_path, monkeypatch):
     assert "running" in payload["error"].lower()
 
 
-def test_retry_run_relaunches_failed_run_with_same_preset(tmp_path, monkeypatch):
-    store = SwarmStore(base_dir=tmp_path)
-    original = _make_run("r-failed", RunStatus.failed)
+@pytest.mark.parametrize("stale", [False, True], ids=["failed", "stale"])
+def test_retry_run_relaunches_failed_run_with_same_preset(tmp_path, monkeypatch, stale):
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path / "runtime"))
+    store = SwarmStore(base_dir=store_mod.swarm_runs_root())
+    original = _make_run("r-original", RunStatus.running if stale else RunStatus.failed)
+    if stale:
+        original.created_at = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
     store.create_run(original)
-    monkeypatch.setattr(mcp_server, "_get_swarm_store", lambda: store)
 
     captured: dict[str, object] = {}
 
@@ -87,7 +93,7 @@ def test_retry_run_relaunches_failed_run_with_same_preset(tmp_path, monkeypatch)
 
     monkeypatch.setattr(rt.SwarmRuntime, "start_run", fake_start_run)
 
-    payload = json.loads(mcp_server.retry_run("r-failed"))
+    payload = json.loads(mcp_server.retry_run(original.id))
 
     # Same preset + user_vars carried over from the original run.
     assert captured["preset_name"] == "demo"
@@ -95,6 +101,10 @@ def test_retry_run_relaunches_failed_run_with_same_preset(tmp_path, monkeypatch)
     # A fresh run id is returned, not the original.
     assert payload["run_id"] == "r-retry"
     assert payload["status"] == "running"
+    assert store.load_run("r-retry").status == RunStatus.running
+    if stale:
+        assert store.load_run(original.id).status == RunStatus.failed
+        assert [event.type for event in store.read_events(original.id)] == ["run_reaped"]
 
 
 def test_retry_run_default_resume_passes_no_resume_from(tmp_path, monkeypatch):

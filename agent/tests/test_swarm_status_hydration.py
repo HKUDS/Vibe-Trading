@@ -3,7 +3,7 @@
 Coverage map:
 
 1. ``hydrate_run`` merges live ``tasks/*.json`` and stays side-effect-free.
-2. ``get_swarm_status`` surfaces both live progress and an ``is_stale`` flag.
+2. MCP history reads surface live progress and recovered terminal status.
 3. ``run_swarm`` supports ``start_only`` and never returns "error" for a
    long-running budget — instead it returns the ``run_id`` so callers
    (or the caller's MCP client, via progress notifications) can pick up.
@@ -26,6 +26,7 @@ import asyncio
 import json
 import os
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -123,7 +124,7 @@ def test_get_swarm_status_surfaces_live_progress(tmp_path, monkeypatch):
         run.id,
         SwarmEvent(type="task_started", data={}, timestamp=_iso(datetime.now(timezone.utc))),
     )
-    monkeypatch.setattr(mcp_server, "_get_swarm_store", lambda: store)
+    monkeypatch.setattr(store_mod, "swarm_runs_root", lambda: store.base_dir)
 
     payload = json.loads(mcp_server.get_swarm_status(run.id))
 
@@ -140,7 +141,7 @@ def test_get_swarm_status_surfaces_llm_request_metadata(tmp_path, monkeypatch):
     run.reasoning_effort = "max"
     run.use_responses_api = True
     store.create_run(run)
-    monkeypatch.setattr(mcp_server, "_get_swarm_store", lambda: store)
+    monkeypatch.setattr(store_mod, "swarm_runs_root", lambda: store.base_dir)
 
     payload = json.loads(mcp_server.get_swarm_status(run.id))
 
@@ -171,7 +172,7 @@ def test_get_swarm_status_redacts_non_public_llm_model_metadata(
     run.model = model
     run.reasoning_effort = "max"
     store.create_run(run)
-    monkeypatch.setattr(mcp_server, "_get_swarm_store", lambda: store)
+    monkeypatch.setattr(store_mod, "swarm_runs_root", lambda: store.base_dir)
 
     payload = json.loads(mcp_server.get_swarm_status(run.id))
 
@@ -185,7 +186,7 @@ def test_get_swarm_status_redacts_url_shaped_provider_metadata(tmp_path, monkeyp
     run = _base_run()
     run.provider = "https://provider.example/path?session=private"
     store.create_run(run)
-    monkeypatch.setattr(mcp_server, "_get_swarm_store", lambda: store)
+    monkeypatch.setattr(store_mod, "swarm_runs_root", lambda: store.base_dir)
 
     payload = json.loads(mcp_server.get_swarm_status(run.id))
 
@@ -211,7 +212,7 @@ def test_get_swarm_status_redacts_non_public_provider_metadata(tmp_path, monkeyp
     run = _base_run()
     run.provider = provider
     store.create_run(run)
-    monkeypatch.setattr(mcp_server, "_get_swarm_store", lambda: store)
+    monkeypatch.setattr(store_mod, "swarm_runs_root", lambda: store.base_dir)
 
     payload = json.loads(mcp_server.get_swarm_status(run.id))
 
@@ -240,7 +241,7 @@ def test_list_runs_redacts_endpoint_like_model_metadata(tmp_path, monkeypatch, m
     run.provider = "openai"
     run.model = model
     store.create_run(run)
-    monkeypatch.setattr(mcp_server, "_get_swarm_store", lambda: store)
+    monkeypatch.setattr(store_mod, "swarm_runs_root", lambda: store.base_dir)
 
     payload = json.loads(mcp_server.list_runs())
 
@@ -252,7 +253,7 @@ def test_get_swarm_status_redacts_control_character_model_metadata(tmp_path, mon
     run = _base_run()
     run.model = "model\x00must-not-be-returned"
     store.create_run(run)
-    monkeypatch.setattr(mcp_server, "_get_swarm_store", lambda: store)
+    monkeypatch.setattr(store_mod, "swarm_runs_root", lambda: store.base_dir)
 
     payload = json.loads(mcp_server.get_swarm_status(run.id))
 
@@ -266,7 +267,7 @@ def test_list_runs_redacts_sensitive_llm_request_metadata(tmp_path, monkeypatch)
     run.model = "api_key=must-not-be-returned"
     run.reasoning_effort = "max"
     store.create_run(run)
-    monkeypatch.setattr(mcp_server, "_get_swarm_store", lambda: store)
+    monkeypatch.setattr(store_mod, "swarm_runs_root", lambda: store.base_dir)
 
     payload = json.loads(mcp_server.list_runs())
 
@@ -283,7 +284,7 @@ def test_list_runs_surfaces_llm_request_metadata(tmp_path, monkeypatch):
     run.reasoning_effort = "max"
     run.use_responses_api = False
     store.create_run(run)
-    monkeypatch.setattr(mcp_server, "_get_swarm_store", lambda: store)
+    monkeypatch.setattr(store_mod, "swarm_runs_root", lambda: store.base_dir)
 
     payload = json.loads(mcp_server.list_runs())
 
@@ -291,13 +292,6 @@ def test_list_runs_surfaces_llm_request_metadata(tmp_path, monkeypatch):
     assert payload[0]["model"] == "reasoning-model"
     assert payload[0]["reasoning_effort"] == "max"
     assert payload[0]["use_responses_api"] is False
-
-
-# ``test_get_swarm_status_flags_silent_run_as_stale`` from v2 was removed in
-# v3 — read paths now auto-reconcile, so a zombie surfaces as ``status=failed``
-# immediately (see ``test_get_swarm_status_auto_recovers_zombie`` below). The
-# ``is_stale`` field remains for the rare transient case where reconciliation
-# hasn't yet run, but is no longer a stable observable on a stale zombie.
 
 
 # ---------------------------------------------------------------------------
@@ -482,12 +476,14 @@ def test_reap_stale_runs_mcp_tool(tmp_path, monkeypatch):
             timestamp=_iso(datetime.now(timezone.utc) - timedelta(hours=1)),
         ),
     )
-    monkeypatch.setattr(mcp_server, "_get_swarm_store", lambda: store)
+    monkeypatch.setattr(store_mod, "swarm_runs_root", lambda: store.base_dir)
 
     payload = json.loads(mcp_server.reap_stale_runs())
 
     assert payload == {"reaped": ["r-tool"]}
     assert store.load_run(run.id).status == RunStatus.failed
+    assert TaskStore(store.run_dir(run.id)).load_task(run.tasks[0].id).status == TaskStatus.failed
+    assert [event.type for event in store.read_events(run.id)] == ["task_started", "run_reaped"]
 
 
 # ---------------------------------------------------------------------------
@@ -671,18 +667,33 @@ def test_compute_stale_threshold_obeys_heartbeat_floor(tmp_path, monkeypatch):
     assert threshold == 60.0, f"expected 60s heartbeat floor, got {threshold}"
 
 
-def test_get_swarm_status_auto_recovers_zombie(tmp_path, monkeypatch):
-    """End-to-end: query a zombie via MCP and the second call sees terminal
-    status — not just ``running + is_stale=true``. This is the user-visible
-    fix for the core #132 symptom."""
-    store = SwarmStore(base_dir=tmp_path)
+@pytest.mark.parametrize("tool_name", ["get_swarm_status", "get_run_result", "list_runs"])
+@pytest.mark.parametrize(
+    ("task_status", "expected_status"),
+    [
+        (TaskStatus.in_progress, "failed"),
+        (TaskStatus.completed, "completed"),
+        (None, "failed"),
+    ],
+    ids=["stale", "finished-tasks", "no-task-directory"],
+)
+def test_mcp_history_projects_terminal_status_without_writing(
+    tmp_path, monkeypatch, tool_name, task_status, expected_status
+):
+    """Recover the visible status and preserve each file and directory."""
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path / "runtime"))
+    store = SwarmStore(base_dir=store_mod.swarm_runs_root())
     run = _base_run("r-zombie", timeout=60, retries=0)
     run.status = RunStatus.running
-    store.create_run(run)
-    TaskStore(store.run_dir(run.id)).save_task(
-        run.tasks[0].model_copy(update={"status": TaskStatus.in_progress})
-    )
-    # Silent for an hour — past any reasonable threshold.
+    run_dir = store.create_run(run)
+    if task_status is None:
+        (run_dir / "tasks").rmdir()
+    else:
+        TaskStore(run_dir).save_task(
+            run.tasks[0].model_copy(
+                update={"status": task_status, "summary": "Archived report"}
+            )
+        )
     store.append_event(
         run.id,
         SwarmEvent(
@@ -691,21 +702,50 @@ def test_get_swarm_status_auto_recovers_zombie(tmp_path, monkeypatch):
             timestamp=_iso(datetime.now(timezone.utc) - timedelta(hours=1)),
         ),
     )
-    monkeypatch.setattr(mcp_server, "_get_swarm_store", lambda: store)
+    before = _archive_snapshot(store.base_dir)
 
-    payload = json.loads(mcp_server.get_swarm_status(run.id))
+    tool = getattr(mcp_server, tool_name)
+    if tool_name == "list_runs":
+        [payload] = json.loads(tool())
+        assert payload["task_counts"] == {"total": 1, expected_status: 1}
+    else:
+        payload = json.loads(tool(run.id))
+        assert payload["tasks"][0]["status"] == expected_status
+        if expected_status == "completed":
+            assert payload["final_report"] == "Archived report"
+        if tool_name == "get_run_result":
+            assert payload["ready"] is True
 
-    assert payload["status"] == "failed", "zombie must auto-finalize on read"
-    assert payload["tasks"][0]["status"] == "failed"
-    assert store.load_run(run.id).status == RunStatus.failed
+    assert payload["run_id"] == run.id
+    assert payload["status"] == expected_status
+    assert _archive_snapshot(store.base_dir) == before
+
+
+def _archive_snapshot(root: Path) -> dict[Path, tuple[int, bytes | None]]:
+    """Capture directory entries, file bytes, and their modification times."""
+    return {
+        path.relative_to(root): (path.stat().st_mtime_ns, path.read_bytes() if path.is_file() else None)
+        for path in (root, *root.rglob("*"))
+    }
+
+
+@pytest.mark.parametrize("tool_name", ["get_swarm_status", "get_run_result", "list_runs"])
+def test_mcp_history_does_not_create_missing_storage(tmp_path, monkeypatch, tool_name):
+    """Preserve a missing runtime root and the normal empty-store response."""
+    runtime_root = tmp_path / "runtime"
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(runtime_root))
+    tool = getattr(mcp_server, tool_name)
+    if tool_name == "list_runs":
+        assert json.loads(tool()) == []
+    else:
+        assert json.loads(tool("missing")) == {"status": "error", "error": "Run missing not found"}
+    assert not runtime_root.exists()
 
 
 def test_mcp_run_result_rejects_path_shaped_run_id_without_outside_write(tmp_path, monkeypatch):
     """MCP result lookups must not treat run_id as a filesystem path.
 
-    HTTP swarm routes already reject traversal-shaped run ids; the MCP status
-    tools need the same invariant because reads can reconcile and write run
-    state back to disk.
+    The MCP status tools reject traversal-shaped run IDs just like HTTP routes.
     """
     base_dir = tmp_path / "runs"
     outside_dir = tmp_path / "outside" / "victim"
@@ -719,7 +759,7 @@ def test_mcp_run_result_rejects_path_shaped_run_id_without_outside_write(tmp_pat
         update={"status": TaskStatus.completed, "summary": "SAFE_MCP_SWARM_MARKER"}
     )
     (outside_dir / "run.json").write_text(run.model_dump_json(indent=2), encoding="utf-8")
-    monkeypatch.setattr(mcp_server, "_get_swarm_store", lambda: store)
+    monkeypatch.setattr(store_mod, "swarm_runs_root", lambda: store.base_dir)
 
     payload = json.loads(mcp_server.get_run_result(traversal_id))
 
