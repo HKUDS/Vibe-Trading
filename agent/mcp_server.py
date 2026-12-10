@@ -2080,6 +2080,7 @@ async def run_swarm(
     import asyncio
     import time
     from src.config import load_swarm_agent_config
+    from src.desk.entry import start_swarm_run
     from src.swarm.runtime import SwarmRuntime
     from src.swarm.store import SwarmStore, swarm_runs_root
 
@@ -2093,7 +2094,7 @@ async def run_swarm(
     runtime = SwarmRuntime(policy=policy, store=store, agent_config=agent_config)
 
     try:
-        run = runtime.start_run(preset_name, variables, include_shell_tools=policy.shell_tools_enabled)
+        run = start_swarm_run(runtime, preset_name, variables, include_shell_tools=policy.shell_tools_enabled)
     except FileNotFoundError as exc:
         return json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False)
     except ValueError as exc:
@@ -3329,6 +3330,10 @@ def retry_run(run_id: str, resume: bool = False) -> str:
             {"status": "error", "error": "Cannot retry a running run. Cancel or reap it first."},
             ensure_ascii=False,
         )
+    if getattr(reconciled, "kind", None) == "desk":
+        from src.desk.entry import DESK_RETRY_ERROR
+
+        return json.dumps({"status": "error", "error": DESK_RETRY_ERROR})
     if resume and reconciled.status not in (RunStatus.failed, RunStatus.cancelled):
         return json.dumps(
             {

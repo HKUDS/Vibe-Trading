@@ -12,6 +12,7 @@ import json
 import logging
 import re
 import time
+from threading import Lock
 from typing import Any
 
 from src.agent.tools import BaseTool
@@ -575,6 +576,7 @@ class SwarmTool(BaseTool):
             )
 
         from src.config import load_swarm_agent_config
+        from src.desk.entry import desk_card_fields, start_swarm_run
         from src.swarm.runtime import SwarmRuntime
         from src.swarm.store import SwarmStore, swarm_runs_root
 
@@ -631,23 +633,24 @@ class SwarmTool(BaseTool):
 
 
         pending_live_events: list[dict[str, Any]] = []
-        run_id_holder: dict[str, str | None] = {"run_id": None}
+        live_lock = Lock()
+        started_run_id: str | None = None
 
         try:
             def _live_callback(event: Any) -> None:
                 payload = event.model_dump()
-                current_run_id = run_id_holder["run_id"]
-                if current_run_id is None:
-                    pending_live_events.append(payload)
-                    return
-                self._emit_session_event(
-                    "swarm.event",
-                    {"run_id": current_run_id, "event": payload},
-                )
+                with live_lock:
+                    if started_run_id is None:
+                        pending_live_events.append(payload)
+                        return
+                    self._emit_session_event(
+                        "swarm.event",
+                        {"run_id": started_run_id, "event": payload},
+                    )
 
             record_usage = self._capture_usage() if self._capture_usage is not None else None
-            run = runtime.start_run(
-                preset,
+            run = start_swarm_run(
+                runtime, preset,
                 variables,
                 live_callback=_live_callback if self._event_callback is not None else None,
                 include_shell_tools=self.include_shell_tools,
@@ -672,7 +675,6 @@ class SwarmTool(BaseTool):
             )
 
         run_id = run.id
-        run_id_holder["run_id"] = run_id
         logger.info("SwarmTool: started run %s (preset=%s)", run_id, preset)
         self._emit_session_event(
             "swarm.started",
@@ -681,16 +683,19 @@ class SwarmTool(BaseTool):
                 "preset": preset,
                 "variables": variables,
                 "status": run.status.value,
+                **desk_card_fields(store, run),
                 "agents": [agent.model_dump() for agent in run.agents],
                 "tasks": [task.model_dump() for task in run.tasks],
             },
         )
-        for event_payload in pending_live_events:
-            self._emit_session_event(
-                "swarm.event",
-                {"run_id": run_id, "event": event_payload},
-            )
-        pending_live_events.clear()
+        with live_lock:
+            for event_payload in pending_live_events:
+                self._emit_session_event(
+                    "swarm.event",
+                    {"run_id": run_id, "event": event_payload},
+                )
+            pending_live_events.clear()
+            started_run_id = run_id
 
         t0 = time.monotonic()
         max_wait = _max_wait_seconds()
@@ -745,7 +750,9 @@ class SwarmTool(BaseTool):
         mark their tasks ``cancelled`` instead of failing, so the persisted run
         stays internally consistent (and resumable) rather than looking crashed.
         """
-        runtime.cancel_run(run_id)
+        from src.desk.entry import cancel_swarm_run
+
+        cancel_swarm_run(runtime, store, run_id)
         self._emit_session_event(
             "swarm.cancelled",
             {"run_id": run_id, "reason": "user_cancelled"},

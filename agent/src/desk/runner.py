@@ -8,6 +8,7 @@ import re
 from collections import defaultdict
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future, wait
+from contextvars import Context, copy_context
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -19,8 +20,16 @@ from typing import TYPE_CHECKING, TypeVar
 from uuid import uuid4
 
 from src.config.accessor import get_env_config
-from src.swarm.models import RunStatus, SwarmAgentSpec, SwarmEvent, SwarmRun, SwarmTask, TaskStatus
-from src.swarm.runtime import register_active_run, unregister_active_run
+from src.kernel.contracts import LLMResponse
+from src.product.usage import _normalize_llm_usage
+from src.providers.llm import uses_responses_api
+from src.providers.session_context import bind_llm_session_id, reset_llm_session_id
+from src.swarm.models import (
+    RunStatus, SwarmAgentSpec, SwarmEvent, SwarmRun, SwarmTask, TaskStatus,
+    public_model_metadata, public_provider_metadata, public_reasoning_effort,
+)
+from src.swarm.node import UsageMeasure
+from src.swarm.runtime import _RunUsage, register_active_run, unregister_active_run
 from src.swarm.store import SwarmStore
 from src.swarm.task_store import topological_layers
 
@@ -53,6 +62,7 @@ from .contracts import (
 from .debate import run_debate
 from .definitions import load_role_card
 from .ledger import FileEvidenceLedger, _atomic_write_json, _digest, _json_value, evidence_content_hash
+from .model_client import ProviderModelClient
 from .nodes import CitedText, ModelClient, ModelRequest, ModelResponse, build_prompt, model_tools, research_tools
 from .refetch import DEFAULT_REFETCH_LIMITS, RefetchController, RefetchLimits
 
@@ -89,9 +99,10 @@ class _Step:
 @dataclass(frozen=True, slots=True)
 class _Speaker:
     complete: Callable[..., DebateSpeech]
+    context: Context = field(default_factory=copy_context)
 
     def speak(self, **kwargs) -> DebateSpeech:
-        return self.complete(**kwargs)
+        return self.context.copy().run(self.complete, **kwargs)
 
 
 def _now() -> str:
@@ -136,8 +147,13 @@ def run_desk(
     profile: BudgetProfile = DEFAULT_BUDGET_PROFILE,
     refetch_limits: RefetchLimits = DEFAULT_REFETCH_LIMITS,
     session_id: str | None = None,
+    preset_name: str | None = None,
+    preview: bool = True,
+    background: bool = False,
+    live_callback: Callable[[SwarmEvent], None] | None = None,
+    record_usage: Callable[[dict], None] | None = None,
 ) -> SwarmRun:
-    """Execute one Desk run synchronously and publish its streamed state to disk.
+    """Execute a Desk run and publish its streamed state to disk.
 
     Args:
         definition: Compiled graph and pinned role references.
@@ -151,18 +167,25 @@ def run_desk(
         profile: Run and node-class budget limits.
         refetch_limits: Limits on late collection requests and results.
         session_id: Optional owning session for indexed cancellation.
+        preset_name: Name supplied to the compatibility entry point.
+        preview: Preview marker pinned to this run when it starts.
+        background: Return a pending snapshot after starting the coordinator thread.
+        live_callback: Optional receiver for events after persistence.
+        record_usage: Optional sink for provider usage charged to the parent turn.
 
     Returns:
-        Persisted terminal run state, including the Markdown report if delivered.
+        The persisted pending or terminal snapshot, depending on background.
 
     Raises:
         ValueError: If the definition, the pinned roles, inputs, or budget are invalid.
         OSError: If the run cannot be persisted.
     """
-    return _Execution(
+    execution = _Execution(
         validate_definition(definition), variables, store, registry, initial_fetch, refetch_fetch,
-        model_client, profile, refetch_limits, session_id,
-    ).run()
+        model_client, profile, refetch_limits, session_id, preset_name, preview,
+        live_callback, record_usage,
+    )
+    return execution.start(background=background)
 
 
 class _Execution:
@@ -170,6 +193,8 @@ class _Execution:
         self, definition: DeskDefinition, variables: Mapping[str, str], store: SwarmStore,
         registry: ToolRegistry, initial_fetch: InitialFetcher, refetch_fetch: RefetchFetcher,
         model_client: ModelClient, profile: BudgetProfile, refetch_limits: RefetchLimits, session_id: str | None,
+        preset_name: str | None, preview: bool, live_callback: Callable[[SwarmEvent], None] | None,
+        record_usage: Callable[[dict], None] | None,
     ) -> None:
         self.definition = definition
         self.nodes = {node.node_id: node for node in definition.nodes}
@@ -206,6 +231,9 @@ class _Execution:
         self.profile = replace(profile, run=_overlay(profile.run, definition.budget_override))
         self.pool = BudgetPool(self.profile, node_kinds={key: node.kind for key, node in self.nodes.items()})
         self.admission = Lock()
+        self.accounting_finalized = False
+        self.preview = preview
+        self.live_callback = live_callback
         self.cancelled = Event()
         self.collect = next(node for node in definition.nodes if node.kind is NodeKind.COLLECT)
         self.report = next(node for node in definition.nodes if node.kind is NodeKind.REPORT)
@@ -236,9 +264,19 @@ class _Execution:
                 depends_on=predecessors[node.node_id], tools=tools,
             ))
         self.state = SwarmRun(
-            id=uuid4().hex, preset_name=definition.definition_id, kind="desk", created_at=_now(),
+            id=uuid4().hex, preset_name=preset_name or definition.definition_id, kind="desk", created_at=_now(),
             user_vars=resolved, tasks=tasks, agents=agents, session_id=session_id, prefetch_grounding=False,
         )
+        if isinstance(self.client, ProviderModelClient):
+            snapshot = self.client.snapshot
+            self.state.provider = public_provider_metadata(snapshot.provider)
+            self.state.model = public_model_metadata(snapshot.model)
+            self.state.reasoning_effort = public_reasoning_effort(snapshot.options.langchain_reasoning_effort)
+            self.state.use_responses_api = uses_responses_api(
+                snapshot.provider, snapshot.options.langchain_use_responses_api,
+                snapshot.options.vibe_trading_deepseek_adapter,
+            )
+        self.usage = _RunUsage(self.state, self.store, record_usage)
         self.tasks = {task.id: task for task in self.state.tasks}
         self.run_dir = store.run_dir(self.state.id)
         self.desk_dir = self.run_dir / "desk"
@@ -262,28 +300,58 @@ class _Execution:
             raise _Cancelled
 
     def _event(self, kind: str, task_id: str | None = None, **data) -> None:
-        self.store.append_event(self.state.id, SwarmEvent(
-            type=kind, task_id=task_id, agent_id=task_id, timestamp=_now(), data=data,
-        ))
+        event = SwarmEvent(type=kind, task_id=task_id, agent_id=task_id, timestamp=_now(), data=data)
+        self.store.append_event(self.state.id, event)
+        if self.live_callback is not None:
+            try:
+                self.live_callback(event)
+            except Exception:
+                _LOG.warning("Desk live event callback failed", exc_info=True)
 
     def _heartbeat(self, stop: Event, interval: float) -> None:
         while not stop.wait(interval):
             self._event("run_heartbeat")
 
-    def run(self) -> SwarmRun:
+    def start(self, *, background: bool) -> SwarmRun:
         self.store.create_run(self.state)
-        self.node_dir.mkdir(parents=True)
-        _atomic_write_json(self.desk_dir / "definition.json", asdict(replace(self.definition, as_of=self.as_of)))
-        register_active_run(self.state.id, self.state.session_id or "", self._cancel)
+        try:
+            self.node_dir.mkdir(parents=True)
+            _atomic_write_json(self.desk_dir / "definition.json", asdict(replace(self.definition, as_of=self.as_of)))
+            _atomic_write_json(self.desk_dir / "run_card.json", {"preview": self.preview})
+            register_active_run(self.state.id, self.state.session_id or "", self._cancel)
+            if background:
+                pending = self.state.model_copy(deep=True)
+                context = copy_context()
+                Thread(target=context.run, args=(self._run,), name=f"desk-{pending.id}", daemon=True).start()
+                return pending
+        except Exception:
+            unregister_active_run(self.state.id)
+            self.state.status = RunStatus.failed
+            self.state.completed_at = _now()
+            self.usage.persist(final=True)
+            raise
+        return self._run()
+
+    def _run(self) -> SwarmRun:
+        session_token = bind_llm_session_id(self.state.session_id) if self.state.session_id is not None else None
+        try:
+            return self._execute()
+        finally:
+            if session_token is not None:
+                reset_llm_session_id(session_token)
+
+    def _execute(self) -> SwarmRun:
         stop_heartbeat = Event()
         heartbeat = None
         try:
             self.state.status = RunStatus.running
-            self.store.update_run(self.state)
-            self._event("run_started", preset=self.state.preset_name, kind_name=self.state.kind)
+            self.usage.persist()
+            self._event("run_started", preset=self.state.preset_name, kind_name=self.state.kind, preview=self.preview)
             interval = get_env_config().swarm.swarm_heartbeat_interval_s
             if interval > 0:
-                heartbeat = Thread(target=self._heartbeat, args=(stop_heartbeat, interval), daemon=True)
+                heartbeat = Thread(
+                    target=copy_context().run, args=(self._heartbeat, stop_heartbeat, interval), daemon=True,
+                )
                 heartbeat.start()
             for index, layer in enumerate(topological_layers(self.state.tasks)):
                 self._check_cancel()
@@ -319,25 +387,30 @@ class _Execution:
             unregister_active_run(self.state.id)
             self.refetch.stop_pending()
 
-        accounting = self.pool.summary()
-        _atomic_write_json(self.desk_dir / "budget.summary.json", {
-            "total": asdict(accounting.total),
-            "settlements": [asdict(usage) for usage in accounting.settlements],
-            "overruns": {key: asdict(value) for key, value in accounting.overruns.items()},
-        })
+        with self.admission:
+            self._write_accounting()
+            self.accounting_finalized = True
         self.state.completed_at = _now()
         self.state.report_is_partial = self.state.status is not RunStatus.completed
         self._event(
             "run_completed", status=self.state.status.value, report_is_partial=self.state.report_is_partial,
             final_report=self.state.final_report,
         )
-        self.store.update_run(self.state)
+        self.usage.persist(final=True)
         return self.state
+
+    def _write_accounting(self) -> None:
+        accounting = self.pool.summary()
+        _atomic_write_json(self.desk_dir / "budget.summary.json", {
+            "total": asdict(accounting.total),
+            "settlements": [asdict(usage) for usage in accounting.settlements],
+            "overruns": {key: asdict(value) for key, value in accounting.overruns.items()},
+        })
 
     def _run_node(self, node: DeskNode) -> None:
         task = self.tasks[node.node_id]
         task.status, task.started_at = TaskStatus.in_progress, _now()
-        self.store.update_run(self.state)
+        self.usage.persist()
         self._event("task_started", task.id)
         limit = self._limit(node)
         ends = monotonic() + limit.seconds if limit.seconds is not None else inf
@@ -372,8 +445,11 @@ class _Execution:
             task.summary = self.state.final_report = step.outputs["report_md"].text
         # The report and final task status are published with the terminal run snapshot.
         if node.kind is not NodeKind.REPORT:
-            self.store.update_run(self.state)
-        self._event(f"task_{task.status.value}", task.id, status=task.status.value, iterations=task.worker_iterations)
+            self.usage.persist()
+        self._event(
+            f"task_{task.status.value}", task.id, status=task.status.value, iterations=task.worker_iterations,
+            **({"error": task.error} if task.error else {}),
+        )
 
     def _limit(self, node: DeskNode) -> Allocation:
         base = {
@@ -407,7 +483,7 @@ class _Execution:
             self._check_cancel()
             if monotonic() >= deadline:
                 raise TimeoutError
-            Thread(target=invoke, daemon=True).start()
+            Thread(target=copy_context().run, args=(invoke,), daemon=True).start()
             while True:
                 self._check_cancel()
                 remaining = deadline - monotonic()
@@ -560,45 +636,103 @@ class _Execution:
         node = request.node
         limit = self._limit(node)
         turn = self.profile.debate_turn if request.side is not None else limit
-        estimate = self.client.estimate(request)
-        if estimate.tokens is None or estimate.requests != 1:
-            raise ValueError("model estimate requires explicit tokens and exactly one request")
-        if any(getattr(turn, name) is not None and (getattr(estimate, name) or 0) > getattr(turn, name)
-               for name in ("tokens", "requests", "seconds")):
-            raise _BudgetExhausted
         if turn.seconds is not None and request.side is not None:
             deadline = min(deadline, monotonic() + turn.seconds)
-        if (estimate.seconds or 0) > deadline - monotonic():
-            raise _BudgetExhausted
+        turn_tokens = turn_requests = 0
 
-        key = uuid4().hex
-        with self.admission:
-            summary = self.pool.summary().by_node.get(node.node_id)
-            for name in ("tokens", "requests"):
-                spent = sum((getattr(value, name) or 0) for value in (summary.pending, summary.actual)) if summary else 0
-                cap = getattr(limit, name)
-                if cap is not None and spent + getattr(estimate, name) > cap:
+        def reserve(estimate: Allocation) -> str:
+            if estimate.tokens is None or estimate.requests != 1:
+                raise ValueError("model estimate requires explicit tokens and exactly one request")
+            with self.admission:
+                self._check_cancel()
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise TimeoutError
+                if (estimate.seconds or 0) > remaining:
                     raise _BudgetExhausted
-            if self.pool.reserve(
-                node.node_id, estimate, reservation_id=key, for_report=node.kind is NodeKind.REPORT,
-            ) is None:
-                raise _BudgetExhausted
+                summary = self.pool.summary().by_node.get(node.node_id)
+                for name, charged in (("tokens", turn_tokens), ("requests", turn_requests)):
+                    cap = getattr(turn, name)
+                    requested = getattr(estimate, name)
+                    if cap is not None and charged + requested > cap:
+                        raise _BudgetExhausted
+                    spent = sum((getattr(value, name) or 0) for value in (summary.pending, summary.actual)) if summary else 0
+                    cap = getattr(limit, name)
+                    if cap is not None and spent + requested > cap:
+                        raise _BudgetExhausted
+                key = uuid4().hex
+                if self.pool.reserve(
+                    node.node_id, estimate, reservation_id=key, for_report=node.kind is NodeKind.REPORT,
+                ) is None:
+                    raise _BudgetExhausted
+                return key
 
-        def complete() -> ModelResponse:
-            started = monotonic()
-            response = self.client.complete(request)
-            used = replace(response.used, seconds=monotonic() - started)
-            self.pool.settle(UsageRecord(reservation_id=key, node_id=node.node_id, used=used))
+        def settle(key: str, used: Allocation, raw: dict | None = None, usage: dict | None = None) -> None:
+            nonlocal turn_tokens, turn_requests
+            turn_tokens += used.tokens or 0
+            turn_requests += used.requests or 0
+            with self.admission:
+                self.pool.settle(UsageRecord(
+                    reservation_id=key, node_id=node.node_id, used=used,
+                    token_source="provider" if usage is not None else None,
+                ))
+                if usage is not None and self.state.status is not RunStatus.cancelled:
+                    if self.accounting_finalized:
+                        self._write_accounting()
+                    self.usage.record(node.node_id, UsageMeasure(
+                        usage["input_tokens"], usage["output_tokens"], usage.get("cache_read_tokens", 0),
+                        usage.get("cache_creation_tokens", 0), "provider",
+                    ), raw)
+
+        def submit(estimate: Allocation, call: Callable[[], LLMResponse]) -> LLMResponse:
+            key = reserve(estimate)
+            try:
+                self._check_cancel()
+                started = monotonic()
+                if started >= deadline:
+                    raise TimeoutError
+            except (_Cancelled, TimeoutError):
+                self.pool.release(key)
+                raise
+            try:
+                response = call()
+            except Exception as exc:
+                account(key, started, getattr(exc, "usage_metadata", None))
+                raise
+            account(key, started, response.usage_metadata)
             return response
 
-        # A call with an unknown outcome retains its reservation. The worker
-        # can settle eventual usage, while only the coordinator publishes output.
+        def account(key: str, started: float, raw: dict | None) -> None:
+            usage = _normalize_llm_usage(raw)
+            if usage is None:
+                return  # Unknown outcome remains charged at the reservation.
+            settle(key, Allocation(
+                tokens=usage["total_tokens"], requests=1, seconds=monotonic() - started,
+            ), raw, usage)
+
         try:
+            if isinstance(self.client, ProviderModelClient):
+                # Keep room for prompt growth and the next call when a tool is used.
+                cap = turn.tokens if turn.tokens is not None else DEFAULT_BUDGET_PROFILE.role.tokens
+                max_output = max(1, cap // 4)
+                return self._bounded(lambda: self.client.complete(
+                    request, deadline=deadline, max_output=max_output, submit=submit, check_cancel=self._check_cancel,
+                ), deadline)
+
+            key = reserve(self.client.estimate(request))
+
+            def complete() -> ModelResponse:
+                started = monotonic()
+                response = self.client.complete(request)
+                settle(key, replace(response.used, seconds=monotonic() - started))
+                return response
+
             return self._bounded(complete, deadline, undispatched=lambda: self.pool.release(key))
-        except (_Cancelled, TimeoutError):
+        except (_Cancelled, _BudgetExhausted, TimeoutError):
             raise
         except Exception as exc:
-            raise ValueError("model adapter failed") from exc
+            _LOG.warning("Desk model adapter failed for %s (%s)", node.node_id, type(exc).__name__)
+            raise ValueError("model adapter failed") from None
 
     def _projection(self, node: DeskNode) -> EvidenceProjection:
         return self.ledger.project(self.ledger.get_snapshot().snapshot_id, node_id=node.node_id)

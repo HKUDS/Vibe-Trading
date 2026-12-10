@@ -95,12 +95,14 @@ def register_swarm_routes(
     @app.post("/swarm/runs", dependencies=[Depends(require_auth)])
     async def create_swarm_run(payload: dict, http_request: Request):
         """Start a swarm run: body must include preset_name and user_vars."""
+        from src.desk.entry import start_swarm_run
+
         runtime = _get_swarm_runtime()
         preset_name = payload.get("preset_name", "")
         user_vars = payload.get("user_vars", {})
         try:
-            run = runtime.start_run(
-                preset_name,
+            run = start_swarm_run(
+                runtime, preset_name,
                 user_vars,
                 include_shell_tools=_host_shell_tools_enabled_for_request(http_request, runtime.policy),
             )
@@ -113,6 +115,8 @@ def register_swarm_routes(
     @app.get("/swarm/runs", dependencies=[Depends(require_auth)])
     async def list_swarm_runs(limit: int = Query(20, ge=1, le=100)):
         """List swarm runs newest first with projected status."""
+        from src.desk.entry import desk_card_fields
+
         runtime = _get_swarm_runtime()
         runs = runtime._store.list_runs(limit=limit)
         items = []
@@ -127,6 +131,7 @@ def register_swarm_routes(
                     "created_at": reconciled.created_at,
                     "completed_at": reconciled.completed_at,
                     "task_count": len(reconciled.tasks),
+                    **desk_card_fields(runtime._store, reconciled),
                     "completed_count": sum(
                         1 for t in reconciled.tasks if t.status.value == "completed"
                     ),
@@ -145,6 +150,7 @@ def register_swarm_routes(
 
         run = runtime._store.reconcile_run(loaded, write=False)
 
+        from src.desk.entry import desk_card_fields
         from src.swarm.models import public_model_metadata, public_provider_metadata
         from src.swarm.serialization import serialize_task
 
@@ -168,6 +174,7 @@ def register_swarm_routes(
             "completed_at": run.completed_at,
             "final_report": run.final_report,
             "report_is_partial": run.report_is_partial,
+            **desk_card_fields(runtime._store, run),
             # Key names AND value policy mirror the MCP run payload
             # (mcp_server._run_to_dict): provider/model pass through the same
             # public-metadata gate on read, so a run.json written before that
@@ -227,15 +234,10 @@ def register_swarm_routes(
     async def cancel_swarm_run(run_id: str):
         """Cancel an active swarm run."""
         _host_validate_path_param(run_id, "run_id")
-        runtime = _get_swarm_runtime()
-        ok = runtime.cancel_run(run_id)
-        if not ok:
-            # Runs started by the agent are owned by a runtime created inside the
-            # tool call; the module index is the only handle that reaches them.
-            from src.swarm.runtime import cancel_indexed_run
+        from src.desk.entry import cancel_swarm_run as cancel_run
 
-            ok = cancel_indexed_run(run_id)
-        if not ok:
+        runtime = _get_swarm_runtime()
+        if not cancel_run(runtime, runtime._store, run_id):
             raise HTTPException(status_code=404, detail=f"No active run {run_id}")
         return {"status": "cancelled"}
 
@@ -263,6 +265,10 @@ def register_swarm_routes(
             raise HTTPException(
                 status_code=409, detail="Cannot retry a running run. Cancel it first."
             )
+        if getattr(reconciled, "kind", None) == "desk":
+            from src.desk.entry import DESK_RETRY_ERROR
+
+            raise HTTPException(status_code=409, detail=DESK_RETRY_ERROR)
         if resume and reconciled.status not in (RunStatus.failed, RunStatus.cancelled):
             raise HTTPException(
                 status_code=409,

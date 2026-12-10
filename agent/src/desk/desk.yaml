@@ -1,0 +1,8 @@
+families:
+  权益与事件: classic
+  机构委员会: classic
+  配置与风险: classic
+  量化验证: classic
+  专题研究: classic
+preview: true
+rollback_to_classic: false

@@ -269,7 +269,9 @@ def _watch_swarm_run(store, runtime, run, dashboard: _SwarmDashboard) -> common.
                     break
         except KeyboardInterrupt:
             common.console.print("\n[yellow]Cancelling...[/yellow]")
-            runtime.cancel_run(run.id)
+            from src.desk.entry import cancel_swarm_run
+
+            cancel_swarm_run(runtime, store, run.id)
             common.time.sleep(1)
             current = store.load_run(run.id)
 
@@ -320,6 +322,7 @@ def cmd_swarm_run_live(preset: str, vars_json: common.Optional[str] = None) -> c
         a missing or invalid preset.
     """
     from src.config import load_swarm_agent_config
+    from src.desk.entry import start_swarm_run
     from src.swarm.runtime import SwarmRuntime
     from src.swarm.store import SwarmStore
 
@@ -343,8 +346,8 @@ def cmd_swarm_run_live(preset: str, vars_json: common.Optional[str] = None) -> c
     dashboard = _SwarmDashboard(preset, "")
 
     try:
-        run = runtime.start_run(
-            preset,
+        run = start_swarm_run(
+            runtime, preset,
             user_vars,
             live_callback=dashboard.handle_event,
             include_shell_tools=True,
@@ -389,6 +392,11 @@ def cmd_swarm_retry_live(run_id: str, resume: bool = False) -> common.Optional[i
     reconciled = store.reconcile_run(loaded, write=True)
     if reconciled.status == RunStatus.running:
         common.console.print("[red]Cannot retry a running run. Cancel or reap it first.[/red]")
+        return common.EXIT_USAGE_ERROR
+    if getattr(reconciled, "kind", None) == "desk":
+        from src.desk.entry import DESK_RETRY_ERROR
+
+        common.console.print(f"[red]{DESK_RETRY_ERROR}[/red]")
         return common.EXIT_USAGE_ERROR
     if resume and reconciled.status not in (RunStatus.failed, RunStatus.cancelled):
         common.console.print(
