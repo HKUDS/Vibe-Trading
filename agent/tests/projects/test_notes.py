@@ -271,3 +271,14 @@ def test_an_over_long_note_is_refused_not_cut(store, project, monkeypatch):
     monkeypatch.setitem(files.settings()["limits"], "note_chars", 20)
     with pytest.raises(ProjectRefused, match="limit is 20"):
         _save(store, project, content="x" * 21)
+
+
+def test_a_multi_word_query_matches_terms_in_any_order(store) -> None:
+    # Live eval 2026-12-10: "dividend rate cut" missed "Dividend stocks in rate cuts".
+    pid = store.create_project(name="P", source="user").project_id
+    store.save_note(source="agent", project_id=pid, subject="Dividend stocks in rate cuts",
+                    content="High-dividend A-shares beat CSI300 by 4% after the 2024 PBoC cuts.", data_as_of="2026-12-01")
+    assert len(store.index.search("notes", query="dividend rate cut")) == 1
+    assert len(store.index.search("notes", query="pboc  dividend")) == 1
+    assert store.index.search("notes", query="dividend bitcoin") == [], "every term must occur"
+    assert store.index.search("notes", query="100%") == [], "a LIKE wildcard in a term is literal"

@@ -120,8 +120,8 @@ class ProjectTool(BaseTool):
         "runs, bench history and regime evidence, plus versioned notes. search finds projects, ideas "
         "or notes; ideas are evidence-gated unless gated is false, and the gates never recommend a "
         "strategy whose regime evidence is missing or insufficient. get returns one project, idea "
-        "(with per-regime evidence, decay fields and governance) or note. compare diffs two note "
-        "revisions. export renders a note series as Markdown or JSON. decay_check recommends a "
+        "(with per-regime evidence, decay fields and governance) or note. compare diffs two "
+        "revisions of a note by number (default: previous against latest), no get needed first. export renders a note series as Markdown or JSON. decay_check recommends a "
         "lifecycle change for an idea without applying it."
     )
     catalog_summary = (
@@ -162,8 +162,8 @@ class ProjectTool(BaseTool):
             "goal_id": {"type": "string", "description": "Notes linked to this goal"},
             "session_id": {"type": "string", "description": "Notes saved in this session"},
             "run_id": {"type": "string", "description": "Notes linked to this run id"},
-            "from_revision": {"type": "integer", "description": "First revision number"},
-            "to_revision": {"type": "integer", "description": "Last revision number"},
+            "from_revision": {"type": "integer", "description": "compare/export: first revision number (1 = original)"},
+            "to_revision": {"type": "integer", "description": "compare/export: last revision number (default latest)"},
             "format": {"type": "string", "enum": ["json", "markdown"], "description": "Rendering format"},
             "limit": {"type": "integer", "description": "Maximum results (default 20)"},
             "offset": {"type": "integer", "description": "Results to skip"},
@@ -382,14 +382,14 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
 
     name = "project_write"
     description = (
-        "Change research projects. save creates or revises a project, idea or note: with an idea's id it "
-        "changes only the fields given; with a note's id it appends a revision whose body replaces the "
-        "text (revisions are immutable; financial-facts/v1 notes are validated). link ties runs, a memory thesis or a "
-        "goal to an idea, note or project; a run must come from this session. attach and detach set the "
-        "project this session works on; a save attaches an unattached session when its policy allows. "
-        "adapt derives a child strategy from a parent with fresh, "
-        "sufficient evidence, which it checks itself. refresh_evidence rebuilds regime evidence from runs. enable and disable "
-        "set an idea's lifecycle by hand. scan runs the decay scan over active and monitoring ideas. "
+        "Change research projects. save creates or revises a project, idea or note; with an id it "
+        "changes only the fields given (a note gets a new immutable revision; financial-facts/v1 notes "
+        "are validated). link ties runs under the run roots, a memory thesis or a goal to an entry. "
+        "attach/detach set this session's project. adapt derives a child strategy from a parent with "
+        "fresh, sufficient evidence. refresh_evidence rebuilds regime evidence from run paths. "
+        "enable/disable set an idea's lifecycle. scan runs the decay scan. Act on ids directly: every "
+        "action reads the current entry itself, so no get first. A new idea or note goes to project_id "
+        "or the attached project; with neither, project search (target projects) or create one. "
         "Research only: nothing here trades."
     )
     catalog_summary = (
@@ -789,8 +789,8 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
             if not isinstance(raw, str) or not raw.strip():
                 raise ValueError("each run needs a run_dir")
             run_path = safe_run_dir(raw, roots=self.roots)
-            self._check_producer(run_path, session_id)
             attrs = self._run_attrs(run_path, spec, warnings)
+            attrs["producer_session"] = self._producer(run_path)
             edge, added = self.store.add_edge(project_id, source=self.source, kind="run", src=item_id,
                                               dst=to_ref(run_path, file_roots=self.roots).to_dict(),
                                               attrs=attrs, session_id=session_id, turn_id=_turn_id())
@@ -815,27 +815,23 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
             reply["warnings"] = warnings
         return _ok(**reply)
 
-    def _check_producer(self, run_path: Path, session_id: str | None) -> None:
-        """Refuse a run another session (or no session) produced.
+    def _producer(self, run_path: Path) -> str | None:
+        """Session that produced a run, recorded on its edge.
 
-        A model links only the runs its own session produced: the turn run
-        directories, anything under them, its swarm runs and the studies of
-        those. Outside a session (no session id) nothing is checked.
+        Any finished run under the run roots may be linked, including one an
+        earlier session or the CLI produced (owner decision 2026-12-10); the
+        edge keeps who produced it so a link to another session's run stays
+        visible.
 
-        Raises:
-            ProjectRefused: For a run this session did not produce.
+        Args:
+            run_path: Checked run directory.
+
+        Returns:
+            The producing session id, or None when no session produced it.
         """
-        if not session_id:
-            return
-        from src.projects import ProjectRefused
         from src.projects.producers import producing_session
 
-        producer = producing_session(run_path, roots=self.roots)
-        if producer != session_id:
-            raise ProjectRefused(
-                f"{run_path.name} was not produced in this session; only runs this session produced can be "
-                "linked here (the user can link other runs from the project page or the CLI)"
-            )
+        return producing_session(run_path, roots=self.roots)
 
     # -- attach --------------------------------------------------------------
 

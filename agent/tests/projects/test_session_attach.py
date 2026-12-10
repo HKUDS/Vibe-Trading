@@ -247,15 +247,21 @@ def test_producer_of_a_swarm_run_and_a_study(home, roots) -> None:
     assert producing_session(study, roots=roots) == "sess-1"
 
 
-def test_link_refuses_a_run_another_session_produced(home, store, roots, turn) -> None:
+def test_link_takes_an_earlier_run_and_records_its_producer(home, store, roots, turn) -> None:
+    # Owner decision 2026-12-10: a run the user names from an earlier session links too.
     turn()
     write = _write(store, roots)
     pid = write(action="save", target="project", name="P")["project"]["project_id"]
     mine = _run(home, "mine", "sess-1")
     theirs = _run(home, "theirs", "sess-2")
     assert write(action="link", id=pid, runs=[{"run_dir": str(mine)}])["status"] == "ok"
-    refused = write(action="link", id=pid, runs=[{"run_dir": str(theirs)}])
-    assert refused["status"] == "refused" and "not produced in this session" in refused["error"]
+    assert write(action="link", id=pid, runs=[{"run_dir": str(theirs)}])["status"] == "ok"
+    producers = {e.dst["path"]: e.attrs["producer_session"] for e in store.edges(pid) if e.kind == "run"}
+    assert producers == {"mine": "sess-1", "theirs": "sess-2"}
+    outside = home.parent / "elsewhere"
+    outside.mkdir()
+    refused = write(action="link", id=pid, runs=[{"run_dir": str(outside)}])
+    assert refused["status"] == "error", "a directory outside the run roots stays refused"
 
 
 # -- state written by the loop -------------------------------------------------------

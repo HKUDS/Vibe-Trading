@@ -151,11 +151,11 @@ class ProjectIndex:
         return [row["project_id"] for row in rows]
 
     def search(self, table: str, *, query: str = "", filters: dict[str, Any] | None = None, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
-        """Search one table by substring and exact-match filters.
+        """Search one table by query terms and exact-match filters.
 
         Args:
             table: ``projects``, ``ideas`` or ``notes``.
-            query: Substring matched against the table's text columns.
+            query: Whitespace-separated terms; each must occur in one of the table's text columns.
             filters: Column → value; empty values are ignored.
             limit: Maximum rows.
             offset: Rows to skip.
@@ -178,9 +178,13 @@ class ProjectIndex:
             columns = {row["name"] for row in self._conn.execute(f"PRAGMA table_info({table})")}
             clauses: list[str] = []
             params: list[Any] = []
-            if query.strip():
-                needle = f"%{query.strip()}%"
-                clauses.append("(" + " OR ".join(f"{c} LIKE ?" for c in text_columns[table]) + ")")
+            # Every whitespace-separated term must appear in some text column, in any order:
+            # a model writes "dividend rate cut" for a note titled "Dividend stocks in rate cuts"
+            # (live eval 2026-12-10), which one phrase substring never matched. A CJK run
+            # without spaces stays one term.
+            for term in query.split():
+                needle = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+                clauses.append("(" + " OR ".join(f"{c} LIKE ? ESCAPE '\\'" for c in text_columns[table]) + ")")
                 params.extend([needle] * len(text_columns[table]))
             for column, value in (filters or {}).items():
                 if value in (None, ""):

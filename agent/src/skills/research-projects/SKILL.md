@@ -61,7 +61,7 @@ A session works on at most one project at a time; a project collects work from m
 A run is linked to a project only in these cases:
 
 1. **Idea-tagged backtest.** `config.json` carries `idea_id` (a strategy or factor idea) and optionally `bench_type`: `"initial"` for the first evaluation, `"periodic"` for scheduled re-benches, `"manual"` (default) for anything else, which decay monitoring ignores. The backtest records a bench row in that idea's history and links the run to it; the result's `bench_record` says `recorded`, `skipped` (failed run, no trades, missing metrics, or the same measurement already stored) or `failed` (for example an unknown `idea_id`), with a `reason`. It does not attach the session.
-2. **`project_write` action `link`** with the idea or note `id` and `runs: [{run_dir}]` (metrics are read from `run_card.json`), a `thesis_symbol` or a `goal_id`. Only runs this session produced can be linked: its turn run directories and anything under them, its swarm runs, and Research Lab studies of those. The user links other runs from the Projects page or the CLI.
+2. **`project_write` action `link`** with the idea or note `id` and `runs: [{run_dir}]` (metrics are read from `run_card.json`), a `thesis_symbol` or a `goal_id`. Any finished run under the run roots can be linked, including one from an earlier session that the user names; the edge records which session produced it.
 3. A Research Lab study of an already linked run.
 
 Nothing else is linked, attached or not: a plain backtest gets no edge until a link names it.
