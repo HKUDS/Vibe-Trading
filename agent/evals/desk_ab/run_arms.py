@@ -1,0 +1,261 @@
+"""Schedule the offline A/B rehearsal and account for per-attempt model usage."""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import time
+from threading import Lock
+from typing import Protocol
+
+from .recompute import report_instruction
+from .snapshot import _decimal, _digest, _json, _read, _write, load_plan, read_snapshot, run_path
+
+
+GLOBAL_TOKEN_LIMIT = 100_000_000
+ARMS = ("swarm", "desk")
+
+
+class BudgetStop(RuntimeError):
+    """An admission would exceed a token cap, or usage breached its reservation."""
+
+
+class ArmRunner(Protocol):
+    """Interface for a script runner that reads frozen data and records usage."""
+
+    def __call__(self, arm: str, snapshot: dict, prompt: str, meter: UsageMeter) -> str:
+        """Return the report after settling each simulated provider attempt.
+
+        Args:
+            arm: Which implementation to run.
+            snapshot: The same frozen evidence envelope for both arms.
+            prompt: Identical question and reporting instructions for both arms.
+            meter: Reserve before any model attempt and settle each response.
+        Returns:
+            The Markdown report, including its figures declarations.
+        """
+        ...
+
+
+class UsageMeter:
+    """Persist request reservations and usage before allowing the next attempt."""
+
+    def __init__(self, path, state, job, wave):
+        self._path = path
+        self._state = state
+        self._job = job
+        self._wave = wave
+        self._lock = Lock()
+
+    def reserve(self, maximum: int) -> int:
+        """Reserve the full maximum token charge for one physical attempt.
+
+        Args:
+            maximum: Conservative input plus maximum output, including reasoning.
+        Returns:
+            Reservation ID scoped to the arm and case.
+        Raises:
+            BudgetStop: If the experiment or wave lacks capacity.
+            ValueError: If the reservation is invalid.
+        """
+        if type(maximum) is not int or maximum <= 0:
+            raise ValueError("A positive integer token reservation is required")
+        with self._lock:
+            if self._state["status"] in {"budget_stopped", "budget_breached"}:
+                raise BudgetStop(self._state["status"])
+            total = sum(row["tokens"] if "tokens" in row else row["reserved"] for row in self._state["usage"])
+            wave_total = sum(
+                row["tokens"] if "tokens" in row else row["reserved"]
+                for row in self._state["usage"] if row["wave"] == self._wave
+            )
+            limits = self._state["wave_limits"]
+            if total + maximum > GLOBAL_TOKEN_LIMIT or wave_total + maximum > limits[str(self._wave)]:
+                self._state["status"] = "budget_stopped"
+                self._state["budget_stop"] = {
+                    "job": self._job,
+                    "scope": "global" if total + maximum > GLOBAL_TOKEN_LIMIT else "wave",
+                    "requested": maximum, "global_used_or_reserved": total,
+                    "wave_used_or_reserved": wave_total,
+                }
+                _write(self._path, self._state)
+                raise BudgetStop(self._state["budget_stop"]["scope"])
+            usage = self._state["usage"]
+            usage.append({"job": self._job, "wave": self._wave, "reserved": maximum})
+            _write(self._path, self._state)
+            return len(usage) - 1
+
+    def settle(self, reservation: int, llm_usage: dict, *, paid: str, currency: str) -> None:
+        """Settle a reservation with provider-reported usage and attributed charge.
+
+        Args:
+            reservation: ID returned by reserve.
+            llm_usage: Provider, model and token counters for this attempt.
+            paid: Attributed charge as a decimal, including zero if known.
+            currency: Currency matching the experiment ledger.
+        Raises:
+            ValueError: If usage, identity, or charge is missing or invalid.
+            BudgetStop: If actual usage exceeded the reservation, after recording it.
+        """
+        with self._lock:
+            if type(reservation) is not int or not 0 <= reservation < len(self._state["usage"]):
+                raise ValueError("Unknown reservation")
+            row = self._state["usage"][reservation]
+            if row["job"] != self._job or "tokens" in row:
+                raise ValueError("Reservation belongs to another arm or was already settled")
+            provider, model, expected_currency = self._state["identity"]
+            if (llm_usage.get("provider"), llm_usage.get("model"), currency) != (
+                provider, model, expected_currency
+            ):
+                raise ValueError("Usage identity differs from the pinned experiment")
+            counts = [llm_usage.get(key) for key in ("input_tokens", "output_tokens", "total_tokens")]
+            if any(type(count) is not int or count < 0 for count in counts) or counts[2] != sum(counts[:2]):
+                raise ValueError("Missing or inconsistent provider usage")
+            charge = _decimal(paid)
+            if charge < 0:
+                raise ValueError("Paid amount must be nonnegative")
+            _json(llm_usage)
+            row.update(tokens=counts[2], llm_usage=llm_usage, paid=str(charge), currency=currency)
+            breached = counts[2] > row["reserved"]
+            if breached:
+                self._state["status"] = "budget_breached"
+                self._state["budget_stop"] = {"job": self._job, "scope": "reservation", "attempt": reservation}
+            _write(self._path, self._state)
+            if breached:
+                raise BudgetStop("Actual tokens exceeded reservation")
+
+
+def run_wave(root, cases, wave_limits, runner: ArmRunner, *, provider, model, currency="USD", wave=None):
+    """Run or resume a zero-token rehearsal through injected scripted arms.
+
+    Args:
+        root: Experiment directory containing prepared evidence.
+        cases: All preregistered cases in schedule order.
+        wave_limits: Token caps keyed by numeric wave.
+        runner: Offline runner receiving the snapshot and usage meter.
+        provider: Pinned provider name used in scripted usage records.
+        model: Pinned model name used in scripted usage records.
+        currency: Pinned billing currency.
+        wave: Wave to release, or None to run the entire schedule.
+    Returns:
+        Persisted experiment state, including reports and per-attempt receipts.
+    Raises:
+        ValueError: If the resume binding, cap, or case schedule is invalid.
+        BlockingIOError: If another process owns the run.
+    """
+    limits = {str(number): limit for number, limit in wave_limits.items()}
+    expected_waves = {case["wave"] for case in cases}
+    if (set(wave_limits) != expected_waves or wave is not None and wave not in expected_waves
+            or any(type(limit) is not int or not 0 < limit <= GLOBAL_TOKEN_LIMIT for limit in limits.values())
+            or not cases or len({case["id"] for case in cases}) != len(cases)
+            or not all(isinstance(value, str) and value.strip() for value in (provider, model, currency))):
+        raise ValueError("Invalid wave schedule, token caps, or model identity")
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / "run.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return _run(root, cases, limits, runner, [provider, model, currency], wave)
+
+
+def _run(root, cases, limits, runner, identity, wave):
+    path = root / "state.json"
+    state = _read(path) if path.exists() else {
+        "mode": "dry-run", "identity": identity, "plan": _digest(cases),
+        "status": "pending", "jobs": {}, "usage": [],
+    }
+    if (state["mode"], state["identity"], state["plan"]) != ("dry-run", identity, _digest(cases)):
+        raise ValueError("Resume requires the same experiment mode, model and preregistration")
+    if state["status"] == "budget_breached":
+        return state
+    if any("tokens" not in row for row in state["usage"]):
+        state["status"] = "unsettled"
+        _write(path, state)
+        return state
+    state["wave_limits"] = limits
+    state["status"] = "running"
+    state.pop("budget_stop", None)
+    _write(path, state)
+    for index, case in enumerate(cases):
+        if wave is not None and case["wave"] > wave:
+            break
+        arms = ARMS if index % 2 == 0 else ARMS[::-1]
+        prompt = report_instruction(case)
+        for arm in arms:
+            job_id = f"{case['id']}/{arm}"
+            job = state["jobs"].get(job_id, {})
+            if job.get("status") == "complete":
+                continue
+            if wave is not None and case["wave"] < wave:
+                state["status"] = "awaiting_prior_wave"
+                _write(path, state)
+                return state
+            try:
+                snapshot = read_snapshot(root, case)
+            except (OSError, ValueError, KeyError, TypeError):
+                state["status"] = "invalid_snapshot"
+                _write(path, state)
+                raise
+            job = state["jobs"].setdefault(job_id, {
+                "case": case["id"], "arm": arm, "wave": case["wave"], "snapshot": snapshot["sha256"],
+                "attempts": 0, "elapsed_seconds": 0,
+            })
+            if job["snapshot"] != snapshot["sha256"]:
+                raise ValueError(f"Resume snapshot changed for {job_id}")
+            job["attempts"] += 1
+            job["status"] = "running"
+            _write(path, state)
+            started = time.monotonic()
+            previous_receipts = len(state["usage"])
+            try:
+                report = runner(arm, snapshot, prompt, UsageMeter(path, state, job_id, case["wave"]))
+                if state["status"] in {"budget_stopped", "budget_breached"}:
+                    raise BudgetStop(state["status"])
+                receipts = state["usage"][previous_receipts:]
+                if not receipts or any("tokens" not in row for row in receipts):
+                    raise ValueError("Missing settled attempt usage")
+                if not isinstance(report, str) or not report.strip():
+                    raise ValueError("Missing report")
+                job.update(status="complete", report=report)
+            except BudgetStop:
+                job["status"] = state["status"]
+                return state
+            except Exception:
+                state["status"] = "failed"
+                job["status"] = "failed"
+                raise
+            finally:
+                job["elapsed_seconds"] += time.monotonic() - started
+                _write(path, state)
+    state["status"] = "complete" if all(
+        state["jobs"].get(f"{case['id']}/{arm}", {}).get("status") == "complete"
+        for case in cases for arm in ARMS
+    ) else "wave_complete"
+    _write(path, state)
+    return state
+
+
+def main() -> None:
+    """Print the offline run plan or identify the confirmed-run blocker."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("run_id")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="Print planned cases (default)")
+    mode.add_argument("--confirmed", action="store_true", help="Request a real run")
+    parser.add_argument("--wave", type=int)
+    parser.add_argument("--wave-limit", type=int, help="Replace the named wave's cap in this planning view")
+    args = parser.parse_args()
+    cases, limits = load_plan()
+    if args.wave is not None and args.wave not in limits:
+        parser.error("Unknown wave")
+    if args.wave_limit is not None:
+        if args.wave is None or not 0 < args.wave_limit <= GLOBAL_TOKEN_LIMIT:
+            parser.error("--wave-limit requires a wave and a valid per-wave cap")
+        limits[args.wave] = args.wave_limit
+    if args.confirmed:
+        parser.exit(2, "STOP: confirmed runs require frozen Swarm injection, pre-dispatch budget and billing adapters\n")
+    print(_json({
+        "mode": "dry-run", "root": str(run_path(args.run_id)), "global_token_limit": GLOBAL_TOKEN_LIMIT,
+        "wave_limits": limits, "cases": [case["id"] for case in cases if args.wave in (None, case["wave"])],
+    }))
+
+
+if __name__ == "__main__":
+    main()
