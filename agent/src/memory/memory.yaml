@@ -24,7 +24,7 @@ limits:
 
 # Words that never count as a recall match ("what is 17 times 23" must not pull up a note).
 recall_stopwords: [a, an, and, are, as, at, be, but, by, can, could, did, do, does, for, from,
-  had, has, have, how, i, if, in, into, is, it, its, just, me, my, no, not, of, on, or, our,
+  had, has, have, how, i, if, in, into, is, it, its, just, me, my, "no", not, of, "on", or, our,
   so, than, that, the, their, them, then, there, these, they, this, to, us, was, we, were,
   what, when, where, which, who, why, will, with, would, you, your, about, any, all, also,
   please, tell, give, show, one, two, only, more, most, some, very, should, may, might, now]
