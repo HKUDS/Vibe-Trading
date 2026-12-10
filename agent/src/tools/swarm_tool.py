@@ -274,6 +274,7 @@ _PRESET_KEYWORDS: list[tuple[str, list[str], float]] = [
         "investment_committee",
         [
             r"investment\s+committee",
+            "投资委员会",
             "投委会",
             "投资决策",
         ],
