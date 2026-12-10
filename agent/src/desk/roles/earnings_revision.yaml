@@ -1,0 +1,34 @@
+role_id: builtin/earnings_revision
+revision: 1
+name_zh: 盈利预期与修正
+name_en: Earnings Revision Analyst
+group: 行业与公司
+methods:
+- 做共识快照
+- 度量上调／下调动量
+- 按历史超预期与公告后走势判断 PEAD
+skills: [earnings-revision]
+data_requirements:
+- {need_id: issuer.historical_consensus, data_surface: issuer.historical_consensus, port: snapshot}
+- {need_id: issuer.guidance, data_surface: issuer.guidance, port: snapshot}
+- {need_id: issuer.statements, data_surface: issuer.statements, tool_name: get_financial_statements, port: snapshot}
+- {need_id: issuer.filing_calendar, data_surface: issuer.filing_calendar, port: snapshot}
+- {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: consensus_snapshot, schema: consensus_snapshot/v1}
+- {name: revision_momentum, schema: revision_momentum/v1}
+- {name: surprise_series, schema: surprise_series/v1}
+- {name: pead_setup, schema: pead_setup/v1}
+requires_compute: true
+modes:
+- name: consensus
+  methods:
+  - 共识快照、修正动量、历史超预期与 PEAD
+  skills: [earnings-revision]
+source_refs:
+- agent/src/swarm/presets/earnings_research_desk.yaml:59-65
+- agent/src/swarm/presets/earnings_research_desk.yaml:67-73
+- agent/src/swarm/presets/earnings_research_desk.yaml:73-83
+- agent/src/swarm/presets/earnings_research_desk.yaml:52-83

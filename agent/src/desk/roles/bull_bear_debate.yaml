@@ -1,0 +1,63 @@
+role_id: builtin/bull_bear_debate
+revision: 1
+name_zh: 多空辩论
+name_en: Bull–Bear Debate
+group: 辩论
+methods:
+- 正方查趋势、基本面、流量和催化
+- 反方查破位、估值、恶化及尾部
+- 双方写价格情景、风险和可证伪条件
+- 第二轮逐条引用并回应对手主张
+skills: [technical-basic, fundamental-filter, valuation-model, risk-analysis, investor-lenses]
+data_requirements:
+- {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, port: snapshot}
+- {need_id: issuer.statements, data_surface: issuer.statements, tool_name: get_financial_statements, port: snapshot}
+- {need_id: security.valuation, data_surface: security.valuation, tool_name: get_fundamentals, port: snapshot}
+- {need_id: issuer.events, data_surface: issuer.events, tool_name: get_stock_news, port: snapshot}
+- {need_id: issuer.market_flows, data_surface: issuer.market_flows, tool_name: get_fund_flow, required: false, port: snapshot}
+- {need_id: issuer.margin_trading, data_surface: issuer.margin_trading, tool_name: get_margin_trading, required: false,
+  port: snapshot}
+- {need_id: market.fred_series, data_surface: market.fred_series, tool_name: get_macro_series, required: false,
+  port: snapshot}
+- {need_id: market.risk_history, data_surface: market.risk_history, tool_name: get_market_data, required: false,
+  port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: blind_openings, schema: blind_openings/v1}
+- {name: claim_ids, schema: claim_ids/v1}
+- {name: rebuttals, schema: rebuttals/v1}
+- {name: concessions, schema: concessions/v1}
+- {name: unresolved_issues, schema: unresolved_issues/v1}
+modes:
+- name: bull
+  methods:
+  - 用趋势、估值增长、资金情绪与催化剂构建正方，给目标和自我反证
+  skills: [technical-basic, fundamental-filter, yfinance, earnings-revision, sentiment-analysis, valuation-model,
+    risk-analysis, investor-lenses]
+- name: bear
+  methods:
+  - 用趋势破位、高估、基本面恶化及真实尾部／波动证据作反方，给目标与证伪
+  skills: [technical-basic, fundamental-filter, yfinance, risk-analysis, volatility, valuation-model, investor-lenses]
+  data_requirements:
+  - {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, port: snapshot}
+  - {need_id: issuer.statements, data_surface: issuer.statements, tool_name: get_financial_statements, port: snapshot}
+  - {need_id: security.valuation, data_surface: security.valuation, tool_name: get_fundamentals, port: snapshot}
+  - {need_id: issuer.events, data_surface: issuer.events, tool_name: get_stock_news, port: snapshot}
+  - {need_id: issuer.market_flows, data_surface: issuer.market_flows, tool_name: get_fund_flow, required: false,
+    port: snapshot}
+  - {need_id: issuer.margin_trading, data_surface: issuer.margin_trading, tool_name: get_margin_trading, required: false,
+    port: snapshot}
+  - {need_id: market.fred_series, data_surface: market.fred_series, tool_name: get_macro_series, required: false,
+    port: snapshot}
+  - {need_id: market.risk_history, data_surface: market.risk_history, tool_name: get_market_data, required: false,
+    port: snapshot}
+  - {need_id: security.us_option_quotes, data_surface: security.us_option_quotes, tool_name: get_options_chain,
+    required: false, port: snapshot}
+source_refs:
+- agent/src/swarm/presets/investment_committee.yaml:16-46
+- agent/src/swarm/presets/investment_committee.yaml:65-123
+- agent/src/swarm/presets/investment_committee.yaml:33-46
+- agent/src/swarm/presets/investment_committee.yaml:100-123
+- agent/src/swarm/presets/investment_committee.yaml:9-46
+- agent/src/swarm/presets/investment_committee.yaml:58-123

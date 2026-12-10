@@ -1,0 +1,44 @@
+role_id: builtin/policy_geopolitics
+revision: 1
+name_zh: 政策与地缘
+name_en: Policy and Geopolitical Analyst
+group: 宏观
+methods:
+- 定位事件／政策的时点与状态
+- 比较历史类比和传导／升级路径
+- 量化供应链脆弱点，映射受益与受损行业
+- 区分监管条文、生效时点、税会及市场开放
+skills: [geopolitical-risk, web-reader, regulatory-knowledge]
+data_requirements:
+- {need_id: policy.official_releases, data_surface: policy.official_releases, port: snapshot}
+- {need_id: policy.supply_chain_exposures, data_surface: policy.supply_chain_exposures, required: false, port: snapshot}
+- {need_id: policy.event_probabilities, data_surface: policy.event_probabilities, tool_name: prediction_market,
+  required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: event_timeline, schema: event_timeline/v1}
+- {name: transmission_map, schema: transmission_map/v1}
+- {name: scenario_matrix, schema: scenario_matrix/v1}
+- {name: policy_calendar, schema: policy_calendar/v1}
+modes:
+- name: crisis
+  methods:
+  - 跟踪热点、GPR、历史类比和传导路径，给升级情景
+  skills: [geopolitical-risk, web-reader, global-macro, regulatory-knowledge]
+- name: supply_chain
+  methods:
+  - 半导体、关键矿产、航运、粮食脆弱性，映射行业及受益受损标的
+  skills: [geopolitical-risk, sector-rotation, event-driven, web-reader, regulatory-knowledge]
+- name: regulation
+  methods:
+  - 资本市场、产业、税会及开放政策，给受益受损和生效日历
+  skills: [regulatory-knowledge, sector-rotation, web-reader, geopolitical-risk]
+source_refs:
+- agent/src/swarm/presets/geopolitical_war_room.yaml:16-48
+- agent/src/swarm/presets/geopolitical_war_room.yaml:21-48
+- agent/src/swarm/presets/geopolitical_war_room.yaml:120-160
+- agent/src/swarm/presets/macro_strategy_forum.yaml:117-151
+- agent/src/swarm/presets/geopolitical_war_room.yaml:9-48
+- agent/src/swarm/presets/geopolitical_war_room.yaml:113-160
+- agent/src/swarm/presets/macro_strategy_forum.yaml:110-151

@@ -1,0 +1,42 @@
+role_id: builtin/event_research
+revision: 1
+name_zh: 事件识别与冲击
+name_en: Event Research Analyst
+group: 行业与公司
+methods:
+- 据原始公示认定事件、时点和实质性
+- 跟基本面和市场重估传导
+- 核可比样本的事件日、收益窗口、基准并实算 CAR／CAAR
+skills: [event-driven, corporate-events, web-reader]
+data_requirements:
+- {need_id: issuer.events, data_surface: issuer.events, tool_name: get_stock_news, port: snapshot}
+- {need_id: issuer.official_releases, data_surface: issuer.official_releases, port: snapshot}
+- {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, port: snapshot}
+- {need_id: market.benchmark_history, data_surface: market.benchmark_history, tool_name: get_market_data, port: snapshot}
+- {need_id: event.comparable_sample, data_surface: event.comparable_sample, port: snapshot}
+- {need_id: policy.event_probabilities, data_surface: policy.event_probabilities, tool_name: prediction_market,
+  required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: event_register, schema: event_register/v1}
+- {name: materiality, schema: materiality/v1}
+- {name: event_window, schema: event_window/v1}
+- {name: car_caar, schema: car_caar/v1}
+- {name: comparable_sample, schema: comparable_sample/v1}
+modes:
+- name: scout
+  methods:
+  - 从公告、披露与司法等源找并购、人事、监管等事件，分级、定日历
+  skills: [event-driven, corporate-events, web-reader, geopolitical-risk]
+- name: impact
+  methods:
+  - 传导至基本面、估值和定价；源证事件日、对齐基准与窗口，实算 CAR／CAAR
+  skills: [corporate-events, sentiment-analysis, valuation-model, event-driven, web-reader]
+  requires_compute: true
+source_refs:
+- agent/src/swarm/presets/event_driven_task_force.yaml:15-36
+- agent/src/swarm/presets/event_driven_task_force.yaml:53-86
+- agent/src/swarm/presets/event_driven_task_force.yaml:87-123
+- agent/src/swarm/presets/event_driven_task_force.yaml:9-36
+- agent/src/swarm/presets/event_driven_task_force.yaml:46-123

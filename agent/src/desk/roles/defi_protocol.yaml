@@ -1,0 +1,32 @@
+role_id: builtin/defi_protocol
+revision: 1
+name_zh: DeFi 协议
+name_en: DeFi Protocol Analyst
+group: 加密
+methods:
+- 跨协议核 TVL 流入／价格贡献
+- 看 DEX 深度、成交与借贷利用率
+- 查收入、释放和治理风险
+skills: [defi-yield, token-unlock-treasury, web-reader]
+data_requirements:
+- {need_id: defi.protocol_universe, data_surface: defi.protocol_universe, port: snapshot}
+- {need_id: defi.tvl_dex_lending, data_surface: defi.tvl_dex_lending, port: snapshot}
+- {need_id: defi.protocol_revenue, data_surface: defi.protocol_revenue, port: snapshot}
+- {need_id: token.supply_unlocks, data_surface: token.supply_unlocks, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: tvl_bridge, schema: tvl_bridge/v1}
+- {name: protocol_comparison, schema: protocol_comparison/v1}
+- {name: lending_leverage, schema: lending_leverage/v1}
+- {name: token_unlocks, schema: token_unlocks/v1}
+modes:
+- name: protocol
+  methods:
+  - TVL、DEX 深度、借贷、协议收入及代币经济；对比估值、解锁和压力点
+  skills: [crypto-derivatives, defi-yield, token-unlock-treasury, web-reader]
+source_refs:
+- agent/src/swarm/presets/crypto_research_lab.yaml:79-88
+- agent/src/swarm/presets/crypto_research_lab.yaml:88-98
+- agent/src/swarm/presets/crypto_research_lab.yaml:98-113
+- agent/src/swarm/presets/crypto_research_lab.yaml:72-113

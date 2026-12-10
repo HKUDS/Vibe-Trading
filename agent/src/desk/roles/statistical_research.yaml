@@ -1,0 +1,69 @@
+role_id: builtin/statistical_research
+revision: 1
+name_zh: 统计研究与模型设计
+name_en: Statistical Researcher
+group: 量化
+methods:
+- 筛相关、聚类和稳定性
+- 验证单位根、协整、均值回复与对冲比，只报跑过的估计
+- 冻结特征时点、标签、时序 CV 和模型指标
+- 通用请求交实际计算方法
+skills: [quant-statistics, pair-trading, ml-strategy]
+data_requirements:
+- {need_id: quant.pit_universe, data_surface: quant.pit_universe, port: snapshot}
+- {need_id: quant.price_panel, data_surface: quant.price_panel, tool_name: get_market_data, port: snapshot}
+- {need_id: quant.feature_panel, data_surface: quant.feature_panel, port: snapshot}
+- {need_id: quant.label_history, data_surface: quant.label_history, port: snapshot}
+- {need_id: research.papers, data_surface: research.papers, tool_name: research_papers, required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: computation_spec, schema: computation_spec/v1}
+- {name: correlation, schema: correlation/v1}
+- {name: cointegration, schema: cointegration/v1}
+- {name: feature_manifest, schema: feature_manifest/v1}
+- {name: cv_plan, schema: cv_plan/v1}
+- {name: metrics_json, schema: metrics_json/v1}
+- {name: compute_script, schema: compute_script/v1}
+modes:
+- name: ml_features
+  methods:
+  - 候选特征、时间对齐、缺失、高相关及泄漏检查
+  skills: [ml-strategy, factor-research, multi-factor, quant-statistics, pair-trading]
+- name: ml_model
+  methods:
+  - 选模型、标签与约束，给时序 CV、调参空间和评价指标
+  skills: [ml-strategy, quant-statistics, pair-trading]
+  requires_compute: true
+- name: pair_correlation
+  methods:
+  - 拉价量，建候选池、相关矩阵和聚类；检查相关稳定性
+  skills: [correlation-analysis, pair-trading, multi-factor, quant-statistics, ml-strategy]
+  requires_compute: true
+- name: pair_cointegration
+  methods:
+  - 先单位根，再 Engle–Granger／Johansen，估 OU、动态对冲和排序
+  skills: [correlation-analysis, quant-statistics, pair-trading, ml-strategy]
+  requires_compute: true
+- name: requested_calculation
+  methods:
+  - 基于指定 observations 实算，记录方法和执行凭据
+  skills: [quant-statistics, pair-trading, ml-strategy]
+  requires_compute: true
+- name: stat_arb_scan
+  methods:
+  - 相关预筛、协整与均值回复，稳健性、对冲比和候选
+  skills: [pair-trading, quant-statistics, correlation-analysis, ml-strategy]
+  requires_compute: true
+source_refs:
+- agent/src/swarm/presets/pairs_research_lab.yaml:16-63
+- agent/src/swarm/presets/pairs_research_lab.yaml:80-151
+- agent/src/swarm/presets/statistical_arbitrage_desk.yaml:16-63
+- agent/src/swarm/presets/ml_quant_lab.yaml:15-34
+- agent/src/swarm/presets/ml_quant_lab.yaml:44-68
+- agent/src/swarm/presets/research.yaml:14
+- agent/src/swarm/presets/research.yaml:29-35
+- agent/src/swarm/presets/ml_quant_lab.yaml:9-34
+- agent/src/swarm/presets/pairs_research_lab.yaml:9-63
+- agent/src/swarm/presets/pairs_research_lab.yaml:73-151
+- agent/src/swarm/presets/statistical_arbitrage_desk.yaml:9-63

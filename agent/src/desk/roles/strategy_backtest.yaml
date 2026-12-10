@@ -1,0 +1,70 @@
+role_id: builtin/strategy_backtest
+revision: 1
+name_zh: 策略设计与回测
+name_en: Strategy Backtester
+group: 量化
+methods:
+- 把候选和证据冻结成规则、代码和配置
+- 定成交、成本和参数搜索
+- 执行 OOS 并查泄漏
+- 按策略类型给敏感度、真实收益和风险
+skills: [strategy-generate, backtest-diagnose]
+data_requirements:
+- {need_id: quant.pit_universe, data_surface: quant.pit_universe, port: snapshot}
+- {need_id: quant.price_panel, data_surface: quant.price_panel, tool_name: get_market_data, port: snapshot}
+- {need_id: market.benchmark_history, data_surface: market.benchmark_history, tool_name: get_market_data, port: snapshot}
+- {need_id: market.trading_calendar, data_surface: market.trading_calendar, port: snapshot}
+- {need_id: market.execution_costs, data_surface: market.execution_costs, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: strategy_code, schema: strategy_code/v1}
+- {name: config, schema: config/v1}
+- {name: run_card, schema: run_card/v1}
+- {name: metrics, schema: metrics/v1}
+- {name: equity_curve, schema: equity_curve/v1}
+- {name: sensitivity, schema: sensitivity/v1}
+- {name: execution_receipt, schema: execution_receipt/v1}
+requires_compute: true
+modes:
+- name: convertible
+  methods:
+  - 合并债底、股性、期权，定义双低／轮动等选券与真实回测、风控
+  skills: [convertible-bond, strategy-generate, backtest-diagnose]
+- name: fixed_income
+  methods:
+  - 用利率、信用和行业结果定久期与配置，以历史验证和压力检验交付
+  skills: [credit-analysis, strategy-generate, risk-analysis, backtest-diagnose]
+- name: event
+  methods:
+  - 按事件类型写进出场和持有条件，以可比历史窗口实测并列应急
+  skills: [event-driven, strategy-generate, backtest-diagnose]
+- name: ml_oos
+  methods:
+  - 把预测映射信号，执行 OOS 回测并查过拟合与泄漏
+  skills: [strategy-generate, backtest-diagnose, quant-statistics]
+- name: pairs
+  methods:
+  - 入场出场与动态对冲，测组合、参数热图和分年度／regime 指标
+  skills: [pair-trading, correlation-analysis, strategy-generate, backtest-diagnose]
+- name: quant
+  methods:
+  - 把筛选与因子转为策略代码，真实历史验证并交制品
+  skills: [strategy-generate, technical-basic, backtest-diagnose]
+- name: rotation
+  methods:
+  - 合成周期、景气、资金并保冲突处理；制度化轮动和历史验证
+  skills: [strategy-generate, sector-rotation, backtest-diagnose]
+- name: stat_arb
+  methods:
+  - 结合价差与可执行性，定仓、入退场、动态对冲及参数敏感度
+  skills: [pair-trading, strategy-generate, quant-statistics, backtest-diagnose]
+source_refs:
+- agent/src/swarm/presets/quant_strategy_desk.yaml:57-71
+- agent/src/swarm/presets/pairs_research_lab.yaml:161-214
+- agent/src/swarm/presets/ml_quant_lab.yaml:78-105
+- agent/src/swarm/presets/event_driven_task_force.yaml:133-160
+- agent/src/swarm/presets/statistical_arbitrage_desk.yaml:138-176
+- agent/src/swarm/presets/convertible_bond_team.yaml:116-138
+- agent/src/swarm/presets/credit_research_team.yaml:194-237
+- agent/src/swarm/presets/sector_rotation_team.yaml:170-206

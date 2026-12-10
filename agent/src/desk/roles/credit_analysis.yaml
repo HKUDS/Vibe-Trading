@@ -1,0 +1,47 @@
+role_id: builtin/credit_analysis
+revision: 1
+name_zh: 信用与债底
+name_en: Credit and Bond Floor Analyst
+group: 固收与信用
+methods:
+- 核偿债、财务质量、评级和展望
+- 实跑 Z-score／Merton
+- 按行业风险、政策与利差分层
+- 转债核条款、贴现、久期及回售
+skills: [credit-analysis, financial-statement, convertible-bond]
+data_requirements:
+- {need_id: issuer.statements, data_surface: issuer.statements, tool_name: get_financial_statements, port: snapshot}
+- {need_id: credit.debt_terms, data_surface: credit.debt_terms, port: snapshot}
+- {need_id: credit.ratings, data_surface: credit.ratings, port: snapshot}
+- {need_id: market.yield_curves, data_surface: market.yield_curves, port: snapshot}
+- {need_id: market.credit_spreads, data_surface: market.credit_spreads, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: debt_schedule, schema: debt_schedule/v1}
+- {name: issuer_credit, schema: issuer_credit/v1}
+- {name: model_pd, schema: model_pd/v1}
+- {name: bond_floor, schema: bond_floor/v1}
+- {name: sector_spreads, schema: sector_spreads/v1}
+requires_compute: true
+modes:
+- name: bond_floor
+  methods:
+  - 债底、信用分层、回售条款和利率敏感度，以真实债券数学定价并排名
+  skills: [convertible-bond, fundamental-filter, credit-analysis, financial-statement]
+- name: issuer
+  methods:
+  - 三表、偿债、Altman Z／Merton、评级展望及信用红线
+  skills: [credit-analysis, financial-statement, convertible-bond]
+- name: sector
+  methods:
+  - 城投、地产、过剩行业分层，同基准比较利差、违约及监管
+  skills: [credit-analysis, sector-rotation, regulatory-knowledge, financial-statement, convertible-bond]
+source_refs:
+- agent/src/swarm/presets/credit_research_team.yaml:16-81
+- agent/src/swarm/presets/credit_research_team.yaml:48-81
+- agent/src/swarm/presets/credit_research_team.yaml:148-184
+- agent/src/swarm/presets/convertible_bond_team.yaml:15-46
+- agent/src/swarm/presets/convertible_bond_team.yaml:9-46
+- agent/src/swarm/presets/credit_research_team.yaml:9-81
+- agent/src/swarm/presets/credit_research_team.yaml:141-184

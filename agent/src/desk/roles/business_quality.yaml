@@ -1,0 +1,56 @@
+role_id: builtin/business_quality
+revision: 1
+name_zh: 企业质量与反演
+name_en: Business Quality Analyst
+group: 行业与公司
+methods:
+- 核护城河持续性及资本分配
+- 检能力圈、所有者收益和安全边际
+- 反演失败路径并指出红线
+- 核人、文化、集中纪律与长期再投资／人口趋势
+skills: [fundamental-filter, management-deep-dive, investor-lenses]
+data_requirements:
+- {need_id: issuer.statements, data_surface: issuer.statements, tool_name: get_financial_statements, port: snapshot}
+- {need_id: issuer.management_disclosures, data_surface: issuer.management_disclosures, port: snapshot}
+- {need_id: issuer.capital_structure, data_surface: issuer.capital_structure, port: snapshot}
+- {need_id: industry.competitive_structure, data_surface: industry.competitive_structure, port: snapshot}
+- {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: moat_ratings, schema: moat_ratings/v1}
+- {name: management_evidence, schema: management_evidence/v1}
+- {name: downside_paths, schema: downside_paths/v1}
+- {name: long_run_reinvestment, schema: long_run_reinvestment/v1}
+modes:
+- name: moat_governance
+  methods:
+  - 护城河打分与持续性、管理层及资本分配、竞争与破坏信号
+  skills: [fundamental-filter, web-reader, management-deep-dive, investor-lenses]
+- name: buffett
+  methods:
+  - 能力圈、护城河、可信管理、所有者收益与安全边际
+  skills: [fundamental-filter, valuation-model, management-deep-dive, investor-lenses]
+- name: munger
+  methods:
+  - 反演死因、估极端下行与拒买理由，给致命红旗
+  skills: [risk-analysis, financial-statement, fundamental-filter, management-deep-dive, investor-lenses]
+- name: duan
+  methods:
+  - 判断生意、人和文化，强调能力圈、集中及价格纪律
+  skills: [management-deep-dive, fundamental-filter, thesis-tracker, investor-lenses]
+- name: li_lu
+  methods:
+  - 十年确定性、文明趋势、人口消费、再投资与公允价值
+  skills: [bottleneck-hunter, valuation-model, thesis-tracker, global-macro, fundamental-filter, management-deep-dive,
+    investor-lenses]
+source_refs:
+- agent/src/swarm/presets/fundamental_research_team.yaml:149-182
+- agent/src/swarm/presets/value_investing_committee.yaml:16-29
+- agent/src/swarm/presets/value_investing_committee.yaml:46-59
+- agent/src/swarm/presets/value_investing_committee.yaml:76-89
+- agent/src/swarm/presets/value_investing_committee.yaml:99-124
+- agent/src/swarm/presets/fundamental_research_team.yaml:142-182
+- agent/src/swarm/presets/value_investing_committee.yaml:9-29
+- agent/src/swarm/presets/value_investing_committee.yaml:39-59
+- agent/src/swarm/presets/value_investing_committee.yaml:69-89

@@ -1,0 +1,40 @@
+role_id: builtin/performance_attribution
+revision: 1
+name_zh: 绩效归因
+name_en: Performance Attribution Analyst
+group: 风险与组合
+methods:
+- 核成分、权重、基准、时点
+- 拆 Brinson、风格、证券贡献
+- 对基金审上下行捕获、漂移与主动收益质量
+skills: [performance-attribution, multi-factor]
+data_requirements:
+- {need_id: portfolio.starting_weights, data_surface: portfolio.starting_weights, port: snapshot}
+- {need_id: portfolio.transactions, data_surface: portfolio.transactions, port: snapshot}
+- {need_id: market.benchmark_weights, data_surface: market.benchmark_weights, port: snapshot}
+- {need_id: quant.price_panel, data_surface: quant.price_panel, tool_name: get_market_data, port: snapshot}
+- {need_id: fund.holdings, data_surface: fund.holdings, required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: brinson_components, schema: brinson_components/v1}
+- {name: reconciliation_residual, schema: reconciliation_residual/v1}
+- {name: factor_exposures, schema: factor_exposures/v1}
+- {name: contributions, schema: contributions/v1}
+- {name: style_drift, schema: style_drift/v1}
+requires_compute: true
+modes:
+- name: fund
+  methods:
+  - Brinson、风格、上下行捕获和漂移；判主动收益质量并缩候选
+  skills: [performance-attribution, fund-analysis, multi-factor]
+- name: portfolio
+  methods:
+  - Brinson、风格因子、持仓级收益及主动收益质量
+  skills: [performance-attribution, multi-factor]
+source_refs:
+- agent/src/swarm/presets/portfolio_review_board.yaml:16-54
+- agent/src/swarm/presets/portfolio_review_board.yaml:18-54
+- agent/src/swarm/presets/fund_selection_panel.yaml:49-107
+- agent/src/swarm/presets/fund_selection_panel.yaml:42-107
+- agent/src/swarm/presets/portfolio_review_board.yaml:9-54

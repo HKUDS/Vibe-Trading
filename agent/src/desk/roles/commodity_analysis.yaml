@@ -1,0 +1,55 @@
+role_id: builtin/commodity_analysis
+revision: 1
+name_zh: 商品供需与周期
+name_en: Commodity Analyst
+group: 宏观
+methods:
+- 核产量库存／配额／成本曲线
+- 拆行业用量、中国需求、季节性与替代
+- 同地区单位结平衡表和周期／价格情景
+- 按能源断供传导到价格通胀
+skills: [commodity-analysis, seasonal]
+data_requirements:
+- {need_id: commodity.output_inventory_demand, data_surface: commodity.output_inventory_demand, port: snapshot}
+- {need_id: commodity.futures_curve, data_surface: commodity.futures_curve, tool_name: get_market_data, port: snapshot}
+- {need_id: market.macro_releases, data_surface: market.macro_releases, required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: balance_sheet, schema: balance_sheet/v1}
+- {name: seasonality, schema: seasonality/v1}
+- {name: supply_disruption, schema: supply_disruption/v1}
+- {name: price_inflation_scenarios, schema: price_inflation_scenarios/v1}
+modes:
+- name: supply
+  methods:
+  - 产量、库存周期、开工、OPEC、断供、成本曲线；供应紧张与价格底
+  skills: [commodity-analysis, web-reader, geopolitical-risk, seasonal]
+- name: demand
+  methods:
+  - 终端用量、中国需求、领先指标、季节性和替代；需求分数及季节历
+  skills: [commodity-analysis, seasonal, global-macro]
+- name: balance
+  methods:
+  - 供需同单位结表，定位周期、季节窗口和情景价格；给策略与历史验证
+  skills: [commodity-analysis, seasonal, strategy-generate]
+  requires_compute: true
+- name: energy_shock
+  methods:
+  - 油气／LNG 断供、战险溢价、价格及通胀传导
+  skills: [commodity-analysis, geopolitical-risk, seasonal]
+- name: inflation
+  methods:
+  - 能源、金属与通胀压力，映射资产配置
+  skills: [commodity-analysis, global-macro, seasonal]
+source_refs:
+- agent/src/swarm/presets/commodity_research_team.yaml:15-31
+- agent/src/swarm/presets/commodity_research_team.yaml:47-64
+- agent/src/swarm/presets/commodity_research_team.yaml:81-99
+- agent/src/swarm/presets/geopolitical_war_room.yaml:65-103
+- agent/src/swarm/presets/macro_rates_fx_desk.yaml:110-132
+- agent/src/swarm/presets/commodity_research_team.yaml:9-31
+- agent/src/swarm/presets/commodity_research_team.yaml:41-64
+- agent/src/swarm/presets/commodity_research_team.yaml:74-99
+- agent/src/swarm/presets/geopolitical_war_room.yaml:58-103
+- agent/src/swarm/presets/macro_rates_fx_desk.yaml:103-132

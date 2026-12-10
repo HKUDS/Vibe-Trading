@@ -1,0 +1,41 @@
+role_id: builtin/company_fundamentals
+revision: 1
+name_zh: 财报与盈利质量
+name_en: Financial Statements Analyst
+group: 行业与公司
+methods:
+- 分别查利润表、资产负债表、现金流
+- 交叉验证盈利质量与偿债红线
+- 从 SEC 原文与同行核重大变化
+skills: [financial-statement, fundamental-filter, edgar-sec-filings]
+data_requirements:
+- {need_id: issuer.statements, data_surface: issuer.statements, tool_name: get_financial_statements, port: snapshot}
+- {need_id: issuer.sec_filings, data_surface: issuer.sec_filings, tool_name: get_sec_filings, required: false, port: snapshot}
+- {need_id: issuer.filing_calendar, data_surface: issuer.filing_calendar, port: snapshot}
+- {need_id: issuer.peer_statements, data_surface: issuer.peer_statements, tool_name: get_financial_statements, required: false,
+  port: snapshot}
+- {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, required: false,
+  port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: statement_periods, schema: statement_periods/v1}
+- {name: earnings_quality, schema: earnings_quality/v1}
+- {name: cashflow_bridge, schema: cashflow_bridge/v1}
+- {name: peer_metrics, schema: peer_metrics/v1}
+- {name: red_flags, schema: red_flags/v1}
+modes:
+- name: filing_earnings
+  methods:
+  - 财报质量、SEC 原文和同行比较，找重大变化及风险
+  skills: [edgar-sec-filings, financial-statement, yfinance, fundamental-filter, valuation-model]
+- name: three_statement
+  methods:
+  - 逐张核三表与同业，识别现金流、盈利质量和资产负债红线
+  skills: [financial-statement, fundamental-filter, edgar-sec-filings]
+source_refs:
+- agent/src/swarm/presets/fundamental_research_team.yaml:15-50
+- agent/src/swarm/presets/fundamental_research_team.yaml:20-50
+- agent/src/swarm/presets/earnings_research_desk.yaml:16-42
+- agent/src/swarm/presets/earnings_research_desk.yaml:9-42
+- agent/src/swarm/presets/fundamental_research_team.yaml:9-50

@@ -1,0 +1,67 @@
+role_id: builtin/portfolio_risk
+revision: 1
+name_zh: 组合风险测算
+name_en: Portfolio Risk Analyst
+group: 风险与组合
+methods:
+- 测回撤、恢复时间和当期状态
+- 测 VaR／ES、压力与保护
+- 从数据拟合 regime
+- 核集中／流动性，比较预算权重、再平衡
+- 风险负责人综合且保局限
+skills: [risk-analysis, volatility]
+data_requirements:
+- {need_id: portfolio.starting_weights, data_surface: portfolio.starting_weights, port: snapshot}
+- {need_id: quant.price_panel, data_surface: quant.price_panel, tool_name: get_market_data, port: snapshot}
+- {need_id: market.benchmark_history, data_surface: market.benchmark_history, tool_name: get_market_data, port: snapshot}
+- {need_id: market.execution_costs, data_surface: market.execution_costs, required: false, port: snapshot}
+- {need_id: security.us_option_quotes, data_surface: security.us_option_quotes, tool_name: get_options_chain, required: false,
+  port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: drawdown, schema: drawdown/v1}
+- {name: var_es, schema: var_es/v1}
+- {name: stress_matrix, schema: stress_matrix/v1}
+- {name: risk_budget, schema: risk_budget/v1}
+- {name: fitted_regime, schema: fitted_regime/v1}
+- {name: risk_rating, schema: risk_rating/v1}
+requires_compute: true
+modes:
+- name: risk_budget
+  methods:
+  - 估波动／相关性，对照风险平价、等波动和最大分散，给预算及再平衡
+  skills: [risk-analysis, volatility, etf-analysis]
+- name: position_risk
+  methods:
+  - 集中、因子、流动性与共振；估 VaR／ES 和压力
+  skills: [risk-analysis, volatility]
+- name: drawdown
+  methods:
+  - 回撤统计、历史分布、恢复时间与当期预警
+  skills: [volatility, risk-analysis]
+- name: tail
+  methods:
+  - 估算 VaR／ES、极端压力与保护方案
+  skills: [volatility, risk-analysis]
+- name: regime
+  methods:
+  - 用回报等实拟 regime 与转折信号，保留历史类比
+  skills: [volatility, technical-basic, risk-analysis]
+- name: risk_consolidation
+  methods:
+  - 综合三路风险及其限制，给等级和行动项
+  requires_compute: false
+source_refs:
+- agent/src/swarm/presets/risk_committee.yaml:16-32
+- agent/src/swarm/presets/risk_committee.yaml:49-61
+- agent/src/swarm/presets/risk_committee.yaml:78-112
+- agent/src/swarm/presets/portfolio_review_board.yaml:71-109
+- agent/src/swarm/presets/etf_allocation_desk.yaml:143-205
+- agent/src/swarm/presets/risk_committee.yaml:129-138
+- agent/src/swarm/presets/etf_allocation_desk.yaml:136-205
+- agent/src/swarm/presets/portfolio_review_board.yaml:64-109
+- agent/src/swarm/presets/risk_committee.yaml:9-32
+- agent/src/swarm/presets/risk_committee.yaml:42-61
+- agent/src/swarm/presets/risk_committee.yaml:71-112
+- agent/src/swarm/presets/risk_committee.yaml:122-138

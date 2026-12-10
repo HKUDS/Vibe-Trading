@@ -1,0 +1,60 @@
+role_id: builtin/options_analysis
+revision: 1
+name_zh: 波动率、期权设计与 Greeks
+name_en: Options and Volatility Analyst
+group: 衍生品
+methods:
+- OHLC 算 HV、链上核 IV 曲面／期限与偏斜
+- 选腿、到期、价差与出入场
+- 算组合 Greeks、情景和压力
+- 财报模式按实际链估隐含波动、转债模式按嵌入条款定价
+skills: [volatility, options-advanced, options-strategy, options-payoff]
+data_requirements:
+- {need_id: security.us_option_quotes, data_surface: security.us_option_quotes, tool_name: get_options_chain, port: snapshot}
+- {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, port: snapshot}
+- {need_id: market.yield_curves, data_surface: market.yield_curves, port: snapshot}
+- {need_id: issuer.dividends, data_surface: issuer.dividends, required: false, port: snapshot}
+- {need_id: issuer.filing_calendar, data_surface: issuer.filing_calendar, required: false, port: snapshot}
+- {need_id: credit.convertible_terms, data_surface: credit.convertible_terms, required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: vol_surface, schema: vol_surface/v1}
+- {name: implied_move, schema: implied_move/v1}
+- {name: leg_specs, schema: leg_specs/v1}
+- {name: greeks_table, schema: greeks_table/v1}
+- {name: payoff, schema: payoff/v1}
+- {name: option_stress, schema: option_stress/v1}
+requires_compute: true
+modes:
+- name: embedded
+  methods:
+  - 拆转债嵌入期权，BS／树模型、IV、Greeks、溢价和时间衰减
+  skills: [options-strategy, volatility, convertible-bond, options-payoff, options-advanced]
+- name: volatility
+  methods:
+  - OHLC 实算 HV，链上实际 IV、期限、偏斜、波动率溢价与信号
+  skills: [volatility, options-advanced, options-strategy, options-payoff]
+- name: strategy
+  methods:
+  - 观点映射结构，选行权价／到期日，列腿、损益、初始 Greeks 和出入场
+  skills: [options-strategy, options-advanced, hedging-strategy, options-payoff, volatility]
+- name: greeks_review
+  methods:
+  - 一二阶 Greeks、情景损益与压力测试，给 Gamma／Theta 权衡及调整
+  skills: [options-advanced, risk-analysis, volatility, options-payoff, options-strategy]
+- name: earnings_event
+  methods:
+  - 财报隐含波动、跨式及期权流，给事件结构、限损和缺链降级
+  skills: [options-advanced, options-strategy, event-driven, volatility, options-payoff]
+source_refs:
+- agent/src/swarm/presets/derivatives_strategy_desk.yaml:16-78
+- agent/src/swarm/presets/derivatives_strategy_desk.yaml:95-143
+- agent/src/swarm/presets/derivatives_strategy_desk.yaml:160-219
+- agent/src/swarm/presets/earnings_research_desk.yaml:100-147
+- agent/src/swarm/presets/convertible_bond_team.yaml:92-106
+- agent/src/swarm/presets/convertible_bond_team.yaml:86-106
+- agent/src/swarm/presets/derivatives_strategy_desk.yaml:9-78
+- agent/src/swarm/presets/derivatives_strategy_desk.yaml:88-143
+- agent/src/swarm/presets/derivatives_strategy_desk.yaml:153-219
+- agent/src/swarm/presets/earnings_research_desk.yaml:93-147

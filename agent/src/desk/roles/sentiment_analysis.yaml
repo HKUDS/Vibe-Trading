@@ -1,0 +1,73 @@
+role_id: builtin/sentiment_analysis
+revision: 1
+name_zh: 新闻、社群与资金情绪
+name_en: Sentiment and Flow Analyst
+group: 另类与情绪
+methods:
+- 按时间与来源抽新闻、政策和卖方调性
+- 分群量化讨论热度、行为偏差与平台特异性
+- 把北向、主力、融资流与价位辨别
+- 对情绪分位和反转保来源分歧
+skills: [sentiment-analysis, social-media-intelligence]
+data_requirements:
+- {need_id: issuer.events, data_surface: issuer.events, tool_name: get_stock_news, port: snapshot}
+- {need_id: sentiment.social_history, data_surface: sentiment.social_history, port: snapshot}
+- {need_id: sentiment.source_coverage, data_surface: sentiment.source_coverage, port: snapshot}
+- {need_id: issuer.market_flows, data_surface: issuer.market_flows, tool_name: get_fund_flow, required: false, port: snapshot}
+- {need_id: issuer.margin_trading, data_surface: issuer.margin_trading, tool_name: get_margin_trading, required: false,
+  port: snapshot}
+- {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, required: false,
+  port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: source_coverage, schema: source_coverage/v1}
+- {name: catalyst_timeline, schema: catalyst_timeline/v1}
+- {name: sentiment_percentiles, schema: sentiment_percentiles/v1}
+- {name: flow_heatmap, schema: flow_heatmap/v1}
+- {name: signal_conflicts, schema: signal_conflicts/v1}
+modes:
+- name: market_flows
+  methods:
+  - 北向、主力、两融和机构动作，给流量热图和量价背离
+  - 北向、主力、两融、大宗与龙虎榜，记录覆盖度与流向
+  skills: [tushare, sentiment-analysis, social-media-intelligence]
+- name: news
+  methods:
+  - 政策、宏观、卖方调性及事件，生成新闻分数和极端风险
+  skills: [web-reader, sentiment-analysis, social-media-intelligence]
+- name: community
+  methods:
+  - 热度、恐贪、散户与行为偏差、调查及期权，生成情绪轮廓
+  skills: [behavioral-finance, sentiment-analysis, social-media-intelligence]
+- name: composite
+  methods:
+  - 加权融合、历史分位、反转多重确认与仓位时间窗
+  skills: [behavioral-finance, risk-analysis, sentiment-analysis, social-media-intelligence]
+- name: twitter
+  methods:
+  - FinTwit 的 KOL、主题热度及极端，定时序与催化
+  skills: [social-media-intelligence, sentiment-analysis]
+- name: telegram
+  methods:
+  - 按群组、信号质量、转发及链上关联筛早期线索
+  skills: [social-media-intelligence, sentiment-analysis, onchain-analysis]
+- name: reddit
+  methods:
+  - WSB 等的标的热排行、异常期权、FOMO 与反向信号
+  skills: [social-media-intelligence, behavioral-finance, sentiment-analysis]
+source_refs:
+- agent/src/swarm/presets/sentiment_intelligence_team.yaml:15-29
+- agent/src/swarm/presets/sentiment_intelligence_team.yaml:45-59
+- agent/src/swarm/presets/social_alpha_team.yaml:16-55
+- agent/src/swarm/presets/social_alpha_team.yaml:65-118
+- agent/src/swarm/presets/social_alpha_team.yaml:128-177
+- agent/src/swarm/presets/sector_rotation_team.yaml:124-160
+- agent/src/swarm/presets/sentiment_intelligence_team.yaml:75-89
+- agent/src/swarm/presets/sentiment_intelligence_team.yaml:106-121
+- agent/src/swarm/presets/sector_rotation_team.yaml:117-160
+- agent/src/swarm/presets/sentiment_intelligence_team.yaml:69-89
+- agent/src/swarm/presets/sentiment_intelligence_team.yaml:9-29
+- agent/src/swarm/presets/sentiment_intelligence_team.yaml:39-59
+- agent/src/swarm/presets/sentiment_intelligence_team.yaml:99-121
+- agent/src/swarm/presets/social_alpha_team.yaml:9-55

@@ -1,0 +1,35 @@
+role_id: builtin/valuation
+revision: 1
+name_zh: 估值建模
+name_en: Valuation Analyst
+group: 行业与公司
+methods:
+- 行业适配 DCF／DDM／相对／资产法
+- 核假设、同业与历史区间
+- 交叉方法与情景、留假设台账
+skills: [valuation-model, earnings-revision]
+data_requirements:
+- {need_id: issuer.statements, data_surface: issuer.statements, tool_name: get_financial_statements, port: snapshot}
+- {need_id: issuer.capital_structure, data_surface: issuer.capital_structure, port: snapshot}
+- {need_id: security.valuation, data_surface: security.valuation, tool_name: get_fundamentals, port: snapshot}
+- {need_id: issuer.peer_statements, data_surface: issuer.peer_statements, tool_name: get_financial_statements, port: snapshot}
+- {need_id: market.yield_curves, data_surface: market.yield_curves, port: snapshot}
+- {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: assumptions, schema: assumptions/v1}
+- {name: comparable_multiples, schema: comparable_multiples/v1}
+- {name: valuation_range, schema: valuation_range/v1}
+- {name: sensitivity_grid, schema: sensitivity_grid/v1}
+requires_compute: true
+modes:
+- name: multimodel
+  methods:
+  - 绝对／相对／资产法选模型，交叉估值、同业与情景假设台账
+  skills: [valuation-model, earnings-revision]
+source_refs:
+- agent/src/swarm/presets/fundamental_research_team.yaml:66-105
+- agent/src/swarm/presets/fundamental_research_team.yaml:90-132
+- agent/src/swarm/presets/fundamental_research_team.yaml:109-132
+- agent/src/swarm/presets/fundamental_research_team.yaml:60-132

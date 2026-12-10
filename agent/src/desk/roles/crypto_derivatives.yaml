@@ -1,0 +1,43 @@
+role_id: builtin/crypto_derivatives
+revision: 1
+name_zh: 加密衍生品与情绪
+name_en: Crypto Derivatives Analyst
+group: 加密
+methods:
+- 按交易所比费率、OI、期限基差
+- 核扣成本 carry 和拥挤
+- 期权 IV／skew 从实际观察取值
+- 结合清算、社交、恐贪判极端
+skills: [crypto-derivatives, okx-market, liquidation-heatmap]
+data_requirements:
+- {need_id: crypto.funding_oi, data_surface: crypto.funding_oi, port: snapshot}
+- {need_id: crypto.derivatives_basis, data_surface: crypto.derivatives_basis, port: snapshot}
+- {need_id: crypto.liquidations, data_surface: crypto.liquidations, port: snapshot}
+- {need_id: crypto.options_published_metrics, data_surface: crypto.options_published_metrics, required: false, port: snapshot}
+- {need_id: sentiment.social_history, data_surface: sentiment.social_history, required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: funding_curve, schema: funding_curve/v1}
+- {name: basis_carry, schema: basis_carry/v1}
+- {name: positioning, schema: positioning/v1}
+- {name: options_sentiment, schema: options_sentiment/v1}
+- {name: extremes, schema: extremes/v1}
+modes:
+- name: sentiment
+  methods:
+  - 资金费率／OI、期权情绪只用检得值、社媒与恐贪；标注极端和反转
+  skills: [sentiment-analysis, okx-market, crypto-derivatives, liquidation-heatmap]
+- name: carry
+  methods:
+  - 跨所资金费率与基差，扣成本比较 carry，识别拥挤和杠杆偏向
+  skills: [crypto-derivatives, okx-market, liquidation-heatmap]
+  requires_compute: true
+source_refs:
+- agent/src/swarm/presets/crypto_trading_desk.yaml:16-40
+- agent/src/swarm/presets/crypto_research_lab.yaml:130-147
+- agent/src/swarm/presets/crypto_trading_desk.yaml:22-40
+- agent/src/swarm/presets/crypto_research_lab.yaml:145-160
+- agent/src/swarm/presets/crypto_research_lab.yaml:160-183
+- agent/src/swarm/presets/crypto_research_lab.yaml:123-183
+- agent/src/swarm/presets/crypto_trading_desk.yaml:9-40

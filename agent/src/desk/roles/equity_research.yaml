@@ -1,0 +1,69 @@
+role_id: builtin/equity_research
+revision: 1
+name_zh: 股票筛选与市场研究
+name_en: Equity Research Analyst
+group: 行业与公司
+methods:
+- 按行业／市场与筛选规则产生候选
+- 核 PE／PB／ROE、量价与失效
+- 地区模式比较北向、财报、跨上市和 FX
+- 转债模式另外核转股／下修
+skills: [fundamental-filter, technical-basic]
+data_requirements:
+- {need_id: security.identity, data_surface: security.identity, tool_name: get_stock_profile, port: snapshot}
+- {need_id: stock.sector_constituents, data_surface: stock.sector_constituents, port: snapshot}
+- {need_id: stock.candidate_statements, data_surface: stock.candidate_statements, tool_name: get_financial_statements,
+  port: snapshot}
+- {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, port: snapshot}
+- {need_id: security.valuation, data_surface: security.valuation, tool_name: get_fundamentals, port: snapshot}
+- {need_id: issuer.market_flows, data_surface: issuer.market_flows, tool_name: get_fund_flow, required: false, port: snapshot}
+- {need_id: issuer.margin_trading, data_surface: issuer.margin_trading, tool_name: get_margin_trading, required: false,
+  port: snapshot}
+- {need_id: issuer.institutional_holdings, data_surface: issuer.institutional_holdings, tool_name: get_institutional_holdings,
+  required: false, port: snapshot}
+- {need_id: credit.convertible_terms, data_surface: credit.convertible_terms, required: false, port: snapshot}
+- {need_id: market.fx_spot_forwards, data_surface: market.fx_spot_forwards, required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+- {name: macro_context, schema: market_transmission/v1}
+- {name: sector_context, schema: candidate_sectors/v1}
+output_fields:
+- {name: screen_funnel, schema: screen_funnel/v1}
+- {name: ranked_candidates, schema: ranked_candidates/v1}
+- {name: fundamental_snapshot, schema: fundamental_snapshot/v1}
+- {name: entry_triggers, schema: entry_triggers/v1}
+modes:
+- name: convertible_underlying
+  methods:
+  - 正股基本面和技术面，转股价值、下修概率及股性排名
+  skills: [convertible-bond, technical-basic, valuation-model, fundamental-filter]
+- name: stock_selection
+  methods:
+  - 按推荐行业筛股，列财务估值、技术信号、入场和风险；历史策略主张须回测
+  skills: [tushare, yfinance, strategy-generate, technical-basic, multi-factor, earnings-revision, fundamental-filter]
+- name: china_a
+  methods:
+  - A 股市场、北向、行业与个股，给预期回报和风险
+  - 市场结构与北向，基本面筛股及 A 股风险
+  skills: [tushare, technical-basic, fundamental-filter, hk-connect-flow, sector-rotation, multi-factor]
+- name: us_hk
+  methods:
+  - 比较美国与香港、财报、候选、跨上市和汇率
+  - 美港估值与财报、跨上市、选股和风险
+  skills: [yfinance, us-etf-flow, earnings-revision, adr-hshare, hk-connect-flow, technical-basic, edgar-sec-filings,
+    fundamental-filter]
+- name: quant_screen
+  methods:
+  - 规则筛选、候选与基本面快照、筛选漏斗
+  skills: [tushare, fundamental-filter, technical-basic]
+source_refs:
+- agent/src/swarm/presets/equity_research_team.yaml:59-71
+- agent/src/swarm/presets/quant_strategy_desk.yaml:9-23
+- agent/src/swarm/presets/equity_research_team.yaml:66-76
+- agent/src/swarm/presets/global_allocation_committee.yaml:9-25
+- agent/src/swarm/presets/global_allocation_committee.yaml:60-75
+- agent/src/swarm/presets/global_equities_desk.yaml:9-42
+- agent/src/swarm/presets/global_equities_desk.yaml:52-90
+- agent/src/swarm/presets/convertible_bond_team.yaml:62-76
+- agent/src/swarm/presets/convertible_bond_team.yaml:56-76
+- agent/src/swarm/presets/equity_research_team.yaml:59-76

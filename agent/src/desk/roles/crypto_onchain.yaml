@@ -1,0 +1,48 @@
+role_id: builtin/crypto_onchain
+revision: 1
+name_zh: 链上与加密市场
+name_en: Crypto On-chain Analyst
+group: 加密
+methods:
+- 核网络活动和持有人／鲸鱼行为
+- 看交易所净流、MVRV／SOPR／NVT 和周期
+- 跟稳定币、链间流动性和解锁
+- 市场快扫考察核心币和跨市共振
+skills: [onchain-analysis, okx-market, stablecoin-flow]
+data_requirements:
+- {need_id: crypto.network_identity, data_surface: crypto.network_identity, port: snapshot}
+- {need_id: crypto.network_metrics, data_surface: crypto.network_metrics, port: snapshot}
+- {need_id: crypto.exchange_whale_flows, data_surface: crypto.exchange_whale_flows, port: snapshot}
+- {need_id: crypto.stablecoin_supply, data_surface: crypto.stablecoin_supply, port: snapshot}
+- {need_id: crypto.price_history, data_surface: crypto.price_history, tool_name: get_market_data, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: network_activity, schema: network_activity/v1}
+- {name: whale_exchange_flows, schema: whale_exchange_flows/v1}
+- {name: onchain_cycle_metrics, schema: onchain_cycle_metrics/v1}
+- {name: stablecoin_supply, schema: stablecoin_supply/v1}
+- {name: cross_asset_corr, schema: cross_asset_corr/v1}
+modes:
+- name: network_cycle
+  methods:
+  - 网络活动、持仓分布、鲸鱼、交易所流量、MVRV／SOPR／NVT 和周期
+  skills: [onchain-analysis, okx-market, stablecoin-flow]
+- name: stablecoin_flows
+  methods:
+  - 稳定币供给及流向、交易所头寸、链间资本轮动和解锁
+  skills: [stablecoin-flow, onchain-analysis, token-unlock-treasury, defi-yield, okx-market]
+- name: market_scan
+  methods:
+  - 币市、融资基差、稳定币与核心资产，给候选和波动
+  - 核心币、市场格局及与股票等跨市场相关性
+  skills: [okx-market, crypto-derivatives, stablecoin-flow, volatility, onchain-analysis]
+source_refs:
+- agent/src/swarm/presets/crypto_research_lab.yaml:16-62
+- agent/src/swarm/presets/crypto_research_lab.yaml:28-62
+- agent/src/swarm/presets/crypto_trading_desk.yaml:98-117
+- agent/src/swarm/presets/global_equities_desk.yaml:107-128
+- agent/src/swarm/presets/crypto_research_lab.yaml:9-62
+- agent/src/swarm/presets/crypto_trading_desk.yaml:91-117
+- agent/src/swarm/presets/global_allocation_committee.yaml:35-50
+- agent/src/swarm/presets/global_equities_desk.yaml:100-128

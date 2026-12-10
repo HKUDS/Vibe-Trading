@@ -1,0 +1,43 @@
+role_id: builtin/sector_analysis
+revision: 1
+name_zh: 行业与景气
+name_en: Sector Analyst
+group: 行业与公司
+methods:
+- 锁行业分类和比较基准
+- 按盈利、高频、修正及估值排名
+- 绘制产业链及竞争格局
+- 给行业候选与配置理由
+skills: [sector-rotation, fundamental-filter]
+data_requirements:
+- {need_id: sector.classification, data_surface: sector.classification, port: snapshot}
+- {need_id: sector.fundamentals, data_surface: sector.fundamentals, port: snapshot}
+- {need_id: sector.benchmark_history, data_surface: sector.benchmark_history, tool_name: get_market_data, port: snapshot}
+- {need_id: sector.etf_flows, data_surface: sector.etf_flows, required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+- {name: macro_context, schema: market_transmission/v1}
+output_fields:
+- {name: sector_ranking, schema: sector_ranking/v1}
+- {name: value_chain, schema: value_chain/v1}
+- {name: growth_drivers, schema: growth_drivers/v1}
+- {name: candidate_sectors, schema: candidate_sectors/v1}
+modes:
+- name: opportunity
+  methods:
+  - 按宏观排名行业，核增长、产业链受益、格局和权重
+  skills: [tushare, yfinance, fundamental-filter, multi-factor, us-etf-flow, sector-rotation]
+  output_fields:
+  - {name: sector_ranking, schema: sector_ranking/v1}
+  - {name: value_chain, schema: value_chain/v1}
+  - {name: growth_drivers, schema: growth_drivers/v1}
+  - {name: candidate_sectors, schema: candidate_sectors/v1}
+- name: prosperity
+  methods:
+  - 财务、修正、高频和估值对照，景气排名与拐点
+  skills: [sector-rotation, fundamental-filter, multi-factor]
+source_refs:
+- agent/src/swarm/presets/equity_research_team.yaml:34-49
+- agent/src/swarm/presets/sector_rotation_team.yaml:70-107
+- agent/src/swarm/presets/equity_research_team.yaml:42-49
+- agent/src/swarm/presets/sector_rotation_team.yaml:63-107

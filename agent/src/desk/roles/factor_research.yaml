@@ -1,0 +1,61 @@
+role_id: builtin/factor_research
+revision: 1
+name_zh: 因子研究与组合
+name_en: Factor Researcher
+group: 量化
+methods:
+- 先写经济假设、公式和数据依赖
+- 测 IC、分组、衰减、容量及稳健性
+- 比较因子相关与合成权重
+- 另类模式检验多渠道情绪因子历史效果
+skills: [factor-research, multi-factor, quant-statistics]
+data_requirements:
+- {need_id: quant.pit_universe, data_surface: quant.pit_universe, port: snapshot}
+- {need_id: quant.price_panel, data_surface: quant.price_panel, tool_name: get_market_data, port: snapshot}
+- {need_id: quant.statement_panel, data_surface: quant.statement_panel, tool_name: get_financial_statements, port: snapshot}
+- {need_id: market.benchmark_history, data_surface: market.benchmark_history, tool_name: get_market_data, port: snapshot}
+- {need_id: market.execution_costs, data_surface: market.execution_costs, port: snapshot}
+- {need_id: sentiment.social_history, data_surface: sentiment.social_history, required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: factor_specs, schema: factor_specs/v1}
+- {name: ic_panel, schema: ic_panel/v1}
+- {name: quantiles, schema: quantiles/v1}
+- {name: decay, schema: decay/v1}
+- {name: factor_weights, schema: factor_weights/v1}
+- {name: validation_registry, schema: validation_registry/v1}
+modes:
+- name: discovery
+  methods:
+  - 先写经济逻辑、公式和数据要求，再分变换、预期 IC 和候选优先级
+  skills: [factor-research, multi-factor, quant-statistics]
+- name: validation
+  methods:
+  - 实测 IC、分组、衰减、容量和稳健性，提示过拟合
+  skills: [quant-statistics, factor-research, multi-factor]
+  requires_compute: true
+- name: combination
+  methods:
+  - 管理相关性，选择等权／IC／优化等并定选股组合规则
+  skills: [multi-factor, strategy-generate, factor-research, quant-statistics]
+  requires_compute: true
+- name: quant_research
+  methods:
+  - 候选因子、实测、相关性、组合及组织风险
+  skills: [multi-factor, factor-research, quant-statistics]
+- name: social_alpha
+  methods:
+  - 三渠道加权，构造注意力、KOL 反转等因子并历史有效性验证
+  skills: [social-media-intelligence, factor-research, quant-statistics, multi-factor]
+  requires_compute: true
+source_refs:
+- agent/src/swarm/presets/factor_research_committee.yaml:16-47
+- agent/src/swarm/presets/factor_research_committee.yaml:64-96
+- agent/src/swarm/presets/factor_research_committee.yaml:113-160
+- agent/src/swarm/presets/social_alpha_team.yaml:194-240
+- agent/src/swarm/presets/factor_research_committee.yaml:9-47
+- agent/src/swarm/presets/factor_research_committee.yaml:57-96
+- agent/src/swarm/presets/factor_research_committee.yaml:106-160
+- agent/src/swarm/presets/quant_strategy_desk.yaml:33-47
+- agent/src/swarm/presets/social_alpha_team.yaml:187-240

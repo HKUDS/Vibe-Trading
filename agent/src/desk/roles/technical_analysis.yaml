@@ -1,0 +1,75 @@
+role_id: builtin/technical_analysis
+revision: 1
+name_zh: 技术形态与量价
+name_en: Technical Analyst
+group: 技术
+methods:
+- 按趋势、动量与量价看关键位
+- 按云带、迟行及时间映射
+- 列谐波 PRZ、波浪主备结构
+- 审结构突破、FVG、流动性
+skills: [technical-basic, candlestick, ichimoku, harmonic, elliott-wave, chanlun, smc, minute-analysis]
+data_requirements:
+- {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, port: snapshot}
+- {need_id: security.intraday_history, data_surface: security.intraday_history, tool_name: get_market_data, required: false,
+  port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: indicator_series, schema: indicator_series/v1}
+- {name: pattern_levels, schema: pattern_levels/v1}
+- {name: invalidation_levels, schema: invalidation_levels/v1}
+- {name: ranked_signals, schema: ranked_signals/v1}
+requires_compute: true
+modes:
+- name: classic
+  methods:
+  - 均线、动量、波动、形态、量价及关键位
+  skills: [technical-basic, candlestick]
+  output_fields:
+  - {name: indicator_series, schema: indicator_series/v1}
+  - {name: pattern_levels, schema: pattern_levels/v1}
+  - {name: invalidation_levels, schema: invalidation_levels/v1}
+- name: ichimoku
+  methods:
+  - 云带、转换／基准线、迟行线及时间投影
+  skills: [ichimoku]
+  output_fields:
+  - {name: indicator_series, schema: indicator_series/v1}
+  - {name: pattern_levels, schema: pattern_levels/v1}
+  - {name: invalidation_levels, schema: invalidation_levels/v1}
+- name: harmonic
+  methods:
+  - 检验谐波和 Fib 公差，定位 PRZ 与风险收益
+  skills: [harmonic]
+  output_fields:
+  - {name: pattern_levels, schema: pattern_levels/v1}
+  - {name: invalidation_levels, schema: invalidation_levels/v1}
+- name: wave
+  methods:
+  - 主备波浪计数、硬规则、ABC 与缠论交叉检查
+  skills: [elliott-wave, chanlun]
+  output_fields:
+  - {name: pattern_levels, schema: pattern_levels/v1}
+  - {name: invalidation_levels, schema: invalidation_levels/v1}
+- name: smc
+  methods:
+  - BOS／CHOCH、订单块、FVG 和流动性扫掠
+  skills: [smc, minute-analysis]
+  output_fields:
+  - {name: pattern_levels, schema: pattern_levels/v1}
+  - {name: invalidation_levels, schema: invalidation_levels/v1}
+  - {name: ranked_signals, schema: ranked_signals/v1}
+  data_requirements:
+  - {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, port: snapshot}
+  - {need_id: security.intraday_history, data_surface: security.intraday_history, tool_name: get_market_data, port: snapshot}
+source_refs:
+- agent/src/swarm/presets/technical_analysis_panel.yaml:16-73
+- agent/src/swarm/presets/technical_analysis_panel.yaml:90-130
+- agent/src/swarm/presets/technical_analysis_panel.yaml:147-175
+- agent/src/swarm/presets/technical_analysis_panel.yaml:185-227
+- agent/src/swarm/presets/technical_analysis_panel.yaml:244-280
+- agent/src/swarm/presets/technical_analysis_panel.yaml:9-73
+- agent/src/swarm/presets/technical_analysis_panel.yaml:83-130
+- agent/src/swarm/presets/technical_analysis_panel.yaml:140-175
+- agent/src/swarm/presets/technical_analysis_panel.yaml:237-280

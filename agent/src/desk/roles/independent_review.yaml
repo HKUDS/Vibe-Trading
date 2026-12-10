@@ -1,0 +1,54 @@
+role_id: builtin/independent_review
+revision: 1
+name_zh: 独立风控与复核
+name_en: Independent Risk Reviewer
+group: 风险与组合
+methods:
+- 逐条核多空证据和盲点
+- 审时点、过拟合、幸存者与成本
+- 从实物核回撤、波动和尾部
+- 压力相关崩溃、协整失效和中性
+skills: [risk-analysis, volatility, backtest-diagnose, quant-statistics]
+data_requirements:
+- {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, required: false,
+  port: snapshot}
+- {need_id: security.us_option_quotes, data_surface: security.us_option_quotes, tool_name: get_options_chain, required: false,
+  port: snapshot}
+- {need_id: market.execution_costs, data_surface: market.execution_costs, required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+- {name: openings, schema: blind_openings/v1}
+- {name: issues, schema: unresolved_issues/v1}
+- {name: rebuttals, schema: rebuttals/v1}
+output_fields:
+- {name: audit_findings, schema: audit_findings/v1}
+- {name: severity, schema: severity/v1}
+- {name: evidence_crosscheck, schema: evidence_crosscheck/v1}
+- {name: concentration_limits, schema: concentration_limits/v1}
+- {name: review_verdict, schema: review_verdict/v1}
+modes:
+- name: backtest_bias
+  methods:
+  - 查过拟合、时点、生存者偏差、成本和极端稳健性，给可信度
+  skills: [backtest-diagnose, quant-statistics, risk-analysis, volatility]
+- name: committee_risk
+  methods:
+  - 逐条核多空说法、识别盲点，审仓位、尾部、集中及对冲
+  skills: [risk-analysis, volatility, correlation-analysis, backtest-diagnose, quant-statistics]
+- name: quant_risk
+  methods:
+  - 从真实制品审回撤、波动、尾部、过拟合及降级
+  skills: [volatility, risk-analysis, backtest-diagnose, quant-statistics]
+- name: stat_arb_risk
+  methods:
+  - 审中性、相关崩溃、协整失效、集中和流动性阈值
+  skills: [risk-analysis, volatility, backtest-diagnose, quant-statistics]
+source_refs:
+- agent/src/swarm/presets/investment_committee.yaml:142-217
+- agent/src/swarm/presets/factor_research_committee.yaml:177-211
+- agent/src/swarm/presets/quant_strategy_desk.yaml:88-113
+- agent/src/swarm/presets/statistical_arbitrage_desk.yaml:193-239
+- agent/src/swarm/presets/factor_research_committee.yaml:170-211
+- agent/src/swarm/presets/investment_committee.yaml:135-217
+- agent/src/swarm/presets/quant_strategy_desk.yaml:81-113
+- agent/src/swarm/presets/statistical_arbitrage_desk.yaml:186-239

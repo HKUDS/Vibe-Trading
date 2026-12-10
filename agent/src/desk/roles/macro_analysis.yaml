@@ -1,0 +1,61 @@
+role_id: builtin/macro_analysis
+revision: 1
+name_zh: 宏观分析
+name_en: Macro Analyst
+group: 宏观
+methods:
+- 定 GDP／通胀／景气阶段
+- 比较主要央行、流动性与跨境传导
+- 核国内财政、地产、高频活动
+- 按周期叠加库存和行业
+- 按风险档给基准权重与情景
+skills: [global-macro, seasonal]
+data_requirements:
+- {need_id: market.macro_releases, data_surface: market.macro_releases, port: snapshot}
+- {need_id: market.benchmark_history, data_surface: market.benchmark_history, tool_name: get_market_data, port: snapshot}
+- {need_id: market.fred_series, data_surface: market.fred_series, tool_name: get_macro_series, required: false,
+  port: snapshot}
+- {need_id: market.policy_releases, data_surface: market.policy_releases, required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: macro_regime, schema: macro_regime/v1}
+- {name: liquidity_drivers, schema: liquidity_drivers/v1}
+- {name: market_transmission, schema: market_transmission/v1}
+- {name: baseline_weights, schema: baseline_weights/v1}
+modes:
+- name: market
+  methods:
+  - GDP／CPI／PMI、货币与流动性、Fed／ECB 外溢，给市场方向与风险
+  skills: [tushare, okx-market, yfinance, web-reader, global-macro, seasonal]
+  output_fields:
+  - {name: macro_regime, schema: macro_regime/v1}
+  - {name: liquidity_drivers, schema: liquidity_drivers/v1}
+  - {name: market_transmission, schema: market_transmission/v1}
+- name: asset_returns
+  methods:
+  - 经济周期、全球驱动、预期回报与风险档，给分资产基准权重
+  skills: [global-macro, asset-allocation, seasonal]
+- name: global
+  methods:
+  - 主要央行、全球增长、地缘与跨境流动性，输出外部传导和尾部
+  skills: [global-macro, web-reader, geopolitical-risk, seasonal]
+- name: domestic
+  methods:
+  - 国内活动、货币、财政／地方债、地产及高频监测
+  skills: [global-macro, tushare, seasonal]
+- name: rotation_cycle
+  methods:
+  - 美林时钟、库存周期、中国指标与行业映射
+  skills: [global-macro, seasonal]
+source_refs:
+- agent/src/swarm/presets/equity_research_team.yaml:16-22
+- agent/src/swarm/presets/macro_strategy_forum.yaml:16-49
+- agent/src/swarm/presets/macro_strategy_forum.yaml:66-100
+- agent/src/swarm/presets/sector_rotation_team.yaml:16-53
+- agent/src/swarm/presets/etf_allocation_desk.yaml:84-126
+- agent/src/swarm/presets/equity_research_team.yaml:9-24
+- agent/src/swarm/presets/etf_allocation_desk.yaml:77-126
+- agent/src/swarm/presets/macro_strategy_forum.yaml:9-49
+- agent/src/swarm/presets/macro_strategy_forum.yaml:59-100
+- agent/src/swarm/presets/sector_rotation_team.yaml:9-53

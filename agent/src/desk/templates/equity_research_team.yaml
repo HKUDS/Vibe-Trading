@@ -1,0 +1,69 @@
+definition_id: builtin/equity_research_team
+revision: 1
+schema_version: 1
+variables:
+  - {name: market, value_type: string, required: true}
+  - {name: goal, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 100}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: macro
+    kind: role
+    role_ref: {role_id: builtin/macro_analysis, revision: 1}
+    mode: market
+    position: {x: 260, y: 100}
+  - node_id: sector
+    kind: role
+    role_ref: {role_id: builtin/sector_analysis, revision: 1}
+    mode: opportunity
+    position: {x: 520, y: 100}
+  - node_id: stock
+    kind: role
+    role_ref: {role_id: builtin/equity_research, revision: 1}
+    mode: stock_selection
+    position: {x: 780, y: 100}
+  - node_id: report
+    kind: report
+    mode: equity
+    position: {x: 1040, y: 100}
+    inputs:
+      - {name: macro, schema: market_transmission/v1}
+      - {name: sector, schema: sector_ranking/v1}
+      - {name: stock, schema: ranked_candidates/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: macro}
+  - {source: macro, target: sector}
+  - {source: sector, target: stock}
+  - {source: stock, target: report}
+  - source: collect
+    target: macro
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: sector
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: stock
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: macro
+    target: sector
+    binding: {output_port: market_transmission, input_port: macro_context}
+  - source: macro
+    target: stock
+    binding: {output_port: market_transmission, input_port: macro_context}
+  - source: sector
+    target: stock
+    binding: {output_port: candidate_sectors, input_port: sector_context}
+  - source: macro
+    target: report
+    binding: {output_port: market_transmission, input_port: macro}
+  - source: sector
+    target: report
+    binding: {output_port: sector_ranking, input_port: sector}
+  - source: stock
+    target: report
+    binding: {output_port: ranked_candidates, input_port: stock}

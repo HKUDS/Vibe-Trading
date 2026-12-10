@@ -1,0 +1,53 @@
+role_id: builtin/execution_analysis
+revision: 1
+name_zh: 执行与微观结构
+name_en: Execution and Microstructure Analyst
+group: 风险与组合
+methods:
+- 按市场可得证据查点差、深度和冲击
+- 估配对双腿执行容量、滑点和做空
+- 审历史成交 VWAP、换手、实施差额
+- 加密模式查清算簇和级联
+skills: [market-microstructure, execution-model]
+data_requirements:
+- {need_id: portfolio.transactions, data_surface: portfolio.transactions, required: false, port: snapshot}
+- {need_id: security.intraday_history, data_surface: security.intraday_history, tool_name: get_market_data, port: snapshot}
+- {need_id: market.execution_costs, data_surface: market.execution_costs, port: snapshot}
+- {need_id: crypto.orderbook_depth, data_surface: crypto.orderbook_depth, tool_name: orderbook_depth, required: false,
+  port: snapshot}
+- {need_id: crypto.liquidations, data_surface: crypto.liquidations, required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: cost_breakdown, schema: cost_breakdown/v1}
+- {name: capacity, schema: capacity/v1}
+- {name: vwap, schema: vwap/v1}
+- {name: implementation_shortfall, schema: implementation_shortfall/v1}
+- {name: liquidation_clusters, schema: liquidation_clusters/v1}
+requires_compute: true
+modes:
+- name: crypto_liquidations
+  methods:
+  - 清算聚集与级联、深度和成交冲击，给执行窗口
+  skills: [liquidation-heatmap, market-microstructure, execution-model]
+- name: pairs_review
+  methods:
+  - 把点差、冲击与再平衡费用合成成本，估容量和做空执行风险
+  skills: [market-microstructure, execution-model]
+- name: trade_review
+  methods:
+  - 成交成本、VWAP、实施差额、换手及交易时机
+  skills: [execution-model, market-microstructure]
+- name: stat_arb_cost
+  methods:
+  - 以市场适用的深度／流动性计算价差、冲击、订单流和容量
+  skills: [market-microstructure, execution-model]
+source_refs:
+- agent/src/swarm/presets/statistical_arbitrage_desk.yaml:80-128
+- agent/src/swarm/presets/pairs_research_lab.yaml:231-278
+- agent/src/swarm/presets/portfolio_review_board.yaml:126-163
+- agent/src/swarm/presets/crypto_trading_desk.yaml:57-81
+- agent/src/swarm/presets/crypto_trading_desk.yaml:50-81
+- agent/src/swarm/presets/pairs_research_lab.yaml:224-278
+- agent/src/swarm/presets/portfolio_review_board.yaml:119-163
+- agent/src/swarm/presets/statistical_arbitrage_desk.yaml:73-128

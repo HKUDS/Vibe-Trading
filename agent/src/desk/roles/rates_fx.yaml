@@ -1,0 +1,45 @@
+role_id: builtin/rates_fx
+revision: 1
+name_zh: 利率与外汇
+name_en: Rates and FX Analyst
+group: 固收与信用
+methods:
+- 分市场读曲线及央行路径
+- 识别曲线形态、利差、久期
+- 拆美元／人民币／港元机制
+- 把利率与汇率变化映射到资产和对冲
+skills: [global-macro, credit-analysis]
+data_requirements:
+- {need_id: market.yield_curves, data_surface: market.yield_curves, port: snapshot}
+- {need_id: market.fx_spot_forwards, data_surface: market.fx_spot_forwards, port: snapshot}
+- {need_id: market.policy_releases, data_surface: market.policy_releases, port: snapshot}
+- {need_id: market.credit_spreads, data_surface: market.credit_spreads, required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: yield_curve, schema: yield_curve/v1}
+- {name: term_spreads, schema: term_spreads/v1}
+- {name: currency_scenarios, schema: currency_scenarios/v1}
+- {name: duration_fx_exposure, schema: duration_fx_exposure/v1}
+modes:
+- name: credit_rates
+  methods:
+  - 曲线、央行路径、信用利差及久期敏感性，输出久期管理建议
+  skills: [credit-analysis, global-macro]
+- name: global_rates
+  methods:
+  - 跟踪美中及主要市场利率、政策路径、曲线和资产映射
+  skills: [global-macro, credit-analysis]
+- name: fx
+  methods:
+  - 美元、人民币、港币联系汇率及其他主要货币，给汇率和对冲影响
+  skills: [global-macro, yfinance, credit-analysis]
+source_refs:
+- agent/src/swarm/presets/macro_rates_fx_desk.yaml:16-48
+- agent/src/swarm/presets/credit_research_team.yaml:98-131
+- agent/src/swarm/presets/macro_rates_fx_desk.yaml:65-93
+- agent/src/swarm/presets/macro_rates_fx_desk.yaml:36-48
+- agent/src/swarm/presets/macro_rates_fx_desk.yaml:79-93
+- agent/src/swarm/presets/credit_research_team.yaml:91-131
+- agent/src/swarm/presets/macro_rates_fx_desk.yaml:9-48
+- agent/src/swarm/presets/macro_rates_fx_desk.yaml:58-93
