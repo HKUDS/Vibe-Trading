@@ -156,3 +156,25 @@ def test_content_filter_threshold_default(monkeypatch) -> None:
     assert result.name == "Content Filter Threshold"
     assert result.status == "ready"
     assert "5%" in result.message
+
+
+def test_preflight_contacts_no_data_source(monkeypatch) -> None:
+    """Only the LLM provider is contacted at startup (#2178)."""
+    import src.data_gateway.reads as reads
+    import src.data_gateway.skill_sources as skill_sources
+
+    def refuse(*_args, **_kwargs):
+        raise AssertionError("preflight contacted a data source")
+
+    monkeypatch.setattr(reads, "public_http_get", refuse)
+    monkeypatch.setattr(skill_sources, "yahoo_ticker", refuse)
+    monkeypatch.setattr(
+        preflight,
+        "_check_llm_provider",
+        lambda: preflight.CheckResult(name="LLM", status="ready", message="", impact=""),
+    )
+
+    names = [result.name for result in preflight.run_preflight()]
+
+    assert "OKX API" not in names and "yfinance" not in names
+    assert names[0] == "LLM"

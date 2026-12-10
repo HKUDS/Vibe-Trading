@@ -3,7 +3,7 @@ name: vibe-trading
 version: 0.1.20
 description: Professional finance research toolkit — backtesting (13 engines + benchmark comparison panel), factor analysis, Alpha Zoo (478 pre-built alphas across qlib158/alpha101/gtja191/academic/fundamental), options pricing, 86 finance skills, 31 multi-agent swarm teams, Trade Journal analyzer, and Shadow Account (extract → backtest → render) across 25 market-data sources (tushare, yfinance, okx, binance, akshare, baostock, tencent, ccxt, futu, mt5, local, eastmoney, sina, yahoo, pykrx, india_broker, longbridge, nobitex, wallex, b3_cotahist, plus optional-key finnhub/alphavantage/tiingo/fmp/gildata).
 dependencies:
-  python: ">=3.11"
+  python: ">=3.11,<3.15"
   pip:
     - vibe-trading-ai
 env:

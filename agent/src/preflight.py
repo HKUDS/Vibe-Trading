@@ -1,8 +1,11 @@
 """Startup preflight checks for data sources and LLM provider.
 
-Runs connectivity checks at startup and prints a status table.
-Non-critical failures are warnings (degraded functionality),
-LLM provider failure is critical (blocks startup).
+Prints a status table at startup. The LLM provider is the only service it
+contacts; a failure there is critical (blocks startup). Data sources are only
+checked for being installed or configured, never contacted: a source is tried
+when a request needs it, and its chain falls back from there. A startup probe
+of OKX was flagged by Chinese security software, because www.okx.com resolves
+through awscn.okpool.top from mainland China (#2178).
 """
 
 from __future__ import annotations
@@ -189,62 +192,6 @@ def _check_llm_provider() -> CheckResult:
         )
 
 
-def _check_okx() -> CheckResult:
-    """Check OKX public API reachability."""
-    try:
-        from src.data_gateway.reads import public_http_get
-
-        resp = public_http_get(
-            "https://www.okx.com/api/v5/market/candles",
-            params={"instId": "BTC-USDT", "bar": "1D", "limit": "1"},
-            timeout=10,
-        )
-        data = resp.json()
-        if data.get("code") == "0":
-            return CheckResult(name="OKX API", status="ready", message="reachable", impact="")
-        return CheckResult(
-            name="OKX API",
-            status="error",
-            message=f"API returned code={data.get('code')}: {data.get('msg', '')}",
-            impact="crypto backtest unavailable",
-        )
-    except Exception as exc:
-        return CheckResult(
-            name="OKX API",
-            status="error",
-            message=f"{type(exc).__name__}: {exc}",
-            impact="crypto backtest unavailable",
-        )
-
-
-def _check_yfinance() -> CheckResult:
-    """Check yfinance availability."""
-    try:
-        import yfinance  # noqa: F401
-    except ImportError:
-        return CheckResult(
-            name="yfinance",
-            status="skipped",
-            message="package not installed",
-            impact="US/HK equity backtest unavailable",
-        )
-
-    try:
-        from src.data_gateway.skill_sources import yahoo_ticker
-
-        info = yahoo_ticker("AAPL").fast_info
-        if info.get("lastPrice") or info.get("last_price"):
-            return CheckResult(name="yfinance", status="ready", message="reachable", impact="")
-        return CheckResult(name="yfinance", status="ready", message="reachable (no price data)", impact="")
-    except Exception as exc:
-        return CheckResult(
-            name="yfinance",
-            status="error",
-            message=f"{type(exc).__name__}: {exc}",
-            impact="US/HK equity backtest unavailable",
-        )
-
-
 def _check_tushare() -> CheckResult:
     """Check Tushare token configuration."""
     token = get_env_config().data.tushare_token.strip()
@@ -330,8 +277,6 @@ def run_preflight(console: Optional[Console] = None) -> List[CheckResult]:
 
     checks = [
         _check_llm_provider,
-        _check_okx,
-        _check_yfinance,
         _check_tushare,
         _check_akshare,
         _check_ccxt,

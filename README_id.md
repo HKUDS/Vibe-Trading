@@ -340,7 +340,7 @@ https://github.com/user-attachments/assets/ac79426e-f3f7-4349-b0d5-d997a2725784
 
 ## 🚀 Mulai cepat
 
-Instal paket dengan Python 3.11+, pilih penyedia model melalui panduan penyiapan, lalu buka CLI interaktif.
+Instal paket dengan Python 3.11–3.14, pilih penyedia model melalui panduan penyiapan, lalu buka CLI interaktif.
 
 ```bash
 pip install vibe-trading-ai

@@ -359,19 +359,29 @@ def test_a_lettered_subpart_heading_selects_the_parent_item_and_its_exhibit_list
     assert page["paging"]["complete"] is True
 
 
-def test_the_signature_block_ends_the_final_item_but_not_a_whole_document_read():
+@pytest.mark.parametrize(
+    "signature_label, whole_total",
+    [
+        ("<p><b>SIGNATURES</b></p>", 3),
+        # A table-cell label is body text; it must not become Item 9.01 content.
+        ("<table><tr><td>Signature</td></tr></table>", 4),
+    ],
+)
+def test_the_signature_block_ends_the_final_item_but_not_a_whole_document_read(
+    signature_label, whole_total
+):
     # Issue #2486: the statutory signing attestation is not Item 9.01 content.
     html = (
         "<h2>ITEM 9.01 Financial Statements and Exhibits</h2>"
         "<table><tr><td>10.1</td><td>Form of Award Agreement</td></tr>"
         "<tr><td>104</td><td>Cover Page Interactive Data File</td></tr></table>"
-        "<p><b>SIGNATURES</b></p>" + _ATTESTATION
+        f"{signature_label}{_ATTESTATION}"
     )
     item = extract_excerpts(html, "9.01")
     assert item["paging"]["total"] == 2
     assert all("Jane Doe" not in e["text"] for e in item["excerpts"])
     whole = extract_excerpts(html)
-    assert whole["paging"]["total"] == 3
+    assert whole["paging"]["total"] == whole_total
     assert whole["excerpts"][-1]["text"].startswith("Pursuant to the requirements")
 
 

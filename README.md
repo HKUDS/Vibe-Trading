@@ -373,7 +373,7 @@ https://github.com/user-attachments/assets/ac79426e-f3f7-4349-b0d5-d997a2725784
 
 ## 🚀 Quick Start
 
-**Terminal.** Install the package with Python 3.11+, choose a model provider in the setup wizard, then open the interactive CLI.
+**Terminal.** Install the package with Python 3.11–3.14, choose a model provider in the setup wizard, then open the interactive CLI.
 
 ```bash
 pip install vibe-trading-ai

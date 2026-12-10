@@ -340,7 +340,7 @@ https://github.com/user-attachments/assets/ac79426e-f3f7-4349-b0d5-d997a2725784
 
 ## 🚀 クイックスタート
 
-Python 3.11+ でインストールし、ウィザードでモデル提供元を選んで対話型 CLI を開きます。
+Python 3.11〜3.14 でインストールし、ウィザードでモデル提供元を選んで対話型 CLI を開きます。
 
 ```bash
 pip install vibe-trading-ai
