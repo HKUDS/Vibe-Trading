@@ -112,14 +112,12 @@ def register_swarm_routes(
 
     @app.get("/swarm/runs", dependencies=[Depends(require_auth)])
     async def list_swarm_runs(limit: int = Query(20, ge=1, le=100)):
-        """List swarm runs (newest first), reconciled."""
+        """List swarm runs newest first with projected status."""
         runtime = _get_swarm_runtime()
         runs = runtime._store.list_runs(limit=limit)
         items = []
         for r in runs:
-            # Reconcile each row: a zombie running run will be auto-finalized so
-            # the dashboard never shows a "running" stuck row.
-            reconciled = runtime._store.reconcile_run(r, write=True)
+            reconciled = runtime._store.reconcile_run(r, write=False)
             items.append(
                 {
                     "id": reconciled.id,
@@ -138,14 +136,14 @@ def register_swarm_routes(
 
     @app.get("/swarm/runs/{run_id}", dependencies=[Depends(require_auth)])
     async def get_swarm_run(run_id: str):
-        """Swarm run detail including task statuses (reconciled)."""
+        """Return swarm run detail with projected run and task statuses."""
         _host_validate_path_param(run_id, "run_id")
         runtime = _get_swarm_runtime()
         loaded = runtime._store.load_run(run_id)
         if not loaded:
             raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
 
-        run = runtime._store.reconcile_run(loaded, write=True)
+        run = runtime._store.reconcile_run(loaded, write=False)
 
         from src.swarm.models import public_model_metadata, public_provider_metadata
         from src.swarm.serialization import serialize_task
@@ -216,10 +214,8 @@ def register_swarm_routes(
                 if not run:
                     yield 'event: done\ndata: {"status": "missing"}\n\n'
                     break
-                # Reconcile so a zombie running run can still close this SSE
-                # stream cleanly — without it, a dead host would keep the
-                # stream open forever and block the dashboard's "done" state.
-                reconciled = runtime._store.reconcile_run(run, write=True)
+                # A projected terminal status lets the stream close after the host exits.
+                reconciled = runtime._store.reconcile_run(run, write=False)
                 if reconciled.status.value in ("completed", "failed", "cancelled"):
                     yield f'event: done\ndata: {{"status": "{reconciled.status.value}"}}\n\n'
                     break

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from src.config.accessor import get_env_config
 
-from src.swarm.models import RunStatus, SwarmEvent, SwarmRun
+from src.swarm.models import RunStatus, SwarmEvent, SwarmRun, SwarmTask
 from src.tools.redaction import redact_internal_paths
 
 
@@ -350,7 +350,7 @@ class SwarmStore:
         return events
 
     def hydrate_run(self, run: SwarmRun) -> SwarmRun:
-        """Merge current task files into a run snapshot.
+        """Merge current task files into a run snapshot without changing storage.
 
         Args:
             run: Run snapshot loaded from storage.
@@ -359,12 +359,12 @@ class SwarmStore:
             Copy with live task state and refreshed report information when task files exist, or the
             input run if none are available.
         """
-        from src.swarm.task_store import TaskStore
-
+        # TaskStore creates its directory on construction. Archives may lack one.
         tasks_dir = self.run_dir(run.id) / "tasks"
-        if not tasks_dir.exists():
-            return run
-        live = TaskStore(self.run_dir(run.id)).load_all()
+        live = [
+            SwarmTask.model_validate_json(path.read_text(encoding="utf-8"))
+            for path in sorted(tasks_dir.glob("task-*.json"))
+        ]
         if not live:
             return run
         by_id = {task.id: task for task in live}
