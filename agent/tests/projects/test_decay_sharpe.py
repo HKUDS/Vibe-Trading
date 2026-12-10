@@ -38,10 +38,9 @@ def _scan(sharpes, scans=3):
     evaluator = DecayEvaluator()
     status, prior = ArtifactStatus.ACTIVE, []
     for _ in range(scans):
-        signal, new = evaluator.evaluate_and_transition(
-            status, prior_signals=prior, **decay_inputs(_metrics(sharpes))
-        )
+        signal = evaluator.evaluate_decay(**decay_inputs(_metrics(sharpes)))
         prior.append(signal)
+        new = evaluator.should_transition(status, prior)
         status = new or status
     return prior[-1], status
 

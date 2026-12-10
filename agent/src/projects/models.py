@@ -9,7 +9,7 @@ decay evaluator and adaptation gates run unchanged against ideas.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field, fields, replace
+from dataclasses import asdict, dataclass, field, fields
 from typing import Any
 
 from src.projects.sdm_models import (
@@ -36,11 +36,6 @@ TEXT_FIELDS = (
     "position_sizing", "developer", "owner", "validator", "approver",
     "model_version", "artifact_version", "intended_use", "limitations",
     "disabled_reason",
-)
-GOVERNANCE_FIELDS = (
-    "developer", "owner", "validator", "approver", "model_version",
-    "artifact_version", "model_tier", "intended_use", "limitations",
-    "validation_status", "validation_date",
 )
 
 
@@ -368,15 +363,3 @@ class Edge:
         """
         return asdict(self)
 
-
-def with_updates(record: Any, **changes: Any) -> Any:
-    """Return a copy of a frozen record with some fields changed.
-
-    Args:
-        record: Any dataclass record of this module.
-        **changes: Field values.
-
-    Returns:
-        The changed copy.
-    """
-    return replace(record, **changes)

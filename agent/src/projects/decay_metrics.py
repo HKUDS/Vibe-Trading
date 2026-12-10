@@ -50,7 +50,7 @@ def decay_inputs(metrics: dict[str, float | None]) -> dict[str, float | None]:
         metrics: Output of :func:`compute_decay_metrics`.
 
     Returns:
-        Keyword arguments for ``evaluate_decay`` / ``evaluate_and_transition``.
+        Keyword arguments for ``evaluate_decay``.
     """
     sharpe_ratio = metrics.get("sharpe_ratio")
     return {

@@ -1,5 +1,6 @@
 """A prepared child earns evidence from its own sealed backtest only."""
 
+from tests.projects.ideas_fixture import SdmView
 from src.tools.path_utils import FileRoots
 from src.config.accessor import get_env_config
 
@@ -20,13 +21,12 @@ from src.projects.evidence_refresh import refresh_evidence
 
 @pytest.fixture
 def context(tmp_path, monkeypatch):
-    from src.projects import IdeaArtifacts
     from src.projects import shared
 
     monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
     projects = shared.get_store()
     project = projects.create_project("adaptation", "fixture")
-    store = IdeaArtifacts(projects, project_id=project.project_id)
+    store = SdmView(projects, project_id=project.project_id)
     parent = Artifact(id="", type=ArtifactType.STRATEGY, name="parent", universe="old",
                       signal_definition="Alternate 5 held bars and 5 flat bars", entry_rules="next open",
                       exit_rules="next open", position_sizing="full position", run_dir=str(tmp_path / "parent/run"),

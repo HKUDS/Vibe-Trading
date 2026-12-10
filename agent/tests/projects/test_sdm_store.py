@@ -16,7 +16,6 @@ from src.projects.sdm_models import (
     ModelTier,
     ValidationStatus,
     is_four_eyes_violation,
-    validate_model_registration,
     validate_validation_status_transition,
 )
 from tests.projects.ideas_fixture import idea_store
@@ -439,40 +438,6 @@ class TestModelGovernance:
         # Calling it must not raise even though it flags a violation.
         result = is_four_eyes_violation(art)
         assert result is True
-
-    # -- intended_use / limitations required ---------------------------------
-
-    def test_validate_model_registration_requires_intended_use(self):
-        art = _make_artifact()
-        art = Artifact(**{**art.__dict__, "limitations": "US large-cap only"})
-        with pytest.raises(ValueError, match="intended_use"):
-            validate_model_registration(art)
-
-    def test_validate_model_registration_requires_limitations(self):
-        art = _make_artifact()
-        art = Artifact(**{**art.__dict__, "intended_use": "Daily rebalance signal"})
-        with pytest.raises(ValueError, match="limitations"):
-            validate_model_registration(art)
-
-    def test_validate_model_registration_rejects_blank_strings(self):
-        """Whitespace-only intended_use/limitations count as empty."""
-        art = _make_artifact()
-        art = Artifact(
-            **{**art.__dict__, "intended_use": "   ", "limitations": "   "}
-        )
-        with pytest.raises(ValueError):
-            validate_model_registration(art)
-
-    def test_validate_model_registration_passes_when_both_set(self):
-        art = _make_artifact()
-        art = Artifact(
-            **{
-                **art.__dict__,
-                "intended_use": "Daily rebalance signal for CSI300 longs",
-                "limitations": "Not validated out-of-sample post-2024",
-            }
-        )
-        validate_model_registration(art)  # must not raise
 
     # -- validation state machine --------------------------------------------
 

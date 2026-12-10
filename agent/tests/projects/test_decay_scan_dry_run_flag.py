@@ -13,10 +13,9 @@ from src.projects.sdm_models import (
     DecaySnapshot,
 )
 from src.config.accessor import get_env_config
-from src.projects import IdeaArtifacts
 from src.tools.path_utils import FileRoots
 from src.tools.project_tool import ProjectWriteTool
-from tests.projects.ideas_fixture import idea_store
+from tests.projects.ideas_fixture import SdmView, idea_store
 
 
 def _scan(store, **kwargs):
@@ -27,7 +26,7 @@ def _scan(store, **kwargs):
 def _decaying_store(tmp_path, source="agent"):
     store = idea_store(tmp_path / "projects")
     if source != "agent":
-        store = IdeaArtifacts(store.store, source=source, project_id=store.project_id)
+        store = SdmView(store.store, source=source, project_id=store.project_id)
     aid = store.register_artifact(
         Artifact(
             id="",

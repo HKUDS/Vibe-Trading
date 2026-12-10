@@ -9,7 +9,6 @@ store goes away. An artifact id here is an idea id.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import replace
 from typing import Any
 
 from src.projects.sdm_models import (
@@ -17,9 +16,6 @@ from src.projects.sdm_models import (
     ArtifactStatus,
     ArtifactType,
     BenchResult,
-    DecaySnapshot,
-    ValidationStatus,
-    validate_validation_status_transition,
 )
 
 from . import ids
@@ -206,26 +202,6 @@ class IdeaArtifacts:
             return None
         return idea_to_artifact(self.store.set_lifecycle(artifact_id, status.value, reason=reason, source=self.source))
 
-    def update_artifact(self, artifact: Artifact) -> Artifact | None:
-        """Replace an idea's SDM fields.
-
-        Args:
-            artifact: Full artifact; its id names the idea.
-
-        Returns:
-            The updated artifact, or None when it does not exist.
-
-        Raises:
-            ValueError: For a validation status that skips VALIDATED.
-        """
-        current = self.store.get_idea(artifact.id) if ids.kind_of(artifact.id) == "idea" else None
-        if current is None or current.kind == "hypothesis":
-            return None
-        validate_validation_status_transition(ValidationStatus(current.validation_status), artifact.validation_status)
-        values: dict[str, Any] = artifact_fields(artifact)
-        values.pop("kind")
-        return idea_to_artifact(self.store.replace_idea(replace(current, **values), source=self.source))
-
     def record_bench(self, result: BenchResult) -> int:
         """Record a bench result.
 
@@ -238,62 +214,3 @@ class IdeaArtifacts:
         row_id = self.store.record_bench(result)
         assert row_id is not None
         return row_id
-
-    def record_bench_once(self, result: BenchResult) -> int | None:
-        """Record a measurement unless the idea already holds it.
-
-        Args:
-            result: Bench result for an idea.
-
-        Returns:
-            The bench row id, or None for a duplicate.
-        """
-        return self.store.record_bench(result, once=True)
-
-    def get_bench_history(self, artifact_id: str, *, limit: int = 50,
-                          bench_types: Sequence[str] | None = None) -> Sequence[BenchResult]:
-        """Return bench results, newest first.
-
-        Args:
-            artifact_id: Idea id.
-            limit: Maximum rows.
-            bench_types: Only these bench types when given.
-
-        Returns:
-            Bench results.
-        """
-        return self.store.benches(artifact_id, limit=limit, bench_types=bench_types)
-
-    def has_bench_result(self, result: BenchResult) -> bool:
-        """Whether this measurement is stored already.
-
-        Args:
-            result: Candidate measurement.
-
-        Returns:
-            True for a duplicate.
-        """
-        return self.store.has_bench_result(result)
-
-    def record_decay_snapshot(self, snapshot: DecaySnapshot) -> int:
-        """Record a decay snapshot.
-
-        Args:
-            snapshot: Snapshot for an idea.
-
-        Returns:
-            The snapshot row id.
-        """
-        return self.store.record_decay(snapshot)
-
-    def get_decay_history(self, artifact_id: str, *, limit: int = 20) -> Sequence[DecaySnapshot]:
-        """Return decay snapshots, newest first.
-
-        Args:
-            artifact_id: Idea id.
-            limit: Maximum rows.
-
-        Returns:
-            Snapshots.
-        """
-        return self.store.decay_history(artifact_id, limit=limit)

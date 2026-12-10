@@ -180,6 +180,9 @@ class Importer:
 
         Created lazily so an install with nothing to import (a fresh
         ``sessions.db`` always exists) gets no empty project.
+
+        Returns:
+            The "Imported" project's id.
         """
         if self._pid is None:
             self._pid = self._existing_project() or self._create_project()

@@ -7,7 +7,7 @@ import sqlite3
 
 import pytest
 
-from src.projects import Importer, IdeaArtifacts, LegacySources, ProjectRefused, ProjectStore
+from src.projects import Importer, LegacySources, ProjectRefused, ProjectStore
 from src.projects.files import append_jsonl, read_jsonl
 from tests.projects.legacy_writers import LegacyResearchArtifacts as ResearchArtifactStore
 from src.projects.sdm_models import Artifact, ArtifactType, BenchResult
@@ -96,13 +96,12 @@ def test_search_caps_its_page(store, project):
     assert len(store.search("ideas", limit=0)) == 1
 
 
-def test_the_sdm_adapter_cannot_rewrite_a_user_idea(store, project):
+def test_an_agent_cannot_rewrite_a_whole_user_idea(store, project):
     from dataclasses import replace
 
     idea = store.create_idea(project.project_id, kind="factor", title="Mine", universe="U", source="user")
-    sdm = IdeaArtifacts(store, source="agent")
     with pytest.raises(ProjectRefused):
-        sdm.update_artifact(replace(sdm.get_artifact(idea.idea_id), name="AgentRenamed"))
+        store.replace_idea(replace(idea, title="AgentRenamed"), source="agent")
     assert store.get_idea(idea.idea_id).title == "Mine"
 
 

@@ -238,27 +238,6 @@ def read_trade_activity(path: Path) -> tuple[list[date], int | None] | None:
     return exit_dates, _max_concurrent_positions(intervals) if has_entry_marker else None
 
 
-def read_trade_dates(path: Path) -> list[date] | None:
-    """Closed-trade dates from ``trades.csv``; ``None`` when unusable.
-
-    One date per round trip: engine artifacts carry entry+exit row pairs
-    and only exit rows count. Thin wrapper around
-    :func:`read_trade_activity`, which documents the marker convention
-    and the legacy one-row-per-trade behavior.
-
-    Args:
-        path: Path to ``trades.csv``.
-
-    Returns:
-        Sorted closed-trade dates, or ``None`` when the file is unusable.
-    """
-    activity = read_trade_activity(path)
-    if activity is None:
-        return None
-    exit_dates, _ = activity
-    return exit_dates
-
-
 def read_equity_series(
     path: Path,
 ) -> tuple[list[date], list[float], list[float | None], list[float | None]] | None:

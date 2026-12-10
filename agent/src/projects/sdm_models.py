@@ -117,9 +117,7 @@ class Artifact:
     # dataclass level so pre-existing bare Artifact construction (factors/
     # strategies registered before this governance layer existed, and the
     # SDM tools that still build bare artifacts) keeps working unchanged.
-    # Use ``validate_model_registration`` to enforce the non-empty
-    # intended_use/limitations rule when a caller wants full governance
-    # rigor, and ``validate_validation_status_transition`` to guard the
+    # Use ``validate_validation_status_transition`` to guard the
     # unvalidated-can't-become-approved state machine.
     developer: str | None = None
     owner: str | None = None
@@ -242,21 +240,3 @@ def validate_validation_status_transition(
         )
 
 
-def validate_model_registration(artifact: Artifact) -> None:
-    """Validate that *artifact* carries the minimum model-registration fields.
-
-    A model registration without a stated intended use or a stated
-    limitation is, for governance purposes, not actually registered — so
-    both fields are required and must be non-blank.
-
-    Args:
-        artifact: The artifact/model record to validate.
-
-    Raises:
-        ValueError: if ``intended_use`` or ``limitations`` is missing or
-            consists only of whitespace.
-    """
-    if not artifact.intended_use or not artifact.intended_use.strip():
-        raise ValueError("intended_use is required and must be non-empty")
-    if not artifact.limitations or not artifact.limitations.strip():
-        raise ValueError("limitations is required and must be non-empty")

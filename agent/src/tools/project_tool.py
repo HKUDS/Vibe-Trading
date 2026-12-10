@@ -99,8 +99,9 @@ def _governance_readout(idea: Any) -> dict[str, Any]:
     """Model-governance findings reported on every strategy and factor."""
     registered = any(getattr(idea, f) for f in ("developer", "owner", "validator", "approver",
                                                  "intended_use", "limitations"))
-    four_eyes = bool(idea.developer and idea.approver
-                     and idea.developer.strip().casefold() == idea.approver.strip().casefold())
+    from src.projects.sdm_models import is_four_eyes_violation
+
+    four_eyes = is_four_eyes_violation(idea)
     readout: dict[str, Any] = {"registered": registered, "four_eyes_violation": four_eyes}
     if not registered:
         readout["note"] = ("no owner, validator, approver, intended use or limitations recorded: "

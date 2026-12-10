@@ -24,7 +24,7 @@ from src.projects.decay_metrics import DECAY_BENCH_TYPES
 from src.projects.sdm_models import Artifact, ArtifactType, BenchResult
 from src.tools.backtest_tool import run_backtest
 from src.tools.project_tool import ProjectTool
-from tests.projects.ideas_fixture import idea_store
+from tests.projects.ideas_fixture import SdmView, idea_store
 
 _METRICS_HEADER = "sharpe,annual_return,max_drawdown,calmar,trade_count\n"
 _METRICS_ROW = "0.7845,0.1067,-0.2123,0.5026,1427\n"
@@ -42,12 +42,12 @@ class _FakeRunResult:
 @pytest.fixture()
 def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     """The shared project store of a fresh runtime root, through the SDM interface."""
-    from src.projects import IdeaArtifacts, shared
+    from src.projects import shared
 
     monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
     projects = shared.get_store()
     project = projects.create_project("bench", "fixture")
-    yield IdeaArtifacts(projects, project_id=project.project_id)
+    yield SdmView(projects, project_id=project.project_id)
     shared.reset()
 
 

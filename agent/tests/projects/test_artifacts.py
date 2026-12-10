@@ -11,7 +11,7 @@ from dataclasses import replace
 
 import pytest
 
-from src.projects import IdeaArtifacts
+from tests.projects.ideas_fixture import SdmView
 from src.projects.decay import DecayEvaluator
 from src.projects.sdm_models import (
     Artifact,
@@ -36,7 +36,7 @@ def _artifact(**overrides) -> Artifact:
 
 @pytest.fixture()
 def sdm(store):
-    return IdeaArtifacts(store, session_id="s1")
+    return SdmView(store, session_id="s1")
 
 
 def test_register_needs_a_project_and_round_trips(sdm, project):
@@ -104,7 +104,8 @@ def test_the_decay_evaluator_moves_an_idea_through_its_states(sdm, project):
     for _ in range(3):
         status = sdm.get_artifact(a).status
         prior = [s.decay_signal for s in reversed(sdm.get_decay_history(a)) if s.decay_signal]
-        signal, new_status = evaluator.evaluate_and_transition(status, sharpe=0.6, prior_signals=prior)
+        signal = evaluator.evaluate_decay(sharpe=0.6)
+        new_status = evaluator.should_transition(status, prior + [signal])
         sdm.record_decay_snapshot(DecaySnapshot(artifact_id=a, decay_signal=signal))
         if new_status is not None:
             sdm.update_status(a, new_status)
