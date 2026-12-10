@@ -1,0 +1,107 @@
+definition_id: builtin/quant_strategy_desk
+revision: 1
+schema_version: 1
+variables:
+  - {name: market, value_type: string, required: true}
+  - {name: goal, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 135}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: screener
+    kind: role
+    role_ref: {role_id: builtin/equity_research, revision: 1}
+    mode: quant_screen
+    position: {x: 260, y: 60}
+  - node_id: factor_miner
+    kind: role
+    role_ref: {role_id: builtin/factor_research, revision: 1}
+    mode: quant_research
+    position: {x: 260, y: 210}
+  - node_id: backtester
+    kind: role
+    role_ref: {role_id: builtin/strategy_backtest, revision: 1}
+    mode: quant
+    position: {x: 520, y: 135}
+    additional_inputs:
+      - {name: screener_result, schema: ranked_candidates/v1}
+      - {name: factors, schema: factor_specs/v1}
+  - node_id: risk_auditor
+    kind: review
+    role_ref: {role_id: builtin/independent_review, revision: 1}
+    mode: quant_risk
+    position: {x: 780, y: 135}
+    additional_inputs:
+      - {name: backtest_result, schema: metrics/v1}
+      - {name: backtest_execution, schema: execution_receipt/v1}
+  - node_id: report_aggregator
+    kind: report
+    mode: quant
+    position: {x: 1040, y: 135}
+    inputs:
+      - {name: screener_result, schema: ranked_candidates/v1}
+      - {name: factors, schema: factor_specs/v1}
+      - {name: backtest_result, schema: metrics/v1}
+      - {name: risk_audit, schema: audit_findings/v1}
+      - {name: backtest_execution, schema: execution_receipt/v1}
+      - {name: backtest_run_card, schema: run_card/v1}
+      - {name: review_verdict, schema: review_verdict/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: screener}
+  - {source: collect, target: factor_miner}
+  - {source: screener, target: backtester}
+  - {source: factor_miner, target: backtester}
+  - {source: backtester, target: risk_auditor}
+  - {source: screener, target: report_aggregator}
+  - {source: factor_miner, target: report_aggregator}
+  - {source: backtester, target: report_aggregator}
+  - {source: risk_auditor, target: report_aggregator}
+  - source: collect
+    target: screener
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: factor_miner
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: backtester
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: risk_auditor
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: screener
+    target: backtester
+    binding: {output_port: ranked_candidates, input_port: screener_result}
+  - source: factor_miner
+    target: backtester
+    binding: {output_port: factor_specs, input_port: factors}
+  - source: backtester
+    target: risk_auditor
+    binding: {output_port: metrics, input_port: backtest_result}
+  - source: screener
+    target: report_aggregator
+    binding: {output_port: ranked_candidates, input_port: screener_result}
+  - source: factor_miner
+    target: report_aggregator
+    binding: {output_port: factor_specs, input_port: factors}
+  - source: backtester
+    target: report_aggregator
+    binding: {output_port: metrics, input_port: backtest_result}
+  - source: risk_auditor
+    target: report_aggregator
+    binding: {output_port: audit_findings, input_port: risk_audit}
+  - source: backtester
+    target: risk_auditor
+    binding: {output_port: execution_receipt, input_port: backtest_execution}
+  - source: backtester
+    target: report_aggregator
+    binding: {output_port: execution_receipt, input_port: backtest_execution}
+  - source: backtester
+    target: report_aggregator
+    binding: {output_port: run_card, input_port: backtest_run_card}
+  - source: risk_auditor
+    target: report_aggregator
+    binding: {output_port: review_verdict, input_port: review_verdict}

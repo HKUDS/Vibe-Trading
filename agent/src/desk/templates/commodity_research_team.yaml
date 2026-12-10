@@ -1,0 +1,70 @@
+definition_id: builtin/commodity_research_team
+revision: 1
+schema_version: 1
+variables:
+  - {name: commodity, value_type: string, required: true}
+  - {name: horizon, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 135}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: supply_analyst
+    kind: role
+    role_ref: {role_id: builtin/commodity_analysis, revision: 1}
+    mode: supply
+    position: {x: 260, y: 60}
+  - node_id: demand_analyst
+    kind: role
+    role_ref: {role_id: builtin/commodity_analysis, revision: 1}
+    mode: demand
+    position: {x: 260, y: 210}
+  - node_id: cycle_strategist
+    kind: role
+    role_ref: {role_id: builtin/commodity_analysis, revision: 1}
+    mode: balance
+    position: {x: 520, y: 135}
+    additional_inputs:
+      - {name: supply_analysis, schema: balance_sheet/v1}
+      - {name: demand_analysis, schema: balance_sheet/v1}
+  - node_id: report
+    kind: report
+    mode: commodity_research_team
+    position: {x: 780, y: 135}
+    inputs:
+      - {name: balance_sheet, schema: balance_sheet/v1}
+      - {name: seasonality, schema: seasonality/v1}
+      - {name: price_inflation_scenarios, schema: price_inflation_scenarios/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: supply_analyst}
+  - {source: collect, target: demand_analyst}
+  - {source: supply_analyst, target: cycle_strategist}
+  - {source: demand_analyst, target: cycle_strategist}
+  - {source: cycle_strategist, target: report}
+  - source: collect
+    target: supply_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: demand_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: cycle_strategist
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: supply_analyst
+    target: cycle_strategist
+    binding: {output_port: balance_sheet, input_port: supply_analysis}
+  - source: demand_analyst
+    target: cycle_strategist
+    binding: {output_port: balance_sheet, input_port: demand_analysis}
+  - source: cycle_strategist
+    target: report
+    binding: {output_port: balance_sheet, input_port: balance_sheet}
+  - source: cycle_strategist
+    target: report
+    binding: {output_port: seasonality, input_port: seasonality}
+  - source: cycle_strategist
+    target: report
+    binding: {output_port: price_inflation_scenarios, input_port: price_inflation_scenarios}

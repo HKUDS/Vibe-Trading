@@ -1,0 +1,71 @@
+definition_id: builtin/ml_quant_lab
+revision: 1
+schema_version: 1
+variables:
+  - {name: market, value_type: string, required: true}
+  - {name: target_variable, value_type: string, required: true}
+  - {name: goal, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 135}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: feature_engineer
+    kind: role
+    role_ref: {role_id: builtin/statistical_research, revision: 1}
+    mode: ml_features
+    position: {x: 260, y: 60}
+  - node_id: data_scientist
+    kind: role
+    role_ref: {role_id: builtin/statistical_research, revision: 1}
+    mode: ml_model
+    position: {x: 260, y: 210}
+  - node_id: backtest_engineer
+    kind: role
+    role_ref: {role_id: builtin/strategy_backtest, revision: 1}
+    mode: ml_oos
+    position: {x: 520, y: 135}
+    additional_inputs:
+      - {name: feature_plan, schema: feature_manifest/v1}
+      - {name: model_plan, schema: cv_plan/v1}
+  - node_id: report
+    kind: report
+    mode: ml_quant_lab
+    position: {x: 780, y: 135}
+    inputs:
+      - {name: metrics, schema: metrics/v1}
+      - {name: sensitivity, schema: sensitivity/v1}
+      - {name: execution_receipt, schema: execution_receipt/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: feature_engineer}
+  - {source: collect, target: data_scientist}
+  - {source: feature_engineer, target: backtest_engineer}
+  - {source: data_scientist, target: backtest_engineer}
+  - {source: backtest_engineer, target: report}
+  - source: collect
+    target: feature_engineer
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: data_scientist
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: backtest_engineer
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: feature_engineer
+    target: backtest_engineer
+    binding: {output_port: feature_manifest, input_port: feature_plan}
+  - source: data_scientist
+    target: backtest_engineer
+    binding: {output_port: cv_plan, input_port: model_plan}
+  - source: backtest_engineer
+    target: report
+    binding: {output_port: metrics, input_port: metrics}
+  - source: backtest_engineer
+    target: report
+    binding: {output_port: sensitivity, input_port: sensitivity}
+  - source: backtest_engineer
+    target: report
+    binding: {output_port: execution_receipt, input_port: execution_receipt}

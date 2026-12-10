@@ -1,0 +1,102 @@
+definition_id: builtin/value_investing_committee
+revision: 1
+schema_version: 1
+variables:
+  - {name: company, value_type: string, required: true}
+  - {name: market, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 285}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: buffett
+    kind: role
+    role_ref: {role_id: builtin/business_quality, revision: 1}
+    mode: buffett
+    position: {x: 260, y: 60}
+  - node_id: munger
+    kind: role
+    role_ref: {role_id: builtin/business_quality, revision: 1}
+    mode: munger
+    position: {x: 260, y: 210}
+  - node_id: duan_yongping
+    kind: role
+    role_ref: {role_id: builtin/business_quality, revision: 1}
+    mode: duan
+    position: {x: 260, y: 360}
+  - node_id: li_lu
+    kind: role
+    role_ref: {role_id: builtin/business_quality, revision: 1}
+    mode: li_lu
+    position: {x: 260, y: 510}
+  - node_id: chair
+    kind: chair
+    role_ref: {role_id: builtin/chair_decision, revision: 1}
+    mode: value
+    position: {x: 520, y: 285}
+    additional_inputs:
+      - {name: buffett, schema: moat_ratings/v1}
+      - {name: munger, schema: downside_paths/v1}
+      - {name: duan, schema: management_evidence/v1}
+      - {name: li, schema: long_run_reinvestment/v1}
+  - node_id: report
+    kind: report
+    mode: deliver_decision
+    position: {x: 780, y: 285}
+    inputs:
+      - {name: decision, schema: decision/v1}
+      - {name: rationale, schema: rationale/v1}
+      - {name: open_issues, schema: open_issues/v1}
+      - {name: review_triggers, schema: review_triggers/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: buffett}
+  - {source: collect, target: munger}
+  - {source: collect, target: duan_yongping}
+  - {source: collect, target: li_lu}
+  - {source: buffett, target: chair}
+  - {source: munger, target: chair}
+  - {source: duan_yongping, target: chair}
+  - {source: li_lu, target: chair}
+  - {source: chair, target: report}
+  - source: collect
+    target: buffett
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: munger
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: duan_yongping
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: li_lu
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: chair
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: buffett
+    target: chair
+    binding: {output_port: moat_ratings, input_port: buffett}
+  - source: munger
+    target: chair
+    binding: {output_port: downside_paths, input_port: munger}
+  - source: duan_yongping
+    target: chair
+    binding: {output_port: management_evidence, input_port: duan}
+  - source: li_lu
+    target: chair
+    binding: {output_port: long_run_reinvestment, input_port: li}
+  - source: chair
+    target: report
+    binding: {output_port: decision, input_port: decision}
+  - source: chair
+    target: report
+    binding: {output_port: rationale, input_port: rationale}
+  - source: chair
+    target: report
+    binding: {output_port: open_issues, input_port: open_issues}
+  - source: chair
+    target: report
+    binding: {output_port: review_triggers, input_port: review_triggers}

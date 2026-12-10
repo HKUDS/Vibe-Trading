@@ -1,0 +1,84 @@
+definition_id: builtin/credit_research_team
+revision: 1
+schema_version: 1
+variables:
+  - {name: target, value_type: string, required: true}
+  - {name: market, value_type: string, required: false}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 210}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: credit_analyst
+    kind: role
+    role_ref: {role_id: builtin/credit_analysis, revision: 1}
+    mode: issuer
+    position: {x: 260, y: 60}
+  - node_id: rate_analyst
+    kind: role
+    role_ref: {role_id: builtin/rates_fx, revision: 1}
+    mode: credit_rates
+    position: {x: 260, y: 210}
+  - node_id: sector_credit_analyst
+    kind: role
+    role_ref: {role_id: builtin/credit_analysis, revision: 1}
+    mode: sector
+    position: {x: 260, y: 360}
+  - node_id: fixed_income_strategist
+    kind: role
+    role_ref: {role_id: builtin/strategy_backtest, revision: 1}
+    mode: fixed_income
+    position: {x: 520, y: 210}
+    additional_inputs:
+      - {name: credit_report, schema: issuer_credit/v1}
+      - {name: rate_report, schema: yield_curve/v1}
+      - {name: sector_credit_report, schema: sector_spreads/v1}
+  - node_id: report
+    kind: report
+    mode: credit_research_team
+    position: {x: 780, y: 210}
+    inputs:
+      - {name: run_card, schema: run_card/v1}
+      - {name: metrics, schema: metrics/v1}
+      - {name: execution_receipt, schema: execution_receipt/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: credit_analyst}
+  - {source: collect, target: rate_analyst}
+  - {source: collect, target: sector_credit_analyst}
+  - {source: credit_analyst, target: fixed_income_strategist}
+  - {source: rate_analyst, target: fixed_income_strategist}
+  - {source: sector_credit_analyst, target: fixed_income_strategist}
+  - {source: fixed_income_strategist, target: report}
+  - source: collect
+    target: credit_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: rate_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: sector_credit_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: fixed_income_strategist
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: credit_analyst
+    target: fixed_income_strategist
+    binding: {output_port: issuer_credit, input_port: credit_report}
+  - source: rate_analyst
+    target: fixed_income_strategist
+    binding: {output_port: yield_curve, input_port: rate_report}
+  - source: sector_credit_analyst
+    target: fixed_income_strategist
+    binding: {output_port: sector_spreads, input_port: sector_credit_report}
+  - source: fixed_income_strategist
+    target: report
+    binding: {output_port: run_card, input_port: run_card}
+  - source: fixed_income_strategist
+    target: report
+    binding: {output_port: metrics, input_port: metrics}
+  - source: fixed_income_strategist
+    target: report
+    binding: {output_port: execution_receipt, input_port: execution_receipt}

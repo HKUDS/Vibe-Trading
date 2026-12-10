@@ -1,0 +1,74 @@
+definition_id: builtin/fund_selection_panel
+revision: 1
+schema_version: 1
+variables:
+  - {name: fund_type, value_type: string, required: true}
+  - {name: goal, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 60}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: fund_screener
+    kind: role
+    role_ref: {role_id: builtin/fund_selection, revision: 1}
+    mode: active_fund
+    position: {x: 260, y: 60}
+  - node_id: attribution_analyst
+    kind: role
+    role_ref: {role_id: builtin/performance_attribution, revision: 1}
+    mode: fund
+    position: {x: 520, y: 60}
+    additional_inputs:
+      - {name: candidate_funds, schema: candidate_funds/v1}
+  - node_id: fof_optimizer
+    kind: role
+    role_ref: {role_id: builtin/portfolio_allocation, revision: 1}
+    mode: fof
+    position: {x: 780, y: 60}
+    additional_inputs:
+      - {name: selected_funds, schema: contributions/v1}
+      - {name: candidate_funds, schema: candidate_funds/v1}
+  - node_id: report
+    kind: report
+    mode: fund_selection_panel
+    position: {x: 1040, y: 60}
+    inputs:
+      - {name: target_weights, schema: target_weights/v1}
+      - {name: constraint_checks, schema: constraint_checks/v1}
+      - {name: scenario_exposures, schema: scenario_exposures/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: fund_screener}
+  - {source: fund_screener, target: attribution_analyst}
+  - {source: attribution_analyst, target: fof_optimizer}
+  - {source: fof_optimizer, target: report}
+  - source: collect
+    target: fund_screener
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: attribution_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: fof_optimizer
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: fund_screener
+    target: attribution_analyst
+    binding: {output_port: candidate_funds, input_port: candidate_funds}
+  - source: attribution_analyst
+    target: fof_optimizer
+    binding: {output_port: contributions, input_port: selected_funds}
+  - source: fund_screener
+    target: fof_optimizer
+    binding: {output_port: candidate_funds, input_port: candidate_funds}
+  - source: fof_optimizer
+    target: report
+    binding: {output_port: target_weights, input_port: target_weights}
+  - source: fof_optimizer
+    target: report
+    binding: {output_port: constraint_checks, input_port: constraint_checks}
+  - source: fof_optimizer
+    target: report
+    binding: {output_port: scenario_exposures, input_port: scenario_exposures}

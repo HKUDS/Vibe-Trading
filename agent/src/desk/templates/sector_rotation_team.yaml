@@ -1,0 +1,84 @@
+definition_id: builtin/sector_rotation_team
+revision: 1
+schema_version: 1
+variables:
+  - {name: market, value_type: string, required: true}
+  - {name: goal, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 210}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: cycle_analyst
+    kind: role
+    role_ref: {role_id: builtin/macro_analysis, revision: 1}
+    mode: rotation_cycle
+    position: {x: 260, y: 60}
+  - node_id: prosperity_analyst
+    kind: role
+    role_ref: {role_id: builtin/sector_analysis, revision: 1}
+    mode: prosperity
+    position: {x: 260, y: 210}
+  - node_id: flow_analyst
+    kind: role
+    role_ref: {role_id: builtin/sentiment_analysis, revision: 1}
+    mode: market_flows
+    position: {x: 260, y: 360}
+  - node_id: rotation_strategist
+    kind: role
+    role_ref: {role_id: builtin/strategy_backtest, revision: 1}
+    mode: rotation
+    position: {x: 520, y: 210}
+    additional_inputs:
+      - {name: cycle_analysis, schema: market_transmission/v1}
+      - {name: prosperity_analysis, schema: sector_ranking/v1}
+      - {name: flow_analysis, schema: flow_heatmap/v1}
+  - node_id: report
+    kind: report
+    mode: sector_rotation_team
+    position: {x: 780, y: 210}
+    inputs:
+      - {name: strategy_code, schema: strategy_code/v1}
+      - {name: metrics, schema: metrics/v1}
+      - {name: execution_receipt, schema: execution_receipt/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: cycle_analyst}
+  - {source: collect, target: prosperity_analyst}
+  - {source: collect, target: flow_analyst}
+  - {source: cycle_analyst, target: rotation_strategist}
+  - {source: prosperity_analyst, target: rotation_strategist}
+  - {source: flow_analyst, target: rotation_strategist}
+  - {source: rotation_strategist, target: report}
+  - source: collect
+    target: cycle_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: prosperity_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: flow_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: rotation_strategist
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: cycle_analyst
+    target: rotation_strategist
+    binding: {output_port: market_transmission, input_port: cycle_analysis}
+  - source: prosperity_analyst
+    target: rotation_strategist
+    binding: {output_port: sector_ranking, input_port: prosperity_analysis}
+  - source: flow_analyst
+    target: rotation_strategist
+    binding: {output_port: flow_heatmap, input_port: flow_analysis}
+  - source: rotation_strategist
+    target: report
+    binding: {output_port: strategy_code, input_port: strategy_code}
+  - source: rotation_strategist
+    target: report
+    binding: {output_port: metrics, input_port: metrics}
+  - source: rotation_strategist
+    target: report
+    binding: {output_port: execution_receipt, input_port: execution_receipt}

@@ -1,0 +1,88 @@
+definition_id: builtin/geopolitical_war_room
+revision: 1
+schema_version: 1
+variables:
+  - {name: crisis, value_type: string, required: true}
+  - {name: market, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 210}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: geopolitical_analyst
+    kind: role
+    role_ref: {role_id: builtin/policy_geopolitics, revision: 1}
+    mode: crisis
+    position: {x: 260, y: 60}
+  - node_id: energy_analyst
+    kind: role
+    role_ref: {role_id: builtin/commodity_analysis, revision: 1}
+    mode: energy_shock
+    position: {x: 260, y: 210}
+  - node_id: supply_chain_analyst
+    kind: role
+    role_ref: {role_id: builtin/policy_geopolitics, revision: 1}
+    mode: supply_chain
+    position: {x: 260, y: 360}
+  - node_id: chief_strategist
+    kind: chair
+    role_ref: {role_id: builtin/chair_decision, revision: 1}
+    mode: emergency
+    position: {x: 520, y: 210}
+    additional_inputs:
+      - {name: geopolitical_report, schema: scenario_matrix/v1}
+      - {name: energy_report, schema: price_inflation_scenarios/v1}
+      - {name: supply_chain_report, schema: transmission_map/v1}
+  - node_id: report
+    kind: report
+    mode: deliver_decision
+    position: {x: 780, y: 210}
+    inputs:
+      - {name: decision, schema: decision/v1}
+      - {name: rationale, schema: rationale/v1}
+      - {name: open_issues, schema: open_issues/v1}
+      - {name: review_triggers, schema: review_triggers/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: geopolitical_analyst}
+  - {source: collect, target: energy_analyst}
+  - {source: collect, target: supply_chain_analyst}
+  - {source: geopolitical_analyst, target: chief_strategist}
+  - {source: energy_analyst, target: chief_strategist}
+  - {source: supply_chain_analyst, target: chief_strategist}
+  - {source: chief_strategist, target: report}
+  - source: collect
+    target: geopolitical_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: energy_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: supply_chain_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: chief_strategist
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: geopolitical_analyst
+    target: chief_strategist
+    binding: {output_port: scenario_matrix, input_port: geopolitical_report}
+  - source: energy_analyst
+    target: chief_strategist
+    binding: {output_port: price_inflation_scenarios, input_port: energy_report}
+  - source: supply_chain_analyst
+    target: chief_strategist
+    binding: {output_port: transmission_map, input_port: supply_chain_report}
+  - source: chief_strategist
+    target: report
+    binding: {output_port: decision, input_port: decision}
+  - source: chief_strategist
+    target: report
+    binding: {output_port: rationale, input_port: rationale}
+  - source: chief_strategist
+    target: report
+    binding: {output_port: open_issues, input_port: open_issues}
+  - source: chief_strategist
+    target: report
+    binding: {output_port: review_triggers, input_port: review_triggers}

@@ -1,0 +1,84 @@
+definition_id: builtin/etf_allocation_desk
+revision: 1
+schema_version: 1
+variables:
+  - {name: risk_profile, value_type: string, required: true}
+  - {name: market, value_type: string, required: false}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 210}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: etf_screener
+    kind: role
+    role_ref: {role_id: builtin/fund_selection, revision: 1}
+    mode: etf
+    position: {x: 260, y: 60}
+  - node_id: macro_allocator
+    kind: role
+    role_ref: {role_id: builtin/macro_analysis, revision: 1}
+    mode: asset_returns
+    position: {x: 260, y: 210}
+  - node_id: risk_budgeter
+    kind: role
+    role_ref: {role_id: builtin/portfolio_risk, revision: 1}
+    mode: risk_budget
+    position: {x: 260, y: 360}
+  - node_id: portfolio_optimizer
+    kind: role
+    role_ref: {role_id: builtin/portfolio_allocation, revision: 1}
+    mode: etf_optimize
+    position: {x: 520, y: 210}
+    additional_inputs:
+      - {name: etf_candidates, schema: candidate_funds/v1}
+      - {name: macro_allocation, schema: baseline_weights/v1}
+      - {name: risk_budget, schema: risk_budget/v1}
+  - node_id: report
+    kind: report
+    mode: etf_allocation_desk
+    position: {x: 780, y: 210}
+    inputs:
+      - {name: target_weights, schema: target_weights/v1}
+      - {name: constraint_checks, schema: constraint_checks/v1}
+      - {name: backtest_ref, schema: backtest_ref/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: etf_screener}
+  - {source: collect, target: macro_allocator}
+  - {source: collect, target: risk_budgeter}
+  - {source: etf_screener, target: portfolio_optimizer}
+  - {source: macro_allocator, target: portfolio_optimizer}
+  - {source: risk_budgeter, target: portfolio_optimizer}
+  - {source: portfolio_optimizer, target: report}
+  - source: collect
+    target: etf_screener
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: macro_allocator
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: risk_budgeter
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: portfolio_optimizer
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: etf_screener
+    target: portfolio_optimizer
+    binding: {output_port: candidate_funds, input_port: etf_candidates}
+  - source: macro_allocator
+    target: portfolio_optimizer
+    binding: {output_port: baseline_weights, input_port: macro_allocation}
+  - source: risk_budgeter
+    target: portfolio_optimizer
+    binding: {output_port: risk_budget, input_port: risk_budget}
+  - source: portfolio_optimizer
+    target: report
+    binding: {output_port: target_weights, input_port: target_weights}
+  - source: portfolio_optimizer
+    target: report
+    binding: {output_port: constraint_checks, input_port: constraint_checks}
+  - source: portfolio_optimizer
+    target: report
+    binding: {output_port: backtest_ref, input_port: backtest_ref}

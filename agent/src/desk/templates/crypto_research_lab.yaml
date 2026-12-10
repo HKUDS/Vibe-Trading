@@ -1,0 +1,92 @@
+definition_id: builtin/crypto_research_lab
+revision: 1
+schema_version: 1
+variables:
+  - {name: target, value_type: string, required: true}
+  - {name: timeframe, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 210}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: onchain_analyst
+    kind: role
+    role_ref: {role_id: builtin/crypto_onchain, revision: 1}
+    mode: network_cycle
+    position: {x: 260, y: 60}
+  - node_id: defi_analyst
+    kind: role
+    role_ref: {role_id: builtin/defi_protocol, revision: 1}
+    mode: protocol
+    position: {x: 260, y: 210}
+  - node_id: crypto_sentiment_analyst
+    kind: role
+    role_ref: {role_id: builtin/crypto_derivatives, revision: 1}
+    mode: sentiment
+    position: {x: 260, y: 360}
+  - node_id: alpha_synthesizer
+    kind: chair
+    role_ref: {role_id: builtin/chair_decision, revision: 1}
+    mode: crypto_alpha
+    position: {x: 520, y: 210}
+    additional_inputs:
+      - {name: onchain, schema: onchain_cycle_metrics/v1}
+      - {name: defi, schema: protocol_comparison/v1}
+      - {name: sentiment, schema: positioning/v1}
+      - {name: options_sentiment, schema: options_sentiment/v1}
+  - node_id: report
+    kind: report
+    mode: deliver_decision
+    position: {x: 780, y: 210}
+    inputs:
+      - {name: decision, schema: decision/v1}
+      - {name: rationale, schema: rationale/v1}
+      - {name: open_issues, schema: open_issues/v1}
+      - {name: review_triggers, schema: review_triggers/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: onchain_analyst}
+  - {source: collect, target: defi_analyst}
+  - {source: collect, target: crypto_sentiment_analyst}
+  - {source: onchain_analyst, target: alpha_synthesizer}
+  - {source: defi_analyst, target: alpha_synthesizer}
+  - {source: crypto_sentiment_analyst, target: alpha_synthesizer}
+  - {source: alpha_synthesizer, target: report}
+  - source: collect
+    target: onchain_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: defi_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: crypto_sentiment_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: alpha_synthesizer
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: onchain_analyst
+    target: alpha_synthesizer
+    binding: {output_port: onchain_cycle_metrics, input_port: onchain}
+  - source: defi_analyst
+    target: alpha_synthesizer
+    binding: {output_port: protocol_comparison, input_port: defi}
+  - source: crypto_sentiment_analyst
+    target: alpha_synthesizer
+    binding: {output_port: positioning, input_port: sentiment}
+  - source: alpha_synthesizer
+    target: report
+    binding: {output_port: decision, input_port: decision}
+  - source: alpha_synthesizer
+    target: report
+    binding: {output_port: rationale, input_port: rationale}
+  - source: alpha_synthesizer
+    target: report
+    binding: {output_port: open_issues, input_port: open_issues}
+  - source: alpha_synthesizer
+    target: report
+    binding: {output_port: review_triggers, input_port: review_triggers}
+  - source: crypto_sentiment_analyst
+    target: alpha_synthesizer
+    binding: {output_port: options_sentiment, input_port: options_sentiment, required: false}

@@ -1,0 +1,84 @@
+definition_id: builtin/global_allocation_committee
+revision: 1
+schema_version: 1
+variables:
+  - {name: goal, value_type: string, required: true}
+  - {name: risk_tolerance, value_type: string, required: false}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 210}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: a_share_analyst
+    kind: role
+    role_ref: {role_id: builtin/equity_research, revision: 1}
+    mode: china_a
+    position: {x: 260, y: 60}
+  - node_id: crypto_analyst
+    kind: role
+    role_ref: {role_id: builtin/crypto_onchain, revision: 1}
+    mode: market_scan
+    position: {x: 260, y: 210}
+  - node_id: us_hk_analyst
+    kind: role
+    role_ref: {role_id: builtin/equity_research, revision: 1}
+    mode: us_hk
+    position: {x: 260, y: 360}
+  - node_id: allocator
+    kind: role
+    role_ref: {role_id: builtin/portfolio_allocation, revision: 1}
+    mode: cross_asset
+    position: {x: 520, y: 210}
+    additional_inputs:
+      - {name: a_share, schema: ranked_candidates/v1}
+      - {name: crypto, schema: cross_asset_corr/v1}
+      - {name: us_hk, schema: ranked_candidates/v1}
+  - node_id: report
+    kind: report
+    mode: global_allocation_committee
+    position: {x: 780, y: 210}
+    inputs:
+      - {name: target_weights, schema: target_weights/v1}
+      - {name: constraint_checks, schema: constraint_checks/v1}
+      - {name: rebalance_rules, schema: rebalance_rules/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: a_share_analyst}
+  - {source: collect, target: crypto_analyst}
+  - {source: collect, target: us_hk_analyst}
+  - {source: a_share_analyst, target: allocator}
+  - {source: crypto_analyst, target: allocator}
+  - {source: us_hk_analyst, target: allocator}
+  - {source: allocator, target: report}
+  - source: collect
+    target: a_share_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: crypto_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: us_hk_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: allocator
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: a_share_analyst
+    target: allocator
+    binding: {output_port: ranked_candidates, input_port: a_share}
+  - source: crypto_analyst
+    target: allocator
+    binding: {output_port: cross_asset_corr, input_port: crypto}
+  - source: us_hk_analyst
+    target: allocator
+    binding: {output_port: ranked_candidates, input_port: us_hk}
+  - source: allocator
+    target: report
+    binding: {output_port: target_weights, input_port: target_weights}
+  - source: allocator
+    target: report
+    binding: {output_port: constraint_checks, input_port: constraint_checks}
+  - source: allocator
+    target: report
+    binding: {output_port: rebalance_rules, input_port: rebalance_rules}

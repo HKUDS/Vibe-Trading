@@ -1,0 +1,78 @@
+definition_id: builtin/event_driven_task_force
+revision: 1
+schema_version: 1
+variables:
+  - {name: market, value_type: string, required: true}
+  - {name: event_type, value_type: string, required: false}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 60}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: event_scanner
+    kind: role
+    role_ref: {role_id: builtin/event_research, revision: 1}
+    mode: scout
+    position: {x: 260, y: 60}
+  - node_id: impact_analyst
+    kind: role
+    role_ref: {role_id: builtin/event_research, revision: 1}
+    mode: impact
+    position: {x: 520, y: 60}
+    additional_inputs:
+      - {name: event_list, schema: event_register/v1}
+  - node_id: strategy_builder
+    kind: role
+    role_ref: {role_id: builtin/strategy_backtest, revision: 1}
+    mode: event
+    position: {x: 780, y: 60}
+    additional_inputs:
+      - {name: impact_analysis, schema: car_caar/v1}
+      - {name: event_list, schema: event_register/v1}
+  - node_id: report
+    kind: report
+    mode: event_driven_task_force
+    position: {x: 1040, y: 60}
+    inputs:
+      - {name: strategy_code, schema: strategy_code/v1}
+      - {name: metrics, schema: metrics/v1}
+      - {name: execution_receipt, schema: execution_receipt/v1}
+      - {name: car_caar, schema: car_caar/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: event_scanner}
+  - {source: event_scanner, target: impact_analyst}
+  - {source: impact_analyst, target: strategy_builder}
+  - {source: strategy_builder, target: report}
+  - source: collect
+    target: event_scanner
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: impact_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: strategy_builder
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: event_scanner
+    target: impact_analyst
+    binding: {output_port: event_register, input_port: event_list}
+  - source: impact_analyst
+    target: strategy_builder
+    binding: {output_port: car_caar, input_port: impact_analysis}
+  - source: event_scanner
+    target: strategy_builder
+    binding: {output_port: event_register, input_port: event_list}
+  - source: strategy_builder
+    target: report
+    binding: {output_port: strategy_code, input_port: strategy_code}
+  - source: strategy_builder
+    target: report
+    binding: {output_port: metrics, input_port: metrics}
+  - source: strategy_builder
+    target: report
+    binding: {output_port: execution_receipt, input_port: execution_receipt}
+  - source: impact_analyst
+    target: report
+    binding: {output_port: car_caar, input_port: car_caar}

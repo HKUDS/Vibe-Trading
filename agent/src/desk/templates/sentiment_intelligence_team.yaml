@@ -1,0 +1,84 @@
+definition_id: builtin/sentiment_intelligence_team
+revision: 1
+schema_version: 1
+variables:
+  - {name: market, value_type: string, required: true}
+  - {name: timeframe, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 210}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: news_analyst
+    kind: role
+    role_ref: {role_id: builtin/sentiment_analysis, revision: 1}
+    mode: news
+    position: {x: 260, y: 60}
+  - node_id: social_analyst
+    kind: role
+    role_ref: {role_id: builtin/sentiment_analysis, revision: 1}
+    mode: community
+    position: {x: 260, y: 210}
+  - node_id: flow_analyst
+    kind: role
+    role_ref: {role_id: builtin/sentiment_analysis, revision: 1}
+    mode: market_flows
+    position: {x: 260, y: 360}
+  - node_id: signal_synthesizer
+    kind: role
+    role_ref: {role_id: builtin/sentiment_analysis, revision: 1}
+    mode: composite
+    position: {x: 520, y: 210}
+    additional_inputs:
+      - {name: news_sentiment, schema: sentiment_percentiles/v1}
+      - {name: social_sentiment, schema: sentiment_percentiles/v1}
+      - {name: flow_sentiment, schema: flow_heatmap/v1}
+  - node_id: report
+    kind: report
+    mode: sentiment_intelligence_team
+    position: {x: 780, y: 210}
+    inputs:
+      - {name: source_coverage, schema: source_coverage/v1}
+      - {name: sentiment_percentiles, schema: sentiment_percentiles/v1}
+      - {name: signal_conflicts, schema: signal_conflicts/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: news_analyst}
+  - {source: collect, target: social_analyst}
+  - {source: collect, target: flow_analyst}
+  - {source: news_analyst, target: signal_synthesizer}
+  - {source: social_analyst, target: signal_synthesizer}
+  - {source: flow_analyst, target: signal_synthesizer}
+  - {source: signal_synthesizer, target: report}
+  - source: collect
+    target: news_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: social_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: flow_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: signal_synthesizer
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: news_analyst
+    target: signal_synthesizer
+    binding: {output_port: sentiment_percentiles, input_port: news_sentiment}
+  - source: social_analyst
+    target: signal_synthesizer
+    binding: {output_port: sentiment_percentiles, input_port: social_sentiment}
+  - source: flow_analyst
+    target: signal_synthesizer
+    binding: {output_port: flow_heatmap, input_port: flow_sentiment}
+  - source: signal_synthesizer
+    target: report
+    binding: {output_port: source_coverage, input_port: source_coverage}
+  - source: signal_synthesizer
+    target: report
+    binding: {output_port: sentiment_percentiles, input_port: sentiment_percentiles}
+  - source: signal_synthesizer
+    target: report
+    binding: {output_port: signal_conflicts, input_port: signal_conflicts}

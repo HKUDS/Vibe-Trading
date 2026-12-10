@@ -1,0 +1,97 @@
+definition_id: builtin/statistical_arbitrage_desk
+revision: 1
+schema_version: 1
+variables:
+  - {name: market, value_type: string, required: true}
+  - {name: goal, value_type: string, required: true}
+  - {name: sector, value_type: string, required: false}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 135}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: pair_scanner
+    kind: role
+    role_ref: {role_id: builtin/statistical_research, revision: 1}
+    mode: stat_arb_scan
+    position: {x: 260, y: 60}
+  - node_id: microstructure_analyst
+    kind: role
+    role_ref: {role_id: builtin/execution_analysis, revision: 1}
+    mode: stat_arb_cost
+    position: {x: 260, y: 210}
+  - node_id: arb_strategist
+    kind: role
+    role_ref: {role_id: builtin/strategy_backtest, revision: 1}
+    mode: stat_arb
+    position: {x: 520, y: 135}
+    additional_inputs:
+      - {name: pair_scan_result, schema: cointegration/v1}
+      - {name: microstructure_report, schema: cost_breakdown/v1}
+  - node_id: risk_monitor
+    kind: review
+    role_ref: {role_id: builtin/independent_review, revision: 1}
+    mode: stat_arb_risk
+    position: {x: 780, y: 135}
+    additional_inputs:
+      - {name: strategy_report, schema: run_card/v1}
+      - {name: pair_scan_result, schema: cointegration/v1}
+      - {name: microstructure_report, schema: cost_breakdown/v1}
+  - node_id: report
+    kind: report
+    mode: statistical_arbitrage_desk
+    position: {x: 1040, y: 135}
+    inputs:
+      - {name: audit_findings, schema: audit_findings/v1}
+      - {name: review_verdict, schema: review_verdict/v1}
+      - {name: strategy_run_card, schema: run_card/v1}
+      - {name: cost_breakdown, schema: cost_breakdown/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: pair_scanner}
+  - {source: collect, target: microstructure_analyst}
+  - {source: pair_scanner, target: arb_strategist}
+  - {source: microstructure_analyst, target: arb_strategist}
+  - {source: arb_strategist, target: risk_monitor}
+  - {source: risk_monitor, target: report}
+  - source: collect
+    target: pair_scanner
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: microstructure_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: arb_strategist
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: risk_monitor
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: pair_scanner
+    target: arb_strategist
+    binding: {output_port: cointegration, input_port: pair_scan_result}
+  - source: microstructure_analyst
+    target: arb_strategist
+    binding: {output_port: cost_breakdown, input_port: microstructure_report}
+  - source: arb_strategist
+    target: risk_monitor
+    binding: {output_port: run_card, input_port: strategy_report}
+  - source: pair_scanner
+    target: risk_monitor
+    binding: {output_port: cointegration, input_port: pair_scan_result}
+  - source: microstructure_analyst
+    target: risk_monitor
+    binding: {output_port: cost_breakdown, input_port: microstructure_report}
+  - source: risk_monitor
+    target: report
+    binding: {output_port: audit_findings, input_port: audit_findings}
+  - source: risk_monitor
+    target: report
+    binding: {output_port: review_verdict, input_port: review_verdict}
+  - source: arb_strategist
+    target: report
+    binding: {output_port: run_card, input_port: strategy_run_card}
+  - source: microstructure_analyst
+    target: report
+    binding: {output_port: cost_breakdown, input_port: cost_breakdown}

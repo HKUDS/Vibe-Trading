@@ -240,6 +240,8 @@ def _resolve_node(value: object, field: str, cards: dict[str, RoleCard]) -> dict
         if key in node:
             raise ValueError(f"{field}.{key}: declared by {card.role_id}")
     mode = _find_mode(card, node.get("mode"), f"{field}.mode")
+    inputs = _effective(card, mode, "input_ports")
+    inputs += _many(node.pop("additional_inputs", ()), f"{field}.additional_inputs", _parse_port)
     requirements = _effective(card, mode, "data_requirements")
     if kind is NodeKind.DEBATE and node.get("parameters") is not None:
         params_field = f"{field}.parameters"
@@ -254,7 +256,7 @@ def _resolve_node(value: object, field: str, cards: dict[str, RoleCard]) -> dict
     return {
         **node,
         "role_ref": ref,
-        "inputs": _effective(card, mode, "input_ports"),
+        "inputs": inputs,
         "outputs": _effective(card, mode, "output_fields"),
         "data_requirements": tuple(dict.fromkeys(requirements)),
     }
@@ -276,10 +278,11 @@ def compile_definition(document: Mapping[str, object]) -> DeskDefinition:
     """Resolve a Desk authoring document into the frozen graph contract.
 
     The document uses the contract field names. Nodes with a ``role_ref``
-    derive their ports and needs from the selected card and mode. An omitted
-    role revision pins the currently loaded card. The collect node receives the
-    union of card needs, keyed by data surface and tool. Node-local ports stay
-    on their consuming nodes.
+    derive their ports and needs from the selected card and mode. A role
+    instance can declare ``additional_inputs`` for workflow-specific bindings
+    using distinct port names. An omitted role revision pins the currently
+    loaded card. The collect node receives the union of card needs, keyed by
+    data surface and tool. Node-local ports stay on their consuming nodes.
 
     Args:
         document: Parsed authoring definition with references to role cards.

@@ -1,0 +1,21 @@
+{
+  "as_of": "2025-02-05T00:00:00+00:00",
+  "variables": {"target": "DEMOCOIN", "timeframe": "one week"},
+  "observations": {
+    "crypto.network_identity": {"subject": "DEMOCOIN", "field": "network", "value": "Demo L1"},
+    "crypto.network_metrics": {"subject": "DEMOCOIN", "field": "active addresses", "value": 12400},
+    "crypto.exchange_whale_flows": {"subject": "DEMOCOIN", "field": "exchange net deposits", "value": -230, "unit": "DEMOCOIN"},
+    "crypto.stablecoin_supply": {"subject": "Demo L1", "field": "stablecoin supply change", "value": 1.2, "unit": "%"},
+    "crypto.price_history": {"subject": "DEMOCOIN", "field": "daily closes ending on the as-of date", "value": [46, 47, 49], "unit": "USD"},
+    "defi.protocol_universe": {"subject": "Demo L1", "field": "eligible protocols", "value": ["DemoSwap", "DemoLend"]},
+    "defi.tvl_dex_lending": {"subject": "DemoSwap", "field": "total value locked", "value": 72, "unit": "million USD"},
+    "defi.protocol_revenue": {"subject": "DemoSwap", "field": "daily fees", "value": 18400, "unit": "USD"},
+    "token.supply_unlocks": {"subject": "DemoSwap", "field": "circulating supply unlocked next month", "value": 0.5, "unit": "%"},
+    "crypto.funding_oi": {"subject": "DEMOCOIN perpetual", "field": "eight-hour funding rate", "value": 0.018, "unit": "%"},
+    "crypto.derivatives_basis": {"subject": "DEMOCOIN futures", "field": "annualized futures basis", "value": 7.4, "unit": "%"},
+    "crypto.liquidations": {"subject": "DEMOCOIN perpetual", "field": "one-day liquidations", "value": 310000, "unit": "USD"},
+    "crypto.options_published_metrics": {"subject": "DEMOCOIN options", "field": "published put-call open interest ratio", "value": 0.83},
+    "sentiment.social_history": {"subject": "DEMOCOIN", "field": "one-day social mentions", "value": 1500},
+    "market.benchmark_history": {"subject": "DEMOCRYPTO", "field": "daily benchmark closes", "value": [100, 103, 104]}
+  }
+}
