@@ -236,6 +236,20 @@ def test_a_missing_or_corrupt_card_is_an_error(write, home, hypothesis) -> None:
     assert "parse error" in write(action="link", id=hypothesis, runs=[{"run_dir": str(bare)}])["error"]
 
 
+def test_a_run_card_linked_outside_its_run_directory_is_refused(write, read, home, hypothesis,
+                                                                 tmp_path_factory) -> None:
+    """#2520: a run_card.json symlink must not pull metrics from outside the run."""
+    outside = tmp_path_factory.mktemp("outside") / "run_card.json"
+    outside.write_text('{"metrics": {"sharpe": 7.0}}', encoding="utf-8")
+    run_dir = _run(home)
+    (run_dir / "run_card.json").unlink()
+    (run_dir / "run_card.json").symlink_to(outside)
+    reply = write(action="link", id=hypothesis, runs=[{"run_dir": str(run_dir)}])
+    assert reply["status"] == "error"
+    assert "outside" in reply["error"]
+    assert "7.0" not in json.dumps(read(id=hypothesis))
+
+
 def test_a_run_outside_the_run_roots_is_refused(write, hypothesis, tmp_path_factory) -> None:
     outside = tmp_path_factory.mktemp("outside")
     (outside / "run_card.json").write_text('{"metrics": {"sharpe": 1}}', encoding="utf-8")

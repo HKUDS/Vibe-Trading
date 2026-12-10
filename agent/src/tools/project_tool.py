@@ -750,7 +750,8 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
             Edge attributes.
 
         Raises:
-            ValueError: For a missing or unreadable run card when no metrics were given.
+            ValueError: For a missing, unreadable or escaping run card when no
+                metrics were given.
         """
         attrs: dict[str, Any] = {}
         if spec.get("notes"):
@@ -760,7 +761,9 @@ class ProjectWriteTool(FileBoundTool, BaseTool):
                 raise ValueError("metrics must be an object")
             attrs["metrics"] = spec["metrics"]
             return attrs
-        card_path = run_path / "run_card.json"
+        card_path = (run_path / "run_card.json").resolve()
+        if not card_path.is_relative_to(run_path.resolve()):
+            raise ValueError(f"run_card.json in {run_path} resolves outside the run directory")
         if not card_path.is_file():
             raise ValueError(f"run_card.json not found in {run_path}; pass metrics or link a finished run")
         try:
