@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import tomllib
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -181,6 +182,14 @@ def test_builtin_template_ids_and_families_cover_all_presets(desk_home):
     assert set(list_definition_ids()) == {f"builtin/{name}" for name in ids}
     assert families.keys() == ids
     assert set(families.values()) == {"权益与事件", "机构委员会", "配置与风险", "量化验证", "专题研究"}
+
+
+def test_desk_routing_yamls_are_declared_as_package_data() -> None:
+    """Declare both YAMLs required for routing from an installed wheel."""
+    pyproject = Path(__file__).resolve().parents[3] / "pyproject.toml"
+    with pyproject.open("rb") as config:
+        package_data = tomllib.load(config)["tool"]["setuptools"]["package-data"]["src"]
+    assert {"desk/families.yaml", "desk/desk.yaml"} <= set(package_data)
 
 
 @pytest.mark.parametrize(
