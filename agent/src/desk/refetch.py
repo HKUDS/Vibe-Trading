@@ -1,0 +1,449 @@
+"""Run-scoped tickets and limits for on-demand Desk evidence collection."""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections import Counter
+from collections.abc import Callable, Mapping
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timezone
+from hashlib import sha256
+from threading import TIMEOUT_MAX, Condition, Thread, Timer
+from time import monotonic
+from typing import Literal
+from uuid import uuid4
+
+from .contracts import DeskNode, EvidenceKind, EvidenceRecord, NodeKind, RefetchRequest, RefetchSelector
+from .ledger import FileEvidenceLedger, _atomic_write_json, evidence_content_hash
+
+
+_LOGGER = logging.getLogger(__name__)
+_ROLE_KINDS = frozenset({NodeKind.ROLE, NodeKind.REVIEW, NodeKind.CHAIR})
+_REFETCH_KINDS = _ROLE_KINDS | {NodeKind.DEBATE}
+_TIMEOUT_REASON = "Refetch timed out"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RefetchLimits:
+    """Configure the admission and execution limits for late collection.
+
+    Attributes:
+        per_role_node: Attempts allowed per role, review or chair node.
+        per_debate_node: Attempts shared by both seats of one debate node.
+        max_subjects: Maximum number of subjects in a selector.
+        max_records: Maximum number of records in one fetch result.
+        fetch_timeout: Deadline for one fetcher invocation, in seconds.
+
+    Raises:
+        ValueError: If a count is negative or the deadline is invalid.
+    """
+
+    per_role_node: int
+    per_debate_node: int
+    max_subjects: int
+    max_records: int
+    fetch_timeout: float
+
+    def __post_init__(self) -> None:
+        for name in ("per_role_node", "per_debate_node", "max_subjects", "max_records"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
+        timeout = self.fetch_timeout
+        if type(timeout) not in (int, float) or not 0 < timeout <= TIMEOUT_MAX:
+            raise ValueError("fetch_timeout must be positive and supported by the timer")
+
+
+DEFAULT_REFETCH_LIMITS = RefetchLimits(
+    per_role_node=1,
+    per_debate_node=1,
+    max_subjects=50,
+    max_records=2_000,
+    fetch_timeout=60,
+)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RefetchTicket:
+    """Serializable status of one node's declared evidence request.
+
+    Attributes:
+        ticket_id: Persistent identifier used for lookup and waiting.
+        need_id: Declared need selected by the requester.
+        node_id: Graph node that submitted the request.
+        status: Whether the request is pending, done, refused or failed.
+        snapshot_id: Published result or failure snapshot, if any.
+        reason: Refusal or failure description, if any.
+    """
+
+    ticket_id: str
+    need_id: str
+    node_id: str
+    status: Literal["pending", "done", "refused", "failed"]
+    snapshot_id: str | None = None
+    reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _Fetch:
+    fetch_id: str
+    surface: str
+    tools: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Submission:
+    ticket: RefetchTicket
+    fetch: _Fetch | None
+
+
+def _utc(value: datetime) -> datetime:
+    return value.astimezone(timezone.utc)
+
+
+def _normalize_selector(selector: RefetchSelector, as_of: datetime) -> RefetchSelector:
+    qualifiers = {}
+    for name in ("venue", "interval", "currency", "adjustment"):
+        value = getattr(selector, name)
+        if value is not None:
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"Invalid selector {name}")
+            qualifiers[name] = value.strip()
+    cutoff = _utc(selector.as_of) if selector.as_of is not None else as_of
+    start = _utc(selector.start) if selector.start is not None else None
+    end = _utc(selector.end) if selector.end is not None else None
+    if cutoff > as_of or any(bound > cutoff for bound in (start, end) if bound is not None):
+        raise ValueError("Selector time exceeds the applicable as_of cutoff")
+    return replace(
+        selector,
+        subjects=tuple(sorted({value.strip() for value in selector.subjects})),
+        fields=tuple(sorted({value.strip() for value in selector.fields})),
+        as_of=cutoff,
+        start=start,
+        end=end,
+        **qualifiers,
+    )
+
+
+class RefetchController:
+    """Dispatch and persist refetches for the sole writer of a run's ledger.
+
+    Args:
+        ledger: Run ledger used for snapshot publication.
+        fetcher: Callback receiving the normalized request and its tool domain.
+            It may be called concurrently for different keys and must return
+            sealed evidence with the visibility it can authorize.
+        limits: Admission limits and per-fetch deadline.
+        as_of: Fixed, timezone-aware cutoff of the run.
+        nodes: Compiled nodes indexed by their node IDs.
+
+    Raises:
+        ValueError: If the cutoff or stored state is invalid.
+        OSError: If interrupted submissions cannot be recovered from storage.
+    """
+
+    def __init__(
+        self,
+        ledger: FileEvidenceLedger,
+        fetcher: Callable[[RefetchRequest, frozenset[str]], tuple[EvidenceRecord, ...]],
+        *,
+        limits: RefetchLimits,
+        as_of: datetime,
+        nodes: Mapping[str, DeskNode],
+    ) -> None:
+        if not isinstance(as_of, datetime) or as_of.utcoffset() is None:
+            raise ValueError("as_of must be a timezone-aware datetime")
+        self._as_of = _utc(as_of)
+        if self._as_of != ledger.as_of:
+            raise ValueError("as_of must match the evidence ledger cutoff")
+        self._ledger = ledger
+        self._fetcher = fetcher
+        self._limits = limits
+        self._nodes = dict(nodes)
+        self._domains = {
+            node_id: frozenset(need.tool_name for need in node.data_requirements if need.tool_name is not None)
+            for node_id, node in self._nodes.items()
+        }
+        self._path = ledger.run_dir / "refetch.json"
+        self._changed = Condition()
+        self._publication_errors: dict[str, Exception] = {}
+        self._submissions, self._counts = self._load()
+
+        interrupted = {
+            entry.fetch for entry in self._submissions.values()
+            if entry.fetch is not None and entry.ticket.status == "pending"
+        }
+        for fetch in sorted(interrupted, key=lambda item: item.fetch_id):
+            self._publish(fetch, reason="Refetch interrupted by controller restart")
+        if interrupted:
+            self._save(self._submissions, self._counts)
+
+    def submit(self, request: RefetchRequest) -> RefetchTicket:
+        """Persist the idempotent submission and start work for a new key.
+
+        Args:
+            request: A request naming a compiled node's declared input need.
+
+        Returns:
+            The ticket as of submission, including any admission refusal.
+
+        Raises:
+            ValueError: If the request lacks a node ID or need ID.
+            OSError: If the submission cannot be persisted.
+            RuntimeError: If publication of this request's result failed.
+        """
+        if any(not isinstance(value, str) or not value for value in (request.node_id, request.need_id)):
+            raise ValueError("Refetch requires non-empty node and need IDs")
+        with self._changed:
+            for entry in self._submissions.values():
+                ticket = entry.ticket
+                if (ticket.node_id, ticket.need_id) == (request.node_id, request.need_id):
+                    return self._status(ticket.ticket_id)
+
+            ticket = RefetchTicket(
+                ticket_id=uuid4().hex, node_id=request.node_id, need_id=request.need_id, status="pending",
+            )
+            counts = self._counts.copy()
+            dispatch = False
+            fetch = None
+            try:
+                request, fetch = self._admit(request)
+            except ValueError as exc:
+                ticket = replace(ticket, status="refused", reason=str(exc))
+            else:
+                counts[request.node_id] = counts.get(request.node_id, 0) + 1
+                for entry in self._submissions.values():
+                    if entry.fetch == fetch:
+                        shared = self._status(entry.ticket.ticket_id)
+                        ticket = replace(ticket, status=shared.status, snapshot_id=shared.snapshot_id, reason=shared.reason)
+                        break
+                else:
+                    dispatch = True
+
+            submissions = {**self._submissions, ticket.ticket_id: _Submission(ticket, fetch)}
+            self._save(submissions, counts)
+            self._submissions, self._counts = submissions, counts
+            if dispatch and fetch is not None:
+                self._start(request, fetch)
+            return self._status(ticket.ticket_id)
+
+    def status(self, ticket_id: str) -> RefetchTicket:
+        """Read the current ticket without waiting.
+
+        Args:
+            ticket_id: Identifier returned by submit.
+
+        Returns:
+            The latest status of this ticket.
+
+        Raises:
+            KeyError: If the ticket is unknown.
+            RuntimeError: If the ledger could not publish the result.
+        """
+        with self._changed:
+            return self._status(ticket_id)
+
+    def wait(self, ticket_id: str, timeout: float | None) -> RefetchTicket:
+        """Wait for completion without changing the fetcher's deadline.
+
+        Args:
+            ticket_id: Identifier returned by submit.
+            timeout: Maximum caller wait in seconds, or None to wait indefinitely.
+
+        Returns:
+            The terminal ticket, or the pending ticket when the caller wait expires.
+
+        Raises:
+            KeyError: If the ticket is unknown.
+            RuntimeError: If the ledger could not publish the result.
+        """
+        with self._changed:
+            self._changed.wait_for(lambda: self._status(ticket_id).status != "pending", timeout)
+            return self._status(ticket_id)
+
+    def _status(self, ticket_id: str) -> RefetchTicket:
+        entry = self._submissions[ticket_id]
+        if entry.fetch is not None:
+            error = self._publication_errors.get(entry.fetch.fetch_id)
+            if error is not None:
+                raise RuntimeError("Could not publish refetch; reopen the run to recover") from error
+        return entry.ticket
+
+    def _admit(self, request: RefetchRequest) -> tuple[RefetchRequest, _Fetch]:
+        node = self._nodes.get(request.node_id)
+        if node is None or node.node_id != request.node_id or node.kind not in _REFETCH_KINDS:
+            raise ValueError("Node is not authorized to refetch")
+        routes = {
+            (need.data_surface, need.tool_name) for need in node.data_requirements
+            if need.need_id == request.need_id and need.port == request.port
+        }
+        if not request.port or not any(port.name == request.port for port in node.inputs) or len(routes) != 1:
+            raise ValueError("Need is not authorized at this input port or its route is ambiguous")
+        if not isinstance(request.selector, RefetchSelector):
+            raise ValueError("Invalid refetch selector")
+        selector = _normalize_selector(request.selector, self._as_of)
+        if len(selector.subjects) > self._limits.max_subjects:
+            raise ValueError("Selector exceeds the subject limit")
+        if selector.limit > self._limits.max_records:
+            raise ValueError("Selector exceeds the record limit")
+        quota = self._limits.per_debate_node if node.kind is NodeKind.DEBATE else self._limits.per_role_node
+        if self._counts.get(request.node_id, 0) >= quota:
+            raise ValueError("Node refetch quota exhausted")
+
+        surface, _ = next(iter(routes))
+        tools = tuple(sorted(self._domains[node.node_id]))
+        normalized = asdict(selector)
+        for name in ("as_of", "start", "end"):
+            if normalized[name] is not None:
+                normalized[name] = normalized[name].isoformat()
+        material = json.dumps([surface, normalized, tools, self._as_of.isoformat()], sort_keys=True)
+        fetch = _Fetch(sha256(material.encode("utf-8")).hexdigest(), surface, tools)
+        return replace(request, selector=selector), fetch
+
+    def _start(self, request: RefetchRequest, fetch: _Fetch) -> None:
+        try:
+            Thread(target=self._execute, args=(request, fetch), daemon=True).start()
+        except RuntimeError:
+            self._complete(fetch, reason="Could not start the refetch worker")
+
+    def _execute(self, request: RefetchRequest, fetch: _Fetch) -> None:
+        timeout = self._limits.fetch_timeout
+        timer = Timer(timeout, self._complete, args=(fetch,), kwargs={"reason": _TIMEOUT_REASON})
+        timer.daemon = True
+        deadline = monotonic() + timeout
+        try:
+            timer.start()
+        except RuntimeError:
+            self._complete(fetch, reason="Could not start the refetch deadline timer")
+            return
+
+        records = ()
+        reason = None
+        try:
+            records = self._fetcher(request, frozenset(fetch.tools))
+        except Exception as exc:
+            reason = f"Refetch fetcher raised {type(exc).__name__}"
+        finally:
+            finished_at = monotonic()
+            timer.cancel()
+        if finished_at >= deadline:
+            self._complete(fetch, reason=_TIMEOUT_REASON, late=True)
+            return
+        if reason is None and (not isinstance(records, tuple) or len(records) > request.selector.limit):
+            reason = "Fetcher returned an invalid batch or exceeded the requested record limit"
+        self._complete(fetch, records=records, reason=reason)
+
+    def _complete(
+        self,
+        fetch: _Fetch,
+        *,
+        records: tuple[EvidenceRecord, ...] = (),
+        reason: str | None = None,
+        late: bool = False,
+    ) -> None:
+        with self._changed:
+            pending = any(
+                entry.fetch == fetch and entry.ticket.status == "pending" for entry in self._submissions.values()
+            )
+            if late or (not pending and reason != _TIMEOUT_REASON):
+                _LOGGER.warning("Ignored late refetch completion for %s", fetch.fetch_id)
+            if not pending or fetch.fetch_id in self._publication_errors:
+                return
+            try:
+                self._publish(fetch, records=records, reason=reason)
+            except (OSError, ValueError) as exc:
+                self._publication_errors[fetch.fetch_id] = exc
+                _LOGGER.exception("Could not publish refetch %s", fetch.fetch_id)
+            else:
+                try:
+                    self._save(self._submissions, self._counts)
+                except OSError:
+                    # The ledger commit is authoritative until refetch.json catches up.
+                    _LOGGER.exception("Could not persist committed refetch %s", fetch.fetch_id)
+            finally:
+                self._changed.notify_all()
+
+    def _publish(
+        self,
+        fetch: _Fetch,
+        *,
+        records: tuple[EvidenceRecord, ...] = (),
+        reason: str | None = None,
+    ) -> None:
+        domain = frozenset(fetch.tools)
+        consumers = frozenset(
+            node_id for node_id, node in self._nodes.items()
+            if node.kind in _REFETCH_KINDS and self._domains[node_id] == domain
+            and any(need.port is not None and need.data_surface == fetch.surface for need in node.data_requirements)
+        )
+        if reason is None:
+            try:
+                records = tuple(self._scope_record(record, consumers) for record in records)
+                result = self._ledger._publish_refetch(records, fetch_id=fetch.fetch_id, reason=None)
+            except (TypeError, ValueError):
+                reason = "Fetcher returned evidence that failed ledger validation"
+        if reason is not None:
+            record = EvidenceRecord(
+                evidence_id=f"refetch-failure:{fetch.fetch_id}", kind=EvidenceKind.FAILURE,
+                subject=fetch.surface, source="desk.refetch", locator=f"refetch:{fetch.fetch_id}",
+                value={"reason": reason}, retrieved_at=datetime.now(timezone.utc), content_hash="", visibility=consumers,
+            )
+            record = replace(record, content_hash=evidence_content_hash(record))
+            result = self._ledger._publish_refetch((record,), fetch_id=fetch.fetch_id, reason=reason)
+
+        snapshot_id, reason = result
+        for ticket_id, entry in self._submissions.items():
+            if entry.fetch == fetch:
+                ticket = replace(
+                    entry.ticket, status="done" if reason is None else "failed", snapshot_id=snapshot_id, reason=reason,
+                )
+                self._submissions[ticket_id] = replace(entry, ticket=ticket)
+
+    @staticmethod
+    def _scope_record(record: EvidenceRecord, consumers: frozenset[str]) -> EvidenceRecord:
+        if not isinstance(record, EvidenceRecord) or evidence_content_hash(record) != record.content_hash:
+            raise ValueError("Fetcher returned an invalid evidence record")
+        visibility = record.visibility & consumers
+        if visibility == record.visibility:
+            return record
+        scoped = replace(record, visibility=visibility)
+        return replace(scoped, content_hash=evidence_content_hash(scoped))
+
+    def _load(self) -> tuple[dict[str, _Submission], dict[str, int]]:
+        try:
+            encoded = self._path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return {}, {}
+        try:
+            raw = json.loads(encoded)
+            if raw["as_of"] != self._as_of.isoformat():
+                raise ValueError("Run cutoff does not match stored refetch state")
+            submissions = {}
+            counts = Counter()
+            keys = set()
+            for item in raw["submissions"]:
+                ticket = RefetchTicket(**item["ticket"])
+                key = (ticket.node_id, ticket.need_id)
+                if ticket.ticket_id in submissions or key in keys:
+                    raise ValueError("Duplicate refetch ticket")
+                keys.add(key)
+                metadata = item["fetch"]
+                fetch = _Fetch(metadata["fetch_id"], metadata["surface"], tuple(metadata["tools"])) if metadata else None
+                if (fetch is None) != (ticket.status == "refused"):
+                    raise ValueError("Refetch ticket and admission metadata disagree")
+                if fetch is not None:
+                    counts[ticket.node_id] += 1
+                submissions[ticket.ticket_id] = _Submission(ticket, fetch)
+            if counts != raw["counts"]:
+                raise ValueError("Stored refetch counts do not match admitted tickets")
+            return submissions, dict(counts)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid refetch state: {exc}") from exc
+
+    def _save(self, submissions: dict[str, _Submission], counts: dict[str, int]) -> None:
+        _atomic_write_json(self._path, {
+            "as_of": self._as_of.isoformat(),
+            "submissions": [asdict(entry) for entry in submissions.values()],
+            "counts": counts,
+        })

@@ -12,8 +12,13 @@ from itertools import islice
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
+from typing import Protocol
 
-from .contracts import ArtifactRef, EvidenceKind, EvidenceProjection, EvidenceRecord, Snapshot
+from .contracts import ArtifactRef, EvidenceKind, EvidenceProjection, EvidenceRecord, RefetchRequest, Snapshot
+
+
+class _RefetchSubmitter(Protocol):
+    def submit(self, request: RefetchRequest) -> object: ...
 
 
 def _json_value(value: object) -> object:
@@ -65,6 +70,23 @@ def _decode_record(raw: dict) -> EvidenceRecord:
     return EvidenceRecord(content_hash=content_hash, **values)
 
 
+def _atomic_write_json(path: Path, value: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, prefix=f".{path.stem}-", suffix=".tmp", delete=False,
+        ) as handle:
+            temporary = Path(handle.name)
+            json.dump(value, handle, default=_json_value, allow_nan=False)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 class FileEvidenceLedger:
     """Persist a run's immutable snapshot chain under one controller's ownership.
 
@@ -76,18 +98,72 @@ class FileEvidenceLedger:
         as_of: Fixed, timezone-aware cutoff for the run.
         node_grants: Controller's current node authorization map. Missing nodes
             are unknown and nodes mapped to False are denied.
+        refetch_controller: Optional controller that accepts refetch submissions.
 
     Raises:
         ValueError: If the cutoff lacks a time zone.
     """
 
-    def __init__(self, run_dir: Path, *, as_of: datetime, node_grants: Mapping[str, bool]) -> None:
+    def __init__(
+        self,
+        run_dir: Path,
+        *,
+        as_of: datetime,
+        node_grants: Mapping[str, bool],
+        refetch_controller: _RefetchSubmitter | None = None,
+    ) -> None:
         if not isinstance(as_of, datetime) or as_of.utcoffset() is None:
             raise ValueError("as_of must be a timezone-aware datetime")
         self._path = run_dir / "ledger.json"
         self._as_of = as_of.astimezone(timezone.utc)
         self._node_grants = node_grants
+        self._refetch_controller = refetch_controller
         self._publish_lock = Lock()
+
+    @property
+    def run_dir(self) -> Path:
+        """Return the directory containing this run's ledger files.
+
+        Returns:
+            The path supplied when the ledger was created.
+        """
+        return self._path.parent
+
+    @property
+    def as_of(self) -> datetime:
+        """Return the UTC cutoff of the run.
+
+        Returns:
+            The normalized, timezone-aware ledger cutoff.
+        """
+        return self._as_of
+
+    def bind_refetch_controller(self, controller: _RefetchSubmitter) -> None:
+        """Connect a controller constructed with this ledger before using it.
+
+        Args:
+            controller: The controller accepting this run's refetch submissions.
+
+        Raises:
+            ValueError: If a different controller has already been bound.
+        """
+        if self._refetch_controller is not None and self._refetch_controller is not controller:
+            raise ValueError("A refetch controller is already bound to this ledger")
+        self._refetch_controller = controller
+
+    def submit_refetch(self, request: RefetchRequest) -> None:
+        """Delegate a refetch request through the ledger protocol.
+
+        Args:
+            request: A node's request for evidence at a declared input port.
+
+        Raises:
+            NotImplementedError: If the ledger has no bound refetch controller.
+            OSError: If the controller cannot persist the submission.
+        """
+        if self._refetch_controller is None:
+            raise NotImplementedError("FileEvidenceLedger refetch requires a bound controller")
+        self._refetch_controller.submit(request)
 
     def _load(self) -> tuple[list[dict], dict[str, EvidenceRecord]]:
         try:
@@ -124,20 +200,7 @@ class FileEvidenceLedger:
         return entries, records
 
     def _write(self, entries: list[dict]) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = None
-        try:
-            with NamedTemporaryFile(
-                mode="w", encoding="utf-8", dir=self._path.parent, prefix=".ledger-", suffix=".tmp", delete=False,
-            ) as handle:
-                temporary = Path(handle.name)
-                json.dump({"as_of": self._as_of, "snapshots": entries}, handle, default=_json_value, allow_nan=False)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temporary, self._path)
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+        _atomic_write_json(self._path, {"as_of": self._as_of, "snapshots": entries})
 
     def publish(self, records: tuple[EvidenceRecord, ...], *, parent_snapshot_id: str | None) -> Snapshot:
         """Validate and atomically append one immutable snapshot.
@@ -160,30 +223,56 @@ class FileEvidenceLedger:
             if parent_snapshot_id != head:
                 raise ValueError("Expected parent is not the current ledger head")
 
-            batch: dict[str, dict] = {}
-            for record in records:
-                if not isinstance(record, EvidenceRecord) or not isinstance(record.evidence_id, str):
-                    raise ValueError("Evidence requires a string ID")
-                evidence_id = record.evidence_id
-                if not evidence_id or evidence_id in existing or evidence_id in batch:
-                    raise ValueError(f"Invalid or duplicate ledger evidence ID {evidence_id!r}")
-                payload = _record_payload(record)
-                if record.content_hash != _digest(payload):
-                    raise ValueError(f"Evidence content hash mismatch for {evidence_id!r}")
-                batch[evidence_id] = {**payload, "content_hash": record.content_hash}
+            return self._append(entries, existing, records)
 
-            entry = {
-                "version": len(entries) + 1,
-                "parent_snapshot_id": head,
-                "records": [batch[evidence_id] for evidence_id in sorted(batch)],
-            }
-            snapshot_id = _digest(entry)
-            snapshot = Snapshot(
-                snapshot_id=snapshot_id, version=entry["version"], evidence_ids=frozenset(existing.keys() | batch.keys()),
-                parent_snapshot_id=head,
-            )
-            self._write([*entries, {**entry, "snapshot_id": snapshot_id}])
-            return snapshot
+    def _publish_refetch(
+        self, records: tuple[EvidenceRecord, ...], *, fetch_id: str, reason: str | None,
+    ) -> tuple[str, str | None]:
+        # The marker is part of the hashed snapshot. A reopened controller can
+        # resolve an interrupted ticket write even if other snapshots followed.
+        with self._publish_lock:
+            entries, existing = self._load()
+            for entry in reversed(entries):
+                marker = entry.get("refetch")
+                if marker is not None and marker["fetch_id"] == fetch_id:
+                    return entry["snapshot_id"], marker["reason"]
+            snapshot = self._append(entries, existing, records, refetch={"fetch_id": fetch_id, "reason": reason})
+            return snapshot.snapshot_id, reason
+
+    def _append(
+        self,
+        entries: list[dict],
+        existing: Mapping[str, EvidenceRecord],
+        records: tuple[EvidenceRecord, ...],
+        *,
+        refetch: dict[str, str | None] | None = None,
+    ) -> Snapshot:
+        batch: dict[str, dict] = {}
+        for record in records:
+            if not isinstance(record, EvidenceRecord) or not isinstance(record.evidence_id, str):
+                raise ValueError("Evidence requires a string ID")
+            evidence_id = record.evidence_id
+            if not evidence_id or evidence_id in existing or evidence_id in batch:
+                raise ValueError(f"Invalid or duplicate ledger evidence ID {evidence_id!r}")
+            payload = _record_payload(record)
+            if record.content_hash != _digest(payload):
+                raise ValueError(f"Evidence content hash mismatch for {evidence_id!r}")
+            batch[evidence_id] = {**payload, "content_hash": record.content_hash}
+
+        entry = {
+            "version": len(entries) + 1,
+            "parent_snapshot_id": entries[-1]["snapshot_id"] if entries else None,
+            "records": [batch[evidence_id] for evidence_id in sorted(batch)],
+        }
+        if refetch is not None:
+            entry["refetch"] = refetch
+        snapshot_id = _digest(entry)
+        snapshot = Snapshot(
+            snapshot_id=snapshot_id, version=entry["version"], evidence_ids=frozenset(existing.keys() | batch.keys()),
+            parent_snapshot_id=entry["parent_snapshot_id"],
+        )
+        self._write([*entries, {**entry, "snapshot_id": snapshot_id}])
+        return snapshot
 
     def get_snapshot(self, snapshot_id: str | None = None) -> Snapshot:
         """Read a snapshot from verified, committed history.
