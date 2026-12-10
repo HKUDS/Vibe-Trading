@@ -416,6 +416,24 @@ def test_methods_append_in_real_prompt_with_and_without_mode(isolated, registry)
     assert all(method in without_mode for method in card.methods)
     assert specific not in without_mode
 
+    instructions = "Preserve the original question and cite the supplied evidence."
+    migrated = replace(
+        definition, definition_id="user/legacy_equity", migrated_from="legacy_equity.yaml",
+        nodes=tuple(
+            replace(node, custom_instructions=instructions) if node.node_id == "macro" else node
+            for node in definition.nodes
+        ),
+    )
+    node = next(node for node in migrated.nodes if node.node_id == "macro")
+    prompt = build_prompt(
+        node, card, mode, variables=VARIABLES, projection=request.projection, inputs=request.inputs,
+    )
+    section = f"## 迁移的自定义说明（来自 legacy_equity.yaml）\n{instructions}"
+    assert prompt.index(card.methods[-1]) < prompt.index(section)
+    assert prompt.index(mode.methods[-1]) < prompt.index(section) < prompt.index("## Evidence")
+    assert prompt.replace(f"\n\n{section}", "", 1) == request.prompt
+    assert model_tools(node, card, mode, registry) == request.tools
+
 
 def test_exhaustion_keeps_reserved_report_and_lists_gaps(isolated, registry):
     """Make research unadmittable while allowing the model report submission."""

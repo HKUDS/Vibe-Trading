@@ -1,12 +1,13 @@
 """Construction, immutability and graph validation of Desk Phase 0 contracts."""
 
-from dataclasses import FrozenInstanceError, replace
+from dataclasses import FrozenInstanceError, asdict, replace
 from datetime import datetime, timezone
 
 import pytest
 
 from src.desk.contracts import (
     DEFAULT_BUDGET_PROFILE,
+    MAX_CUSTOM_INSTRUCTIONS_LENGTH,
     Allocation,
     ArtifactRef,
     Claim,
@@ -127,6 +128,28 @@ def test_validate_role_node_mode_and_lens(raw_definition):
     assert node.role_ref == RoleRef(role_id="user/Valuation.v2", revision=4)
     assert node.mode == "relative"
     assert node.lenses[0].ref == "quality"
+
+
+@pytest.mark.parametrize("instructions", ["", " \n\t", 17, "样" * (MAX_CUSTOM_INSTRUCTIONS_LENGTH + 1)])
+def test_custom_instructions_must_be_nonempty_bounded_text(instructions):
+    """Reject invalid migrated instructions at node construction."""
+    with pytest.raises(ValueError, match="custom_instructions"):
+        DeskNode(node_id="analysis", kind=NodeKind.REVIEW, custom_instructions=instructions)
+
+
+def test_migrated_instructions_round_trip_with_definition_provenance(raw_definition):
+    """A serialized run definition derives the node source from its definition."""
+    raw_definition.update(definition_id="user/migrated", migrated_from="legacy.yaml")
+    instructions = "样" * MAX_CUSTOM_INSTRUCTIONS_LENGTH
+    raw_definition["nodes"][1]["custom_instructions"] = instructions
+    definition = validate_definition(raw_definition)
+    assert definition.migrated_from == "legacy.yaml"
+    assert definition.nodes[1].custom_instructions == instructions
+    assert definition.nodes[1].migration_source == "legacy.yaml"
+    assert definition.nodes[0].migration_source is None
+    persisted = asdict(definition)
+    persisted["nodes"][1]["migration_source"] = "different.yaml"
+    assert validate_definition(persisted) == definition
 
 
 def test_validate_branches_and_transitive_bindings(raw_definition):

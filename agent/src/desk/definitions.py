@@ -213,12 +213,22 @@ def _find_mode(card: RoleCard, name: object, field: str) -> RoleMode | None:
     raise ValueError(f"{field}: unknown mode {name!r} on {card.role_id}")
 
 
-def _resolve_node(value: object, field: str, cards: dict[str, RoleCard]) -> dict:
+def _resolve_node(value: object, field: str, cards: dict[str, RoleCard], *, migrated: bool) -> dict:
     node = _mapping(value, field)
     try:
         kind = NodeKind(node.get("kind"))
     except ValueError as exc:
         raise ValueError(f"{field}.kind: {exc}") from exc
+    if "migration_source" in node:
+        raise ValueError(f"{field}.migration_source: derived from definition migrated_from")
+    if "custom_instructions" in node and not migrated:
+        raise ValueError(f"{field}.custom_instructions: requires a user definition with migrated_from")
+    limited_tools = None
+    if "data_requirement_tools" in node:
+        tools_field = f"{field}.data_requirement_tools"
+        if not migrated or kind is not NodeKind.ROLE:
+            raise ValueError(f"{tools_field}: requires a migrated user role node")
+        limited_tools = frozenset(_many(node.pop("data_requirement_tools"), tools_field, _nonempty_text))
     if node.get("role_ref") is None:
         return node
 
@@ -243,6 +253,11 @@ def _resolve_node(value: object, field: str, cards: dict[str, RoleCard]) -> dict
     inputs = _effective(card, mode, "input_ports")
     inputs += _many(node.pop("additional_inputs", ()), f"{field}.additional_inputs", _parse_port)
     requirements = _effective(card, mode, "data_requirements")
+    if limited_tools is not None:
+        extra = limited_tools - {need.tool_name for need in requirements}
+        if extra:
+            raise ValueError(f"{tools_field}: tools outside {card.role_id}: {', '.join(sorted(extra))}")
+        requirements = tuple(need for need in requirements if need.tool_name is None or need.tool_name in limited_tools)
     if kind is NodeKind.DEBATE and node.get("parameters") is not None:
         params_field = f"{field}.parameters"
         parameters = _mapping(node["parameters"], params_field)
@@ -282,7 +297,10 @@ def compile_definition(document: Mapping[str, object]) -> DeskDefinition:
     instance can declare ``additional_inputs`` for workflow-specific bindings
     using distinct port names. An omitted role revision pins the currently
     loaded card. The collect node receives the union of card needs, keyed by
-    data surface and tool. Node-local ports stay on their consuming nodes.
+    data surface and tool. A migrated user role may narrow its card's
+    tool-backed needs via ``data_requirement_tools``; a migrated user definition
+    may preserve step text in ``custom_instructions``. Node-local ports stay on
+    their consuming nodes.
 
     Args:
         document: Parsed authoring definition with references to role cards.
@@ -294,9 +312,15 @@ def compile_definition(document: Mapping[str, object]) -> DeskDefinition:
         ValueError: If a role reference, revision, field or graph is invalid.
     """
     raw = _mapping(document, "definition")
+    definition_id = raw.get("definition_id")
+    migrated_from = raw.get("migrated_from")
+    migrated = (
+        isinstance(definition_id, str) and definition_id.startswith("user/")
+        and isinstance(migrated_from, str) and bool(migrated_from.strip()) and migrated_from.isprintable()
+    )
     cards: dict[str, RoleCard] = {}
     nodes = [
-        _resolve_node(value, f"nodes[{index}]", cards)
+        _resolve_node(value, f"nodes[{index}]", cards, migrated=migrated)
         for index, value in enumerate(_sequence(raw.get("nodes"), "nodes"))
     ]
     collect_needs = _collect_requirements(

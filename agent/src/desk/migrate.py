@@ -20,16 +20,14 @@ from pydantic import ValidationError
 from src.config.paths import get_runtime_root
 from src.desk.contracts import PortSpec, RoleRef
 from src.desk.definitions import compile_definition, list_role_ids, load_role_card
+from src.desk.nodes import COMPUTE_TOOL_NAME
 from src.projects.files import locked, write_atomic
+from src.swarm import presets
 from src.swarm.models import SwarmAgentSpec, SwarmTask
 from src.swarm.task_store import validate_dag
 
 _DEFAULT_MATCH_THRESHOLD = 0.30
 _SNAPSHOT = PortSpec(name="snapshot", schema="snapshot/v1")
-_CUSTOM_INSTRUCTIONS_STOP = (
-    "STOP: the DeskNode contract has no custom instructions field. "
-    "Preserve the original system prompt from the backup and confirm a role or add contract support."
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +89,7 @@ class _Candidate:
     tools: frozenset[str]
     inputs: tuple[PortSpec, ...]
     outputs: tuple[PortSpec, ...]
+    requires_compute: bool
 
 
 def _mapping(raw: object, label: str) -> dict:
@@ -126,12 +125,12 @@ def _candidates() -> tuple[_Candidate, ...]:
         for mode in (None, *sorted(card.modes, key=lambda item: item.name)):
             fields = {
                 field: getattr(card, field) if getattr(mode, field, None) is None else getattr(mode, field)
-                for field in ("skills", "data_requirements", "input_ports", "output_fields")
+                for field in ("skills", "data_requirements", "input_ports", "output_fields", "requires_compute")
             }
             candidates.append(_Candidate(
                 ref, mode.name if mode else None, frozenset(fields["skills"]),
                 frozenset(need.tool_name for need in fields["data_requirements"] if need.tool_name),
-                fields["input_ports"], fields["output_fields"],
+                fields["input_ports"], fields["output_fields"], fields["requires_compute"],
             ))
     if not candidates:
         raise ValueError("No packaged Desk roles are available for migration")
@@ -188,7 +187,23 @@ def _variables(raw: object, review: list[str]) -> list[dict]:
     return variables
 
 
-def _graph(definition_id: str, variables: list[dict], tasks: list[SwarmTask], choices: dict[str, _Candidate]) -> dict:
+def _step_instructions(system_prompt: str, task_prompt: str) -> str | None:
+    if system_prompt.strip() and task_prompt.strip():
+        return (
+            f"### Original agent instructions\n{system_prompt}\n\n"
+            f"### Original task instructions\n{task_prompt}"
+        )
+    if system_prompt.strip():
+        return system_prompt
+    if task_prompt.strip():
+        return task_prompt
+    return None
+
+
+def _graph(
+    definition_id: str, source_name: str, variables: list[dict], tasks: list[SwarmTask],
+    choices: dict[str, _Candidate], original_prompts: dict[str, str],
+) -> dict:
     nodes = [{"node_id": "collect", "kind": "collect", "outputs": [asdict(_SNAPSHOT)]}]
     edges = []
     report_inputs = []
@@ -197,9 +212,15 @@ def _graph(definition_id: str, variables: list[dict], tasks: list[SwarmTask], ch
     for task in tasks:
         node_id = f"task.{task.id}"
         choice = choices[task.agent_id]
-        nodes.append({
+        node = {
             "node_id": node_id, "kind": "role", "role_ref": asdict(choice.role), "mode": choice.mode,
-        })
+        }
+        instructions = _step_instructions(original_prompts.get(task.agent_id, ""), task.prompt_template)
+        if instructions is not None:
+            node["custom_instructions"] = instructions
+        if task.tools is not None:
+            node["data_requirement_tools"] = sorted(choice.tools.intersection(task.tools))
+        nodes.append(node)
         parents = [f"task.{item}" for item in task.depends_on] or ["collect"]
         edges.extend({"source": parent, "target": node_id} for parent in parents)
         if task.id not in predecessors:
@@ -223,12 +244,31 @@ def _graph(definition_id: str, variables: list[dict], tasks: list[SwarmTask], ch
         "node_id": "report", "kind": "report", "inputs": report_inputs,
         "outputs": [{"name": "report_md", "schema": "report_md/v1"}],
     })
-    return {"definition_id": definition_id, "revision": 1, "variables": variables, "nodes": nodes, "edges": edges}
+    return {
+        "definition_id": definition_id, "revision": 1, "migrated_from": source_name,
+        "variables": variables, "nodes": nodes, "edges": edges,
+    }
+
+
+def _review_inputs(task: SwarmTask, review: list[str]) -> None:
+    for alias, source in task.input_tasks().items():
+        review.append(f"Task {task.id!r}: remap input_from {alias!r} from task {source!r} to typed ports.")
+        binding = task.input_from[alias]
+        if isinstance(binding, str):
+            continue
+        if binding.get("kinds"):
+            review.append(f"Task {task.id!r} input {alias!r}: confirm evidence kinds {', '.join(binding['kinds'])}.")
+        for selection in binding.get("files", []):
+            review.append(
+                f"Task {task.id!r} input {alias!r}: confirm selected file from {source!r}: "
+                f"{json.dumps(selection, ensure_ascii=False, sort_keys=True)}."
+            )
 
 
 def _convert(
     data: bytes,
     definition_id: str,
+    source_name: str,
     candidates: tuple[_Candidate, ...],
     threshold: float,
     matches: list[AgentMatch],
@@ -271,38 +311,54 @@ def _convert(
         by_agent[task.agent_id].append(task)
 
     available_tools = set().union(*(item.tools for item in candidates))
+    if any(item.requires_compute for item in candidates):
+        available_tools.add(COMPUTE_TOOL_NAME)
     choices = {}
-    blocked = False
+    original_prompts = {}
     for agent in agents.values():
         choice, score, ties = _match(agent, by_agent[agent.id], candidates)
         choices[agent.id] = choice
         matches.append(AgentMatch(agent.id, choice.role.role_id, choice.mode, score))
         if score < threshold:
-            blocked = True
-            review.append(f"Agent {agent.id!r} scored below {threshold:.3f}. {_CUSTOM_INSTRUCTIONS_STOP}")
+            if agent.system_prompt.strip():
+                original_prompts[agent.id] = agent.system_prompt
+                detail = "The original system_prompt is kept as migrated custom instructions on its steps."
+            else:
+                detail = "The source has no non-empty system_prompt to preserve."
+            review.append(f"Agent {agent.id!r} scored below {threshold:.3f}. {detail}")
+        elif agent.system_prompt.strip():
+            review.append(f"Agent {agent.id!r}: compare the selected card with the source system_prompt in the backup.")
         if ties:
             review.append(f"Agent {agent.id!r} also tied with {', '.join(ties)}.")
         unknown = set(agent.tools) - available_tools
         if unknown:
             review.append(f"Agent {agent.id!r}: tools not declared by any packaged Desk role: {', '.join(sorted(unknown))}.")
-        tool_changes = set(agent.tools) ^ choice.tools
+        card_tools = choice.tools | {COMPUTE_TOOL_NAME} if choice.requires_compute else choice.tools
+        tool_changes = set(agent.tools) ^ card_tools
         if tool_changes:
             review.append(f"Agent {agent.id!r}: review changed card tool declarations: {', '.join(sorted(tool_changes))}.")
         if not by_agent[agent.id]:
             review.append(f"Agent {agent.id!r} has no task and cannot be represented as a step.")
-        if agent.system_prompt:
-            review.append(f"Agent {agent.id!r}: compare the selected card with the source system_prompt in the backup.")
 
     if not tasks:
         raise ValueError("No tasks declared")
     validate_dag(tasks)
+    blocked = False
     for task in tasks:
-        if task.prompt_template:
-            review.append(f"Task {task.id!r}: its prompt_template requires manual confirmation.")
-        if task.input_from:
-            review.append(f"Task {task.id!r}: remap input_from aliases {', '.join(sorted(task.input_from))} to typed ports.")
-        if task.tools is not None:
-            review.append(f"Task {task.id!r}: confirm its legacy task-specific tool restrictions.")
+        _review_inputs(task, review)
+        if task.tools is None:
+            continue
+        choice = choices[task.agent_id]
+        card_tools = choice.tools | {COMPUTE_TOOL_NAME} if choice.requires_compute else choice.tools
+        extras = sorted(set(task.tools) - card_tools)
+        if extras:
+            review.append(f"Task {task.id!r}: tools outside the selected card were omitted: {', '.join(extras)}.")
+        if choice.requires_compute and COMPUTE_TOOL_NAME not in task.tools:
+            blocked = True
+            review.append(
+                f"Task {task.id!r}: STOP: the selected card requires {COMPUTE_TOOL_NAME}, "
+                "which its legacy task whitelist excludes. Confirm another role or compute permission."
+            )
     omitted = raw.keys() - {"agents", "tasks", "variables", "name"}
     if omitted:
         review.append(f"Review source preset fields {', '.join(sorted(omitted))}.")
@@ -312,7 +368,7 @@ def _convert(
     variables = _variables(raw.get("variables", []), review)
     if blocked:
         return None
-    document = _graph(definition_id, variables, tasks, choices)
+    document = _graph(definition_id, source_name, variables, tasks, choices, original_prompts)
     compile_definition(document)
     return document
 
@@ -406,7 +462,7 @@ def _one_file(
         result = replace(result, backup=str(backup))
         definition_id = RoleRef(role_id=f"user/{source.stem}", revision=1).role_id
         destination = target_dir / f"{source.stem}.yaml"
-        document = _convert(data, definition_id, candidates, threshold, matches, review)
+        document = _convert(data, definition_id, source.name, candidates, threshold, matches, review)
         if destination.exists() or destination.is_symlink():
             raise ValueError(f"Duplicate definition ID {definition_id!r}. Review the existing definition before reimporting.")
         if document is None:
@@ -495,7 +551,7 @@ def migrate_user_presets(source_dir: Path, target_dir: Path) -> MigrationReport:
 
 
 def ensure_user_presets_migrated() -> MigrationReport:
-    """Scan the active runtime root for user presets and migrate unseen content.
+    """Scan classic and runtime-root user preset directories for unseen files.
 
     Returns:
         The report for the scan. Resolve per-preset failures from its entries.
@@ -506,7 +562,13 @@ def ensure_user_presets_migrated() -> MigrationReport:
         yaml.YAMLError: If the migration configuration YAML is malformed.
     """
     root = get_runtime_root()
-    return migrate_user_presets(root / "swarm" / "presets", root / "desk" / "definitions")
+    runtime_presets = root / "swarm" / "presets"
+    sources: dict[Path, Path] = {}
+    for directory in (presets.USER_PRESETS_DIR, runtime_presets):
+        for path in sorted(directory.glob("*.yaml")):
+            if path.is_file():
+                sources.setdefault(path.resolve(), path)
+    return _migrate(sources.values(), root / "desk" / "definitions", runtime_presets)
 
 
 def import_user_preset(source: Path) -> MigrationReport:

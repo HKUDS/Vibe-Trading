@@ -44,7 +44,7 @@ _RESEARCH_MODULES = {
     "prediction_market": "prediction_market_tool",
     "research_papers": "research_papers_tool",
 }
-_COMPUTE_TOOL = "quantlib_call"
+COMPUTE_TOOL_NAME = "quantlib_call"
 
 
 def _registered_tools(
@@ -94,7 +94,7 @@ def model_tools(
     tools = research_tools(node, registry) & declared
     compute = mode.requires_compute if mode and mode.requires_compute is not None else card.requires_compute
     if compute:
-        tools |= _registered_tools({_COMPUTE_TOOL}, {_COMPUTE_TOOL: "quantlib_tool"}, registry)
+        tools |= _registered_tools({COMPUTE_TOOL_NAME}, {COMPUTE_TOOL_NAME: "quantlib_tool"}, registry)
     return tools
 
 
@@ -227,6 +227,9 @@ def build_prompt(
 
     Returns:
         Prompt ready for the scriptable client.
+
+    Raises:
+        ValueError: If migrated instructions are missing their compiled provenance.
     """
     parts = []
     if card is not None:
@@ -237,8 +240,13 @@ def build_prompt(
         parts += [
             card.name_en,
             "## Methods\n" + "\n\n".join(methods),
-            "## Mounted skills\n" + ", ".join(dict.fromkeys((*skills, *(lens.skill for lens in lenses)))),
         ]
+    if node.custom_instructions is not None:
+        if node.migration_source is None:
+            raise ValueError("custom_instructions requires compiled migration provenance")
+        parts.append(f"## 迁移的自定义说明（来自 {node.migration_source}）\n{node.custom_instructions}")
+    if card is not None:
+        parts.append("## Mounted skills\n" + ", ".join(dict.fromkeys((*skills, *(lens.skill for lens in lenses)))))
         if lenses:
             parts.append("## Lenses\n" + ", ".join(lens.ref for lens in lenses))
     if side is not None:

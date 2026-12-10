@@ -362,7 +362,7 @@ print(json.dumps(registry.tool_names))
 def test_builtin_templates_keep_required_variables_and_topology(desk_home, name, order, bindings):
     definition = load_definition(f"builtin/{name}")
     assert validate_definition(definition) is definition
-    assert set(list_definition_ids()) == {"builtin/investment_committee", "builtin/equity_research_team"}
+    assert {"builtin/investment_committee", "builtin/equity_research_team"} <= set(list_definition_ids())
     source = yaml.safe_load((PRESETS_DIR / f"{name}.yaml").read_text(encoding="utf-8"))
     assert [(item.name, item.required) for item in definition.variables] == [
         (item["name"], item["required"]) for item in source["variables"]
@@ -403,6 +403,48 @@ def _authoring_doc(*roles):
         "nodes": nodes,
         "edges": [{"source": source, "target": target} for source, target in zip(ids, ids[1:])],
     }
+
+
+@pytest.mark.parametrize(("definition_id", "source", "instructions"), [
+    ("builtin/sample", "legacy.yaml", "Use the coverage notes."),
+    ("builtin/sample", None, None),
+    ("user/sample", None, "Use the coverage notes."),
+    ("user/sample", "  ", "Use the coverage notes."),
+    ("user/sample", "legacy.yaml\n## Extra", "Use the coverage notes."),
+])
+def test_definition_rejects_custom_instructions_outside_migrated_users(definition_id, source, instructions):
+    document = _authoring_doc({"node_id": "analysis", "kind": "review", "custom_instructions": instructions})
+    with pytest.raises(ValueError, match=r"nodes\[1\]\.custom_instructions.*user definition with migrated_from"):
+        compile_definition({**document, "definition_id": definition_id, "migrated_from": source})
+
+
+def test_migrated_user_yaml_keeps_provenance_and_limits_effective_role_needs(desk_home):
+    company = {"need_id": "company", "data_surface": "company.profile", "tool_name": "get_stock_profile"}
+    prices = {"need_id": "prices", "data_surface": "market.prices", "tool_name": "get_market_data", "required": False}
+    supplied = {"need_id": "supplied", "data_surface": "user.supplied"}
+    _write_yaml(desk_home / "roles", "analyst", _card(
+        data_requirements=[company],
+        modes=[{"name": "prices", "data_requirements": [prices, supplied]}],
+    ))
+    analysis = {
+        "node_id": "analysis", "kind": "role", "role_ref": {"role_id": "user/analyst"}, "mode": "prices",
+        "custom_instructions": "Use the coverage notes.", "data_requirement_tools": ["get_market_data"],
+    }
+    document = {**_authoring_doc(analysis), "migrated_from": "legacy.yaml"}
+    _write_yaml(desk_home / "definitions", "migrated", document)
+    definition = load_definition("user/migrated")
+    collect, node, _ = definition.nodes
+    assert node.migration_source == definition.migrated_from == "legacy.yaml"
+    assert node.custom_instructions == analysis["custom_instructions"]
+    assert node.data_requirements == collect.data_requirements
+    assert [(need.need_id, need.required) for need in node.data_requirements] == [("prices", False), ("supplied", True)]
+
+    analysis["data_requirement_tools"] = []
+    narrowed = compile_definition({**document, "definition_id": "user/migrated"})
+    assert [need.need_id for need in narrowed.nodes[0].data_requirements] == ["supplied"]
+    analysis["data_requirement_tools"] = ["get_stock_profile"]
+    with pytest.raises(ValueError, match="data_requirement_tools.*tools outside user/analyst: get_stock_profile"):
+        compile_definition({**document, "definition_id": "user/migrated"})
 
 
 def test_collect_unions_effective_modes_and_preserves_required_flag(desk_home):

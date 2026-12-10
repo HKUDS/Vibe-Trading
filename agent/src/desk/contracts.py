@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -19,6 +19,7 @@ EvidenceValue: TypeAlias = JsonScalar | tuple["EvidenceValue", ...] | Mapping[st
 
 _ROLE_ID = re.compile(r"(?:builtin|user)/([^/\\\s]+)")
 DEFAULT_DEBATE_ROUNDS = 2
+MAX_CUSTOM_INSTRUCTIONS_LENGTH = 16_384
 
 
 def _freeze_tuples(instance: object, *, allow_none: bool = False, **item_types: type) -> None:
@@ -364,6 +365,8 @@ class DeskNode:
         parameters: Kind-specific settings.
         budget_override: Limits overriding the chosen card and profile dimensions.
         position: Editor coordinates carried with the definition.
+        custom_instructions: Original step instructions preserved during migration.
+        migration_source: Definition provenance copied onto this compiled step.
     """
 
     node_id: str
@@ -377,6 +380,8 @@ class DeskNode:
     parameters: NodeParameters = NodeParameters()
     budget_override: Allocation | None = None
     position: LayoutPosition | None = None
+    custom_instructions: str | None = None
+    migration_source: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "kind", NodeKind(self.kind))
@@ -385,6 +390,13 @@ class DeskNode:
         _check_type(self.parameters, NodeParameters, "parameters")
         _check_type(self.budget_override, Allocation, "budget_override", optional=True)
         _check_type(self.position, LayoutPosition, "position", optional=True)
+        _check_type(self.custom_instructions, str, "custom_instructions", optional=True)
+        if self.custom_instructions is not None:
+            if not self.custom_instructions.strip():
+                raise ValueError("custom_instructions must be a non-empty string")
+            if len(self.custom_instructions) > MAX_CUSTOM_INSTRUCTIONS_LENGTH:
+                raise ValueError(f"custom_instructions must be at most {MAX_CUSTOM_INSTRUCTIONS_LENGTH} characters")
+        _check_type(self.migration_source, str, "migration_source", optional=True)
         _freeze_tuples(self, lenses=LensRef, inputs=PortSpec, outputs=PortSpec, data_requirements=DataRequirement)
 
 
@@ -422,6 +434,7 @@ class DeskDefinition:
         schema_version: Version of the contract used to interpret the definition.
         as_of: Pinned observation cutoff, or None to use the run start.
         budget_override: Optional whole-run limits over the chosen profile.
+        migrated_from: Original preset filename for a migrated user definition.
     """
 
     definition_id: str
@@ -432,11 +445,28 @@ class DeskDefinition:
     schema_version: int = 1
     as_of: datetime | None = None
     budget_override: Allocation | None = None
+    migrated_from: str | None = None
 
     def __post_init__(self) -> None:
         _check_revision(self.revision)
         _check_type(self.budget_override, Allocation, "budget_override", optional=True)
         _freeze_tuples(self, nodes=DeskNode, edges=DeskEdge, variables=VariableSpec)
+        if self.migrated_from is not None and (
+            not isinstance(self.migrated_from, str)
+            or not self.migrated_from.strip()
+            or not self.migrated_from.isprintable()
+        ):
+            raise ValueError("migrated_from must be a non-empty single-line string")
+        is_user_definition = isinstance(self.definition_id, str) and self.definition_id.startswith("user/")
+        nodes = []
+        for node in self.nodes:
+            source = None
+            if node.custom_instructions is not None:
+                if not is_user_definition or self.migrated_from is None:
+                    raise ValueError("custom_instructions requires a user definition with migrated_from")
+                source = self.migrated_from
+            nodes.append(node if node.migration_source == source else replace(node, migration_source=source))
+        object.__setattr__(self, "nodes", tuple(nodes))
 
 
 def _reachable(graph: Mapping[str, set[str]], start: str) -> set[str]:

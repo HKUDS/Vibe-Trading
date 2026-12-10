@@ -14,6 +14,7 @@ from cli import main
 from src.config.paths import get_runtime_root
 from src.desk import migrate
 from src.desk.definitions import load_definition, load_role_card
+from src.swarm import presets
 from src.swarm.presets import PRESETS_DIR
 
 
@@ -25,6 +26,7 @@ def runtime(tmp_path, monkeypatch):
     monkeypatch.delenv("VIBE_TRADING_HOME", raising=False)
     root = get_runtime_root()
     (root / "swarm" / "presets").mkdir(parents=True)
+    monkeypatch.setattr(presets, "USER_PRESETS_DIR", root / "swarm" / "presets")
     return root
 
 
@@ -53,7 +55,7 @@ def _write(directory, name, preset):
     return path
 
 
-def test_all_shipped_swarm_presets_have_compiled_output_or_a_specific_stop(runtime):
+def test_all_31_shipped_swarm_presets_produce_compiled_user_definitions(runtime):
     """Feed all 31 live bundled files through the same path as user presets."""
     source = runtime / "swarm" / "presets"
     originals = sorted(PRESETS_DIR.glob("*.yaml"))
@@ -67,7 +69,9 @@ def test_all_shipped_swarm_presets_have_compiled_output_or_a_specific_stop(runti
     published = []
     for path, result in zip(originals, report.presets, strict=True):
         raw = yaml.safe_load(path.read_bytes())
-        assert [match.agent_id for match in result.matches] == [agent["id"] for agent in raw["agents"]]
+        agents = {agent["id"]: agent for agent in raw["agents"]}
+        matches = {match.agent_id: match for match in result.matches}
+        assert list(matches) == list(agents)
         assert (source / path.name).read_bytes() == path.read_bytes()
         assert Path(result.backup).read_bytes() == path.read_bytes()
         assert f"## {path.name}\n" in markdown
@@ -76,17 +80,31 @@ def test_all_shipped_swarm_presets_have_compiled_output_or_a_specific_stop(runti
             if match.mode is not None:
                 assert match.mode in {mode.name for mode in card.modes}
             assert match.role_id in markdown and f"({match.score:.3f})" in markdown
-        if result.status == "migrated":
-            definition = load_definition(result.definition_id)
-            assert definition.definition_id == f"user/{path.stem}"
-            assert len(definition.nodes) == len(raw["tasks"]) + 2
-            published.append(result.definition_id)
-        else:
-            assert result.status == "needs review"
-            assert any("STOP:" in issue and "custom instructions" in issue for issue in result.review)
-            assert not (runtime / "desk" / "definitions" / path.name).exists()
-    assert published
-    assert len({item for item in published}) == len(published)
+        assert result.status == "migrated", (path.name, result.review)
+        definition = load_definition(result.definition_id)
+        assert definition.definition_id == f"user/{path.stem}"
+        assert definition.migrated_from == path.name
+        nodes = {node.node_id: node for node in definition.nodes}
+        assert len(nodes) == len(raw["tasks"]) + 2
+        for task in raw["tasks"]:
+            node = nodes[f"task.{task['id']}"]
+            match = matches[task["agent_id"]]
+            assert (node.role_ref.role_id, node.mode) == (match.role_id, match.mode)
+            if task.get("prompt_template", "").strip():
+                assert task["prompt_template"] in node.custom_instructions
+            original = agents[task["agent_id"]].get("system_prompt", "")
+            if match.score < 0.30 and original.strip():
+                assert original in node.custom_instructions
+            if "tools" in task:
+                assert {need.tool_name for need in node.data_requirements if need.tool_name} <= set(task["tools"])
+        published.append(result.definition_id)
+    assert len(set(published)) == 31
+    assert {path.stem for path in (runtime / "desk" / "definitions").glob("*.yaml")} == {path.stem for path in originals}
+    research = next(item for item in report.presets if item.source == "research.yaml")
+    assert any("'publish'" in item and "'analyze'" in item and '"path": "metrics.json"' in item
+               and '"copy_to": "metrics.json"' in item and '"execution": true' in item for item in research.review)
+    assert any("confirm selected file" in item and '"compute.py"' in item for item in research.review)
+    assert any("tools outside the selected card were omitted" in item and "read_url" in item for item in research.review)
 
 
 @pytest.mark.parametrize(("content", "finding"), [
@@ -149,7 +167,7 @@ def test_matching_uses_named_mode_fields_instead_of_legacy_role_label(runtime, v
     assert all(node.mode == mode.name for node in load_definition("user/selection").nodes if node.role_ref)
 
 
-def test_configured_threshold_stops_publish_without_discarding_prompt(runtime, valuation_preset):
+def test_configured_threshold_preserves_agent_and_task_prompts(runtime, valuation_preset):
     source = runtime / "swarm" / "presets"
     desk_dir = runtime / "desk"
     desk_dir.mkdir()
@@ -160,14 +178,58 @@ def test_configured_threshold_stops_publish_without_discarding_prompt(runtime, v
     report = migrate.ensure_user_presets_migrated()
     result, = report.presets
 
-    assert result.status == "needs review"
+    assert result.status == "migrated"
     assert result.matches[0].score < 1
-    assert not (desk_dir / "definitions" / preset.name).exists()
+    definition = load_definition(result.definition_id)
+    assert definition.migrated_from == preset.name
+    _, collect, finish, _ = definition.nodes
+    original = valuation_preset["agents"][0]["system_prompt"]
+    task_prompt = valuation_preset["tasks"][0]["prompt_template"]
+    assert original in collect.custom_instructions
+    assert collect.custom_instructions.endswith(task_prompt)
+    assert finish.custom_instructions == original
     assert Path(result.backup).read_bytes() == preset.read_bytes()
     report_text = report.report_path.read_text(encoding="utf-8")
     assert "Minimum role match score: 1.000" in report_text
-    assert "STOP:" in report_text and "custom instructions" in report_text
+    assert "scored below 1.000" in report_text and "custom instructions" in report_text
     assert "proprietary workflow" not in report_text
+
+
+def test_explicit_task_tools_cannot_enable_unmatched_or_implicit_compute_tools(runtime, valuation_preset):
+    source = runtime / "swarm" / "presets"
+    whitelist = valuation_preset["agents"][0]["tools"]
+    assert "quantlib_call" not in whitelist
+    valuation_preset["tasks"][0]["tools"] = list(whitelist)
+    preset = _write(source, "no_compute", valuation_preset)
+
+    result, = migrate.ensure_user_presets_migrated().presets
+    assert result.status == "needs review"
+    assert result.matches[0].role_id == "builtin/valuation"
+    assert any("STOP:" in issue and "quantlib_call" in issue for issue in result.review)
+    assert Path(result.backup).read_bytes() == preset.read_bytes()
+    assert not (runtime / "desk" / "definitions" / preset.name).exists()
+
+
+def test_auto_scan_uses_both_paths_once_and_keeps_outputs_in_runtime_root(runtime, tmp_path, monkeypatch, valuation_preset):
+    classic = tmp_path / "classic" / "presets"
+    classic.mkdir(parents=True)
+    monkeypatch.setattr(presets, "USER_PRESETS_DIR", classic)
+    override = tmp_path / "override"
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(override))
+    runtime_presets = override / "swarm" / "presets"
+    runtime_presets.mkdir(parents=True)
+    first = _write(classic, "classic_only", valuation_preset)
+    second = _write(runtime_presets, "runtime_only", {**valuation_preset, "name": "runtime_only"})
+    (runtime_presets / "same_file_alias.yaml").symlink_to(first)
+
+    result = migrate.ensure_user_presets_migrated()
+    assert [item.source for item in result.presets] == [first.name, second.name]
+    assert [item.status for item in result.presets] == ["migrated", "migrated"]
+    assert result.report_path == override / "desk" / "migration_report.md"
+    assert not (runtime / "desk").exists()
+    for item in result.presets:
+        assert Path(item.backup).is_relative_to(runtime_presets)
+        assert load_definition(item.definition_id).migrated_from == item.source
 
 
 def test_content_receipt_is_idempotent_and_different_content_cannot_overwrite_id(runtime, valuation_preset):
