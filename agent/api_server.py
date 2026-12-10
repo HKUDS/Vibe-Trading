@@ -253,6 +253,8 @@ from src.api.channels_routes import (  # noqa: F401, E402
 # --- Swarm ---
 from src.api.swarm_routes import register_swarm_routes  # noqa: E402
 register_swarm_routes(app)
+from src.api.desk_routes import register_desk_routes  # noqa: E402
+register_desk_routes(app)
 
 from src.api.swarm_routes import _get_swarm_runtime  # noqa: F401, E402
 

@@ -1,0 +1,86 @@
+.desk-canvas {
+  min-inline-size: 0;
+}
+
+.desk-stage {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem;
+}
+
+.desk-flow {
+  display: none;
+}
+
+.desk-node {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  min-inline-size: 0;
+  min-block-size: 2.75rem;
+  padding: 0.375rem 0.625rem;
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.375rem;
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+  text-align: start;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.desk-node[aria-pressed="true"],
+.desk-node:hover {
+  border-color: hsl(var(--primary));
+  background: hsl(var(--accent));
+}
+
+.desk-node:focus-visible {
+  outline: 2px solid hsl(var(--primary));
+  outline-offset: 2px;
+}
+
+.desk-node-label {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+@media (min-width: 768px) {
+  .desk-canvas {
+    overflow: auto;
+    max-block-size: 34rem;
+    background-image: radial-gradient(hsl(var(--border)) 1px, transparent 1px);
+    background-size: 16px 16px;
+  }
+
+  .desk-stage {
+    position: relative;
+    display: block;
+    inline-size: max(100%, var(--stage-width));
+    block-size: var(--stage-height);
+    padding: 0;
+  }
+
+  .desk-flow {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    display: block;
+    pointer-events: none;
+  }
+
+  .desk-node {
+    position: absolute;
+    inset-inline-start: var(--node-inline);
+    inset-block-start: var(--node-top);
+    inline-size: var(--node-width);
+    block-size: var(--node-height);
+  }
+
+  .desk-node[draggable="true"] {
+    cursor: grab;
+  }
+}

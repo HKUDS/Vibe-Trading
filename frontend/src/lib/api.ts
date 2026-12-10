@@ -10,6 +10,9 @@ import type {
   VolatilitySurfaceResponse,
 } from "@/lib/options";
 import type { SurfaceDiagnosticsRequest, SurfaceDiagnosticsResponse } from "@/lib/surfaceDiagnostics";
+import type {
+  DeskCatalog, DeskDebate, DeskDefinition, DeskEvidence, DeskPlan, DeskRoleLibrary, DeskRunSummary,
+} from "@/components/desk/types";
 
 const BASE = "";
 const configuredTimeout = Number(import.meta.env.VITE_API_TIMEOUT_MS);
@@ -1011,6 +1014,48 @@ export const api = {
     // A thread seq: every recorded item after it is re-read from disk first.
     if (options?.cursor !== undefined) url = appendQueryParam(url, "cursor", String(options.cursor));
     return url;
+  },
+
+  // Desk API
+  desk: {
+    catalog: () => request<DeskCatalog>("/api/desk/catalog"),
+    roles: () => request<DeskRoleLibrary>("/api/desk/roles"),
+    definition: (id: string) => request<DeskDefinition>(`/api/desk/definitions/${encodeURIComponent(id)}`),
+    copy: (source: string, id: string) =>
+      request<DeskDefinition>(`/api/desk/definitions/copy?${new URLSearchParams({ source_id: source, definition_id: id })}`, {
+        method: "POST",
+      }),
+    save: (document: DeskDefinition) =>
+      request<DeskDefinition>(`/api/desk/definitions/${encodeURIComponent(document.definition_id)}`, {
+        method: "PUT", body: JSON.stringify(document),
+      }),
+    remove: (id: string, revision: number) =>
+      request<void>(`/api/desk/definitions/${encodeURIComponent(id)}?revision=${revision}`, { method: "DELETE" }),
+    validate: (document: DeskDefinition, signal: AbortSignal) =>
+      request<{ valid: boolean }>("/api/desk/validate", { method: "POST", body: JSON.stringify(document), signal }),
+    plan: (id: string, asOf?: string) => {
+      const params = new URLSearchParams({ definition_id: id });
+      if (asOf) params.set("as_of", asOf);
+      return request<DeskPlan>(`/api/desk/plan?${params}`);
+    },
+    runs: () => request<DeskRunSummary[]>("/api/desk/runs"),
+    evidence: (id: string, nodeId?: string, snapshotId?: string) => {
+      const params = new URLSearchParams();
+      if (nodeId) params.set("node_id", nodeId);
+      if (snapshotId) params.set("snapshot_id", snapshotId);
+      return request<DeskEvidence>(`/api/desk/runs/${encodeURIComponent(id)}/evidence?${params}`);
+    },
+    debates: (id: string) => request<DeskDebate[]>(`/api/desk/runs/${encodeURIComponent(id)}/debates`),
+    download: async (id: string) => {
+      const blob = await performRequest(`/api/desk/runs/${encodeURIComponent(id)}/report`, { headers: authHeaders() },
+        (response) => response.blob());
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "report.md";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    },
   },
 
   // Swarm API

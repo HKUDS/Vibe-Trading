@@ -1,0 +1,320 @@
+"""Authenticated Desk authoring and immutable run-artifact reads."""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from dataclasses import asdict, fields, replace
+from itertools import islice
+from pathlib import Path
+from typing import Annotated, Any
+
+import yaml
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Response
+from fastapi.responses import FileResponse
+
+from src.api.helpers import _validate_path_param
+from src.api.security import require_auth
+from src.desk import definitions
+from src.desk.budget import BudgetPool
+from src.desk.contracts import (
+    DEFAULT_BUDGET_PROFILE,
+    DEFAULT_DEBATE_ROUNDS,
+    BudgetProfile,
+    DeskDefinition,
+    NodeKind,
+    validate_definition,
+)
+from src.desk.ledger import FileEvidenceLedger, _json_value
+from src.projects.files import locked, write_atomic
+from src.swarm.store import SwarmStore, swarm_runs_root
+
+router = APIRouter(prefix="/api/desk", dependencies=[Depends(require_auth)])
+_UNSAFE_FILENAME = re.compile(r'[<>:"|?*]|^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:[.]|$)', re.IGNORECASE)
+_NODE_ID = re.compile(r"[A-Za-z0-9_-]+")
+_LOCATION = re.compile(r"^(nodes(?:\[\d+\])?(?:\.\w+)*|edges|variables|definition_id|schema_version|as_of)(?=[:\s])")
+_LENS_DIR = Path(__file__).resolve().parents[1] / "skills" / "investor-lenses" / "references"
+
+
+def register_desk_routes(app: FastAPI) -> None:
+    """Mount the Desk API using the same authorization as Swarm.
+
+    Args:
+        app: FastAPI application that serves the Desk frontend.
+    """
+    app.include_router(router)
+
+
+def _definition_path(definition_id: str, *, writable: bool = False) -> Path:
+    name = definition_id.partition("/")[2]
+    if _UNSAFE_FILENAME.search(name):
+        raise HTTPException(400, "Invalid Desk definition filename")
+    try:
+        path = definitions._path(definition_id, roles=False)
+    except ValueError as exc:
+        raise HTTPException(400, "Expected a builtin/<id> or user/<id> definition") from exc
+    if writable and not definition_id.startswith("user/"):
+        raise HTTPException(403, "Built-in templates are read-only")
+    # A local YAML symlink must not let this API read or replace an unrelated file.
+    if path.is_symlink():
+        raise HTTPException(400, "Desk definitions must be regular files")
+    return path
+
+
+def _read_document(definition_id: str) -> dict[str, Any]:
+    try:
+        return definitions._read_yaml(_definition_path(definition_id), "definition_id", definition_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "Desk definition not found") from exc
+    except ValueError as exc:
+        raise HTTPException(422, "Stored Desk definition is invalid") from exc
+
+
+def _invalid(location: str, message: str) -> HTTPException:
+    return HTTPException(422, detail=[{"loc": [location], "msg": message}])
+
+
+def _compile(document: dict[str, Any]) -> DeskDefinition:
+    try:
+        definition = definitions.compile_definition(document)
+    except (ValueError, OverflowError) as exc:
+        message = str(exc)
+        match = _LOCATION.match(message)
+        if match:
+            location = match[0]
+        elif any(word in message for word in ("edge", "dependencies", "binding", "ancestor", "schemas", "reach")):
+            location = "edges"
+        elif "port" in message or "node" in message or "Debate" in message:
+            location = "nodes"
+        else:
+            location = "definition"
+        # Role loader errors may contain a local filename. The field and role
+        # reference are sufficient when reporting the failure to a client.
+        if ".role_ref:" in message:
+            raise _invalid(location, "The referenced role card could not be loaded") from exc
+        raise _invalid(location, message.removeprefix(f"{location}: ")) from exc
+    for index, node in enumerate(definition.nodes):
+        if not _NODE_ID.fullmatch(node.node_id):
+            raise _invalid(f"nodes[{index}].node_id", "Use letters A–Z, digits, underscores or hyphens")
+    return definition
+
+
+def _profile(definition: DeskDefinition) -> BudgetProfile:
+    base = DEFAULT_BUDGET_PROFILE
+    if definition.budget_override is None:
+        return base
+    overrides = {key: value for key, value in asdict(definition.budget_override).items() if value is not None}
+    profile = replace(base, run=replace(base.run, **overrides))
+    try:
+        BudgetPool(profile)
+    except ValueError as exc:
+        raise _invalid("budget_override", str(exc)) from exc
+    return profile
+
+
+def _write_document(path: Path, document: dict[str, Any], definition: DeskDefinition) -> dict[str, Any]:
+    pinned = {
+        **document,
+        "nodes": [
+            {**raw, "role_ref": asdict(node.role_ref)} if node.role_ref is not None else raw
+            for raw, node in zip(document["nodes"], definition.nodes, strict=True)
+        ],
+    }
+    write_atomic(path, yaml.safe_dump(pinned, allow_unicode=True, sort_keys=False))
+    return pinned
+
+
+@router.get("/catalog")
+def _catalog():
+    ids = definitions.list_definition_ids()
+    return {
+        "templates": [ref for ref in ids if ref.startswith("builtin/")],
+        "definitions": [ref for ref in ids if ref.startswith("user/")],
+    }
+
+
+@router.get("/roles")
+def _roles():
+    return {
+        "cards": [
+            asdict(definitions.load_role_card(ref))
+            for ref in definitions.list_role_ids() if ref.startswith("builtin/")
+        ],
+        "lenses": sorted(path.stem for path in _LENS_DIR.glob("*.md") if path.is_file()),
+        "max_debate_rounds": DEFAULT_DEBATE_ROUNDS,
+    }
+
+
+@router.post("/definitions/copy", status_code=201)
+def _copy_definition(source_id: Annotated[str, Query()], definition_id: Annotated[str, Query()]):
+    if not source_id.startswith("builtin/"):
+        raise HTTPException(400, "Choose a built-in template to copy")
+    path = _definition_path(definition_id, writable=True)
+    with locked(path.parent / ".definitions.lock"):
+        if path.exists():
+            raise HTTPException(409, "A definition with that ID already exists")
+        document = {**_read_document(source_id), "definition_id": definition_id, "revision": 1}
+        definition = _compile(document)
+        _profile(definition)
+        return _write_document(path, document, definition)
+
+
+@router.get("/definitions/{definition_id:path}")
+def _get_definition(definition_id: str):
+    return _read_document(definition_id)
+
+
+@router.put("/definitions/{definition_id:path}")
+def _save_definition(definition_id: str, document: dict[str, Any]):
+    path = _definition_path(definition_id, writable=True)
+    if document.get("definition_id") != definition_id:
+        raise _invalid("definition_id", "Definition ID must match the document URL")
+    checked = _compile(document)
+    _profile(checked)
+    with locked(path.parent / ".definitions.lock"):
+        existing = _read_document(definition_id)
+        if existing["revision"] != checked.revision:
+            raise HTTPException(409, "This definition changed. Reopen it before saving.")
+        saved = {**document, "revision": checked.revision + 1}
+        return _write_document(path, saved, checked)
+
+
+@router.delete("/definitions/{definition_id:path}", status_code=204)
+def _delete_definition(definition_id: str, revision: Annotated[int, Query(ge=1)]):
+    path = _definition_path(definition_id, writable=True)
+    with locked(path.parent / ".definitions.lock"):
+        if _read_document(definition_id).get("revision") != revision:
+            raise HTTPException(409, "This definition changed. Reopen it before deleting.")
+        path.unlink()
+    return Response(status_code=204)
+
+
+@router.post("/validate")
+def _validate(document: dict[str, Any]):
+    _profile(_compile(document))
+    return {"valid": True}
+
+
+@router.get("/plan")
+def _plan(definition_id: str, as_of: str | None = None):
+    document = _read_document(definition_id)
+    if as_of is not None:
+        document["as_of"] = as_of
+    definition = _compile(document)
+    profile = _profile(definition)
+    collect = next(node for node in definition.nodes if node.kind is NodeKind.COLLECT)
+    return {
+        "definition_id": definition.definition_id,
+        "revision": definition.revision,
+        "schema_version": definition.schema_version,
+        "as_of": definition.as_of,
+        "variables": [asdict(variable) for variable in definition.variables],
+        "data_requirements": [asdict(need) for need in collect.data_requirements],
+        "budget": asdict(profile.run),
+    }
+
+
+def _run_directory(run_id: str) -> Path:
+    _validate_path_param(run_id, "run_id")
+    store = SwarmStore(swarm_runs_root())
+    run = store.load_run(run_id)
+    if run is None or run.kind != "desk":
+        raise HTTPException(404, "Desk run not found")
+    return store.run_dir(run_id)
+
+
+def _read_artifact(path: Path) -> dict[str, Any]:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "Desk artifact is not available") from exc
+
+
+def _run_definition(run_dir: Path) -> DeskDefinition:
+    return validate_definition(_read_artifact(run_dir / "desk" / "definition.json"))
+
+
+@router.get("/runs")
+def _list_runs(limit: Annotated[int, Query(ge=1, le=100)] = 20):
+    store = SwarmStore(swarm_runs_root())
+    runs = (run for run in store.list_runs(limit=sys.maxsize) if run.kind == "desk")
+    return [
+        {"id": run.id, "definition_id": run.preset_name, "status": run.status, "created_at": run.created_at}
+        for run in islice(runs, limit)
+    ]
+
+
+@router.get("/runs/{run_id}/evidence")
+def _evidence(run_id: str, node_id: str | None = None, snapshot_id: str | None = None):
+    run_dir = _run_directory(run_id)
+    definition = _run_definition(run_dir)
+    grants = dict.fromkeys((node.node_id for node in definition.nodes), True)
+    if node_id is None:
+        node_id = next(node.node_id for node in definition.nodes if node.kind is NodeKind.REPORT)
+    if node_id not in grants or not _NODE_ID.fullmatch(node_id):
+        raise HTTPException(404, "Desk evidence consumer not found")
+    if snapshot_id is None:
+        artifact = _read_artifact(run_dir / "desk" / "nodes" / f"{node_id}.json")
+        snapshot_id = next(
+            (item["snapshot_id"] for item in artifact["result"]["artifacts"] if item.get("snapshot_id")), None,
+        )
+    if snapshot_id is None:
+        raise HTTPException(404, "Desk evidence snapshot is not available")
+
+    ledger = FileEvidenceLedger(run_dir / "desk", as_of=definition.as_of, node_grants=grants)
+    try:
+        snapshot = ledger.get_snapshot(snapshot_id)
+        projection = ledger.project(snapshot_id, node_id=node_id)
+    except LookupError as exc:
+        raise HTTPException(404, "Desk evidence snapshot not found") from exc
+    except ValueError as exc:
+        raise HTTPException(409, "Desk evidence failed integrity verification") from exc
+    # Snapshot membership is filtered to the projection before returning it;
+    # membership in the ledger alone does not confer node visibility.
+    visible = frozenset(record.evidence_id for record in projection.records)
+    record_payloads = [
+        {field.name: getattr(record, field.name) for field in fields(record)}
+        for record in projection.records
+    ]
+    return Response(
+        json.dumps({
+            "node_id": node_id,
+            "snapshot": asdict(replace(snapshot, evidence_ids=visible)),
+            "projection": {
+                "snapshot_id": projection.snapshot_id,
+                "version": projection.version,
+                "as_of": projection.as_of,
+                "projection_hash": projection.projection_hash,
+                "records": record_payloads,
+            },
+        }, default=_json_value),
+        media_type="application/json",
+    )
+
+
+@router.get("/runs/{run_id}/debates")
+def _debates(run_id: str):
+    run_dir = _run_directory(run_id)
+    definition = _run_definition(run_dir)
+    debates = []
+    for node in definition.nodes:
+        if node.kind is not NodeKind.DEBATE or not _NODE_ID.fullmatch(node.node_id):
+            continue
+        try:
+            artifact = _read_artifact(run_dir / "desk" / "nodes" / f"{node.node_id}.json")
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            continue
+        if artifact["debate"] is not None:
+            debates.append({"node_id": node.node_id, **artifact["debate"]})
+    return debates
+
+
+@router.get("/runs/{run_id}/report")
+def _report(run_id: str):
+    path = _run_directory(run_id) / "report.md"
+    if not path.is_file():
+        raise HTTPException(404, "Desk report is not available")
+    return FileResponse(path, media_type="text/markdown", filename="report.md")

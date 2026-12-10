@@ -1,0 +1,182 @@
+import { useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import type { PhrasingContent, Root, RootContent } from "mdast";
+import { api } from "@/lib/api";
+import { deskButton } from "./ui";
+import type { DeskDebate, DeskEvidence } from "./types";
+
+const evidenceAnchor = "#desk-evidence-";
+
+function remarkDeskCitations() {
+  return (root: Root) => {
+    function rewrite(node: Root | RootContent | PhrasingContent) {
+      if (!("children" in node) || node.type === "link" || node.type === "linkReference") return;
+      const parent = node as { children: (RootContent | PhrasingContent)[] };
+      parent.children = parent.children.flatMap<RootContent | PhrasingContent>((child) => {
+        if (child.type !== "text") {
+          rewrite(child);
+          return [child];
+        }
+        const markers = [...child.value.matchAll(/\[evidence:([^\]\r\n]+)]/g)];
+        if (markers.length === 0) return [child];
+        const parts: PhrasingContent[] = [];
+        let offset = 0;
+        for (const match of markers) {
+          if (offset < match.index) parts.push({ type: "text", value: child.value.slice(offset, match.index) });
+          parts.push({
+            type: "link", url: evidenceAnchor + encodeURIComponent(match[1]),
+            children: [{ type: "text", value: match[1] }],
+          });
+          offset = match.index + match[0].length;
+        }
+        if (offset < child.value.length) parts.push({ type: "text", value: child.value.slice(offset) });
+        return parts;
+      });
+    }
+    rewrite(root);
+  };
+}
+
+interface EvidenceSelection { id: string; nodeId?: string; snapshotId?: string }
+interface Props { runId: string; markdown: string; debates: DeskDebate[] }
+
+export function DeskReport({ runId, markdown, debates }: Props) {
+  const { t, i18n } = useTranslation();
+  const [selection, setSelection] = useState<EvidenceSelection>();
+  const [evidence, setEvidence] = useState<DeskEvidence>();
+  const [error, setError] = useState("");
+  const [downloadError, setDownloadError] = useState("");
+  const [expandRelated, setExpandRelated] = useState(false);
+  const debateHeading = useRef<HTMLHeadingElement>(null);
+  const evidenceHeading = useRef<HTMLHeadingElement>(null);
+  const selectedRecord = evidence?.projection.records.find((item) => item.evidence_id === selection?.id);
+
+  useEffect(() => {
+    if (!selection) return;
+    let active = true;
+    setEvidence(undefined);
+    setExpandRelated(false);
+    setError("");
+    evidenceHeading.current?.focus();
+    api.desk.evidence(runId, selection.nodeId, selection.snapshotId).then((result) => {
+      if (active) setEvidence(result);
+    }).catch((error: Error) => { if (active) setError(error.message); });
+    return () => { active = false; };
+  }, [runId, selection]);
+
+  function cite(id: string, nodeId?: string, snapshotId?: string) {
+    return <button key={id} type="button" className="inline min-h-8 break-all rounded px-1 text-primary underline underline-offset-2 focus-visible:ring-2 focus-visible:ring-primary"
+      aria-label={t("desk.openEvidence", { id })}
+      onClick={() => setSelection({ id, nodeId, snapshotId })}><bdi>{id}</bdi></button>;
+  }
+
+  function date(value: string) {
+    return new Date(value).toLocaleString(i18n.resolvedLanguage);
+  }
+
+  async function download() {
+    setDownloadError("");
+    try {
+      await api.desk.download(runId);
+    } catch (error) {
+      setDownloadError((error as Error).message);
+    }
+  }
+
+  return <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(16rem,1fr)]">
+    <section className="min-w-0 space-y-4 rounded-xl border bg-card p-3 sm:p-5" aria-labelledby="desk-report">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+        <h2 id="desk-report" className="text-lg font-semibold">{t("desk.report")}</h2>
+        <button type="button" className={deskButton} onClick={download}>{t("desk.download")}</button>
+      </div>
+      {downloadError && <p role="alert" className="text-sm text-destructive">{downloadError}</p>}
+      <div className="prose prose-sm max-w-none overflow-x-auto break-words dark:prose-invert" dir="auto">
+        <ReactMarkdown remarkPlugins={[remarkGfm, remarkDeskCitations]} skipHtml
+          components={{
+            a: ({ href, children }) => {
+              if (href?.startsWith(evidenceAnchor)) {
+                try {
+                  return cite(decodeURIComponent(href.slice(evidenceAnchor.length)));
+                } catch {
+                  return <span>{children}</span>;
+                }
+              }
+              return <a href={href} rel="noreferrer">{children}</a>;
+            },
+            img: ({ alt }) => <span>{alt}</span>,
+          }}>{markdown}</ReactMarkdown>
+      </div>
+    </section>
+    <aside className="min-w-0 space-y-4">
+      <section className="space-y-3 rounded-lg border bg-card p-3 sm:p-4" aria-labelledby="desk-evidence">
+        <h2 id="desk-evidence" ref={evidenceHeading} tabIndex={-1} className="font-semibold">{t("desk.evidence")}</h2>
+        {!selection && <p className="text-sm text-muted-foreground">{t("desk.evidenceHint")}</p>}
+        {selection && !error && !evidence && <p role="status" className="text-sm">{t("desk.loading")}</p>}
+        {error && <p role="alert" className="break-words text-sm text-destructive">{error}</p>}
+        {evidence && !selectedRecord && <p className="text-sm">{t("desk.evidenceMissing")}</p>}
+        {selectedRecord && evidence && <>
+          <p className="break-words text-sm font-medium"><bdi>{selectedRecord.subject} · {selectedRecord.field ?? selectedRecord.evidence_id}</bdi></p>
+          <dl className="space-y-2 text-sm">
+            {([
+              ["source", selectedRecord.source], ["locator", selectedRecord.locator],
+              ["observed", selectedRecord.observed_at && date(selectedRecord.observed_at)],
+              ["available", selectedRecord.available_at && date(selectedRecord.available_at)],
+              ["retrieved", date(selectedRecord.retrieved_at)],
+              ["unit", [selectedRecord.unit, selectedRecord.currency, selectedRecord.adjustment].filter(Boolean).join(" · ")],
+              ["snapshot", evidence.snapshot.snapshot_id], ["asOf", date(evidence.projection.as_of)],
+            ] as const).map(([key, value]) => value && <div key={key}>
+              <dt className="font-medium">{t(`desk.${key}`)}</dt>
+              <dd className="break-all text-muted-foreground"><bdi>{value}</bdi></dd>
+            </div>)}
+          </dl>
+          <pre className="max-h-64 overflow-auto rounded bg-muted p-2 text-xs" dir="ltr">
+            {typeof selectedRecord.value === "string" ? selectedRecord.value : JSON.stringify(selectedRecord.value, null, 2)}
+          </pre>
+          {debates.some((debate) => debate.rounds.some((round) =>
+            [...round.claims, ...round.rebuttals].some((line) => line.evidence_ids.includes(selectedRecord.evidence_id)))) &&
+            <button type="button" className={deskButton} onClick={() => {
+              setExpandRelated(true);
+              debateHeading.current?.focus();
+            }}>{t("desk.relatedDebate")}</button>}
+        </>}
+      </section>
+      <section aria-labelledby="desk-debates" className="space-y-3 rounded-lg border bg-card p-3 sm:p-4">
+        <h2 id="desk-debates" className="font-semibold" ref={debateHeading} tabIndex={-1}>{t("desk.debates")}</h2>
+        {debates.length === 0 && <p className="text-sm text-muted-foreground">{t("desk.empty")}</p>}
+        {debates.map((debate) => <div key={debate.node_id} className="space-y-2">
+          <h3 className="break-all text-sm font-medium"><bdi>{debate.node_id}</bdi></h3>
+          {debate.rounds.map((round) => <details key={round.number} className="border-t py-2"
+            open={expandRelated && selectedRecord && [...round.claims, ...round.rebuttals].some((line) =>
+              line.evidence_ids.includes(selectedRecord.evidence_id)) ? true : undefined}>
+            <summary className="cursor-pointer text-sm font-medium">{t("desk.round", { round: round.number })}</summary>
+            <ul className="divide-y">
+              {round.claims.map((claim) => <li key={claim.claim_id} className="space-y-1 py-2 text-sm">
+                <p className="break-words font-medium">{t(`desk.${claim.side}`)} <bdi>{claim.claim_id}</bdi></p>
+                <p dir="auto" className="break-words">{claim.text}</p>
+                {claim.reversal_condition && <p className="break-words text-muted-foreground">
+                  {t("desk.reversal")} <bdi>{claim.reversal_condition}</bdi>
+                </p>}
+                {claim.evidence_ids.map((id) => cite(id, debate.node_id, round.snapshot_id))}
+              </li>)}
+              {round.rebuttals.map((reply) => <li key={`${reply.side}/${reply.target_claim_id}`} className="space-y-1 py-2 text-sm">
+                <p className="break-words font-medium">{t(`desk.${reply.side}`)} · {t(`desk.stances.${reply.stance}`)} <bdi>{reply.target_claim_id}</bdi></p>
+                <p dir="auto" className="break-words">{reply.text}</p>
+                {reply.evidence_ids.map((id) => cite(id, debate.node_id, round.snapshot_id))}
+              </li>)}
+            </ul>
+          </details>)}
+          {debate.unresolved.length > 0 && <>
+            <h4 className="text-sm font-medium">{t("desk.unresolved")}</h4>
+            <ul className="space-y-1 text-sm text-muted-foreground">
+              {debate.unresolved.map((entry, index) => <li key={index} className="break-words">
+                {entry.side && t(`desk.${entry.side}`)} <bdi>{entry.claim_id} {entry.reason}</bdi>
+              </li>)}
+            </ul>
+          </>}
+        </div>)}
+      </section>
+    </aside>
+  </div>;
+}

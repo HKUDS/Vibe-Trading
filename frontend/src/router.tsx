@@ -4,6 +4,9 @@ import { Layout } from "@/components/layout/Layout";
 
 const Home = lazy(() => import("@/pages/Home").then((m) => ({ default: m.Home })));
 const Agent = lazy(() => import("@/pages/Agent").then((m) => ({ default: m.Agent })));
+const Desk = lazy(() => import("@/pages/Desk").then((m) => ({ default: m.Desk })));
+const DeskEdit = lazy(() => import("@/pages/DeskEdit").then((m) => ({ default: m.DeskEdit })));
+const DeskRun = lazy(() => import("@/pages/DeskRun").then((m) => ({ default: m.DeskRun })));
 const RunDetail = lazy(() =>
   import("@/pages/RunDetail").then((m) => ({ default: m.RunDetail })),
 );
@@ -64,6 +67,9 @@ export const router = createBrowserRouter([
       { path: "/", element: wrap(Agent) },
       { path: "/about", element: wrap(Home) },
       { path: "/agent", element: wrap(Agent) },
+      { path: "/desk", element: wrap(Desk) },
+      { path: "/desk/edit", element: wrap(DeskEdit) },
+      { path: "/desk/runs/:runId", element: wrap(DeskRun) },
       { path: "/runtime", element: wrap(Runtime) },
       { path: "/scheduled", element: wrap(Scheduled) },
       { path: "/reports", element: wrap(Reports) },

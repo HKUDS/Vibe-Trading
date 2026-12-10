@@ -1,0 +1,141 @@
+export interface DeskNeed {
+  need_id: string;
+  data_surface: string;
+  tool_name?: string | null;
+  required?: boolean;
+}
+
+export interface DeskPort {
+  name: string;
+  schema: string;
+  multiple?: boolean;
+}
+
+interface CardFields {
+  input_ports?: DeskPort[] | null;
+  output_fields?: DeskPort[] | null;
+  data_requirements?: DeskNeed[] | null;
+}
+
+export interface DeskCard extends CardFields {
+  role_id: string;
+  revision: number;
+  name_en: string;
+  name_zh: string;
+  group: string;
+  modes: (CardFields & { name: string })[];
+}
+
+export interface DeskRoleLibrary {
+  cards: DeskCard[];
+  lenses: string[];
+  max_debate_rounds: number;
+}
+
+export interface DeskCatalog {
+  templates: string[];
+  definitions: string[];
+}
+
+export interface DeskVariable {
+  name: string;
+  value_type: string;
+  required?: boolean;
+  default?: string | number | boolean | null;
+}
+
+export interface DeskPlan {
+  definition_id: string;
+  revision: number;
+  schema_version: number;
+  as_of: string | null;
+  variables: DeskVariable[];
+  data_requirements: DeskNeed[];
+  budget: { tokens: number | null; requests: number | null; seconds: number | null };
+}
+
+export type DeskKind = "collect" | "role" | "debate" | "review" | "chair" | "report";
+
+export interface DeskPosition { x: number; y: number }
+
+export interface DeskNode {
+  node_id: string;
+  kind: DeskKind;
+  role_ref?: { role_id: string; revision: number } | null;
+  mode?: string | null;
+  position?: DeskPosition | null;
+  inputs?: DeskPort[];
+  additional_inputs?: DeskPort[];
+  outputs?: DeskPort[];
+  lenses?: { ref: string; skill?: string }[];
+  parameters?: { rounds?: number | null };
+}
+
+export interface DeskBinding {
+  output_port: string;
+  input_port: string;
+  required?: boolean;
+}
+
+export interface DeskEdge {
+  source: string;
+  target: string;
+  binding?: DeskBinding | null;
+}
+
+export interface DeskDefinition {
+  definition_id: string;
+  revision: number;
+  schema_version: number;
+  nodes: DeskNode[];
+  edges: DeskEdge[];
+  variables?: DeskVariable[];
+  as_of?: string | null;
+}
+
+export interface DeskRunSummary {
+  id: string;
+  definition_id: string;
+  status: string;
+  created_at: string;
+}
+
+export interface DeskEvidenceRecord {
+  evidence_id: string;
+  subject: string;
+  field: string | null;
+  source: string;
+  locator: string;
+  value: unknown;
+  unit: string | null;
+  currency: string | null;
+  adjustment: string | null;
+  observed_at: string | null;
+  available_at: string | null;
+  retrieved_at: string;
+}
+
+export interface DeskEvidence {
+  node_id: string;
+  snapshot: { snapshot_id: string; version: number; evidence_ids: string[] };
+  projection: { records: DeskEvidenceRecord[]; as_of: string; projection_hash: string };
+}
+
+type Side = "bull" | "bear";
+
+export interface DeskDebate {
+  node_id: string;
+  rounds: {
+    number: number;
+    snapshot_id: string;
+    claims: { claim_id: string; side: Side; text: string; evidence_ids: string[]; reversal_condition: string }[];
+    rebuttals: {
+      target_claim_id: string;
+      side: Side;
+      stance: "support" | "challenge" | "concede" | "insufficient";
+      text: string;
+      evidence_ids: string[];
+    }[];
+  }[];
+  unresolved: { reason: string; claim_id: string | null; side: Side | null }[];
+}
