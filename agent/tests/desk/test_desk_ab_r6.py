@@ -43,6 +43,7 @@ def test_pair_launches_from_bound_ledger_and_uses_d2_tool_surface(tmp_path, monk
     solo_surfaces = []
     solo_limits = []
     solo_read_roots = []
+    solo_skills = []
     archived_filings = []
     original_capture_registry = single.capture_registry
 
@@ -53,6 +54,13 @@ def test_pair_launches_from_bound_ledger_and_uses_d2_tool_surface(tmp_path, monk
         return registry
 
     monkeypatch.setattr(single, "capture_registry", capture_registry)
+    load_skill = single.LoadSkillTool
+
+    def scoped_skill(*, allowed_skills):
+        solo_skills.append(allowed_skills)
+        return load_skill(allowed_skills=allowed_skills)
+
+    monkeypatch.setattr(single, "LoadSkillTool", scoped_skill)
 
     def start_desk_run(playbook, *, as_of, budget, frozen=None, origin_session=None, provider=None, run_id=None):
         saved = _read(tmp_path / "state.json")
@@ -133,7 +141,11 @@ def test_pair_launches_from_bound_ledger_and_uses_d2_tool_surface(tmp_path, monk
     assert solo_surfaces == [set(rows["A="]["tools"]["solo"])] * 3
     assert archived_filings == [tool_result(envelope, "get_sec_filings", {"ticker": "AAPL", "form": "10-K"})]
     assert {"get_sec_filings", "read_file", "search_symbol"} <= solo_surfaces[0]
-    assert solo_surfaces[0].isdisjoint({"delegate", "read_evidence", "load_skill"})
+    assert {"read_evidence", "load_skill"} <= solo_surfaces[0]
+    assert "delegate" not in solo_surfaces[0]
+    expected_skills = frozenset(skill for step in launches[0][0].steps for skill in step.role_binding.skills)
+    assert solo_skills == [expected_skills]
+    assert rows["A="]["skills"]["solo"] == sorted(expected_skills)
     assert "get_stock_news" not in solo_surfaces[0]
     read_root, work = solo_read_roots[0]
     assert work.relative_to(read_root).parts == ("nodes", "lead")
@@ -178,7 +190,7 @@ def test_classic_persists_unknown_callbacks_without_settling(experiment, monkeyp
     assert "tokens" not in row and row["observed"]["usage_unknown"] is True
     assert row["observed"]["llm_usage"]["total_tokens"] == 5
     assert row["observed"]["llm_usage"]["request_counts"] == {
-        "submitted": 1, "receipts": 1, "unsent": None, "unknown": 2,
+        "submitted": 3, "receipts": 1, "unknown": 2,
     }
     assert cancelled == ["classic-fixture"]
 

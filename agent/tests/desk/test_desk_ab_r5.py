@@ -75,14 +75,12 @@ def test_pair_arm_is_listed_and_requires_registered_coverage(experiment, monkeyp
     assert plan["reservation_per_run"]["A="] == plan["reservation_per_run"]["D2"]
     for case in plan["disclosure"].values():
         rows = case["arms"]
-        assert rows["A="]["pairing"] == "A= 等于 D2 去掉委派"
+        assert "read_evidence" in rows["A="]["pairing"]
         assert rows["A="]["actual_token_ceiling"] == rows["D2"]["actual_token_ceiling"]
         assert rows["A="]["report_reserve_tokens"] == rows["D2"]["report_reserve_tokens"]
         d2_tools = {name for names in rows["D2"]["tools"].values() for name in names}
-        lead = set(rows["D2"]["tools"]["lead"])
-        expected = d2_tools - {"delegate", "read_evidence", "read_file", "load_skill"}
-        expected |= lead & {"read_file", "load_skill"}
-        assert set(rows["A="]["tools"]["solo"]) == expected
+        assert set(rows["A="]["tools"]["solo"]) == d2_tools - {"delegate"}
+        assert rows["A="]["skills"]["solo"]
     monkeypatch.setattr("sys.argv", ["run_arms", root.name, "--arms", "A=", "--confirmed", "--wave", "1"])
     with pytest.raises(SystemExit) as error:
         main()
@@ -99,7 +97,7 @@ def _provider():
     })
 
 
-@pytest.mark.parametrize("change", ["host", "backend", "temperature", "reasoning", "runner"])
+@pytest.mark.parametrize("change", ["scheme", "host", "port", "path", "backend", "temperature", "reasoning", "runner"])
 def test_binding_rejects_drift_before_disclosure_or_dispatch(experiment, change):
     root, all_cases = experiment
     cases = all_cases[:1]
@@ -124,7 +122,10 @@ def test_binding_rejects_drift_before_disclosure_or_dispatch(experiment, change)
     _run(root, cases, limits, runner, identity, None, arms=("A",), live_binding=binding)
     assert dispatched == ["A"]
     changes = {
+        "scheme": replace(config, base_url="http://first.invalid/v1"),
         "host": replace(config, base_url="https://second.invalid/v1"),
+        "port": replace(config, base_url="https://first.invalid:8443/v1"),
+        "path": replace(config, base_url="https://first.invalid/v2"),
         "backend": replace(config, backend="anthropic"),
         "temperature": replace(config, options=config.options.model_copy(update={"langchain_temperature": 0.5})),
         "reasoning": replace(config, options=config.options.model_copy(update={"langchain_reasoning_effort": "low"})),
@@ -270,6 +271,42 @@ def test_disclosure_uses_archived_tool_scopes_and_rejects_child_provider_drift(e
         assert "delegate" in table["D2"]["tools"]["lead"] and "delegate" not in table["A"]["tools"]["solo"]
         assert table["A"]["actual_token_ceiling"] == table["D2"]["actual_token_ceiling"]
         assert all("get_market_data" in {tool for tools in row["tools"].values() for tool in tools} for row in table.values())
+        # Use the real isolated archive adapter and meters with scripted outcomes
+        # at the callback boundary. The aggregated raw "calls" field is incidental.
+        script = """
+from src.swarm.models import RunStatus, SwarmRun
+
+def scripted(self, arm, snapshot, prompt, meter, **kwargs):
+    account = archive._RunAccount(meter, self.reservations[arm], self.identity, self.rates)
+    account.record({"input_tokens": 4, "output_tokens": 1, "total_tokens": 5, "calls": 3})
+    account.record(None, no_response=True)
+    if prompt == "unknown":
+        account.record(None)
+    account.finish(expected=5)
+    run = SwarmRun(id="fixture", preset_name="fixture", status=RunStatus.completed,
+                   created_at="2026-10-01T00:00:00+00:00")
+    self.store.create_run(run)
+    return "Report from the archive."
+
+LiveExperiment.run_arm = scripted
+"""
+        monkeypatch.setattr(legacy, "_WORKER", legacy._WORKER.replace(
+            "root = Path(sys.argv[2])", script + "\nroot = Path(sys.argv[2])", 1,
+        ))
+        for unknown in (False, True):
+            state = {"status": "running", "usage": [], "wave_limits": {"1": 600_000}, "identity": instance.identity}
+            meter = live.UsageMeter(root / "state.json", state, "D1", 1)
+            envelope = read_snapshot(root, selected[0])
+            if unknown:
+                with pytest.raises(ValueError, match="did not settle"):
+                    legacy.run_d1(instance, envelope, "unknown", meter)
+                assert "tokens" not in state["usage"][0]
+                usage = state["usage"][0]["observed"]["llm_usage"]
+            else:
+                assert legacy.run_d1(instance, envelope, "known", meter).report == "Report from the archive."
+                assert state["usage"][0]["tokens"] == 5
+                usage = state["usage"][0]["llm_usage"]
+            assert usage["request_counts"] == {"submitted": 1 + unknown, "receipts": 1, "unknown": int(unknown)}
         monkeypatch.setenv("LANGCHAIN_REASONING_EFFORT", "low")
         with pytest.raises(ValueError, match="D1 archive provider"):
             legacy.disclose_d1(instance, [read_snapshot(root, selected[0])])

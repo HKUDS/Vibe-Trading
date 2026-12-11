@@ -27,7 +27,7 @@ from src.product.identity.ledger import agent_authored_request
 from src.product.resources.memory import WorkspaceMemory
 from src.product.tool_policy import ToolPolicy
 from src.providers.settings import ProviderConfig, resolve_config
-from src.swarm.models import RunStatus, SwarmEvent, SwarmRun
+from src.swarm.models import RunStatus, SwarmEvent, SwarmRun, public_model_metadata, public_provider_metadata
 from src.swarm.node import NodeStop
 from src.swarm.store import SwarmStore, swarm_runs_root
 from src.tools.background_tools import BackgroundScope, get_background_manager
@@ -466,8 +466,9 @@ class _LeadRun:
                 return
             if self.snapshot is None:
                 self.snapshot = resolve_config()
-            self.run.provider = self.snapshot.provider
-            self.run.model = self.snapshot.model
+            self.run.provider = public_provider_metadata(self.snapshot.provider)
+            self.run.model = public_model_metadata(self.snapshot.model)
+            self.store.update_run(self.run)
             policy = ToolPolicy.from_config(get_env_config())
             role_names = set()
             extra_tools = set()

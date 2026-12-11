@@ -10,6 +10,7 @@ import tarfile
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 
+from .accounting import _request_counts
 from .run_arms import ArmResult
 from .snapshot import _json, _read, _write
 
@@ -47,6 +48,19 @@ def pinned_live(root, request):
 """
 
 _WORKER = _ARCHIVE_INIT + """
+from evals.desk_ab import live as archive
+
+events = {"provider": 0, "unknown": 0}
+
+class ObservedAccount(archive._RunAccount):
+    def record(self, raw, *, no_response=False):
+        if not no_response:
+            event = "provider" if archive._measured_usage(raw) is not None else "unknown"
+            with self.lock:
+                events[event] += 1
+        super().record(raw, no_response=no_response)
+
+archive._RunAccount = ObservedAccount
 root = Path(sys.argv[2])
 request = _read(root / "request.json")
 state = {
@@ -61,6 +75,7 @@ try:
     report = live.run_arm("desk", request["snapshot"], request["prompt"], UsageMeter(path, state, "D1", 1),
                           actual_token_limit=request["maximum"])
 finally:
+    _write(root / "request-events.json", events)
     runs = live.store.list_runs()
     if len(runs) == 1:
         run = runs[0]
@@ -210,7 +225,7 @@ def disclose_d1(live, snapshots) -> dict:
     """
     worktree = verify_d1_worktree(live.d1_worktree)
     process = subprocess.run(
-        [sys.executable, "-I", "-c", _DISCLOSE, str(Path(__file__).with_name("binding.py")), str(live.root)],
+        [sys.executable, "-IB", "-c", _DISCLOSE, str(Path(__file__).with_name("binding.py")), str(live.root)],
         cwd=worktree, input=_json({"provider": _private_provider(live.config), "binding": _request(live),
                                  "snapshots": snapshots}),
         text=True, capture_output=True, check=False,
@@ -288,15 +303,17 @@ def run_d1(live, snapshot: dict, prompt: str, meter) -> ArmResult:
     if not (root / "usage.json").is_file():
         raise ValueError(f"D1 exited with {process.returncode} without accounting at {root.name}")
     receipts = _read(root / "usage.json")["usage"]
+    events = _read(root / "request-events.json")
+    counts = _request_counts(events["provider"], events["unknown"])
     if len(receipts) != 1 or "tokens" not in receipts[0]:
-        if len(receipts) == 1 and (observation := receipts[0].get("observed")):
-            meter.observe(reservation, observation["llm_usage"], paid=observation["paid"], currency=live.identity[2])
+        if len(receipts) == 1:
+            observation = receipts[0].get("observed", {})
+            usage = observation.get("llm_usage", {"total_tokens": 0})
+            meter.observe(reservation, {**usage, "request_counts": counts},
+                          paid=observation.get("paid"), currency=live.identity[2], usage_unknown=True)
         raise ValueError(f"D1 did not settle its archive accounting at {root.name}")
     usage = receipts[0]["llm_usage"]
-    calls = usage.get("calls", 0)
-    usage["request_counts"] = {
-        "submitted": calls, "receipts": calls, "unsent": usage.get("no_response_calls", 0), "unknown": 0,
-    }
+    usage["request_counts"] = counts
     meter.settle(reservation, usage, paid=str(_charge(usage, live.rates)), currency=live.identity[2])
     result = _read(root / "result.json")
     if process.returncode and (result["report"] or result["status"] not in {"failed", "cancelled"}):

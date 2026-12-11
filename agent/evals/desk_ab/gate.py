@@ -7,14 +7,14 @@ from decimal import Decimal
 from pathlib import Path
 
 from .judge_pack import ERROR_SEVERITIES, FAILED_SCORE, JUDGES, _failed, score_reports
-from .recompute import audit
+from .recompute import _required_steps, audit, coverage
 from .run_arms import ARMS, JUDGABLE_STATUSES, _batch_accounting
 from .snapshot import _decimal, _digest, _json, _read, load_plan, read_snapshot, run_path
 
 
 SCORE_MARGIN = Decimal("0.5")
 PAID_RATIO = Decimal("0.30")
-_REQUEST_STATES = ("submitted", "receipts", "unsent", "unknown")
+_REQUEST_STATES = ("submitted", "receipts", "unknown")
 
 
 def _request_counts(receipts):
@@ -71,6 +71,7 @@ def evaluate(root, cases, state, key=None, scores=None):
     days = {}
     for case in cases:
         pair = {}
+        required_count = len(_required_steps(case))
         for arm in selected_arms:
             job_id = f"{case['id']}/{arm}"
             job = state["jobs"].get(job_id, {})
@@ -80,9 +81,9 @@ def evaluate(root, cases, state, key=None, scores=None):
             terminal = job.get("status") == "complete"
             failed = job.get("status") == "failed" or job.get("outcome") == "failed" or terminal and _failed(job)
             score = FAILED_SCORE if failed else grades.get(job_id)
-            known_tokens = sum(receipt.get("tokens", receipt.get("observed", {}).get("llm_usage", {})
-                                           .get("total_tokens", 0))
-                               - receipt.get("llm_usage", {}).get("estimated_tokens", 0) for receipt in receipts)
+            usage_rows = [receipt.get("llm_usage", receipt.get("observed", {}).get("llm_usage", {}))
+                          for receipt in receipts]
+            known_tokens = sum(row.get("total_tokens", 0) - row.get("estimated_tokens", 0) for row in usage_rows)
             known_paid = sum(_decimal(amount) for receipt in receipts
                              if (amount := receipt.get("paid", receipt.get("observed", {}).get("paid"))) is not None
                              and not receipt.get("llm_usage", {}).get("estimated_tokens"))
@@ -93,6 +94,8 @@ def evaluate(root, cases, state, key=None, scores=None):
                 "tokens": sum(receipt["tokens"] for receipt in receipts) if settled else None,
                 "paid": str(sum(_decimal(receipt["paid"]) for receipt in receipts)) if settled else None,
                 "known_tokens_lower_bound": known_tokens if receipts else None,
+                "known_input_tokens": sum(row.get("input_tokens", 0) for row in usage_rows) if receipts else None,
+                "known_output_tokens": sum(row.get("output_tokens", 0) for row in usage_rows) if receipts else None,
                 "known_paid_lower_bound": str(known_paid) if receipts else None,
                 "usage_unknown": (not settled or any(receipt.get("llm_usage", {}).get("estimated_tokens")
                                                      for receipt in receipts)) if receipts else None,
@@ -101,18 +104,25 @@ def evaluate(root, cases, state, key=None, scores=None):
                 "run_seconds": job.get("run_seconds"),
                 "outcome": job.get("outcome"),
                 "unverified_count": job.get("unverified_count"),
+                "proposed_count": job.get("proposed_count"),
+                "derived_count": job.get("derived_count"),
                 "subagents": job.get("subagents"),
                 "unique_workers": job.get("subagents") if "worker_attempts" in job else None,
                 "worker_attempts": job.get("worker_attempts"),
                 "requests": _request_counts(receipts),
                 "calls": sum(receipt["llm_usage"].get("calls", 0) for receipt in receipts) if settled else None,
                 "audit": None,
+                "coverage": {"covered": 0, "total": required_count} if terminal or failed else {
+                    "covered": None, "total": required_count,
+                },
             }
-            if terminal and not failed:
+            if job.get("report") or terminal and not failed:
                 snapshot = read_snapshot(root, case)
                 if job["snapshot"] != snapshot["sha256"]:
                     raise ValueError(f"Report and evidence differ for {job_id}")
-                details["audit"] = audit(job["report"], snapshot)
+                if terminal and not failed:
+                    details["audit"] = audit(job["report"], snapshot)
+                details["coverage"] = coverage(job["report"], snapshot)
             pair[arm] = details
         days[case["id"]] = pair
 
@@ -149,6 +159,7 @@ def evaluate(root, cases, state, key=None, scores=None):
         failures = sum(row["failed"] for row in rows)
         delivered = sum(row["status"] == "complete" and not row["failed"] for row in rows)
         graded = [row["material_errors"] for row in rows if row["material_errors"] is not None]
+        coverage_rows = [row["coverage"] for row in rows if row["coverage"]["covered"] is not None]
         arm_results[arm] = {
             "selected": bool(rows), "scheduled": len(rows), "delivered": delivered, "failed": failures,
             "pending_or_missing": len(rows) - delivered - failures,
@@ -156,6 +167,9 @@ def evaluate(root, cases, state, key=None, scores=None):
             "mean_score": str(sum(_decimal(row["score"]) for row in rows) / len(rows))
             if rows and all(row["score"] is not None for row in rows) else None,
             "skipped_budget": sum(row["status"] == "skipped-budget" for row in rows),
+            "coverage": {"covered": sum(row["covered"] for row in coverage_rows) if coverage_rows else None,
+                         "total": sum(row["total"] for row in coverage_rows),
+                         "scheduled_total": sum(row["coverage"]["total"] for row in rows)},
             "reports_graded_for_material_errors": len(graded),
             "material_errors": {
                 severity: sum(error["severity"] == severity

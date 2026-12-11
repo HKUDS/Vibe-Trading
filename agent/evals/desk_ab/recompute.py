@@ -8,7 +8,11 @@ import re
 import unicodedata
 from pathlib import Path
 
+import mistune
+
 from evals.grounding.figures import parse_figures_block, scan_figures
+from src.desk.definitions import load_definition_document
+from src.desk.playbook import compile_playbook
 from src.product.tool_results import _looks_like_tool_call_syntax
 
 from .snapshot import _decimal, _json, load_plan, read_snapshot, run_path
@@ -16,6 +20,80 @@ from .snapshot import _decimal, _json, load_plan, read_snapshot, run_path
 
 _JSON_CALL = re.compile(r"""["'](?:tool_calls?|function_call)["']\s*:|["']type["']\s*:\s*["'](?:tool_call|function_call)["']""", re.I)
 _SINGLE_BAR_DSML = re.compile(r"<\s*/?\s*[|│]\s*dsml\s*[|│]", re.I)
+_FROZEN_CITATION = "#frozen-"
+_CITATION_VALUE = re.compile(r"([+-]?\d+(?:\.\d+)?)\s+(\S+)")
+_MARKDOWN = mistune.create_markdown(renderer="ast", plugins=["table"])
+
+
+def _required_steps(case):
+    document = load_definition_document(f"builtin/{case['preset']}")
+    return [step for step in compile_playbook(document, case["variables"], "en").steps if step.required]
+
+
+def _coverage_instruction(case):
+    steps = _required_steps(case)
+    headings = "\n".join(f"- `## {step.step_id}` — {step.instruction}" for step in steps)
+    return (
+        "\nFor cross-run coverage, include these level-two Markdown headings verbatim, in addition to your "
+        "usual report sections. Under each heading write the result of the step or explain its evidence gap. "
+        "When you have relevant frozen support, cite it inline as `[number UNIT](#frozen-ID)`. "
+        "ID is a frozen fact ID or a registered metric ID, UNIT must match the record, and the number must "
+        "match that fact or the independently recomputed metric. Use decimal notation without separators. "
+        "Include the claim in the same section as its citation.\n"
+        f"{headings}"
+    )
+
+
+def _coverage_content(tokens, expected):
+    content = cited = False
+    for token in tokens:
+        kind = token["type"]
+        if kind == "link" and token["attrs"]["url"].startswith(_FROZEN_CITATION):
+            reference = token["attrs"]["url"][len(_FROZEN_CITATION):]
+            label = "".join(child.get("raw", "") for child in token["children"] if child["type"] == "text")
+            parsed = _CITATION_VALUE.fullmatch(label.strip())
+            if parsed and reference in expected:
+                value, unit, tolerance = expected[reference]
+                cited |= parsed[2] == unit and abs(_decimal(parsed[1]) - value) <= tolerance
+        elif kind == "text":
+            content |= any(char.isalnum() for char in token["raw"])
+        elif kind != "heading":
+            has_content, has_citation = _coverage_content(token.get("children", ()), expected)
+            content |= has_content
+            cited |= has_citation
+    return content, cited
+
+
+def coverage(report: str, snapshot: dict) -> dict:
+    """Measure covered required sections using one frozen citation contract.
+
+    Args:
+        report: Published Markdown from any experiment arm.
+        snapshot: Verified common case evidence and registered metrics.
+
+    Returns:
+        Covered and scheduled step counts.
+    """
+    case, facts = snapshot["case"], snapshot["evidence"]["facts"]
+    expected = {key: (_decimal(fact["value"]), fact["unit"], 0) for key, fact in facts.items()}
+    expected.update({key: (_expected(metric, facts), metric["unit"], _decimal(metric["tolerance"]))
+                     for key, metric in case["metrics"].items()})
+    required = {step.step_id for step in _required_steps(case)}
+    covered = set()
+    current = None
+    section = []
+    for token in [*_MARKDOWN(report), {"type": "heading", "attrs": {"level": 1}}]:
+        if token["type"] == "heading" and token["attrs"]["level"] <= 2:
+            if current in required and all(_coverage_content(section, expected)):
+                covered.add(current)
+            current = None
+            title = token.get("children", ())
+            if token["attrs"]["level"] == 2 and len(title) == 1 and title[0]["type"] == "text":
+                current = title[0]["raw"].strip()
+            section = []
+        elif current in required:
+            section.append(token)
+    return {"covered": len(covered), "total": len(required)}
 
 
 def _expected(metric, facts):
@@ -49,6 +127,7 @@ def report_instruction(case: dict) -> str:
         f"Include each metric exactly once: {metrics}. Declare any other measured figures too. "
         "For other figures use the frozen fact ID, or mark an original proposed threshold as proposed. "
         "Intermediate notes should cite the evidence without emitting a figures block."
+        + _coverage_instruction(case)
     )
 
 

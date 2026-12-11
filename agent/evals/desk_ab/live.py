@@ -19,7 +19,7 @@ from src.config.accessor import get_env_config
 from src.desk.contracts import DEFAULT_BUDGET_PROFILE
 from src.desk.definitions import _compile_document, load_definition_document, load_role_card
 from src.desk.evidence_capture import FrozenReplay
-from src.desk.lead import _LEAD_CONFIG, _USAGE, _build_desk_registry, _configured_tokens
+from src.desk.lead import _LEAD_CONFIG, _METADATA, _USAGE, _build_desk_registry, _configured_tokens
 from src.desk.lead import RunBudget, cancel_desk_run, read_desk_run, start_desk_run
 from src.desk.nodes import COMPUTE_TOOL_NAME
 from src.desk.lead_receipts import _chat_with_usage, _measured_usage
@@ -39,6 +39,7 @@ from src.tools.sec_filings_tool import SecFilingsTool
 from src.tools.stock_news_tool import StockNewsTool
 from src.tools.symbol_search_tool import SymbolSearchTool
 
+from .accounting import _COUNTS, _desk_usage, _request_counts
 from .binding import provider_binding
 from .judge_pack import JUDGES, _judge_values, _report_binding, build_packets, score_reports
 from .run_arms import ArmResult, BudgetCapacity, BudgetStop, UnsettledUsage, UsageMeter
@@ -48,7 +49,6 @@ from .snapshot import (
 
 
 PRICES_PATH = Path(__file__).with_name("prices.yaml")
-_COUNTS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
 _TERMINAL = {RunStatus.completed, RunStatus.failed, RunStatus.cancelled}
 
 
@@ -81,18 +81,34 @@ def _charge(usage, rates):
     ) / Decimal(1_000_000)
 
 
+def _observe_desk_usage(meter, reservation, usage, rates, currency, *, run_id, final, identity_ok=True, settled=False):
+    paid = None
+    if identity_ok:
+        try:
+            paid = str(_charge(usage, rates))
+        except ValueError:
+            pass
+    pending = any(row["status"] == "pending" for row in usage.get("request_ledger", {}).values())
+    complete = final and paid is not None and not usage["request_counts"]["unknown"] and not pending
+    if not settled:
+        meter.observe(reservation, usage, paid=paid, currency=currency, run_id=run_id, usage_unknown=not complete)
+        if complete:
+            meter.settle(reservation, usage, paid=paid, currency=currency)
+    return complete, paid
+
+
 class _RunAccount:
     """Observe actual usage during a job already admitted by its run reservation."""
 
-    def __init__(self, meter, maximum, identity, rates, *, knows_unsent_count=True):
+    def __init__(self, meter, maximum, identity, rates):
         self.meter = meter
         self.maximum = maximum
         self.reservation = meter.reserve(maximum)
         self.provider, self.model, self.currency = identity
         self.rates = rates
-        self.knows_unsent_count = knows_unsent_count
         self.totals = dict.fromkeys(_COUNTS, 0)
         self.requests = 0
+        self.receipt_events = 0
         self.no_response_calls = 0
         self.estimated_tokens = 0
         self.estimated_calls = 0
@@ -105,11 +121,7 @@ class _RunAccount:
         usage = {
             **self.totals, "total_tokens": self.totals["input_tokens"] + self.totals["output_tokens"],
             "provider": self.provider, "model": self.model, "calls": self.requests,
-            "request_counts": {
-                "submitted": self.requests, "receipts": self.requests,
-                "unsent": self.no_response_calls if self.knows_unsent_count else None,
-                "unknown": self.unknown_calls + self.estimated_calls,
-            },
+            "request_counts": _request_counts(self.receipt_events, self.unknown_calls + self.estimated_calls),
         }
         if self.no_response_calls:
             usage["no_response_calls"] = self.no_response_calls
@@ -170,6 +182,7 @@ class _RunAccount:
         for key in _COUNTS:
             self.totals[key] += usage.get(key, 0)
         self.requests += raw.get("calls", 1)
+        self.receipt_events += 1
 
     def finish(self, *, expected=None, incomplete=False, allow_empty=False):
         with self.lock:
@@ -374,15 +387,18 @@ def _desk_tool_surface(playbook, replay, policy):
     shared_read = set() if policy.denies("read_evidence") else {"read_evidence"}
     lead_orchestration = set() if policy.denies("delegate") else {"delegate"}
     tools = {"lead": sorted(lead_names | shared_read | lead_orchestration)}
-    paired = set(lead_names)
+    paired = lead_names | shared_read
+    paired_skills = set()
     for step_id, binding in roles.items():
         data = (set(binding.tools) | {"read_file", "search_symbol"}) & lead_names
         if binding.requires_compute:
             data |= compute & local
         paired.update(data)
         skill = {"load_skill"} if binding.skills and not policy.denies("load_skill") else set()
+        if skill:
+            paired_skills.update(binding.skills)
         tools[step_id] = sorted(data | shared_read | skill)
-    return registry, tools, paired
+    return registry, tools, paired, paired_skills
 
 
 def _desk_limits(definition_id, use_lead_reserve):
@@ -395,7 +411,7 @@ def _desk_limits(definition_id, use_lead_reserve):
 
 
 def _desk_disclosure(playbook, allocation, replay, reservations, policy):
-    _, tools, paired = _desk_tool_surface(playbook, replay, policy)
+    _, tools, paired, paired_skills = _desk_tool_surface(playbook, replay, policy)
     rows = {}
     for arm in ("A", "D2", "A="):
         if arm not in reservations:
@@ -406,7 +422,7 @@ def _desk_disclosure(playbook, allocation, replay, reservations, policy):
         if arm == "D2":
             scope = tools
         elif arm == "A=":
-            scope = {"solo": sorted(paired)}
+            scope = {"solo": sorted(paired | ({"load_skill"} if paired_skills else set()))}
         else:
             solo = {name for name in replay if not policy.denies(name)}
             if not policy.denies("read_evidence"):
@@ -420,7 +436,8 @@ def _desk_disclosure(playbook, allocation, replay, reservations, policy):
             "step_share_factor": config["step_share_factor"] if arm == "D2" else None,
         }
         if arm == "A=":
-            rows[arm]["pairing"] = "A= 等于 D2 去掉委派"
+            rows[arm]["pairing"] = "单席使用 D2 冻结研究工具、read_evidence 与允许的角色技能并集"
+            rows[arm]["skills"] = {"solo": sorted(paired_skills)}
     return rows
 
 
@@ -600,9 +617,9 @@ class LiveExperiment:
         if arm in {"A", "A="}:
             from .single import run_single
 
-            account = _RunAccount(meter, maximum, self.identity, self.rates)
-            return run_single(self.root, playbook, budget, frozen, self.config, self.policy, account,
-                              started=started, paired=arm == "A=")
+            return run_single(self.root, playbook, budget, frozen, self.config, self.policy, meter,
+                              started=started, paired=arm == "A=", maximum=maximum,
+                              identity=self.identity, rates=self.rates)
 
         run_id = uuid4().hex
         reservation = meter.reserve(maximum, run_id=run_id)
@@ -653,61 +670,48 @@ class LiveExperiment:
         previous = (prior or {}).get("llm_usage", {})
         previous_paid = (prior or {}).get("paid")
         while True:
-            run = store.load_run(run_id)
+            run = store.recover_desk_run(run_id) if resumed else store.load_run(run_id)
             try:
                 raw = _read(journal)
             except (OSError, ValueError):
                 raw = {}
             terminal = run and run.status in _TERMINAL and bool(run.completed_at)
-            stale = resumed and run and not terminal and store.is_run_stale(run)
-            valid = raw and _measured_usage(raw) is not None
-            if valid:
-                requests, unknown = raw.get("requests"), raw.get("unavailable_requests")
-                valid = (type(requests) is int and type(unknown) is int and 0 <= unknown <= requests
-                         and all(type(raw.get(key)) is int and raw[key] >= 0 for key in _COUNTS)
-                         and raw["cache_read_tokens"] + raw["cache_creation_tokens"] <= raw["input_tokens"]
-                         and all(raw[key] >= previous.get(key, 0) for key in _COUNTS)
-                         and requests >= previous.get("calls", 0)
-                         and unknown >= (previous.get("request_counts") or {}).get("unknown", 0))
-            if valid and run:
+            never_started = (terminal and not (run.provider or run.model)
+                             and not raw.get("request_ledger") and raw.get("requests") == 0)
+            if never_started:
+                raw = {**dict.fromkeys((*_COUNTS, "total_tokens"), 0), "request_ledger": {}, **raw}
+            try:
+                usage = _desk_usage(raw, self.identity, previous)
+            except (AttributeError, KeyError, TypeError, ValueError):
+                usage = None
+            if usage is not None and run:
                 identity_ok = (run.provider, run.model) == (provider, model)
-                # A run may fail before entering the provider path at all.
-                never_started = requests == 0 and run.provider is None and run.model is None
-                usage = {key: raw[key] for key in (*_COUNTS, "total_tokens")}
-                usage.update(provider=provider, model=model, calls=requests,
-                             request_counts={"submitted": None, "receipts": None, "unsent": None, "unknown": unknown})
-                paid = None
-                if identity_ok or never_started:
-                    try:
-                        paid = str(_charge(usage, self.rates))
-                    except ValueError:
-                        pass
-                complete = terminal and (identity_ok or never_started) and paid is not None and not unknown
-                if not settled:
-                    meter.observe(reservation, usage, paid=paid, currency=currency, run_id=run_id,
-                                  usage_unknown=not complete)
+                complete, paid = _observe_desk_usage(
+                    meter, reservation, usage, self.rates, currency, run_id=run_id, final=terminal,
+                    identity_ok=identity_ok or never_started, settled=settled,
+                )
                 previous = usage
                 previous_paid = paid
                 if terminal:
-                    view = read_desk_run(run_id)
-                    workers = {attempt["step_id"] for attempt in view.subtasks}
                     duration = (_time(run.completed_at) - _time(run.created_at)).total_seconds()
-                    result = ArmResult(view.report_markdown or "", view.status, view.unverified_count,
-                                       len(workers), len(view.subtasks), cold_start, max(0, duration),
-                                       view.proposed_count, view.derived_count)
+                    if never_started and not (store.run_dir(run_id) / _METADATA).is_file():
+                        result = ArmResult("", "failed", subagents=0, worker_attempts=0,
+                                           cold_start_seconds=cold_start, run_seconds=max(0, duration))
+                    else:
+                        view = read_desk_run(run_id)
+                        workers = {attempt["step_id"] for attempt in view.subtasks}
+                        result = ArmResult(view.report_markdown or "", view.status, view.unverified_count,
+                                           len(workers), len(view.subtasks), cold_start, max(0, duration),
+                                           view.proposed_count, view.derived_count)
                     if complete:
-                        if not settled:
-                            meter.settle(reservation, usage, paid=paid, currency=currency)
                         return result
-                    if usage["total_tokens"] > maximum:
-                        raise BudgetStop("Known Desk usage exceeded reservation")
                     raise UnsettledUsage(f"Desk run {run_id} has incomplete final provider usage", result=result)
-                if usage["total_tokens"] > maximum:
+                if usage["charged_tokens"] > maximum:
                     if not meter.batch_budgeted:
                         raise BudgetStop("Known Desk usage exceeded reservation")
                     cancel_desk_run(run_id)
-            if terminal or stale or run is None or time.monotonic() >= deadline:
-                if not valid and not settled:
+            if terminal or run is None or time.monotonic() >= deadline:
+                if usage is None and not settled:
                     prior_usage = previous or {
                         **dict.fromkeys(_COUNTS, 0), "total_tokens": 0, "calls": 0,
                         "provider": provider, "model": model,
@@ -724,8 +728,7 @@ class LiveExperiment:
         if any(agent.model_name and agent.model_name != self.config.model for agent in preset.agents):
             raise ValueError("Classic preset overrides the pinned experiment model")
         grants = _classic_replay_grants(case, preset, replay)
-        account = _RunAccount(meter, meter.ceiling or self.reservations["S"], self.identity, self.rates,
-                              knows_unsent_count=False)
+        account = _RunAccount(meter, meter.ceiling or self.reservations["S"], self.identity, self.rates)
         ready = Event()
 
         def wait_for_account(event):

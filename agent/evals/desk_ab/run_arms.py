@@ -81,6 +81,10 @@ def _batch_accounting(state):
     return {
         "limit_tokens": limit,
         "accounted_tokens": accounted,
+        "charged_or_reserved_tokens": sum(
+            row["tokens"] if "tokens" in row else max(row["reserved"], _conservative_tokens(row))
+            for row in receipts
+        ),
         "known_actual_tokens": actual,
         "actual_overrun_tokens": None if unknown else max(0, actual - limit),
         "open_reservations": sum("tokens" not in row for row in receipts),
@@ -90,6 +94,11 @@ def _batch_accounting(state):
 
 def _receipt_usage(receipt):
     return receipt.get("llm_usage", receipt.get("observed", {}).get("llm_usage", {}))
+
+
+def _conservative_tokens(receipt):
+    usage = _receipt_usage(receipt)
+    return usage.get("charged_tokens", usage.get("total_tokens", 0))
 
 
 class UnsettledUsage(RuntimeError):
@@ -186,7 +195,7 @@ class UsageMeter:
             raise BudgetStop(self._state["status"])
 
         def occupied(row):
-            return row["tokens"] if "tokens" in row else max(row["reserved"], _accounted_tokens(row))
+            return row["tokens"] if "tokens" in row else max(row["reserved"], _conservative_tokens(row))
 
         total = sum(occupied(row) for row in self._state["usage"])
         wave_total = sum(occupied(row) for row in self._state["usage"] if row["wave"] == self._wave)
@@ -308,7 +317,7 @@ class UsageMeter:
             if row.get("observed") == observation:
                 return
             row["observed"] = observation
-            if llm_usage["total_tokens"] > row["reserved"] and not self.batch_budgeted:
+            if _conservative_tokens(row) > row["reserved"] and not self.batch_budgeted:
                 self._state["status"] = "budget_breached"
                 self._state["budget_stop"] = {"job": self._job, "scope": "reservation", "attempt": reservation}
             _write(self._path, self._state)
@@ -476,7 +485,9 @@ def _run(root, cases, limits, runner, identity, wave, *, arms=ARMS, live_binding
             except UnsettledUsage as exc:
                 if exc.result is not None:
                     job.update(asdict(exc.result))
-                state["status"] = job["status"] = "unsettled"
+                if state["status"] != "budget_breached":
+                    state["status"] = "unsettled"
+                job["status"] = state["status"]
                 return state
             except Exception:
                 if state["status"] == "budget_breached":
