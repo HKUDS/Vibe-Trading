@@ -22,6 +22,7 @@ from src.product.usage import _normalize_llm_usage
 from src.providers.chat import ChatLLM
 from src.providers.messages import assistant_message, attach_tool_call_thought_signatures
 from src.providers.settings import ProviderConfig, resolve_config
+from src.tools.redaction import RESULT_SINK, redact_payload, redact_text, redact_tool_result
 
 from .contracts import (
     DEFAULT_BUDGET_PROFILE, Allocation, Claim, DebateSpeech, NodeKind, Rebuttal, RefetchRequest, RefetchSelector,
@@ -73,6 +74,20 @@ Collect required needs together when independent. Use focused date ranges and fi
 Finish once required needs are covered and useful optional tools have been tried.
 When done, return the JSON object {}."""
 _RESEARCH_WORKSPACE_ARGS = frozenset({"run_dir", "export_csv"})
+
+
+def _execute_desk_tool(registry: ToolRegistry, name: str, arguments: dict) -> str:
+    # Check the shared policy before the registered tool runs. Desk handles the
+    # exception here because ToolRegistry.execute logs the original traceback.
+    try:
+        tool = registry.get(name)
+        allowed, reason, arguments = registry.check_policy(name, arguments)
+        if tool is None or not allowed:
+            return json.dumps({"status": "error", "error": redact_text(reason or "Tool is not authorized")})
+        return tool.execute(**arguments)
+    except Exception as exc:
+        _LOG.warning("Desk tool failed (%s)", redact_text(type(exc).__name__))
+        return json.dumps({"status": "error", "code": "desk_tool_failed", "error": "Desk tool execution failed"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,17 +334,20 @@ class ProviderModelClient:
                     result = _response(response.content, Allocation(tokens=tokens, requests=requests), request)
                     if request.validate_speech is not None:
                         request.validate_speech(result.speech)
+                    if request.validate_result is not None:
+                        request.validate_result(result)
                     return result
                 except ValueError as exc:
                     cause = exc.__cause__ or exc
                     detail = (
                         f"{cause.msg} at line {cause.lineno}, column {cause.colno}"
-                        if isinstance(cause, json.JSONDecodeError) else ""
+                        if isinstance(cause, json.JSONDecodeError)
+                        else redact_text(exc)[:200]
                     )
                     _LOG.info(
                         "Desk %s invalid output: finish=%s output_tokens=%s reasoning_tokens=%s "
                         "content_chars=%s parse_error=%s %s",
-                        request.node.node_id, response.finish_reason, usage["output_tokens"],
+                        request.node.node_id, redact_text(response.finish_reason or ""), usage["output_tokens"],
                         usage.get("reasoning_tokens"), len(response.content or ""), type(cause).__name__, detail,
                     )
                     if corrected or request.node.kind is NodeKind.COLLECT or (
@@ -345,7 +363,7 @@ class ProviderModelClient:
                     )
                     messages.append({
                         "role": "user",
-                        "content": f"The response was invalid. {correction} Be concise.",
+                        "content": f"The response was invalid. {redact_text(exc)[:200]}. {correction} Be concise.",
                     })
                     continue
             if request.collection_context is not None:
@@ -361,7 +379,9 @@ class ProviderModelClient:
                 progress = request.collection_context()
                 if progress is None:
                     return ModelResponse(used=Allocation(tokens=tokens, requests=requests))
-                messages = self._messages(request) + [{"role": "user", "content": progress}]
+                messages = self._messages(request) + [
+                    {"role": "user", "content": redact_tool_result(progress, preserve_format=True)},
+                ]
                 continue
             issued = set()
             calls = []
@@ -375,15 +395,21 @@ class ProviderModelClient:
                 issued.add(call.id)
                 calls.append({
                     "id": call.id, "type": "function",
-                    "function": {"name": call.name, "arguments": json.dumps(call.arguments, ensure_ascii=False)},
+                    "function": {
+                        "name": call.name,
+                        "arguments": json.dumps(redact_payload(call.arguments), ensure_ascii=False),
+                    },
                     **({"extra_content": call.extra_content} if call.extra_content else {}),
                 })
             seen_ids.update(issued)
             message = assistant_message({
-                "content": response.content or "", "tool_calls": calls,
-                "reasoning_content": response.reasoning_content, "provider_items": response.provider_items,
+                "content": redact_text(response.content or ""), "tool_calls": calls,
+                "reasoning_content": redact_text(response.reasoning_content) if response.reasoning_content else None,
+                "provider_items": redact_payload(response.provider_items, sink=RESULT_SINK),
             })
-            messages.append(attach_tool_call_thought_signatures(message, response.tool_calls))
+            messages.append(redact_payload(
+                attach_tool_call_thought_signatures(message, response.tool_calls), sink=RESULT_SINK,
+            ))
             for call in response.tool_calls:
                 check_cancel()
                 if monotonic() >= deadline:
@@ -393,11 +419,14 @@ class ProviderModelClient:
                     if call.name not in allowed or self.registry.policy.denies(call.name):
                         content = json.dumps({"status": "error", "error": "Tool is not available for this need"})
                     else:
-                        content = self.registry.execute(call.name, call.arguments)
-                messages.append({"role": "tool", "tool_call_id": call.id, "content": truncate_tool_result(content)})
+                        content = _execute_desk_tool(self.registry, call.name, call.arguments)
+                messages.append({
+                    "role": "tool", "tool_call_id": call.id,
+                    "content": truncate_tool_result(redact_tool_result(content, preserve_format=True)),
+                })
 
     def _messages(self, request: ModelRequest) -> list[dict]:
         system = _COLLECT_SYSTEM if request.node.kind is NodeKind.COLLECT else _SYSTEM
         if request.side is not None:
             system = _DEBATE_SYSTEM + (_OPENING_FORMAT if request.round_number == 1 else _REBUTTAL_FORMAT)
-        return [{"role": "system", "content": system}, {"role": "user", "content": request.prompt}]
+        return [{"role": "system", "content": system}, {"role": "user", "content": redact_text(request.prompt)}]

@@ -14,6 +14,8 @@ from time import monotonic
 from typing import Literal
 from uuid import uuid4
 
+from src.tools.redaction import redact_text
+
 from .contracts import DeskNode, EvidenceKind, EvidenceRecord, NodeKind, RefetchRequest, RefetchSelector
 from .ledger import FileEvidenceLedger, _atomic_write_json, evidence_content_hash
 
@@ -22,6 +24,8 @@ _LOGGER = logging.getLogger(__name__)
 _ROLE_KINDS = frozenset({NodeKind.ROLE, NodeKind.REVIEW, NodeKind.CHAIR})
 _REFETCH_KINDS = _ROLE_KINDS | {NodeKind.DEBATE}
 _TIMEOUT_REASON = "Refetch timed out"
+_SCOPED_TOOLS = frozenset({"get_market_data", "get_macro_series"})
+_SCOPE_ERROR = "Tool arguments do not match the authorized refetch scope"
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -126,6 +130,54 @@ def _normalize_selector(selector: RefetchSelector, as_of: datetime) -> RefetchSe
     )
 
 
+def _scoped_arguments(tool: str | None, arguments: dict, selector: RefetchSelector) -> dict:
+    if tool not in _SCOPED_TOOLS:
+        raise ValueError("Tool cannot enforce a bounded Desk refetch scope")
+    if selector.start is None or selector.end is None or selector.venue or selector.currency:
+        raise ValueError(_SCOPE_ERROR)
+    from src.tools.market_data_tool import _canonicalize_interval, _valid_iso_date
+
+    args = arguments.copy()
+    for name, bound in (("start_date", selector.start), ("end_date", selector.end)):
+        value = args.get(name, "").strip()
+        if not _valid_iso_date(value) or value != bound.date().isoformat():
+            raise ValueError(_SCOPE_ERROR)
+        args[name] = value
+    if tool == "get_macro_series":
+        from src.tools.fred_macro_tool import _MAX_LIMIT
+
+        series_id = args.get("series_id", "").strip().upper()
+        if (
+            not series_id or {series_id} != {subject.upper() for subject in selector.subjects}
+            or selector.interval or selector.adjustment
+        ):
+            raise ValueError(_SCOPE_ERROR)
+        cap = min(_MAX_LIMIT, selector.limit)
+        limit = args.get("limit", cap)
+        if type(limit) is not int or not 1 <= limit <= cap:
+            raise ValueError(_SCOPE_ERROR)
+        return {**args, "series_id": series_id, "limit": limit}
+
+    codes = [code.strip() for code in args["codes"]]
+    interval = _canonicalize_interval(args.get("interval", "1D").strip())
+    if (
+        not all(codes) or len(set(codes)) != len(codes) or set(codes) != set(selector.subjects)
+        or not interval or (selector.interval and _canonicalize_interval(selector.interval) != interval)
+        or (selector.adjustment and args.get("adjustment") != selector.adjustment)
+        or "warmup_start_date" in args
+    ):
+        raise ValueError(_SCOPE_ERROR)
+    per_symbol = selector.limit // len(codes)
+    # The market sampler can pin the final bar in addition to max_rows.
+    cap = per_symbol - 1
+    if per_symbol == 1 and args["start_date"] == args["end_date"] and interval in {"1D", "1W", "1M"}:
+        cap = 1
+    max_rows = args.get("max_rows", cap)
+    if type(max_rows) is not int or not 1 <= max_rows <= cap:
+        raise ValueError(_SCOPE_ERROR)
+    return {**args, "codes": sorted(codes), "interval": interval, "max_rows": max_rows}
+
+
 class RefetchController:
     """Dispatch and persist refetches for the sole writer of a run's ledger.
 
@@ -214,7 +266,8 @@ class RefetchController:
                     return self._status(ticket.ticket_id)
 
             ticket = RefetchTicket(
-                ticket_id=uuid4().hex, node_id=request.node_id, need_id=request.need_id, status="pending",
+                ticket_id=uuid4().hex, node_id=redact_text(request.node_id),
+                need_id=redact_text(request.need_id), status="pending",
             )
             counts = self._counts.copy()
             dispatch = False
@@ -222,7 +275,7 @@ class RefetchController:
             try:
                 request, fetch = self._admit(request)
             except ValueError as exc:
-                ticket = replace(ticket, status="refused", reason=str(exc))
+                ticket = replace(ticket, status="refused", reason=redact_text(exc))
             else:
                 counts[request.node_id] = counts.get(request.node_id, 0) + 1
                 for entry in self._submissions.values():
@@ -358,7 +411,7 @@ class RefetchController:
         try:
             records = self._fetcher(request, frozenset(fetch.tools))
         except Exception as exc:
-            reason = f"Refetch fetcher raised {type(exc).__name__}"
+            reason = f"Refetch fetcher raised {redact_text(type(exc).__name__)}"
         finally:
             finished_at = monotonic()
             timer.cancel()
@@ -394,13 +447,13 @@ class RefetchController:
                 self._publish(fetch, records=records, reason=reason)
             except (OSError, ValueError) as exc:
                 self._publication_errors[fetch.fetch_id] = exc
-                _LOGGER.exception("Could not publish refetch %s", fetch.fetch_id)
+                _LOGGER.error("Could not publish refetch %s", fetch.fetch_id)
             else:
                 try:
                     self._save(self._submissions, self._counts)
                 except OSError:
                     # The ledger commit is authoritative until refetch.json catches up.
-                    _LOGGER.exception("Could not persist committed refetch %s", fetch.fetch_id)
+                    _LOGGER.error("Could not persist committed refetch %s", fetch.fetch_id)
             finally:
                 self._changed.notify_all()
 

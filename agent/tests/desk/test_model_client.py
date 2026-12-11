@@ -16,7 +16,9 @@ import pytest
 import src.desk.entry as entry
 import src.desk.model_client as model_client_module
 import src.desk.runner as runner_module
-from src.desk.contracts import DEFAULT_BUDGET_PROFILE, Allocation, DebateSide, EvidenceKind, EvidenceProjection
+from src.desk.contracts import (
+    DEFAULT_BUDGET_PROFILE, Allocation, DebateSide, EvidenceKind, EvidenceProjection, VariableSpec,
+)
 from src.desk.definitions import compile_definition, load_definition
 from src.desk.ledger import FileEvidenceLedger, evidence_content_hash
 from src.desk.model_client import ProviderModelClient
@@ -30,7 +32,7 @@ from src.swarm.runtime import SwarmRuntime
 from src.tools.market_data_tool import MarketDataTool
 from src.tools.stock_news_tool import StockNewsTool
 
-from .test_e2e import COMMITTEE, FIXTURE, VARIABLES, _records
+from .test_e2e import COMMITTEE, COMMITTEE_VARIABLES, FIXTURE, _records
 from .test_e2e import isolated as isolated
 from .test_e2e import registry as registry
 from .test_entry import _wait_for_terminal
@@ -224,8 +226,9 @@ def test_late_usage_settles_after_node_deadline(isolated, registry, mocked_trans
     assert tool_calls == []
 
 
+@pytest.mark.parametrize("mismatch", [None, "subject", "start", "end", "warmup", "unbounded", "rows"])
 def test_production_committee_plans_and_refetches_over_provider(
-    isolated, registry, mocked_transport, monkeypatch, tmp_path,
+    isolated, registry, mocked_transport, monkeypatch, tmp_path, mismatch,
 ):
     """Use the enabled compatibility entry and fetch live-stamped evidence over fake tools."""
     install, tool_calls = mocked_transport
@@ -239,7 +242,19 @@ def test_production_committee_plans_and_refetches_over_provider(
     monkeypatch.delenv("VIBE_TRADING_DESK_FAMILIES", raising=False)
     initial = {"codes": ["DEMO-A"], "start_date": "2026-10-01", "end_date": "2026-10-02"}
     benchmark = {"codes": ["DEMO-B"], "start_date": "2026-09-01", "end_date": "2026-09-30"}
-    late = {"end_date": "2026-10-05", "start_date": "2026-10-03", "codes": ["DEMO-A"]}
+    late = {
+        "end_date": "2026-10-05", "start_date": "2026-10-03", "codes": ["DEMO-A"], "interval": "1D", "max_rows": 2,
+    }
+    late_arguments = {**late, "codes": [" DEMO-A "], "interval": "1d"}
+    late_arguments.update({
+        None: {},
+        "subject": {"codes": ["OTHER"]},
+        "start": {"start_date": "2026-10-02"},
+        "end": {"end_date": "2026-10-06"},
+        "warmup": {"warmup_start_date": "2026-10-01"},
+        "unbounded": {"max_rows": 0},
+        "rows": {"max_rows": 3},
+    }[mismatch])
     responses = {
         initial["end_date"]: json.dumps({"observed_at": "2026-10-02T10:00:00+00:00", "data": {"close": 40}}),
         benchmark["end_date"]: json.dumps({"data": "x" * 10_000}),
@@ -265,7 +280,7 @@ def test_production_committee_plans_and_refetches_over_provider(
             assert body.get("max_completion_tokens", body.get("max_tokens")) == DEFAULT_BUDGET_PROFILE.role.tokens // 4
             plan = json.loads(prompt)
             needs = {need["need_id"]: need for need in plan["needs"]}
-            assert plan["variables"] == VARIABLES
+            assert plan["variables"] == COMMITTEE_VARIABLES
             assert needs["security.price_history"]["tool_name"] == "get_market_data"
             assert "bull_bear_debate" in needs["security.price_history"]["nodes"]
             assert needs["market.execution_costs"]["tool_name"] is None
@@ -311,16 +326,27 @@ def test_production_committee_plans_and_refetches_over_provider(
                     assert "Refetch routes" in prompt
                     content["refetch"] = {
                         "need_id": "security.price_history", "port": "snapshot", "reason": "Confirm later prices",
-                        "selector": {"subjects": ["DEMO-A"], "fields": ["close"], "limit": 1},
-                        "arguments": late,
+                        "selector": {
+                            "subjects": ["DEMO-A"], "fields": ["close"], "limit": 3,
+                            "start": "2026-10-03T00:00:00+00:00", "end": "2026-10-05T00:00:00+00:00",
+                        },
+                        "arguments": late_arguments,
                     }
                 return _completion(content=content)
-            assert len(observations) == 2
+            if mismatch:
+                detail = json.loads(prompt.split("## Refetch errors\n", 1)[1])
+                assert detail == [{
+                    "status": "error", "code": "desk_refetch_refused", "need_id": "security.price_history",
+                    "error": "Tool arguments do not match the authorized refetch scope",
+                }]
+                assert len(observations) == 1
+                cited = observations[0]["evidence_id"]
+            else:
+                assert len(observations) == 2
+                cited = next(row["evidence_id"] for row in observations if row["value"]["preview"].get("trade_date"))
             return _completion(content={"claims": [], "rebuttals": [{
                 "target_claim_id": "bear" if side == "bull" else "bull", "stance": "support",
-                "text": "Later prices reviewed.", "evidence_ids": [
-                    next(row["evidence_id"] for row in observations if row["value"]["preview"].get("trade_date"))
-                ],
+                "text": "Available prices reviewed.", "evidence_ids": [cited],
             }]})
         outputs = {port.split(" ", 1)[0]: {"text": "Evidence reviewed.", "evidence_ids": []}
                    for port in ports.split(", ")}
@@ -330,10 +356,11 @@ def test_production_committee_plans_and_refetches_over_provider(
     client = install(handler, max_tokens=None)
     monkeypatch.setattr(entry, "start_desk_run", partial(entry.start_desk_run, registry=registry, model_client=client))
     runtime = SwarmRuntime(store=isolated, policy=registry.policy)
-    pending = entry.start_swarm_run(runtime, COMMITTEE, VARIABLES)
+    pending = entry.start_swarm_run(runtime, COMMITTEE, COMMITTEE_VARIABLES)
     run = _wait_for_terminal(isolated, pending.id)
 
-    assert tool_calls == [initial, benchmark, late]
+    expected_calls = [initial, benchmark] if mismatch else [initial, benchmark, late]
+    assert tool_calls == expected_calls
     assert len(planner_calls) == 2
     assert {"bull, round 1", "bear, round 1", "bull, round 2", "bear, round 2",
             "audit_findings", "decision", "report_md"} <= seen_nodes
@@ -345,10 +372,16 @@ def test_production_committee_plans_and_refetches_over_provider(
     assert cutoff == expected
     ledger = FileEvidenceLedger(directory, as_of=cutoff, node_grants={"report": True})
     projection = ledger.project(ledger.get_snapshot().snapshot_id, node_id="report")
+    (submission,) = json.loads((directory / "refetch.json").read_text())["submissions"]
+    if mismatch:
+        assert submission["ticket"]["status"] == "refused"
+        assert submission["ticket"]["snapshot_id"] is None and submission["fetch"] is None
+    else:
+        assert submission["ticket"]["status"] == "done"
     observations = sorted((row for row in projection.records if row.kind is EvidenceKind.OBSERVATION),
                           key=lambda row: row.available_at)
-    assert len(observations) == 3
-    for record, args in zip(observations, (initial, benchmark, late), strict=True):
+    assert len(observations) == len(expected_calls)
+    for record, args in zip(observations, expected_calls, strict=True):
         encoded = json.dumps(args, sort_keys=True, separators=(",", ":")).encode()
         expected_hash = sha256(responses[args["end_date"]].encode()).hexdigest()
         assert record.locator == f"tool:get_market_data?args_sha256={sha256(encoded).hexdigest()}&result_sha256={expected_hash}"
@@ -357,10 +390,100 @@ def test_production_committee_plans_and_refetches_over_provider(
     assert observations[0].observed_at == datetime.fromisoformat("2026-10-02T10:00:00+00:00")
     assert observations[1].observed_at is None
     assert observations[1].value["data"] == "x" * 10_000
-    assert observations[2].observed_at == datetime.fromisoformat("2026-10-05T00:00:00+00:00")
+    if not mismatch:
+        assert observations[2].observed_at == datetime.fromisoformat("2026-10-05T00:00:00+00:00")
     assert {record.source for record in projection.records if record.kind is EvidenceKind.FAILURE} == {
         "get_market_data", "get_fundamentals", "get_stock_news",
     }
+
+
+def test_credentials_are_removed_before_provider_evidence_and_reporting(
+    isolated, registry, mocked_transport, monkeypatch, caplog,
+):
+    """Drive successful results, exception diagnostics and reports through the real runner."""
+    install, _ = mocked_transport
+    credential = "synthetic-desk-boundary-marker"
+    observations = []
+    receipts = []
+    variables = {**COMMITTEE_VARIABLES, "market": f"Bearer {credential}"}
+    definition = load_definition(f"builtin/{COMMITTEE}")
+    definition = replace(definition, variables=(*definition.variables, VariableSpec(
+        name="api_key", value_type="string", required=False, default=credential,
+    )))
+
+    def market(_tool, **_kwargs):
+        return json.dumps({"api_key": credential, "data": {"close": 42}})
+
+    def news(_tool, **_kwargs):
+        raise RuntimeError(f"api_key={credential}")
+
+    monkeypatch.setattr(MarketDataTool, "execute", market)
+    monkeypatch.setattr(StockNewsTool, "execute", news)
+
+    def handler(req):
+        assert req.url.host == "desk.invalid"
+        assert credential.encode() not in req.content
+        system, user, *followups = json.loads(req.content)["messages"]
+        prompt = user["content"]
+        if system["content"].startswith("Plan and execute"):
+            if not followups:
+                return _completion(tools=[
+                    _tool("price", "get_market_data", {
+                        "need_id": "security.price_history",
+                        "codes": ["DEMO-A"], "start_date": "2026-10-01", "end_date": "2026-10-02",
+                    }),
+                    _tool("news", "get_stock_news", {"need_id": "issuer.events", "code": "DEMO-A"}),
+                ])
+            state = json.loads(followups[0]["content"])
+            assert state["feedback"][0]["error"] == "Desk tool execution failed"
+            return _completion(content={})
+        evidence = json.loads(prompt.split("## Evidence\n", 1)[1].split("\n\n## Output ports", 1)[0])
+        key = next(item["evidence_id"] for item in evidence["records"] if item["kind"] == "observation")
+        if "## Debate\n" in prompt:
+            side, round_label = prompt.split("## Debate\n", 1)[1].split("\n", 1)[0].split(", ")
+            if round_label == "round 1":
+                return _completion(content={"claims": [{
+                    "claim_id": side, "text": f"Price reviewed. Bearer {credential}",
+                    "reversal_condition": "Review new evidence.", "evidence_ids": [key],
+                }]})
+            return _completion(content={"rebuttals": [{
+                "target_claim_id": "bear" if side == "bull" else "bull", "stance": "support",
+                "text": f"Evidence considered. Bearer {credential}", "evidence_ids": [key],
+            }]})
+        ports = prompt.split("## Output ports\n", 1)[1].split("\n\n", 1)[0]
+        return _completion(content={"outputs": {
+            port.split(" ", 1)[0]: {"text": f"Evidence reviewed. Bearer {credential}", "evidence_ids": [key]}
+            for port in ports.split(", ")
+        }})
+
+    run = run_desk(
+        definition, variables=variables, store=isolated, registry=registry,
+        model_client=install(handler, max_tokens=None),
+        live_callback=lambda event: observations.append(event.model_dump_json()), record_usage=receipts.append,
+    )
+    assert "Evidence reviewed. Bearer [redacted]" in run.final_report
+    assert run.user_vars["market"] == "Bearer [redacted]"
+    assert run.user_vars["api_key"] == "[redacted]"
+    assert receipts and observations and credential not in str(receipts) + str(observations)
+    for path in isolated.run_dir(run.id).rglob("*"):
+        if path.is_file():
+            assert credential.encode() not in path.read_bytes(), path.name
+    assert "Desk tool failed (RuntimeError)" in caplog.text and credential not in caplog.text
+
+
+def test_undeclared_variables_are_rejected_before_creating_run(isolated, registry, mocked_transport):
+    """Reject an undeclared credential without creating a run or calling the model."""
+    install, _ = mocked_transport
+    credential = "synthetic-undeclared-marker"
+    with pytest.raises(runner_module.DeskInputError) as raised:
+        run_desk(
+            load_definition(f"builtin/{COMMITTEE}"), store=isolated, registry=registry,
+            variables={**COMMITTEE_VARIABLES, "api_key": credential},
+            model_client=install(lambda _: pytest.fail("Undeclared input reached the provider")),
+        )
+    assert raised.value.code == "desk_undeclared_user_vars"
+    assert credential not in str(raised.value)
+    assert isolated.list_runs() == []
 
 
 def test_collection_provider_request_stays_bounded_across_rounds(isolated, registry, mocked_transport, monkeypatch):
@@ -527,7 +650,7 @@ def test_debate_allocates_only_the_output_room_left_after_input(isolated, regist
 
     client = install(handler, max_tokens=None)
     execution = runner_module._Execution(
-        load_definition("builtin/investment_committee"), VARIABLES, isolated, registry, None, None, client,
+        load_definition("builtin/investment_committee"), COMMITTEE_VARIABLES, isolated, registry, None, None, client,
         DEFAULT_BUDGET_PROFILE, DEFAULT_REFETCH_LIMITS, None, None, True, None, None,
     )
     request = ModelRequest(
@@ -570,7 +693,7 @@ def review_request(isolated, registry, mocked_transport):
             for node in definition.nodes
         ))
         execution = runner_module._Execution(
-            graph, VARIABLES, isolated, registry, None, None, client, DEFAULT_BUDGET_PROFILE,
+            graph, COMMITTEE_VARIABLES, isolated, registry, None, None, client, DEFAULT_BUDGET_PROFILE,
             DEFAULT_REFETCH_LIMITS, None, None, True, None, None,
         )
         request = ModelRequest(
@@ -660,7 +783,7 @@ def test_calibrated_debate_repairs_invalid_citation_before_sealing(isolated, reg
         client.snapshot, provider="custom", model="deepseek-v4-1-flash-261017",
     ))
     execution = runner_module._Execution(
-        load_definition("builtin/investment_committee"), VARIABLES, isolated, registry, None, None, client,
+        load_definition("builtin/investment_committee"), COMMITTEE_VARIABLES, isolated, registry, None, None, client,
         DEFAULT_BUDGET_PROFILE, DEFAULT_REFETCH_LIMITS, None, None, True, None, None,
     )
     request = ModelRequest(
@@ -676,6 +799,40 @@ def test_calibrated_debate_repairs_invalid_citation_before_sealing(isolated, reg
     assert len(attempts) == response.used.requests == 2
     assert attempts[1][:-1] == attempts[0]
     assert "invalid" in attempts[1][-1]["content"]
+
+
+@pytest.mark.parametrize("node_id", ["independent_review", "chair_decision", "report"])
+def test_model_repairs_unauthorized_citation_before_publishing(node_id, isolated, registry, mocked_transport):
+    """Use the existing correction budget for a valid JSON response with an invalid citation."""
+    install, _ = mocked_transport
+    definition = load_definition(f"builtin/{COMMITTEE}")
+    node = next(node for node in definition.nodes if node.node_id == node_id)
+    (record,) = _records(("price", "DEMO", "close", 10, "USD"), frozenset({node_id}))
+    attempts = []
+
+    def handler(req):
+        attempts.append(json.loads(req.content)["messages"])
+        citation = "outside-the-projection" if len(attempts) == 1 else record.evidence_id
+        return _completion(content={"outputs": {
+            node.outputs[0].name: {"text": "Evidence reviewed.", "evidence_ids": [citation]},
+        }})
+
+    execution = runner_module._Execution(
+        definition, COMMITTEE_VARIABLES, isolated, registry, None, None, install(handler),
+        DEFAULT_BUDGET_PROFILE, DEFAULT_REFETCH_LIMITS, None, None, True, None, None,
+    )
+    response = execution._model(ModelRequest(
+        node=node, prompt="Use the permitted evidence.", tools=frozenset(), inputs={},
+        projection=EvidenceProjection(
+            snapshot_id="", version=0, as_of=execution.as_of, projection_hash="", records=(record,),
+        ),
+    ), monotonic() + 10)
+    assert response.outputs[node.outputs[0].name].evidence_ids == (record.evidence_id,)
+    assert len(attempts) == response.used.requests == 2
+    assert attempts[1][:-1] == attempts[0]
+    correction = attempts[1][-1]["content"]
+    assert "output cites evidence outside its projection" in correction
+    assert "outside-the-projection" not in correction
 
 
 def test_report_can_correct_one_invalid_response_with_its_existing_budget(isolated, registry, mocked_transport):

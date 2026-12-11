@@ -226,6 +226,34 @@ def test_live_research_reports_unroutable_needs_and_replays_quantlib(isolated, c
     assert json.loads(replay.stdout) == json.loads((compute / "metrics.json").read_text()) == 0.02
 
 
+def test_compute_receipt_hashes_redacted_output_and_rejects_credential_input(tmp_path, compute_registry, monkeypatch):
+    """Keep credentials out of the archived bytes, model result and authored files."""
+    credential = "synthetic-compute-marker"
+    run_dir = tmp_path / "run"
+
+    def calculate(_tool, **_kwargs):
+        return json.dumps({"ok": True, "result": {"value": 3, "access_token": credential}})
+
+    monkeypatch.setattr(QuantlibCallTool, "execute", calculate)
+    raw, result = _execute(
+        run_dir, "analyst", compute_registry, "quantlib_call",
+        {"action": "call", "module": "risk", "function": "historical_var"}, (), AS_OF,
+    )
+    assert credential not in raw
+    assert result.metrics == {"value": 3, "access_token": "[redacted]"}
+    receipt = json.loads((result.directory / "receipt.json").read_text())
+    metrics = (result.directory / "metrics.json").read_bytes()
+    assert credential.encode() not in metrics
+    assert receipt["outputs"]["metrics.json"] == sha256(metrics).hexdigest()
+
+    raw, result = _execute(
+        run_dir, "analyst", compute_registry, "write_file",
+        {"path": "config.json", "content": json.dumps({"api_key": credential})}, (), AS_OF,
+    )
+    assert result is None and "cannot contain credentials" in raw and credential not in raw
+    assert not any(p.name == "config.json" for p in run_dir.rglob("*"))
+
+
 @pytest.mark.parametrize("attempt", ["absolute", "traversal", "symlink", "pdf", "run_dir",
                                       "manifest_outside", "manifest_symlink", "idea_id", "artifact_id"])
 def test_compute_rejects_outside_paths_and_project_writes(tmp_path, compute_registry, monkeypatch, attempt):

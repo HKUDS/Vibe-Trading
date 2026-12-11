@@ -14,6 +14,8 @@ from tempfile import NamedTemporaryFile
 from threading import Lock
 from typing import Protocol
 
+from src.tools.redaction import RESULT_SINK, redact_payload, redact_text
+
 from .contracts import ArtifactRef, EvidenceKind, EvidenceProjection, EvidenceRecord, RefetchRequest, Snapshot
 
 
@@ -246,6 +248,7 @@ class FileEvidenceLedger:
         records: tuple[EvidenceRecord, ...],
         *,
         refetch: dict[str, str | None] | None = None,
+        citations: dict | None = None,
     ) -> Snapshot:
         batch: dict[str, dict] = {}
         for record in records:
@@ -254,10 +257,16 @@ class FileEvidenceLedger:
             evidence_id = record.evidence_id
             if not evidence_id or evidence_id in existing or evidence_id in batch:
                 raise ValueError(f"Invalid or duplicate ledger evidence ID {evidence_id!r}")
-            payload = _record_payload(record)
+            payload = json.loads(json.dumps(_record_payload(record), default=_json_value))
             if record.content_hash != _digest(payload):
                 raise ValueError(f"Evidence content hash mismatch for {evidence_id!r}")
-            batch[evidence_id] = {**payload, "content_hash": record.content_hash}
+            # Check the supplied seal before normalizing the persisted record.
+            safe = redact_payload(payload, sink=RESULT_SINK)
+            # IDs are graph links. A rewrite would break pinned references.
+            for key in ("evidence_id", "visibility", "parent_evidence_ids", "execution_receipt"):
+                if safe[key] != payload[key]:
+                    raise ValueError("Evidence contains an unsafe reference")
+            batch[evidence_id] = {**safe, "content_hash": _digest(safe)}
 
         entry = {
             "version": len(entries) + 1,
@@ -266,6 +275,8 @@ class FileEvidenceLedger:
         }
         if refetch is not None:
             entry["refetch"] = refetch
+        if citations is not None:
+            entry["citations"] = citations
         snapshot_id = _digest(entry)
         snapshot = Snapshot(
             snapshot_id=snapshot_id, version=entry["version"], evidence_ids=frozenset(existing.keys() | batch.keys()),
@@ -273,6 +284,30 @@ class FileEvidenceLedger:
         )
         self._write([*entries, {**entry, "snapshot_id": snapshot_id}])
         return snapshot
+
+    def _grant_citations(self, ref: ArtifactRef, evidence_ids: tuple[str, ...], *, node_id: str) -> Snapshot:
+        # Bindings supply only sealed artifacts. Check the producer at the
+        # artifact's original snapshot, including grants available at that time.
+        if ref.snapshot_id is None or self._node_grants.get(node_id) is not True:
+            raise PermissionError("Citation transfer is unavailable")
+        with self._publish_lock:
+            entries, records = self._load()
+            producer = self._project(entries, records, ref.snapshot_id, node_id=ref.node_id)
+            if not {record.evidence_id for record in producer.records}.issuperset(evidence_ids):
+                raise PermissionError("Artifact cites evidence outside the producer's projection")
+            head = entries[-1]["snapshot_id"]
+            if not evidence_ids:
+                return self._lookup_snapshot(entries, head)
+            source = f"cited_by:{ref.node_id}.{ref.port}"
+            if redact_text(source) != source:
+                raise ValueError("Citation source contains an unsafe reference")
+            grant = {
+                "source": source, "node_id": node_id, "producer_snapshot_id": ref.snapshot_id,
+                "artifact_hash": ref.content_hash, "evidence_ids": sorted(set(evidence_ids)),
+            }
+            if any(entry.get("citations") == grant for entry in entries):
+                return self._lookup_snapshot(entries, head)
+            return self._append(entries, records, (), citations=grant)
 
     def get_snapshot(self, snapshot_id: str | None = None) -> Snapshot:
         """Read a snapshot from verified, committed history.
@@ -320,6 +355,12 @@ class FileEvidenceLedger:
             PermissionError: If the node's current grant denies access.
             ValueError: If the stored ledger fails verification.
         """
+        entries, evidence = self._load()
+        return self._project(entries, evidence, snapshot_id, node_id=node_id)
+
+    def _project(
+        self, entries: list[dict], evidence: dict[str, EvidenceRecord], snapshot_id: str, *, node_id: str,
+    ) -> EvidenceProjection:
         try:
             granted = self._node_grants[node_id]
         except KeyError as exc:
@@ -327,8 +368,13 @@ class FileEvidenceLedger:
         if granted is not True:
             raise PermissionError(f"Ledger projection denied for {node_id!r}")
 
-        entries, evidence = self._load()
         snapshot = self._lookup_snapshot(entries, snapshot_id)
+        cited = {
+            evidence_id
+            for entry in islice(entries, snapshot.version)
+            if (grant := entry.get("citations")) is not None and grant["node_id"] == node_id
+            for evidence_id in grant["evidence_ids"]
+        }
         visible: dict[str, bool] = {}
 
         def can_read(evidence_id: str) -> bool:
@@ -339,7 +385,11 @@ class FileEvidenceLedger:
             record = evidence[evidence_id]
             # A cyclic dependency cannot establish the availability of any input.
             visible[evidence_id] = False
-            if node_id in record.visibility:
+            if evidence_id in cited:
+                # The producer already passed cutoff and input checks. Its
+                # cited computation can transfer without exposing its inputs.
+                visible[evidence_id] = True
+            elif node_id in record.visibility:
                 if record.kind is EvidenceKind.COMPUTATION:
                     visible[evidence_id] = record.execution_receipt is not None and all(
                         can_read(parent) and evidence[parent].kind is not EvidenceKind.FAILURE

@@ -85,6 +85,39 @@ def test_chain_and_records_survive_reopening(tmp_path, ledger):
         wrong_cutoff.get_snapshot()
 
 
+def test_publisher_seals_redacted_values_and_locator(ledger):
+    """Reopen evidence and verify that its digest covers the scrubbed bytes."""
+    credential = "synthetic-ledger-marker"
+    raw = _record(
+        "sealed", locator=f"fixture?api_key={credential}",
+        value={"nested": [{"password": credential, "detail": f"Bearer {credential}"}]},
+    )
+    snapshot = ledger.publish((raw,), parent_snapshot_id=None)
+    (record,) = ledger.project(snapshot.snapshot_id, node_id="role").records
+    assert record.value["nested"][0]["password"] == "[redacted]"
+    assert credential not in (ledger.run_dir / "ledger.json").read_text()
+    assert record.content_hash == evidence_content_hash(record)
+    assert record.content_hash != raw.content_hash
+
+
+def test_citation_must_have_been_visible_in_producers_pinned_snapshot(tmp_path):
+    """Reject unpublished-at-cutoff and producer-private citations as one atomic grant."""
+    ledger = FileEvidenceLedger(tmp_path, as_of=AS_OF, node_grants={"role": True, "reader": True})
+    permitted = _record("allowed")
+    future = _record("future", available_at=AS_OF + timedelta(days=1))
+    private = _record("private", visibility={"reader"})
+    first = ledger.publish((permitted, future, private), parent_snapshot_id=None)
+    ref = ArtifactRef(
+        node_id="role", port="result", locator="artifact.json", schema="result/v1",
+        revision=1, content_hash="artifact-seal", snapshot_id=first.snapshot_id,
+    )
+    for inaccessible in ("future", "private"):
+        with pytest.raises(PermissionError, match="producer's projection"):
+            ledger._grant_citations(ref, ("allowed", inaccessible), node_id="reader")
+    assert ledger.get_snapshot() == first
+    assert [record.evidence_id for record in ledger.project(first.snapshot_id, node_id="reader").records] == ["private"]
+
+
 @pytest.mark.parametrize("previous_head", [False, True])
 def test_process_crash_during_stage_leaves_published_history_intact(tmp_path, ledger, previous_head):
     """Leave partial bytes in the real staged file and reopen after a hard exit."""

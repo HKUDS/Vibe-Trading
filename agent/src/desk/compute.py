@@ -20,6 +20,8 @@ from src.tools.backtest_tool import BacktestTool
 from src.tools.quantlib_tool import QuantlibCallTool
 from src.tools.write_file_tool import WriteFileTool
 
+from src.tools.redaction import RESULT_SINK, redact_payload, redact_text, redact_tool_result
+
 from .contracts import EvidenceKind, EvidenceRecord
 from .ledger import _atomic_write_json, _digest
 
@@ -76,7 +78,7 @@ class _Computation:
 
 
 def _error(reason: str) -> str:
-    return json.dumps({"status": "error", "error": reason})
+    return json.dumps({"status": "error", "error": redact_text(reason)})
 
 
 def _local(root: Path, relative: str | Path) -> Path:
@@ -100,6 +102,7 @@ def _archive(directory: Path, files: Mapping[str, bytes]) -> dict[str, str]:
     for name, content in files.items():
         path = directory / name
         path.parent.mkdir(parents=True, exist_ok=True)
+        content = redact_tool_result(content.decode("utf-8"), preserve_format=True).encode("utf-8")
         path.write_bytes(content)
         hashes[name] = sha256(content).hexdigest()
     return hashes
@@ -112,7 +115,7 @@ def _receipt(
     directory = _local(root, f"receipts/{uuid4().hex}")
     directory.mkdir(parents=True, exist_ok=False)
     receipt = ComputeReceipt(
-        tool=tool, arguments_hash=_digest(arguments),
+        tool=tool, arguments_hash=_digest(redact_payload(arguments)),
         inputs=_archive(directory, {f"inputs/{name}": raw for name, raw in inputs.items()}),
         outputs=_archive(directory, outputs),
         started_at=started_at, finished_at=finished_at,
@@ -137,6 +140,10 @@ def _frozen_input_files(root: Path, manifest_path: Path) -> dict[str, bytes]:
         if sha256(raw).hexdigest() != entry["sha256"]:
             raise ValueError("Frozen input does not match its SHA-256 digest")
         inputs[str(path.relative_to(root))] = raw
+    for raw in inputs.values():
+        text = raw.decode("utf-8")
+        if redact_tool_result(text, preserve_format=True) != text:
+            raise ValueError("Desk compute inputs cannot contain credentials")
     return inputs
 
 
@@ -204,8 +211,16 @@ def _run_backtest(
 ) -> tuple[str, _Computation | None]:
     config_path = _local(root, _CONFIG)
     strategy_path = _local(root, _STRATEGY)
-    config = json.loads(config_path.read_bytes())
+    authored_bytes = config_path.read_bytes()
+    authored_config = authored_bytes.decode("utf-8")
+    config = json.loads(authored_config)
     strategy = strategy_path.read_bytes()
+    strategy_text = strategy.decode("utf-8")
+    if (
+        redact_tool_result(authored_config, preserve_format=True) != authored_config
+        or redact_text(strategy_text) != strategy_text
+    ):
+        raise ValueError("Desk compute inputs cannot contain credentials")
     if {"idea_id", "artifact_id"} & config.keys():
         raise ValueError("Desk backtests cannot write to the project library")
     # The engine's frozen branch consumes the local manifest and disables live
@@ -225,7 +240,6 @@ def _run_backtest(
 
     # Use a temporary effective config because the shared loader resolves its
     # manifest against subprocess CWD. Preserve the authored config for retries.
-    authored_config = config_path.read_bytes()
     config["frozen_data_manifest"] = str(manifest)
     for name in _BACKTEST_OUTPUTS:
         _local(root, name).unlink(missing_ok=True)
@@ -235,17 +249,17 @@ def _run_backtest(
     roots = replace(registry.policy.file_roots, runs=str(root), confined_writes=root)
     started = datetime.now(timezone.utc)
     try:
-        result = json.loads(BacktestTool(roots=roots).execute(**arguments))
+        result = json.loads(redact_tool_result(BacktestTool(roots=roots).execute(**arguments)))
     finally:
         finished = datetime.now(timezone.utc)
         _local(root, _CONFIG)
-        config_path.write_bytes(authored_config)
+        config_path.write_bytes(authored_bytes)
     _check_tree(root)
     outputs = {}
     metrics = None
     if result["status"] == "ok":
         outputs = {str(name): _local(root, name).read_bytes() for name in _BACKTEST_OUTPUTS}
-        metrics = json.loads(outputs["run_card.json"])["metrics"]
+        metrics = redact_payload(json.loads(outputs["run_card.json"])["metrics"], sink=RESULT_SINK)
         outputs["metrics.json"] = json.dumps(metrics, allow_nan=False, indent=2).encode("utf-8")
         outputs["compute.py"] = strategy
     directory = _receipt(root, "backtest", arguments, started, finished, result, inputs, outputs)
@@ -259,9 +273,11 @@ def _run_quantlib(
 ) -> tuple[str, _Computation | None]:
     if _contains_file_reference(arguments):
         raise ValueError("Use inline values from visible evidence for Desk calculations")
+    if redact_payload(arguments) != arguments:
+        raise ValueError("Desk compute inputs cannot contain credentials")
     tool = QuantlibCallTool(roots=replace(registry.policy.file_roots, confined_writes=root))
     started = datetime.now(timezone.utc)
-    result = json.loads(tool.execute(**arguments))
+    result = json.loads(redact_tool_result(tool.execute(**arguments)))
     finished = datetime.now(timezone.utc)
     if arguments.get("action") != "call":
         return json.dumps(result), None
@@ -307,6 +323,8 @@ def _execute(
             _local(root, path)
             if Path(path) not in (_CONFIG, _STRATEGY) or not isinstance(content, str):
                 raise ValueError("Only config.json and code/signal_engine.py can be written")
+            if redact_tool_result(content, preserve_format=True) != content:
+                raise ValueError("Desk compute inputs cannot contain credentials")
             roots = replace(registry.policy.file_roots, runs=str(root), confined_writes=root)
             raw = WriteFileTool(roots=roots).execute(path=path, content=content, run_dir=str(root))
             return raw, None

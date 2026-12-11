@@ -55,6 +55,7 @@ AS_OF = datetime.fromisoformat(FIXTURE["as_of"])
 COMMITTEE = "investment_committee"
 EQUITY = "equity_research_team"
 VARIABLES = {"market": "DEMO-MARKET", "target": "DEMO", "goal": "Find candidates"}
+COMMITTEE_VARIABLES = {key: VARIABLES[key] for key in ("market", "target")}
 DEFERRED = "stock.candidate_statements"
 FORBIDDEN = frozenset({"trading_positions", "trading_place_order", "write_file", "bash", "spawn_agent", "backtest"})
 MARKERS = {side: f"private-{side.value}-opening" for side in DebateSide}
@@ -195,7 +196,7 @@ class Scripts:
                 })
             case "stock":
                 assert request.inputs["sector_context"][0].text == "Semiconductors"
-                if request.projection.version == 1:
+                if not any(record.evidence_id == "fixture-candidate-sales" for record in request.projection.records):
                     return _response(refetch=RefetchRequest(
                         node_id="stock", need_id=DEFERRED, port="snapshot", reason="Check the selected sector member.",
                         selector=RefetchSelector(subjects=("DEMO-A",), fields=("revenue",), limit=1),
@@ -245,8 +246,9 @@ def _setup(template, store):
 
 
 def _run(definition, scripts, registry, **kwargs):
+    variables = {spec.name: VARIABLES[spec.name] for spec in definition.variables if spec.name in VARIABLES}
     return run_desk(
-        definition, variables=VARIABLES, store=scripts.store, registry=registry, initial_fetch=scripts.initial,
+        definition, variables=variables, store=scripts.store, registry=registry, initial_fetch=scripts.initial,
         refetch_fetch=scripts.late, model_client=scripts, **kwargs,
     )
 
@@ -296,7 +298,8 @@ def test_real_templates_deliver_cited_markdown_and_swarm_reads(template, isolate
         assert len(saved["debate"]["rounds"][1]["rebuttals"]) == 2
     else:
         stock = [call for call in scripts.calls if call.node.node_id == "stock"]
-        assert [call.projection.version for call in stock] == [1, 2]
+        initial, refetched = [call.projection for call in stock]
+        assert refetched.version == initial.version + 1
         assert stock[0].projection.snapshot_id == ledger.get_snapshot(stock[-1].projection.snapshot_id).parent_snapshot_id
         assert len(scripts.late_calls) == 1
         assert "[evidence:fixture-candidate-sales]" in report
@@ -368,6 +371,7 @@ def test_compute_declaration_and_platform_boundary(isolated, registry):
     """Only a role declaring compute receives the registered quantlib tool."""
     definition = replace(compile_definition({
         "definition_id": "builtin/valuation_probe", "revision": 1,
+        "variables": [{"name": "market", "value_type": "string", "required": True}],
         "nodes": [
             {"node_id": "collect", "kind": "collect", "outputs": [{"name": "snapshot", "schema": "snapshot/v1"}]},
             {"node_id": "valuation", "kind": "role", "role_ref": {"role_id": "builtin/valuation"}, "mode": "multimodel"},
@@ -410,7 +414,8 @@ def test_methods_append_in_real_prompt_with_and_without_mode(isolated, registry)
     assert all(skill in request.prompt for skill in mode.skills)
     assert not re.search(r"\bswarm\b|final\s+layer|upstream\s+worker|task\s+schedul", request.prompt, re.I)
     without_mode = build_prompt(
-        replace(request.node, mode=None), card, None, variables=VARIABLES,
+        replace(request.node, mode=None), card, None,
+        variables={spec.name: VARIABLES[spec.name] for spec in definition.variables},
         projection=request.projection, inputs=request.inputs,
     )
     assert all(method in without_mode for method in card.methods)
@@ -426,7 +431,8 @@ def test_methods_append_in_real_prompt_with_and_without_mode(isolated, registry)
     )
     node = next(node for node in migrated.nodes if node.node_id == "macro")
     prompt = build_prompt(
-        node, card, mode, variables=VARIABLES, projection=request.projection, inputs=request.inputs,
+        node, card, mode, variables={spec.name: VARIABLES[spec.name] for spec in definition.variables},
+        projection=request.projection, inputs=request.inputs,
     )
     section = f"## Migrated step instructions (from legacy_equity.yaml)\n{instructions}"
     assert prompt.index(card.methods[-1]) < prompt.index(section)
@@ -517,6 +523,54 @@ def test_disk_handoff_rejects_changed_output(isolated, registry, monkeypatch):
     assert "Invalid replacement" not in run.final_report
 
 
+def test_bound_opening_grants_only_cited_evidence_after_seal(isolated, registry):
+    """Carry a private cited price through review to chair without sharing its neighbor."""
+    definition, scripts = _setup(COMMITTEE, isolated)
+    original = scripts.initial
+
+    def initial(need, variables, as_of, tools):
+        if need.data_surface != "security.price_history":
+            return original(need, variables, as_of, tools)
+        readers = frozenset({"bull_bear_debate"})
+        return (
+            *_records(FIXTURE["initial"][need.data_surface], readers),
+            *_records(("uncited-private", "DEMO", "extra observation", 23, None), readers),
+        )
+
+    scripts.initial = initial
+    run = _run(definition, scripts, registry)
+    assert run.status is RunStatus.completed, run.final_report
+    debate_id, review_id, chair_id = "bull_bear_debate", "independent_review", "chair_decision"
+    first_opening = next(call for call in scripts.calls if call.side is not None and call.round_number == 1)
+    review = next(call for call in scripts.calls if call.node.node_id == review_id)
+    chair = next(call for call in scripts.calls if call.node.node_id == chair_id)
+    desk = isolated.run_dir(run.id) / "desk"
+    ledger = FileEvidenceLedger(desk, as_of=AS_OF, node_grants=dict.fromkeys((debate_id, review_id, chair_id), True))
+    assert {"fixture-close", "uncited-private"} <= {row.evidence_id for row in first_opening.projection.records}
+    assert not {"fixture-close", "uncited-private"} & {
+        row.evidence_id for row in ledger.project(first_opening.projection.snapshot_id, node_id=review_id).records
+    }
+    for call in (review, chair):
+        records = {record.evidence_id: record for record in call.projection.records}
+        assert "fixture-close" in records
+        assert "uncited-private" not in records
+        assert records["fixture-close"].visibility == {debate_id}
+    grants = [
+        entry["citations"] for entry in json.loads((desk / "ledger.json").read_text())["snapshots"]
+        if "citations" in entry
+    ]
+    assert any(
+        grant["source"] == f"cited_by:{debate_id}.blind_openings" and grant["node_id"] == review_id
+        and grant["evidence_ids"] == ["fixture-close"]
+        for grant in grants
+    )
+    assert any(
+        grant["source"] == f"cited_by:{review_id}.review_verdict" and grant["node_id"] == chair_id
+        and grant["evidence_ids"] == ["fixture-close"]
+        for grant in grants
+    )
+
+
 def test_cancel_pending_refetch_does_not_publish_late_evidence(isolated, registry, monkeypatch):
     """Seal the refetch ticket before a cancelled run becomes terminal."""
     from src.desk.refetch import RefetchController
@@ -544,14 +598,15 @@ def test_cancel_pending_refetch_does_not_publish_late_evidence(isolated, registr
         try:
             assert entered.wait(5)
             (active,) = isolated.list_runs()
+            root = isolated.run_dir(active.id)
+            ledger = FileEvidenceLedger(root / "desk", as_of=AS_OF, node_grants={"stock": True})
+            pinned = ledger.get_snapshot()
             assert isolated.request_cancel(active.id)
             run = future.result(timeout=5)
             assert run.status is RunStatus.cancelled
-            root = isolated.run_dir(run.id)
             before = _bytes_and_mtime(root)
             assert not (root / "report.md").exists()
-            ledger = FileEvidenceLedger(root / "desk", as_of=AS_OF, node_grants={"stock": True})
-            assert ledger.get_snapshot().version == 1
+            assert ledger.get_snapshot() == pinned
             (ticket,) = json.loads((root / "desk" / "refetch.json").read_text())["submissions"]
             assert ticket["ticket"]["status"] == "failed"
             assert ticket["ticket"]["reason"] == "Refetch stopped"

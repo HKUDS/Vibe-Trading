@@ -83,6 +83,34 @@ def _settle(controller, request):
     return controller.wait(controller.submit(request).ticket_id, timeout=5)
 
 
+def test_market_normalization_reserves_the_pinned_last_bar_for_each_symbol():
+    """Keep real sampler output within a selector's total row allowance."""
+    from src.market_data import cap_rows
+
+    selector = _request(
+        subjects=("A", "B"), start=AS_OF - timedelta(days=10), end=AS_OF, limit=6,
+    ).selector
+    arguments = {"codes": [" B ", "A"], "start_date": "2026-11-30", "end_date": "2026-12-10"}
+    args = refetch_module._scoped_arguments("get_market_data", arguments, selector)
+    assert args == {**arguments, "codes": ["A", "B"], "interval": "1D", "max_rows": 2}
+    # Four rows with a cap of two exercise cap_rows' final-bar exception.
+    sample = cap_rows(list(range(4)), args["max_rows"])
+    assert sample["returned"] == 3 and len(args["codes"]) * len(sample["data"]) == selector.limit
+
+
+def test_fred_normalizes_series_and_applies_bounded_observation_limit():
+    """Use the FRED adapter's limit parameter, including when the model omits it."""
+    selector = _request(
+        subjects=("CPIAUCSL",), start=AS_OF - timedelta(days=10), end=AS_OF, limit=4,
+    ).selector
+    arguments = {"series_id": " cpiaucsl ", "start_date": "2026-11-30", "end_date": "2026-12-10"}
+    assert refetch_module._scoped_arguments("get_macro_series", arguments, selector) == {
+        **arguments, "series_id": "CPIAUCSL", "limit": 4,
+    }
+    with pytest.raises(ValueError, match="authorized refetch scope"):
+        refetch_module._scoped_arguments("get_macro_series", {**arguments, "limit": 5}, selector)
+
+
 def test_default_refetch_limits():
     """Pin the fleet's default admission and dispatch limits."""
     limits = DEFAULT_REFETCH_LIMITS
