@@ -24,11 +24,11 @@ function Run({ id }: { id: string }) {
   const [cancelling, setCancelling] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const encodedId = encodeURIComponent(id);
+  const running = status !== undefined && isActive(status);
 
   useEffect(() => {
     let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
+    async function load() {
       try {
         const run = await api.getSwarmRun(encodedId);
         if (!active) return;
@@ -40,9 +40,7 @@ function Run({ id }: { id: string }) {
         if (!next) return;
         setError("");
         setStatus(mergeSwarmRunRoster(next, run));
-        if (isActive(next)) {
-          timer = setTimeout(poll, 1800);
-        } else if (next.finalReport) {
+        if (!isActive(next) && next.finalReport) {
           try {
             const data = await api.desk.debates(id);
             if (active) {
@@ -57,9 +55,52 @@ function Run({ id }: { id: string }) {
         if (active) setError((error as Error).message);
       }
     }
-    void poll();
-    return () => { active = false; clearTimeout(timer); };
+    void load();
+    return () => { active = false; };
   }, [encodedId, id, refresh, t]);
+
+  useEffect(() => {
+    if (!running) return;
+    let active = true;
+    let stream: EventSource | undefined;
+    let retry: ReturnType<typeof setTimeout>;
+    let lastIndex = 0;
+    const reload = () => { if (active) setRefresh((value) => value + 1); };
+    const update = (event: MessageEvent) => {
+      lastIndex = Number(event.lastEventId) || lastIndex;
+      reload();
+    };
+    const reconnect = () => {
+      if (!active) return;
+      stream?.close();
+      stream = undefined;
+      clearTimeout(retry);
+      retry = setTimeout(() => {
+        reload();
+        void connect();
+      }, 1800);
+    };
+    async function connect() {
+      try {
+        const url = await api.swarmSseUrl(encodedId, lastIndex);
+        if (!active) return;
+        stream = new EventSource(url);
+        for (const name of ["run_started", "task_started", "task_completed", "task_failed", "task_cancelled"]) {
+          stream.addEventListener(name, update);
+        }
+        stream.addEventListener("done", () => {
+          // The backend emits done after it can read the terminal snapshot.
+          stream?.close();
+          reload();
+        });
+        stream.onerror = reconnect;
+      } catch {
+        if (active) reconnect();
+      }
+    }
+    void connect();
+    return () => { active = false; stream?.close(); clearTimeout(retry); };
+  }, [encodedId, running]);
 
   async function cancel() {
     setCancelling(true);

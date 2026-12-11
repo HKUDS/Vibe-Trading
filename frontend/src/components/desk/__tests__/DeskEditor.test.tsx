@@ -195,3 +195,32 @@ it("lays out fan-in by longest dependency path and preserves manually positioned
   expect(positions.get("collect")!.x + deskNodeSize.width).toBeLessThan(positions.get("auto")!.x);
   expect(positions.get("auto")!.x + deskNodeSize.width).toBeLessThan(positions.get("report")!.x);
 });
+
+it("auto arranges every stored position, restores it on discard, and saves without coordinates", async () => {
+  vi.useFakeTimers();
+  try {
+    renderEditor();
+    const coords = () => ["Collect data", "Report"].map((label) =>
+      screen.getByTitle(label).style.getPropertyValue("--node-inline"),
+    );
+    const original = coords();
+    const arrange = screen.getByRole("button", { name: "Auto arrange" });
+    fireEvent.click(arrange);
+    const arranged = coords();
+    expect(arranged).not.toEqual(original);
+    expect(parseInt(arranged[1])).toBeGreaterThan(parseInt(arranged[0]) + deskNodeSize.width);
+    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+    expect(coords()).toEqual(original);
+    expect(desk.save).not.toHaveBeenCalled();
+
+    fireEvent.click(arrange);
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save workflow" })));
+    const { nodes, edges } = desk.save.mock.calls[0][0] as DeskDefinition;
+    expect(nodes.every((node) => !("position" in node))).toBe(true);
+    expect(edges).toEqual(definition.edges);
+    expect(coords()).toEqual(arranged);
+  } finally {
+    vi.useRealTimers();
+  }
+});

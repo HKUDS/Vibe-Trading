@@ -23,7 +23,7 @@
     "data": "取数需求",
     "required": "必需",
     "run": "运行研究台",
-    "launchUnavailable": "当前还无法从此页面启动研究台运行。",
+    "launching": "正在启动研究台…",
     "copyName": "副本 ID（英文、数字、_ 或 -）",
     "copy": "复制模板",
     "edit": "打开编辑器",
@@ -38,6 +38,7 @@
     "library": "角色库",
     "addRole": "加入{{role}}",
     "canvas": "流程画布",
+    "autoArrange": "自动整理",
     "moveHint": "聚焦步骤后，用 Shift + 方向键移动。",
     "disconnected": "请把这些步骤接入取数到报告的路径：{{nodes}}",
     "checking": "正在校验流程…",
@@ -114,92 +115,92 @@
     },
     "templateCatalog": {
       "commodity_research_team": {
-        "title": "Commodity Research Team",
-        "description": "Compare supply, demand and inventories to assess the commodity cycle."
+        "title": "大宗商品研究团队",
+        "description": "分别评估商品供给、需求与供需平衡，研判商品周期。"
       },
       "convertible_bond_team": {
-        "title": "Convertible Bond Research Team",
-        "description": "Assess bond floors, equity upside and embedded options in convertible bonds."
+        "title": "可转债研究团队",
+        "description": "结合信用与债底、正股研究和嵌入期权分析，设计并回测可转债策略。"
       },
       "credit_research_team": {
-        "title": "Fixed Income Credit Research Team",
-        "description": "Combine issuer credit quality, interest rates and sector spreads to assess bonds."
+        "title": "固收信用研究团队",
+        "description": "评估发行人信用与行业利差，结合利率与收益率曲线分析回测固收策略。"
       },
       "crypto_research_lab": {
-        "title": "Crypto Asset Research Lab",
-        "description": "Compare on-chain activity, DeFi protocols and crypto market signals."
+        "title": "加密资产研究实验室",
+        "description": "汇总链上与加密市场、DeFi 协议和加密衍生品情绪的研究，由主席综合研判。"
       },
       "crypto_trading_desk": {
-        "title": "Crypto Trading & Risk Desk",
-        "description": "Assess funding rates, liquidations, on-chain flows and execution risk."
+        "title": "加密交易与风控台",
+        "description": "结合资金费率、清算与市场微观结构、稳定币链上流向，由主席综合评估风险。"
       },
       "derivatives_strategy_desk": {
-        "title": "Derivatives Strategy Desk",
-        "description": "Use volatility and Greeks to design and assess options strategies."
+        "title": "衍生品策略台",
+        "description": "根据波动率设计期权策略，并复核希腊字母（Greeks）敞口。"
       },
       "earnings_research_desk": {
-        "title": "Earnings Research Desk",
-        "description": "Analyze company results, estimate revisions and options activity around earnings."
+        "title": "财报研究台",
+        "description": "结合财报与盈利质量、盈利预期修正及财报事件的期权分析，由主席综合研判。"
       },
       "equity_research_team": {
         "title": "权益研究团队",
         "description": "Connect macro conditions, sector trends and company fundamentals in one report."
       },
       "etf_allocation_desk": {
-        "title": "ETF Allocation Desk",
-        "description": "Screen ETFs, set macro allocations and risk budgets, then backtest portfolio weights."
+        "title": "ETF 配置台",
+        "description": "筛选 ETF，结合宏观分析和组合风险测算制定配置方案。"
       },
       "event_driven_task_force": {
-        "title": "Event-Driven Task Force",
-        "description": "Identify market events, analyze their impact and test a response strategy."
+        "title": "事件驱动研究组",
+        "description": "识别市场事件，测算其冲击，再设计并回测事件策略。"
       },
       "factor_research_committee": {
-        "title": "Factor Research Committee",
-        "description": "Find and validate candidate factors, combine them and review the backtest."
+        "title": "因子研究委员会",
+        "description": "发现、验证并组合候选因子，再由独立风控复核回测偏差。"
       },
       "fund_selection_panel": {
-        "title": "Fund Selection Panel",
-        "description": "Screen funds, attribute performance and optimize a fund-of-funds portfolio."
+        "title": "基金筛选评审组",
+        "description": "筛选主动基金，做绩效归因，再构建基金组合。"
       },
       "fundamental_research_team": {
-        "title": "Fundamental Deep Research Team",
-        "description": "Combine financial statements, valuation and business quality in a buy-side report."
+        "title": "深度基本面研究团队",
+        "description": "综合财报与盈利质量、多方法估值和企业质量，开展基本面研究。"
       },
       "geopolitical_war_room": {
-        "title": "Geopolitical Risk War Room",
-        "description": "Trace geopolitical shocks through energy and supply chains to portfolio exposures."
+        "title": "地缘政治风险研判组",
+        "description": "跟踪地缘危机、能源供需冲击和供应链影响，由主席汇总研判。"
       },
       "global_allocation_committee": {
-        "title": "Global Allocation Committee",
-        "description": "Compare mainland Chinese, Hong Kong and US equities and crypto to inform allocation and rebalancing."
+        "title": "全球配置委员会",
+        "description": "结合 A 股、美股和港股研究及加密市场扫描，制定跨资产配置方案。"
       },
       "global_equities_desk": {
-        "title": "Global Equities Research Desk",
-        "description": "Compare fundamentals, earnings and capital flows across equity markets."
+        "title": "全球股票研究台",
+        "description": "结合 A 股、美股和港股筛选，并参考加密市场扫描，研究全球股票组合。"
       },
       "investment_committee": {
         "title": "投资委员会",
         "description": "Debate the bull and bear cases, review risk and deliver a portfolio manager’s decision."
       },
       "macro_rates_fx_desk": {
-        "title": "Macro, Rates & FX Desk",
-        "description": "Connect central bank policy, yield curves, currencies and inflation to asset allocation."
+        "title": "宏观利率与外汇研究台",
+        "description": "综合全球利率、外汇及商品周期的通胀信号，制定宏观配置方案。"
       },
       "macro_strategy_forum": {
-        "title": "Macro Strategy Forum",
-        "description": "Combine global, domestic and policy perspectives to assess cross-asset scenarios."
+        "title": "宏观策略研讨组",
+        "description": "结合全球与国内宏观分析及政策研判，由主席汇总宏观策略判断。"
       },
       "ml_quant_lab": {
-        "title": "Machine Learning Quant Lab",
-        "description": "Develop features and models, then validate them out of sample."
+        "title": "机器学习量化实验室",
+        "description": "设计量化特征和模型训练流程，再做样本外策略回测。"
       },
       "pairs_research_lab": {
-        "title": "Pairs Trading Research Lab",
-        "description": "Screen correlations, test cointegration and check two-leg execution."
+        "title": "配对交易研究实验室",
+        "description": "从相关性和协整筛选配对，回测策略并复核双腿执行摩擦。"
       },
       "portfolio_review_board": {
-        "title": "Portfolio Review Board",
-        "description": "Review performance attribution, risk and execution quality to inform rebalancing."
+        "title": "组合复盘委员会",
+        "description": "汇总绩效归因、持仓风险测算和交易执行复盘，由主席作出组合判断。"
       },
       "quant_strategy_desk": {
         "title": "量化策略工作台",
@@ -210,28 +211,28 @@
         "description": "Collect observations, run the requested calculations and report the results with their methods."
       },
       "risk_committee": {
-        "title": "Risk Committee",
-        "description": "Review drawdowns, tail risk and market regimes before signing off."
+        "title": "风险委员会",
+        "description": "分别测算回撤、尾部风险和不同市场状态下的风险，再汇总组合风险。"
       },
       "sector_rotation_team": {
-        "title": "Sector Rotation Research Team",
-        "description": "Combine economic cycles, sector conditions and flows to test a rotation strategy."
+        "title": "行业轮动研究团队",
+        "description": "结合宏观周期、行业景气和资金流向，设计并回测行业轮动策略。"
       },
       "sentiment_intelligence_team": {
-        "title": "Market Sentiment Intelligence Unit",
-        "description": "Combine news, social sentiment and capital flows to assess sentiment and reversal signals."
+        "title": "市场情绪研究组",
+        "description": "汇总新闻、社群和资金流向，研判市场综合情绪。"
       },
       "social_alpha_team": {
-        "title": "Social Media Alternative Data Team",
-        "description": "Compare signals from X, Telegram and Reddit to test social sentiment as a factor."
+        "title": "社交媒体另类数据团队",
+        "description": "比较 X、Telegram 和 Reddit 的社群信号，检验社交情绪因子。"
       },
       "statistical_arbitrage_desk": {
-        "title": "Statistical Arbitrage Desk",
-        "description": "Screen pairs, study market microstructure and review strategy risks."
+        "title": "统计套利研究台",
+        "description": "用统计模型筛选机会，评估微观结构与执行成本，再回测策略并由独立风控复核。"
       },
       "technical_analysis_panel": {
-        "title": "Technical Analysis Panel",
-        "description": "Compare classical chart analysis, Ichimoku, harmonic patterns, Elliott Wave and SMC."
+        "title": "技术分析评审组",
+        "description": "对照经典形态与量价、一目均衡、谐波、波浪和 SMC 分析，由主席汇总判断。"
       },
       "value_investing_committee": {
         "title": "价值投资委员会",

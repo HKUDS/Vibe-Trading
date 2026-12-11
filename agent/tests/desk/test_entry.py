@@ -23,7 +23,7 @@ from src.providers.session_context import current_llm_session_id
 from src.swarm.models import RunStatus
 from src.swarm.runtime import SwarmRuntime
 
-from .test_e2e import COMMITTEE, EQUITY, VARIABLES, _setup
+from .test_e2e import AS_OF, COMMITTEE, EQUITY, VARIABLES, _setup
 from .test_e2e import isolated as isolated
 from .test_e2e import registry as registry
 
@@ -142,6 +142,102 @@ def test_rest_start_and_read_card(offline_entry, isolated, toggles):
         assert detail["final_report"] == run.final_report and detail["status"] == "completed"
         for card in (detail, summary):
             assert card["kind"] == "desk" and card["preview"] is True
+
+
+@pytest.mark.parametrize("copy", [False, True], ids=["builtin", "user"])
+def test_rest_explicit_start_uses_desk_and_streams_run(copy, toggles, isolated, registry, monkeypatch):
+    """Load real Desk definitions and run them offline with classic selected for compatibility calls."""
+    config, _ = toggles
+    config.write_text("families: {}\npreview: false\nrollback_to_classic: false\n", encoding="utf-8")
+    monkeypatch.setenv("VIBE_TRADING_DESK_FAMILIES", "unused by explicit launches")
+    definition, scripts = _setup(COMMITTEE, isolated)
+    runtime = SwarmRuntime(store=isolated, policy=registry.policy)
+    monkeypatch.setattr(swarm_routes, "_swarm_runtime", runtime)
+    monkeypatch.setattr(runtime, "start_run", lambda *args, **kwargs: pytest.fail("Reached the classic runtime"))
+
+    def initial(need, variables, cutoff, tools):
+        assert cutoff > AS_OF
+        return scripts.initial(need, variables, AS_OF, tools)
+
+    monkeypatch.setattr(entry, "start_desk_run", partial(
+        entry.start_desk_run, registry=registry, model_client=scripts, initial_fetch=initial,
+    ))
+    with TestClient(api_server.app, client=("127.0.0.1", 50000)) as client:
+        definition_id = definition.definition_id
+        if copy:
+            response = client.post("/api/desk/definitions/copy", params={
+                "source_id": definition_id, "definition_id": "user/launch",
+            })
+            assert response.status_code == 201, response.text
+            response = client.put("/api/desk/definitions/user/launch", json=response.json())
+            assert response.status_code == 200, response.text
+            definition_id = "user/launch"
+        plan = client.get("/api/desk/plan", params={"definition_id": definition_id}).json()
+        response = client.post("/swarm/runs", json={
+            "definition_id": definition_id,
+            "revision": plan["revision"],
+            "as_of": "",
+            "preset_name": "unused-classic-preset",
+            "user_vars": VARIABLES,
+        })
+        assert response.status_code == 200, response.text
+        started = response.json()
+        assert started == {"id": started["id"], "status": "pending", "preset_name": definition_id}
+        run = _wait_for_terminal(isolated, started["id"])
+        assert run.kind == "desk" and run.status is RunStatus.completed and run.final_report
+        run_dir = isolated.run_dir(run.id)
+        compiled = json.loads((run_dir / "desk" / "definition.json").read_text())
+        assert compiled["definition_id"] == definition_id and compiled["revision"] == plan["revision"]
+        detail = client.get(f"/swarm/runs/{run.id}").json()
+        assert detail["preview"] is False
+        events = client.get(f"/swarm/runs/{run.id}/events").text
+        assert "event: task_started" in events and "event: task_completed" in events
+        assert 'event: done\ndata: {"status": "completed"}' in events
+
+
+@pytest.mark.parametrize(("options", "rollback", "status", "message"), [
+    ({}, True, 400, "rollback_to_classic"),
+    ({"revision": 999}, False, 409, "revision changed"),
+    ({"as_of": AS_OF.isoformat()}, False, 400, "require frozen collectors"),
+    ({"revision": True}, False, 400, "positive integer"),
+    ({"definition_id": EQUITY}, False, 400, "Expected a builtin/<id> or user/<id>"),
+])
+def test_rest_explicit_start_rejects_before_launch(toggles, isolated, registry, monkeypatch,
+                                                  options, rollback, status, message):
+    """A rejected launch reaches neither classic execution nor the Desk tool registry."""
+    config, _ = toggles
+    config.write_text(
+        f"families: {{}}\npreview: true\nrollback_to_classic: {str(rollback).lower()}\n", encoding="utf-8",
+    )
+    runtime = SwarmRuntime(store=isolated, policy=registry.policy)
+    monkeypatch.setattr(swarm_routes, "_swarm_runtime", runtime)
+    monkeypatch.setattr(runtime, "start_run", lambda *args, **kwargs: pytest.fail("Reached the classic runtime"))
+    monkeypatch.setattr("src.tools.build_swarm_registry", lambda *args, **kwargs: pytest.fail("Built a tool registry"))
+    with TestClient(api_server.app, client=("127.0.0.1", 50000)) as client:
+        response = client.post("/swarm/runs", json={
+            "definition_id": f"builtin/{EQUITY}", "user_vars": VARIABLES, **options,
+        })
+    assert response.status_code == status, response.text
+    assert message in response.json()["detail"]
+    assert isolated.list_runs() == []
+
+
+def test_rest_legacy_start_keeps_classic_payload(toggles, isolated, registry, monkeypatch):
+    """Requests from existing clients still send the original arguments to classic Swarm."""
+    config, _ = toggles
+    config.write_text("families: {权益与事件: classic}\npreview: true\nrollback_to_classic: false\n", encoding="utf-8")
+    runtime = SwarmRuntime(store=isolated, policy=registry.policy)
+    monkeypatch.setattr(swarm_routes, "_swarm_runtime", runtime)
+
+    def classic(preset, user_vars, *, include_shell_tools):
+        assert preset == EQUITY and user_vars == VARIABLES and include_shell_tools is False
+        return SimpleNamespace(id="classic-run", status=RunStatus.pending, preset_name=preset)
+
+    monkeypatch.setattr(runtime, "start_run", classic)
+    with TestClient(api_server.app, client=("127.0.0.1", 50000)) as client:
+        response = client.post("/swarm/runs", json={"preset_name": EQUITY, "user_vars": VARIABLES})
+    assert response.status_code == 200
+    assert response.json() == {"id": "classic-run", "status": "pending", "preset_name": EQUITY}
 
 
 def test_cli_slash_run_uses_desk(offline_entry, isolated):

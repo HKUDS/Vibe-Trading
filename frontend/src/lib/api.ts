@@ -1038,6 +1038,10 @@ export const api = {
       if (asOf) params.set("as_of", asOf);
       return request<DeskPlan>(`/api/desk/plan?${params}`);
     },
+    launch: (body: { definition_id: string; revision: number; as_of?: string; user_vars: Record<string, string> }) =>
+      request<{ id: string; status: string }>("/swarm/runs", {
+        method: "POST", body: JSON.stringify(body),
+      }),
     runs: () => request<DeskRunSummary[]>("/api/desk/runs"),
     evidence: (id: string, nodeId?: string, snapshotId?: string) => {
       const params = new URLSearchParams();
@@ -1067,7 +1071,10 @@ export const api = {
     }),
   listSwarmRuns: () => request<SwarmRunSummary[]>("/swarm/runs"),
   getSwarmRun: (id: string) => request<Record<string, unknown>>(`/swarm/runs/${id}`),
-  swarmSseUrl: (id: string) => withAuthTicket(`${BASE}/swarm/runs/${id}/events`),
+  swarmSseUrl: (id: string, lastIndex = 0) => {
+    const url = `${BASE}/swarm/runs/${id}/events`;
+    return withAuthTicket(lastIndex ? appendQueryParam(url, "last_index", String(lastIndex)) : url);
+  },
   cancelSwarmRun: (id: string) =>
     request<{ status: string }>(`/swarm/runs/${id}/cancel`, { method: "POST" }),
   retrySwarmRun: (id: string, resume = false) =>

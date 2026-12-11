@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { STATUS_TRANSLATION_KEYS } from "@/lib/swarmI18n";
@@ -12,6 +12,7 @@ function definitionName(id: string): string {
 
 export function Desk() {
   const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
   const [query, setQuery] = useSearchParams();
   const selected = query.get("definition") ?? "";
   const [catalog, setCatalog] = useState<DeskCatalog>();
@@ -21,11 +22,14 @@ export function Desk() {
   const [plan, setPlan] = useState<DeskPlan>();
   const [planError, setPlanError] = useState("");
   const [copyError, setCopyError] = useState("");
+  const [launchError, setLaunchError] = useState("");
   const [asOf, setAsOf] = useState("");
+  const [pinnedAsOf, setPinnedAsOf] = useState<string | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [copyName, setCopyName] = useState("");
   const [copyBusy, setCopyBusy] = useState(false);
   const [planBusy, setPlanBusy] = useState(false);
+  const [launchBusy, setLaunchBusy] = useState(false);
   const planHeading = useRef<HTMLHeadingElement>(null);
   const formatNumber = new Intl.NumberFormat(i18n.resolvedLanguage);
 
@@ -49,27 +53,57 @@ export function Desk() {
     setPlan(undefined);
     setPlanError("");
     setCopyError("");
+    setLaunchError("");
     setAsOf("");
+    setPinnedAsOf(null);
     setCopyName("");
     if (!selected) return;
     let active = true;
     api.desk.plan(selected).then((data) => {
       if (!active) return;
       setPlan(data);
+      setPinnedAsOf(data.as_of);
       setValues(Object.fromEntries(data.variables.map((item) => [item.name, String(item.default ?? "")])));
     }).catch((error: Error) => { if (active) setPlanError(error.message); });
     return () => { active = false; };
   }, [selected]);
 
-  async function refreshPlan(event: FormEvent<HTMLFormElement>) {
+  async function submitPlan(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!plan || plan.definition_id !== selected || launchBusy || planBusy) return;
+    const form = event.currentTarget;
+    const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
+    if (submitter?.value === "launch") {
+      setLaunchBusy(true);
+      setLaunchError("");
+      try {
+        const run = await api.desk.launch({
+          definition_id: plan.definition_id,
+          revision: plan.revision,
+          as_of: asOf ? new Date(asOf).toISOString() : undefined,
+          user_vars: Object.fromEntries(plan.variables.map(({ name }) => [name, values[name] ?? ""])),
+        });
+        if (form.isConnected) navigate(`/desk/runs/${encodeURIComponent(run.id)}`);
+      } catch (error) {
+        if (form.isConnected) setLaunchError((error as Error).message);
+      } finally {
+        setLaunchBusy(false);
+      }
+      return;
+    }
     setPlanBusy(true);
     setPlanError("");
+    setLaunchError("");
     try {
       const data = await api.desk.plan(selected, asOf ? new Date(asOf).toISOString() : undefined);
-      setPlan((current) => current?.definition_id === data.definition_id ? data : current);
+      if (!form.isConnected || data.definition_id !== selected) return;
+      setPlan(data);
+      if (!asOf) setPinnedAsOf(data.as_of);
+      setValues((current) => Object.fromEntries(data.variables.map(({ name, default: fallback }) =>
+        [name, current[name] ?? String(fallback ?? "")],
+      )));
     } catch (error) {
-      setPlanError((error as Error).message);
+      if (form.isConnected) setPlanError((error as Error).message);
     } finally {
       setPlanBusy(false);
     }
@@ -91,6 +125,7 @@ export function Desk() {
   }
 
   const selectedTemplate = deskTemplateCopy(selected, t);
+  const cutoff = asOf || pinnedAsOf;
 
   return (
     <div className={deskPage}>
@@ -110,7 +145,7 @@ export function Desk() {
                 {ids.map((id) => {
                   const template = deskTemplateCopy(id, t);
                   return <li key={id}>
-                    <button type="button" aria-pressed={id === selected} disabled={copyBusy || planBusy}
+                    <button type="button" aria-pressed={id === selected} disabled={copyBusy || planBusy || launchBusy}
                       aria-label={template?.title} aria-description={template?.description}
                       onClick={() => {
                         setQuery({ definition: id });
@@ -149,20 +184,22 @@ export function Desk() {
                 {t("desk.version", { revision: plan.revision, schema: plan.schema_version })}
               </p>
             </div>
-            <form onSubmit={refreshPlan} className="grid min-w-0 gap-3 sm:grid-cols-2">
+            <form id="desk-plan" onSubmit={submitPlan} className="grid min-w-0 gap-3 sm:grid-cols-2">
               {plan.variables.map((variable) => <label key={variable.name} className="grid min-w-0 gap-1 text-sm">
                 {variable.name === "target" ? t("desk.target") : variable.name === "market" ? t("desk.market") : <bdi>{variable.name}</bdi>}
-                <input className={deskField} dir="auto" required={variable.required ?? true}
+                <input className={deskField} dir="auto" required={variable.required ?? true} disabled={launchBusy}
                   value={values[variable.name] ?? ""} onChange={(event) => setValues({ ...values, [variable.name]: event.target.value })} />
               </label>)}
               <label className="grid min-w-0 gap-1 text-sm">
                 {t("desk.asOf")}
-                <input type="datetime-local" className={deskField} value={asOf} onChange={(event) => setAsOf(event.target.value)} />
+                <input type="datetime-local" className={deskField} value={asOf}
+                  disabled={launchBusy || planBusy} onChange={(event) => setAsOf(event.target.value)} />
               </label>
-              <button className={`${deskButton} self-end justify-self-start`} disabled={planBusy}>{t("desk.refreshPlan")}</button>
+              <button type="submit" className={`${deskButton} self-end justify-self-start`}
+                disabled={planBusy || launchBusy}>{t("desk.refreshPlan")}</button>
             </form>
             <dl className="grid gap-2 border-y py-3 text-sm [grid-template-columns:minmax(0,1fr)_minmax(0,1fr)]">
-              <dt>{t("desk.asOf")}</dt><dd><bdi>{plan.as_of ? new Date(plan.as_of).toLocaleString(i18n.resolvedLanguage) : t("desk.runTime")}</bdi></dd>
+              <dt>{t("desk.asOf")}</dt><dd><bdi>{cutoff ? new Date(cutoff).toLocaleString(i18n.resolvedLanguage) : t("desk.runTime")}</bdi></dd>
               {(["tokens", "requests", "seconds"] as const).map((key) => <div key={key} className="contents">
                 <dt>{t(`desk.${key}`)}</dt>
                 <dd className="tabular-nums">{plan.budget[key] == null ? t("desk.uncapped") : formatNumber.format(plan.budget[key])}</dd>
@@ -181,8 +218,9 @@ export function Desk() {
               </ul>
             </div>
             <div className="space-y-2">
-              <button type="button" disabled className={deskPrimary}>{t("desk.run")}</button>
-              <p className="text-sm text-muted-foreground">{t("desk.launchUnavailable")}</p>
+              <button type="submit" value="launch" form="desk-plan" disabled={launchBusy || planBusy || copyBusy}
+                className={deskPrimary}>{t(launchBusy ? "desk.launching" : "desk.run")}</button>
+              {launchError && <p role="alert" className="break-words text-sm text-destructive">{launchError}</p>}
             </div>
             {selected.startsWith("user/") ? (
               <Link to={`/desk/edit?${new URLSearchParams({ id: selected })}`} className={deskButton}>{t("desk.edit")}</Link>
@@ -191,9 +229,9 @@ export function Desk() {
                 <label className="grid min-w-0 flex-1 basis-40 gap-1 text-sm">
                   {t("desk.copyName")}
                   <input className={deskField} dir="ltr" value={copyName} onChange={(event) => setCopyName(event.target.value)}
-                    pattern="[A-Za-z0-9_\-]+" required disabled={copyBusy} />
+                    pattern="[A-Za-z0-9_\-]+" required disabled={copyBusy || launchBusy} />
                 </label>
-                <button disabled={copyBusy} className={deskButton}>{t("desk.copy")}</button>
+                <button disabled={copyBusy || launchBusy} className={deskButton}>{t("desk.copy")}</button>
               </form>
             )}
             {copyError && <p role="alert" className="break-words text-sm text-destructive">{copyError}</p>}

@@ -38,6 +38,7 @@ export function DeskEditor({ initial, library }: Props) {
   const activeNode = document.nodes.find((node) => node.node_id === selected);
   const activeCard = library.cards.find((card) => card.role_id === activeNode?.role_ref?.role_id);
   const dirty = document !== saved;
+  const hasPositions = document.nodes.some((node) => "position" in node);
   const rtl = isRtl(i18n.language);
   const terms = search.normalize("NFKC").toLowerCase().trim().split(/\s+/).filter(Boolean);
   const groups = new Map<string, DeskCard[]>();
@@ -117,6 +118,18 @@ export function DeskEditor({ initial, library }: Props) {
   function move(id: string, position: DeskPosition) {
     const node = document.nodes.find((node) => node.node_id === id);
     if (node && !isEndpoint(node)) updateNode(id, { position });
+  }
+
+  function autoArrange() {
+    setNotice("");
+    setPlacements(new Map());
+    setAddedNode("");
+    if (hasPositions) {
+      setDocument({
+        ...document,
+        nodes: document.nodes.map(({ position: _position, ...node }) => node),
+      });
+    }
   }
 
   function changeEdges(edges: DeskEdge[]) {
@@ -247,9 +260,14 @@ export function DeskEditor({ initial, library }: Props) {
       <section className="min-w-0 space-y-3 lg:col-start-2 lg:row-span-2 lg:row-start-1" aria-labelledby="desk-canvas">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 id="desk-canvas" ref={canvasHeading} tabIndex={-1} className="font-semibold">{t("desk.canvas")}</h2>
-          {selectedEdge && <button type="button" className={deskButton} onClick={() => removeEdge(selectedEdge)}>
-            {t("desk.removeSelectedConnection")}
-          </button>}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className={deskButton}
+              disabled={placements.size === 0 && !hasPositions}
+              onClick={autoArrange}>{t("desk.autoArrange")}</button>
+            {selectedEdge && <button type="button" className={deskButton} onClick={() => removeEdge(selectedEdge)}>
+              {t("desk.removeSelectedConnection")}
+            </button>}
+          </div>
         </div>
         <DeskCanvas ref={canvas} definition={document} placements={placements} addedNode={addedNode}
           label={label} selected={selected} selectedEdge={selectedEdge} rtl={rtl} disabled={busy}
