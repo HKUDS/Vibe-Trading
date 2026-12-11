@@ -20,7 +20,7 @@ import httpx
 import yaml
 
 from src.agent.tools import ToolRegistry
-from src.config.limits import truncate_tool_result
+from src.config.limits import TOOL_RESULT_LIMIT, truncate_tool_result
 from src.kernel.contracts import LLMResponse
 from src.product.usage import _normalize_llm_usage
 from src.providers.chat import ChatLLM
@@ -29,10 +29,12 @@ from src.providers.response import usage_metadata
 from src.providers.settings import ProviderConfig, resolve_config
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_text, redact_tool_result
 
+from .collection import _result_summary
 from .contracts import (
     DEFAULT_BUDGET_PROFILE, Allocation, Claim, DebateSpeech, NodeKind, Rebuttal, RefetchRequest, RefetchSelector,
 )
-from .ledger import _UNAVAILABLE, _digest, _row_at_cutoff
+from .frozen import FrozenCoverage, _availability
+from .ledger import _digest, _row_at_cutoff
 from .nodes import COMPUTE_TOOLS, CitedText, ModelRequest, ModelResponse, ToolRefetchRequest, _IncompleteOutputs
 
 _Submit = Callable[[Allocation, Callable[[], LLMResponse], int], LLMResponse]
@@ -43,13 +45,18 @@ _ERROR_DETAIL_LIMIT = 200
 _NUMERIC_ROLES = """Declare role for each paragraph: observed for evidence-backed facts,
 count for the exact number of entries in one evidence list, proposed for recommendations
 such as position sizes, targets and stops, or judgment for scores and confidence. Use a
-separate count paragraph with one integer and exactly one evidence ID. Name the list field
-if the cited evidence contains several lists. Keep observations, counts, proposals and
+separate count segment with only the integer in text, exactly one evidence ID, and list_path
+as an array of exact keys to the counted list (e.g. ["data", "filings"]). The renderer
+states whether it is a page count or a total. Keep observations, counts, proposals and
 judgments in separate paragraphs.
 For observed numbers, retain the source sign explicitly and use only currencies and units
 declared by the source. Cite evidence supporting every observed measurement. When a figure
-cannot be supported, state the limitation. For proposed and judgment paragraphs, use an empty
-evidence_ids list if no visible evidence informs them."""
+cannot be supported, state the limitation. In proposed and judgment segments cite evidence for
+factual numbers, and declare every other number individually in proposed_values, an array of
+{"value": 5, "kind": "position"} objects. Use the displayed magnitude including its sign
+(5 for 5%, 1000000 for 1M), and one of target, position, stop, score, probability.
+Use an empty evidence_ids list when no evidence informs the segment. Numeric backtest metrics
+always require a cited execution receipt."""
 _SYSTEM = """Your entire final answer must be one valid JSON object.
 Use the form {"outputs": {"port_name": {"segments": [{"text": "one finding", "evidence_ids": ["id"], "role": "observed"}]}}}.
 Use JSON double quotes and escape line breaks in strings. Begin with { and end with }.
@@ -86,7 +93,7 @@ _REBUTTAL_FORMAT = """
 Use {"rebuttals": [{"target_claim_id": "exact opponent claim ID",
 "stance": "support|challenge|concede|insufficient", "text": "response", "evidence_ids": ["id"], "role": "observed"}]}.
 Address every sealed opponent claim once. If none are supplied, return {"rebuttals": []}.
-Use exactly the listed keys per rebuttal.
+Include list_path for a count or proposed_values for declared decision values as applicable.
 Include no new claims or refetch."""
 _COLLECT_SYSTEM = """Plan and execute research for the listed needs using the offered tools.
 In each call include the exact need_id and choose the concrete tool arguments from the task.
@@ -94,6 +101,10 @@ Only call the tool assigned to that need. Prioritize required needs and data pub
 The collection state lists evidence and recent errors from previous requests. A covered need
 already has evidence. Correct malformed arguments using the offered schema. Skip cooling tools.
 Collect required needs together when independent. Use focused date ranges and fields.
+When frozen_coverage is listed, use its exact queries, continue each page via
+pending_pages, and fetch the full SEC index and every listed accession's primary text.
+Exact manifest queries let the collector traverse their pages automatically.
+Missing coverage is blocking even if a narrower query has already completed.
 Finish once required needs are covered and useful optional tools have been tried.
 When done, return the JSON object {}."""
 _RESEARCH_WORKSPACE_ARGS = frozenset({"run_dir", "export_csv"})
@@ -232,7 +243,7 @@ def _wire_usage(body: dict, *, anthropic: bool) -> dict | None:
     if any(count is not None and (type(count) is not int or count < 0) for count in (read, written, reasoning)):
         return None
     total = raw.get("total_tokens")
-    if total is not None and (type(total) is not int or total != tokens_in + tokens_out):
+    if (not anthropic or total is not None) and (type(total) is not int or total != tokens_in + tokens_out):
         return None
     return usage_metadata(
         tokens_in, tokens_out,
@@ -304,18 +315,35 @@ def _chat_with_usage(model: ChatLLM, messages: list[dict], *, tools: list[dict] 
         raise
     finally:
         _WIRE_RECEIPT.reset(token)
-    # The SDK can synthesize all-zero counters from an incomplete usage object.
-    # Accept zero only when the response contained explicit counts.
-    if _normalize_llm_usage(response.usage_metadata) is None:
+    # The SDK can coerce missing or invalid counters into a valid-looking
+    # receipt. The wire counters are authoritative when a response was seen.
+    if receipt.received:
         response.usage_metadata = receipt.usage
     return response
 
 
 def _measured_usage(raw: dict | None) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
     keys = ("input_tokens", "output_tokens", "total_tokens")
-    if isinstance(raw, dict) and all(type(raw.get(key)) is int and raw[key] == 0 for key in keys):
-        return dict.fromkeys(keys, 0)
-    return _normalize_llm_usage(raw)
+    counts = tuple(raw.get(key) for key in keys)
+    if any(type(count) is not int or count < 0 for count in counts) or counts[2] != counts[0] + counts[1]:
+        return None
+    for key in ("input_token_details", "output_token_details"):
+        details = raw.get(key, {})
+        if not isinstance(details, dict) or any(type(count) is not int or count < 0 for count in details.values()):
+            return None
+    for key, minimum in (("calls", 1), ("context_input_tokens", 0)):
+        count = raw.get(key, minimum)
+        if type(count) is not int or count < minimum:
+            return None
+    details = raw.get("input_token_details", {})
+    cached = sum(details.get(key, 0) for key in (
+        "cache_read", "cache_creation", "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens",
+    ))
+    if cached > counts[0] or raw.get("output_token_details", {}).get("reasoning", 0) > counts[1]:
+        return None
+    return _normalize_llm_usage(raw) or dict(zip(keys, counts, strict=True))
 
 
 def _correction_message(detail: str, debate: bool) -> dict[str, str]:
@@ -381,6 +409,8 @@ def _response(content: str | None, used: Allocation, request: ModelRequest) -> M
         # A continuation can still deliver valid outputs even if the model
         # echoes its previous request. Those outputs go through normal validation.
         refetch = None if request.refetch_continuation and raw.get("outputs") else _refetch(raw.get("refetch"), request)
+        if any("unverified" in item for key in ("claims", "rebuttals") for item in raw.get(key, ())):
+            raise ValueError("Only the Desk verifier can set unverified")
         claims = tuple(Claim(side=request.side, **entry) for entry in raw.get("claims", ()))
         if request.side is not None:
             rebuttals = tuple(Rebuttal(side=request.side, **entry) for entry in raw.get("rebuttals", ()))
@@ -403,12 +433,14 @@ class FrozenReplayTools:
             Handlers may only query the frozen snapshot and return JSON.
         collection_handlers: Optional frozen variants for ledger collection.
         exclusions: Tool names explicitly excluded by the frozen pack, with reasons.
+        coverage: Required replay selections derived from a validated pack.
     """
 
     as_of: datetime
     handlers: Mapping[str, Callable[[dict], str]]
     collection_handlers: Mapping[str, Callable[[dict], str]] = field(default_factory=dict)
     exclusions: Mapping[str, str] = field(default_factory=dict)
+    coverage: tuple[FrozenCoverage, ...] = ()
 
     def __post_init__(self) -> None:
         if self.as_of.utcoffset() is None:
@@ -425,6 +457,11 @@ class FrozenReplayTools:
                    for name, reason in self.exclusions.items()):
             raise ValueError("Desk replay exclusions require named reasons")
         object.__setattr__(self, "exclusions", MappingProxyType(dict(self.exclusions)))
+        coverage = tuple(self.coverage)
+        if any(not isinstance(item, FrozenCoverage) or not item.rows or item.tool not in self.handlers
+               or item.tool in self.exclusions for item in coverage):
+            raise ValueError("Frozen coverage requires rows and a matching replay handler")
+        object.__setattr__(self, "coverage", coverage)
 
 
 class ProviderModelClient:
@@ -476,11 +513,23 @@ class ProviderModelClient:
         if strict_cutoff:
             handler = replay.collection_handlers.get(name, handler)
         raw = json.loads(handler(arguments))
-        result = _row_at_cutoff(raw, cutoff)
-        # An altered page has stale delivery metadata. Do not advance its cursor.
-        if result is _UNAVAILABLE or (strict_cutoff and result is not raw):
-            return json.dumps({"status": "error", "error": "No evidence at the Desk cutoff"})
-        return json.dumps(result, ensure_ascii=False)
+        if not isinstance(raw, dict):
+            return json.dumps({"status": "error", "error": "Frozen replay requires a structured envelope"})
+        if not (raw.get("error") or raw.get("ok") is False or raw.get("status") == "error"):
+            try:
+                available = _availability(name, raw, arguments)
+                # Reject the whole page: pruning rows would invalidate its cursor
+                # and reveal the contribution of rows outside the cutoff.
+                if (available is not None and available > cutoff) or _row_at_cutoff(raw, cutoff) is not raw:
+                    raise ValueError("Page is outside the cutoff")
+            except (AttributeError, KeyError, TypeError, ValueError):
+                return json.dumps({"status": "error", "code": "frozen_availability",
+                                   "error": "Frozen page has invalid availability at the Desk cutoff"})
+        serialized = redact_tool_result(json.dumps(raw, ensure_ascii=False, separators=(",", ":")), preserve_format=True)
+        if len(serialized) > TOOL_RESULT_LIMIT:
+            return json.dumps({"status": "error", "code": "frozen_page_too_large",
+                               "error": "Frozen page exceeds the delivery limit, possibly because of a single oversized record."})
+        return serialized
 
     def _tools(self, request: ModelRequest) -> list[dict]:
         names = request.tools
@@ -578,6 +627,10 @@ class ProviderModelClient:
                 "langchain_max_tokens": max_output,
                 "anthropic_max_tokens": max_output,
             })
+            if requests and request.remaining_input is not None:
+                messages = self._fit_continuation(
+                    request, messages, tools, request.remaining_input(max_output),
+                )
             model = ChatLLM(policy=self.registry.policy, snapshot=replace(self.snapshot, options=options))
             try:
                 response = submit(
@@ -679,6 +732,55 @@ class ProviderModelClient:
                     "role": "tool", "tool_call_id": call.id,
                     "content": truncate_tool_result(redact_tool_result(content, preserve_format=True)),
                 })
+
+    def _fit_continuation(self, request, messages, tools, limit):
+        def input_size(items):
+            return _estimate(items, tools, 0).tokens
+
+        if input_size(messages) <= limit:
+            return messages
+        tail = messages[2:]
+        if request.collection_context is not None:
+            state = json.loads(tail[-1]["content"])
+            evidence = state.pop("evidence", ())
+            # Coverage and cursors drive the next calls. Keep them even when
+            # the optional page previews have to be left out.
+            previews = []
+            for row in sorted(evidence, key=lambda item: bool(item.get("filings")), reverse=True):
+                bounded = {**state, "evidence": [*previews, row]}
+                candidate = {**tail[-1], "content": json.dumps(bounded, ensure_ascii=False)}
+                if input_size([*messages[:-1], candidate]) <= limit:
+                    previews.append(row)
+            return [*messages[:-1], {**tail[-1], "content": json.dumps({
+                **state, "evidence": previews,
+            }, ensure_ascii=False)}]
+        # Retain tool call IDs and protocol messages while shrinking result previews.
+        for index, message in enumerate(tail):
+            if message["role"] != "tool":
+                continue
+            try:
+                value = json.loads(message["content"])
+            except ValueError:
+                continue
+            if isinstance(value, dict) and (value.get("status") == "error" or value.get("error")):
+                continue
+            summary = json.dumps({"preview_only": True, **_result_summary(value)}, ensure_ascii=False)
+            if len(summary) < len(message["content"]):
+                tail[index] = {**message, "content": summary}
+        candidate = messages[:2] + tail
+        if input_size(candidate) <= limit or request.preview_prompt is None:
+            return candidate
+        # The exact serialized budget includes escaped Unicode and tool schemas.
+        low, high = 0, limit
+        candidate = self._messages(replace(request, prompt=request.preview_prompt(0))) + tail
+        while low <= high:
+            middle = (low + high) // 2
+            fitted = self._messages(replace(request, prompt=request.preview_prompt(middle))) + tail
+            if input_size(fitted) <= limit:
+                candidate, low = fitted, middle + 1
+            else:
+                high = middle - 1
+        return candidate
 
     def _messages(self, request: ModelRequest) -> list[dict]:
         system = _COLLECT_SYSTEM if request.node.kind is NodeKind.COLLECT else _SYSTEM

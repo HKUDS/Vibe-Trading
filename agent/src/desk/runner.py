@@ -11,6 +11,7 @@ from concurrent.futures import Future, wait
 from contextvars import Context, copy_context
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from hashlib import sha256
 from math import ceil, inf
 from pathlib import Path
@@ -41,7 +42,7 @@ from src.tools.redaction import RESULT_SINK, redact_payload, redact_text, redact
 from .budget import BudgetPool, _BudgetExhausted
 from .collection import _collection_outcome, _result_summary, _retry_after, _sample
 from .compute import (
-    _BACKTEST_CLAIM, _Computation, _check_backtest_claims, _execute as _execute_compute,
+    _BACKTEST_CLAIM, _METRIC_FIELDS, _RATE_METRICS, _Computation, _check_backtest_claims, _execute as _execute_compute,
     _local as _compute_path,
 )
 from .contracts import (
@@ -75,7 +76,7 @@ from .contracts import (
 from .debate import run_debate
 from .definitions import load_role_card
 from .figures import (
-    _EvidenceFigure, _Figure, _displayed_figures, _evidence_figures, _market_price_units, _matches_count, _matching_evidence,
+    _EvidenceFigure, _Figure, _count_scope, _displayed_figures, _evidence_figures, _market_price_units, _matching_evidence,
     _observed_date, _subject_name,
 )
 from .ledger import FileEvidenceLedger, _atomic_write_json, _computation_binding, _digest, _json_value, _trim_record, evidence_content_hash
@@ -103,8 +104,11 @@ _T = TypeVar("_T")
 _LOG = logging.getLogger(__name__)
 _POLL_SECONDS = 0.1
 _CALCULATION_FILES = {"metrics_json": "metrics.json", "compute_script": "compute.py"}
+_BACKTEST_UNITS = dict.fromkeys(_RATE_METRICS, "ratio")
+_DRAWDOWN_ALIAS = re.compile(r"\bdrawdowns?\b|回撤", re.I)
 _UNAUTHORIZED = "Tool is not authorized for this need"
 _INVALID_SCHEMA = "Tool arguments are outside the declared schema"
+_FROZEN_GAP_PREFIX = "Frozen coverage missing for "
 _CITATION_PARAMETERS = (
     "symbol", "symbols", "ticker", "code", "codes", "series_id", "start_date", "end_date", "start", "end",
     "interval", "period", "freq", "days", "expiration", "as_of", "market",
@@ -280,13 +284,33 @@ def _has_named_calculation(node: DeskNode) -> bool:
 def _checked(text: CitedText, projection: EvidenceProjection) -> CitedText:
     text.checked({record.evidence_id for record in projection.records})
     heading = ""
+    table_header = ""
+    segments = []
+    citations = _ReportCitations(projection, {})
     for segment in text.segments:
-        if segment.role in {NumericRole.OBSERVED, NumericRole.COUNT}:
-            _check_backtest_claims(heading + segment.text, segment.evidence_ids, projection.records)
-        headings = re.findall(r"(?m)^[^\S\r\n]*#.*", segment.text)
-        if headings:
-            heading = "# Backtest\n" if _BACKTEST_CLAIM.search(headings[-1]) else ""
-    return text
+        for line in segment.text.splitlines():
+            if _DRAWDOWN_ALIAS.search(line) and not any(
+                field == "max_drawdown" and pattern.search(line) for pattern, field in _METRIC_FIELDS
+            ):
+                line = _DRAWDOWN_ALIAS.sub("max drawdown", line)
+            if line.lstrip().startswith("#"):
+                heading = "# Backtest\n" if _BACKTEST_CLAIM.search(line) else ""
+            if not line.lstrip().startswith("|"):
+                table_header = ""
+            # Some supported receipt fields (such as Sortino and win rate)
+            # do not carry the word "backtest" on the metric's own line.
+            metric = any(pattern.search(line) for pattern, _ in _METRIC_FIELDS)
+            _check_backtest_claims(
+                (heading or ("# Backtest\n" if metric else "")) + table_header + line,
+                segment.evidence_ids, projection.records,
+            )
+            if line.lstrip().startswith("|") and metric and not tuple(_displayed_figures(line)):
+                table_header = line + "\n"
+        unverified = segment.unverified
+        if segment.role in {NumericRole.PROPOSED, NumericRole.JUDGMENT}:
+            unverified |= not citations._figures_verified(segment, segment.evidence_ids)
+        segments.append(replace(segment, unverified=unverified))
+    return CitedText(segments=tuple(segments))
 
 
 def _citation_parameters(arguments: Mapping) -> dict[str, str]:
@@ -339,6 +363,7 @@ def _report_labels(language: str) -> dict[str, str]:
 
 class _ReportCitations:
     def __init__(self, projection: EvidenceProjection, labels: Mapping[str, str]) -> None:
+        self.projection = projection
         self.records = {record.evidence_id: record for record in projection.records}
         self.labels = labels
         self.numbers: dict[str, int] = {}
@@ -351,30 +376,48 @@ class _ReportCitations:
     def _render_segment(self, segment: CitedSegment, *, verbatim: bool) -> str:
         keys = tuple(dict.fromkeys(segment.evidence_ids))
         suffix = []
-        unverified = False
+        unverified = segment.unverified
+        text = segment.text.rstrip()
         if segment.role is NumericRole.COUNT:
-            record = self.records[keys[0]] if len(segment.evidence_ids) == 1 else None
-            unverified = (
-                record is None or record.kind is EvidenceKind.FAILURE
-                or not _matches_count(segment.text, record.value, record.field)
-            )
+            record = self.records.get(keys[0]) if len(segment.evidence_ids) == 1 else None
+            scope = _count_scope(segment.text, record.value, segment.list_path) if record and record.kind is not EvidenceKind.FAILURE else None
+            unverified |= scope is None
+            if scope is not None:
+                count, complete = scope
+                path = ".".join(segment.list_path) or record.field or record.subject
+                text = self.labels["count_total" if complete else "count_page"].format(
+                    count=count, path=_markdown_text(path),
+                )
         elif segment.role is not NumericRole.OBSERVED:
             suffix.append(f"**{self.labels[segment.role]}**")
-        if not verbatim and segment.role in {NumericRole.OBSERVED, NumericRole.COUNT}:
+        if not verbatim:
             try:
-                _check_backtest_claims(segment.text, keys, tuple(self.records[key] for key in keys))
+                _checked(CitedText(segments=(segment,)), self.projection)
             except ValueError:
                 unverified = True
-        if not verbatim and segment.role is NumericRole.OBSERVED:
-            unverified |= not all(self._matches(segment.text, figure, keys) for figure in _displayed_figures(segment.text))
+        if not verbatim and segment.role is not NumericRole.COUNT:
+            unverified |= not self._figures_verified(segment, keys)
         if unverified:
             self.unverified_segments += 1
             suffix.append(f"**{self.labels['unverified']}**")
         suffix.extend(f"[{self.numbers.setdefault(key, len(self.numbers) + 1)}]" for key in keys)
-        text = segment.text.rstrip()
         last_line = text.split("\n")[-1].lstrip()
         separator = "\n\n" if last_line.startswith(("```", "~~~", "|")) else " "
         return text + (separator + " ".join(suffix) if suffix else "")
+
+    def _figures_verified(self, segment: CitedSegment, keys: tuple[str, ...]) -> bool:
+        declared = [Decimal(str(item.value)) for item in segment.proposed_values]
+        for figure in _displayed_figures(segment.text):
+            if self._matches(segment.text, figure, keys):
+                continue
+            proposal = next((
+                index for index, value in enumerate(declared)
+                if value == figure.number and value.is_signed() == figure.number.is_signed()
+            ), None)
+            if proposal is None:
+                return False
+            declared.pop(proposal)
+        return True
 
     def _matches(self, text: str, figure: _Figure, keys: tuple[str, ...]) -> bool:
         candidates = []
@@ -388,6 +431,8 @@ class _ReportCitations:
                     record.value, record.unit or record.currency, root, subject=_subject_name(record.subject),
                     observed_on=_observed_date(record.observed_at),
                     price_units=_market_price_units() if record.source == "get_market_data" else None,
+                    field_units=_BACKTEST_UNITS if record.kind is EvidenceKind.COMPUTATION
+                    and record.source == "backtest" else None,
                 ))
             candidates.extend(self.values[key])
         return _matching_evidence(text, figure, candidates)
@@ -422,16 +467,23 @@ def _claims(claims: tuple[Claim, ...], projection: EvidenceProjection) -> tuple[
         raise ValueError("claim requires a non-empty ID")
     if len({claim.claim_id for claim in claims}) != len(claims):
         raise ValueError("duplicate claim ID")
+    checked = []
     for claim in claims:
         if not claim.evidence_ids:
             raise ValueError("claim requires evidence")
-        _checked(CitedText(segments=(CitedSegment(
-            text=claim.text, evidence_ids=claim.evidence_ids, role=claim.role,
-        ),)), projection)
+        segment = _checked(CitedText(segments=(_speech_segment(claim),)), projection).segments[0]
         _checked(CitedText(text=claim.reversal_condition, evidence_ids=claim.evidence_ids), projection)
-    return tuple(
-        replace(claim, text=redact_text(claim.text), reversal_condition=redact_text(claim.reversal_condition))
-        for claim in claims
+        checked.append(replace(
+            claim, text=redact_text(claim.text), reversal_condition=redact_text(claim.reversal_condition),
+            unverified=segment.unverified,
+        ))
+    return tuple(checked)
+
+
+def _speech_segment(speech) -> CitedSegment:
+    return CitedSegment(
+        text=speech.text, evidence_ids=speech.evidence_ids, role=speech.role,
+        list_path=speech.list_path, proposed_values=speech.proposed_values, unverified=speech.unverified,
     )
 
 
@@ -440,9 +492,7 @@ def _validate_speech(speech: DebateSpeech | None, request: ModelRequest) -> None
         raise ValueError("Missing speech")
     _claims(speech.claims, request.projection)
     for rebuttal in speech.rebuttals:
-        _checked(CitedText(segments=(CitedSegment(
-            text=rebuttal.text, evidence_ids=rebuttal.evidence_ids, role=rebuttal.role,
-        ),)), request.projection)
+        _checked(CitedText(segments=(_speech_segment(rebuttal),)), request.projection)
     if request.round_number == 1:
         if not speech.claims or speech.rebuttals:
             raise ValueError("Opening must contain claims and no rebuttals")
@@ -454,6 +504,16 @@ def _validate_speech(speech: DebateSpeech | None, request: ModelRequest) -> None
             or any(not isinstance(target, str) for target in targets) or set(targets) != opponents
         ):
             raise ValueError("Rebuttal must address each sealed opponent claim exactly once")
+
+
+def _frozen_admission(as_of, model_client, initial_fetch, refetch_fetch) -> tuple[bool, bool]:
+    collect = as_of is not None and initial_fetch is None
+    refetch = as_of is not None and refetch_fetch is None
+    if (collect or refetch) and (
+        not isinstance(model_client, ProviderModelClient) or not model_client._replay_names(as_of)
+    ):
+        raise ValueError("Historical Desk runs require frozen collectors or cutoff-matched replay. Live research tools are disabled.")
+    return collect, refetch
 
 
 def run_desk(
@@ -558,13 +618,9 @@ class _Execution:
                 for seat in node.parameters.seats:
                     _mode(card, seat.mode)
             self.cards[node.node_id] = card
-        historical = definition.as_of is not None
-        self.frozen_collection = historical and initial_fetch is None
-        self.frozen_refetch = historical and refetch_fetch is None
-        if (self.frozen_collection or self.frozen_refetch) and (
-            not isinstance(model_client, ProviderModelClient) or not model_client._replay_names(definition.as_of)
-        ):
-            raise ValueError("Historical Desk runs require frozen collectors or cutoff-matched replay. Live research tools are disabled.")
+        self.frozen_collection, self.frozen_refetch = _frozen_admission(
+            definition.as_of, model_client, initial_fetch, refetch_fetch,
+        )
         self.store = store
         self.registry = registry
         self.initial_fetch = initial_fetch
@@ -597,6 +653,14 @@ class _Execution:
         self.cancelled = Event()
         self.collect = next(node for node in definition.nodes if node.kind is NodeKind.COLLECT)
         self.report = next(node for node in definition.nodes if node.kind is NodeKind.REPORT)
+        self.frozen_rows = {
+            spec: set() for spec in model_client.frozen_replay.coverage
+        } if self.frozen_collection else {}
+        if any(
+            not any(need.need_id == spec.need_id and need.tool_name == spec.tool for need in self.collect.data_requirements)
+            for spec in self.frozen_rows
+        ):
+            raise ValueError("Frozen coverage is not bound to a declared collector need")
         self.results: dict[str, NodeResult] = {}
         self.latest_computation: dict[str, tuple[EvidenceRecord, _Computation]] = {}
         self.market_inputs: dict[str, tuple[str, Mapping]] = {}
@@ -1148,9 +1212,29 @@ class _Execution:
                 self.market_inputs[record.evidence_id] = (interval, payload)
         return replace(record, content_hash=evidence_content_hash(record))
 
+    def _credit_frozen_rows(self, need_id: str, record: EvidenceRecord, interval: str | None) -> None:
+        for spec, received in self.frozen_rows.items():
+            if spec.need_id == need_id and spec.tool == record.source:
+                received.update(spec.delivered(record.value, interval))
+
+    def _missing_frozen_rows(self) -> list[tuple]:
+        return [(spec, len(spec.rows) - len(received)) for spec, received in self.frozen_rows.items()
+                if len(received) != len(spec.rows)]
+
+    def _frozen_gaps(self) -> list[NodeGap]:
+        return [
+            NodeGap(need_id=spec.need_id, reason=(
+                f"{_FROZEN_GAP_PREFIX}{spec.need_id}: {spec.symbol} {spec.selection}"
+                + (f" {spec.start_date} to {spec.end_date}" if spec.start_date else "")
+                + f" ({count}/{len(spec.rows)} rows not delivered)"
+            ))
+            for spec, count in self._missing_frozen_rows()
+        ]
+
     def _plan_collection(self, node: DeskNode, deadline: float) -> _Step:
         offered = self._research_domain(node.node_id) - self.frozen_exclusions.keys()
         frozen = self.frozen_collection
+        frozen_needs = {spec.need_id for spec in self.frozen_rows}
         needs = defaultdict(list)
         rows = []
         for need in node.data_requirements:
@@ -1165,7 +1249,7 @@ class _Execution:
         fulfilled = set()
         budget_exhausted = False
         evidence = {}
-        new_evidence = []
+        new_evidence = {}
         feedback = {}
         rejected = set()
         completed_calls = {}
@@ -1186,21 +1270,30 @@ class _Execution:
             pending = [query.progress() for query in paged_queries.values() if not query.complete]
             if not frozen and required <= fulfilled and (optional <= attempted or progress == previous_progress):
                 return None
+            missing = self._missing_frozen_rows()
+            if self.frozen_rows and not missing and all(need in fulfilled or need.tool_name not in offered
+                                                       for need in required):
+                # Full pack coverage is conclusive. A new model turn cannot
+                # supply needs outside the archive or extend its date window.
+                return None
             if frozen and not new_evidence and not feedback and not pending:
                 return None
             previous_progress = progress
-            fresh = {item["evidence_id"] for item in new_evidence}
+            fresh = {item["evidence_id"] for item in new_evidence.values()}
             summaries = [item for item in evidence.values() if item["evidence_id"] not in fresh]
-            summaries.extend(new_evidence)
+            summaries.extend(new_evidence.values())
             new_evidence.clear()
             return json.dumps({
                 "covered_needs": sorted({need.need_id for need in fulfilled}),
                 "evidence": summaries,
                 "feedback": list(feedback.values()),
-                **({"pending_pages": pending} if frozen else {}),
+                **({"pending_pages": pending, "missing_coverage": [
+                    {"need_id": spec.need_id, "query": spec.query(), "rows_remaining": count}
+                    for spec, count in missing
+                ]} if frozen else {}),
             }, ensure_ascii=False)
 
-        def execute_tool(name: str, arguments: dict) -> str:
+        def execute_page(name: str, arguments: dict) -> str:
             self._check_cancel()
             if monotonic() >= deadline:
                 raise TimeoutError
@@ -1263,6 +1356,7 @@ class _Execution:
                 "arguments": {key: _sample(value) for key, value in redact_payload(args).items()},
                 **_result_summary(record.value),
             }
+            query_key = key
             if frozen:
                 try:
                     page = _frozen_page(name, record.value)
@@ -1283,14 +1377,20 @@ class _Execution:
                 except (KeyError, TypeError, ValueError):
                     return refuse("Frozen replay returned invalid page metadata")
             records.append(record)
+            self._credit_frozen_rows(route, record, args.get("interval"))
             evidence[need] = summary
-            new_evidence.append(summary)
+            new_evidence[query_key] = summary
             completed_calls[key] = summary
             if (
                 need is not None and record.kind is EvidenceKind.OBSERVATION and record.available_at <= self.as_of
                 and (record.observed_at is None or record.observed_at <= self.as_of)
             ):
-                if all(query.complete for (owner, _), query in paged_queries.items() if owner == need):
+                complete = (
+                    not any(spec.need_id == route for spec, _ in self._missing_frozen_rows())
+                    if route in frozen_needs else
+                    all(query.complete for (owner, _), query in paged_queries.items() if owner == need)
+                )
+                if complete:
                     fulfilled.add(need)
                 else:
                     fulfilled.discard(need)
@@ -1299,10 +1399,34 @@ class _Execution:
                 self.collection_notes.pop(route, None)
             return json.dumps(summary, ensure_ascii=False)
 
+        def execute_tool(name: str, arguments: dict) -> str:
+            reply = execute_page(name, arguments)
+            if not self.frozen_rows or arguments.get("offset", 0) != 0:
+                return reply
+            # A request for an entire registered selection delegates its page
+            # traversal to the collector. Narrow or sampled queries keep their
+            # own cursor and never authorize the remainder of the archive.
+            args = {key: value for key, value in arguments.items() if key not in {"need_id", "offset"}}
+            if not any(
+                spec.tool == name and spec.need_id == arguments.get("need_id") and spec.query() == args
+                for spec in self.frozen_rows
+            ):
+                return reply
+            while (offset := json.loads(reply).get("page", {}).get("next_offset")) is not None:
+                if offset <= arguments.get("offset", 0):
+                    break
+                arguments = {**arguments, "offset": offset}
+                reply = execute_page(name, arguments)
+            return reply
+
         planner_error = None
         if offered:
             prompt = json.dumps({
                 "variables": dict(self.variables), "as_of": self.as_of, "needs": rows,
+                **({"frozen_coverage": [
+                    {"need_id": spec.need_id, "tool": spec.tool, "query": spec.query(), "rows": len(spec.rows)}
+                    for spec in self.frozen_rows
+                ]} if self.frozen_rows else {}),
             }, default=_json_value, ensure_ascii=False)
             projection = EvidenceProjection(
                 snapshot_id="", version=0, as_of=self.as_of, projection_hash=_digest([]), records=(),
@@ -1319,12 +1443,14 @@ class _Execution:
 
         self._check_cancel()
         snapshot = self.ledger.publish(tuple(records), parent_snapshot_id=None)
-        gaps = []
+        gaps = self._frozen_gaps()
         if planner_error is not None:
             gaps.append(NodeGap(reason=planner_error))
         if budget_exhausted:
             gaps.append(NodeGap(reason="Collection reached its node budget"))
         for need in node.data_requirements:
+            if need.need_id in frozen_needs:
+                continue
             if need in fulfilled or not (need.required or frozen and any(
                 owner == need and not query.complete for (owner, _), query in paged_queries.items()
             )):
@@ -1429,7 +1555,7 @@ class _Execution:
         raw = json.loads(path.read_text(encoding="utf-8"))["outputs"][ref.port]
         if _digest(raw) != ref.content_hash:
             raise ValueError("Artifact hash mismatch")
-        output = CitedText.from_payload(raw)
+        output = CitedText.from_payload(raw, stored=True)
         snapshot = self.ledger.get_snapshot(ref.snapshot_id)
         if not snapshot.evidence_ids.issuperset(output.evidence_ids):
             raise ValueError("Artifact cites evidence missing from its snapshot")
@@ -1521,11 +1647,12 @@ class _Execution:
             tools=tools, side=side, round_number=round_number, opponent_claims=opponent_claims,
             language=self.language, historical=historical, prompt=prompt_for(live_bytes),
             refetch_continuation=refetch_continuation,
+            preview_prompt=prompt_for,
         )
         if not isinstance(self.client, ProviderModelClient):
             return request
         call_budget = self.call_budgets.get(_budget_shape(request))
-        if not self.frozen_collection and not (call_budget and node.kind in {NodeKind.DEBATE, NodeKind.REVIEW}):
+        if not historical and not refetch_continuation and call_budget is None:
             return request
         limit = self.profile.debate_turn if side is not None else self._limit(node)
         if call_budget is not None:
@@ -1534,6 +1661,11 @@ class _Execution:
             input_bytes = limit.tokens - self.client._output_limit(max(1, limit.tokens // 4))
         else:
             return request
+        if refetch_continuation and side is None and limit.tokens is not None:
+            summary = self.pool.summary().by_node.get(node.node_id)
+            spent = sum(item.tokens or 0 for item in (summary.actual, summary.pending)) if summary else 0
+            output = call_budget.output_tokens if call_budget else max(1, limit.tokens // 4)
+            input_bytes = min(input_bytes, limit.tokens - spent - self.client._output_limit(output))
         if side is None or (call_budget and call_budget.speech_requests > 1):
             input_bytes = max(0, input_bytes - _correction_allowance(side is not None))
         if self.client._input_estimate(request) > input_bytes:
@@ -1635,6 +1767,18 @@ class _Execution:
         if turn.seconds is not None and request.side is not None:
             deadline = min(deadline, monotonic() + turn.seconds)
         turn_tokens = turn_requests = 0
+        if isinstance(self.client, ProviderModelClient):
+            def remaining_input(output_tokens: int) -> int:
+                caps = [call_budget.input_bytes] if call_budget is not None else []
+                if turn.tokens is not None:
+                    caps.append(turn.tokens - turn_tokens - output_tokens)
+                if limit.tokens is not None:
+                    summary = self.pool.summary().by_node.get(node.node_id)
+                    spent = sum(item.tokens or 0 for item in (summary.actual, summary.pending)) if summary else 0
+                    caps.append(limit.tokens - spent - output_tokens)
+                return max(0, min(caps, default=inf))
+
+            request = replace(request, remaining_input=remaining_input)
         if request.side is not None and isinstance(self.client, ProviderModelClient) and (turn.requests or 0) > 1:
             pinned = request
             request = replace(request, validate_speech=lambda speech: _validate_speech(speech, pinned))
@@ -1879,22 +2023,28 @@ class _Execution:
         updated = self.ledger.project(ticket.snapshot_id, node_id=node.node_id)
         seen = {record.evidence_id for record in projection.records}
         published = self.ledger._snapshot_delta(ticket.snapshot_id)
-        if not any(
-            record.evidence_id in published - seen and record.kind is EvidenceKind.OBSERVATION
-            for record in updated.records
-        ):
+        arrived = tuple(record for record in updated.records
+                        if record.evidence_id in published - seen and record.kind is EvidenceKind.OBSERVATION)
+        if not arrived:
             return projection, NodeGap(reason="Refetch returned no newly authorized evidence", need_id=request.need_id)
         for need in node.data_requirements:
             if need.need_id == request.need_id and need.port == request.port:
                 self.deferred.pop((need.data_surface, need.tool_name), None)
-                self.recovered_needs.update(
-                    item.need_id for item in self.collect.data_requirements
-                    if (item.data_surface, item.tool_name) == (need.data_surface, need.tool_name)
-                )
+                for item in self.collect.data_requirements:
+                    if (item.data_surface, item.tool_name) != (need.data_surface, need.tool_name):
+                        continue
+                    if any(spec.need_id == item.need_id for spec in self.frozen_rows):
+                        for record in arrived:
+                            interval = parse_qs(record.locator.partition("?")[2]).get("interval", [None])[0]
+                            self._credit_frozen_rows(item.need_id, record, interval)
+                    elif not self.frozen_collection:
+                        self.recovered_needs.add(item.need_id)
         collected = self.results.get(self.collect.node_id)
         task = self.tasks[self.collect.node_id]
         if collected is not None:
-            gaps = tuple(gap for gap in collected.gaps if gap.need_id not in self.recovered_needs)
+            gaps = tuple(gap for gap in collected.gaps
+                         if gap.need_id not in self.recovered_needs and not gap.reason.startswith(_FROZEN_GAP_PREFIX))
+            gaps += tuple(self._frozen_gaps())
             if gaps != collected.gaps:
                 status = collected.status
                 if not gaps and status is NodeStatus.PARTIAL:
@@ -1993,20 +2143,20 @@ class _Execution:
                 raise _ModelAdapterError("Missing speech")
             try:
                 claims = _claims(speech.claims, projection)
+                replies = []
                 for rebuttal in speech.rebuttals:
                     target = rebuttal.target_claim_id
                     if isinstance(target, str) and redact_text(target) != target:
                         raise ValueError("Rebuttal target contains an unsafe reference")
-                    _checked(CitedText(segments=(CitedSegment(
-                        text=rebuttal.text, evidence_ids=rebuttal.evidence_ids, role=rebuttal.role,
-                    ),)), projection)
+                    segment = _checked(CitedText(segments=(_speech_segment(rebuttal),)), projection).segments[0]
+                    replies.append(replace(rebuttal, text=redact_text(rebuttal.text), unverified=segment.unverified))
             except ValueError as exc:
                 detail = _error_detail(exc)
                 _LOG.info("Desk %s %s round %s validation failed: %s", node.node_id, side, round_number, detail)
                 raise _ModelAdapterError(detail) from None
             return replace(
                 speech, claims=claims,
-                rebuttals=tuple(replace(reply, text=redact_text(reply.text)) for reply in speech.rebuttals),
+                rebuttals=tuple(replies),
                 refetch=replace(speech.refetch, reason=redact_text(speech.refetch.reason)) if speech.refetch else None,
             )
 
@@ -2038,13 +2188,13 @@ class _Execution:
                 openings.append(CitedSegment(text=f"{text} {reversal}", evidence_ids=claim.evidence_ids))
             else:
                 openings.extend((
-                    CitedSegment(text=text, evidence_ids=claim.evidence_ids, role=claim.role),
+                    _speech_segment(claim) if claim.role is NumericRole.COUNT else replace(_speech_segment(claim), text=text),
                     CitedSegment(text=reversal, evidence_ids=claim.evidence_ids),
                 ))
-        responses = tuple(CitedSegment(
-            text=f"{reply.side} ({reply.stance}): {reply.text}", evidence_ids=reply.evidence_ids, role=reply.role,
+        responses = tuple(_speech_segment(reply) if reply.role is NumericRole.COUNT else replace(
+            _speech_segment(reply), text=f"{reply.side} ({reply.stance}): {reply.text}",
         ) for reply in rebuttals)
-        concessions = tuple(CitedSegment(text=reply.text, evidence_ids=reply.evidence_ids, role=reply.role)
+        concessions = tuple(_speech_segment(reply)
                             for reply in rebuttals if reply.stance.value == "concede")
         outputs = {
             "blind_openings": CitedText(segments=tuple(openings)) if openings else CitedText(text="No sealed openings."),

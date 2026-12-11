@@ -847,6 +847,56 @@ class NumericRole(StrEnum):
     JUDGMENT = "judgment"
 
 
+class ProposedKind(StrEnum):
+    """Supported kinds of explicitly declared decision values."""
+
+    TARGET = "target"
+    POSITION = "position"
+    STOP = "stop"
+    SCORE = "score"
+    PROBABILITY = "probability"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ProposedValue:
+    """Declare a decision value in the same units and scale as its display.
+
+    Args:
+        value: Finite number as displayed. For example, use 5 for 5%.
+        kind: Decision use of this value.
+
+    Raises:
+        ValueError: If the number or kind is invalid.
+    """
+
+    value: int | float
+    kind: ProposedKind
+
+    def __post_init__(self) -> None:
+        if type(self.value) not in (int, float) or (type(self.value) is float and not isfinite(self.value)):
+            raise ValueError("A proposed value must be a finite JSON number")
+        object.__setattr__(self, "kind", ProposedKind(self.kind))
+
+
+def _freeze_numeric_fields(instance) -> None:
+    if not isinstance(instance.proposed_values, (tuple, list)):
+        raise ValueError("proposed_values must be a list of declared values")
+    try:
+        proposals = tuple(
+            ProposedValue(**item) if isinstance(item, dict) else item for item in instance.proposed_values
+        )
+    except TypeError as exc:
+        raise ValueError("Each proposed value requires value and kind") from exc
+    if any(not isinstance(item, ProposedValue) for item in proposals):
+        raise ValueError("Each proposed value requires value and kind")
+    if proposals and instance.role not in {NumericRole.PROPOSED, NumericRole.JUDGMENT}:
+        raise ValueError("Only proposal and judgment segments can declare proposed values")
+    object.__setattr__(instance, "proposed_values", proposals)
+    _freeze_tuples(instance, list_path=str, allow_none=True)
+    if instance.list_path is not None and instance.role is not NumericRole.COUNT:
+        raise ValueError("Only a count can declare list_path")
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Claim:
     """Evidence-backed assertion and the condition that would reverse it.
@@ -860,12 +910,16 @@ class Claim:
     evidence_ids: tuple[str, ...]
     reversal_condition: str
     role: NumericRole = NumericRole.OBSERVED
+    proposed_values: tuple[ProposedValue, ...] = ()
+    list_path: tuple[str, ...] | None = None
+    unverified: bool = False
 
     def __post_init__(self) -> None:
         if self.side is not None:
             object.__setattr__(self, "side", DebateSide(self.side))
         object.__setattr__(self, "role", NumericRole(self.role))
         _freeze_tuples(self, evidence_ids=str)
+        _freeze_numeric_fields(self)
 
 
 class RebuttalStance(StrEnum):
@@ -887,12 +941,16 @@ class Rebuttal:
     text: str
     evidence_ids: tuple[str, ...] = ()
     role: NumericRole = NumericRole.OBSERVED
+    proposed_values: tuple[ProposedValue, ...] = ()
+    list_path: tuple[str, ...] | None = None
+    unverified: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "side", DebateSide(self.side))
         object.__setattr__(self, "stance", RebuttalStance(self.stance))
         object.__setattr__(self, "role", NumericRole(self.role))
         _freeze_tuples(self, evidence_ids=str)
+        _freeze_numeric_fields(self)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

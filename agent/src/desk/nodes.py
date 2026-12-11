@@ -19,9 +19,11 @@ from .contracts import (
     EvidenceRecord,
     NodeGap,
     NumericRole,
+    ProposedValue,
     RefetchRequest,
     RoleCard,
     RoleMode,
+    _freeze_numeric_fields,
 )
 from .figures import _displayed_figures
 from .ledger import _json_value, _record_payload
@@ -115,6 +117,9 @@ class CitedSegment:
         text: Markdown paragraph.
         evidence_ids: References in the paragraph's pinned projection.
         role: Meaning of its numbers. Omission denotes an observation.
+        proposed_values: Explicit decision values for proposal or judgment.
+        list_path: Mapping keys from the cited value to the counted list.
+        unverified: Verification result set by the runner.
 
     Raises:
         ValueError: If the declared numeric role is unknown.
@@ -123,9 +128,13 @@ class CitedSegment:
     text: str
     evidence_ids: tuple[str, ...] = ()
     role: NumericRole = NumericRole.OBSERVED
+    proposed_values: tuple[ProposedValue, ...] = ()
+    list_path: tuple[str, ...] | None = None
+    unverified: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "role", NumericRole(self.role))
+        _freeze_numeric_fields(self)
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -154,11 +163,12 @@ class CitedText:
         object.__setattr__(self, "segments", tuple(segments))
 
     @classmethod
-    def from_payload(cls, raw: object) -> CitedText:
+    def from_payload(cls, raw: object, *, stored: bool = False) -> CitedText:
         """Read a model or artifact output in its declared wire format.
 
         Args:
             raw: JSON-decoded output for a single port.
+            stored: Accept verification flags from a hash-checked artifact.
 
         Returns:
             Parsed text with its original citation boundaries.
@@ -175,17 +185,23 @@ class CitedText:
         else:
             entries = [raw]
         segments = []
+        optional = {"role", "proposed_values", "list_path"} | ({"unverified"} if stored else set())
         for entry in entries:
             if (
                 not isinstance(entry, dict)
-                or entry.keys() not in ({"text", "evidence_ids"}, {"text", "evidence_ids", "role"})
+                or not {"text", "evidence_ids"} <= entry.keys()
+                or entry.keys() - {"text", "evidence_ids"} - optional
                 or not isinstance(entry["text"], str) or not isinstance(entry["evidence_ids"], list)
                 or not all(isinstance(key, str) for key in entry["evidence_ids"])
+                or type(entry.get("unverified", False)) is not bool
             ):
                 raise ValueError("each output segment requires text and a list of evidence IDs")
             segments.append(CitedSegment(
                 text=entry["text"], evidence_ids=tuple(entry["evidence_ids"]),
                 role=entry.get("role", NumericRole.OBSERVED),
+                proposed_values=entry.get("proposed_values", ()),
+                list_path=entry.get("list_path"),
+                unverified=entry.get("unverified", False),
             ))
         return cls(segments=tuple(segments))
 
@@ -222,6 +238,8 @@ class CitedText:
                 raise ValueError("output segment cites evidence outside its projection")
             if segment.role is NumericRole.COUNT and len(segment.evidence_ids) != 1:
                 raise ValueError("count segment requires exactly one evidence citation")
+            if segment.role is NumericRole.COUNT and segment.list_path is None:
+                raise ValueError("count segment requires an explicit list_path")
             if (
                 segment.role is NumericRole.OBSERVED and not segment.evidence_ids
                 and next(_displayed_figures(segment.text), None) is not None
@@ -236,6 +254,8 @@ class ModelRequest:
 
     Attributes:
         refetch_continuation: Whether the node has already asked for more evidence.
+        preview_prompt: Rebuild the prompt with a bounded evidence preview.
+        remaining_input: Return the currently affordable input bytes for a continuation.
     """
 
     node: DeskNode
@@ -249,6 +269,8 @@ class ModelRequest:
     round_number: int | None = None
     opponent_claims: tuple[Claim, ...] = ()
     refetch_continuation: bool = False
+    preview_prompt: Callable[[int], str] | None = field(default=None, repr=False, compare=False)
+    remaining_input: Callable[[int], int] | None = field(default=None, repr=False, compare=False)
     execute_tool: Callable[[str, dict], str | None] | None = field(default=None, repr=False, compare=False)
     collection_context: Callable[[], str | None] | None = field(default=None, repr=False, compare=False)
     validate_speech: Callable[[DebateSpeech | None], None] | None = field(default=None, repr=False, compare=False)

@@ -44,7 +44,10 @@ def _row_at_cutoff(value: object, cutoff: datetime) -> object:
             return value
         # Aggregates and delivery summaries for the original untrimmed panel
         # are not valid evidence over the retained subset.
-        metadata = {"_summary", "_coverage", "_data_layout", "_request_window", "summary", "statistics", "coverage"}
+        metadata = {
+            "_summary", "_coverage", "_data_layout", "_request_window", "summary", "statistics", "coverage",
+            "paging", "_paging", "pagination",
+        }
         children = {key: item for key, item in children.items() if item is not _UNAVAILABLE and key not in metadata}
         if any(key in value and key not in children for key in ("data", "rows", "series", "periods", "filings", "articles")):
             return _UNAVAILABLE

@@ -552,7 +552,8 @@ def test_real_entrypoints_send_the_same_first_question_bytes(tmp_path, monkeypat
 
 
 @pytest.mark.parametrize("case", load_plan()[0], ids=lambda case: case["id"])
-def test_recorded_pack_desk_role_replay(case, tmp_path, monkeypatch):
+@pytest.mark.parametrize("coverage_mode", ["all", "one_row"])
+def test_recorded_pack_desk_role_replay(case, coverage_mode, tmp_path, monkeypatch):
     """Run the Desk arm with a mock provider and read every page from its frozen role capability."""
     from evals.desk_ab import live
     from evals.desk_ab.recompute import report_instruction
@@ -609,10 +610,15 @@ def test_recorded_pack_desk_role_replay(case, tmp_path, monkeypatch):
                     need = price_need
                     if symbol == "SPY.US":
                         need = "market.benchmark_history"
+                    start_date = entry["end_date"] if coverage_mode == "one_row" else entry["start_date"]
                     specs.append((market, need, {
                         "codes": [symbol], "interval": interval, "max_rows": 0,
-                        "start_date": entry["start_date"], "end_date": entry["end_date"],
+                        "start_date": start_date, "end_date": entry["end_date"],
                     }))
+                    if coverage_mode == "one_row":
+                        break
+                if coverage_mode == "one_row":
+                    break
             for symbol in book["filings"]:
                 specs.append((sec, "issuer.sec_filings", {"ticker": symbol}))
             # A model may return a name outside the supplied schema. Even a
@@ -621,6 +627,12 @@ def test_recorded_pack_desk_role_replay(case, tmp_path, monkeypatch):
             specs.append(("get_fundamentals", forbidden_need, {"symbol": case["symbols"][0]}))
         else:
             state = json.loads(messages[-1]["content"])
+            if coverage_mode == "one_row":
+                assert state["missing_coverage"]
+                assert not state["pending_pages"]
+                seen_feedback.extend(state["feedback"])
+                collection_rounds.append([])
+                return LLMResponse(content="{}", usage_metadata=usage)
             for query in state["pending_pages"]:
                 assert query["received"] > 0 and query["remaining"] > 0
                 specs.append((query["tool"], query["need_id"], {
@@ -632,7 +644,7 @@ def test_recorded_pack_desk_role_replay(case, tmp_path, monkeypatch):
                     if accession not in documents:
                         documents.add(accession)
                         specs.append((sec, row["need_id"], {
-                            "ticker": row["arguments"]["ticker"], "accession_number": accession,
+                            "ticker": row["arguments"]["ticker"].removesuffix(".US"), "accession_number": accession,
                         }))
             seen_feedback.extend(state["feedback"])
         names = {entry["function"]["name"] for entry in tools}
@@ -724,15 +736,31 @@ def test_recorded_pack_desk_role_replay(case, tmp_path, monkeypatch):
             offset = next_offset
 
     assert not unchecked
-    assert len(collection_rounds) > 1
-    assert any(row["tool"] == "get_fundamentals" and "not authorized" in row["error"] for row in seen_feedback)
     (run,) = experiment.store.list_runs()
+    run_dir = experiment.store.run_dir(run.id)
+    ledger = json.loads((run_dir / "desk/ledger.json").read_text())
+    if coverage_mode == "all" and not book["filings"]:
+        assert len(collection_rounds) == 1
+        assert any(row["source"] == "get_fundamentals" and row["kind"] == "failure"
+                   and "not authorized" in row["value"]["error"] for row in ledger["snapshots"][0]["records"])
+    else:
+        assert len(collection_rounds) > 1
+        assert any(row["tool"] == "get_fundamentals" and "not authorized" in row["error"] for row in seen_feedback)
+    if coverage_mode == "one_row":
+        assert run.status.value == "failed" and run.report_is_partial
+        assert "Frozen coverage missing for" in markdown
+        assert "Status: incomplete**" in markdown
+        collect_result = json.loads((run_dir / "desk/nodes/collect.json").read_text())["result"]
+        assert collect_result["status"] == "partial"
+        (price_page,) = [row["value"] for row in ledger["snapshots"][0]["records"]
+                        if row["kind"] == "observation" and row["source"] == "get_market_data"]
+        assert price_page["_paging"]["returned"] == price_page["_paging"]["total"] == 1
+        return
     if committee_acceptance:
         assert run.status.value == "completed" and not run.report_is_partial
         assert "Status: complete**" in markdown
         for need in ("issuer.statements", "security.valuation", "issuer.events"):
             assert f"Unavailable in the frozen pack as of {cutoff.isoformat()} for {need}" in markdown
-    ledger = json.loads((experiment.store.run_dir(run.id) / "desk" / "ledger.json").read_text())
     collected = [row for row in ledger["snapshots"][0]["records"] if row["kind"] == "observation"]
     price_pages = sorted(
         (row for row in collected if row["source"] == "get_market_data"),
@@ -896,6 +924,41 @@ def test_filings_filter_publication_before_limit_and_slice_the_frozen_index():
         tool_result(envelope, "get_sec_filings", {**args, "ticker": "SPY"})
 
 
+def test_frozen_sec_acquisition_preserves_intraday_acceptance_and_respects_recent_limit(monkeypatch):
+    from evals.desk_ab.pack import _index
+    from src.tools import sec_filings_tool
+
+    accessions = [f"0000320193-26-{number:06}" for number in range(1, 42)]
+    recent = {
+        "form": ["10-Q"] * 41,
+        "accessionNumber": accessions,
+        "filingDate": ["2026-01-30"] * 4 + ["2026-07-31"] * 36 + ["2025-11-01"],
+        "acceptanceDateTime": [
+            "2026-01-30T11:10:00-05:00", "2026-01-30T20:00:01Z", "2026-01-30T11:10:00", "invalid",
+            *([None] * 36), "2025-11-01T16:00:00Z",
+        ],
+        "primaryDocument": ["filing.htm"] * 41,
+    }
+    monkeypatch.setattr(sec_filings_tool, "cik_for", lambda ticker: "0000320193")
+    monkeypatch.setattr(sec_filings_tool, "get_submissions", lambda cik: {"filings": {"recent": recent}})
+    tool = sec_filings_tool.SecFilingsTool()
+    offsets = []
+
+    def read(**arguments):
+        offsets.append(arguments["offset"])
+        return json.loads(tool.execute(**arguments))
+
+    entry = _index("AAPL.US", "10-Q", 2, datetime.fromisoformat("2026-01-30T20:00:00Z"), read)
+    row, = entry["rows"]
+    assert row["accession_number"] == accessions[0]
+    assert row["accepted_at"] == row["available_at"] == "2026-01-30T11:10:00-05:00"
+    assert offsets == [0, 20]
+    first_page = read(ticker="AAPL", form="10-Q", offset=0)
+    assert first_page["paging"]["total"] == 40
+    assert all("accepted_at" not in row for row in first_page["data"]["filings"][2:4])
+    assert read(ticker="AAPL", form="10-Q", offset=40)["data"]["filings"] == []
+
+
 @pytest.fixture
 def expanded_equity():
     """Collect an equity pack with an ETF benchmark and SEC primary text."""
@@ -976,6 +1039,8 @@ def test_equity_documents_and_news_replay_same_bytes_without_live_tools(
     assert set(evidence["prices"]) == {"AAPL.US", "SPY.US"}
     assert set(evidence["filings"]) == {"AAPL.US"}
     assert evidence["coverage"]["missing"] == []
+    limitations = evidence["coverage"]["limitations"]
+    assert limitations[0]["tool"] == "get_sec_filings" and "40" in limitations[0]["reason"]
     assert "get_financial_statements" in {row["tool"] for row in evidence["coverage"]["excluded"]}
 
     policy = ToolPolicy.from_config(get_env_config())

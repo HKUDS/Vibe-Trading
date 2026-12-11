@@ -90,6 +90,16 @@ def test_backtest_metrics_cannot_be_swapped():
         runner._checked(CitedText(text="Backtest Sharpe: 205%.", evidence_ids=("test",)), projection)
 
 
+@pytest.mark.parametrize("text", ["Drawdown was 20%.", "回撤为 20%。", "Sortino was 1.2."])
+def test_standalone_backtest_metric_requires_a_receipt(text):
+    """An explicit score or target cannot excuse a stand-alone backtest metric."""
+    projection = EvidenceProjection(snapshot_id="", version=0, as_of=AS_OF, projection_hash="", records=())
+    payload = {"text": text, "evidence_ids": [], "role": "proposed",
+               "proposed_values": [{"value": 20 if "%" in text else 1.2, "kind": "target"}]}
+    with pytest.raises(ValueError, match="Backtest numbers"):
+        runner._checked(CitedText.from_payload(payload), projection)
+
+
 def test_refetch_refuses_conflicting_replay(tmp_path):
     """A replay cannot bypass authorization or change the selector."""
     calls = []
@@ -333,3 +343,38 @@ def test_model_overrun_ends_role_with_gap_and_runs_report(isolated, registry):
     assert budget["total"]["actual"]["tokens"] == 100
     (unfunded,) = budget["unfunded"].values()
     assert unfunded["tokens"] == 41
+
+
+def test_classic_completion_event_reads_store_cancellation(isolated, registry, monkeypatch):
+    """Publish the status Store committed when an external process cancels first."""
+    import os
+    import subprocess
+    import sys
+    from threading import Event
+
+    from src.swarm.models import SwarmRun
+    from src.swarm.runtime import SwarmRuntime
+
+    runtime = SwarmRuntime(store=isolated, policy=registry.policy)
+    run = SwarmRun(id="classic-terminal-race", preset_name="test", created_at=AS_OF.isoformat())
+    isolated.create_run(run)
+    persist = isolated.update_run
+
+    def cancel_then_commit(candidate):
+        if candidate.status is RunStatus.completed:
+            result = subprocess.run([
+                sys.executable, "-c",
+                "from pathlib import Path; import sys; from src.swarm.store import SwarmStore; "
+                "print(SwarmStore(Path(sys.argv[1])).request_cancel(sys.argv[2]))",
+                str(isolated.base_dir), run.id,
+            ], check=True, text=True, capture_output=True, timeout=10, env={**os.environ, "PYTHONPATH": "agent"})
+            assert result.stdout.strip() == "True"
+        return persist(candidate)
+
+    monkeypatch.setattr(isolated, "update_run", cancel_then_commit)
+    runtime._execute_run(run, Event())
+    stored = isolated.load_run(run.id)
+    assert stored.status is run.status is RunStatus.cancelled
+    event = isolated.read_events(run.id)[-1]
+    assert event.type == "run_completed"
+    assert event.data == {"status": stored.status.value, "report_is_partial": True, "final_report": stored.final_report}

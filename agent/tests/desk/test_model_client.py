@@ -1069,14 +1069,15 @@ def test_historical_client_requires_explicit_frozen_tool_capability(
     assert offered == tool_calls == []
 
 
-@pytest.mark.parametrize("known_usage", (True, False))
-def test_cancel_reconciles_only_known_late_provider_usage(isolated, registry, mocked_transport, known_usage):
+@pytest.mark.parametrize("usage", ("known", "missing", "inconsistent"))
+def test_cancel_reconciles_only_known_late_provider_usage(isolated, registry, mocked_transport, usage):
     """Record known late provider usage exactly once while retaining unknown reservations."""
     from src.swarm.runtime import cancel_indexed_run
 
     install, tool_calls = mocked_transport
     entered, release = Event(), Event()
     received = []
+    known_usage = usage == "known"
 
     def handler(req):
         entered.set()
@@ -1085,7 +1086,10 @@ def test_cancel_reconciles_only_known_late_provider_usage(isolated, registry, mo
         if known_usage:
             return _completion(tools=[_tool("late-price", "get_market_data")], used=(3, 2))
         body = _completion(tools=[_tool("late-price", "get_market_data")]).json()
-        del body["usage"]
+        if usage == "missing":
+            del body["usage"]
+        else:
+            body["usage"]["total_tokens"] = 1
         return httpx.Response(200, json=body)
 
     pending = run_desk(
@@ -1099,12 +1103,16 @@ def test_cancel_reconciles_only_known_late_provider_usage(isolated, registry, mo
         assert terminal.status is RunStatus.cancelled and terminal.total_output_tokens == 0
     finally:
         release.set()
-    if known_usage:
-        end = monotonic() + 3
-        while not received and monotonic() < end:
-            sleep(0.01)
     budget_path = isolated.run_dir(pending.id) / "desk/budget.summary.json"
+    end = monotonic() + 3
+    while monotonic() < end:
+        budget = json.loads(budget_path.read_text())
+        if budget["model_submissions"][0]["status"] == ("settled" if known_usage else "usage_unknown"):
+            if not known_usage or received:
+                break
+        sleep(0.01)
     budget = json.loads(budget_path.read_text())
+    assert budget["model_submissions"][0]["status"] == ("settled" if known_usage else "usage_unknown")
     final = isolated.load_run(pending.id)
     assert final.status is RunStatus.cancelled and final.final_report == terminal.final_report
     assert tool_calls == []
@@ -1286,6 +1294,12 @@ def test_actual_token_limit_is_independent_of_definition_budget(
     ("timeout", "no_response", "no_response", 0),
     ("missing_usage", "usage_unknown", None, None),
     ("missing_usage_counters", "usage_unknown", None, None),
+    ("inconsistent_usage", "usage_unknown", None, None),
+    ("only_total", "usage_unknown", None, None),
+    ("no_total", "usage_unknown", None, None),
+    ("string_count", "usage_unknown", None, None),
+    ("boolean_count", "usage_unknown", None, None),
+    ("negative_count", "usage_unknown", None, None),
     ("timeout_after_headers", "usage_unknown", None, None),
 ])
 def test_failed_provider_submission_accounts_for_receipt_on_both_sides(
@@ -1325,6 +1339,18 @@ def test_failed_provider_submission_accounts_for_receipt_on_both_sides(
                 body["usage"] = dict.fromkeys(body["usage"], 0)
         elif scenario == "missing_usage_counters":
             body["usage"] = {"unrelated": 1}
+        elif scenario == "inconsistent_usage":
+            body["usage"] = {"prompt_tokens": 21_000, "completion_tokens": 20, "total_tokens": 1}
+        elif scenario == "only_total":
+            body["usage"] = {"total_tokens": 50}
+        elif scenario == "no_total":
+            del body["usage"]["total_tokens"]
+        elif scenario == "string_count":
+            body["usage"]["prompt_tokens"] = "31"
+        elif scenario == "boolean_count":
+            body["usage"]["prompt_tokens"] = True
+        elif scenario == "negative_count":
+            body["usage"] = {"prompt_tokens": -1, "completion_tokens": 19, "total_tokens": 18}
         else:
             del body["usage"]
         return httpx.Response(200, json=body)
@@ -1383,3 +1409,213 @@ def test_failed_provider_submission_accounts_for_receipt_on_both_sides(
             assert receipt["llm_usage"]["input_tokens"] == 31 * charged_calls
             assert receipt["llm_usage"]["output_tokens"] == 19 * charged_calls
             assert receipt["llm_usage"]["cache_read_tokens"] == (7 if scenario == "invalid_tool" else 0)
+
+
+@pytest.mark.parametrize("collect", [False, True], ids=["role", "collection"])
+@pytest.mark.parametrize(("fault", "error"), [
+    ("later_row", "frozen_availability"),
+    ("missing_row_time", "frozen_availability"),
+    ("before_trade", "frozen_availability"),
+    ("oversized", "frozen_page_too_large"),
+])
+def test_frozen_pages_are_rejected_atomically(registry, mocked_transport, collect, fault, error):
+    """A rejected row cannot leak pagination, and an oversized row stays valid JSON."""
+    install, _ = mocked_transport
+    rows = [{"trade_date": "2026-10-01", "available_at": "2026-10-01T16:00:00+00:00", "close": 42}]
+    if fault == "later_row":
+        rows.append({**rows[0], "available_at": (AS_OF + timedelta(seconds=5)).isoformat()})
+    if fault == "missing_row_time":
+        rows.append({"trade_date": "2026-10-01", "close": 43})
+    if fault == "before_trade":
+        rows[0]["available_at"] = "2026-09-30T16:00:00+00:00"
+    if fault == "oversized":
+        rows[0]["note"] = "x" * 10_100
+    raw = {"DEMO": rows, "_paging": {"total": 3, "returned": len(rows), "next_offset": len(rows), "offset": 0}}
+    if fault == "missing_row_time":
+        raw["_receipt"] = {"available_at": "2026-10-02T16:00:00+00:00"}
+    client = install(lambda _: pytest.fail("Replay must not call the provider"))
+    client.frozen_replay = FrozenReplayTools(
+        as_of=AS_OF, handlers={"get_market_data": lambda _: json.dumps(raw)},
+    )
+    response = json.loads(client._execute_replay(
+        AS_OF, "get_market_data", {"codes": ["DEMO"], "interval": "1D"}, strict_cutoff=collect,
+    ))
+    assert response["status"] == "error" and response["code"] == error
+    assert "DEMO" not in response and "_paging" not in response
+
+
+@pytest.mark.parametrize("matching", [True, False])
+def test_entry_and_runner_admit_the_same_frozen_replay(isolated, registry, mocked_transport, monkeypatch, matching):
+    """The ordinary entry accepts the same cutoff-bound capability as direct execution."""
+    install, _ = mocked_transport
+    client = install(lambda req: _completion(
+        output="market_transmission" if "## Methods" in json.loads(req.content)["messages"][1]["content"] else "report_md",
+    ))
+    client.frozen_replay = FrozenReplayTools(
+        as_of=AS_OF if matching else AS_OF - timedelta(days=1),
+        handlers={"get_market_data": lambda _: pytest.fail("The injected initial collector supplies the data")},
+    )
+    definition = _definition(None)
+    monkeypatch.setattr(entry, "load_definition", lambda _: definition)
+    start = partial(
+        entry.start_desk_run, "provider_probe", {}, store=isolated, registry=registry, policy=registry.policy,
+        model_client=client, initial_fetch=_initial, as_of=AS_OF.isoformat(),
+    )
+    if not matching:
+        with pytest.raises(ValueError, match="cutoff-matched replay"):
+            start()
+        assert isolated.list_runs() == []
+    else:
+        run = start()
+        assert _wait_for_terminal(isolated, run.id).status is RunStatus.completed
+
+
+@pytest.mark.parametrize("shape", ["collect", "debate_opening", "debate_rebuttal", "review", "chair", "report"])
+@pytest.mark.parametrize("position", ["healthy", "threshold", "plus_one", "tenfold"])
+def test_calibrated_shape_admission_before_dispatch(review_request, shape, position):
+    """Check the precise UTF-8 boundary and reject large requests for every configured shape."""
+    execution, example, _, _ = review_request()
+    limit = execution.call_budgets[shape]
+    node = next(node for node in execution.nodes.values() if node.kind.value == shape.split("_")[0])
+    side = DebateSide.BULL if shape.startswith("debate_") else None
+    round_number = {"debate_opening": 1, "debate_rebuttal": 2}.get(shape)
+    request = replace(example, node=node, side=side, round_number=round_number)
+    # Largest successful, non-truncated input in the recorded NVDA baseline.
+    healthy = {"collect": 27547, "debate_opening": 16824, "debate_rebuttal": 20654,
+               "review": 29036, "chair": 19770, "report": 22513}[shape]
+    size = {"healthy": healthy, "threshold": limit.input_bytes, "plus_one": limit.input_bytes + 1,
+            "tenfold": 10 * healthy}[position]
+    request = replace(request, prompt="x" * (size - execution.client._input_estimate(request)))
+    assert execution.client._input_estimate(request) == size
+    dispatched = []
+
+    def verify_submission(_request, *, max_output, submit, **_kwargs):
+        estimate = Allocation(tokens=execution.client._input_estimate(_request) + max_output, requests=1)
+
+        def provider_call():
+            dispatched.append(max_output)
+            from src.kernel.contracts import LLMResponse
+            return LLMResponse(usage_metadata={"input_tokens": 31, "output_tokens": 19, "total_tokens": 50})
+
+        submit(estimate, provider_call, max_output)
+        return None
+
+    execution.client.complete = verify_submission
+    accepted = position in {"healthy", "threshold"}
+    if accepted:
+        execution._model(request, monotonic() + 10)
+        assert dispatched == [limit.output_tokens]
+    else:
+        with pytest.raises(runner_module._BudgetExhausted):
+            execution._model(request, monotonic() + 10)
+        assert dispatched == []
+    (sample,) = execution.model_submissions
+    assert sample["input_bytes"] == size
+    assert sample["status"] == ("settled" if accepted else "input_limit")
+
+
+@pytest.mark.parametrize("shape", ["debate_opening", "debate_rebuttal", "review", "chair", "report"])
+def test_calibrated_followup_keeps_evidence_preview_within_limit(review_request, shape):
+    """Trim verbose previews before a continuation is estimated and keep cited evidence first."""
+    execution, example, _, _ = review_request()
+    node = next(node for node in execution.nodes.values() if node.kind.value == shape.split("_")[0])
+    side = DebateSide.BULL if shape.startswith("debate_") else None
+    round_number = {"debate_opening": 1, "debate_rebuttal": 2}.get(shape)
+    records = tuple(
+        replace(
+            _records((f"fetch:{index}", "DEMO", "issuer.sec_filings", {"text": "x" * 500}, None), {node.node_id})[0],
+            locator="tool:get_sec_filings", retrieved_at=execution.as_of + timedelta(seconds=index),
+        )
+        for index in range(400)
+    )
+    projection = replace(example.projection, records=records)
+    values = {"snapshot": (CitedText(text="Cited filing.", evidence_ids=(records[0].evidence_id,)),)}
+    request = execution._request(node, projection, values, side=side, round_number=round_number)
+    limit = execution.call_budgets[shape].input_bytes
+    messages = execution.client._messages(request) + [{
+        "role": "tool", "tool_call_id": "fixture", "content": json.dumps({"data": {"text": "a" * 8_000}}),
+    }]
+    tools = execution.client._tools(request)
+    assert model_client_module._estimate(messages, tools, 0).tokens > limit
+    fitted = execution.client._fit_continuation(request, messages, tools, limit)
+    assert fitted[-1]["tool_call_id"] == "fixture"
+    assert "fetch:0" in fitted[1]["content"]
+    assert model_client_module._estimate(fitted, tools, 0).tokens <= limit
+
+
+def test_collect_continuation_preserves_coverage_and_cursors_when_clipped(review_request):
+    """Apply the collection input bound without dropping its unresolved selections."""
+    execution, example, _, _ = review_request()
+    request = replace(example, node=execution.collect, collection_context=lambda: None)
+    state = {
+        "evidence": [{"evidence_id": f"page:{index}", "summary": "x" * 2_000} for index in range(50)],
+        "missing_coverage": [{"need_id": "security.price_history", "rows_remaining": 250}],
+        "pending_pages": [{"need_id": "security.price_history", "next_offset": 1}],
+    }
+    messages = execution.client._messages(request) + [{"role": "user", "content": json.dumps(state)}]
+    limit = execution.call_budgets["collect"].input_bytes
+    fitted = execution.client._fit_continuation(request, messages, [], limit)
+    progress = json.loads(fitted[-1]["content"])
+    assert 0 < len(progress["evidence"]) < len(state["evidence"])
+    assert progress["missing_coverage"] == state["missing_coverage"]
+    assert progress["pending_pages"] == state["pending_pages"]
+    assert model_client_module._estimate(fitted, [], 0).tokens <= limit
+
+
+@pytest.mark.parametrize("deliver_all", [False, True])
+def test_frozen_refetch_retires_only_the_rows_it_delivers(isolated, registry, mocked_transport, deliver_all):
+    """An admitted late page only closes the original need if it fills the remaining window."""
+    from src.desk.frozen import FrozenCoverage, _coverage_row_key
+
+    install, _ = mocked_transport
+    definition = _definition(None)
+    collect, macro, report = definition.nodes
+    need = next(item for item in macro.data_requirements if item.tool_name == "get_market_data")
+    definition = replace(definition, as_of=AS_OF, nodes=(
+        replace(collect, data_requirements=(replace(need, port=None),)), replace(macro, data_requirements=(need,)), report,
+    ))
+    dates = ["2026-10-01", "2026-10-02", "2026-10-03"]
+    rows = [{"trade_date": day, "available_at": f"{day}T16:00:00+00:00", "close": index + 40}
+            for index, day in enumerate(dates)]
+    coverage = FrozenCoverage(
+        need_id=need.need_id, tool=need.tool_name, symbol="DEMO", selection="1D", kind="bars",
+        start_date=dates[0], end_date=dates[-1], rows=tuple(_coverage_row_key(row, kind="bars") for row in rows),
+    )
+    requested = []
+
+    def frozen(arguments):
+        requested.append(arguments)
+        return json.dumps({"DEMO": [row for row in rows
+                                    if arguments["start_date"] <= row["trade_date"] <= arguments["end_date"]]})
+
+    def handler(req):
+        system, user, *followups = json.loads(req.content)["messages"]
+        if system["content"].startswith("Plan and execute"):
+            if followups:
+                return _completion(content={})
+            return _completion(tools=[_tool("initial", need.tool_name, {
+                "need_id": need.need_id, "codes": ["DEMO"], "start_date": dates[0], "end_date": dates[0],
+            })])
+        if "## Methods" in user["content"] and "continuation is already in progress" not in system["content"]:
+            end = dates[-1] if deliver_all else dates[1]
+            return _completion(content={"refetch": {
+                "need_id": need.need_id, "port": need.port, "reason": "Complete the evidence window",
+                "arguments": {"codes": ["DEMO"], "interval": "1D", "start_date": dates[1], "end_date": end},
+                "selector": {"subjects": ["DEMO"], "fields": ["close"], "limit": 2,
+                             "start": f"{dates[1]}T00:00:00Z", "end": f"{end}T23:59:59Z"},
+            }})
+        return _completion(output="market_transmission" if "## Methods" in user["content"] else "report_md")
+
+    client = install(handler)
+    client.frozen_replay = FrozenReplayTools(
+        as_of=AS_OF, handlers={need.tool_name: frozen}, coverage=(coverage,),
+    )
+    run = run_desk(definition, variables={}, store=isolated, registry=registry, model_client=client)
+    assert len(requested) == 2
+    gaps = json.loads((isolated.run_dir(run.id) / "desk/nodes/collect.json").read_text())["result"]["gaps"]
+    if deliver_all:
+        assert not gaps and run.status is RunStatus.completed
+    else:
+        (gap,) = gaps
+        assert "(1/3 rows not delivered)" in gap["reason"]
+        assert run.status is RunStatus.failed and run.report_is_partial

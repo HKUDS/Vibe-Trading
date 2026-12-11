@@ -36,7 +36,11 @@ _RATE_SCALES = {
 _PRICE_FIELDS = frozenset({"open", "high", "low", "close"})
 _SPACE = r"[^\S\n]"
 _SCALE = "|".join(re.escape(key) for key in sorted(_MAGNITUDES, key=len, reverse=True))
-_DISPLAY_UNIT = rf"[%％]|bps?\b|basis points?\b|基点|美元|港元|人民币|[元円원]|{_MONEY}"
+_RATE_UNIT = "|".join(
+    re.escape(key) + (r"(?![A-Za-z])" if key.isascii() and key[-1].isalpha() else "")
+    for key in sorted(_RATE_SCALES, key=len, reverse=True)
+)
+_DISPLAY_UNIT = rf"{_RATE_UNIT}|美元|港元|人民币|[元円원]|{_MONEY}"
 _REPORT_NUMBER = re.compile(
     rf"(?<![A-Za-z0-9_.])(?P<opening>[(（])?(?P<leading>[+−-])?"
     rf"(?:(?P<currency>{_MONEY}){_SPACE}*(?P<trailing>[+−-])?)?"
@@ -185,28 +189,30 @@ def _field_label(field: str) -> re.Pattern[str]:
     return re.compile(r"(?<![A-Za-z0-9])" + r"[ _-]+".join(map(re.escape, re.split(r"[ _-]+", field))) + r"(?![A-Za-z0-9])", re.I)
 
 
-def _list_lengths(value: object, field: str | None) -> Iterator[tuple[str | None, int]]:
-    if isinstance(value, (list, tuple)):
-        yield field, len(value)
-    elif isinstance(value, Mapping):
-        for key, item in value.items():
-            if not key.startswith("_"):
-                yield from _list_lengths(item, key)
-
-
-def _matches_count(text: str, value: object, field: str | None) -> bool:
-    figures = tuple(_displayed_figures(text))
-    if len(figures) != 1:
-        return False
-    (figure,) = figures
-    if figure.unit is not None or not re.fullmatch(r"\d+(?:,\d{3})*", text[figure.start:figure.end].strip()):
-        return False
-    lists = list(_list_lengths(value, field))
-    named = [
-        length for name, length in lists if name and _field_label(name).search(text)
-    ]
-    lengths = named or [length for _, length in lists]
-    return len(lengths) == 1 and figure.number == lengths[0]
+def _count_scope(text: str, value: object, path: tuple[str, ...] | None) -> tuple[int, bool] | None:
+    if path is None or not re.fullmatch(r"\d{1,3}(?:,\d{3})*|\d+", text.strip()):
+        return None
+    pages = []
+    for key in (*path, None):
+        if isinstance(value, Mapping):
+            pages.extend(value[name] for name in ("paging", "_paging", "pagination") if name in value)
+        if key is not None:
+            if not key or key.startswith("_") or not isinstance(value, Mapping):
+                return None
+            value = value.get(key)
+    if not isinstance(value, (list, tuple)) or Decimal(text.strip().replace(",", "")) != len(value):
+        return None
+    # A paginated result is a total only when it certifies the first and last
+    # record are on this page. Unknown or malformed paging stays page-local.
+    complete = bool(pages) and all(
+        isinstance(page, Mapping) and page.get("complete") is True
+        and type(page.get("offset")) is int and page["offset"] == 0
+        and type(page.get("returned")) is int and type(page.get("total")) is int
+        and page["returned"] == page["total"] >= len(value)
+        and page.get("next_offset") is None
+        for page in pages
+    )
+    return len(value), complete
 
 
 def _observed_date(value: object) -> date | None:
@@ -235,6 +241,7 @@ def _evidence_figures(
     value: object, unit: str | None, path: tuple[str, ...] = (),
     *, subject: str | None = None, observed_on: date | None = None,
     provenance: Mapping | None = None, price_units: Mapping[str, str] | None = None,
+    field_units: Mapping[str, str] | None = None,
 ) -> Iterator[_EvidenceFigure]:
     if isinstance(value, Mapping):
         unit = next((
@@ -256,14 +263,19 @@ def _evidence_figures(
             named = _subject_name(key) if isinstance(item, (Mapping, list, tuple)) else None
             yield from _evidence_figures(
                 item, currency or unit, (*path, key), subject=named or subject, observed_on=observed_on,
-                provenance=instruments, price_units=price_units,
+                provenance=instruments, price_units=price_units, field_units=field_units,
             )
     elif isinstance(value, (tuple, list)):
         for item in value:
-            yield from _evidence_figures(item, unit, path, subject=subject, observed_on=observed_on, price_units=price_units)
+            yield from _evidence_figures(
+                item, unit, path, subject=subject, observed_on=observed_on,
+                price_units=price_units, field_units=field_units,
+            )
     else:
         if price_units and path and path[-1] in _PRICE_FIELDS:
             unit = price_units.get(subject, unit)
+        if field_units and path:
+            unit = field_units.get(path[-1], unit)
         if (observed := _observed_figure(value, unit)) is not None:
             yield _EvidenceFigure(path, *observed, subject, observed_on)
 
@@ -302,11 +314,7 @@ def _matching_evidence(text: str, figure: _Figure, candidates: list[_EvidenceFig
         (not named or item.path and item.path[-1] in named)
         and (not scoped_subjects or item.subject in scoped_subjects)
         and (observed_on is None or item.observed_on == observed_on)
-        and (
-            _matches_display(figure, item.number, item.unit)
-            # Unitless observations may already be expressed as percentages.
-            or item.unit is None and _RATE_SCALES.get(figure.unit) == -2
-            and _matches_display(figure, item.number, "percent")
-        )
+        and (figure.unit not in _RATE_SCALES or _unit(item.unit) in _RATE_SCALES)
+        and _matches_display(figure, item.number, item.unit)
         for item in candidates
     )

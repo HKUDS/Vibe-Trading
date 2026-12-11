@@ -27,7 +27,7 @@ from .contracts import DeskDefinition
 from .definitions import load_definition
 from .model_client import ProviderModelClient
 from .nodes import COMPUTE_TOOLS, ModelClient
-from .runner import DeskInputError, InitialFetcher, RefetchFetcher, _report_language, run_desk
+from .runner import DeskInputError, InitialFetcher, RefetchFetcher, _frozen_admission, _report_language, run_desk
 
 if TYPE_CHECKING:
     from src.agent.tools import ToolRegistry
@@ -254,7 +254,7 @@ def start_desk_run(
         initial_fetch: Optional frozen or host-controlled initial collector.
         refetch_fetch: Optional frozen or host-controlled collector for late selectors.
         revision: Optional expected revision of the definition shown to the caller.
-        as_of: Optional ISO 8601 historical cutoff requiring both frozen collectors.
+        as_of: Optional ISO 8601 historical cutoff requiring frozen collection and refetch.
         language: Optional UI locale recorded at launch.
         actual_token_limit: Optional cap on actual provider input and output tokens.
 
@@ -283,10 +283,11 @@ def start_desk_run(
             )
     if as_of is not None and not isinstance(as_of, str):
         raise ValueError("Desk as_of must be an ISO 8601 string.")
-    if (as_of or definition.as_of is not None) and (initial_fetch is None or refetch_fetch is None):
-        raise ValueError("Historical Desk runs require frozen collectors. Live research tools are disabled.")
     if as_of:
         definition = replace(definition, as_of=datetime.fromisoformat(as_of))
+    # Fail before constructing a default provider. The runner applies the same
+    # check to callers that bypass this entry point.
+    _frozen_admission(definition.as_of, model_client, initial_fetch, refetch_fetch)
     _validate_launch_variables(definition, user_vars)
     if registry is None:
         from src.tools import build_swarm_registry

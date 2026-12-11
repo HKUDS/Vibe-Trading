@@ -271,8 +271,10 @@ def test_report_keeps_segment_citations_and_records_unverified_segments(isolated
         {"text": "Inflation rounded to 2.70%.", "evidence_ids": ["fixture-inflation"], "role": "observed"},
         {"text": "Sector sales growth is 8.40%.", "evidence_ids": ["fixture-sector-sales"], "role": "observed"},
         {"text": "Inflation was 8.40%.", "evidence_ids": ["fixture-inflation"], "role": "observed"},
-        {"text": "Allocate 0.30% NAV.", "evidence_ids": [], "role": "proposed"},
-        {"text": "Confidence is 73.0%.", "evidence_ids": [], "role": "judgment"},
+        {"text": "Allocate 0.30% NAV.", "evidence_ids": [], "role": "proposed",
+         "proposed_values": [{"value": 0.30, "kind": "position"}]},
+        {"text": "Confidence is 73.0%.", "evidence_ids": [], "role": "judgment",
+         "proposed_values": [{"value": 73, "kind": "probability"}]},
     ]
 
     def segment_outputs(request):
@@ -301,7 +303,9 @@ def test_report_keeps_segment_citations_and_records_unverified_segments(isolated
     assert re.search(r"(?m)^- \[2] .*fixture-sector-sales`$", footer)
     desk = isolated.run_dir(run.id) / "desk"
     artifact = json.loads((desk / "nodes" / "macro.json").read_text())
-    assert artifact["outputs"]["market_transmission"] == {"segments": segments}
+    assert CitedText.from_payload(artifact["outputs"]["market_transmission"], stored=True) == (
+        CitedText.from_payload({"segments": segments})
+    )
     assert json.loads((desk / "run_card.json").read_text())["unverified_segments"] == body.count("**未核实**")
 
 
@@ -310,7 +314,13 @@ def test_report_keeps_segment_citations_and_records_unverified_segments(isolated
     ("The yield was 4.13%.", 0.0413, "ratio", False),
     ("The yield was 4.13%.", 0.04135, None, True),
     ("The yield was 4.13%.", 0.04125, None, True),
-    ("The yield was 4.13%.", 0.041349, None, False),
+    ("The yield was 4.13%.", 0.041349, "ratio", False),
+    ("The yield was 4.13%.", 0.041349, None, True),
+    ("The yield was 0.05%.", 0.05, None, True),
+    ("The yield was 5 percent.", 0.05, None, True),
+    ("The yield was 5 percent.", 0.05, "ratio", False),
+    ("The yield was 0.05 percent.", 0.05, "percent", False),
+    ("The yield was 5.00 percent.", 5, "USD", True),
     ("The yield was 4.13%.", "4.13%", None, False),
     ("The yield was 413 bps.", "4.13%", None, False),
     ("Flow: ($2.10m).", -2100000, "USD", False),
@@ -349,14 +359,18 @@ def test_report_numeric_check_uses_displayed_units_and_precision(text, value, un
 
 
 def test_report_roles_are_declared_not_inferred():
-    """Only a declared proposal or judgment exempts a number from matching."""
+    """Check role and explicit decision values independently."""
     records = _records(("flow", "DEMO", "flow", -13_057.8, None), frozenset({"report"}))
     projection = EvidenceProjection(
         snapshot_id="fixture", version=1, as_of=AS_OF, projection_hash="", records=records,
     )
     citations = _ReportCitations(projection, _report_labels("en"))
     proposal = {"text": "Target: +13,057.8.", "evidence_ids": ["flow"], "role": "proposed"}
-    assert citations.render(CitedText.from_payload(proposal).checked({"flow"})) == "Target: +13,057.8. **Proposal** [1]"
+    assert citations.render(CitedText.from_payload(proposal).checked({"flow"})) == (
+        "Target: +13,057.8. **Proposal** **Unverified** [1]"
+    )
+    declared = {**proposal, "proposed_values": [{"value": 13057.8, "kind": "target"}]}
+    assert citations.render(CitedText.from_payload(declared)) == "Target: +13,057.8. **Proposal** [1]"
     for observed in (
         {**proposal, "role": "observed"},
         {"text": "Flow: -130,578.0.", "evidence_ids": ["flow"], "role": "observed"},
@@ -367,8 +381,10 @@ def test_report_roles_are_declared_not_inferred():
         "text": "Flow: -13,057.8.", "evidence_ids": ["flow"],
     })) == "Flow: -13,057.8. [1]"
     judgment = {"text": "Confidence: 73.0%.", "evidence_ids": [], "role": "judgment"}
-    assert citations.render(CitedText.from_payload(judgment).checked({"flow"})) == "Confidence: 73.0%. **Judgment**"
-    assert citations.unverified_segments == 3
+    assert citations.render(CitedText.from_payload(judgment).checked({"flow"})) == (
+        "Confidence: 73.0%. **Judgment** **Unverified**"
+    )
+    assert citations.unverified_segments == 5
     for paragraph in (proposal, judgment):
         with pytest.raises(ValueError, match="outside its projection"):
             CitedText.from_payload({**paragraph, "evidence_ids": ["hidden"]}).checked({"flow"})
@@ -384,7 +400,7 @@ def test_tnx_archive_percent_is_verified(quoted_currency):
         payload.update({"^VIX": [{"close": 26.92}], "HYG.US": [{"close": 75.95}]})
         payload["_provenance"] = {"^TNX": {"quote_currency": "USD", "timestamp_basis": "session_date"}}
     (record,) = _records(("rates", "market.risk_history", "market.risk_history", payload, None), frozenset({"report"}))
-    record = replace(record, source="get_market_data" if quoted_currency else record.source)
+    record = replace(record, source="get_market_data")
     record = replace(record, content_hash=evidence_content_hash(record))
     projection = EvidenceProjection(
         snapshot_id="fixture", version=1, as_of=AS_OF, projection_hash="", records=(record,),
@@ -443,20 +459,21 @@ def test_msft_report_citation_regression(text, unverified):
     assert citations.unverified_segments == int(unverified)
 
 
-@pytest.mark.parametrize(("text", "role", "valid"), [
-    ("25 articles", "count", True),
-    ("26 articles", "count", False),
-    ("25 articles", "observed", False),
-    ("999 articles", "count", False),
-    ("25% of articles", "count", False),
-    ("25 articles and 26 expirations", "count", False),
-    ("26 expirations", "count", True),
-    ("There are 25 entries", "count", False),
-    ("0 dividends", "count", True),
-    ("25篇 articles", "count", True),
-    ("Backtest used 25 articles", "count", False),
+@pytest.mark.parametrize(("text", "role", "field", "valid"), [
+    ("25", "count", "articles", True),
+    ("26", "count", "articles", False),
+    ("25 articles", "observed", None, False),
+    ("999", "count", "articles", False),
+    ("25%", "count", "articles", False),
+    ("25 articles and 26 expirations", "count", "articles", False),
+    ("26", "count", "expirations", True),
+    ("25", "count", "companies", False),
+    ("0", "count", "dividends", True),
+    ("25 companies went bankrupt", "count", "articles", False),
+    ("25 articles were never retrieved", "count", "articles", False),
+    ("Backtest used 25 articles", "count", "articles", False),
 ])
-def test_count_checks_the_cited_list_length(text, role, valid):
+def test_count_checks_the_cited_list_length(text, role, field, valid):
     """Verify explicit counts without borrowing measurements or ambiguous lists."""
     from src.desk.nodes import CitedSegment
 
@@ -464,8 +481,11 @@ def test_count_checks_the_cited_list_length(text, role, valid):
     records = _records(("result", "DEMO", "value", value, None), frozenset({"report"}))
     projection = EvidenceProjection(snapshot_id="", version=0, as_of=AS_OF, projection_hash="", records=records)
     citations = _ReportCitations(projection, _report_labels("en"))
-    segment = CitedText(segments=(CitedSegment(text=text, evidence_ids=("result",), role=role),))
-    assert citations.render(segment.checked({"result"})) == text + ("" if valid else " **Unverified**") + " [1]"
+    segment = CitedText(segments=(CitedSegment(
+        text=text, evidence_ids=("result",), role=role, list_path=("data", field) if field else None,
+    ),))
+    shown = f"This page has {text} entries (data.{field})." if valid else f"{text} **Unverified**"
+    assert citations.render(segment.checked({"result"})) == f"{shown} [1]"
     assert citations.unverified_segments == int(not valid)
 
 
@@ -895,3 +915,80 @@ def test_refetch_tool_revoked_after_dispatch_does_not_reach_report(isolated, reg
     root = isolated.run_dir(run.id)
     ledger = FileEvidenceLedger(root / "desk", as_of=AS_OF, node_grants={"report": True})
     assert "fixture-candidate-sales" not in ledger.get_snapshot().evidence_ids
+
+
+@pytest.mark.parametrize("channel", ["direct", "opening", "rebuttal", "report"])
+@pytest.mark.parametrize("role", ["proposed", "judgment"])
+@pytest.mark.parametrize("scenario", ["undeclared", "declared", "backtest"])
+def test_number_evidence_is_checked_on_every_output_path(isolated, registry, channel, role, scenario):
+    """Switching the declared role cannot bypass numeric or receipt checks."""
+    definition, scripts = _setup(COMMITTEE, isolated)
+    complete = scripts.complete
+    text = "CAGR was 999%." if scenario == "backtest" else "Peer revenue was $900M."
+    proposals = () if scenario == "undeclared" else (
+        {"value": 999 if scenario == "backtest" else 900_000_000, "kind": "target"},
+    )
+    evidence_ids = ("fixture-close",)
+
+    def respond(request):
+        if channel == "opening" and request.round_number == 1:
+            base = complete(request)
+            claim, = base.speech.claims
+            return _response(speech=DebateSpeech(claims=(replace(
+                claim, text=f"{claim.text.split(':', 1)[0]}: {text}",
+                role=role, proposed_values=proposals,
+            ),)))
+        if channel == "rebuttal" and request.round_number == 2:
+            reply, = complete(request).speech.rebuttals
+            return _response(speech=DebateSpeech(rebuttals=(replace(
+                reply, text=text, role=role, proposed_values=proposals,
+            ),)))
+        if (channel, request.node.node_id) in {("direct", "independent_review"), ("report", "report")}:
+            port = request.node.outputs[0].name
+            segment = CitedText.from_payload({
+                "text": text, "evidence_ids": list(evidence_ids), "role": role, "proposed_values": list(proposals),
+            })
+            result = complete(request)
+            return replace(result, outputs={**result.outputs, port: segment})
+        return complete(request)
+
+    scripts.complete = respond
+    run = _run(definition, scripts, registry)
+    if scenario == "backtest":
+        assert run.status is RunStatus.failed
+        assert text not in run.final_report
+        if channel in {"opening", "rebuttal"}:
+            debate = next(task for task in run.tasks if task.id == "bull_bear_debate")
+            assert "Backtest numbers must match cited, executed computation metrics" in debate.error
+    elif channel == "opening":
+        assert run.status is RunStatus.completed
+        debate = json.loads((isolated.run_dir(run.id) / "desk/nodes/bull_bear_debate.json").read_text())
+        segments = debate["outputs"]["blind_openings"]["segments"]
+        marked = [segment for segment in segments if text in segment["text"]]
+        assert len(marked) == 2
+        assert all(segment["unverified"] is (scenario == "undeclared") for segment in marked)
+    else:
+        assert run.status is RunStatus.completed
+        label = "Proposal" if role == "proposed" else "Judgment"
+        expected = f"{text} **{label}**"
+        assert expected in run.final_report
+        assert (expected + " **Unverified**" in run.final_report) is (scenario == "undeclared")
+
+
+@pytest.mark.parametrize(("offset", "total", "complete", "label"), [
+    (0, 9, False, "本页 2 条"),
+    (7, 9, True, "本页 2 条"),
+    (0, 2, True, "共 2 条"),
+])
+def test_count_rendering_reads_page_scope(offset, total, complete, label):
+    """Only an unbroken selection on one complete page can be called a total."""
+    page = {"offset": offset, "total": total, "returned": 2,
+            "next_offset": None if complete else offset + 2, "complete": complete}
+    value = {"data": {"filings": [{}, {}]}, "paging": page}
+    records = _records(("page", "DEMO", "value", value, None), frozenset({"report"}))
+    projection = EvidenceProjection(snapshot_id="", version=0, as_of=AS_OF, projection_hash="", records=records)
+    segment = CitedText.from_payload({
+        "text": "2", "role": "count", "list_path": ["data", "filings"], "evidence_ids": ["page"],
+    })
+    citations = _ReportCitations(projection, _report_labels("zh-CN"))
+    assert citations.render(segment.checked({"page"})) == f"{label}（data.filings）。 [1]"

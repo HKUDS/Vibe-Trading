@@ -739,7 +739,7 @@ class SwarmRuntime:
         refresh_report(run, layers[-1] if layers else [])
 
         usage.persist(final=True)
-        self._emit_event(run_id, self._make_event("run_completed", data={"status": final_status.value, "report_is_partial": run.report_is_partial, "final_report": run.final_report}))
+        self._emit_event(run_id, self._make_event("run_completed", data={"status": run.status.value, "report_is_partial": run.report_is_partial, "final_report": run.final_report}))
 
     def _sync_run_tasks_snapshot(self, run: SwarmRun, task_store: TaskStore, usage: _RunUsage) -> None:
         """Mirror live ``tasks/*.json`` back into ``run.json`` at a safe point."""

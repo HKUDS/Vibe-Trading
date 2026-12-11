@@ -16,7 +16,8 @@ from src.agent.tools import BaseTool, ToolRegistry
 from src.config.accessor import get_env_config
 from src.desk.contracts import DEFAULT_BUDGET_PROFILE, Allocation
 from src.desk.definitions import load_definition
-from src.desk.model_client import FrozenReplayTools, ProviderModelClient, _chat_with_usage
+from src.desk.frozen import FrozenCoverage, _coverage_row_key
+from src.desk.model_client import FrozenReplayTools, ProviderModelClient, _chat_with_usage, _measured_usage
 from src.desk.runner import run_desk
 from src.product.tool_policy import ToolPolicy
 from src.providers.chat import ChatLLM
@@ -131,23 +132,12 @@ class _RunAccount:
     def _add_provider_usage(self, raw):
         if raw is None:
             raise ValueError("Provider submission returned no usage receipt")
-        base = [raw.get(key) for key in ("input_tokens", "output_tokens", "total_tokens")]
-        if any(type(value) is not int or value < 0 for value in base) or base[2] != sum(base[:2]):
+        usage = _measured_usage(raw)
+        if usage is None:
             raise ValueError("Missing or inconsistent provider-reported usage")
-        details = raw.get("input_token_details") or {}
-        read = details.get("cache_read", 0) or 0
-        writes = [details.get(key, 0) or 0 for key in (
-            "cache_creation", "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens",
-        )]
-        written = sum(writes)
-        calls = raw.get("calls", 1)
-        if (type(read) is not int or read < 0 or any(type(n) is not int or n < 0 for n in writes)
-                or read + written > base[0]
-                or type(calls) is not int or calls < 1):
-            raise ValueError("Invalid provider cache or request counters")
-        for key, amount in zip(_COUNTS, (*base[:2], read, written), strict=True):
-            self.totals[key] += amount
-        self.requests += calls
+        for key in _COUNTS:
+            self.totals[key] += usage.get(key, 0)
+        self.requests += raw.get("calls", 1)
 
     def finish(self, *, expected=None, incomplete=False):
         with self.lock:
@@ -225,7 +215,21 @@ class _ReplayTool(BaseTool):
             JSON containing frozen results or a replay error.
         """
         try:
-            return _json(tool_result(self.snapshot, self.name, arguments, collection=collection))
+            result = tool_result(self.snapshot, self.name, arguments, collection=collection)
+            if self.name == "search_symbol":
+                receipt = next(
+                    item for item in self.snapshot["evidence"]["tools"]
+                    if item["name"] == self.name and _json(item["arguments"]) == _json(arguments)
+                )
+                result = {**result, "available_at": receipt["available_at"]}
+            if self.name == "get_sec_filings" and "filing" in result.get("data", {}):
+                filing = result["data"]["filing"]
+                symbol = str(arguments["ticker"]).strip().upper().removesuffix(".US") + ".US"
+                rows = self.snapshot["evidence"]["filings"][symbol][filing["form"]]["rows"]
+                matching = next(row for row in rows if row["accession_number"] == filing["accession_number"])
+                if accepted := matching.get("accepted_at"):
+                    filing["accepted_at"] = accepted
+            return _json(result)
         except KeyError as exc:
             return _json({"status": "error", "error": str(exc)})
 
@@ -259,6 +263,43 @@ def _desk_registries(replay, policy):
             capabilities.register(original)
             registry.register(replay[original.name])
     return capabilities, registry
+
+
+def _desk_coverage(definition, case, evidence):
+    if evidence.get("acquisition") != PACK_ACQUISITION:
+        return ()
+    declared = {(need.need_id, need.tool_name) for node in definition.nodes for need in node.data_requirements}
+    coverage = []
+
+    def add(need_id, tool, symbol, selection, kind, rows, **details):
+        if (need_id, tool) not in declared:
+            raise ValueError(f"Frozen pack selection {symbol} {selection} has no Desk need {need_id}")
+        coverage.append(FrozenCoverage(
+            need_id=need_id, tool=tool, symbol=symbol, selection=selection, kind=kind,
+            rows=tuple(_coverage_row_key(row, kind=kind) for row in rows), **details,
+        ))
+
+    for symbol, intervals in evidence["prices"].items():
+        if case["market_source"] == "okx":
+            need_id = "crypto.price_history"
+        elif symbol not in case["symbols"]:
+            need_id = "market.benchmark_history"
+        else:
+            need_id = "security.price_history"
+        for interval, entry in intervals.items():
+            add(need_id, "get_market_data", symbol, interval, "bars", entry["rows"],
+                start_date=entry["start_date"], end_date=entry["end_date"])
+    for symbol, forms in evidence["filings"].items():
+        for form, entry in forms.items():
+            route = ("issuer.sec_filings", "get_sec_filings", symbol)
+            add(*route, form, "filings", entry["rows"])
+            for accession, doc in entry["documents"].items():
+                rows, sections = [], []
+                for item, passages in sorted(doc["sections"].items()):
+                    sections.append((item, len(rows)))
+                    rows.extend(passages)
+                add(*route, accession, "document", rows, sections=tuple(sections))
+    return tuple(coverage)
 
 
 def _classic_replay_grants(case, preset, replay):
@@ -420,6 +461,7 @@ class LiveExperiment:
                     row["tool"]: row["reason"] for row in coverage.get("excluded", ())
                     if row["tool"] not in covered_tools
                 },
+                coverage=_desk_coverage(definition, case, snapshot["evidence"]),
             )
             account = _RunAccount(meter, self.reservations[arm], self.identity, self.rates)
             run = run_desk(

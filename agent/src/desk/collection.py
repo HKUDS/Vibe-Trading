@@ -48,6 +48,18 @@ def _series(value, path=(), depth=0):
 
 def _result_summary(value):
     summary = {"preview": _sample(value)}
+    if isinstance(value, Mapping):
+        for container in (value, value.get("data")):
+            if not isinstance(container, Mapping):
+                continue
+            for key in ("paging", "_paging", "pagination"):
+                page = container.get(key)
+                if isinstance(page, Mapping):
+                    summary["paging"] = {
+                        field: page[field] for field in ("total", "offset", "returned", "next_offset", "complete")
+                        if field in page
+                    }
+                    break
     series = list(islice(_series(value), _SERIES_LIMIT))
     if series:
         summary["series"] = series
