@@ -77,18 +77,18 @@ report_labels:
 market_price_units:
   "^TNX": percent
 
-# Ark calibration 2026-12-11, docs/fleet/desk/reports/P8-RUNTIME-r2_calibration.json.
-# Output includes reasoning. The r2 ceilings use 1.5 times the largest measured output, rounded up.
-# Review, chair and report share the largest observed input allowance for bound artifacts.
+# Ark input calibration 2026-12-11, completed NVDA Desk run 95c1fae6a37446cfb6b060c972c2e001.
+# Each input allowance is 1.5 times the largest measured input of its shape, rounded up.
+# Output includes reasoning and retains the Ark output calibration and subsequent adjustments.
 # Seconds apply to one debate speech or to the entire non-debate node.
 model_budgets:
   custom:
     deepseek-v4-1-flash-261017:
-      collect: {input_bytes: 41930, output_tokens: 1469}
-      debate_opening: {input_bytes: 25067, output_tokens: 15842, speech_requests: 2, seconds: 120}
+      collect: {input_bytes: 41321, output_tokens: 1469}
+      debate_opening: {input_bytes: 25236, output_tokens: 15842, speech_requests: 2, seconds: 120}
       # r3 AAPL.US reached 3963 tokens with incomplete or empty JSON.
-      debate_rebuttal: {input_bytes: 24254, output_tokens: 7926, speech_requests: 2, seconds: 120}
+      debate_rebuttal: {input_bytes: 30981, output_tokens: 7926, speech_requests: 2, seconds: 120}
       # r3 review reached 19614 tokens before closing the JSON.
-      review: {input_bytes: 41930, output_tokens: 26000, seconds: 216}
-      chair: {input_bytes: 41930, output_tokens: 17876, seconds: 192}
-      report: {input_bytes: 41930, output_tokens: 9509}
+      review: {input_bytes: 43554, output_tokens: 26000, seconds: 216}
+      chair: {input_bytes: 29655, output_tokens: 17876, seconds: 192}
+      report: {input_bytes: 33770, output_tokens: 9509}

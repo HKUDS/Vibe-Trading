@@ -99,6 +99,8 @@ class _RunAccount:
     def record(self, raw):
         with self.lock:
             try:
+                if raw is None:
+                    raise ValueError("Provider submission returned no usage receipt")
                 base = [raw.get(key) for key in ("input_tokens", "output_tokens", "total_tokens")]
                 if any(type(value) is not int or value < 0 for value in base) or base[2] != sum(base[:2]):
                     raise ValueError("Missing or inconsistent provider-reported usage")
@@ -286,7 +288,7 @@ class _DeskClient(ProviderModelClient):
         Returns:
             The real Desk provider adapter's structured response.
         """
-        def measured_submit(allocation, call):
+        def measured_submit(allocation, call, output_tokens):
             raw_usage = []
 
             def measured_call():
@@ -299,7 +301,7 @@ class _DeskClient(ProviderModelClient):
                 return response
 
             try:
-                return submit(allocation, measured_call)
+                return submit(allocation, measured_call, output_tokens)
             finally:
                 # Let Desk settle and persist its reservation before signalling cancellation.
                 if raw_usage:
@@ -337,7 +339,10 @@ class LiveExperiment:
         # Fail before any arm if this provider cannot honour the Desk output cap.
         ProviderModelClient(ToolRegistry(policy=self.policy), snapshot=self.config)
 
-    def run_arm(self, arm, snapshot, prompt, meter, *, desk_token_cap: int | None = None):
+    def run_arm(
+        self, arm, snapshot, prompt, meter, *,
+        desk_token_cap: int | None = None, actual_token_limit: int | None = None,
+    ):
         """Launch one real arm from the same historical question and evidence.
 
         Args:
@@ -346,6 +351,7 @@ class LiveExperiment:
             prompt: Common first user input, including the registered question.
             meter: Persistent usage ledger scoped to this paired job.
             desk_token_cap: Optional tighter definition cap for an isolated Desk run.
+            actual_token_limit: Optional independent Desk provider usage ceiling.
         Returns:
             Markdown delivered through the selected runner's normal path.
         """
@@ -376,14 +382,23 @@ class LiveExperiment:
                 override = replace(override or Allocation(), tokens=desk_token_cap)
                 definition = replace(definition, budget_override=override)
                 desk_cap = desk_token_cap
-            if desk_cap is None or desk_cap > self.reservations[arm]:
-                raise ValueError("Desk definition token budget is greater than its experiment reservation")
+            if actual_token_limit is not None and (type(actual_token_limit) is not int or actual_token_limit <= 0):
+                raise ValueError("Desk actual token limit must be a positive integer")
+            bound = desk_cap if actual_token_limit is None else actual_token_limit
+            if bound is None or bound > self.reservations[arm]:
+                raise ValueError("Desk token ceiling is greater than its experiment reservation")
             capabilities, registry = _desk_registries(replay, self.policy)
+            coverage = snapshot["evidence"].get("coverage", {})
+            covered_tools = {row["tool"] for row in coverage.get("included", ())}
             frozen_replay = FrozenReplayTools(
                 as_of=cutoff, handlers={name: tool.replay for name, tool in replay.items()},
                 collection_handlers={
                     name: partial(tool.replay, collection=True)
                     for name, tool in replay.items() if name == "get_sec_filings"
+                },
+                exclusions={
+                    row["tool"]: row["reason"] for row in coverage.get("excluded", ())
+                    if row["tool"] not in covered_tools
                 },
             )
             account = _RunAccount(meter, self.reservations[arm], self.identity, self.rates)
@@ -391,6 +406,7 @@ class LiveExperiment:
                 definition, variables=case["variables"], store=self.store, registry=capabilities,
                 model_client=_DeskClient(registry, self.config, prompt, account, frozen_replay=frozen_replay),
                 preset_name=case["preset"], language="en", preview=False, background=True,
+                actual_token_limit=actual_token_limit,
             )
             def cancel():
                 cancel_indexed_run(run.id)

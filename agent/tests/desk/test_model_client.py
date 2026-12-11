@@ -22,7 +22,7 @@ from src.desk.contracts import (
 )
 from src.desk.definitions import compile_definition, load_definition
 from src.desk.ledger import FileEvidenceLedger, evidence_content_hash
-from src.desk.model_client import ProviderModelClient
+from src.desk.model_client import FrozenReplayTools, ProviderModelClient
 from src.desk.nodes import CitedText, ModelRequest
 from src.desk.refetch import DEFAULT_REFETCH_LIMITS
 from src.desk.runner import run_desk
@@ -33,7 +33,7 @@ from src.swarm.runtime import SwarmRuntime
 from src.tools.market_data_tool import MarketDataTool
 from src.tools.stock_news_tool import StockNewsTool
 
-from .test_e2e import COMMITTEE, COMMITTEE_VARIABLES, FIXTURE, _records
+from .test_e2e import AS_OF, COMMITTEE, COMMITTEE_VARIABLES, FIXTURE, _records
 from .test_e2e import isolated as isolated
 from .test_e2e import registry as registry
 from .test_entry import _wait_for_terminal
@@ -827,6 +827,14 @@ def test_calibrated_review_admits_input_at_its_limit(review_request):
     assert "audit_findings" in result.outputs
     assert wire_limits == [limit.output_tokens]
     assert execution.pool.summary().total.reserved.tokens == limit.tokens
+    execution._write_accounting()
+    (sample,) = json.loads((execution.desk_dir / "budget.summary.json").read_text())["model_submissions"]
+    assert sample["shape"] == "review"
+    assert sample["input_bytes"] == limit.input_bytes
+    assert sample["provider_input_tokens"] == 31
+    assert sample["output_allowance"] == limit.output_tokens
+    assert sample["status"] == "settled"
+    assert "Risk reviewed." not in str(sample)
 
 
 def test_calibrated_review_rejects_tenfold_input_before_provider(review_request):
@@ -844,6 +852,11 @@ def test_calibrated_review_rejects_tenfold_input_before_provider(review_request)
 
     assert wire_limits == []
     assert execution.pool.summary().total.reserved == Allocation()
+    execution._write_accounting()
+    (sample,) = json.loads((execution.desk_dir / "budget.summary.json").read_text())["model_submissions"]
+    assert (sample["status"], sample["input_bytes"], sample["provider_input_tokens"]) == (
+        "input_limit", oversized_input, None,
+    )
 
 
 @pytest.mark.parametrize("opening", [False, True], ids=["review", "debate"])
@@ -1177,3 +1190,89 @@ def test_provider_corrects_or_reports_missing_output_ports(isolated, registry, m
         assert run.status is RunStatus.failed
         assert "Missing declared output port macro_regime" in run.final_report
         assert "Missing declared output port liquidity_drivers" in run.final_report
+
+
+@pytest.mark.parametrize(("historical", "excluded", "expected"), [
+    (False, True, RunStatus.failed),
+    (True, False, RunStatus.failed),
+    (True, True, RunStatus.completed),
+])
+def test_only_frozen_pack_exclusions_allow_missing_required_collection(
+    isolated, registry, mocked_transport, historical, excluded, expected,
+):
+    """Keep missing required coverage fatal unless the bound historical pack excludes it."""
+    install, live_tools = mocked_transport
+    definition = replace(_definition(None), as_of=AS_OF if historical else None)
+    collect = definition.nodes[0]
+    need = next(item for item in collect.data_requirements if item.tool_name == "get_market_data")
+    definition = replace(definition, nodes=(replace(collect, data_requirements=(need,)), *definition.nodes[1:]))
+    planner_calls = []
+
+    def handler(req):
+        messages = json.loads(req.content)["messages"]
+        if messages[0]["content"].startswith("Plan and execute"):
+            planner_calls.append(messages[1]["content"])
+            return _completion(content={})
+        return _completion(output="market_transmission" if "## Methods" in messages[1]["content"] else "report_md")
+
+    client = install(handler)
+    client.frozen_replay = FrozenReplayTools(
+        as_of=AS_OF,
+        handlers={"get_market_data": lambda _: pytest.fail("No collection requested")},
+        exclusions={"get_market_data": "No archived observations"} if excluded else {},
+    )
+    run = run_desk(definition, variables={}, store=isolated, registry=registry, model_client=client)
+    assert run.status == expected
+    assert not live_tools
+    collect_data = json.loads((isolated.run_dir(run.id) / "desk/nodes/collect.json").read_text())
+    (gap,) = collect_data["result"]["gaps"]
+    assert gap["declared"] == (expected == RunStatus.completed)
+    assert gap["reason"] in run.final_report and gap["need_id"] == need.need_id
+    if expected == RunStatus.completed:
+        assert not planner_calls and not run.report_is_partial
+        assert "Status: complete**" in run.final_report
+        assert "No archived observations" in run.final_report
+    else:
+        assert planner_calls and run.report_is_partial
+        assert "Status: incomplete**" in run.final_report
+
+
+@pytest.mark.parametrize(("limit", "usage", "expected", "stop"), [
+    (20_000, (31, 19), RunStatus.completed, None),
+    (1, (31, 19), RunStatus.cancelled, "Next provider reservation"),
+    (20_000, (22_000, 19), RunStatus.cancelled, "Settled provider usage exceeded"),
+    (20_000, None, RunStatus.cancelled, "Provider usage unavailable"),
+])
+def test_actual_token_limit_is_independent_of_definition_budget(
+    isolated, registry, mocked_transport, caplog, limit, usage, expected, stop,
+):
+    """Verify both preflight cancellation and the provider-settlement backstop."""
+    install, _ = mocked_transport
+    requests = []
+
+    def handler(req):
+        messages = json.loads(req.content)["messages"]
+        requests.append(messages[1]["content"])
+        if usage is None:
+            raise ValueError("Synthetic provider failure. Bearer desk-accounting-secret")
+        return _completion(output="market_transmission" if len(requests) == 1 else "report_md", used=usage)
+
+    run = run_desk(
+        _definition(None), variables={}, store=isolated, registry=registry, initial_fetch=_initial,
+        refetch_fetch=lambda *_: (), model_client=install(handler), actual_token_limit=limit,
+    )
+    assert run.status == expected
+    data = json.loads((isolated.run_dir(run.id) / "desk/budget.summary.json").read_text())
+    assert data["actual_token_limit"] == limit
+    if stop is None:
+        assert len(requests) == 2
+        assert data["actual_token_stop"] is None
+    else:
+        assert stop in data["actual_token_stop"]
+        assert len(requests) == int(limit > 1)
+    assert sum(item["used"]["tokens"] for item in data["settlements"]) == len(requests) * sum(usage or ())
+    if usage is None:
+        assert data["model_submissions"][0]["status"] == "usage_unknown"
+        assert data["total"]["pending"]["requests"] == 1
+        assert "Synthetic provider failure. Bearer [redacted]" in caplog.text
+        assert "desk-accounting-secret" not in caplog.text

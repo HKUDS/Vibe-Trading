@@ -76,7 +76,7 @@ from .contracts import (
 from .debate import run_debate
 from .definitions import load_role_card
 from .figures import (
-    _EvidenceFigure, _Figure, _displayed_figures, _evidence_figures, _market_price_units, _matching_evidence,
+    _EvidenceFigure, _Figure, _displayed_figures, _evidence_figures, _market_price_units, _matches_count, _matching_evidence,
     _observed_date, _subject_name,
 )
 from .ledger import FileEvidenceLedger, _atomic_write_json, _computation_binding, _digest, _json_value, _trim_record, evidence_content_hash
@@ -282,7 +282,7 @@ def _checked(text: CitedText, projection: EvidenceProjection) -> CitedText:
     text.checked({record.evidence_id for record in projection.records})
     heading = ""
     for segment in text.segments:
-        if segment.role is NumericRole.OBSERVED:
+        if segment.role in {NumericRole.OBSERVED, NumericRole.COUNT}:
             _check_backtest_claims(heading + segment.text, segment.evidence_ids, projection.records)
         headings = re.findall(r"(?m)^[^\S\r\n]*#.*", segment.text)
         if headings:
@@ -353,13 +353,20 @@ class _ReportCitations:
         keys = tuple(dict.fromkeys(segment.evidence_ids))
         suffix = []
         unverified = False
-        if segment.role is not NumericRole.OBSERVED:
+        if segment.role is NumericRole.COUNT:
+            record = self.records[keys[0]] if len(segment.evidence_ids) == 1 else None
+            unverified = (
+                record is None or record.kind is EvidenceKind.FAILURE
+                or not _matches_count(segment.text, record.value, record.field)
+            )
+        elif segment.role is not NumericRole.OBSERVED:
             suffix.append(f"**{self.labels[segment.role]}**")
-        elif not verbatim:
+        if not verbatim and segment.role in {NumericRole.OBSERVED, NumericRole.COUNT}:
             try:
                 _check_backtest_claims(segment.text, keys, tuple(self.records[key] for key in keys))
             except ValueError:
                 unverified = True
+        if not verbatim and segment.role is NumericRole.OBSERVED:
             unverified |= not all(self._matches(segment.text, figure, keys) for figure in _displayed_figures(segment.text))
         if unverified:
             self.unverified_segments += 1
@@ -468,6 +475,7 @@ def run_desk(
     background: bool = False,
     live_callback: Callable[[SwarmEvent], None] | None = None,
     record_usage: Callable[[dict], None] | None = None,
+    actual_token_limit: int | None = None,
 ) -> SwarmRun:
     """Execute a Desk run and publish its streamed state to disk.
 
@@ -490,6 +498,8 @@ def run_desk(
         background: Return a pending snapshot after starting the coordinator thread.
         live_callback: Optional receiver for events after persistence.
         record_usage: Optional sink for provider usage charged to the parent turn.
+        actual_token_limit: Optional independent ceiling on input plus output tokens,
+            enforced against settled usage and in-flight provider estimates.
 
     Returns:
         The persisted pending or terminal snapshot, depending on background.
@@ -501,7 +511,7 @@ def run_desk(
     execution = _Execution(
         validate_definition(definition), variables, store, registry, initial_fetch, refetch_fetch,
         model_client, profile, refetch_limits, session_id, preset_name, preview,
-        live_callback, record_usage, language,
+        live_callback, record_usage, language, actual_token_limit=actual_token_limit,
     )
     return execution.start(background=background)
 
@@ -513,7 +523,10 @@ class _Execution:
         model_client: ModelClient, profile: BudgetProfile, refetch_limits: RefetchLimits, session_id: str | None,
         preset_name: str | None, preview: bool, live_callback: Callable[[SwarmEvent], None] | None,
         record_usage: Callable[[dict], None] | None, language: str | None = None,
+        *, actual_token_limit: int | None = None,
     ) -> None:
+        if actual_token_limit is not None and (type(actual_token_limit) is not int or actual_token_limit <= 0):
+            raise ValueError("Desk actual token limit must be a positive integer")
         resolved = dict(variables)
         if resolved.keys() - {spec.name for spec in definition.variables}:
             raise DeskInputError("Desk user_vars contains undeclared inputs")
@@ -558,6 +571,11 @@ class _Execution:
         self.initial_fetch = initial_fetch
         self.refetch_fetch = refetch_fetch
         self.client = model_client
+        if actual_token_limit is not None and not isinstance(model_client, ProviderModelClient):
+            raise ValueError("Desk actual token limit requires provider accounting")
+        self.actual_token_limit = actual_token_limit
+        self.actual_token_stop: str | None = None
+        self.model_submissions: list[dict] = []
         self.call_budgets = (
             model_client._call_budgets
             if isinstance(model_client, ProviderModelClient) and profile is DEFAULT_BUDGET_PROFILE else {}
@@ -567,6 +585,9 @@ class _Execution:
         seconds = self.profile.run.seconds
         run_cutoff = datetime.max.replace(tzinfo=timezone.utc) if seconds is None else started_at + timedelta(seconds=seconds)
         self.as_of = definition.as_of or run_cutoff
+        self.frozen_exclusions = (
+            model_client.frozen_replay.exclusions if self.frozen_collection else {}
+        )
         self.admission = Lock()
         self.accounting_finalized = False
         self.accounting_error = False
@@ -803,7 +824,9 @@ class _Execution:
             return False
         return (
             result.node_id != self.collect.node_id or result.status is NodeStatus.BUDGET_EXHAUSTED
-            or not result.gaps or any(gap.need_id not in self.recovered_needs for gap in result.gaps)
+            or not result.gaps or any(
+                not gap.declared and gap.need_id not in self.recovered_needs for gap in result.gaps
+            )
         )
 
     def _persist_terminal(self, *, check_cancel: bool = False) -> None:
@@ -851,6 +874,9 @@ class _Execution:
             "settlements": [asdict(usage) for usage in accounting.settlements],
             "overruns": {key: asdict(value) for key, value in accounting.overruns.items()},
             "unfunded": {key: asdict(value) for key, value in accounting.unfunded.items()},
+            "model_submissions": self.model_submissions,
+            "actual_token_limit": self.actual_token_limit,
+            "actual_token_stop": self.actual_token_stop,
             "pending_reservations": [
                 {**asdict(reservation), "reserved_at": reserved_at, "status": "unknown"}
                 for reserved_at, reservation in accounting.pending
@@ -1124,11 +1150,13 @@ class _Execution:
         return replace(record, content_hash=evidence_content_hash(record))
 
     def _plan_collection(self, node: DeskNode, deadline: float) -> _Step:
-        offered = self._research_domain(node.node_id)
+        offered = self._research_domain(node.node_id) - self.frozen_exclusions.keys()
         frozen = self.frozen_collection
         needs = defaultdict(list)
         rows = []
         for need in node.data_requirements:
+            if need.tool_name in self.frozen_exclusions:
+                continue
             needs[need.need_id].append(need)
             rows.append({
                 "need_id": need.need_id, "data_surface": need.data_surface, "tool_name": need.tool_name,
@@ -1145,7 +1173,9 @@ class _Execution:
         paged_queries = {}
         cooldowns = {}
         round_number = 0
-        required = {need for need in node.data_requirements if need.required}
+        required = {
+            need for need in node.data_requirements if need.required and need.tool_name not in self.frozen_exclusions
+        }
         optional = {need for need in node.data_requirements if not need.required and need.tool_name in offered}
         attempted = set()
         previous_progress = (0, 0)
@@ -1299,6 +1329,13 @@ class _Execution:
             if need in fulfilled or not (need.required or frozen and any(
                 owner == need and not query.complete for (owner, _), query in paged_queries.items()
             )):
+                continue
+            if need.tool_name in self.frozen_exclusions:
+                gaps.append(NodeGap(
+                    reason=f"Unavailable in the frozen pack as of {self.as_of.isoformat()} for "
+                           f"{need.need_id} ({need.data_surface}): {self.frozen_exclusions[need.tool_name]}",
+                    need_id=need.need_id, declared=True,
+                ))
                 continue
             if need.tool_name is None:
                 reason = "No collection tool declared"
@@ -1628,7 +1665,7 @@ class _Execution:
                 request, execute_tool=lambda name, args: self._compute_tool(request, deadline, name, args, issued),
             )
 
-        def reserve(estimate: Allocation) -> str:
+        def reserve(estimate: Allocation, sample: dict | None = None) -> str:
             if estimate.tokens is None or estimate.requests != 1:
                 raise ValueError("model estimate requires explicit tokens and exactly one request")
             with self.admission:
@@ -1638,10 +1675,14 @@ class _Execution:
                     raise TimeoutError
                 if (estimate.seconds or 0) > remaining:
                     raise _BudgetExhausted
-                if submission_cap is not None and estimate.tokens > submission_cap:
+                if sample is not None:
+                    self.model_submissions.append(sample)
+                if sample is not None and submission_cap is not None and estimate.tokens > submission_cap:
+                    sample["status"] = "input_limit"
                     _LOG.info("Desk %s %s submission exceeds its input allowance", node.node_id, shape)
                     raise _BudgetExhausted
-                summary = self.pool.summary().by_node.get(node.node_id)
+                accounting = self.pool.summary()
+                summary = accounting.by_node.get(node.node_id)
                 for name, charged in (("tokens", turn_tokens), ("requests", turn_requests)):
                     cap = getattr(turn, name)
                     requested = getattr(estimate, name)
@@ -1660,9 +1701,22 @@ class _Execution:
                     node.node_id, estimate, reservation_id=key, for_report=node.kind is NodeKind.REPORT,
                 ) is None:
                     raise _BudgetExhausted
+                if sample is not None:
+                    sample.update(reservation_id=key, status="pending")
+                    if self.actual_token_limit is not None:
+                        charged = (accounting.total.actual.tokens or 0) + (accounting.total.pending.tokens or 0)
+                        if charged + estimate.tokens > self.actual_token_limit:
+                            self.pool.release(key)
+                            sample["status"] = "actual_token_limit"
+                            self.actual_token_stop = "Next provider reservation would exceed the actual token limit"
+                            self.cancelled.set()
+                            raise _Cancelled
                 return key
 
-        def settle(key: str, used: Allocation, raw: dict | None = None, usage: dict | None = None) -> None:
+        def settle(
+            key: str, used: Allocation, raw: dict | None = None, usage: dict | None = None,
+            sample: dict | None = None, finish_reason: str | None = None, provider_error: bool = False,
+        ) -> None:
             nonlocal turn_tokens, turn_requests
             turn_tokens += used.tokens or 0
             turn_requests += used.requests or 0
@@ -1671,6 +1725,17 @@ class _Execution:
                     reservation_id=key, node_id=node.node_id, used=used,
                     token_source="provider" if usage is not None else None,
                 ))
+                if sample is not None:
+                    sample.update(
+                        status="provider_error" if provider_error else "settled",
+                        provider_input_tokens=usage["input_tokens"],
+                        provider_output_tokens=usage["output_tokens"], finish_reason=finish_reason,
+                    )
+                if self.actual_token_limit is not None and (
+                    self.pool.summary().total.actual.tokens or 0
+                ) > self.actual_token_limit:
+                    self.actual_token_stop = "Settled provider usage exceeded the actual token limit"
+                    self.cancelled.set()
                 self._persist_late_accounting()
                 unfunded = self.pool.unfunded(key)
             if usage is not None:
@@ -1681,31 +1746,57 @@ class _Execution:
             if unfunded is not None:
                 raise _BudgetExhausted("Actual model usage exceeded available node and shared capacity")
 
-        def submit(estimate: Allocation, call: Callable[[], LLMResponse]) -> LLMResponse:
-            key = reserve(estimate)
+        def submit(estimate: Allocation, call: Callable[[], LLMResponse], output_tokens: int) -> LLMResponse:
+            sample = {
+                "shape": shape, "node_id": node.node_id, "input_bytes": estimate.tokens - output_tokens,
+                "provider_input_tokens": None, "output_allowance": output_tokens, "status": "admission_rejected",
+            }
+            key = reserve(estimate, sample)
             try:
                 self._check_cancel()
                 started = monotonic()
                 if started >= deadline:
                     raise TimeoutError
             except (_Cancelled, TimeoutError):
-                self._release(key)
+                with self.admission:
+                    sample["status"] = "undispatched"
+                    self.pool.release(key)
+                    self._persist_late_accounting()
                 raise
             try:
                 response = call()
             except Exception as exc:
-                account(key, started, getattr(exc, "usage_metadata", None))
+                raw_usage = getattr(exc, "usage_metadata", None)
+                if self.actual_token_limit is not None and _normalize_llm_usage(raw_usage) is None:
+                    snapshot = self.client.snapshot
+                    _LOG.warning(
+                        "Desk %s %s failed before usage settlement: %s (%s)",
+                        node.node_id, shape, type(exc).__name__,
+                        _error_detail(exc, snapshot.api_key, snapshot.auth_token),
+                    )
+                account(key, started, raw_usage, sample, provider_error=True)
                 raise
-            account(key, started, response.usage_metadata)
+            finish = response.finish_reason
+            finish = finish if finish in {"stop", "tool_calls", "length", "end_turn", "tool_use", "max_tokens"} else None
+            account(key, started, response.usage_metadata, sample, finish_reason=finish)
             return response
 
-        def account(key: str, started: float, raw: dict | None) -> None:
+        def account(
+            key: str, started: float, raw: dict | None, sample: dict, *,
+            finish_reason: str | None = None, provider_error: bool = False,
+        ) -> None:
             usage = _normalize_llm_usage(raw)
             if usage is None:
+                with self.admission:
+                    sample["status"] = "usage_unknown"
+                    if self.actual_token_limit is not None:
+                        self.actual_token_stop = "Provider usage unavailable; actual token ceiling cannot be verified"
+                        self.cancelled.set()
+                    self._persist_late_accounting()
                 return  # Unknown outcome remains charged at the reservation.
             settle(key, Allocation(
                 tokens=usage["total_tokens"], requests=1, seconds=monotonic() - started,
-            ), raw, usage)
+            ), raw, usage, sample, finish_reason, provider_error)
 
         try:
             if isinstance(self.client, ProviderModelClient):
@@ -2030,13 +2121,12 @@ class _Execution:
             if facts:
                 sections.append(f"## {labels['available_evidence']}\n\n" + "\n".join(f"- {fact}" for fact in facts))
         if gaps:
-            sections.insert(1, f"**{labels['incomplete']}**")
             for title, is_data in ((labels["data_gaps"], True), (labels["gaps"], False)):
                 lines = [f"- {name}: {gap.reason}" for name, gap in gaps if (gap.need_id is not None) == is_data]
                 if lines:
                     sections.append(f"## {title}\n\n" + "\n".join(lines))
-        else:
-            sections.insert(1, f"**{labels['complete']}**")
+        blocking = [(name, gap) for name, gap in gaps if not gap.declared]
+        sections.insert(1, f"**{labels['incomplete' if blocking else 'complete']}**")
         if self.collection_notes:
             sections.append(f"## {labels['optional_data_gaps']}\n\n" + "\n".join(
                 f"- {need}: {reason}" for need, reason in self.collection_notes.items()
@@ -2055,8 +2145,8 @@ class _Execution:
         return _Step(
             outputs={"report_md": CitedText(text=markdown)}, snapshot_id=projection.snapshot_id,
             unverified_segments=citations.unverified_segments,
-            gaps=[gap for name, gap in gaps if name == node.node_id or gap in missing]
-            or ([NodeGap(reason="Upstream gaps are listed in the report")] if gaps else []),
+            gaps=[gap for name, gap in blocking if name == node.node_id or gap in missing]
+            or ([NodeGap(reason="Upstream gaps are listed in the report")] if blocking else []),
         )
 
     def _save_step(self, node: DeskNode, step: _Step) -> NodeResult:
@@ -2083,7 +2173,7 @@ class _Execution:
             ))
         if step.budget_exhausted:
             status = NodeStatus.BUDGET_EXHAUSTED
-        elif step.gaps:
+        elif any(not gap.declared for gap in step.gaps):
             status = NodeStatus.PARTIAL if step.outputs else NodeStatus.FAILED
         else:
             status = NodeStatus.COMPLETE

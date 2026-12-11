@@ -24,4 +24,6 @@ Classic's `write_file` writes to its local workspace and its `search_symbol` rep
 
 Historical Desk collect uses the model planner with cutoff-bound, read-only replay. It publishes the OHLCV and SEC pages it fetches as citable ledger records. The planner sees the number of rows collected, the number remaining and the next offset for each query. Coverage depends on its selected date windows and completed pages. The frozen pack's excluded financial series, fundamentals and news remain unavailable. Role tool replies can support analysis, with citations assigned to evidence published through collect or scoped refetch.
 
+Both arms lack the excluded statements, valuation and news sources. A required Desk need explicitly excluded by the bound pack appears in the report as unavailable at the cutoff and permits completion. Missing evidence from covered sources still prevents completion.
+
 The Classic replay grants in `tasks.yaml` form part of the case binding. Experiment records created with an earlier task plan require a new run ID and snapshots bound to the updated plan.

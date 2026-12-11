@@ -443,6 +443,42 @@ def test_msft_report_citation_regression(text, unverified):
     assert citations.unverified_segments == int(unverified)
 
 
+@pytest.mark.parametrize(("text", "role", "valid"), [
+    ("25 articles", "count", True),
+    ("26 articles", "count", False),
+    ("25 articles", "observed", False),
+    ("999 articles", "count", False),
+    ("25% of articles", "count", False),
+    ("25 articles and 26 expirations", "count", False),
+    ("26 expirations", "count", True),
+    ("There are 25 entries", "count", False),
+    ("0 dividends", "count", True),
+    ("25篇 articles", "count", True),
+    ("Backtest used 25 articles", "count", False),
+])
+def test_count_checks_the_cited_list_length(text, role, valid):
+    """Verify explicit counts without borrowing measurements or ambiguous lists."""
+    from src.desk.nodes import CitedSegment
+
+    value = {"data": {"articles": [{"weight": 999}] * 25, "expirations": ["2026-12-11"] * 26, "dividends": []}}
+    records = _records(("result", "DEMO", "value", value, None), frozenset({"report"}))
+    projection = EvidenceProjection(snapshot_id="", version=0, as_of=AS_OF, projection_hash="", records=records)
+    citations = _ReportCitations(projection, _report_labels("en"))
+    segment = CitedText(segments=(CitedSegment(text=text, evidence_ids=("result",), role=role),))
+    assert citations.render(segment.checked({"result"})) == text + ("" if valid else " **Unverified**") + " [1]"
+    assert citations.unverified_segments == int(not valid)
+
+
+@pytest.mark.parametrize("evidence_ids", [(), ("a", "b"), ("a", "a")])
+def test_count_requires_exactly_one_citation(evidence_ids):
+    """Refuse missing, multiple and repeated citations on a count paragraph."""
+    from src.desk.nodes import CitedSegment
+
+    count = CitedText(segments=(CitedSegment(text="25 articles", evidence_ids=evidence_ids, role="count"),))
+    with pytest.raises(ValueError, match="exactly one"):
+        count.checked({"a", "b"})
+
+
 def test_structure_only_model_output_does_not_require_a_citation():
     """Allow identifier and date metadata in an uncited segment."""
     segment = CitedText(text="MSFT.US window opened 09-14 and ended 2026-12-10; peer 0700.HK.")

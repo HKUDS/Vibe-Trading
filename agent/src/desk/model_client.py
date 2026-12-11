@@ -31,14 +31,17 @@ from .contracts import (
 from .ledger import _UNAVAILABLE, _digest, _row_at_cutoff
 from .nodes import COMPUTE_TOOLS, CitedText, ModelRequest, ModelResponse, ToolRefetchRequest, _IncompleteOutputs
 
-_Submit = Callable[[Allocation, Callable[[], LLMResponse]], LLMResponse]
+_Submit = Callable[[Allocation, Callable[[], LLMResponse], int], LLMResponse]
 _LOG = logging.getLogger(__name__)
 _BOUNDED_BACKENDS = frozenset({"openai_compatible", "anthropic", "deepseek"})
 _UNSUPPORTED_PROVIDERS = frozenset({"openai_codex", "copilot", "claude_cli"})
 _ERROR_DETAIL_LIMIT = 200
 _NUMERIC_ROLES = """Declare role for each paragraph: observed for evidence-backed facts,
-proposed for recommendations such as position sizes, targets and stops, or judgment for
-scores and confidence. Split observations, proposals and judgments into separate paragraphs.
+count for the exact number of entries in one evidence list, proposed for recommendations
+such as position sizes, targets and stops, or judgment for scores and confidence. Use a
+separate count paragraph with one integer and exactly one evidence ID. Name the list field
+if the cited evidence contains several lists. Keep observations, counts, proposals and
+judgments in separate paragraphs.
 For observed numbers, retain the source sign explicitly and use only currencies and units
 declared by the source. Cite evidence supporting every observed measurement. When a figure
 cannot be supported, state the limitation. For proposed and judgment paragraphs, use an empty
@@ -272,11 +275,13 @@ class FrozenReplayTools:
         handlers: Tool name to callable accepting policy-checked arguments.
             Handlers may only query the frozen snapshot and return JSON.
         collection_handlers: Optional frozen variants for ledger collection.
+        exclusions: Tool names explicitly excluded by the frozen pack, with reasons.
     """
 
     as_of: datetime
     handlers: Mapping[str, Callable[[dict], str]]
     collection_handlers: Mapping[str, Callable[[dict], str]] = field(default_factory=dict)
+    exclusions: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.as_of.utcoffset() is None:
@@ -289,6 +294,10 @@ class FrozenReplayTools:
             raise ValueError("Desk collection handlers require a matching replay tool")
         object.__setattr__(self, "handlers", MappingProxyType(dict(self.handlers)))
         object.__setattr__(self, "collection_handlers", MappingProxyType(dict(self.collection_handlers)))
+        if not all(isinstance(name, str) and isinstance(reason, str) and reason.strip()
+                   for name, reason in self.exclusions.items()):
+            raise ValueError("Desk replay exclusions require named reasons")
+        object.__setattr__(self, "exclusions", MappingProxyType(dict(self.exclusions)))
 
 
 class ProviderModelClient:
@@ -411,7 +420,7 @@ class ProviderModelClient:
             request: Pinned invocation containing the only eligible tools.
             deadline: Absolute monotonic time at which this invocation expires.
             max_output: Output token allowance before applying the provider configuration.
-            submit: Runner callback that reserves, submits, and settles one provider call.
+            submit: Runner callback that reserves and settles one provider call and records its output allowance.
             check_cancel: Runner callback that raises when a stop is requested.
 
         Returns:
@@ -444,7 +453,9 @@ class ProviderModelClient:
             })
             model = ChatLLM(policy=self.registry.policy, snapshot=replace(self.snapshot, options=options))
             try:
-                response = submit(_estimate(messages, tools, max_output), lambda: model.chat(messages, tools=tools))
+                response = submit(
+                    _estimate(messages, tools, max_output), lambda: model.chat(messages, tools=tools), max_output,
+                )
             finally:
                 model.close()
             usage = _normalize_llm_usage(response.usage_metadata)

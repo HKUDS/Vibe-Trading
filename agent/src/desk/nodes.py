@@ -220,6 +220,8 @@ class CitedText:
                 or not visible_ids.issuperset(segment.evidence_ids)
             ):
                 raise ValueError("output segment cites evidence outside its projection")
+            if segment.role is NumericRole.COUNT and len(segment.evidence_ids) != 1:
+                raise ValueError("count segment requires exactly one evidence citation")
             if (
                 segment.role is NumericRole.OBSERVED and not segment.evidence_ids
                 and next(_displayed_figures(segment.text), None) is not None

@@ -842,6 +842,7 @@ class NumericRole(StrEnum):
     """Declare how to interpret numbers in a paragraph."""
 
     OBSERVED = "observed"
+    COUNT = "count"
     PROPOSED = "proposed"
     JUDGMENT = "judgment"
 
@@ -1093,6 +1094,7 @@ class NodeGap:
     port: str | None = None
     need_id: str | None = None
     evidence_ids: tuple[str, ...] = ()
+    declared: bool = False  # Verified absence from the bound historical pack.
 
     def __post_init__(self) -> None:
         _freeze_tuples(self, evidence_ids=str)

@@ -580,6 +580,7 @@ def test_recorded_pack_desk_role_replay(case, tmp_path, monkeypatch):
 
     snapshot = read_snapshot(Path(archive), case)
     book = snapshot["evidence"]
+    committee_acceptance = case["id"] == "investment_committee__2026-10-06"
     usage = {"input_tokens": 31, "output_tokens": 19, "total_tokens": 50}
     prompt = report_instruction(case)
     config = ProviderConfig(
@@ -660,7 +661,22 @@ def test_recorded_pack_desk_role_replay(case, tmp_path, monkeypatch):
             if "Plan and execute research" in system["content"]:
                 return collect(messages, tools)
             if "## Debate\n" in body:
-                response = {"claims": []} if ", round 1" in body else {"rebuttals": []}
+                if committee_acceptance and ", round 1" in body:
+                    side = body.split("## Debate\n", 1)[1].partition(",")[0]
+                    evidence, _ = json.JSONDecoder().raw_decode(body.split("## Evidence\n", 1)[1])
+                    key = next(row["evidence_id"] for row in evidence["records"] if row["kind"] == "observation")
+                    response = {"claims": [{
+                        "claim_id": side, "text": "Reviewed a frozen observation.", "evidence_ids": [key],
+                        "reversal_condition": "Reassess when evidence changes.",
+                    }]}
+                elif committee_acceptance:
+                    sealed, _ = json.JSONDecoder().raw_decode(body.split("## Sealed opponent claims\n", 1)[1])
+                    response = {"rebuttals": [{
+                        "target_claim_id": item["claim_id"], "stance": "challenge",
+                        "text": "Further evidence would strengthen the claim.", "evidence_ids": item["evidence_ids"],
+                    } for item in sealed]}
+                else:
+                    response = {"claims": []} if ", round 1" in body else {"rebuttals": []}
             else:
                 port_list = body.split("## Output ports\n", 1)[1].split("\n", 1)[0]
                 response = {"outputs": {
@@ -688,7 +704,10 @@ def test_recorded_pack_desk_role_replay(case, tmp_path, monkeypatch):
         "wave_limits": {str(case["wave"]): 3_000_000},
     }
     meter = UsageMeter(tmp_path / "state.json", state, f"{case['id']}/desk", case["wave"])
-    assert "The frozen evidence was reviewed." in experiment.run_arm("desk", snapshot, prompt, meter)
+    markdown = experiment.run_arm(
+        "desk", snapshot, prompt, meter, actual_token_limit=600_000 if committee_acceptance else None,
+    )
+    assert "The frozen evidence was reviewed." in markdown
     assert state["usage"][0]["tokens"] == len(observed_outputs) * usage["total_tokens"]
     client, = clients
     report_limit = client._call_budgets["report"].output_tokens
@@ -708,6 +727,11 @@ def test_recorded_pack_desk_role_replay(case, tmp_path, monkeypatch):
     assert len(collection_rounds) > 1
     assert any(row["tool"] == "get_fundamentals" and "not authorized" in row["error"] for row in seen_feedback)
     (run,) = experiment.store.list_runs()
+    if committee_acceptance:
+        assert run.status.value == "completed" and not run.report_is_partial
+        assert "Status: complete**" in markdown
+        for need in ("issuer.statements", "security.valuation", "issuer.events"):
+            assert f"Unavailable in the frozen pack as of {cutoff.isoformat()} for {need}" in markdown
     ledger = json.loads((experiment.store.run_dir(run.id) / "desk" / "ledger.json").read_text())
     collected = [row for row in ledger["snapshots"][0]["records"] if row["kind"] == "observation"]
     price_pages = sorted(

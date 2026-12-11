@@ -236,6 +236,7 @@ def start_desk_run(
     revision: int | None = None,
     as_of: str | None = None,
     language: str | None = None,
+    actual_token_limit: int | None = None,
 ) -> SwarmRun:
     """Start a Desk run and return its persisted pending snapshot.
 
@@ -255,6 +256,7 @@ def start_desk_run(
         revision: Optional expected revision of the definition shown to the caller.
         as_of: Optional ISO 8601 historical cutoff requiring both frozen collectors.
         language: Optional UI locale recorded at launch.
+        actual_token_limit: Optional cap on actual provider input and output tokens.
 
     Returns:
         The run with its ID, tasks, agents and pending status.
@@ -296,6 +298,7 @@ def start_desk_run(
         refetch_fetch=refetch_fetch, model_client=model_client or _provider_model_client(registry),
         session_id=session_id, preset_name=preset_id, preview=preview, background=True,
         live_callback=live_callback, record_usage=record_usage, language=language,
+        actual_token_limit=actual_token_limit,
     )
 
 

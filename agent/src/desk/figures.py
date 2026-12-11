@@ -185,6 +185,30 @@ def _field_label(field: str) -> re.Pattern[str]:
     return re.compile(r"(?<![A-Za-z0-9])" + r"[ _-]+".join(map(re.escape, re.split(r"[ _-]+", field))) + r"(?![A-Za-z0-9])", re.I)
 
 
+def _list_lengths(value: object, field: str | None) -> Iterator[tuple[str | None, int]]:
+    if isinstance(value, (list, tuple)):
+        yield field, len(value)
+    elif isinstance(value, Mapping):
+        for key, item in value.items():
+            if not key.startswith("_"):
+                yield from _list_lengths(item, key)
+
+
+def _matches_count(text: str, value: object, field: str | None) -> bool:
+    figures = tuple(_displayed_figures(text))
+    if len(figures) != 1:
+        return False
+    (figure,) = figures
+    if figure.unit is not None or not re.fullmatch(r"\d+(?:,\d{3})*", text[figure.start:figure.end].strip()):
+        return False
+    lists = list(_list_lengths(value, field))
+    named = [
+        length for name, length in lists if name and _field_label(name).search(text)
+    ]
+    lengths = named or [length for _, length in lists]
+    return len(lengths) == 1 and figure.number == lengths[0]
+
+
 def _observed_date(value: object) -> date | None:
     if isinstance(value, date):
         return date(value.year, value.month, value.day)
