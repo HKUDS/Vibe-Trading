@@ -7,14 +7,14 @@ import os
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from pydantic import ValidationError
-
 from pathlib import Path
 
-from src.config.accessor import get_env_config
+from pydantic import ValidationError
 
+from src.config.accessor import get_env_config
 from src.swarm.models import RunStatus, SwarmEvent, SwarmRun, SwarmTask
 from src.tools.redaction import redact_internal_paths
 
@@ -76,6 +76,30 @@ _REPLACE_BACKOFF = (0.025, 0.05, 0.1, 0.2, 0.4)  # seconds; len == attempts - 1
 # cross-process request follows the same cooperative cancellation contract
 # as an in-process one.
 CANCEL_REQUESTED_FILENAME = "cancel.request"
+_RUN_STATE_LOCK_FILENAME = ".run-state.lock"
+_ACTIVE_RUN_STATUSES = (RunStatus.pending, RunStatus.running)
+
+
+@contextmanager
+def _lock_run_state(run_dir: Path) -> Iterator[None]:
+    """Hold an exclusive lock on a stable file beside run.json."""
+    with (run_dir / _RUN_STATE_LOCK_FILENAME).open("a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+
+            # Windows can lock a range beyond EOF, so no sentinel is needed.
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def _is_transient_windows_error(exc: OSError) -> bool:
@@ -195,29 +219,37 @@ class SwarmStore:
             directory disappeared.
         """
         run_dir = self.run_dir(run_id)
-        if run_dir.is_symlink():
+        # Keep rejected requests read-only, including classic archives whose
+        # terminal status is projected from tasks while run.json is still active.
+        if run_dir.is_symlink() or not self._can_request_cancel(run_id):
             return False
-        active = (RunStatus.pending, RunStatus.running)
-        run = self.load_run(run_id)
-        if run is None or run.status not in active:
-            return False
-        if run.kind != "desk" and self.reconcile_run(run, write=False).status not in active:
-            return False
-        request = run_dir / CANCEL_REQUESTED_FILENAME
         try:
-            with request.open("x"):
-                pass
-        except FileExistsError:
-            return not request.is_symlink() and request.is_file()
+            with _lock_run_state(run_dir):
+                if not self._can_request_cancel(run_id):
+                    return False
+                request = run_dir / CANCEL_REQUESTED_FILENAME
+                try:
+                    with request.open("x"):
+                        pass
+                except FileExistsError:
+                    return not request.is_symlink() and request.is_file()
         except FileNotFoundError:
             return False
         return True
 
+    def _can_request_cancel(self, run_id: str) -> bool:
+        """Check the stored state and, for classic runs, the read-only projection."""
+        run = self.load_run(run_id)
+        if run is None or run.status not in _ACTIVE_RUN_STATUSES:
+            return False
+        return run.kind == "desk" or self.reconcile_run(run, write=False).status in _ACTIVE_RUN_STATUSES
+
     def update_run(self, run: SwarmRun) -> None:
-        """Atomically update run state.
+        """Atomically update run state, honoring an accepted cancellation at terminal commit.
 
         Args:
-            run: Updated run state to write.
+            run: Updated run state to write. If cancellation wins, the successful
+                commit also updates this object's status and report flag.
 
         Raises:
             FileNotFoundError: If the run directory does not exist.
@@ -225,7 +257,18 @@ class SwarmStore:
         rd = self.run_dir(run.id)
         if not rd.exists():
             raise FileNotFoundError(f"Run directory not found: {rd.name}")
-        self._atomic_write(rd / "run.json", run.model_dump_json(indent=2))
+        run_file = rd / "run.json"
+        if run.status in _ACTIVE_RUN_STATUSES:
+            self._atomic_write(run_file, run.model_dump_json(indent=2))
+            return
+        with _lock_run_state(rd):
+            if run.status is not RunStatus.cancelled and self.cancel_requested(run.id):
+                cancelled = run.model_copy(update={"status": RunStatus.cancelled, "report_is_partial": True})
+                self._atomic_write(run_file, cancelled.model_dump_json(indent=2))
+                run.status = cancelled.status
+                run.report_is_partial = cancelled.report_is_partial
+            else:
+                self._atomic_write(run_file, run.model_dump_json(indent=2))
 
     def cancel_requested(self, run_id: str) -> bool:
         """Check for a regular cancellation marker without following symlinks.
