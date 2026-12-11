@@ -202,6 +202,10 @@ def _compatible(meta, expected, market):
     fields = ("adjustment", "quote_currency", "volume_unit")
     if any(meta.get(key) != expected.get(key) for key in fields):
         return False
+    # One dataset, one clock: rows labelled in another zone or at the other
+    # end of the bar would interleave with the stored ones.
+    if any(meta.get(key) != expected.get(key) for key in ("timezone", "timestamp_basis") if key in expected):
+        return False
     if market == "crypto":
         offset = expected.get("bar_offset_seconds")
         # Earlier routed chunks recorded observed_start but not the grid phase.
@@ -225,13 +229,19 @@ def _normalize(rows, symbol, start, end, interval, provenance, market):
     output, stamps = [], []
     lower = datetime.fromisoformat(start).replace(tzinfo=timezone.utc)
     upper = datetime.fromisoformat(end).replace(tzinfo=timezone.utc) + timedelta(days=1)
+    labelled = True
     for row in rows:
         raw = row.get("trade_date")
         stamp = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
         if stamp.tzinfo is None:
+            labelled = False
             stamp = stamp.replace(tzinfo=timezone.utc)  # Ordering only; source timezone remains explicitly unknown.
+            inside = lower <= stamp < upper
+        else:
+            # An exchange-labelled bar belongs to the chunk by its local day.
+            inside = start <= stamp.date().isoformat() <= end
         stamp = stamp.astimezone(timezone.utc)
-        if not lower <= stamp < upper:
+        if not inside:
             raise ValueError("Source returned a bar outside the requested chunk")
         prices = [row.get(key) for key in ("open", "high", "low", "close")]
         if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in prices):
@@ -285,6 +295,9 @@ def _normalize(rows, symbol, start, end, interval, provenance, market):
         "timestamp_basis": "source_timestamp",
         "timezone": "UTC" if market == "crypto" else "source_timezone_unverified",
     }
+    if labelled and provenance.get("timezone") and provenance.get("timestamp_basis") == "bar_open":
+        # Every label carries its offset and the loader declared the clock.
+        meta.update(timezone=provenance["timezone"], timestamp_basis="bar_open")
     if market != "crypto":
         from .calendars import validate
 
@@ -372,7 +385,7 @@ def fetch_chunk(symbol, start, end, interval):
                         raise ValueError("Exact source identity was not preserved")
                     rows, meta = _normalize(data.get(symbol), symbol, start, end, interval, provenance, market)
                 if not _compatible(meta, expected, market):
-                    raise ValueError("Fallback has incompatible currency, adjustment, volume or venue")
+                    raise ValueError("Fallback has incompatible currency, adjustment, volume, clock or venue")
                 if source == "baostock" and interval in _VERIFIED_MINUTES:
                     gateway.router.record(scope, source, True, time.monotonic() - started)
                 return rows, {

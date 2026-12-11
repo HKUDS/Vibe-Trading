@@ -123,6 +123,7 @@ AGENT_DIR = Path(__file__).resolve().parents[3]
 
 #: Label of the opening call-auction row. It is NOT a continuous 5-minute bar.
 AUCTION_LABEL = "09:30"
+_FIVE_MINUTES = pd.Timedelta(minutes=5)
 
 #: Continuous 5-minute bars in one cn_a session pair (09:30-11:30, 13:00-15:00).
 #: Hard cap on the symbols ONE 5m step may request.  ``stk_mins`` is measured
@@ -254,6 +255,11 @@ def _canonical_intraday_frame(frame: pd.DataFrame | None) -> pd.DataFrame:
     index = pd.DatetimeIndex(df.index)
     if index.tz is not None:
         index = index.tz_convert(calendar.CN_A_SESSION_TIMEZONE).tz_localize(None)
+    if frame.attrs.get("timestamp_basis") == "bar_open":
+        # The loader labels bars at their open on the exchange clock; this
+        # leg's measured contract (T1) reads the provider's bar ENDS. Tushare
+        # 5m bars never span the lunch break, so the end is open + 5 minutes.
+        index = index + _FIVE_MINUTES
     df.index = index
     df.index.name = "bar_time"
     if "vol" in df.columns and "volume" not in df.columns:

@@ -50,6 +50,33 @@ def format_run_date(date_str: Optional[str]) -> Optional[str]:
     return value
 
 
+def chart_time(value: Any) -> Optional[str]:
+    """Return the chart label for one bar or trade timestamp.
+
+    An intraday label carries its exchange offset and is returned as ISO-8601
+    with that offset (``2026-12-10T09:30:00+08:00``) so the client can place
+    the instant in the viewer's zone. Anything else is a session date and
+    goes through :func:`format_run_date`.
+
+    Args:
+        value: Timestamp string or object from an artifact or data frame.
+
+    Returns:
+        The label, or ``None`` for an empty value.
+    """
+    if value is None or value == "":
+        return None
+    try:
+        import pandas as pd
+
+        stamp = pd.Timestamp(value)
+    except (TypeError, ValueError):
+        return format_run_date(str(value))
+    if stamp.tzinfo is not None:
+        return stamp.isoformat()
+    return format_run_date(str(value))
+
+
 def load_json_file(path: Path) -> Optional[Dict[str, Any]]:
     """Load a JSON file if it exists.
 
@@ -263,15 +290,29 @@ def collect_run_logs(run_dir: Path, line_limit: int = 200) -> List[Dict[str, Any
 def build_trade_markers(
     trades: List[Dict[str, Any]],
     symbols: Optional[set[str]] = None,
+    price_rows: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     """Normalize trade rows into frontend marker objects.
 
+    A cross-market run records trades on its UTC union clock while each
+    symbol's bars keep their exchange offset; a marker takes the label of the
+    symbol's bar at the same instant so the chart can place it on that bar.
+
     Args:
         trades: Trade rows loaded from ``trades.csv``.
+        symbols: Optional symbol filter.
+        price_rows: Normalized price rows whose labels markers should match.
 
     Returns:
         Marker dictionaries consumed by the detail chart.
     """
+    import pandas as pd
+
+    bar_labels: Dict[tuple, str] = {}
+    for bar in price_rows or []:
+        label = str(bar.get("time") or "")
+        if "T" in label:
+            bar_labels[(str(bar.get("code") or ""), pd.Timestamp(label).value)] = label
     markers: List[Dict[str, Any]] = []
     for row in trades:
         code = str(row.get("code") or "")
@@ -279,9 +320,12 @@ def build_trade_markers(
             continue
         side = str(row.get("side") or "").upper()
         timestamp = str(row.get("timestamp") or "")
+        label = chart_time(timestamp) or ""
+        if "T" in label:
+            label = bar_labels.get((code, pd.Timestamp(label).value), label)
         markers.append(
             {
-                "time": timestamp[:10],
+                "time": label,
                 "timestamp": timestamp,
                 "code": row.get("code"),
                 "side": side,
@@ -332,7 +376,7 @@ def build_indicator_series(
             (
                 {
                     **row,
-                    "time": str(row.get("time") or format_run_date(row.get("timestamp")) or ""),
+                    "time": str(row.get("time") or chart_time(row.get("timestamp")) or ""),
                 }
                 for row in rows
             ),
@@ -536,7 +580,7 @@ def build_run_analysis(
         "chart_symbols": chart_symbols,
         "price_series": group_price_rows(price_rows),
         "indicator_series": build_indicator_series(price_rows, periods) if price_rows else {},
-        "trade_markers": build_trade_markers(trades, selected_symbols or None),
+        "trade_markers": build_trade_markers(trades, selected_symbols or None, price_rows),
         "run_logs": collect_run_logs(run_dir),
     }
 
@@ -589,7 +633,7 @@ def _normalize_price_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
     normalized: List[Dict[str, Any]] = []
     for row in rows:
-        timestamp = format_run_date(row.get("timestamp") or row.get("time"))
+        timestamp = chart_time(row.get("timestamp") or row.get("time"))
         if not timestamp:
             continue
         normalized.append(
@@ -619,20 +663,24 @@ def _flatten_data_map(data_map: Dict[str, Any], start_date: str) -> List[Dict[st
     """
     import pandas as pd
 
-    clip_dt = pd.Timestamp(start_date)
     rows: List[Dict[str, Any]] = []
 
     for code, frame in data_map.items():
         current = frame.copy()
         if not isinstance(current.index, pd.DatetimeIndex):
             current.index = pd.to_datetime(current.index)
+        clip_dt = pd.Timestamp(start_date)
+        if current.index.tz is not None and clip_dt.tzinfo is None:
+            # A visible start date is the exchange's local day.
+            clip_dt = clip_dt.tz_localize(current.index.tz)
         current = current[current.index >= clip_dt]
         current = current.sort_index()
         for timestamp, row in current.iterrows():
+            label = chart_time(timestamp) if current.index.tz is not None else pd.Timestamp(timestamp).strftime("%Y-%m-%d")
             rows.append(
                 {
-                    "time": pd.Timestamp(timestamp).strftime("%Y-%m-%d"),
-                    "timestamp": pd.Timestamp(timestamp).strftime("%Y-%m-%d"),
+                    "time": label,
+                    "timestamp": label,
                     "code": code,
                     "open": float(row.get("open") or 0.0),
                     "high": float(row.get("high") or 0.0),

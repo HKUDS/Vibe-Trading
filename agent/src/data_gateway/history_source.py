@@ -167,13 +167,22 @@ def fetch_chunk(symbol: str, start: str, end: str, interval: str):
             f"Incomplete minute grid: missing={len(expected - observed)}, unexpected={len(observed - expected)}"
         )
     output.sort(key=lambda row: row["time"])
+    # BaoStock stamps each bar at its close in Beijing wall time; the stored
+    # history uses the project clock, the bar's open with its +08:00 offset.
+    import pandas as pd
+    from backtest.loaders.base import label_intraday_bars
+
+    ends = pd.DataFrame(index=pd.DatetimeIndex([row["time"] for row in output]))
+    opens = label_intraday_bars(ends, source="baostock", code=symbol, interval=interval).index
+    for row, stamp in zip(output, opens, strict=True):
+        row["time"] = stamp.isoformat()
     return output, {
         "source": "baostock",
         "adjustment": "raw",
         "quote_currency": "CNY",
         "volume_unit": "shares",
         "timezone": "Asia/Shanghai",
-        "timestamp_basis": "bar_end",
+        "timestamp_basis": "bar_open",
         "coverage": "calendar_daily_status_and_exact_intraday_grid",
         "sessions": len(sessions),
         "suspended_sessions": sum(row["tradestatus"] == "0" for row in daily),

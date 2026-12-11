@@ -328,3 +328,34 @@ def test_history_observed_recovery_is_not_masked_by_negative_request_cache(tmp_p
         assert not any(scope.startswith("history:") for scope, _ in gateway.router.health)
     finally:
         gateway.close()
+
+
+def test_exchange_labelled_us_session_validates_on_its_local_day():
+    """A New York session's offset labels belong to New York's date.
+
+    The labels are the loader's tz-aware bar opens (owner decision 2026-12-11);
+    the whole regular session must pass the exchange grid and keep its clock.
+    """
+    import pandas as pd
+
+    opens = pd.date_range("2026-11-12 09:30", periods=78, freq="5min", tz="America/New_York")
+    rows = [
+        {"trade_date": stamp.isoformat(), "open": 10.0, "high": 11.0, "low": 9.0, "close": 10.0, "volume": 5.0}
+        for stamp in opens
+    ]
+    provenance = {"source": "yahoo", "timezone": "America/New_York", "timestamp_basis": "bar_open"}
+    output, meta = router._normalize(rows, "AAPL.US", "2026-11-12", "2026-11-12", "5m", provenance, "us_equity")
+    assert output[0]["time"] == "2026-11-12T09:30:00-05:00"
+    assert meta["coverage_verified"] is True
+    assert (meta["timezone"], meta["timestamp_basis"]) == ("America/New_York", "bar_open")
+    with pytest.raises(ValueError, match="outside"):
+        router._normalize(rows, "AAPL.US", "2026-11-13", "2026-11-13", "5m", provenance, "us_equity")
+
+
+def test_a_stored_series_never_resumes_on_another_clock():
+    meta = {"source": "yahoo", "adjustment": "raw", "quote_currency": "USD", "volume_unit": "shares",
+            "timezone": "America/New_York", "timestamp_basis": "bar_open"}
+    # Rows persisted before 2026-12-11 were naive UTC under the legacy row.
+    assert not router._compatible(meta, meta | {"timezone": "UTC"}, "us_equity")
+    assert not router._compatible(meta, meta | {"timestamp_basis": "bar_end"}, "us_equity")
+    assert router._compatible(meta, dict(meta), "us_equity")
