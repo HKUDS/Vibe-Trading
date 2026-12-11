@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 # Names what the cached per-symbol frame holds; change it whenever the selection
 # rules or the frame's shape change, so an older entry is never served.
-_CACHE_REVISION = "calendar-v1"
+_CACHE_REVISION = "share-span-v2"
 
 _VALID_FREQS = {"annual", "quarterly", "ttm"}
 _ANNUAL_FORMS = {"10-K"}
@@ -126,6 +126,14 @@ def _extract_concept_series(
         else:
             df = _quarterly_flow_frames(df, duration)
     else:
+        # A duration concept that is not summed (a weighted-average share
+        # count) still files the quarter, a year-to-date span and the full
+        # year under one end date and filing date; keep only the span the
+        # cadence asks for, so row order never decides which average is served.
+        # Instant facts carry no start and are kept as filed.
+        duration = (df["period_end"] - df["period_start"]).dt.days
+        span = ANNUAL_SPAN_DAYS if freq == "annual" else QUARTER_SPAN_DAYS
+        df = df[df["period_start"].isna() | duration.between(*span)]
         df = df.sort_values(["period_end", "filed", "_concept_order"])
 
     df = df.drop_duplicates(subset=["period_end"], keep=keep).sort_values("period_end")
