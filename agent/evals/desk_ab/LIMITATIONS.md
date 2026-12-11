@@ -22,6 +22,6 @@ These are the direct model tools for the built-in templates and full evidence pa
 
 Classic's `write_file` writes to its local workspace and its `search_symbol` replays recorded responses. The effective tools for each Classic worker attempt appear in the run's `worker_frozen_tools` events.
 
-Historical Desk collect currently uses injected callbacks. It publishes the frozen close and prior-close facts and eligible SEC index entries. Roles can page through full bars and SEC text with the direct tools above. Those tool replies carry no new Desk ledger citation IDs. Publishing and citing the full coverage through collect requires historical planner support in the Desk runtime.
+Historical Desk collect uses the model planner with cutoff-bound, read-only replay. It publishes the OHLCV and SEC pages it fetches as citable ledger records. The planner sees the number of rows collected, the number remaining and the next offset for each query. Coverage depends on its selected date windows and completed pages. The frozen pack's excluded financial series, fundamentals and news remain unavailable. Role tool replies can support analysis, with citations assigned to evidence published through collect or scoped refetch.
 
 The Classic replay grants in `tasks.yaml` form part of the case binding. Experiment records created with an earlier task plan require a new run ID and snapshots bound to the updated plan.

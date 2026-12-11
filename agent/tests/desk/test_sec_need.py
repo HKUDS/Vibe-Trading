@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 
-from evals.desk_ab.live import _desk_fetch, _desk_registries, _replay_tools
+from evals.desk_ab.live import _desk_registries, _replay_tools
 from evals.desk_ab.snapshot import _time, freeze
 from src.config.accessor import get_env_config
 from src.desk import model_client
@@ -18,6 +18,7 @@ from src.providers.settings import resolve_config
 from src.swarm.models import RunStatus, TaskStatus
 from src.swarm.store import SwarmStore
 from src.tools import build_swarm_registry
+from src.tools.market_data_tool import MarketDataTool
 from src.tools.sec_filings_tool import SecFilingsTool
 
 from .test_desk_ab import _sample_filing
@@ -51,13 +52,15 @@ def test_financial_statement_roles_can_read_sec_filings(template, node_id, mode_
     assert {_STATEMENTS, _FILINGS} <= model_tools(node, card, mode, registry)
 
 
-def test_frozen_desk_stock_model_reads_aapl_10k_item_7(expanded_equity, tmp_path, monkeypatch):
-    """Execute an Item 7 tool call through the frozen Desk model adapter.
+@pytest.mark.parametrize("refetch", [False, True], ids=["item-7", "market-refetch"])
+def test_frozen_desk_stock_model_reads_aapl_10k_item_7(expanded_equity, tmp_path, monkeypatch, refetch):
+    """Read Item 7 directly or refill a scoped observation through frozen replay.
 
     Args:
         expanded_equity: Local AAPL/ETF fixture with synthetic filing HTML.
         tmp_path: Temporary evidence and run storage.
         monkeypatch: Provider stub and live SEC execution guard.
+        refetch: Exercise the market selector instead of the direct SEC query.
     """
     case, collect = expanded_equity
     snapshot = freeze(tmp_path, case, lambda _: collect(_sample_filing))
@@ -65,6 +68,7 @@ def test_frozen_desk_stock_model_reads_aapl_10k_item_7(expanded_equity, tmp_path
     policy = ToolPolicy.from_config(get_env_config())
     capabilities, replay = _desk_registries(_replay_tools(snapshot, policy), policy)
     (filing,) = snapshot["evidence"]["filings"]["AAPL.US"]["10-K"]["rows"]
+    close_bar = snapshot["evidence"]["prices"]["AAPL.US"]["1D"]["rows"][-1]
     received = []
 
     def forbidden(*args, **kwargs):
@@ -86,10 +90,22 @@ def test_frozen_desk_stock_model_reads_aapl_10k_item_7(expanded_equity, tmp_path
             """
             usage = {"input_tokens": 12, "output_tokens": 8, "total_tokens": 20}
             prompt = messages[1]["content"]
+            if "Plan and execute research" in messages[0]["content"]:
+                return LLMResponse(content="{}", usage_metadata=usage)
             if prompt.startswith("Equity Research Analyst\n"):
                 assert "original SEC filing" in prompt and "may include later revisions" in prompt
                 assert _FILINGS in {schema["function"]["name"] for schema in tools}
-                if len(messages) == 2:
+                projection = json.loads(prompt.split("## Evidence\n", 1)[1].split("\n\n", 1)[0])
+                if refetch and not projection["records"]:
+                    instant = close_bar["available_at"]
+                    return LLMResponse(usage_metadata=usage, content=json.dumps({"refetch": {
+                        "need_id": "security.price_history", "port": "snapshot", "reason": "Verify the last close.",
+                        "selector": {"subjects": ["AAPL.US"], "fields": ["close"], "limit": 1,
+                                     "start": instant, "end": instant},
+                        "arguments": {"codes": ["AAPL.US"], "start_date": case["day"],
+                                      "end_date": case["day"], "offset": 0},
+                    }}))
+                if not refetch and len(messages) == 2:
                     return LLMResponse(usage_metadata=usage, tool_calls=[ToolCallRequest(
                         id="aapl-item-7",
                         name=_FILINGS,
@@ -100,9 +116,10 @@ def test_frozen_desk_stock_model_reads_aapl_10k_item_7(expanded_equity, tmp_path
                             "limit": 1,
                         },
                     )])
-                result = messages[-1]
-                assert result["role"] == "tool" and result["tool_call_id"] == "aapl-item-7"
-                received.append(json.loads(result["content"]))
+                if messages[-1]["role"] == "tool":
+                    result = messages[-1]
+                    assert result["tool_call_id"] == "aapl-item-7"
+                    received.append(json.loads(result["content"]))
             port_spec = prompt.split("## Output ports\n", 1)[1].split("\n", 1)[0]
             outputs = {
                 port.split(" ", 1)[0]: {"text": "Fixture evidence reviewed.", "evidence_ids": []}
@@ -114,18 +131,22 @@ def test_frozen_desk_stock_model_reads_aapl_10k_item_7(expanded_equity, tmp_path
             """Close the scripted provider, which has no open connections."""
 
     monkeypatch.setattr(SecFilingsTool, "execute", forbidden)
+    monkeypatch.setattr(MarketDataTool, "execute", forbidden)
     monkeypatch.setattr(model_client, "ChatLLM", _OfflineChat)
     config = resolve_config(environment={
         "LANGCHAIN_PROVIDER": "openai",
         "LANGCHAIN_MODEL_NAME": "desk-fixture",
         "LANGCHAIN_MAX_TOKENS": "128",
     })
+    store = SwarmStore(tmp_path / "runs")
     run = run_desk(
-        definition, variables=case["variables"], store=SwarmStore(tmp_path / "runs"),
-        registry=capabilities, initial_fetch=_desk_fetch(snapshot, definition), refetch_fetch=lambda *_: (),
+        definition, variables=case["variables"], store=store,
+        registry=capabilities,
         model_client=model_client.ProviderModelClient(
             replay, snapshot=config, frozen_replay=model_client.FrozenReplayTools(
-                as_of=definition.as_of, handlers={_FILINGS: lambda args: replay.get(_FILINGS).execute(**args)},
+                as_of=definition.as_of, handlers={
+                    name: replay.get(name).replay for name in (_FILINGS, "get_market_data")
+                },
             ),
         ),
     )
@@ -136,10 +157,24 @@ def test_frozen_desk_stock_model_reads_aapl_10k_item_7(expanded_equity, tmp_path
     assert run.status == RunStatus.failed and run.report_is_partial and run.final_report
     assert tasks["collect"].status == TaskStatus.failed
     assert "Collection tool disabled for stock.candidate_statements" in tasks["collect"].error
-    (result,) = received
-    assert result["ok"] and result["source"] == "sec_edgar"
-    assert result["data"]["filing"]["form"] == "10-K"
-    assert result["data"]["filing"]["document_url"] == filing["document_url"]
-    assert _time(filing["available_at"]) <= definition.as_of
-    assert result["data"]["item"] == "7"
-    assert [passage["text"] for passage in result["data"]["excerpts"]] == ["Item 7 passage number 0."]
+    if not refetch:
+        (result,) = received
+        assert result["ok"] and result["source"] == "sec_edgar"
+        assert result["data"]["filing"]["form"] == "10-K"
+        assert result["data"]["filing"]["document_url"] == filing["document_url"]
+        assert _time(result["data"]["filing"]["available_at"]) == _time(filing["available_at"]) <= definition.as_of
+        assert result["data"]["item"] == "7"
+        assert [passage["text"] for passage in result["data"]["excerpts"]] == ["Item 7 passage number 0."]
+        return
+    desk = store.run_dir(run.id) / "desk"
+    (submission,) = json.loads((desk / "refetch.json").read_text())["submissions"]
+    assert submission["ticket"]["status"] == "done"
+    snapshots = json.loads((desk / "ledger.json").read_text())["snapshots"]
+    (refetch,) = [row for snapshot in snapshots if "refetch" in snapshot for row in snapshot["records"]]
+    assert _time(refetch["available_at"]) == _time(close_bar["available_at"])
+    assert _time(refetch["retrieved_at"]) > definition.as_of
+    assert refetch["value"]["AAPL.US"] == [{
+        "trade_date": f"{case['day']}T00:00:00+00:00",
+        "available_at": _time(close_bar["available_at"]).isoformat(),
+        "close": close_bar["close"],
+    }]

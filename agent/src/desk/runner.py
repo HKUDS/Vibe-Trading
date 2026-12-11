@@ -82,11 +82,12 @@ from .figures import (
 from .ledger import FileEvidenceLedger, _atomic_write_json, _computation_binding, _digest, _json_value, _trim_record, evidence_content_hash
 from .model_client import _RESEARCH_WORKSPACE_ARGS, _execute_desk_tool, _report_language, ProviderModelClient
 from .nodes import (
-    COMPUTE_TOOLS, CitedSegment, CitedText, ModelClient, ModelRequest, ModelResponse, ToolRefetchRequest,
+    COMPUTE_TOOLS, _RESEARCH_MODULES, CitedSegment, CitedText, ModelClient, ModelRequest, ModelResponse, ToolRefetchRequest,
     _IncompleteOutputs, _prompt_record, build_prompt, model_tools, research_tools,
 )
 from .refetch import (
-    DEFAULT_REFETCH_LIMITS, _SCOPED_TOOLS, _scoped_arguments, _scoped_payload, RefetchController, RefetchLimits,
+    DEFAULT_REFETCH_LIMITS, _FROZEN_SCOPED_TOOLS, _SCOPED_TOOLS, _replay_available_at, _scoped_arguments, _scoped_payload,
+    InjectedRefetchBatch, RefetchController, RefetchLimits,
 )
 
 if TYPE_CHECKING:
@@ -95,7 +96,7 @@ if TYPE_CHECKING:
 InitialFetcher = Callable[
     [DataRequirement, Mapping[str, str], datetime, frozenset[str]], tuple[EvidenceRecord, ...] | None,
 ]
-RefetchFetcher = Callable[[RefetchRequest, frozenset[str]], tuple[EvidenceRecord, ...]]
+RefetchFetcher = Callable[[RefetchRequest, frozenset[str]], InjectedRefetchBatch | tuple[()]]
 _T = TypeVar("_T")
 _LOG = logging.getLogger(__name__)
 _POLL_SECONDS = 0.1
@@ -125,9 +126,10 @@ class DeskInputError(ValueError):
 class _ToolRefetchController(RefetchController):
     """Retain selector admission and deduplicate the actual production requests."""
 
-    def __init__(self, *args, validate_tool, **kwargs):
+    def __init__(self, *args, validate_tool, frozen, **kwargs):
         super().__init__(*args, **kwargs)
         self._validate_tool = validate_tool
+        self._frozen = frozen
 
     def _admit(self, request: RefetchRequest):
         if not isinstance(request, ToolRefetchRequest):
@@ -138,11 +140,70 @@ class _ToolRefetchController(RefetchController):
             if (need.need_id, need.port) == (request.need_id, request.port)
         )
         arguments = dict(request.arguments)
-        if error := self._validate_tool(need.tool_name, arguments, need=need, allowed=frozenset(fetch.tools)):
+        if error := self._validate_tool(
+            need.tool_name, arguments, need=need, allowed=frozenset(fetch.tools), frozen=self._frozen,
+        ):
             raise ValueError(error)
-        arguments = _scoped_arguments(need.tool_name, arguments, request.selector)
+        arguments = _scoped_arguments(need.tool_name, arguments, request.selector, frozen=self._frozen)
         request = replace(request, arguments=arguments)
         return request, replace(fetch, fetch_id=_digest([fetch.fetch_id, arguments]))
+
+
+def _frozen_page(name: str, payload: Mapping) -> Mapping | None:
+    key = {"get_market_data": "_paging", "get_sec_filings": "paging"}.get(name)
+    if key is None or key not in payload:
+        return None
+    page = payload[key]
+    if name == "get_market_data":
+        returned = sum(len(rows) for symbol, rows in payload.items() if not symbol.startswith("_"))
+    else:
+        data = payload["data"]
+        returned = len(data["filings"] if "filings" in data else data["excerpts"])
+    if not isinstance(page, Mapping) or page.get("returned") != returned:
+        raise ValueError("Frozen page counts differ from the returned rows")
+    return page
+
+
+@dataclass(slots=True)
+class _CollectionPages:
+    tool: str
+    need_id: str
+    arguments: dict
+    total: int
+    ranges: list[tuple[int, int]] = field(default_factory=list)
+    received: int = 0
+    contiguous: int = 0
+
+    def add(self, page: Mapping, *, offset: int) -> None:
+        start, returned, total = (page[key] for key in ("offset", "returned", "total"))
+        if any(type(value) is not int for value in (start, returned, total)):
+            raise ValueError("Invalid frozen page counts")
+        end = start + returned
+        if (
+            start != offset or total != self.total or not 0 <= start < end <= total
+            or page.get("next_offset") != (end if end < total else None)
+        ):
+            raise ValueError("Invalid frozen page bounds")
+        merged = []
+        for lower, upper in sorted([*self.ranges, (start, end)]):
+            if merged and lower <= merged[-1][1]:
+                merged[-1] = merged[-1][0], max(upper, merged[-1][1])
+            else:
+                merged.append((lower, upper))
+        self.ranges = merged
+        self.received = sum(upper - lower for lower, upper in merged)
+        self.contiguous = merged[0][1] if merged[0][0] == 0 else 0
+
+    @property
+    def complete(self) -> bool:
+        return self.contiguous == self.total
+
+    def progress(self) -> dict:
+        return {
+            "tool": self.tool, "need_id": self.need_id, "arguments": self.arguments,
+            "received": self.received, "remaining": self.total - self.received,
+            "next_offset": None if self.complete else self.contiguous,
+        }
 
 
 def _observed_at(payload: object) -> datetime | None:
@@ -196,6 +257,12 @@ def _mode(card: RoleCard | None, name: str | None) -> RoleMode | None:
         if mode.name == name:
             return mode
     raise ValueError(f"Unknown pinned mode {name!r} on {card.role_id}")
+
+
+def _budget_shape(request: ModelRequest) -> str:
+    if request.side is not None:
+        return "debate_opening" if request.round_number == 1 else "debate_rebuttal"
+    return request.node.kind.value
 
 
 def _overlay(base: Allocation, override: Allocation | None) -> Allocation:
@@ -408,7 +475,8 @@ def run_desk(
         registry: Currently authorized local tools and deny policy.
         initial_fetch: Optional injected collector. A callback result of None
             defers the need until a downstream node has more information.
-        refetch_fetch: Optional injected collector for admitted late selectors.
+        refetch_fetch: Optional injected collector returning timestamped rows
+            and their selector field mappings, or an empty tuple for a miss.
         model_client: Adapter that estimates and executes model submissions.
         profile: Run and node-class budget limits.
         refetch_limits: Limits on late collection requests and results.
@@ -475,8 +543,13 @@ class _Execution:
                 for seat in node.parameters.seats:
                     _mode(card, seat.mode)
             self.cards[node.node_id] = card
-        if definition.as_of is not None and (initial_fetch is None or refetch_fetch is None):
-            raise ValueError("Historical Desk runs require frozen collectors. Live research tools are disabled.")
+        historical = definition.as_of is not None
+        self.frozen_collection = historical and initial_fetch is None
+        self.frozen_refetch = historical and refetch_fetch is None
+        if (self.frozen_collection or self.frozen_refetch) and (
+            not isinstance(model_client, ProviderModelClient) or not model_client._replay_names(definition.as_of)
+        ):
+            raise ValueError("Historical Desk runs require frozen collectors or cutoff-matched replay. Live research tools are disabled.")
         self.store = store
         self.registry = registry
         self.initial_fetch = initial_fetch
@@ -561,14 +634,28 @@ class _Execution:
         self.ledger = FileEvidenceLedger(self.desk_dir, as_of=self.as_of, node_grants=dict.fromkeys(self.nodes, True),
                                          enforce_row_cutoff=definition.as_of is not None)
         controller = _ToolRefetchController if refetch_fetch is None else RefetchController
-        options = {"validate_tool": self._tool_error} if refetch_fetch is None else {}
+        options = (
+            {"validate_tool": self._tool_error, "frozen": self.frozen_refetch} if refetch_fetch is None else {}
+        )
         self.refetch = controller(
             self.ledger, self._fetch_late, as_of=self.as_of, limits=refetch_limits, nodes=self.nodes,
             tool_domain=self._research_domain, report_node_id=self.report.node_id, **options,
         )
 
     def _research_domain(self, node_id: str) -> frozenset[str]:
+        frozen = self.frozen_collection if node_id == self.collect.node_id else self.frozen_refetch
+        if frozen:
+            return frozenset(
+                need.tool_name for need in self.nodes[node_id].data_requirements
+                if need.tool_name in _RESEARCH_MODULES and self._fetch_schema(need.tool_name, frozen=True) is not None
+            )
         return research_tools(self.nodes[node_id], self.registry)
+
+    def _fetch_schema(self, name: str, *, frozen: bool) -> dict | None:
+        if self.registry.policy.denies(name):
+            return None
+        tool = self.client._replay_tool(self.as_of, name) if frozen else self.registry.get(name)
+        return None if tool is None else tool.parameters
 
     def _cancel(self) -> bool:
         with self.admission:
@@ -950,32 +1037,37 @@ class _Execution:
         ) | {self.report.node_id}
 
     def _tool_error(
-        self, name: str, arguments: dict, *, need: DataRequirement | None, allowed: frozenset[str],
+        self, name: str, arguments: dict, *, need: DataRequirement | None, allowed: frozenset[str], frozen: bool = False,
     ) -> str | None:
-        tool = self.registry.get(name) if name in allowed and not self.registry.policy.denies(name) else None
-        if need is None or need.tool_name != name or tool is None:
+        schema = self._fetch_schema(name, frozen=frozen) if name in allowed else None
+        if need is None or need.tool_name != name or schema is None:
             return _UNAUTHORIZED
         if (
             arguments.keys() & _RESEARCH_WORKSPACE_ARGS
-            or not Draft7Validator({**tool.parameters, "additionalProperties": False}).is_valid(arguments)
+            or not Draft7Validator({**schema, "additionalProperties": False}).is_valid(arguments)
         ):
             return _INVALID_SCHEMA
         return None
 
     def _fetch_tool(
         self, name: str, arguments: dict, *, need: DataRequirement | None, allowed: frozenset[str],
-        selector: RefetchSelector | None = None,
+        selector: RefetchSelector | None = None, frozen: bool = False,
     ) -> EvidenceRecord:
-        error = self._tool_error(name, arguments, need=need, allowed=allowed)
-        result = (
-            json.dumps({"status": "error", "error": error}) if error is not None
-            else _execute_desk_tool(self.registry, name, arguments)
-        )
-        return self._tool_record(name, arguments, need, result, selector=selector)
+        error = self._tool_error(name, arguments, need=need, allowed=allowed, frozen=frozen)
+        if error is not None:
+            result = json.dumps({"status": "error", "error": error})
+        elif frozen:
+            try:
+                result = self.client._execute_replay(self.as_of, name, arguments, strict_cutoff=True)
+            except (LookupError, PermissionError, TypeError, ValueError):
+                result = json.dumps({"status": "error", "error": "Frozen replay refused the request"})
+        else:
+            result = _execute_desk_tool(self.registry, name, arguments)
+        return self._tool_record(name, arguments, need, result, selector=selector, frozen=frozen)
 
     def _tool_record(
         self, name: str, arguments: dict, need: DataRequirement | None, result: str,
-        *, selector: RefetchSelector | None = None,
+        *, selector: RefetchSelector | None = None, frozen: bool = False,
     ) -> EvidenceRecord:
         safe_arguments = redact_payload(arguments)
         arguments_hash = _digest(safe_arguments)
@@ -990,10 +1082,21 @@ class _Execution:
             name, payload, zero_articles=name == "get_stock_news" and need is not None and need.data_surface == "issuer.events",
         )
         if selector is not None and usable:
-            payload = _scoped_payload(name, payload, selector, interval=arguments.get("interval"))
+            payload = _scoped_payload(name, payload, selector, interval=arguments.get("interval"), frozen=frozen)
             usable = bool(payload)
             if not usable:
                 payload = {"error": "Refetch returned no usable observations within the authorized scope"}
+        available = retrieved
+        observed = None if not usable else _observed_at(payload)
+        if frozen and usable:
+            try:
+                available = observed = _replay_available_at(name, payload)
+                if available > self.as_of:
+                    raise ValueError("Frozen evidence is later than the run cutoff")
+            except (AttributeError, TypeError, ValueError):
+                payload, usable, observed, available = (
+                    {"error": "Frozen observations lack valid row availability at the cutoff"}, False, None, None,
+                )
         failed = not usable
         result_hash = sha256(result.encode("utf-8")).hexdigest()
         locator = urlencode({
@@ -1003,8 +1106,8 @@ class _Execution:
             evidence_id=f"fetch:{uuid4().hex}", kind=EvidenceKind.FAILURE if failed else EvidenceKind.OBSERVATION,
             subject=need.data_surface if need else "unrecognized data need", source=name,
             locator=f"tool:{name}?{locator}",
-            field=need.need_id if need else None, value=payload, retrieved_at=retrieved, available_at=retrieved,
-            observed_at=None if failed else _observed_at(payload),
+            field=need.need_id if need else None, value=payload, retrieved_at=retrieved,
+            available_at=available if usable or not frozen else None, observed_at=observed,
             visibility=self._need_readers(need) if need else frozenset({self.report.node_id}), content_hash="",
         )
         if not failed and name == "get_market_data" and isinstance(payload, dict):
@@ -1017,6 +1120,7 @@ class _Execution:
 
     def _plan_collection(self, node: DeskNode, deadline: float) -> _Step:
         offered = self._research_domain(node.node_id)
+        frozen = self.frozen_collection
         needs = defaultdict(list)
         rows = []
         for need in node.data_requirements:
@@ -1033,6 +1137,7 @@ class _Execution:
         feedback = {}
         rejected = set()
         completed_calls = {}
+        paged_queries = {}
         cooldowns = {}
         round_number = 0
         required = {need for need in node.data_requirements if need.required}
@@ -1044,7 +1149,10 @@ class _Execution:
             nonlocal round_number, previous_progress
             round_number += 1
             progress = len(fulfilled), len(attempted)
-            if required <= fulfilled and (optional <= attempted or progress == previous_progress):
+            pending = [query.progress() for query in paged_queries.values() if not query.complete]
+            if not frozen and required <= fulfilled and (optional <= attempted or progress == previous_progress):
+                return None
+            if frozen and not new_evidence and not feedback and not pending:
                 return None
             previous_progress = progress
             fresh = {item["evidence_id"] for item in new_evidence}
@@ -1055,6 +1163,7 @@ class _Execution:
                 "covered_needs": sorted({need.need_id for need in fulfilled}),
                 "evidence": summaries,
                 "feedback": list(feedback.values()),
+                **({"pending_pages": pending} if frozen else {}),
             }, ensure_ascii=False)
 
         def execute_tool(name: str, arguments: dict) -> str:
@@ -1067,7 +1176,7 @@ class _Execution:
             matching = [need for need in routes if need.tool_name == name]
             need = matching[0] if len(matching) == 1 else routes[0] if len(routes) == 1 else None
             route = need.need_id if need else None
-            error = self._tool_error(name, args, need=need, allowed=offered)
+            error = self._tool_error(name, args, need=need, allowed=offered, frozen=frozen)
 
             def refuse(message: str, **details) -> str:
                 # Buckets are limited to declared routes and one unknown route.
@@ -1080,9 +1189,12 @@ class _Execution:
                 repeated = key in rejected
                 if not repeated:
                     rejected.add(key)
-                    records.append(self._tool_record(name, args, need, json.dumps({"status": "error", "error": error})))
+                    records.append(self._tool_record(
+                        name, args, need, json.dumps({"status": "error", "error": error}), frozen=frozen,
+                    ))
                 expected = sorted({item.tool_name for item in routes if item.tool_name in offered})
-                schema = self.registry.get(name).parameters if name in expected else {}
+                schema = self._fetch_schema(name, frozen=frozen) if name in expected else {}
+                schema = schema or {}
                 return refuse(
                     error, repeated=repeated, allowed_tools=expected or sorted(offered),
                     required_arguments=["need_id", *schema.get("required", ())],
@@ -1098,12 +1210,12 @@ class _Execution:
                 self.collection_notes.setdefault(route, f"{name} was cooling down ({retry}s remaining)")
                 return refuse("Tool cooling down", retry_after_seconds=retry)
             attempted.add(need)
-            record = self._fetch(node, lambda: self._fetch_tool(name, args, need=need, allowed=offered))
+            record = self._fetch(node, lambda: self._fetch_tool(name, args, need=need, allowed=offered, frozen=frozen))
             self._check_cancel()
             if monotonic() >= deadline:
                 raise TimeoutError
-            records.append(record)
             if record.kind is EvidenceKind.FAILURE:
+                records.append(record)
                 payload = record.value
                 message = payload.get("error", "Tool did not return usable evidence") if isinstance(payload, Mapping) else payload
                 retry = _retry_after(payload)
@@ -1117,6 +1229,26 @@ class _Execution:
                 "arguments": {key: _sample(value) for key, value in redact_payload(args).items()},
                 **_result_summary(record.value),
             }
+            if frozen:
+                try:
+                    page = _frozen_page(name, record.value)
+                    if page is not None:
+                        query_args = {key: value for key, value in args.items() if key != "offset"}
+                        query_key = need, _digest(query_args)
+                        query = paged_queries.get(query_key)
+                        if query is None:
+                            query = _CollectionPages(name, route, query_args, page["total"])
+                        query.add(page, offset=args.get("offset", 0))
+                        paged_queries[query_key] = query
+                        summary["page"] = query.progress()
+                    if name == "get_sec_filings" and "filings" in record.value.get("data", {}):
+                        summary["filings"] = [
+                            {"form": row["form"], "accession_number": row["accession_number"]}
+                            for row in record.value["data"]["filings"]
+                        ]
+                except (KeyError, TypeError, ValueError):
+                    return refuse("Frozen replay returned invalid page metadata")
+            records.append(record)
             evidence[need] = summary
             new_evidence.append(summary)
             completed_calls[key] = summary
@@ -1124,7 +1256,11 @@ class _Execution:
                 need is not None and record.kind is EvidenceKind.OBSERVATION and record.available_at <= self.as_of
                 and (record.observed_at is None or record.observed_at <= self.as_of)
             ):
-                fulfilled.add(need)
+                if all(query.complete for (owner, _), query in paged_queries.items() if owner == need):
+                    fulfilled.add(need)
+                else:
+                    fulfilled.discard(need)
+            if need in fulfilled:
                 feedback.pop(route, None)
                 self.collection_notes.pop(route, None)
             return json.dumps(summary, ensure_ascii=False)
@@ -1139,7 +1275,7 @@ class _Execution:
             try:
                 self._model(ModelRequest(
                     node=node, prompt=redact_text(prompt), tools=offered, projection=projection, inputs={},
-                    language=self.language, execute_tool=execute_tool, collection_context=next_context,
+                    language=self.language, historical=frozen, execute_tool=execute_tool, collection_context=next_context,
                 ), deadline)
             except (_BudgetExhausted, TimeoutError):
                 budget_exhausted = True
@@ -1152,7 +1288,9 @@ class _Execution:
         if budget_exhausted:
             gaps.append(NodeGap(reason="Collection reached its node budget"))
         for need in node.data_requirements:
-            if not need.required or need in fulfilled:
+            if need in fulfilled or not (need.required or frozen and any(
+                owner == need and not query.complete for (owner, _), query in paged_queries.items()
+            )):
                 continue
             if need.tool_name is None:
                 reason = "No collection tool declared"
@@ -1202,9 +1340,15 @@ class _Execution:
                 raise ValueError("No research tool is declared for this need")
             record = self._fetch(self.collect, lambda: self._fetch_tool(
                 need.tool_name, dict(request.arguments), need=need, allowed=tools, selector=request.selector,
+                frozen=self.frozen_refetch,
             ))
             return (record,)
-        return self._fetch(self.collect, lambda: self.refetch_fetch(request, tools))
+        batch = self._fetch(self.collect, lambda: self.refetch_fetch(request, tools))
+        if batch == ():
+            return ()
+        if not isinstance(batch, InjectedRefetchBatch):
+            raise ValueError("Injected refetch must return timestamped rows and selector field mappings")
+        return batch._scope(request.selector)
 
     def _inputs(
         self, node: DeskNode, projection: EvidenceProjection,
@@ -1260,14 +1404,10 @@ class _Execution:
         if token_limit is not None:
             opponent_bytes = len(json.dumps([asdict(claim) for claim in opponent_claims]).encode())
             live_bytes = max(0, token_limit // 4 - opponent_bytes)
-        prompt = build_prompt(
-            node, card, mode, variables=self.variables, projection=projection, inputs=inputs, side=side,
-            round_number=round_number, opponent_claims=opponent_claims, gaps=tuple(gaps),
-            live_evidence_bytes=live_bytes,
-        )
+        suffix = ""
         if isinstance(self.client, ProviderModelClient):
             if node.kind in {NodeKind.REVIEW, NodeKind.CHAIR}:
-                prompt += (
+                suffix += (
                     "\n\nUse one short paragraph or up to four short bullets per output port. "
                     "Keep only decision-relevant findings and cite the records they use."
                 )
@@ -1275,22 +1415,23 @@ class _Execution:
                 record.kind is EvidenceKind.COMPUTATION and record.source == "backtest"
                 and record.execution_receipt is not None for record in projection.records
             ):
-                prompt += (
+                suffix += (
                     "\n\nNo executed backtest is visible. Omit quantitative simulation or strategy risk results. "
                     "Put any note about missing backtests, Sharpe, or drawdown on its own line with no numbers. "
                     "For observed business growth, use the specific underlying metric, such as annual revenue growth."
                 )
         if self.refetch_fetch is None and (side is None or round_number == 1):
             domain = self._research_domain(node.node_id)
+            scoped_tools = _FROZEN_SCOPED_TOOLS if self.frozen_refetch else _SCOPED_TOOLS
             needs = [
                 {"need_id": need.need_id, "port": need.port, "tool": need.tool_name}
                 for need in node.data_requirements
-                if need.port is not None and need.tool_name in domain & _SCOPED_TOOLS
+                if need.port is not None and need.tool_name in domain & scoped_tools
             ]
             if needs:
                 schemas = {}
                 for name in sorted({need["tool"] for need in needs}):
-                    params = self.registry.get(name).parameters
+                    params = self._fetch_schema(name, frozen=self.frozen_refetch)
                     properties = params["properties"].keys() - _RESEARCH_WORKSPACE_ARGS
                     required = set(params.get("required", ())) & properties
                     schemas[name] = {
@@ -1300,7 +1441,7 @@ class _Execution:
                             for key, schema in params["properties"].items() if key in properties
                         },
                     }
-                prompt += "\n\n## Refetch routes\n" + json.dumps(
+                suffix += "\n\n## Refetch routes\n" + json.dumps(
                     {
                         "needs": needs, "tools": schemas,
                         "scope": "Use the tool's exact argument keys and types. Do not put need_id, port, or selector "
@@ -1308,22 +1449,57 @@ class _Execution:
                         "with UTC offsets to the matching UTC calendar days in arguments.start_date/end_date (YYYY-MM-DD). "
                         "Name the returned data columns in selector.fields (e.g. close for market bars or value for macro). "
                         "Omit max_rows/limit in "
-                        "arguments to derive the cap. Omit refetch if the visible evidence is sufficient.",
+                        "arguments to derive the cap. Omit refetch if the visible evidence is sufficient."
+                        + (" Frozen market windows use bar close time. For SEC select ticker and fields "
+                           "such as accession_number for index rows or text for excerpts. "
+                           "SEC time bounds apply to filing acceptance." if self.frozen_refetch else ""),
                     }, ensure_ascii=False, separators=(",", ":"),
                 )
         if refusals:
-            prompt += "\n\n## Refetch errors\n" + json.dumps(list(refusals), ensure_ascii=False)
+            suffix += "\n\n## Refetch errors\n" + json.dumps(list(refusals), ensure_ascii=False)
         historical = self.definition.as_of is not None
         if historical:
             replay = self.client._replay_names(projection.as_of) if isinstance(self.client, ProviderModelClient) else set()
             tools &= COMPUTE_TOOLS.keys() | replay
         elif self.initial_fetch is None or self.refetch_fetch is None:
             tools -= self._research_domain(node.node_id)
-        return ModelRequest(
+
+        def prompt_for(evidence_bytes: int | None) -> str:
+            return redact_text(build_prompt(
+                node, card, mode, variables=self.variables, projection=projection, inputs=inputs, side=side,
+                round_number=round_number, opponent_claims=opponent_claims, gaps=tuple(gaps),
+                live_evidence_bytes=evidence_bytes,
+            ) + suffix)
+
+        request = ModelRequest(
             node=node, projection=projection, inputs=MappingProxyType(inputs.copy()),
             tools=tools, side=side, round_number=round_number, opponent_claims=opponent_claims,
-            language=self.language, historical=historical, prompt=redact_text(prompt),
+            language=self.language, historical=historical, prompt=prompt_for(live_bytes),
         )
+        if not self.frozen_collection or not isinstance(self.client, ProviderModelClient):
+            return request
+        call_budget = self.call_budgets.get(_budget_shape(request))
+        limit = self.profile.debate_turn if side is not None else self._limit(node)
+        if call_budget is not None:
+            input_bytes = call_budget.input_bytes
+        elif limit.tokens is not None:
+            input_bytes = limit.tokens - self.client._output_limit(max(1, limit.tokens // 4))
+        else:
+            return request
+        if self.client._input_estimate(request) > input_bytes:
+            # Only preview the ledger pages that fit the existing input gate.
+            # Serialized JSON changes byte counts, so measure the final request.
+            low, high = 0, input_bytes
+            request = replace(request, prompt=prompt_for(low))
+            while low <= high:
+                middle = (low + high) // 2
+                candidate = replace(request, prompt=prompt_for(middle))
+                if self.client._input_estimate(candidate) <= input_bytes:
+                    request = candidate
+                    low = middle + 1
+                else:
+                    high = middle - 1
+        return request
 
     def _compute_tool(
         self, request: ModelRequest, deadline: float, name: str, args: dict, issued: list[EvidenceProjection],
@@ -1396,9 +1572,7 @@ class _Execution:
         node = request.node
         limit = self._limit(node)
         turn = self.profile.debate_turn if request.side is not None else limit
-        shape = node.kind.value
-        if request.side is not None:
-            shape = "debate_opening" if request.round_number == 1 else "debate_rebuttal"
+        shape = _budget_shape(request)
         call_budget = self.call_budgets.get(shape)
         submission_cap = None
         if call_budget is not None:

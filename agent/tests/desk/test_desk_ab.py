@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -476,6 +477,15 @@ def test_real_entrypoints_send_the_same_first_question_bytes(tmp_path, monkeypat
         def chat(self, messages, *, tools):
             content = user(messages, "desk")
             assert "in the launch language (en)" in messages[0]["content"]
+            if "Plan and execute research" in messages[0]["content"]:
+                if len(messages) > 2:
+                    return LLMResponse(content="{}", usage_metadata=usage)
+                return LLMResponse(tool_calls=[
+                    ToolCallRequest("collect-close", "get_market_data", {
+                        "need_id": "security.price_history", "codes": ["AAPL.US"],
+                        "start_date": case["day"], "end_date": case["day"],
+                    }),
+                ], usage_metadata=usage)
             if any(entry["function"]["name"] == "get_sec_filings" for entry in tools):
                 if len(messages) == 2:
                     return LLMResponse(tool_calls=[
@@ -484,7 +494,13 @@ def test_real_entrypoints_send_the_same_first_question_bytes(tmp_path, monkeypat
                 if messages[-1]["role"] == "tool":
                     desk_filings.append(json.loads(messages[-1]["content"]))
             ports = re.findall(r"(\w+) \(", content.split("## Output ports\n", 1)[1].split("\n", 1)[0])
-            outputs = {key: {"text": _report("desk", envelope), "evidence_ids": ["AAPL.US.close"]} for key in ports}
+            projection = json.loads(content.split("## Evidence\n", 1)[1].split("\n\n", 1)[0])
+            price_ids = [row["evidence_id"] for row in projection["records"] if row["source"] == "get_market_data"]
+            outputs = {
+                key: {"text": _report("desk", envelope), "evidence_ids": price_ids} if key == "report_md"
+                else {"text": "Frozen inputs reviewed.", "evidence_ids": []}
+                for key in ports
+            }
             return LLMResponse(content=json.dumps({"outputs": outputs}), usage_metadata=usage)
 
         def close(self):
@@ -542,8 +558,10 @@ def test_recorded_pack_desk_role_replay(case, tmp_path, monkeypatch):
     from evals.desk_ab.recompute import report_instruction
     from evals.desk_ab.run_arms import UsageMeter
     from src.config.accessor import reset_env_config
-    from src.desk import model_client
-    from src.kernel.contracts import LLMResponse
+    from src.desk import model_client, runner
+    from src.kernel.contracts import LLMResponse, ToolCallRequest
+    from src.tools.get_fundamentals_tool import GetFundamentalsTool
+    from src.tools.redaction import RESULT_SINK, redact_payload
     from src.providers.settings import ModelOptions, ProviderConfig
 
     archive = os.environ.get("DESK_AB_REPLAY_PACK")
@@ -561,6 +579,7 @@ def test_recorded_pack_desk_role_replay(case, tmp_path, monkeypatch):
         monkeypatch.setattr(socket.socket, method, forbid_network)
 
     snapshot = read_snapshot(Path(archive), case)
+    book = snapshot["evidence"]
     usage = {"input_tokens": 31, "output_tokens": 19, "total_tokens": 50}
     prompt = report_instruction(case)
     config = ProviderConfig(
@@ -572,6 +591,61 @@ def test_recorded_pack_desk_role_replay(case, tmp_path, monkeypatch):
     monkeypatch.setattr(live, "resolve_config", lambda: config)
     reset_env_config()
     observed_outputs = []
+    unchecked = []
+    monkeypatch.setattr(runner, "_execute_desk_tool", lambda *args: unchecked.append(args) or "{}")
+    collection_rounds = []
+    documents = set()
+    seen_feedback = []
+
+    def collect(messages, tools):
+        specs = []
+        market = "get_market_data"
+        sec = "get_sec_filings"
+        price_need = "crypto.price_history" if case["family"] == "crypto_research" else "security.price_history"
+        if len(messages) == 2:
+            for symbol, intervals in book["prices"].items():
+                for interval, entry in intervals.items():
+                    need = price_need
+                    if symbol == "SPY.US":
+                        need = "market.benchmark_history"
+                    specs.append((market, need, {
+                        "codes": [symbol], "interval": interval, "max_rows": 0,
+                        "start_date": entry["start_date"], "end_date": entry["end_date"],
+                    }))
+            for symbol in book["filings"]:
+                specs.append((sec, "issuer.sec_filings", {"ticker": symbol}))
+            # A model may return a name outside the supplied schema. Even a
+            # declared need and a place in the built-in registry cannot grant it.
+            forbidden_need = price_need if case["family"] == "crypto_research" else "security.valuation"
+            specs.append(("get_fundamentals", forbidden_need, {"symbol": case["symbols"][0]}))
+        else:
+            state = json.loads(messages[-1]["content"])
+            for query in state["pending_pages"]:
+                assert query["received"] > 0 and query["remaining"] > 0
+                specs.append((query["tool"], query["need_id"], {
+                    **query["arguments"], "offset": query["next_offset"],
+                }))
+            for row in state["evidence"]:
+                for item in row.get("filings", ()):
+                    accession = item["accession_number"]
+                    if accession not in documents:
+                        documents.add(accession)
+                        specs.append((sec, row["need_id"], {
+                            "ticker": row["arguments"]["ticker"], "accession_number": accession,
+                        }))
+            seen_feedback.extend(state["feedback"])
+        names = {entry["function"]["name"] for entry in tools}
+        assert market in names and "get_fundamentals" not in names
+        assert "offset" in next(
+            entry["function"]["parameters"]["properties"] for entry in tools if entry["function"]["name"] == market
+        )
+        collection_rounds.append(specs)
+        if not specs:
+            return LLMResponse(content="{}", usage_metadata=usage)
+        return LLMResponse(usage_metadata=usage, tool_calls=[
+            ToolCallRequest(f"collect-{len(collection_rounds)}-{index}", name, {"need_id": need, **args})
+            for index, (name, need, args) in enumerate(specs)
+        ])
 
     class DeskTransport:
         def __init__(self, *, snapshot, policy):
@@ -583,6 +657,8 @@ def test_recorded_pack_desk_role_replay(case, tmp_path, monkeypatch):
             assert first["content"].startswith(prompt + "\n\n")
             observed_outputs.append(self.max_output)
             body = first["content"]
+            if "Plan and execute research" in system["content"]:
+                return collect(messages, tools)
             if "## Debate\n" in body:
                 response = {"claims": []} if ", round 1" in body else {"rebuttals": []}
             else:
@@ -602,6 +678,7 @@ def test_recorded_pack_desk_role_replay(case, tmp_path, monkeypatch):
 
     def observe_launch(*args, **kwargs):
         clients.append(kwargs["model_client"])
+        kwargs["registry"].register(GetFundamentalsTool())
         return run_desk(*args, **kwargs)
 
     monkeypatch.setattr(live, "run_desk", observe_launch)
@@ -627,19 +704,53 @@ def test_recorded_pack_desk_role_replay(case, tmp_path, monkeypatch):
             assert next_offset is None or next_offset > offset
             offset = next_offset
 
-    book = snapshot["evidence"]
+    assert not unchecked
+    assert len(collection_rounds) > 1
+    assert any(row["tool"] == "get_fundamentals" and "not authorized" in row["error"] for row in seen_feedback)
+    (run,) = experiment.store.list_runs()
+    ledger = json.loads((experiment.store.run_dir(run.id) / "desk" / "ledger.json").read_text())
+    collected = [row for row in ledger["snapshots"][0]["records"] if row["kind"] == "observation"]
+    price_pages = sorted(
+        (row for row in collected if row["source"] == "get_market_data"),
+        key=lambda row: row["value"]["_paging"]["offset"],
+    )
+    sec_pages = sorted(
+        (row["value"] for row in collected if row["source"] == "get_sec_filings"),
+        key=lambda value: value["paging"]["offset"],
+    )
+    for row in collected:
+        payload = row["value"]
+        if row["source"] == "get_market_data":
+            availability = [bar["available_at"] for symbol in book["prices"] for bar in payload.get(symbol, ())]
+        else:
+            data = payload["data"]
+            availability = [entry["available_at"] for entry in data.get("filings", [data.get("filing")])]
+        assert datetime.fromisoformat(row["available_at"]) == max(map(datetime.fromisoformat, availability))
+        assert datetime.fromisoformat(row["available_at"]) <= cutoff < datetime.fromisoformat(row["retrieved_at"])
     for symbol, intervals in book["prices"].items():
         assert {interval: len(entry["rows"]) for interval, entry in intervals.items()} == (
             {"1D": 365, "1H": 720} if case["family"] == "crypto_research" else {"1D": 251}
         )
         for interval, entry in intervals.items():
+            assert [
+                bar for page in price_pages
+                if parse_qs(urlsplit(page["locator"]).query)["interval"] == [interval]
+                for bar in page["value"].get(symbol, ())
+            ] == entry["rows"]
             args = {"codes": [symbol], "interval": interval, "max_rows": 0,
                     "start_date": entry["start_date"], "end_date": entry["end_date"]}
             assert [row for page in pages("get_market_data", args, "_paging") for row in page[symbol]] == entry["rows"]
     for symbol, forms in book["filings"].items():
         assert sum(len(entry["documents"]) for entry in forms.values()) == 5
         for entry in forms.values():
+            index = [filing for page in sec_pages for filing in page["data"].get("filings", ())]
+            assert [row for row in index if row["form"] == entry["rows"][0]["form"]] == entry["rows"]
             for accession, document in entry["documents"].items():
+                assert [
+                    excerpt for page in sec_pages if page["data"].get("filing", {}).get("accession_number") == accession
+                    for excerpt in page["data"]["excerpts"]
+                ] == redact_payload([row for key in sorted(document["sections"])
+                                     for row in document["sections"][key]], sink=RESULT_SINK)
                 for item, excerpts in document["sections"].items():
                     args = {"ticker": symbol, "accession_number": accession, **({"item": item} if item else {})}
                     assert [excerpt for page in pages("get_sec_filings", args, "paging")

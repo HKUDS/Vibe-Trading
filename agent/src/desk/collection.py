@@ -1,6 +1,8 @@
 """Bounded previews of live research evidence for Desk models."""
 
+import re
 from collections.abc import Mapping
+from decimal import Decimal, InvalidOperation
 from itertools import islice
 from math import ceil, isfinite
 
@@ -9,6 +11,7 @@ _SERIES_LIMIT = 4
 _FIELD_LIMIT = 8
 _TEXT_LIMIT = 120
 _DATE_FIELDS = ("date", "trade_date", "timestamp", "REPORT_DATE", "published", "observed_at", "as_of")
+_DECIMAL_TEXT = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
 
 def _sample(value):
@@ -61,13 +64,24 @@ def _retry_after(value):
 
 # Names from the tool output contracts. Values in pagination and provenance
 # describe delivery and never establish that a required observation exists.
-_CONTAINERS = frozenset({"data", "rows", "periods", "series", "articles", "filings", "points", "calls", "puts"})
+_CONTAINERS = frozenset({"data", "rows", "periods", "series", "articles", "filings", "excerpts", "points", "calls", "puts"})
 _METADATA = frozenset({
     "ok", "success", "status", "message", "error", "count", "total", "returned", "row_count", "truncated",
     "symbol", "ticker", "code", "market", "source", "currency", "unit", "interval", "period", "statement",
-    "start", "end", "start_date", "end_date", "provenance", "pagination",
+    "start", "end", "start_date", "end_date", "provenance", "pagination", "paging", "available_at",
     *_DATE_FIELDS,
 })
+
+
+def _finite_decimal(value):
+    if type(value) in (int, float):
+        return isfinite(value)
+    if isinstance(value, str) and _DECIMAL_TEXT.fullmatch(value):
+        try:
+            return Decimal(value).is_finite()
+        except InvalidOperation:
+            return False
+    return False
 
 
 def _has_observation(value, *, fields: frozenset[str] = frozenset()) -> bool:
@@ -87,7 +101,7 @@ def _has_observation(value, *, fields: frozenset[str] = frozenset()) -> bool:
             if _has_observation(item, fields=fields):
                 return True
         elif fields:
-            if key in fields and type(item) in (int, float) and isfinite(item):
+            if key in fields and _finite_decimal(item):
                 return True
         elif item is not None and item != "":
             return True

@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from threading import TIMEOUT_MAX, Condition, Thread, Timer
 from time import monotonic
+from types import MappingProxyType
 from typing import Literal
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -27,6 +28,7 @@ _ROLE_KINDS = frozenset({NodeKind.ROLE, NodeKind.REVIEW, NodeKind.CHAIR})
 _REFETCH_KINDS = _ROLE_KINDS | {NodeKind.DEBATE}
 _TIMEOUT_REASON = "Refetch timed out"
 _SCOPED_TOOLS = frozenset({"get_market_data", "get_macro_series"})
+_FROZEN_SCOPED_TOOLS = _SCOPED_TOOLS | {"get_sec_filings"}
 _SCOPE_ERROR = "Tool arguments do not match the authorized refetch scope"
 _OBSERVATION_TIMES = ("observed_at", "timestamp", "datetime", "time", "trade_date", "date")
 _REFETCH_TIMES = _ROW_TIMES | set(_OBSERVATION_TIMES)
@@ -115,6 +117,78 @@ def _utc(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
+def _within_refetch_window(observed: datetime, available: datetime, selector: RefetchSelector) -> bool:
+    return (
+        max(observed, available) <= selector.as_of
+        and (selector.start is None or selector.start <= observed)
+        and (selector.end is None or observed <= selector.end)
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class InjectedRefetchBatch:
+    """Return sealed scalar observations under the same selector as replay.
+
+    Args:
+        rows: Observations carrying subject, field, observed_at and available_at
+            on each record. Time bounds are inclusive and apply to observed_at.
+        fields: Trusted mapping from selector field names to record field names.
+    """
+
+    rows: tuple[EvidenceRecord, ...]
+    fields: Mapping[str, str]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "fields", MappingProxyType(dict(self.fields)))
+
+    def _scope(self, selector: RefetchSelector) -> tuple[EvidenceRecord, ...]:
+        if not isinstance(self.rows, tuple) or not set(selector.fields) <= self.fields.keys():
+            raise ValueError("Injected refetch requires explicit selector field mappings")
+        fields = {self.fields[key] for key in selector.fields}
+        rows = tuple(
+            row for row in self.rows
+            if isinstance(row, EvidenceRecord) and row.kind is EvidenceKind.OBSERVATION
+            and row.field in fields and row.subject in selector.subjects
+            and row.value is not None and type(row.value) in (int, float, str, bool)
+            and row.observed_at is not None and row.available_at is not None
+            and _within_refetch_window(row.observed_at, row.available_at, selector)
+            and (selector.currency is None or row.currency == selector.currency)
+            and (selector.adjustment is None or row.adjustment == selector.adjustment)
+        )
+        if selector.interval is not None or selector.venue is not None:
+            raise ValueError("Injected rows cannot verify interval or venue qualifiers")
+        return rows
+
+
+def _replay_rows(tool: str, payload: Mapping) -> list:
+    if tool == "get_market_data":
+        return [
+            row for symbol, panel in payload.items()
+            if not symbol.startswith("_") and isinstance(panel, (list, tuple)) for row in panel
+        ]
+    if tool == "get_sec_filings":
+        data = payload.get("data", {})
+        if not isinstance(data, Mapping):
+            return []
+        return [data["filing"]] if "filing" in data else data.get("filings", [])
+    if tool == "get_macro_series":
+        return payload.get("data", {}).get("observations", [])
+    return [payload]
+
+
+def _replay_time(row: Mapping) -> datetime:
+    stamp = datetime.fromisoformat(row.get("available_at"))
+    if stamp.utcoffset() is None:
+        raise ValueError("Frozen rows require timezone-aware availability")
+    return stamp
+
+
+def _replay_available_at(tool: str, payload: object) -> datetime:
+    if not isinstance(payload, Mapping):
+        raise ValueError("Frozen observations require a timestamped envelope")
+    return max(_replay_time(row) for row in _replay_rows(tool, payload))
+
+
 def _normalize_selector(selector: RefetchSelector, as_of: datetime) -> RefetchSelector:
     qualifiers = {}
     for name in ("venue", "interval", "currency", "adjustment"):
@@ -139,7 +213,18 @@ def _normalize_selector(selector: RefetchSelector, as_of: datetime) -> RefetchSe
     )
 
 
-def _scoped_arguments(tool: str | None, arguments: dict, selector: RefetchSelector) -> dict:
+def _scoped_arguments(tool: str | None, arguments: dict, selector: RefetchSelector, *, frozen: bool = False) -> dict:
+    if frozen and tool == "get_sec_filings":
+        if (
+            {str(arguments.get("ticker", "")).upper().removesuffix(".US")}
+            != {subject.upper().removesuffix(".US") for subject in selector.subjects}
+            or any((selector.venue, selector.currency, selector.interval, selector.adjustment))
+        ):
+            raise ValueError(_SCOPE_ERROR)
+        limit = arguments.get("limit", selector.limit)
+        if type(limit) is not int or not 1 <= limit <= selector.limit:
+            raise ValueError(_SCOPE_ERROR)
+        return {**arguments, "limit": limit}
     if tool not in _SCOPED_TOOLS:
         raise ValueError("Tool cannot enforce a bounded Desk refetch scope")
     if selector.start is None or selector.end is None or selector.venue or selector.currency:
@@ -184,7 +269,9 @@ def _scoped_arguments(tool: str | None, arguments: dict, selector: RefetchSelect
     per_symbol = selector.limit // len(codes)
     # The market sampler can pin the final bar in addition to max_rows.
     cap = per_symbol - 1
-    if per_symbol == 1 and args["start_date"] == args["end_date"] and interval in {"1D", "1W", "1M"}:
+    if frozen:
+        cap = selector.limit
+    elif per_symbol == 1 and args["start_date"] == args["end_date"] and interval in {"1D", "1W", "1M"}:
         cap = 1
     max_rows = args.get("max_rows", cap)
     if type(max_rows) is not int or not 1 <= max_rows <= cap:
@@ -192,7 +279,7 @@ def _scoped_arguments(tool: str | None, arguments: dict, selector: RefetchSelect
     return {**args, "codes": sorted(codes), "interval": interval, "max_rows": max_rows}
 
 
-def _scoped_rows(rows, selector: RefetchSelector, *, zone: timezone | ZoneInfo | None) -> list[dict]:
+def _scoped_rows(rows, selector: RefetchSelector, *, zone: timezone | ZoneInfo | None, frozen: bool = False) -> list[dict]:
     if not isinstance(rows, (tuple, list)):
         return []
     fields = set(selector.fields) - _REFETCH_TIMES
@@ -227,21 +314,49 @@ def _scoped_rows(rows, selector: RefetchSelector, *, zone: timezone | ZoneInfo |
                 break
         else:
             observed = next((times[key] for key in _OBSERVATION_TIMES if key in times), None)
-            if observed is not None and selector.start <= observed <= selector.end:
+            if frozen:
+                # Replay bars are observed at their close, and SEC rows at acceptance.
+                observed = times.get("available_at")
+            available = times.get("available_at", observed)
+            if observed is not None and _within_refetch_window(observed, available, selector):
                 retained.append({**values, **{key: stamp.isoformat() for key, stamp in times.items()}})
     return retained
 
 
-def _scoped_payload(tool: str, payload: object, selector: RefetchSelector, *, interval: str | None) -> dict:
+def _scoped_payload(
+    tool: str, payload: object, selector: RefetchSelector, *, interval: str | None, frozen: bool = False,
+) -> dict:
     if not isinstance(payload, Mapping):
         return {}
+    if frozen and tool == "get_sec_filings":
+        data = payload.get("data", {})
+        if not isinstance(data, Mapping):
+            return {}
+        ticker = data.get("ticker", "")
+        if not isinstance(ticker, str) or ticker.upper().removesuffix(".US") not in {
+            subject.upper().removesuffix(".US") for subject in selector.subjects
+        }:
+            return {}
+        if "filing" in data:
+            stamp = _replay_time(data["filing"])
+            rows = _scoped_rows(
+                [{**row, "available_at": stamp.isoformat()} for row in data["excerpts"]],
+                selector, zone=None, frozen=True,
+            )
+            projected = {"filing": data["filing"], "excerpts": rows}
+        else:
+            rows = _scoped_rows(data.get("filings"), selector, zone=timezone.utc, frozen=True)
+            projected = {"filings": rows}
+        if not 0 < len(rows) <= selector.limit:
+            return {}
+        return {"source": payload.get("source"), "data": {"ticker": ticker, **projected}}
     if tool == "get_macro_series":
         data = payload.get("data")
         if not isinstance(data, Mapping) or str(data.get("series_id", "")).upper() not in {
             subject.upper() for subject in selector.subjects
         }:
             return {}
-        rows = _scoped_rows(data.get("observations"), selector, zone=timezone.utc)
+        rows = _scoped_rows(data.get("observations"), selector, zone=timezone.utc, frozen=frozen)
         if not rows or len(rows) > selector.limit:
             return {}
         envelope = {key: payload[key] for key in ("ok", "market", "source") if key in payload}
@@ -260,7 +375,7 @@ def _scoped_payload(tool: str, payload: object, selector: RefetchSelector, *, in
                 zone = ZoneInfo(entry["timezone"])
             except (ValueError, ZoneInfoNotFoundError):
                 pass
-        rows = _scoped_rows(rows, selector, zone=zone)
+        rows = _scoped_rows(rows, selector, zone=zone, frozen=frozen)
         if rows:
             selected[symbol] = rows
             sources[symbol] = {key: entry[key] for key in _MARKET_PROVENANCE & entry.keys()}

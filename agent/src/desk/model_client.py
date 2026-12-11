@@ -6,7 +6,7 @@ import json
 import logging
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import lru_cache
 from math import ceil
@@ -229,17 +229,24 @@ class FrozenReplayTools:
         as_of: Cutoff of the snapshot that backs the handlers.
         handlers: Tool name to callable accepting policy-checked arguments.
             Handlers may only query the frozen snapshot and return JSON.
+        collection_handlers: Optional frozen variants for ledger collection.
     """
 
     as_of: datetime
     handlers: Mapping[str, Callable[[dict], str]]
+    collection_handlers: Mapping[str, Callable[[dict], str]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.as_of.utcoffset() is None:
             raise ValueError("Desk replay cutoff must be timezone-aware")
         if not all(isinstance(name, str) and callable(handler) for name, handler in self.handlers.items()):
             raise ValueError("Desk replay requires named frozen handlers")
+        if not self.collection_handlers.keys() <= self.handlers.keys() or not all(
+            callable(handler) for handler in self.collection_handlers.values()
+        ):
+            raise ValueError("Desk collection handlers require a matching replay tool")
         object.__setattr__(self, "handlers", MappingProxyType(dict(self.handlers)))
+        object.__setattr__(self, "collection_handlers", MappingProxyType(dict(self.collection_handlers)))
 
 
 class ProviderModelClient:
@@ -275,15 +282,25 @@ class ProviderModelClient:
         replay = self.frozen_replay
         return frozenset(replay.handlers) if replay is not None and replay.as_of == cutoff else frozenset()
 
-    def _execute_replay(self, cutoff: datetime, name: str, arguments: dict) -> str:
-        if name not in self._replay_names(cutoff):
+    def _replay_tool(self, cutoff: datetime, name: str):
+        if name in self._replay_names(cutoff) and not self.registry.policy.denies(name):
+            return self.registry.get(name)
+        return None
+
+    def _execute_replay(self, cutoff: datetime, name: str, arguments: dict, *, strict_cutoff: bool = False) -> str:
+        if self._replay_tool(cutoff, name) is None:
             raise PermissionError("Desk historical tool requires an explicit frozen handler at the run cutoff")
         allowed, reason, arguments = self.registry.check_policy(name, arguments)
         if not allowed:
             raise PermissionError(redact_text(reason or "Desk replay tool is not authorized"))
-        result = json.loads(self.frozen_replay.handlers[name](arguments))
-        result = _row_at_cutoff(result, cutoff)
-        if result is _UNAVAILABLE:
+        replay = self.frozen_replay
+        handler = replay.handlers[name]
+        if strict_cutoff:
+            handler = replay.collection_handlers.get(name, handler)
+        raw = json.loads(handler(arguments))
+        result = _row_at_cutoff(raw, cutoff)
+        # An altered page has stale delivery metadata. Do not advance its cursor.
+        if result is _UNAVAILABLE or (strict_cutoff and result is not raw):
             return json.dumps({"status": "error", "error": "No evidence at the Desk cutoff"})
         return json.dumps(result, ensure_ascii=False)
 
@@ -365,8 +382,6 @@ class ProviderModelClient:
         """
         if deadline is None or max_output is None or submit is None or check_cancel is None:
             raise ValueError("ProviderModelClient requires Desk admission control")
-        if request.historical and request.collection_context is not None:
-            raise PermissionError("Historical Desk collection must use the frozen collector")
         max_output = self._output_limit(max_output)
         messages = self._messages(request)
         tools = self._tools(request)
@@ -500,6 +515,14 @@ class ProviderModelClient:
 
     def _messages(self, request: ModelRequest) -> list[dict]:
         system = _COLLECT_SYSTEM if request.node.kind is NodeKind.COLLECT else _SYSTEM
+        if request.historical and request.node.kind is NodeKind.COLLECT:
+            system += (
+                "\nOnly the offered frozen tools are available. Query the dated windows listed in the frozen schemas. "
+                "For each query in pages, use the same arguments and its next_offset until remaining is zero. "
+                "After reading the SEC filing index, collect each filing's primary text by accession. "
+                "Omit limit when collecting SEC primary text to use the largest pages. "
+                "Use independent calls in the same batch. Once frozen coverage is complete, return {}."
+            )
         if request.side is not None:
             system = _DEBATE_SYSTEM + (_OPENING_FORMAT if request.round_number == 1 else _REBUTTAL_FORMAT)
         system += (

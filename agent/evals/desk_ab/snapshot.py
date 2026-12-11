@@ -251,13 +251,14 @@ def read_snapshot(root: Path, case: dict) -> dict:
     return saved
 
 
-def tool_result(snapshot: dict, name: str, arguments: dict):
+def tool_result(snapshot: dict, name: str, arguments: dict, *, collection: bool = False):
     """Slice a frozen dataset or replay a recorded exact receipt.
 
     Args:
         snapshot: Evidence envelope shared by the arms.
         name: Requested tool.
         arguments: Full tool arguments after any agreed normalization.
+        collection: Use the SEC ledger page size for Desk collection.
     Returns:
         A detached copy of the frozen tool result.
     Raises:
@@ -271,7 +272,7 @@ def tool_result(snapshot: dict, name: str, arguments: dict):
             if name == "get_market_data":
                 return _price_slice(evidence["prices"], arguments)
             if name == "get_sec_filings":
-                return _sec_slice(evidence["filings"], arguments)
+                return _sec_slice(evidence["filings"], arguments, collection=collection)
             if name == "get_stock_news":
                 reason = next(row["reason"] for row in evidence["coverage"]["excluded"] if row["tool"] == name)
                 return {"ok": False, "status": "error", "error": reason}

@@ -15,7 +15,7 @@ _UTC = timezone.utc
 _HOUR = timedelta(hours=1)
 _DAY = timedelta(days=1)
 _EASTERN = ZoneInfo("America/New_York")
-_CITATION_FIELDS = ("form", "filing_date", "accession_number", "document_url")
+_CITATION_FIELDS = ("form", "filing_date", "available_at", "accession_number", "document_url")
 
 
 def _midnight(day):
@@ -247,7 +247,7 @@ def _nonnegative_int(value):
     return value
 
 
-def _sec_slice(book, args):
+def _sec_slice(book, args, *, collection: bool = False):
     from src.tools.sec_filings_tool import _clamp_limit
 
     if args.keys() - {"ticker", "form", "offset", "limit", "accession_number", "item"}:
@@ -298,7 +298,8 @@ def _sec_slice(book, args):
             "excerpts": page, "truncated": not paging["complete"],
         }, paging)
 
-    return json.loads(fit_records(passages, offset, document_page, max_records=min(limit, _MAX_EXCERPTS)))
+    page_cap = (limit if "limit" in args else None) if collection else min(limit, _MAX_EXCERPTS)
+    return json.loads(fit_records(passages, offset, document_page, max_records=page_cap))
 
 
 def _coverage_row(tool, symbol, selection, rows, date_field):

@@ -26,7 +26,7 @@ from src.desk.contracts import (
 )
 from src.desk.definitions import load_definition
 from src.desk.ledger import FileEvidenceLedger, evidence_content_hash
-from src.desk.refetch import DEFAULT_REFETCH_LIMITS, RefetchController, RefetchTicket
+from src.desk.refetch import DEFAULT_REFETCH_LIMITS, InjectedRefetchBatch, RefetchController, RefetchTicket
 from tests.module_os_helpers import patch_module_os
 
 
@@ -81,6 +81,46 @@ def _open(run_dir, fetcher, *, nodes=None, as_of=AS_OF, **limit_overrides):
 
 def _settle(controller, request):
     return controller.wait(controller.submit(request).ticket_id, timeout=5)
+
+
+def test_injected_field_mapping_and_row_window():
+    """Admit only mapped scalar observations of the requested subject and time."""
+    start = AS_OF - timedelta(hours=1)
+    selector = _request(start=start, end=AS_OF, as_of=AS_OF, limit=1).selector
+    accepted = replace(_record("retained"), field="settlement close", value="17.25", observed_at=start)
+    rows = (
+        accepted,
+        replace(accepted, evidence_id="other-field", field="open"),
+        replace(accepted, evidence_id="other-subject", subject="OTHER"),
+        replace(accepted, evidence_id="before-start", observed_at=start - timedelta(seconds=1)),
+        replace(accepted, evidence_id="late-publication", available_at=AS_OF + timedelta(seconds=1)),
+        replace(accepted, evidence_id="missing-time", observed_at=None),
+        replace(accepted, evidence_id="unscoped-value", value={"open": 12, "close": 17}),
+    )
+    sealed = tuple(replace(row, content_hash=evidence_content_hash(row)) for row in rows)
+    assert InjectedRefetchBatch(sealed, {"close": "settlement close"})._scope(selector) == sealed[:1]
+    with pytest.raises(ValueError, match="selector field mappings"):
+        InjectedRefetchBatch(sealed, {"open": "open"})._scope(selector)
+
+
+def test_frozen_market_window_uses_bar_close_and_selected_columns():
+    """Scope replay by the observed close instant and preserve row availability."""
+    observed = AS_OF - timedelta(minutes=5)
+    selector = _request(start=observed, end=observed, as_of=AS_OF, limit=1).selector
+    rows = [
+        {"trade_date": "2026-12-09", "available_at": (observed - timedelta(seconds=1)).isoformat(), "close": "16.3"},
+        {"trade_date": "2026-12-09", "available_at": observed.isoformat(), "close": "17.25", "volume": "300"},
+        {"trade_date": "2026-12-09", "available_at": (AS_OF + timedelta(seconds=1)).isoformat(), "close": "18.9"},
+        {"trade_date": "2026-12-09", "close": "19.1"},
+    ]
+    scoped = refetch_module._scoped_payload(
+        "get_market_data", {"DEMO": rows, "OTHER": rows}, selector, interval="1D", frozen=True,
+    )
+    assert scoped == {
+        "DEMO": [{"trade_date": "2026-12-09T00:00:00+00:00", "available_at": observed.isoformat(), "close": "17.25"}],
+        "_provenance": {"DEMO": {}},
+    }
+    assert refetch_module._replay_available_at("get_market_data", scoped) == observed
 
 
 def test_market_normalization_reserves_the_pinned_last_bar_for_each_symbol():

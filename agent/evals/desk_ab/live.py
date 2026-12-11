@@ -6,6 +6,7 @@ import json
 import time
 from dataclasses import replace
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from threading import Lock
 
@@ -13,9 +14,8 @@ import yaml
 
 from src.agent.tools import BaseTool, ToolRegistry
 from src.config.accessor import get_env_config
-from src.desk.contracts import DEFAULT_BUDGET_PROFILE, EvidenceKind, EvidenceRecord, NodeKind
+from src.desk.contracts import DEFAULT_BUDGET_PROFILE, Allocation
 from src.desk.definitions import load_definition
-from src.desk.ledger import evidence_content_hash
 from src.desk.model_client import FrozenReplayTools, ProviderModelClient
 from src.desk.runner import run_desk
 from src.product.tool_policy import ToolPolicy
@@ -39,8 +39,6 @@ from .snapshot import PACK_ACQUISITION, _decimal, _json, _read, _time, _write, t
 PRICES_PATH = Path(__file__).with_name("prices.yaml")
 _COUNTS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
 _TERMINAL = {RunStatus.completed, RunStatus.failed, RunStatus.cancelled}
-_PRICE_SURFACES = {"crypto.price_history", "market.risk_history", "security.price_history"}
-_BENCHMARK_SURFACES = {"market.benchmark_history", "sector.benchmark_history"}
 
 
 def _prices(path, provider, model):
@@ -167,7 +165,7 @@ class _ReplayTool(BaseTool):
                 }
                 self.parameters = {**original.parameters, "properties": properties}
                 self.description = (
-                    "Slice frozen OHLCV. Windows by symbol and interval: " + _json(windows)
+                    "Slice frozen OHLCV. Use max_rows=0 for the largest replay pages. Windows by symbol and interval: " + _json(windows)
                     + ". Read _paging.next_offset to continue. Results are returned inline."
                 )
             elif self.name == "get_sec_filings":
@@ -195,17 +193,18 @@ class _ReplayTool(BaseTool):
         kwargs.pop("run_dir", None)
         return self.replay(kwargs)
 
-    def replay(self, arguments: dict) -> str:
+    def replay(self, arguments: dict, *, collection: bool = False) -> str:
         """Query only the bound evidence pack.
 
         Args:
             arguments: Policy-checked arguments for this tool.
+            collection: Use full bounded SEC pages for Desk ledger collection.
 
         Returns:
             JSON containing frozen results or a replay error.
         """
         try:
-            return _json(tool_result(self.snapshot, self.name, arguments))
+            return _json(tool_result(self.snapshot, self.name, arguments, collection=collection))
         except KeyError as exc:
             return _json({"status": "error", "error": str(exc)})
 
@@ -311,53 +310,6 @@ class _DeskClient(ProviderModelClient):
         )
 
 
-def _desk_fetch(snapshot, definition):
-    facts = {}
-    for key, fact in snapshot["evidence"]["facts"].items():
-        subject, _, field = key.rpartition(".")
-        record = EvidenceRecord(
-            evidence_id=key, subject=subject, kind=EvidenceKind.OBSERVATION,
-            source=fact["source"], locator=fact["locator"], field=field, value=fact["value"], unit=fact["unit"],
-            currency=fact["unit"], adjustment=fact.get("adjustment"),
-            observed_at=_time(fact["observed_at"]), available_at=_time(fact["available_at"]),
-            retrieved_at=_time(fact.get("retrieved_at", fact["available_at"])), content_hash="",
-            visibility=frozenset(node.node_id for node in definition.nodes),
-        )
-        facts[key] = replace(record, content_hash=evidence_content_hash(record))
-
-    filings = []
-    for symbol, forms in snapshot["evidence"].get("filings", {}).items():
-        for entry in forms.values():
-            for row in entry["rows"]:
-                stamp = _time(row["available_at"])
-                record = EvidenceRecord(
-                    evidence_id=f"sec:{row['accession_number']}", subject=symbol, kind=EvidenceKind.OBSERVATION,
-                    source="sec_edgar", locator=row["document_url"], field=row["form"], value=row,
-                    observed_at=stamp, available_at=stamp, retrieved_at=_time(entry["retrieved_at"]), content_hash="",
-                    visibility=frozenset(node.node_id for node in definition.nodes if any(
-                        need.tool_name == "get_sec_filings" for need in node.data_requirements
-                    ) or node.kind is NodeKind.REPORT),
-                )
-                filings.append(replace(record, content_hash=evidence_content_hash(record)))
-
-    def initial(need, variables, as_of, offered):
-        if as_of != _time(snapshot["case"]["cutoff"]):
-            raise ValueError("Desk cutoff differs from the snapshot")
-        if need.tool_name not in offered:
-            return ()
-        if need.tool_name == "get_sec_filings":
-            return tuple(filings)
-        if need.tool_name != "get_market_data":
-            return ()
-        if need.data_surface in _PRICE_SURFACES:
-            return tuple(facts.values())
-        if need.data_surface in _BENCHMARK_SURFACES:
-            return tuple(record for record in facts.values() if record.subject == "SPY.US")
-        return ()
-
-    return initial
-
-
 class LiveExperiment:
     """Run each arm on a frozen snapshot with shared provider pricing and cancellation.
 
@@ -385,7 +337,7 @@ class LiveExperiment:
         # Fail before any arm if this provider cannot honour the Desk output cap.
         ProviderModelClient(ToolRegistry(policy=self.policy), snapshot=self.config)
 
-    def run_arm(self, arm, snapshot, prompt, meter):
+    def run_arm(self, arm, snapshot, prompt, meter, *, desk_token_cap: int | None = None):
         """Launch one real arm from the same historical question and evidence.
 
         Args:
@@ -393,6 +345,7 @@ class LiveExperiment:
             snapshot: Verified frozen evidence package.
             prompt: Common first user input, including the registered question.
             meter: Persistent usage ledger scoped to this paired job.
+            desk_token_cap: Optional tighter definition cap for an isolated Desk run.
         Returns:
             Markdown delivered through the selected runner's normal path.
         """
@@ -417,17 +370,25 @@ class LiveExperiment:
             definition = replace(load_definition(f"builtin/{case['preset']}"), as_of=cutoff)
             override = definition.budget_override
             desk_cap = override.tokens if override and override.tokens is not None else DEFAULT_BUDGET_PROFILE.run.tokens
+            if desk_token_cap is not None:
+                if type(desk_token_cap) is not int or desk_cap is None or not 0 < desk_token_cap <= desk_cap:
+                    raise ValueError("Desk smoke cap must be positive and at most the definition budget")
+                override = replace(override or Allocation(), tokens=desk_token_cap)
+                definition = replace(definition, budget_override=override)
+                desk_cap = desk_token_cap
             if desk_cap is None or desk_cap > self.reservations[arm]:
                 raise ValueError("Desk definition token budget is greater than its experiment reservation")
             capabilities, registry = _desk_registries(replay, self.policy)
             frozen_replay = FrozenReplayTools(
                 as_of=cutoff, handlers={name: tool.replay for name, tool in replay.items()},
+                collection_handlers={
+                    name: partial(tool.replay, collection=True)
+                    for name, tool in replay.items() if name == "get_sec_filings"
+                },
             )
             account = _RunAccount(meter, self.reservations[arm], self.identity, self.rates)
             run = run_desk(
                 definition, variables=case["variables"], store=self.store, registry=capabilities,
-                # The current historical runner requires both injected collectors.
-                initial_fetch=_desk_fetch(snapshot, definition), refetch_fetch=lambda request, tools: (),
                 model_client=_DeskClient(registry, self.config, prompt, account, frozen_replay=frozen_replay),
                 preset_name=case["preset"], language="en", preview=False, background=True,
             )

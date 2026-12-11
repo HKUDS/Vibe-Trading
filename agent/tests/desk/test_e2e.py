@@ -38,6 +38,7 @@ from src.desk.contracts import (
 from src.desk.definitions import compile_definition, load_definition, load_role_card
 from src.desk.ledger import FileEvidenceLedger, evidence_content_hash
 from src.desk.nodes import CitedText, ModelResponse, build_prompt, model_tools, research_tools
+from src.desk.refetch import InjectedRefetchBatch
 from src.desk.runner import _ReportCitations, _report_labels, run_desk
 from src.product.tool_policy import ToolPolicy
 from src.swarm.models import RunStatus, TaskStatus
@@ -175,7 +176,10 @@ class Scripts:
         assert request.selector.as_of == AS_OF
         assert "get_financial_statements" in tools and not tools & FORBIDDEN
         self.late_calls.append((request, tools))
-        return _records(FIXTURE["late"], frozenset({"stock", "report", "macro"}))
+        return InjectedRefetchBatch(
+            _records(FIXTURE["late"], frozenset({"stock", "report", "macro"})),
+            {"revenue": "revenue growth"},
+        )
 
     def complete(self, request):
         """Return the requested role, debate, or synthesis output."""
