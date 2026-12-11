@@ -100,7 +100,7 @@ it("shows migration results and manual confirmations from the Desk catalog", asy
     migration_report: "# Desk migration report\n\n## local.yaml\n\n- Manual confirmation: Review this role.\n",
   });
   render(<Desk />, { wrapper: MemoryRouter });
-  fireEvent.click(await screen.findByText("Swarm migration report"));
+  fireEvent.click(await screen.findByText("Desk migration report"));
   expect(screen.getByRole("heading", { name: "local.yaml" })).toBeVisible();
   expect(screen.getByText("Manual confirmation: Review this role.")).toBeVisible();
 });

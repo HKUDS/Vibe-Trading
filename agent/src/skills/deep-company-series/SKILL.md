@@ -92,7 +92,7 @@ Plus `00-series-overview.md` as an index (unpublished).
 
 1. `get_financial_statements` — last 5 years of annuals, latest quarterly
 2. `get_research_reports` / `web_search` — at least 3 independent sell-side reports (find consensus + dissent)
-3. Optional: `run_swarm` (e.g. equity_research_team or value_investing_committee) to generate an internal research draft
+3. Optional: use Desk (formerly Swarm) via `run_swarm` (e.g. equity_research_team or value_investing_committee) to generate an internal research draft
 4. **Confirm the 8-part core theses with the user** (avoid writing the wrong direction)
 
 ### Phase 2: Writing (01→08 in order, no skipping)

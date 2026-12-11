@@ -1,6 +1,6 @@
 {
   "desk": {
-    "migrationReport": "تقرير ترحيل Swarm",
+    "migrationReport": "تقرير الترحيل إلى مكتب الأبحاث",
     "openModelSettings": "فتح إعدادات النموذج",
     "step": "خطوة",
     "stepKinds": {
@@ -775,7 +775,7 @@
     "categories": {
       "multiMarketBacktest": "اختبار عكسي لأسهم A",
       "researchAnalysis": "البحث والتحليل",
-      "swarmTeams": "فرق محللي الذكاء الاصطناعي",
+      "swarmTeams": "مكتب الأبحاث",
       "docWebResearch": "بحث المستندات والويب",
       "tradeJournal": "يومية التداول",
       "tradingConnectors": "موصلات التداول",
@@ -834,8 +834,8 @@
       "usTechMaxDivPrompt": "اختبر عكسيًا محفظة التنويع الأقصى لـ 600519.SH و000858.SZ و601318.SH و000001.SZ و600036.SH لعام 2024 كاملاً",
       "multiFactorAlphaPrompt": "ابنِ نموذج ألفا متعدد العوامل باستخدام الزخم والانعكاس والحجم والتذبذب على مكونات CSI 300 مع تركيب عوامل مرجّحة بـ IC، واختبر عكسيًا 2023-2024",
       "optionsGreeksPrompt": "احسب Greeks للخيارات باستخدام Black-Scholes: فوري=100، سعر التنفيذ=105، معدل خالي من المخاطر=3%، تقلب=25%، انتهاء=90 يومًا، حلل Delta/Gamma/Theta/Vega",
-      "investmentCommitteePrompt": "[وضع فريق السرب] استخدم الإعداد المسبق investment_committee لتقييم ما إذا كنت ستشتري أو تبيع 600519.SH في ظل ظروف السوق الحالية",
-      "quantStrategyDeskPrompt": "[وضع فريق السرب] استخدم الإعداد المسبق quant_strategy_desk للعثور على أفضل استراتيجية زخم واختبارها عكسيًا على مكونات CSI 300",
+      "investmentCommitteePrompt": "[وضع مكتب الأبحاث] استخدم الإعداد المسبق investment_committee لتقييم ما إذا كنت ستشتري أو تبيع 600519.SH في ظل ظروف السوق الحالية",
+      "quantStrategyDeskPrompt": "[وضع مكتب الأبحاث] استخدم الإعداد المسبق quant_strategy_desk للعثور على أفضل استراتيجية زخم واختبارها عكسيًا على مكونات CSI 300",
       "earningsReportPrompt": "لخّص المقاييس المالية الرئيسية والمخاطر والتوقعات من تقرير الأرباح المرفوع",
       "macroResearchPrompt": "اقرأ أحدث تقرير للسياسة النقدية من البنك المركزي ولخّص تأثيره على سوق أسهم A",
       "analyzeBrokerExportPrompt": "حلّل يومية التداول التي رفعتها للتو — ملف تعريف كامل مع إحصائيات الاحتفاظ ومعدل الفوز وأهم الرموز والتوزيع الساعي",
@@ -1612,7 +1612,7 @@
     "editGoalObjectiveLabel": "تعديل هدف البحث",
     "exportChat": "تصدير المحادثة",
     "stopGeneration": "إيقاف التوليد",
-    "runSwarmTeam": "تشغيل فريق السرب",
+    "runSwarmTeam": "تشغيل مكتب الأبحاث",
     "uploadFile": "رفع ملف",
     "checkConnector": "فحص الموصل",
     "analyzePortfolio": "تحليل محفظة الموصل",
@@ -1648,9 +1648,9 @@
     "haltConnector": "إيقاف وقت تشغيل الموصل",
     "moreOptions": "خيارات إضافية",
     "researchGoal": "هدف البحث",
-    "agentSwarm": "سرب الوكلاء",
+    "agentSwarm": "مكتب الأبحاث",
     "attachmentChip": "مرفق",
-    "swarmModeChip": "وضع السرب",
+    "swarmModeChip": "وضع مكتب الأبحاث",
     "goalModeChip": "هدف البحث",
     "continueGoalMessage": "متابعة هدف البحث: {{goal}}",
     "loadEarlier": "تحميل الرسائل الأقدم",
@@ -2416,7 +2416,7 @@
     "iters": "التمريرات",
     "output": "المخرجات",
     "waitingForEvents": "بانتظار أحداث الوكيل...",
-    "teamStarting": "الفريق قيد التشغيل — أولى التحديثات خلال ثوانٍ…",
+    "teamStarting": "جارٍ تشغيل مكتب الأبحاث… ستظهر أولى التحديثات خلال ثوانٍ.",
     "detailsUnavailable": "التفاصيل غير متاحة",
     "tokens": "↑{{input}} ↓{{output}} رموز",
     "estimated": "تقديرية",
@@ -2526,9 +2526,9 @@
     "earlier": "+{{count}} سابقة"
   },
   "swarm": {
-    "assemblingTeam": "جارٍ تشكيل الفريق…",
+    "assemblingTeam": "جارٍ تجهيز مكتب الأبحاث…",
     "preparingLayers": "جارٍ تحديد ترتيب العمل…",
-    "agentProgress": "تقدم وكلاء السرب",
+    "agentProgress": "تقدّم العمل في مكتب الأبحاث",
     "status": {
       "waiting": "في الانتظار",
       "running": "قيد التشغيل",
@@ -2626,7 +2626,7 @@
     "render_shadow_report": "إنشاء تقرير الظل",
     "report_audit": "تدقيق تقرير البحث",
     "run_shadow_backtest": "تشغيل الاختبار العكسي للظل",
-    "run_swarm": "جمع الفريق",
+    "run_swarm": "تشغيل مكتب الأبحاث",
     "save_skill": "حفظ مهارة مخصصة",
     "scan_shadow_signals": "مسح إشارات الظل",
     "screen_market": "فرز السوق",

@@ -1,6 +1,6 @@
 {
   "desk": {
-    "migrationReport": "Swarm 移行レポート",
+    "migrationReport": "リサーチデスクへの移行レポート",
     "openModelSettings": "モデル設定を開く",
     "step": "ステップ",
     "stepKinds": {
@@ -775,7 +775,7 @@
     "categories": {
       "multiMarketBacktest": "A株バックテスト",
       "researchAnalysis": "リサーチ & 分析",
-      "swarmTeams": "AI アナリストチーム",
+      "swarmTeams": "リサーチデスク",
       "docWebResearch": "ドキュメント & Web リサーチ",
       "tradeJournal": "トレードジャーナル",
       "tradingConnectors": "トレーディングコネクタ",
@@ -834,8 +834,8 @@
       "usTechMaxDivPrompt": "600519.SH、000858.SZ、601318.SH、000001.SZ、600036.SH の最大分散ポートフォリオを2024年通年でバックテスト",
       "multiFactorAlphaPrompt": "CSI 300 構成銘柄でモメンタム、リバーサル、出来高、ボラティリティを用いたマルチファクター Alpha モデルを IC 重み付きファクター合成で構築、2023-2024 年をバックテスト",
       "optionsGreeksPrompt": "Black-Scholes でオプション Greeks を計算: 現物=100、行使価格=105、無リスク金利=3%、ボラティリティ=25%、満期=90日、Delta/Gamma/Theta/Vega を分析",
-      "investmentCommitteePrompt": "[Swarm チームモード] investment_committee プリセットを使用して、現在の市場環境で 600519.SH をロングするかショートするかを評価",
-      "quantStrategyDeskPrompt": "[Swarm チームモード] quant_strategy_desk プリセットを使用して、CSI 300 構成銘柄で最適なモメンタム戦略を発見しバックテスト",
+      "investmentCommitteePrompt": "[リサーチデスクモード] investment_committee プリセットを使用して、現在の市場環境で 600519.SH をロングするかショートするかを評価",
+      "quantStrategyDeskPrompt": "[リサーチデスクモード] quant_strategy_desk プリセットを使用して、CSI 300 構成銘柄で最適なモメンタム戦略を発見しバックテスト",
       "earningsReportPrompt": "アップロードした決算報告書の主要な財務指標、リスク、見通しを要約",
       "macroResearchPrompt": "最新の中央銀行金融政策報告書を読み、A株市場への影響を要約",
       "analyzeBrokerExportPrompt": "アップロードしたトレードジャーナルを分析 — 保有統計、勝率、トップシンボル、時間別分布の完全なプロフィール",
@@ -1612,7 +1612,7 @@
     "editGoalObjectiveLabel": "リサーチ目標を編集",
     "exportChat": "チャットをエクスポート",
     "stopGeneration": "生成を停止",
-    "runSwarmTeam": "Swarm チームを実行",
+    "runSwarmTeam": "リサーチデスクを開始",
     "uploadFile": "ファイルをアップロード",
     "checkConnector": "コネクタを確認",
     "analyzePortfolio": "コネクタポートフォリオを分析",
@@ -1648,9 +1648,9 @@
     "haltConnector": "コネクタを停止",
     "moreOptions": "その他のオプション",
     "researchGoal": "リサーチ目標",
-    "agentSwarm": "エージェント Swarm",
+    "agentSwarm": "リサーチデスク",
     "attachmentChip": "添付ファイル",
-    "swarmModeChip": "スウォームモード",
+    "swarmModeChip": "リサーチデスクモード",
     "goalModeChip": "リサーチ目標",
     "continueGoalMessage": "リサーチ目標を続行: {{goal}}",
     "loadEarlier": "以前のメッセージを読み込む",
@@ -2419,7 +2419,7 @@
     "iters": "パス",
     "output": "出力",
     "waitingForEvents": "エージェントイベントを待機中...",
-    "teamStarting": "チームを起動中です。数秒で最初の進捗が届きます…",
+    "teamStarting": "リサーチデスクを起動中です。数秒で最初の進捗が届きます…",
     "detailsUnavailable": "詳細は利用できません",
     "tokens": "↑{{input}} ↓{{output}} トークン",
     "estimated": "推定",
@@ -2526,9 +2526,9 @@
     "earlier": "ほか {{count}} 件（完了済み）"
   },
   "swarm": {
-    "assemblingTeam": "チームを編成中…",
+    "assemblingTeam": "リサーチデスクを準備中です…",
     "preparingLayers": "実行する順番を調整しています…",
-    "agentProgress": "スウォームエージェントの進捗",
+    "agentProgress": "リサーチデスクの進捗",
     "status": {
       "waiting": "待機中",
       "running": "実行中",
@@ -2626,7 +2626,7 @@
     "render_shadow_report": "シャドウレポートを作成",
     "report_audit": "リサーチレポートを監査",
     "run_shadow_backtest": "シャドウバックテストを実行",
-    "run_swarm": "チームを招集",
+    "run_swarm": "リサーチデスクを開始",
     "save_skill": "カスタムスキルを保存",
     "scan_shadow_signals": "シャドウシグナルをスキャン",
     "screen_market": "市場をスクリーニング",

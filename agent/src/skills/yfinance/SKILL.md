@@ -12,7 +12,7 @@ yfinance is an open-source Python wrapper for Yahoo Finance, providing global ma
 
 The project has a built-in yfinance DataLoader (`backtest/loaders/yfinance_loader.py`). When backtesting, set `source: "yfinance"` or `source: "auto"` to invoke it automatically.
 
-For OHLCV bars in agent/swarm work, prefer the `get_market_data` tool when it is available. It routes through the project loader layer, normalizes symbols, removes malformed OHLC rows, and returns strict JSON. Use the gateway-backed research tools for profiles, statements, options and holdings. For additional fields, use the bounded `yahoo_ticker` / `yahoo_download` examples below; do not instantiate the raw SDK outside acquisition.
+For OHLCV bars in Agent or Desk (formerly Swarm) workflows, prefer the `get_market_data` tool when it is available. It routes through the project loader layer, normalizes symbols, removes malformed OHLC rows, and returns strict JSON. Use the gateway-backed research tools for profiles, statements, options and holdings. For additional fields, use the bounded `yahoo_ticker` / `yahoo_download` examples below; do not instantiate the raw SDK outside acquisition.
 
 ## Deep Yahoo Interfaces (references/)
 

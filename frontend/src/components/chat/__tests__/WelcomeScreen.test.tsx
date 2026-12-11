@@ -149,7 +149,7 @@ describe("WelcomeScreen", () => {
       "A-Share Backtest",
       "Research & Analysis",
       "Value Investing",
-      "AI Analyst Teams",
+      "Desk",
       "Document & Web Research",
       "Trade Journal",
       "Trading Connectors",

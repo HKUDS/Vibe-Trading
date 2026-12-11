@@ -33,26 +33,6 @@ function makeStatus(overrides: Partial<SwarmRunStatus> = {}): SwarmRunStatus {
 
 describe("SwarmStatusCard", () => {
   beforeAll(async () => {
-    i18n.addResourceBundle(
-      "en",
-      "translation",
-      {
-        swarmStatus: {
-          detailsUnavailable: "details unavailable",
-          teamStarting:
-            "The team is spinning up — first updates in a few seconds…",
-        },
-        swarm: {
-          presets: {
-            investment_committee: "Investment Committee Review",
-            quant_strategy_desk: "Quant Strategy Desk",
-            value_investing_committee: "Value Investing Committee",
-          },
-        },
-      },
-      true,
-      true,
-    );
     await i18n.changeLanguage("en");
   });
 
@@ -93,8 +73,26 @@ describe("SwarmStatusCard", () => {
     const html = renderToStaticMarkup(<SwarmStatusCard status={makeStatus({ agents: [] })} />);
 
     expect(html).toContain(
-      "The team is spinning up — first updates in a few seconds…",
+      "Desk is starting. The first updates will appear in a few seconds…",
     );
+  });
+
+  it.each([
+    ["ar", "مكتب الأبحاث", "جارٍ تشغيل مكتب الأبحاث"],
+    ["fa", "میز پژوهش", "میز پژوهش در حال راه‌اندازی است"],
+  ])("uses the localized Desk name for an unnamed run in %s", async (language, title, startup) => {
+    await i18n.changeLanguage(language);
+    try {
+      await vi.waitFor(() => expect(i18n.resolvedLanguage).toBe(language));
+      const html = renderToStaticMarkup(
+        <SwarmStatusCard status={makeStatus({ preset: "swarm", agents: [] })} />,
+      );
+      expect(html).toContain(`>${title}</span>`);
+      expect(html).toContain(startup);
+      expect(html).not.toContain(">Swarm</span>");
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 
   it("renders honest indeterminate progress while totals are unknown", () => {

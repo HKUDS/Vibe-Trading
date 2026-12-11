@@ -76,6 +76,7 @@ import {
   mergeSwarmRunUsage,
   stopSwarmRun,
 } from "@/lib/swarmStatus";
+import { STATUS_TRANSLATION_KEYS } from "@/lib/swarmI18n";
 import { readThread } from "@/pages/agentHydration";
 
 import { groupMessages, type MsgGroup } from "@/pages/agentTranscript";
@@ -276,7 +277,7 @@ export function Agent() {
      before this stream connected), so a replayed one changes nothing. */
   const settledTurnsRef = useRef<Set<string>>(new Set());
 
-  const [swarmPreset, setSwarmPreset] = useState<{ name: string; title: string } | null>(null);
+  const [swarmMode, setSwarmMode] = useState(false);
   const [goalComposerActive, setGoalComposerActive] = useState(false);
   const [goalSnapshot, setGoalSnapshot] = useState<GoalSnapshot | null>(null);
 
@@ -1270,13 +1271,13 @@ export function Agent() {
   ) => {
     const sid = act().sessionId;
     if (!sid) return;
-    const finalPrompt = buildChatPrompt(prompt, attachments, Boolean(swarmPreset));
+    const finalPrompt = buildChatPrompt(prompt, attachments, swarmMode);
     if (promptExceedsLimit(finalPrompt, MAX_MESSAGE_CHARS)) {
       toast.error(t('agent.messageTooLong', { limit: MAX_MESSAGE_CHARS.toLocaleString() }));
       composerRef.current?.fill(prompt);
       return;
     }
-    if (swarmPreset) setSwarmPreset(null);
+    if (swarmMode) setSwarmMode(false);
     try {
       const sent = await api.sendMessage(sid, finalPrompt);
       if (isQueuedMessage(sent)) {
@@ -1301,7 +1302,7 @@ export function Agent() {
       toast.error(message);
       composerRef.current?.fill(prompt);
     }
-  }, [forceScrollToBottom, swarmPreset, t]);
+  }, [forceScrollToBottom, swarmMode, t]);
 
   const runPrompt = useCallback(async (
     prompt: string,
@@ -1312,7 +1313,7 @@ export function Agent() {
       if (!goalComposerActive) void queuePrompt(prompt, attachments);
       return;
     }
-    const finalPrompt = buildChatPrompt(prompt, attachments, Boolean(swarmPreset));
+    const finalPrompt = buildChatPrompt(prompt, attachments, swarmMode);
     const limit = goalComposerActive ? MAX_GOAL_CHARS : MAX_MESSAGE_CHARS;
     if (promptExceedsLimit(goalComposerActive ? prompt : finalPrompt, limit)) {
       toast.error(t('agent.messageTooLong', { limit: limit.toLocaleString() }));
@@ -1355,9 +1356,9 @@ export function Agent() {
     const messageMeta: AgentMessageMeta = { ...displayPrompt.meta };
 
     // Swarm mode: let agent auto-select the right preset
-    if (swarmPreset) {
+    if (swarmMode) {
       messageMeta.swarmMode = true;
-      setSwarmPreset(null);
+      setSwarmMode(false);
     }
 
     if (attachments.length > 0) {
@@ -1406,7 +1407,7 @@ export function Agent() {
     sendTurn,
     setSearchParams,
     status,
-    swarmPreset,
+    swarmMode,
     t,
   ]);
 
@@ -1535,7 +1536,7 @@ export function Agent() {
   }, []);
 
   const handleStartGoal = useCallback(() => {
-    setSwarmPreset(null);
+    setSwarmMode(false);
     setGoalComposerActive(true);
   }, []);
 
@@ -1545,11 +1546,11 @@ export function Agent() {
 
   const handleStartSwarm = useCallback(() => {
     setGoalComposerActive(false);
-    setSwarmPreset({ name: "auto", title: "Agent Swarm" });
+    setSwarmMode(true);
   }, []);
 
   const handleCancelSwarm = useCallback(() => {
-    setSwarmPreset(null);
+    setSwarmMode(false);
   }, []);
 
   const handleExport = useCallback(() => {
@@ -1569,7 +1570,13 @@ export function Agent() {
         lines.push(`> Tool call: ${msg.tool || "unknown"}`, ``);
       } else if (msg.type === "swarm_status") {
         const swarmStatus = msg.swarmRunId ? swarmRuns[msg.swarmRunId] : msg.swarmStatus;
-        lines.push(`> Swarm status: ${swarmStatus?.preset || "swarm"} ${swarmStatus?.status || ""}`, ``);
+        const preset = swarmStatus?.preset;
+        const summary = [
+          t("desk.title"),
+          preset !== "swarm" ? preset : undefined,
+          swarmStatus && t(STATUS_TRANSLATION_KEYS[swarmStatus.status]),
+        ].filter(Boolean).join(" · ");
+        lines.push(`> ${summary}`, ``);
       } else if (msg.type === "run_complete") {
         lines.push(`> Backtest complete: ${msg.runId || ""}`, ``);
       }
@@ -1581,7 +1588,7 @@ export function Agent() {
     a.download = `chat_${new Date().toISOString().slice(0, 10)}.md`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [messages, swarmRuns]);
+  }, [messages, swarmRuns, t]);
 
   const groups = useMemo(() => groupMessages(messages), [messages]);
   const hasCompletedTurn = useMemo(() => {
@@ -1901,7 +1908,7 @@ export function Agent() {
               showExport={sessionId != null}
               canExport={messages.length > 0}
               goalComposerActive={goalComposerActive}
-              swarmPreset={swarmPreset}
+              swarmMode={swarmMode}
               panels={
                 goalSnapshot && !goalComposerActive ? (
                   <GoalPanel

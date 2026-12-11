@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "../../../i18n";
 import { api } from "@/lib/api";
@@ -21,7 +21,7 @@ const baseProps = {
   showExport: false,
   canExport: false,
   goalComposerActive: false,
-  swarmPreset: null,
+  swarmMode: false,
   onSubmit: vi.fn(),
   onCancel: vi.fn(),
   onExport: vi.fn(),
@@ -44,12 +44,28 @@ describe("Composer", () => {
   });
 
   it("counts team instructions in the submitted request", () => {
-    render(<Composer {...baseProps} swarmPreset={{ name: "research", title: "Research" }} />);
+    render(<Composer {...baseProps} swarmMode />);
     const prompt = "x".repeat(MAX_MESSAGE_CHARS - SWARM_PROMPT_PREFIX.length + 1);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: prompt } });
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", code: "Enter" });
     expect(baseProps.onSubmit).not.toHaveBeenCalled();
     expect(screen.getByRole("textbox")).toHaveValue(prompt);
+  });
+
+  it.each([
+    ["ar", "مكتب الأبحاث"],
+    ["fa", "میز پژوهش"],
+  ])("updates the active Desk chip and document direction in %s", async (language, title) => {
+    render(<Composer {...baseProps} swarmMode />);
+    expect(screen.getByText("Desk")).toBeVisible();
+
+    try {
+      await act(async () => { await i18n.changeLanguage(language); });
+      expect(await screen.findByText(title)).toBeVisible();
+      expect(document.documentElement).toHaveAttribute("dir", "rtl");
+    } finally {
+      await act(async () => { await i18n.changeLanguage("en"); });
+    }
   });
 
   it("accepts the exact Unicode code point boundary", () => {
