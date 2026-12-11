@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from math import ceil
+from pathlib import Path
 from time import monotonic
 from types import MappingProxyType
+
+import yaml
 
 from src.agent.tools import ToolRegistry
 from src.config.limits import truncate_tool_result
@@ -33,7 +37,9 @@ _SYSTEM = """Your entire final answer must be one valid JSON object.
 Use the form {"outputs": {"port_name": {"text": "answer", "evidence_ids": ["id"]}}}.
 Use JSON double quotes and escape line breaks in strings. Begin with { and end with }.
 Fill every listed port with a concise answer. Put each finding in its matching port.
-Optional claims: [{claim_id, text, evidence_ids, reversal_condition}].
+Place citations only in evidence_ids; do not put citation markup in text. Copy each ID exactly.
+Use the role methods for analysis. This JSON contract governs the final answer format.
+Omit claims unless needed. Every claim requires claim_id, text, evidence_ids and reversal_condition.
 To ask for more evidence, optionally include refetch: {need_id, port, reason,
 arguments: {concrete arguments for the declared need's tool},
 selector: {subjects: [string], fields: [string], limit: integer}}. Include a timezone
@@ -42,18 +48,22 @@ Use only evidence in the supplied projection and evidence IDs returned by the co
 Every text containing a number must have a visible evidence ID that supports it.
 When a figure cannot be supported, state the limitation and proceed with the evidence at hand.
 Use refetch only when an essential conclusion is blocked by a missing, fetchable observation."""
-_DEBATE_SYSTEM = """Return only one concise JSON object. Cite only IDs from the visible Evidence.
+_DEBATE_SYSTEM = """Return only one concise JSON object. Copy evidence IDs exactly from visible
+Evidence records. Put them only in evidence_ids, never inline in text or reversal_condition.
 Flag unsupported figures as unavailable. Give your own seat's analysis."""
 _OPENING_FORMAT = """
 Use {"claims": [{"claim_id": "side-unique-id", "text": "claim",
 "evidence_ids": ["id"], "reversal_condition": "condition"}]} for your three strongest short claims.
+Use exactly those four keys per claim. Put confidence or severity inside text.
 Prefix claim IDs with your side, and cite evidence on every claim. Do not include rebuttals.
 Only if essential, include refetch with need_id, port, reason, arguments for the routed tool, and
 selector with subjects, fields, and limit."""
 _REBUTTAL_FORMAT = """
 Use {"rebuttals": [{"target_claim_id": "exact opponent claim ID",
 "stance": "support|challenge|concede|insufficient", "text": "response", "evidence_ids": ["id"]}]}.
-Address every sealed opponent claim once. Include no new claims or refetch."""
+Address every sealed opponent claim once. If none are supplied, return {"rebuttals": []}.
+Use exactly the listed keys per rebuttal.
+Include no new claims or refetch."""
 _COLLECT_SYSTEM = """Plan and execute research for the listed needs using the offered tools.
 In each call include the exact need_id and choose the concrete tool arguments from the task.
 Only call the tool assigned to that need. Prioritize required needs and data published by as_of.
@@ -63,6 +73,47 @@ Collect required needs together when independent. Use focused date ranges and fi
 Finish once required needs are covered and useful optional tools have been tried.
 When done, return the JSON object {}."""
 _RESEARCH_WORKSPACE_ARGS = frozenset({"run_dir", "export_csv"})
+
+
+@dataclass(frozen=True, slots=True)
+class _CallBudget:
+    input_bytes: int
+    output_tokens: int
+    speech_requests: int = 1
+    seconds: int | None = None
+
+    def __post_init__(self) -> None:
+        values = (self.input_bytes, self.output_tokens, self.speech_requests)
+        if self.seconds is not None:
+            values += (self.seconds,)
+        if any(type(value) is not int or value <= 0 for value in values):
+            raise ValueError("Desk model budget values must be positive integers")
+
+    @property
+    def tokens(self) -> int:
+        return self.input_bytes + self.output_tokens
+
+    @property
+    def speech_tokens(self) -> int:
+        return self.tokens * self.speech_requests
+
+
+def _call_budgets(snapshot: ProviderConfig) -> dict[str, _CallBudget]:
+    path = Path(__file__).with_name("desk.yaml")
+    try:
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ValueError("Cannot load Desk model limits from desk.yaml") from exc
+    budgets = config.get("model_budgets", {}).get(snapshot.provider, {}).get(snapshot.model)
+    if budgets is None:
+        return {}
+    expected = {"collect", "debate_opening", "debate_rebuttal", "review", "chair", "report"}
+    if not isinstance(budgets, dict) or budgets.keys() != expected:
+        raise ValueError("Desk model budget must define every calibrated request shape")
+    try:
+        return {shape: _CallBudget(**values) for shape, values in budgets.items()}
+    except TypeError as exc:
+        raise ValueError("Invalid fields in Desk model budget") from exc
 
 
 def _estimate(messages: list[dict], tools: list[dict], max_output: int) -> Allocation:
@@ -94,14 +145,26 @@ def _refetch(raw: dict | None, request: ModelRequest) -> RefetchRequest | None:
     return ToolRefetchRequest(**fields, arguments=MappingProxyType(arguments))
 
 
+def _response_object(content: str | None) -> dict:
+    text = (content or "").strip()
+    try:
+        raw = json.loads(text)
+    except json.JSONDecodeError:
+        start = re.search(r"[\[{]", text)
+        if start is None:
+            raise
+        raw, end = json.JSONDecoder().raw_decode(text, start.start())
+        if "{" in text[end:]:
+            raise ValueError("Desk response contains ambiguous JSON objects")
+    if not isinstance(raw, dict):
+        raise TypeError("Desk response must be a JSON object")
+    return raw
+
+
 def _response(content: str | None, used: Allocation, request: ModelRequest) -> ModelResponse:
     try:
-        text = (content or "").strip()
-        first, _, body = text.partition("\n")
-        if first.lower() in ("```json", "```") and body.endswith("\n```"):
-            text = body.removesuffix("\n```")
-        raw = json.loads(text)
-        if request.node.kind is NodeKind.COLLECT and isinstance(raw, dict):
+        raw = _response_object(content)
+        if request.node.kind is NodeKind.COLLECT:
             return ModelResponse(used=used)
         refetch = _refetch(raw.get("refetch"), request)
         claims = tuple(Claim(side=request.side, **entry) for entry in raw.get("claims", ()))
@@ -140,6 +203,10 @@ class ProviderModelClient:
         self.max_output = (
             options.anthropic_max_tokens if self.snapshot.backend == "anthropic" else options.langchain_max_tokens
         )
+        self._call_budgets = _call_budgets(self.snapshot)
+
+    def _output_limit(self, max_output: int) -> int:
+        return min(max_output, self.max_output) if self.max_output is not None else max_output
 
     def _tools(self, request: ModelRequest) -> list[dict]:
         schemas = [
@@ -216,7 +283,7 @@ class ProviderModelClient:
         """
         if deadline is None or max_output is None or submit is None or check_cancel is None:
             raise ValueError("ProviderModelClient requires Desk admission control")
-        max_output = min(max_output, self.max_output) if self.max_output is not None else max_output
+        max_output = self._output_limit(max_output)
         messages = self._messages(request)
         tools = self._tools(request)
         allowed = {schema["function"]["name"] for schema in tools}
@@ -249,18 +316,36 @@ class ProviderModelClient:
                 raise TimeoutError("Desk model deadline reached")
             if not response.tool_calls:
                 try:
-                    return _response(response.content, Allocation(tokens=tokens, requests=requests), request)
+                    result = _response(response.content, Allocation(tokens=tokens, requests=requests), request)
+                    if request.validate_speech is not None:
+                        request.validate_speech(result.speech)
+                    return result
                 except ValueError as exc:
-                    _LOG.info("Desk %s invalid output: finish=%s output_tokens=%s content_chars=%s parse_error=%s",
-                              request.node.node_id, response.finish_reason, usage["output_tokens"],
-                              len(response.content or ""), type(exc.__cause__).__name__)
-                    if corrected or request.side is not None or request.node.kind is NodeKind.COLLECT:
+                    cause = exc.__cause__ or exc
+                    detail = (
+                        f"{cause.msg} at line {cause.lineno}, column {cause.colno}"
+                        if isinstance(cause, json.JSONDecodeError) else ""
+                    )
+                    _LOG.info(
+                        "Desk %s invalid output: finish=%s output_tokens=%s reasoning_tokens=%s "
+                        "content_chars=%s parse_error=%s %s",
+                        request.node.node_id, response.finish_reason, usage["output_tokens"],
+                        usage.get("reasoning_tokens"), len(response.content or ""), type(cause).__name__, detail,
+                    )
+                    if corrected or request.node.kind is NodeKind.COLLECT or (
+                        request.side is not None and request.validate_speech is None
+                    ):
                         raise
                     corrected = True
+                    correction = (
+                        "Return only the JSON object for this round. Use exactly the specified fields, "
+                        "copy evidence IDs exactly, and address only sealed opponent claims."
+                        if request.side is not None else
+                        "Return only the required JSON object, with an output for each listed port."
+                    )
                     messages.append({
                         "role": "user",
-                        "content": "The response was invalid. Return only the required JSON object, "
-                                   "with an output for each listed port and no surrounding prose. Be concise.",
+                        "content": f"The response was invalid. {correction} Be concise.",
                     })
                     continue
             if request.collection_context is not None:

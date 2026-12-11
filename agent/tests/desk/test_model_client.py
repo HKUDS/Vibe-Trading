@@ -545,6 +545,139 @@ def test_debate_allocates_only_the_output_room_left_after_input(isolated, regist
     assert execution.pool.summary().total.reserved.tokens == cap
 
 
+@pytest.fixture
+def review_request(isolated, registry, mocked_transport):
+    """Build a review request whose submitted input bytes can be set exactly."""
+    install, _ = mocked_transport
+    definition = load_definition("builtin/investment_committee")
+    output = {"outputs": {"audit_findings": {"text": "Risk reviewed.", "evidence_ids": []}}}
+
+    def prepare(*, input_bytes=None, node_tokens=None):
+        wire_limits = []
+
+        def handler(req):
+            payload = json.loads(req.content)
+            wire_limits.append(payload.get("max_completion_tokens", payload.get("max_tokens")))
+            return _completion(content=output)
+
+        client = install(handler, max_tokens=None)
+        client._call_budgets = model_client_module._call_budgets(replace(
+            client.snapshot, provider="custom", model="deepseek-v4-1-flash-261017",
+        ))
+        graph = replace(definition, nodes=tuple(
+            replace(node, budget_override=Allocation(tokens=node_tokens))
+            if node.node_id == "independent_review" else node
+            for node in definition.nodes
+        ))
+        execution = runner_module._Execution(
+            graph, VARIABLES, isolated, registry, None, None, client, DEFAULT_BUDGET_PROFILE,
+            DEFAULT_REFETCH_LIMITS, None, None, True, None, None,
+        )
+        request = ModelRequest(
+            node=execution.nodes["independent_review"], prompt="", tools=frozenset(), inputs={},
+            projection=EvidenceProjection(
+                snapshot_id="", version=0, as_of=execution.as_of, projection_hash="", records=(),
+            ),
+        )
+        if input_bytes is not None:
+            request = replace(request, prompt="x" * (input_bytes - client._input_estimate(request)))
+            assert client._input_estimate(request) == input_bytes
+        return execution, request, wire_limits, output
+
+    return prepare
+
+
+@pytest.mark.parametrize("template", ["Intro. {}\nDone.", "Intro.\n```json\n{}\n```\nDone."])
+def test_review_accepts_one_json_object_with_surrounding_prose(review_request, template):
+    """Accept surrounding prose and fences without changing the response data."""
+    _, request, _, output = review_request()
+    content = template.format(json.dumps(output))
+    result = model_client_module._response(content, Allocation(), request)
+    assert result.outputs["audit_findings"].text == "Risk reviewed."
+    assert result.outputs["audit_findings"].evidence_ids == ()
+
+
+@pytest.mark.parametrize("template", [
+    "Intro.\n```json\n[{}]\n```", "{}\n{}", "Intro.\n{}",
+])
+def test_review_keeps_object_and_evidence_field_validation(review_request, template):
+    """Reject array roots, ambiguous objects, and citations with the wrong field type."""
+    _, request, _, output = review_request()
+    if template == "Intro.\n{}":
+        output["outputs"]["audit_findings"]["evidence_ids"] = "fetch:wrong"
+    body = json.dumps(output)
+    with pytest.raises(ValueError, match="invalid response object"):
+        model_client_module._response(template.format(body, body), Allocation(), request)
+
+
+def test_calibrated_review_admits_input_at_its_limit(review_request):
+    """Submit the configured output allowance even at the largest admitted review input."""
+    execution, _, _, _ = review_request()
+    limit = execution.call_budgets["review"]
+    execution, request, wire_limits, _ = review_request(input_bytes=limit.input_bytes)
+
+    result = execution._model(request, monotonic() + 10)
+
+    assert "audit_findings" in result.outputs
+    assert wire_limits == [limit.output_tokens]
+    assert execution.pool.summary().total.reserved.tokens == limit.tokens
+
+
+def test_calibrated_review_rejects_tenfold_input_before_provider(review_request):
+    """Reject an oversized request even when the node has enough cumulative budget."""
+    execution, _, _, _ = review_request()
+    limit = execution.call_budgets["review"]
+    # Serialized review input from the 2026-12-11 Ark calibration.
+    oversized_input = 10 * 10_182
+    execution, request, wire_limits, _ = review_request(
+        input_bytes=oversized_input, node_tokens=oversized_input + limit.output_tokens,
+    )
+
+    with pytest.raises(runner_module._BudgetExhausted):
+        execution._model(request, monotonic() + 10)
+
+    assert wire_limits == []
+    assert execution.pool.summary().total.reserved == Allocation()
+
+
+def test_calibrated_debate_repairs_invalid_citation_before_sealing(isolated, registry, mocked_transport):
+    """Allow one charged correction and retain only the speech with an authorized citation."""
+    install, _ = mocked_transport
+    (record,) = _records(("price", "DEMO", "close", 10, "USD"), frozenset({"bull_bear_debate"}))
+    attempts = []
+
+    def handler(req):
+        payload = json.loads(req.content)
+        attempts.append(payload["messages"])
+        return _completion(content={"claims": [{
+            "claim_id": "bull-price", "text": "Price evidence supports the thesis.",
+            "evidence_ids": ["missing" if len(attempts) == 1 else record.evidence_id],
+            "reversal_condition": "Revisit after earnings.",
+        }]})
+
+    client = install(handler, max_tokens=None)
+    client._call_budgets = model_client_module._call_budgets(replace(
+        client.snapshot, provider="custom", model="deepseek-v4-1-flash-261017",
+    ))
+    execution = runner_module._Execution(
+        load_definition("builtin/investment_committee"), VARIABLES, isolated, registry, None, None, client,
+        DEFAULT_BUDGET_PROFILE, DEFAULT_REFETCH_LIMITS, None, None, True, None, None,
+    )
+    request = ModelRequest(
+        node=execution.nodes["bull_bear_debate"], prompt="Bull case.", tools=frozenset(), inputs={},
+        side=DebateSide.BULL, round_number=1,
+        projection=EvidenceProjection(
+            snapshot_id="", version=0, as_of=execution.as_of, projection_hash="", records=(record,),
+        ),
+    )
+    response = execution._model(request, monotonic() + 10)
+
+    assert response.speech.claims[0].evidence_ids == (record.evidence_id,)
+    assert len(attempts) == response.used.requests == 2
+    assert attempts[1][:-1] == attempts[0]
+    assert "invalid" in attempts[1][-1]["content"]
+
+
 def test_report_can_correct_one_invalid_response_with_its_existing_budget(isolated, registry, mocked_transport):
     """The malformed first report still consumes a request before the valid retry."""
     install, _ = mocked_transport

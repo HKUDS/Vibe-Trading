@@ -168,6 +168,7 @@ class ModelRequest:
     opponent_claims: tuple[Claim, ...] = ()
     execute_tool: Callable[[str, dict], str | None] | None = field(default=None, repr=False, compare=False)
     collection_context: Callable[[], str | None] | None = field(default=None, repr=False, compare=False)
+    validate_speech: Callable[[DebateSpeech | None], None] | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

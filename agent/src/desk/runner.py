@@ -176,6 +176,8 @@ def _checked(text: CitedText, projection: EvidenceProjection) -> CitedText:
 
 
 def _claims(claims: tuple[Claim, ...], projection: EvidenceProjection) -> tuple[Claim, ...]:
+    if any(not isinstance(claim.claim_id, str) or not claim.claim_id.strip() for claim in claims):
+        raise ValueError("claim requires a non-empty ID")
     if len({claim.claim_id for claim in claims}) != len(claims):
         raise ValueError("duplicate claim ID")
     for claim in claims:
@@ -184,6 +186,25 @@ def _claims(claims: tuple[Claim, ...], projection: EvidenceProjection) -> tuple[
         _checked(CitedText(text=claim.text, evidence_ids=claim.evidence_ids), projection)
         _checked(CitedText(text=claim.reversal_condition, evidence_ids=claim.evidence_ids), projection)
     return claims
+
+
+def _validate_speech(speech: DebateSpeech | None, request: ModelRequest) -> None:
+    if speech is None:
+        raise ValueError("Missing speech")
+    _claims(speech.claims, request.projection)
+    for rebuttal in speech.rebuttals:
+        _checked(CitedText(text=rebuttal.text, evidence_ids=rebuttal.evidence_ids), request.projection)
+    if request.round_number == 1:
+        if not speech.claims or speech.rebuttals:
+            raise ValueError("Opening must contain claims and no rebuttals")
+    else:
+        targets = [reply.target_claim_id for reply in speech.rebuttals]
+        opponents = {claim.claim_id for claim in request.opponent_claims}
+        if (
+            speech.claims or speech.refetch or len(targets) != len(opponents)
+            or any(not isinstance(target, str) for target in targets) or set(targets) != opponents
+        ):
+            raise ValueError("Rebuttal must address each sealed opponent claim exactly once")
 
 
 def run_desk(
@@ -280,6 +301,10 @@ class _Execution:
         self.initial_fetch = initial_fetch
         self.refetch_fetch = refetch_fetch
         self.client = model_client
+        self.call_budgets = (
+            model_client._call_budgets
+            if isinstance(model_client, ProviderModelClient) and profile is DEFAULT_BUDGET_PROFILE else {}
+        )
         self.profile = replace(profile, run=_overlay(profile.run, definition.budget_override))
         started_at = datetime.now(timezone.utc)
         seconds = self.profile.run.seconds
@@ -526,7 +551,27 @@ class _Execution:
             NodeKind.DEBATE: self.profile.debate, NodeKind.REPORT: self.profile.report,
         }[node.kind]
         card = self.cards[node.node_id]
-        return _overlay(_overlay(base, card.default_budget if card else None), node.budget_override)
+        card_budget = card.default_budget if card else None
+        overrides = _overlay(card_budget or Allocation(), node.budget_override)
+        limit = _overlay(base, overrides)
+        if not self.call_budgets:
+            return limit
+        if node.kind is NodeKind.DEBATE:
+            rounds = [self.call_budgets["debate_opening"]]
+            if (node.parameters.rounds or DEFAULT_DEBATE_ROUNDS) == 2:
+                rounds.append(self.call_budgets["debate_rebuttal"])
+            seats = len(DebateSide)
+            return _overlay(replace(
+                base, tokens=seats * sum(item.speech_tokens for item in rounds),
+                requests=seats * sum(item.speech_requests for item in rounds),
+                seconds=sum(item.seconds or self.profile.debate_turn.seconds for item in rounds),
+            ), overrides)
+        call_budget = self.call_budgets.get(node.kind.value)
+        if call_budget is not None:
+            return _overlay(replace(
+                limit, tokens=call_budget.tokens * limit.requests, seconds=call_budget.seconds or limit.seconds,
+            ), overrides)
+        return limit
 
     def _bounded(self, call: Callable[[], _T], deadline: float, *, undispatched: Callable[[], None] | None = None) -> _T:
         future: Future[_T] = Future()
@@ -917,7 +962,8 @@ class _Execution:
         seat = next((seat for seat in node.parameters.seats if seat.side is side), None)
         mode = _mode(card, seat.mode if seat and seat.mode is not None else node.mode)
         tools = model_tools(node, card, mode, self.registry)
-        token_limit = self.profile.debate_turn.tokens if side is not None else None
+        # The calibrated request gate covers the complete preview plus sealed claims.
+        token_limit = self.profile.debate_turn.tokens if side is not None and not self.call_budgets else None
         live_bytes = None
         if token_limit is not None:
             opponent_bytes = len(json.dumps([asdict(claim) for claim in opponent_claims]).encode())
@@ -1016,9 +1062,24 @@ class _Execution:
         node = request.node
         limit = self._limit(node)
         turn = self.profile.debate_turn if request.side is not None else limit
+        shape = node.kind.value
+        if request.side is not None:
+            shape = "debate_opening" if request.round_number == 1 else "debate_rebuttal"
+        call_budget = self.call_budgets.get(shape)
+        submission_cap = None
+        if call_budget is not None:
+            submission_cap = call_budget.input_bytes + self.client._output_limit(call_budget.output_tokens)
+            if request.side is not None:
+                turn = Allocation(
+                    tokens=call_budget.speech_tokens, requests=call_budget.speech_requests,
+                    seconds=call_budget.seconds or turn.seconds,
+                )
         if turn.seconds is not None and request.side is not None:
             deadline = min(deadline, monotonic() + turn.seconds)
         turn_tokens = turn_requests = 0
+        if request.side is not None and isinstance(self.client, ProviderModelClient) and (turn.requests or 0) > 1:
+            pinned = request
+            request = replace(request, validate_speech=lambda speech: _validate_speech(speech, pinned))
         if request.tools & COMPUTE_TOOLS.keys():
             request = replace(
                 request, execute_tool=lambda name, args: self._compute_tool(request, deadline, name, args),
@@ -1033,6 +1094,9 @@ class _Execution:
                 if remaining <= 0:
                     raise TimeoutError
                 if (estimate.seconds or 0) > remaining:
+                    raise _BudgetExhausted
+                if submission_cap is not None and estimate.tokens > submission_cap:
+                    _LOG.info("Desk %s %s submission exceeds its input allowance", node.node_id, shape)
                     raise _BudgetExhausted
                 summary = self.pool.summary().by_node.get(node.node_id)
                 for name, charged in (("tokens", turn_tokens), ("requests", turn_requests)):
@@ -1106,7 +1170,9 @@ class _Execution:
                     # The collect branch is a budget for the full planning conversation.
                     cap = min(cap, DEFAULT_BUDGET_PROFILE.role.tokens)
                 max_output = max(1, cap // 4)
-                if request.side is not None and turn.tokens is not None:
+                if call_budget is not None:
+                    max_output = call_budget.output_tokens
+                elif request.side is not None and turn.tokens is not None:
                     # A speech has one submission, so give it the output room left by its pinned input.
                     max_output = max(1, turn.tokens - self.client._input_estimate(request))
                 return self._bounded(lambda: self.client.complete(
@@ -1238,9 +1304,13 @@ class _Execution:
             speech = self._model(request, deadline).speech
             if speech is None:
                 raise ValueError("Missing speech")
-            _claims(speech.claims, projection)
-            for rebuttal in speech.rebuttals:
-                _checked(CitedText(text=rebuttal.text, evidence_ids=rebuttal.evidence_ids), projection)
+            try:
+                _claims(speech.claims, projection)
+                for rebuttal in speech.rebuttals:
+                    _checked(CitedText(text=rebuttal.text, evidence_ids=rebuttal.evidence_ids), projection)
+            except ValueError as exc:
+                _LOG.info("Desk %s %s round %s validation failed: %s", node.node_id, side, round_number, exc)
+                raise
             return speech
 
         def refetch(requests, pinned):
@@ -1309,7 +1379,8 @@ class _Execution:
             synthesis = _checked(response.outputs["report_md"], projection)
         except (_BudgetExhausted, TimeoutError):
             gaps.append((node.node_id, NodeGap(reason="Report synthesis budget exhausted")))
-        except (KeyError, ValueError):
+        except (KeyError, ValueError) as exc:
+            _LOG.info("Desk report synthesis rejected (%s): %s", type(exc).__name__, exc)
             gaps.append((node.node_id, NodeGap(reason="Report synthesis was unavailable")))
         if synthesis is not None:
             sections.append(synthesis.markdown())

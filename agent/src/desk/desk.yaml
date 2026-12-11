@@ -6,3 +6,17 @@ families:
   专题研究: classic
 preview: true
 rollback_to_classic: false
+
+# Ark calibration 2026-12-11, docs/fleet/desk/reports/P8-RUNTIME-r2_calibration.json.
+# Output includes reasoning. Each ceiling is 1.5 times the largest measured output, rounded up.
+# Review, chair and report share the largest observed input allowance for bound artifacts.
+# Seconds apply to one debate speech or to the entire non-debate node.
+model_budgets:
+  custom:
+    deepseek-v4-1-flash-261017:
+      collect: {input_bytes: 41930, output_tokens: 1469}
+      debate_opening: {input_bytes: 25067, output_tokens: 15842, speech_requests: 2, seconds: 120}
+      debate_rebuttal: {input_bytes: 24254, output_tokens: 3963, speech_requests: 2, seconds: 120}
+      review: {input_bytes: 41930, output_tokens: 19614, seconds: 216}
+      chair: {input_bytes: 41930, output_tokens: 17876, seconds: 192}
+      report: {input_bytes: 41930, output_tokens: 9509}
