@@ -12,6 +12,8 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
+
 from src.kernel.contracts import LLMResponse, ToolCallRequest
 from src.swarm.models import SwarmAgentSpec, SwarmTask
 from src.session.thread import ThreadLog
@@ -513,3 +515,124 @@ def test_resume_still_requires_a_target_older_than_the_first_attempt(tmp_path, m
     result = run(tmp_path, Registry(), monkeypatch, second, prompt=prompt, resume=True)
     assert result.status == "incomplete"
     assert "research.md" in result.error
+
+
+def _note_registry(tmp_path, *, write_succeeds=True):
+    """A node registry whose read sees what its write and poll tools changed."""
+    from src.agent.tools import BaseTool, ToolRegistry
+
+    note = tmp_path / "note.md"
+    note.write_text("draft")
+    state = {"reads": 0, "polls": 0, "status": "running"}
+
+    class ReadNote(BaseTool):
+        name = "read_note"
+        is_readonly = True
+
+        def execute(self, **kwargs):
+            state["reads"] += 1
+            return json.dumps({"status": "ok", "content": note.read_text()})
+
+    class WriteNote(BaseTool):
+        name = "write_note"
+        is_readonly = False
+
+        def execute(self, **kwargs):
+            if not write_succeeds:
+                return json.dumps({"status": "error", "error": "disk full"})
+            note.write_text(kwargs["content"])
+            return json.dumps({"status": "ok"})
+
+    class SaveMemory(BaseTool):
+        name = "save_memory"
+        is_readonly = False
+        invalidates_readonly_cache = False
+
+        def execute(self, **kwargs):
+            return json.dumps({"status": "ok"})
+
+    class Poll(BaseTool):
+        name = "poll"
+        is_readonly = True
+        repeatable = True
+
+        def execute(self, **kwargs):
+            state["polls"] += 1
+            return json.dumps({"status": state["status"]})
+
+    registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
+    for tool in (ReadNote(), WriteNote(), SaveMemory(), Poll()):
+        registry.register(tool)
+    return registry, state
+
+
+def _results(tmp_path):
+    log = ThreadLog(node_thread(tmp_path, "analyst", "task"))
+    return {item.get("tool_call_id"): json.loads(item.get("content")) for item in log.read() if item.type == "tool_result"}
+
+
+def _call(call_id, name, **arguments):
+    return LLMResponse(tool_calls=[ToolCallRequest(call_id, name, arguments)], finish_reason="tool_calls")
+
+
+def test_a_node_read_after_its_own_rewrite_is_not_served_from_cache(tmp_path, monkeypatch):
+    """A successful write invalidates the node's read cache (#2550)."""
+    registry, state = _note_registry(tmp_path)
+    model = Provider([
+        _call("r1", "read_note"), _call("w1", "write_note", content="final"), _call("r2", "read_note"),
+        LLMResponse(content="Done.", finish_reason="stop"),
+    ])
+    assert run(tmp_path, registry, monkeypatch, model, successful_reads={}).status == "completed"
+    assert _results(tmp_path)["r2"] == {"status": "ok", "content": "final"}
+    assert state["reads"] == 2
+
+
+def test_a_rewrite_before_a_checkpoint_retry_invalidates_the_retried_read(tmp_path, monkeypatch):
+    """The cache survives a checkpoint retry, so the write must already have cleared it (#2550)."""
+    registry, state = _note_registry(tmp_path)
+    cached_reads = {}
+    first = Provider([_call("r1", "read_note"), _call("w1", "write_note", content="final"), fail_stream])
+    assert run(tmp_path, registry, monkeypatch, first, successful_reads=cached_reads).status == "failed"
+    second = Provider([_call("r2", "read_note"), LLMResponse(content="Done.", finish_reason="stop")])
+    result = run(tmp_path, registry, monkeypatch, second, resume=True, successful_reads=cached_reads)
+    assert result.status == "completed"
+    assert _results(tmp_path)["r2"] == {"status": "ok", "content": "final"}
+
+
+@pytest.mark.parametrize("mutation,write_succeeds", [("write_note", False), ("save_memory", True)])
+def test_a_failed_or_unrelated_mutation_keeps_node_read_reuse(tmp_path, monkeypatch, mutation, write_succeeds):
+    """Control: only a successful mutation that may touch the workspace invalidates reads."""
+    registry, state = _note_registry(tmp_path, write_succeeds=write_succeeds)
+    model = Provider([
+        _call("r1", "read_note"), _call("m1", mutation, content="final"), _call("r2", "read_note"),
+        LLMResponse(content="Done.", finish_reason="stop"),
+    ])
+    assert run(tmp_path, registry, monkeypatch, model, successful_reads={}).status == "completed"
+    assert _results(tmp_path)["r2"] == {"status": "ok", "content": "draft", "_vibe_repeat": True}
+    assert state["reads"] == 1
+
+
+def test_a_repeatable_poll_is_answered_fresh_in_a_node(tmp_path, monkeypatch):
+    """A background poll must reach its manager every time (#2553)."""
+    registry, state = _note_registry(tmp_path)
+
+    def finish_then_poll(_kwargs):
+        state["status"] = "completed"
+        return _call("p2", "poll", task_id="t1")
+
+    model = Provider([_call("p1", "poll", task_id="t1"), finish_then_poll, LLMResponse(content="Done.", finish_reason="stop")])
+    assert run(tmp_path, registry, monkeypatch, model, successful_reads={}).status == "completed"
+    results = _results(tmp_path)
+    assert results["p1"] == {"status": "running"}
+    assert results["p2"] == {"status": "completed"}
+    assert state["polls"] == 2
+
+
+def test_the_workspace_wrapper_forwards_the_cache_invalidation_policy(tmp_path):
+    """A wrapped remember must not report itself as invalidating reads (#2550)."""
+    from src.tools.remember_tool import RememberTool
+    from src.tools.spawn_agent_tool import _WorkspaceTool
+
+    assert RememberTool.invalidates_readonly_cache is False
+    wrapped = _WorkspaceTool(RememberTool(), tmp_path)
+    assert wrapped.invalidates_readonly_cache is False

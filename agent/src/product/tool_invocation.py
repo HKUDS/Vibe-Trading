@@ -188,10 +188,15 @@ class ToolInvocation:
                 }), 0
 
         cache = self.successful_reads
+        tool = self.env.registry.get(tool_name) if cache is not None else None
         key = None
         # The node cache outlives the ledger and cannot grant identity in a retry.
-        if readonly and cache is not None and tool_name != "search_symbol":
-            tool = self.env.registry.get(tool_name)
+        # A repeatable read (a background poll) is answered fresh every time
+        # unless it opted into restoring a prior result, as read_url does.
+        if (
+            readonly and cache is not None and tool_name != "search_symbol"
+            and (not getattr(tool, "repeatable", False) or getattr(tool, "replay_after_compaction", False))
+        ):
             bind_workspace = getattr(tool, "workspace_arguments", None)
             normalized, refusal = bind_workspace(effective_args) if bind_workspace else (effective_args, None)
             if refusal is None:
@@ -233,6 +238,13 @@ class ToolInvocation:
                     self.stop_on_unknown()
             elif key is not None and _is_tool_success(result):
                 cache[key] = redact_tool_result(result)
+        # Same rule as the run's replay cache: a successful mutation may have
+        # changed what any cached read would now return.
+        if (
+            cache and not readonly and getattr(tool, "invalidates_readonly_cache", True)
+            and _is_tool_success(result)
+        ):
+            cache.clear()
         return result, elapsed_ms
 
     def _is_undeclared_remote(self, tool_name: str) -> bool:

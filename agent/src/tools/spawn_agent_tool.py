@@ -257,6 +257,7 @@ class _WorkspaceTool(BaseTool):
         self.is_readonly = tool.is_readonly
         self.deterministic = tool.deterministic
         self.replay_after_compaction = tool.replay_after_compaction
+        self.invalidates_readonly_cache = tool.invalidates_readonly_cache
 
     def __getattr__(self, item: str) -> Any:
         if item in {"_tool", "_workspace"}:
