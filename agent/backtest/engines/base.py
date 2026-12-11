@@ -1307,6 +1307,14 @@ class BaseEngine(ABC):
         if dates.tz is not None:
             zones["artifacts/equity.csv"] = dates.tz
         serialized_zones = {path: serialize_calendar_timezone(tz) for path, tz in zones.items()}
+        # A replay of these artifacts must see the currency the source declared
+        # (#2534): an engine that books in a required currency refuses bars
+        # without one.
+        quote_currencies = {
+            f"artifacts/ohlcv_{code}.csv": frame.attrs["quote_currency"]
+            for code, frame in source_map.items()
+            if isinstance(frame.attrs.get("quote_currency"), str) and frame.attrs["quote_currency"]
+        }
         card_warnings = list(config.get("content_filter_warnings") or [])
         if frozen and requested and reference is None:
             card_warnings.append("No frozen benchmark prices were saved; the original benchmark is not verified.")
@@ -1336,6 +1344,7 @@ class BaseEngine(ABC):
                 path for path, zone in serialized_zones.items() if zone is None
             ],
             calendar_timezone_groups=saved_groups,
+            quote_currencies=quote_currencies or None,
             tool_traces=[
                 {
                     "tool": "backtest",

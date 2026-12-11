@@ -305,3 +305,42 @@ def test_composite_matches_the_standalone_engine(tmp_path, monkeypatch, mode):
             )
         )
     assert results[0] == results[1]
+
+
+def test_frozen_research_lab_replay_keeps_the_ars_declaration(tmp_path, monkeypatch):
+    """#2534: a frozen BYMA child trial restores the source's ARS quote
+    currency and reproduces the source run, instead of being refused for an
+    undeclared currency."""
+    from src.research_lab.execution import freeze_run, trial
+
+    frame = _frame("2024-06-03", "2024-06-28", 26000.0, 0.001)
+    config = _config(["YPFD.BA"], "2024-06-01", "2024-06-28", position_adjustment="hold")
+    _, ledger, _, run_dir = _run(tmp_path, monkeypatch, config, {"YPFD.BA": frame})
+    card = json.loads((run_dir / "run_card.json").read_text())
+    assert card["quote_currencies"] == {"artifacts/ohlcv_YPFD.BA.csv": "ARS"}
+
+    saved, manifest, _, _ = freeze_run(run_dir, tmp_path / "study")
+    entry = json.loads(manifest.read_text())["frames"]["YPFD.BA"]
+    assert entry["attrs"] == {"quote_currency": "ARS"}
+
+    measured = trial(tmp_path / "study", "replay", saved, manifest)
+    replay = measured["run_dir"]
+    for name in ("trades.csv", "equity.csv", "cash_ledger.csv"):
+        pd.testing.assert_frame_equal(
+            pd.read_csv(run_dir / "artifacts" / name),
+            pd.read_csv(f"{replay}/artifacts/{name}"),
+        )
+    assert len(ledger) == 2
+
+
+def test_frozen_input_quote_currency_must_be_a_currency_string():
+    """A frozen manifest's quote currency must be a non-empty string; other
+    attributes another writer declares are restored as written."""
+    from backtest.frozen import frame_attrs
+
+    assert frame_attrs({"attrs": {"quote_currency": "ARS"}}, "YPFD.BA") == {"quote_currency": "ARS"}
+    assert frame_attrs({"attrs": {"price_caliber": "qfq"}}, "AAPL.US") == {"price_caliber": "qfq"}
+    assert frame_attrs({}, "YPFD.BA") == {}
+    for bad in ({"quote_currency": 1}, {"quote_currency": ""}, ["ARS"]):
+        with pytest.raises(ValueError):
+            frame_attrs({"attrs": bad}, "YPFD.BA")

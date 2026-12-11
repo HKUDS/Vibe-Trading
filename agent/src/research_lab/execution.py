@@ -19,6 +19,7 @@ from backtest.frozen import (
     BENCHMARK_PRICE_ARTIFACT,
     BENCHMARK_PRICE_FILENAME,
     calendar_timezone,
+    frame_attrs,
     frozen_benchmark_entry,
     read_benchmark_prices,
     read_calendar_csv,
@@ -99,6 +100,9 @@ def freeze_run(
     timezones = card.get("calendar_timezones", {})
     if not isinstance(timezones, dict):
         raise ValueError("invalid calendar timezone metadata")
+    currencies = card.get("quote_currencies", {})
+    if not isinstance(currencies, dict):
+        raise ValueError("invalid quote currency metadata")
     config_hash = hashlib.sha256(config_bytes).hexdigest()
     if entries.get("config.json", {}).get("sha256") != config_hash:
         raise ValueError("source configuration changed since its completed backtest; rerun it before studying it")
@@ -156,6 +160,8 @@ def freeze_run(
         frames[symbol] = {"path": filename, "sha256": digest(snapshot / filename), "rows": len(frame)}
         if zone is not None:
             frames[symbol]["timezone"] = zone
+        if relative in currencies:
+            frames[symbol]["attrs"] = frame_attrs({"attrs": {"quote_currency": currencies[relative]}}, symbol)
     strategy_entry = entries.get("code/signal_engine.py")
     strategy_bytes = code.read_bytes()
     strategy_hash = hashlib.sha256(strategy_bytes).hexdigest()

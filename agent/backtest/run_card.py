@@ -179,6 +179,7 @@ def write_run_card(
     calendar_timezones: Mapping[str, str] | None = None,
     calendar_timezone_groups: Mapping[str, int] | None = None,
     unsupported_calendar_timezones: Sequence[str] | None = None,
+    quote_currencies: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Write JSON and Markdown run cards for a backtest run.
 
@@ -199,6 +200,7 @@ def write_run_card(
         calendar_timezones: Source timezones keyed by price or equity artifact path.
         calendar_timezone_groups: Instrument groups sharing the original timezone.
         unsupported_calendar_timezones: Artifacts whose timezone cannot be replayed.
+        quote_currencies: Declared quote currencies keyed by price artifact path.
 
     Returns:
         The run card payload written to ``run_card.json``.
@@ -234,6 +236,8 @@ def write_run_card(
         card["unsupported_calendar_timezones"] = list(unsupported_calendar_timezones)
     if calendar_timezones:
         card["calendar_timezones"] = dict(calendar_timezones)
+    if quote_currencies:
+        card["quote_currencies"] = dict(quote_currencies)
     if benchmark_input is not None:
         card["benchmark_input"] = dict(benchmark_input)
     if config.get("engine", "daily") == "daily":

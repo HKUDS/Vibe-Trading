@@ -169,6 +169,35 @@ def validate_calendar_groups(groups, codes):
     return groups
 
 
+def frame_attrs(entry: dict, code: str) -> dict:
+    """Return the frame metadata a frozen manifest entry restores.
+
+    Other writers of frozen manifests carry their own attributes (price
+    caliber, source), which are restored as written. A declared quote
+    currency must be a non-empty string, because an engine that books in a
+    required currency trusts it (#2534).
+
+    Args:
+        entry: A frame entry from a frozen manifest.
+        code: The entry's symbol, for error messages.
+
+    Returns:
+        The declared attributes, or an empty dict.
+
+    Raises:
+        ValueError: If the attributes are not a mapping, or the quote
+            currency is not a non-empty string.
+    """
+    attrs = entry.get("attrs", {})
+    if not isinstance(attrs, dict):
+        raise ValueError(f"frozen input declares invalid attributes: {code}")
+    if "quote_currency" in attrs and (
+        not isinstance(attrs["quote_currency"], str) or not attrs["quote_currency"]
+    ):
+        raise ValueError(f"frozen input declares an invalid quote currency: {code}")
+    return dict(attrs)
+
+
 def calendar_timezone(entry: dict, key: str = "timezone") -> str | None:
     """Return optional metadata, rejecting invalid declarations.
 
@@ -296,6 +325,6 @@ def load_frozen_frames(manifest_path: str, config: dict, *, roots: FileRoots) ->
         if not {"open", "high", "low", "close"}.issubset(frame.columns):
             raise ValueError(f"frozen input lacks OHLC fields: {code}")
         validate_ohlc(frame, strategy="raise", allow_nonpositive_prices=config.get("allow_nonpositive_prices", False))
-        frame.attrs.update(entry.get("attrs", {}))
+        frame.attrs.update(frame_attrs(entry, code))
         frames[code] = frame
     return frames, manifest
