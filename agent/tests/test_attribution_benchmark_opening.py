@@ -11,14 +11,15 @@ from backtest.loaders import local_loader
 from src.api.attribution_core import _build_attribution_payload
 
 
-@pytest.mark.parametrize(
-    ("benchmark", "warmup", "opening_return"),
-    [("REF.US", 0, 0.2), ("REF.US", 3, -0.2), (None, 0, 0.2)],
-    ids=["external", "external-after-warmup", "equal-weight"],
-)
-def test_factor_attribution_uses_the_saved_opening_benchmark_return(
-    tmp_path, monkeypatch, benchmark, warmup, opening_return
-):
+_CASH = 10_000
+
+
+def _run_backtest(tmp_path, monkeypatch, benchmark, warmup, opening_return):
+    """Run a real local backtest whose reference opens away from its first close.
+
+    Returns:
+        The run directory and its bar dates.
+    """
     monkeypatch.setenv("VIBE_TRADING_ALLOWED_RUN_ROOTS", str(tmp_path))
     dates = pd.bdate_range("2026-01-05", periods=70)
     closes = 100 * np.cumprod(1 + (np.arange(len(dates)) % 7 - 3) / 500)
@@ -53,7 +54,6 @@ def test_factor_attribution_uses_the_saved_opening_benchmark_return(
         "class SignalEngine:\n    def generate(self, data_map):\n"
         "        return {symbol: frame.close * 0 + 0.5 for symbol, frame in data_map.items()}\n"
     )
-    cash = 10_000
     (root / "config.json").write_text(
         json.dumps(
             {
@@ -63,13 +63,26 @@ def test_factor_attribution_uses_the_saved_opening_benchmark_return(
                 "start_date": str(dates[0].date()),
                 "end_date": str(dates[-1].date()),
                 "warmup_bars": warmup,
-                "initial_cash": cash,
+                "initial_cash": _CASH,
                 "slippage": 0,
                 "slippage_us": 0,
             }
         )
     )
     runner.main(root)
+    return root, dates
+
+
+@pytest.mark.parametrize(
+    ("benchmark", "warmup", "opening_return"),
+    [("REF.US", 0, 0.2), ("REF.US", 3, -0.2), (None, 0, 0.2)],
+    ids=["external", "external-after-warmup", "equal-weight"],
+)
+def test_factor_attribution_uses_the_saved_opening_benchmark_return(
+    tmp_path, monkeypatch, benchmark, warmup, opening_return
+):
+    cash = _CASH
+    root, dates = _run_backtest(tmp_path, monkeypatch, benchmark, warmup, opening_return)
 
     saved = pd.read_csv(root / "artifacts/equity.csv")
     assert saved["timestamp"].iloc[0] == str(dates[warmup].date())
@@ -118,3 +131,26 @@ def test_legacy_attribution_without_an_opening_return_keeps_the_first_close(
     points = _build_attribution_payload(tmp_path)["factor"]["cumulative"]
     assert points[0]["benchmark"] == 0.0
     assert points[-1]["benchmark"] == pytest.approx(121 / 110 - 1)
+
+
+@pytest.mark.parametrize(
+    ("warmup", "opening_return"), [(0, 0.2), (3, -0.2)], ids=["external", "external-after-warmup"]
+)
+def test_brinson_benchmark_return_includes_the_opening_bar(
+    tmp_path, monkeypatch, warmup, opening_return
+):
+    """#2547: the saved benchmark equity starts at the first close, so last /
+    first drops the reference's move from its first open to that close."""
+    root, _ = _run_backtest(tmp_path, monkeypatch, "REF.US", warmup, opening_return)
+
+    saved = pd.read_csv(root / "artifacts/equity.csv")
+    reported = pd.read_csv(root / "artifacts/metrics.csv")["benchmark_return"].iloc[0]
+    expected = saved["benchmark_equity"].iloc[-1] / _CASH - 1
+    assert reported == pytest.approx(expected, abs=1e-6)
+    brinson = _build_attribution_payload(root)["brinson"]
+    assert brinson is not None
+    assert brinson["mode"] == "asset_class"
+    assert brinson["benchmark_return"] == pytest.approx(expected, abs=1e-12)
+    assert brinson["active_return"] == pytest.approx(
+        brinson["portfolio_return"] - expected, abs=1e-12
+    )

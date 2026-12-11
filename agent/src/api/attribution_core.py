@@ -589,6 +589,8 @@ def _attribution_brinson_section(
     benchmark_equity_state: str,
     benchmark_equity: Optional[List[float]],
     notes: List[str],
+    *,
+    opening_return: float,
 ) -> Optional[Dict[str, Any]]:
     """Build the Brinson-Fachler section in symbol, asset_class, or fallback mode.
 
@@ -600,6 +602,8 @@ def _attribution_brinson_section(
         benchmark_equity_state: ``"ok"``, ``"missing"``, or ``"non_finite"``.
         benchmark_equity: Finite benchmark equity values when state is ``"ok"``.
         notes: Note accumulator; skip reasons are appended here.
+        opening_return: The benchmark's return over the first bar, before its
+            first saved equity mark (zero when the run did not record it).
 
     Returns:
         The Brinson section dict, or ``None`` with an explanatory note.
@@ -616,6 +620,7 @@ def _attribution_brinson_section(
     return _attribution_brinson_asset_class_mode(
         run_dir, benchmark_ticker, weights, portfolio_returns,
         benchmark_equity_state, benchmark_equity, notes,
+        opening_return=opening_return,
     )
 
 
@@ -670,13 +675,29 @@ def _attribution_brinson_asset_class_mode(
     benchmark_equity_state: str,
     benchmark_equity: Optional[List[float]],
     notes: List[str],
+    *,
+    opening_return: float,
 ) -> Optional[Dict[str, Any]]:
     """Asset-class Brinson against an explicit benchmark.
 
     Symbols are grouped by asset class; the benchmark is 100% in the benchmark
-    ticker's own class, whose return is the cumulative ``benchmark_equity``
-    return. Degrades to an invested/cash decomposition when class returns
-    cannot be resolved.
+    ticker's own class, whose return is the opening-bar return compounded with
+    the cumulative ``benchmark_equity`` return. Degrades to an invested/cash
+    decomposition when class returns cannot be resolved.
+
+    Args:
+        run_dir: Root directory of the run.
+        benchmark_ticker: Explicit benchmark ticker.
+        weights: Position weights by symbol.
+        portfolio_returns: Portfolio per-bar returns from ``equity.csv``.
+        benchmark_equity_state: ``"ok"``, ``"missing"``, or ``"non_finite"``.
+        benchmark_equity: Finite benchmark equity values when state is ``"ok"``.
+        notes: Note accumulator; skip reasons are appended here.
+        opening_return: The benchmark's return over the first bar, before its
+            first saved equity mark (zero when the run did not record it).
+
+    Returns:
+        The Brinson section dict, or ``None`` with an explanatory note.
     """
     from backtest.engines._market_hooks import _detect_market
 
@@ -689,7 +710,12 @@ def _attribution_brinson_asset_class_mode(
     if benchmark_equity[0] <= 0.0:
         notes.append("brinson attribution skipped: benchmark_equity starts at a non-positive value")
         return None
-    benchmark_cumulative = benchmark_equity[-1] / benchmark_equity[0] - 1.0
+    # The first saved mark is already at the first bar's close; the runner's
+    # benchmark return starts at that bar's open (#2547), as the factor
+    # section's series does.
+    benchmark_cumulative = (1.0 + opening_return) * (
+        benchmark_equity[-1] / benchmark_equity[0]
+    ) - 1.0
     benchmark_class = str(_detect_market(benchmark_ticker))
 
     class_weights: Dict[str, float] = {}
@@ -883,5 +909,6 @@ def _build_attribution_payload(run_dir: Path) -> Dict[str, Any]:
         benchmark_state,
         benchmark_equity,
         notes,
+        opening_return=opening_return,
     )
     return payload

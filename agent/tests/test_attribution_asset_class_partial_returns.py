@@ -22,7 +22,8 @@ def _write_ohlcv(run_dir: Path, symbol: str, first: float, last: float) -> None:
 
 def _run(run_dir: Path, notes: list[str]):
     return _attribution_brinson_asset_class_mode(
-        run_dir, "SPY.US", {"AAPL.US": 0.5, "MSFT.US": 0.5}, [0.0, 0.0], "ok", [100.0, 101.0], notes
+        run_dir, "SPY.US", {"AAPL.US": 0.5, "MSFT.US": 0.5}, [0.0, 0.0], "ok", [100.0, 101.0], notes,
+        opening_return=0.0,
     )
 
 
