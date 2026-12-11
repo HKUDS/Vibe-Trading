@@ -77,12 +77,16 @@ def test_retry_run_relaunches_failed_run_with_same_preset(tmp_path, monkeypatch,
     if stale:
         original.created_at = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
     store.create_run(original)
+    original_dir = store.run_dir(original.id)
+    before = {path.relative_to(original_dir): path.read_bytes() for path in original_dir.rglob("*") if path.is_file()}
 
     captured: dict[str, object] = {}
 
     def fake_start_run(self, preset_name, variables, **kwargs):
         captured["preset_name"] = preset_name
         captured["variables"] = variables
+        captured["retry_source_id"] = kwargs["retry_source_id"]
+        self._store.reap_stale_running_runs(exclude_run_id=kwargs["retry_source_id"])
         new = _make_run("r-retry", RunStatus.running)
         new.preset_name = preset_name
         self._store.create_run(new)
@@ -98,13 +102,13 @@ def test_retry_run_relaunches_failed_run_with_same_preset(tmp_path, monkeypatch,
     # Same preset + user_vars carried over from the original run.
     assert captured["preset_name"] == "demo"
     assert captured["variables"] == {"target": "AAPL.US"}
+    assert captured["retry_source_id"] == original.id
     # A fresh run id is returned, not the original.
     assert payload["run_id"] == "r-retry"
     assert payload["status"] == "running"
     assert store.load_run("r-retry").status == RunStatus.running
-    if stale:
-        assert store.load_run(original.id).status == RunStatus.failed
-        assert [event.type for event in store.read_events(original.id)] == ["run_reaped"]
+    assert store.load_run(original.id).status == original.status
+    assert {path.relative_to(original_dir): path.read_bytes() for path in original_dir.rglob("*") if path.is_file()} == before
 
 
 def test_retry_run_default_resume_passes_no_resume_from(tmp_path, monkeypatch):

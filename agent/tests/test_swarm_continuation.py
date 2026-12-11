@@ -252,17 +252,26 @@ def test_agent_tool_resumes_original_run_without_rerouting(tmp_path, monkeypatch
     prior = SwarmRun(
         id="original",
         preset_name="investment_committee",
-        status=RunStatus.failed,
+        status=RunStatus.running,
         user_vars={"target": "NVDA", "market": "US"},
-        tasks=[task],
+        tasks=[
+            task,
+            SwarmTask(
+                id="unfinished", agent_id="analyst", prompt_template="Finish analysis",
+                status=TaskStatus.in_progress,
+            ),
+        ],
         created_at="2026-11-13T00:00:00Z",
     )
     store.create_run(prior)
     TaskStore(store.run_dir(prior.id)).save_task(task)
+    original_dir = store.run_dir(prior.id)
+    before = {path.relative_to(original_dir): path.read_bytes() for path in original_dir.rglob("*") if path.is_file()}
     calls = []
 
     def start(runtime, preset, variables, **kwargs):
-        calls.append((preset, variables, kwargs["resume_from"].id))
+        resume_from = kwargs["resume_from"]
+        calls.append((preset, variables, resume_from.id, resume_from.status, kwargs["retry_source_id"]))
         next_run = prior.model_copy(update={"id": "resumed", "status": RunStatus.completed, "final_report": "Hold."})
         store.create_run(next_run)
         TaskStore(store.run_dir(next_run.id)).save_task(task)
@@ -270,10 +279,11 @@ def test_agent_tool_resumes_original_run_without_rerouting(tmp_path, monkeypatch
 
     monkeypatch.setattr("src.swarm.runtime.SwarmRuntime.start_run", start)
     result = json.loads(SwarmTool(policy=ToolPolicy.from_config(get_env_config())).execute(prompt="Continue the unfinished work", resume_run_id=prior.id))
-    assert calls == [("investment_committee", {"target": "NVDA", "market": "US"}, "original")]
+    assert calls == [("investment_committee", {"target": "NVDA", "market": "US"}, prior.id, RunStatus.failed, prior.id)]
     assert result["run_id"] == "resumed"
     assert result["final_report"] == "Hold."
     assert result["report_is_partial"] is False
+    assert {path.relative_to(original_dir): path.read_bytes() for path in original_dir.rglob("*") if path.is_file()} == before
 
 
 def test_fresh_final_response_supersedes_earlier_report_file(tmp_path, monkeypatch):

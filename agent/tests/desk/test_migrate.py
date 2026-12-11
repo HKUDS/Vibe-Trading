@@ -9,7 +9,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
-from shutil import copyfile
+from shutil import copyfile, copytree
 
 import pytest
 import yaml
@@ -461,7 +461,9 @@ def test_v1_receipt_rewrites_definition_once(runtime, legacy_receipt, source_pre
     upgraded = destination.read_bytes()
     state = json.loads(state_before)
     assert state["version"] == 2
-    receipt = state["presets"][digest]
+    key = f"source:{preset}" if source_present else digest
+    assert set(state["presets"]) == {key}
+    receipt = state["presets"][key]
     assert receipt["migration_version"] == 2 and receipt["committed"] is True
     assert receipt["output_hash"] == sha256(upgraded).hexdigest()
     assert receipt["result"]["node_ids"] == [list(pair) for pair in result.node_ids]
@@ -485,8 +487,10 @@ def test_retry_finishes_interrupted_node_id_upgrade(legacy_receipt, monkeypatch,
         return real_publish(path, data, replace_existing=replace_existing)
 
     def interrupt_commit(path, text):
-        if path == state_path and json.loads(text)["presets"][digest]["committed"]:
-            raise OSError("interrupted before committing the upgraded receipt")
+        if path == state_path:
+            receipt, = json.loads(text)["presets"].values()
+            if receipt["committed"]:
+                raise OSError("interrupted before committing the upgraded receipt")
         return real_write(path, text)
 
     with monkeypatch.context() as patch:
@@ -506,7 +510,7 @@ def test_retry_finishes_interrupted_node_id_upgrade(legacy_receipt, monkeypatch,
     recovered, = migrate.ensure_user_presets_migrated().presets
     assert recovered.status == "migrated" and recovered.upgraded_from_version == 1
     assert load_definition("user/valuation").revision == 2
-    committed = json.loads(state_path.read_bytes())["presets"][digest]
+    committed = json.loads(state_path.read_bytes())["presets"][f"source:{preset}"]
     assert committed["committed"] is True and "previous_output_hash" not in committed
 
 
@@ -522,6 +526,93 @@ def test_v1_receipt_does_not_replace_user_edits(legacy_receipt):
     assert "differs from the recorded migration output" in report.report_path.read_text(encoding="utf-8")
     assert destination.read_bytes() == edited
     assert state_path.read_bytes() == state_before
+
+
+def test_v1_receipt_does_not_upgrade_nodes_when_source_changed(legacy_receipt):
+    source, destination, state_path = legacy_receipt
+    source.write_bytes(source.read_bytes() + b"\n# Source edited.\n")
+    original_definition = destination.read_bytes()
+    original_state = state_path.read_bytes()
+
+    result, = migrate.ensure_user_presets_migrated().presets
+
+    assert result.status == "needs review" and result.definition_id == "user/valuation"
+    assert any("source bytes changed" in issue for issue in result.review)
+    assert destination.read_bytes() == original_definition
+    assert state_path.read_bytes() == original_state
+
+
+@pytest.mark.parametrize(
+    ("scenario", "finding"),
+    [
+        ("untouched", ""),
+        ("custom target", ""),
+        ("transitional", ""),
+        ("source edited", "source bytes changed"),
+        ("definition edited", "differs from the recorded migration output"),
+        ("nonportable ID", "nonportable ID"),
+    ],
+)
+def test_v2_content_receipt_binds_only_verified_source(runtime, valuation_preset, scenario, finding):
+    directory = runtime / "swarm" / "presets"
+    preset = _write(directory, "valuation", valuation_preset)
+    digest = sha256(preset.read_bytes()).hexdigest()
+    first, = migrate.ensure_user_presets_migrated().presets
+    target_dir = runtime / "desk" / "definitions"
+    destination = target_dir / "valuation.yaml"
+    state_path = target_dir.parent / "migration_state.json"
+    scan = migrate.ensure_user_presets_migrated
+    if scenario == "custom target":
+        target_dir = copytree(target_dir, runtime.parent / "import" / "definitions")
+        destination = target_dir / destination.name
+        state_path = Path(copyfile(state_path, target_dir.parent / state_path.name))
+
+        def scan():
+            return migrate.migrate_user_presets(directory, target_dir)
+
+    state = json.loads(state_path.read_bytes())
+    receipt, = state["presets"].values()
+    if scenario != "transitional":
+        del receipt["source_path"]
+        del receipt["source_hash"]
+    del receipt["revisions"]
+    state["presets"] = {digest: receipt}
+    if scenario == "source edited":
+        preset.write_bytes(preset.read_bytes() + b"\n# Edited preset.\n")
+    if scenario == "definition edited":
+        destination.write_bytes(destination.read_bytes() + b"\n# Edited definition.\n")
+    if scenario == "nonportable ID":
+        document = yaml.safe_load(destination.read_bytes())
+        document["definition_id"] = receipt["result"]["definition_id"] = "user/Valuation"
+        destination = destination.rename(target_dir / "Valuation.yaml")
+        destination.write_text(yaml.safe_dump(document), encoding="utf-8")
+        receipt["output_hash"] = sha256(destination.read_bytes()).hexdigest()
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    backup = Path(first.backup)
+    original = {path: path.read_bytes() for path in (preset, destination, state_path, backup)}
+
+    report = scan()
+    result, = report.presets
+
+    assert result.definition_id == receipt["result"]["definition_id"]
+    assert {path: path.read_bytes() for path in (preset, destination, backup)} == {
+        path: data for path, data in original.items() if path != state_path
+    }
+    assert list(target_dir.glob("*.yaml")) == [destination]
+    if finding:
+        assert result.status == "needs review"
+        assert finding in report.report_path.read_text(encoding="utf-8")
+        assert state_path.read_bytes() == original[state_path]
+    else:
+        assert result.status == "skipped" and not result.backup_missing
+        upgraded_state = state_path.read_bytes()
+        assert json.loads(upgraded_state)["presets"] == {
+            f"source:{preset}": {**receipt, "source_path": str(preset), "source_hash": digest, "revisions": [1]},
+        }
+        if scenario != "custom target":
+            assert load_definition(result.definition_id).revision == 1
+        assert scan().presets == report.presets
+        assert state_path.read_bytes() == upgraded_state
 
 
 def test_retry_recovers_definition_published_before_receipt_commits(runtime, valuation_preset, monkeypatch):

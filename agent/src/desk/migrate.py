@@ -142,7 +142,7 @@ def _settings(desk_dir: Path) -> tuple[float, int]:
     return value, byte_limit
 
 
-def _read_bounded_source(source: Path, limit: int, directory: int | None) -> bytes:
+def _read_bounded_source(source: Path, limit: int | None, directory: int | None) -> bytes:
     def signature(info: os.stat_result) -> tuple:
         return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
@@ -155,10 +155,10 @@ def _read_bounded_source(source: Path, limit: int, directory: int | None) -> byt
         opened = os.fstat(stream.fileno())
         if signature(before) != signature(opened):
             raise ValueError("Source changed while opening; retry after saving has finished.")
-        if opened.st_size > limit:
+        if limit is not None and opened.st_size > limit:
             raise ValueError(f"Source exceeds max_yaml_bytes ({limit}); no backup was written.")
-        data = stream.read(limit + 1)
-        if len(data) > limit:
+        data = stream.read() if limit is None else stream.read(limit + 1)
+        if limit is not None and len(data) > limit:
             raise ValueError(f"Source exceeds max_yaml_bytes ({limit}); no backup was written.")
         after = os.stat(name, dir_fd=directory, follow_symlinks=False)
         if signature(opened) != signature(os.fstat(stream.fileno())) or signature(opened) != signature(after):
@@ -166,7 +166,7 @@ def _read_bounded_source(source: Path, limit: int, directory: int | None) -> byt
     return data
 
 
-def _source_bytes(source: Path, limit: int) -> bytes:
+def _source_bytes(source: Path, limit: int | None) -> bytes:
     if os.open not in os.supports_dir_fd:
         if source.parent.is_symlink():
             raise ValueError("The source directory must not be a symbolic link.")
@@ -730,10 +730,33 @@ def _rewrite_legacy_ids(document: dict) -> dict[str, str]:
     return node_ids
 
 
+def _bind_legacy_receipt(
+    state_path: Path, state: dict, digest: str, receipt: dict, source: Path, data: bytes,
+) -> dict:
+    if sha256(data).hexdigest() != receipt["output_hash"]:
+        raise ValueError("Existing definition differs from the recorded migration output.")
+    document = _mapping(_bounded_yaml(data), "Saved Desk definition")
+    revision = document.get("revision")
+    if document.get("definition_id") != receipt["result"]["definition_id"] or type(revision) is not int or revision < 1:
+        raise ValueError("Existing definition does not match the recorded identity and revision.")
+    source_path = _source_key(source)
+    source_key = f"source:{source_path}"
+    bound = {
+        **receipt, "source_path": source_path, "source_hash": digest,
+        "committed": True, "revisions": sorted({*receipt.get("revisions", ()), revision}),
+    }
+    updated = {key: value for key, value in state.items() if key != digest}
+    updated[source_key] = bound
+    _write_state(state_path, updated)
+    del state[digest]
+    state[source_key] = bound
+    return bound
+
+
 def _upgrade_receipt(
-    digest: str, target_dir: Path, state_path: Path, state: dict, *, source: Path | None = None,
+    key: str, target_dir: Path, state_path: Path, state: dict, *, source: Path | None = None,
 ) -> PresetMigration | None:
-    receipt = state[digest]
+    receipt = state[key]
     old_hash = receipt.get("previous_output_hash")
     if receipt.get("migration_version", 1) == 1:
         old_hash = receipt["output_hash"]
@@ -750,7 +773,7 @@ def _upgrade_receipt(
                 raise ValueError("Existing definition is a symlink")
             if not destination.exists() and not receipt["committed"] and "previous_output_hash" not in receipt:
                 return None  # The original migration never published its definition.
-            data = destination.read_bytes()
+            data = _source_bytes(destination, None)
             output_hash = sha256(data).hexdigest()
             if "previous_output_hash" not in receipt or output_hash != receipt["output_hash"]:
                 if output_hash != old_hash:
@@ -765,15 +788,17 @@ def _upgrade_receipt(
                     **receipt, "result": asdict(success), "output_hash": sha256(rendered).hexdigest(),
                     "migration_version": _MIGRATION_VERSION, "committed": False, "previous_output_hash": old_hash,
                 }
-                if source is not None:
-                    receipt.update(source_path=_source_key(source), source_hash=digest)
-                _write_state(state_path, {**state, digest: receipt})
-                state[digest] = receipt
+                _write_state(state_path, {**state, key: receipt})
+                state[key] = receipt
                 _publish_file(destination, rendered, replace_existing=True)
+                data = rendered
             committed = {key: value for key, value in receipt.items() if key != "previous_output_hash"}
             committed["committed"] = True
-            _write_state(state_path, {**state, digest: committed})
-            state[digest] = committed
+            if source is not None:
+                committed = _bind_legacy_receipt(state_path, state, key, committed, source, data)
+            else:
+                _write_state(state_path, {**state, key: committed})
+                state[key] = committed
             return _saved_result(committed)
     except (OSError, ValueError, yaml.YAMLError) as exc:
         return replace(previous, status="needs review", upgraded_from_version=None, review=(
@@ -798,8 +823,9 @@ def _find_receipt(state: dict, source: Path, digest: str) -> tuple[str, dict | N
     legacy = state.get(digest)
     if legacy is not None and "source_path" not in legacy and legacy["result"]["source"] == source.name:
         return digest, legacy
-    if any("source_path" not in row and row["result"]["source"] == source.name for row in state.values()):
-        raise ValueError("STOP: legacy receipt has no source path and the source bytes changed. Verify the original source before rebinding its definition.")
+    for key, receipt in state.items():
+        if "source_path" not in receipt and receipt["result"]["source"] == source.name:
+            return key, receipt
     return f"source:{source_path}", None
 
 
@@ -870,17 +896,34 @@ def _one_file(
                     return replace(status, status="needs review", review=(
                         *status.review, "STOP: legacy receipt has a nonportable ID. Review its references before renaming.",
                     ))
+                legacy = not key.startswith("source:")
+                if legacy and receipt["result"]["source"] != source.name:
+                    return replace(status, status="needs review", review=(
+                        *status.review, "Legacy receipt source filename does not match the current file.",
+                    ))
+                if legacy and key != digest:
+                    return replace(status, status="needs review", review=(
+                        *status.review, "STOP: legacy receipt source bytes changed. Verify the original source before rebinding its definition.",
+                    ))
                 if receipt["committed"] and status.status in ("deleted_by_user", "failed"):
                     return status
-                upgraded = _upgrade_receipt(key, target_dir, state_path, state, source=source)
+                if legacy and _source_bytes(source, byte_limit) != data:
+                    return replace(status, status="needs review", review=(
+                        *status.review, "Source changed while verifying its legacy receipt.",
+                    ))
+                upgraded = _upgrade_receipt(key, target_dir, state_path, state, source=source if legacy else None)
                 if upgraded is not None:
                     return replace(upgraded, backup_missing=status.backup_missing)
-                if receipt["committed"] and receipt.get("source_hash", key) == digest:
-                    if "source_path" not in receipt:
-                        receipt = _commit(state_path, state, key, {
-                            **receipt, "source_path": _source_key(source), "source_hash": digest,
-                        })
+                if legacy:
+                    try:
+                        receipt = _bind_legacy_receipt(
+                            state_path, state, key, receipt, source, _source_bytes(destination, None),
+                        )
+                    except (OSError, ValueError, yaml.YAMLError) as exc:
+                        return replace(status, status="needs review", review=(*status.review, str(exc)))
                     return _receipt_status(receipt, destination)
+                if receipt["committed"] and receipt.get("source_hash", key) == digest:
+                    return status
                 if destination.is_file() and not destination.is_symlink():
                     current = _source_bytes(destination, max(byte_limit, _DEFAULT_MAX_YAML_BYTES))
                     output_hash = sha256(current).hexdigest()
@@ -994,7 +1037,10 @@ def _migrate(
         ]
         if upgrade_unseen:
             reported = {result.definition_id for result in results}
+            scanned_names = {path.name for path in paths}
             for digest, receipt in tuple(state.items()):
+                if not digest.startswith("source:") and receipt["result"]["source"] in scanned_names:
+                    continue  # A scanned legacy source must pass the identity check in _one_file.
                 if receipt["result"]["definition_id"] not in reported:
                     definition_id = receipt["result"]["definition_id"]
                     status = _receipt_status(receipt, _destination(target_dir, definition_id))

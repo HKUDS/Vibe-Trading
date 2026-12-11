@@ -603,7 +603,7 @@ class SwarmTool(BaseTool):
             try:
                 resume_from = store.load_run(resume_run_id)
                 if resume_from is not None:
-                    resume_from = store.reconcile_run(resume_from, write=True)
+                    resume_from = store.reconcile_run(resume_from, write=False)
             except (ValueError, OSError):
                 resume_from = None
             if resume_from is None or resume_from.status not in (RunStatus.failed, RunStatus.cancelled):
@@ -654,7 +654,7 @@ class SwarmTool(BaseTool):
                 variables,
                 live_callback=_live_callback if self._event_callback is not None else None,
                 include_shell_tools=self.include_shell_tools,
-                **({"resume_from": resume_from} if resume_from is not None else {}),
+                **({"resume_from": resume_from, "retry_source_id": resume_from.id} if resume_from is not None else {}),
                 **({"session_id": self._session_id} if self._session_id is not None else {}),
                 **({"record_usage": record_usage} if record_usage is not None else {}),
             )

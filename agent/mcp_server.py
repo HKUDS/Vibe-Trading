@@ -3322,9 +3322,8 @@ def retry_run(run_id: str, resume: bool = False) -> str:
     if loaded is None:
         return json.dumps({"status": "error", "error": f"Run {run_id} not found"}, ensure_ascii=False)
 
-    # Reconcile first so a zombie "running" run whose host died is demoted
-    # before we gate on status; only a genuinely active run blocks retry.
-    reconciled = store.reconcile_run(loaded, write=True)
+    # Project stale status for the retry gate without writing to the source.
+    reconciled = store.reconcile_run(loaded, write=False)
     if reconciled.status == RunStatus.running:
         return json.dumps(
             {"status": "error", "error": "Cannot retry a running run. Cancel or reap it first."},
@@ -3355,6 +3354,7 @@ def retry_run(run_id: str, resume: bool = False) -> str:
             reconciled.user_vars or {},
             include_shell_tools=policy.shell_tools_enabled,
             resume_from=reconciled if resume else None,
+            retry_source_id=run_id,
         )
     except FileNotFoundError as exc:
         return json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False)
