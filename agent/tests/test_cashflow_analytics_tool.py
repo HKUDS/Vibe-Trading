@@ -199,6 +199,31 @@ def test_invalid_input_returns_an_error_envelope(
     assert fragment in payload["error"]
 
 
+@pytest.mark.parametrize(("declared", "flow_currency"), [("USD", "EUR"), ("EUR", "EUR"), (None, "EUR")])
+def test_inline_and_file_flows_apply_the_same_currency_rule(
+    tmp_path: Path, declared: str | None, flow_currency: str
+) -> None:
+    """#2533: an inline EUR contribution may not be netted against USD valuations."""
+    valuations = [{"date": "2024-01-01", "value": 1000.0}, {"date": "2024-07-01", "value": 1200.0}]
+    flow = {"date": "2024-07-01", "amount": -100.0, "kind": "contribution", "currency": flow_currency}
+    path = tmp_path / "flows.csv"
+    path.write_text(f"date,amount,kind,currency\n2024-07-01,-100,contribution,{flow_currency}\n")
+    currency = {} if declared is None else {"currency": declared}
+    payloads = [
+        json.loads(CashFlowPerformanceTool().execute(valuations=valuations, flows=[flow], **currency)),
+        json.loads(CashFlowPerformanceTool().execute(valuations=valuations, flows_path=str(path), **currency)),
+    ]
+    for payload in payloads:
+        if declared not in (None, flow_currency):
+            assert payload["status"] == "error"
+            assert "does not match" in payload["error"]
+        else:
+            assert payload["status"] == "ok"
+            assert payload["inputs"]["currency"] == "EUR"
+            assert payload["summary"]["net_external_flow"] == pytest.approx(100.0)
+            assert payload["summary"]["time_weighted_return"] == pytest.approx(0.1)
+
+
 def test_transfer_into_the_portfolio_rejects_the_wrong_holder_sign() -> None:
     """A positive portfolio inflow is not accepted as a holder cash inflow."""
     payload = json.loads(

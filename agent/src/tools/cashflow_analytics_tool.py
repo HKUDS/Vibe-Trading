@@ -385,7 +385,7 @@ def _resolve_flows(kwargs: dict[str, Any]) -> CashFlowSeries | None:
             raise ValueError(f"flows[{index}] is missing {exc.args[0]!r}") from exc
         except ValueError as exc:
             raise ValueError(f"flows[{index}]: {exc}") from exc
-    return CashFlowSeries(tuple(records))
+    return CashFlowSeries(tuple(records), currency=currency)
 
 
 def _coerce_flow_timing(raw: Any) -> str:
