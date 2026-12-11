@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+from dataclasses import replace
 
 import pytest
 
@@ -15,7 +16,15 @@ from src.product.tool_policy import ToolPolicy
 from src.swarm import node, runtime
 from src.swarm.models import RunStatus, SwarmAgentSpec, SwarmTask
 from src.swarm.store import SwarmStore
+from src.tools import report_artifacts
 from src.tools.market_data_tool import MarketDataTool
+from src.tools.sec_filings_tool import SecFilingsTool
+from src.tools.stock_news_tool import StockNewsTool
+from src.tools.write_file_tool import WriteFileTool
+
+
+_SEC_RESULT = {"ok": True, "data": {"filings": [{"form": "10-K"}]}}
+_NEWS_RESULT = {"ok": False, "status": "error", "error": "本实验不提供新闻（无可证明的历史窗口）"}
 
 
 @pytest.fixture
@@ -37,14 +46,19 @@ def frozen(tmp_path, monkeypatch):
         }
 
     evidence = market_evidence(case, rows)
+    evidence["tools"].extend([
+        {"name": "get_sec_filings", "arguments": {"ticker": "AAPL.US"}, "result": _SEC_RESULT},
+        {"name": "get_stock_news", "arguments": {"code": "AAPL.US"}, "result": _NEWS_RESULT},
+    ])
     policy = ToolPolicy.from_config(get_env_config())
     envelope = {"case": case, "evidence": evidence}
     replay = _replay_tools(envelope, policy)
 
     def no_fetch(*args, **kwargs):
-        pytest.fail("A native market data tool reached execution")
+        pytest.fail("A native research tool reached execution")
 
-    monkeypatch.setattr(MarketDataTool, "execute", no_fetch)
+    for tool in (MarketDataTool, SecFilingsTool, StockNewsTool):
+        monkeypatch.setattr(tool, "execute", no_fetch)
     return case, node.FrozenTools(replay, _grounding(envelope), "Identical question"), policy
 
 
@@ -79,15 +93,21 @@ def _call(call_id, name, **arguments):
     return ToolCallRequest(id=call_id, name=name, arguments=arguments)
 
 
-def test_frozen_node_replays_exact_calls_and_rejects_removed_tools(tmp_path, monkeypatch, frozen):
+@pytest.mark.parametrize("declared", [False, True])
+def test_frozen_node_replays_exact_calls_and_rejects_removed_tools(tmp_path, monkeypatch, frozen, declared):
     case, bindings, policy = frozen
+    explicit = ("get_sec_filings", "get_stock_news")
+    bindings = replace(bindings, replay_grants={"research" if declared else "other-task": explicit})
     observed = []
+    events = []
     arguments = {"codes": ["AAPL.US"], "start_date": case["previous"], "end_date": case["day"]}
     responses = iter((
         LLMResponse(tool_calls=[_call("symbol", "search_symbol", query="AAPL.US")]),
         LLMResponse(tool_calls=[
             _call("valid", "get_market_data", **arguments),
             _call("outside", "get_market_data", **{**arguments, "start_date": "2025-01-01"}),
+            _call("sec", "get_sec_filings", ticker="AAPL.US"),
+            _call("news", "get_stock_news", code="AAPL.US"),
             _call("web", "read_url", url="https://invalid.invalid"),
             _call("bash", "bash", command="echo unwanted"),
             _call("factor", "factor_analysis"),
@@ -104,15 +124,18 @@ def test_frozen_node_replays_exact_calls_and_rejects_removed_tools(tmp_path, mon
             pass
 
     monkeypatch.setattr(node, "ChatLLM", lambda **kwargs: ScriptedLLM())
-    names = ["bash", "read_url", "get_market_data", "factor_analysis"]
+    names = ["bash", "read_url", "get_market_data", "get_stock_news", "factor_analysis"]
     spec = SwarmAgentSpec(id="analysis", role="Analyst", system_prompt="Research.", tools=names)
     task = SwarmTask(id="research", agent_id=spec.id, prompt_template="Analyse {target}.")
     result = node.run_node(
         spec, task, {"earlier": "Preceding analysis"}, {"target": "AAPL.US"}, tmp_path / "node-run",
-        include_shell_tools=True, frozen_tools=bindings, policy=policy,
+        event_callback=events.append, include_shell_tools=True, frozen_tools=bindings, policy=policy,
     )
     assert result.status == "completed"
-    assert {t["function"]["name"] for t in observed[0][1]} == {"search_symbol", "get_market_data"}
+    exposed = [t["function"]["name"] for t in observed[0][1]]
+    assert set(exposed) == {"search_symbol", "get_market_data"} | (set(explicit) if declared else set())
+    recorded, = [event for event in events if event.type == "worker_frozen_tools"]
+    assert (recorded.agent_id, recorded.task_id, recorded.data["tools"]) == (spec.id, task.id, exposed)
     first = next(item["content"] for item in observed[0][0] if item["role"] == "user")
     assert first.startswith(bindings.prompt + "\n\n")
     tool_results = {
@@ -123,6 +146,61 @@ def test_frozen_node_replays_exact_calls_and_rejects_removed_tools(tmp_path, mon
     assert "No frozen receipt" in tool_results["outside"]["error"]
     for absent in ("web", "bash", "factor"):
         assert tool_results[absent]["error"]
+    if declared:
+        assert tool_results["sec"] == _SEC_RESULT
+        assert tool_results["news"] == _NEWS_RESULT
+    else:
+        assert "not found" in tool_results["sec"]["error"]
+        assert "not found" in tool_results["news"]["error"]
+
+
+def test_frozen_worker_writes_markdown_and_pdf_without_global_download(tmp_path, monkeypatch, frozen):
+    _, bindings, policy = frozen
+    seeded_pdf = tmp_path / "existing.pdf"
+    seeded_pdf.write_bytes(b"%PDF- existing download")
+    existing = report_artifacts.publish_pdf(seeded_pdf)
+    reports = report_artifacts.reports_root()
+    before = {path.relative_to(reports): path.read_bytes() for path in reports.rglob("*") if path.is_file()}
+    before_ids = {entry.name for entry in reports.iterdir()}
+    content = "# Frozen report\n\nWorkspace evidence."
+    responses = iter((
+        LLMResponse(tool_calls=[_call("md", "write_file", path="report.md", content=content)]),
+        LLMResponse(tool_calls=[_call("pdf", "write_file", path="report.pdf", content=content)]),
+        LLMResponse(content="Completed the workspace report.", finish_reason="stop"),
+    ))
+    observed = []
+
+    class ScriptedLLM:
+        def stream_chat(self, messages, *, tools=None, **kwargs):
+            observed.append((list(messages), tools))
+            return next(responses)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(node, "ChatLLM", lambda **kwargs: ScriptedLLM())
+    spec = SwarmAgentSpec(id="reporter", role="Reporter", system_prompt="Report.", tools=["write_file"])
+    task = SwarmTask(id="report", agent_id=spec.id, prompt_template="Write the report.")
+    run_dir = tmp_path / "node-run"
+    result = node.run_node(spec, task, {}, {}, run_dir, frozen_tools=bindings, policy=policy)
+
+    assert result.status == "completed"
+    assert "Completed the workspace report." in result.summary
+    schema, = observed[0][1]
+    assert "download URL" not in schema["function"]["description"]
+    assert schema["function"]["parameters"] == WriteFileTool.parameters
+    payload = {item["tool_call_id"]: json.loads(item["content"]) for item in observed[-1][0] if item["role"] == "tool"}
+    workspace = node.agent_artifact_dir(run_dir, spec.id, task.id)
+    pdf = (workspace / "report.pdf").read_bytes()
+    assert (workspace / "report.md").read_text() == content
+    assert pdf.startswith(b"%PDF-") and pdf.rstrip().endswith(b"%%EOF")
+    assert set(result.artifact_paths) == {str((workspace / f"report.{ext}").relative_to(run_dir)) for ext in ("md", "pdf")}
+    assert payload["md"]["status"] == payload["pdf"]["status"] == "ok"
+    assert payload["pdf"]["bytes_written"] == len(pdf)
+    assert {"report_id", "download_url", "download_error"}.isdisjoint(payload["pdf"])
+    assert {entry.name for entry in reports.iterdir()} == before_ids
+    assert {path.relative_to(reports): path.read_bytes() for path in reports.rglob("*") if path.is_file()} == before
+    assert report_artifacts.report_path(existing["report_id"]).read_bytes() == seeded_pdf.read_bytes()
 
 
 def test_supplied_none_preserves_default_registry_and_user_input(tmp_path, monkeypatch, frozen):

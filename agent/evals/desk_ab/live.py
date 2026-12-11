@@ -22,7 +22,7 @@ from src.product.tool_policy import ToolPolicy
 from src.providers.chat import ChatLLM
 from src.providers.settings import resolve_config
 from src.swarm.models import RunStatus
-from src.swarm.node import FrozenTools
+from src.swarm.node import FrozenTools, _EXPLICIT_FROZEN_REPLAYS
 from src.swarm.presets import PRESETS_DIR, build_run_from_preset, resolve_preset_path
 from src.swarm.runtime import SwarmRuntime, _LAYER_DEADLINE_ERROR, cancel_indexed_run
 from src.swarm.store import SwarmStore
@@ -223,6 +223,19 @@ def _desk_registries(replay, policy):
     return capabilities, registry
 
 
+def _classic_replay_grants(case, preset, replay):
+    grants = case["classic_replay_tools"]
+    if not isinstance(grants, dict) or grants.keys() - {task.id for task in preset.tasks}:
+        raise ValueError("Classic replay grants must name tasks in the preregistered preset")
+    for task_id, names in grants.items():
+        if not isinstance(names, list) or any(
+            not isinstance(name, str) or name not in _EXPLICIT_FROZEN_REPLAYS or name not in replay
+            for name in names
+        ) or len(set(names)) != len(names):
+            raise ValueError(f"Invalid or unavailable Classic replay grant for {task_id}")
+    return {task_id: tuple(names) for task_id, names in grants.items()}
+
+
 def _grounding(snapshot):
     grounding = {}
     for key, fact in snapshot["evidence"]["facts"].items():
@@ -370,10 +383,11 @@ class LiveExperiment:
             preset = build_run_from_preset(case["preset"], case["variables"], validate_variables=True)
             if any(agent.model_name and agent.model_name != self.config.model for agent in preset.agents):
                 raise ValueError("Classic preset overrides the pinned experiment model")
+            grants = _classic_replay_grants(case, preset, replay)
             account = _RunAccount(meter, self.reservations[arm], self.identity, self.rates)
             run = self.classic.start_run(
                 case["preset"], case["variables"], record_usage=account.record,
-                frozen_tools=FrozenTools(replay, _grounding(snapshot), prompt),
+                frozen_tools=FrozenTools(replay, _grounding(snapshot), prompt, replay_grants=grants),
             )
             def cancel():
                 self.classic.cancel_run(run.id)

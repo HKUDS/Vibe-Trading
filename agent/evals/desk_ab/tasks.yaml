@@ -12,6 +12,8 @@ dates:
 tasks:
   equity_research:
     preset: equity_research_team
+    classic_replay_tools:
+      task-stock: [get_sec_filings]
     market_source: sina
     source_interval: 1D
     symbols: [AAPL.US, SPY.US]
@@ -25,6 +27,9 @@ tasks:
       aapl_vs_spy: {unit: pp, operation: relative_return, facts: [AAPL.US.close, AAPL.US.prior_close, SPY.US.close, SPY.US.prior_close], tolerance: "0.005"}
   investment_committee:
     preset: investment_committee
+    classic_replay_tools:
+      task-bull: [get_sec_filings, get_stock_news]
+      task-bear: [get_sec_filings, get_stock_news]
     market_source: sina
     source_interval: 1D
     symbols: [AAPL.US]
@@ -35,6 +40,7 @@ tasks:
       aapl_return: {unit: "%", operation: return, facts: [AAPL.US.close, AAPL.US.prior_close], tolerance: "0.005"}
   crypto_research:
     preset: crypto_research_lab
+    classic_replay_tools: {}
     market_source: okx
     source_interval: 1H
     symbols: [BTC-USDT, ETH-USDT]

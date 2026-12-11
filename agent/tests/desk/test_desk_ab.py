@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import random
 import re
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta
 from decimal import Decimal
@@ -425,7 +426,7 @@ def test_verified_tariff_required_and_cache_read_rate_loaded(tmp_path):
     assert _prices(prices, "provider", "model") == ("USD", {"input": "2", "cache_read": "0.25", "output": "4"})
 
 
-def test_real_entrypoints_send_the_same_first_question_bytes(tmp_path, monkeypatch):
+def test_real_entrypoints_send_the_same_first_question_bytes(tmp_path, monkeypatch, expanded_equity):
     from evals.desk_ab import live
     from evals.desk_ab.recompute import report_instruction
     from evals.desk_ab.run_arms import _run
@@ -445,10 +446,11 @@ def test_real_entrypoints_send_the_same_first_question_bytes(tmp_path, monkeypat
     monkeypatch.setattr(runtime, "_ensure_dotenv", lambda: None)
     monkeypatch.setattr(live, "resolve_config", lambda: resolve_config(environment=settings))
     monkeypatch.setattr(live, "_prices", lambda *args: ("USD", {"input": "1", "cache_read": "0.5", "output": "2"}))
-    case = load_plan()[0][0]
-    envelope = freeze(tmp_path, case, _fixture_evidence)
+    case, collect = expanded_equity
+    envelope = freeze(tmp_path, case, lambda _: collect(_sample_filing))
     prompt = report_instruction(case)
     observed = {"swarm": [], "desk": []}
+    classic_schemas = []
     judged = []
     usage = {"input_tokens": 31, "output_tokens": 19, "total_tokens": 50}
 
@@ -458,8 +460,9 @@ def test_real_entrypoints_send_the_same_first_question_bytes(tmp_path, monkeypat
         return content
 
     class ClassicTransport:
-        def stream_chat(self, messages, **kwargs):
+        def stream_chat(self, messages, *, tools=None, **kwargs):
             user(messages, "swarm")
+            classic_schemas.append(tuple(schema["function"]["name"] for schema in tools))
             return LLMResponse(content=_report("swarm", envelope), usage_metadata=usage, finish_reason="stop")
 
         def close(self):
@@ -502,6 +505,15 @@ def test_real_entrypoints_send_the_same_first_question_bytes(tmp_path, monkeypat
     assert observed["swarm"] and observed["desk"]
     assert set(observed["swarm"] + observed["desk"]) == {prompt.encode("utf-8")}
     assert case["question"].encode("utf-8") in observed["swarm"][0]
+    recorded = {
+        event.task_id: tuple(event.data["tools"])
+        for run in experiment.store.list_runs() for event in experiment.store.read_events(run.id)
+        if event.type == "worker_frozen_tools"
+    }
+    assert set(recorded) == {"task-macro", "task-sector", "task-stock", "task-aggregate"}
+    assert Counter(recorded.values()) == Counter(classic_schemas)
+    assert {task for task, tools in recorded.items() if "get_sec_filings" in tools} == {"task-stock"}
+    assert all("get_stock_news" not in tools for tools in recorded.values())
     assert all(row["tokens"] > 0 and Decimal(row["paid"]) > 0 for row in state["usage"])
     assert len(judged) == 2
     assert [row["job"] for row in state["usage"][-2:]] == list(JUDGES)
@@ -554,7 +566,8 @@ def test_full_price_pack_clips_and_pages_same_bytes_in_both_arm_registries(expan
     policy = ToolPolicy.from_config(get_env_config())
     replay = _replay_tools(envelope, policy)
     capabilities, desk = _desk_registries(replay, policy)
-    classic = _frozen_registry(capabilities, FrozenTools(replay, {}, "common input"))
+    classic = _frozen_registry(capabilities, FrozenTools(replay, {}, "common input"), "task-onchain")
+    assert {"get_sec_filings", "get_stock_news"}.isdisjoint(classic.tool_names)
     monkeypatch.setattr(MarketDataTool, "execute", lambda *a, **kw: pytest.fail("live bars must never execute"))
     assert len(envelope["evidence"]["prices"]["BTC-USDT"]["1D"]["rows"]) == 365
     assert len(envelope["evidence"]["prices"]["BTC-USDT"]["1H"]["rows"]) == 720
@@ -658,9 +671,9 @@ def expanded_equity():
             ]},
         }
 
-    def collect(read_html):
+    def collect(read_html, *, selected_case=case):
         return _collect(
-            case, _pack_settings(), daily, index,
+            selected_case, _pack_settings(), daily, index,
             lambda row, items: _primary_text(row, items, lambda url: read_html(row, items)),
         )
 
@@ -676,18 +689,29 @@ def _sample_filing(row, items):
     )
 
 
-def test_equity_documents_and_news_replay_same_bytes_without_live_tools(expanded_equity, tmp_path, monkeypatch):
+@pytest.mark.parametrize(("family", "task_id", "desk_id", "seat_mode"), [
+    ("equity_research", "task-stock", "stock", None),
+    ("investment_committee", "task-bull", "bull_bear_debate", "bull"),
+    ("investment_committee", "task-bear", "bull_bear_debate", "bear"),
+])
+def test_equity_documents_and_news_replay_same_bytes_without_live_tools(
+    expanded_equity, tmp_path, monkeypatch, family, task_id, desk_id, seat_mode,
+):
     """Replay the same scoped passages and news denial from both registries."""
-    from evals.desk_ab.live import _desk_registries, _replay_tools
+    from evals.desk_ab.live import _classic_replay_grants, _desk_registries, _replay_tools
     from src.config.accessor import get_env_config
     from src.config.limits import TOOL_RESULT_LIMIT
+    from src.desk.definitions import load_definition, load_role_card
+    from src.desk.nodes import model_tools
     from src.product.tool_policy import ToolPolicy
     from src.swarm.node import FrozenTools, _frozen_registry
+    from src.swarm.presets import build_run_from_preset
     from src.tools.sec_filings_tool import SecFilingsTool
     from src.tools.stock_news_tool import StockNewsTool
 
-    case, collect = expanded_equity
-    evidence = collect(_sample_filing)
+    _, collect = expanded_equity
+    case = next(case for case in load_plan()[0] if case["family"] == family)
+    evidence = collect(_sample_filing, selected_case=case)
     envelope = freeze(tmp_path, case, lambda _: evidence)
     assert set(evidence["prices"]) == {"AAPL.US", "SPY.US"}
     assert set(evidence["filings"]) == {"AAPL.US"}
@@ -697,7 +721,14 @@ def test_equity_documents_and_news_replay_same_bytes_without_live_tools(expanded
     policy = ToolPolicy.from_config(get_env_config())
     replay = _replay_tools(envelope, policy)
     capabilities, desk = _desk_registries(replay, policy)
-    classic = _frozen_registry(capabilities, FrozenTools(replay, {}, "same question"))
+    preset = build_run_from_preset(case["preset"], case["variables"], validate_variables=True)
+    grants = _classic_replay_grants(case, preset, replay)
+    classic = _frozen_registry(capabilities, FrozenTools(replay, {}, "same question", replay_grants=grants), task_id)
+    desk_node = next(node for node in load_definition(f"builtin/{case['preset']}").nodes if node.node_id == desk_id)
+    role = load_role_card(desk_node.role_ref.role_id)
+    mode = next(mode for mode in role.modes if mode.name == (seat_mode or desk_node.mode))
+    matched_tools = {"get_sec_filings", "get_stock_news"}
+    assert set(classic.tool_names) & matched_tools == model_tools(desk_node, role, mode, capabilities) & matched_tools
 
     def forbidden(*args, **kwargs):
         pytest.fail("A live research tool reached execution")
@@ -729,8 +760,11 @@ def test_equity_documents_and_news_replay_same_bytes_without_live_tools(expanded
         tool_result(envelope, "get_sec_filings", {**args, "item": "9"})
     with pytest.raises(KeyError, match="包外"):
         tool_result(envelope, "get_sec_filings", {**args, "accession_number": "0000320193-26-000011"})
-    news = both("get_stock_news", {"code": "AAPL.US"})
-    assert news == {"ok": False, "status": "error", "error": "本实验不提供新闻（无可证明的历史窗口）"}
+    if family == "investment_committee":
+        news = both("get_stock_news", {"code": "AAPL.US"})
+        assert news == {"ok": False, "status": "error", "error": "本实验不提供新闻（无可证明的历史窗口）"}
+    else:
+        assert "get_stock_news" not in classic.tool_names
 
 
 def test_equity_pack_refuses_unreadable_or_omitted_primary_text(expanded_equity, tmp_path):

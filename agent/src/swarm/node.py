@@ -6,7 +6,7 @@ import logging
 import threading
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, NamedTuple, Protocol
@@ -41,6 +41,7 @@ from src.tools.mcp import MCPRemoteTool
 from src.tools.redaction import redact_payload, redact_text
 from src.tools.spawn_agent_tool import _WorkspaceTool
 from src.tools.workspace_writes import WorkspaceWrites, workspace_write_receipt
+from src.tools.write_file_tool import WriteFileTool
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,9 @@ class _CancellationSignal(Protocol):
     def wait(self, timeout: float | None = None) -> bool: ...
 
 
+_EXPLICIT_FROZEN_REPLAYS = frozenset({"get_sec_filings", "get_stock_news"})
+
+
 @dataclass(frozen=True)
 class FrozenTools:
     """Run-local bindings supplied by the trusted frozen-evidence caller.
@@ -59,24 +63,30 @@ class FrozenTools:
         tools: Read-only replay tools keyed by their registered names.
         grounding: Dated market observations from the same evidence package.
         prompt: Common user input to place before the preset instructions.
+        replay_grants: Explicit SEC and news replay names keyed by Classic task ID.
     """
 
     tools: Mapping[str, BaseTool]
     grounding: dict[str, list[dict]]
     prompt: str
+    replay_grants: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
-def _frozen_registry(registry: ToolRegistry, bindings: FrozenTools) -> ToolRegistry:
+def _frozen_registry(registry: ToolRegistry, bindings: FrozenTools, task_id: str) -> ToolRegistry:
     frozen = ToolRegistry(policy=registry.policy)
-    names = registry.tool_names
-    if "get_market_data" in names:
-        # Frozen research workers can use the shared SEC text and receive the
-        # experiment's explicit news exclusion from its replay tool.
-        names.extend(name for name in ("get_sec_filings", "get_stock_news") if name in bindings.tools and name not in names)
+    grants = bindings.replay_grants.get(task_id, ())
+    if set(grants) - _EXPLICIT_FROZEN_REPLAYS or set(grants) - bindings.tools.keys():
+        raise ValueError(f"Invalid frozen replay grants for {task_id}")
+    names = [name for name in registry.tool_names if name not in _EXPLICIT_FROZEN_REPLAYS]
+    names.extend(grants)
     for name in names:
+        if registry.policy.denies(name):
+            continue
         if name == "write_file":
-            # Keep the existing workspace-confined report delivery tool.
-            frozen.register(registry.get(name))
+            writer = registry.get(name)
+            if not isinstance(writer, WriteFileTool):
+                raise ValueError("Invalid frozen write_file tool")
+            frozen.register(WriteFileTool(roots=writer.roots, publish_reports=False))
         elif name not in {"bash", "read_url"} and (tool := bindings.tools.get(name)) is not None:
             if tool.name != name or not tool.is_readonly:
                 raise ValueError(f"Invalid frozen tool binding: {name}")
@@ -946,7 +956,9 @@ def run_node(
         background_manager=background, background_scope=background.scope,
     )
     if frozen_tools is not None:
-        registry = _frozen_registry(registry, frozen_tools)
+        registry = _frozen_registry(registry, frozen_tools, task.id)
+        tool_names = registry.tool_names
+        emit("worker_frozen_tools", {"tools": tool_names})
     available = {name for name in tool_names if registry.get(name) is not None}
     for name in available:
         tool = registry.get(name)
