@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 from src.kernel.contracts import LLMResponse
 from src.providers.response import ProviderStreamError
+from src.providers.settings import resolve_config
 from src.swarm.models import SwarmAgentSpec, SwarmTask, WorkerResult
 import src.swarm.node as worker_mod
 from src.agent.tools import ToolRegistry
@@ -95,13 +96,14 @@ def _stream_error() -> ProviderStreamError:
     )
 
 
-def _run(monkeypatch, tmp_path: Path, llm: _FlakyChatLLM) -> WorkerResult:
+def _run(monkeypatch, tmp_path: Path, llm: _FlakyChatLLM, **kwargs) -> WorkerResult:
     """Run a tool-less worker against the given scripted LLM.
 
     Args:
         monkeypatch: pytest monkeypatch fixture (zeroes the retry sleep).
         tmp_path: Scratch run directory.
         llm: The scripted ChatLLM stub.
+        **kwargs: Optional worker provider and usage sink.
 
     Returns:
         The WorkerResult from ``run_node``.
@@ -119,27 +121,36 @@ def _run(monkeypatch, tmp_path: Path, llm: _FlakyChatLLM) -> WorkerResult:
     task = SwarmTask(id="t1", agent_id="analyst", prompt_template="Summarize.")
     with (
         patch.object(worker_mod, "build_swarm_registry", lambda *a, **k: ToolRegistry(policy=k["policy"])),
-        patch.object(worker_mod, "ChatLLM", llm),
+        patch.object(worker_mod, "ChatLLM", side_effect=llm) as client,
     ):
-        return run_node(
+        result = run_node(
             policy=ToolPolicy.from_config(get_env_config()),
             agent_spec=agent,
             task=task,
             upstream_summaries={},
             user_vars={},
             run_dir=tmp_path,
+            **kwargs,
         )
+        if "provider" in kwargs:
+            assert client.call_args.kwargs["snapshot"] is kwargs["provider"]
+        return result
 
 
 def test_single_stream_failure_is_retried_and_worker_succeeds(monkeypatch, tmp_path):
     """One ProviderStreamError then success → worker completes (2 calls)."""
-    llm = _FlakyChatLLM([_stream_error()], LLMResponse(content=FINAL_TEXT))
+    receipt = {"input_tokens": 4, "output_tokens": 1, "total_tokens": 5}
+    llm = _FlakyChatLLM([_stream_error()], LLMResponse(content=FINAL_TEXT, usage_metadata=receipt))
+    config = resolve_config(environment={"LANGCHAIN_PROVIDER": "openai", "LANGCHAIN_MODEL_NAME": "fixture"})
+    requests = []
 
-    result = _run(monkeypatch, tmp_path, llm)
+    result = _run(monkeypatch, tmp_path, llm, provider=config, record_usage=lambda _, raw: requests.append(raw))
 
     assert result.status == "completed"
     assert result.error is None
     assert llm.calls == 2
+    assert requests == [None, receipt]
+    assert result.token_source == "estimated"
 
 
 def test_double_stream_failure_fails_worker(monkeypatch, tmp_path):

@@ -91,16 +91,17 @@ class UsageMeter:
         self._wave = wave
         self._lock = Lock()
 
-    def reserve(self, maximum: int) -> int:
+    def reserve(self, maximum: int, *, run_id: str | None = None) -> int:
         """Reserve the maximum token charge for a scheduled job.
 
         Args:
             maximum: Conservative input plus maximum output, including reasoning.
+            run_id: Optional preallocated run ID to persist in the same reservation.
         Returns:
             Reservation ID scoped to the arm and case.
         Raises:
             BudgetStop: If the experiment or wave lacks capacity.
-            ValueError: If the reservation is invalid.
+            ValueError: If the reservation is invalid or its run ID is already bound.
         """
         if type(maximum) is not int or maximum <= 0:
             raise ValueError("A positive integer token reservation is required")
@@ -124,8 +125,17 @@ class UsageMeter:
                 _write(self._path, self._state)
                 raise BudgetStop(self._state["budget_stop"]["scope"])
             usage = self._state["usage"]
-            usage.append({"job": self._job, "wave": self._wave, "reserved": maximum})
-            _write(self._path, self._state)
+            row = {"job": self._job, "wave": self._wave, "reserved": maximum}
+            if run_id is not None:
+                if not run_id or any(other.get("run_id") == run_id for other in usage):
+                    raise ValueError("Run ID is empty or already reserved")
+                row["run_id"] = run_id
+            usage.append(row)
+            try:
+                _write(self._path, self._state)
+            except BaseException:
+                usage.pop()
+                raise
             return len(usage) - 1
 
     def settle(self, reservation: int, llm_usage: dict, *, paid: str, currency: str) -> None:
@@ -183,10 +193,11 @@ class UsageMeter:
             if (row["job"] != self._job or row.get("run_id", run_id) != run_id
                     or any(other is not row and other.get("run_id") == run_id for other in self._state["usage"])):
                 raise ValueError("Reservation belongs to another job or run")
-            if "run_id" not in row:
-                row["run_id"] = run_id
-                if cold_start_seconds is not None:
-                    row["cold_start_seconds"] = cold_start_seconds
+            updated = {**row, "run_id": run_id}
+            if cold_start_seconds is not None:
+                updated.setdefault("cold_start_seconds", cold_start_seconds)
+            if updated != row:
+                self._state["usage"][reservation] = updated
                 _write(self._path, self._state)
 
     def observe(self, reservation: int, llm_usage: dict, *, paid: str | None, currency: str,
@@ -253,8 +264,8 @@ def run_wave(root, cases, wave_limits, runner: ArmRunner, *, provider, model, cu
 
 def _run(root, cases, limits, runner, identity, wave, *, arms=ARMS, live_binding=None, recover=None, disclose=None):
     arms = tuple(arms)
-    if not arms or len(set(arms)) != len(arms) or set(arms) - set(ARMS):
-        raise ValueError("Select distinct arms from S, D1, D2 and A")
+    if not arms or len(set(arms)) != len(arms) or set(arms) - set(ARM_CHOICES):
+        raise ValueError("Select distinct arms from S, D1, D2, A and A=")
     path = root / "state.json"
     mode = "confirmed" if live_binding is not None else "dry-run"
     state = _read(path) if path.exists() else {
@@ -397,8 +408,6 @@ def _live_plan(cases, limits, arms):
 
 
 def _confirmed(root, cases, limits, wave, reservations, *, arms=ARMS, d1_worktree=None):
-    if "A=" in arms:
-        raise ValueError("A= requires a ruling on D2 delegation and role-scoped tools before dispatch")
     # Never start an arm until coverage for both dates and every case is verified.
     for case in cases:
         snapshot = read_snapshot(root, case)
@@ -431,10 +440,12 @@ def main() -> None:
     mode.add_argument("--confirmed", action="store_true", help="Request a real run")
     parser.add_argument("--wave", type=int)
     parser.add_argument("--wave-limit", type=int, help="Replace the named wave's cap in this planning view")
-    parser.add_argument("--arms", nargs="+", default=ARMS, help="Selected arms (S D1 D2 A A=), also comma-separated")
-    parser.add_argument("--d1-worktree", type=Path, help="Detached worktree at 46d1e0808 for confirmed D1")
+    parser.add_argument("--arms", nargs="+", help="Selected arms (S D1 D2 A A=), also comma-separated")
+    parser.add_argument("--d1-worktree", type=Path, help="Detached D1 worktree at 46d1e0808")
     args = parser.parse_args()
-    arms = tuple(arm.upper() for group in args.arms for arm in group.split(","))
+    arms = tuple(arm.upper() for group in args.arms for arm in group.split(",")) if args.arms else (
+        ARMS if args.confirmed else ARM_CHOICES
+    )
     if not arms or len(set(arms)) != len(arms) or set(arms) - set(ARM_CHOICES):
         parser.error("--arms requires distinct IDs from S D1 D2 A A=")
     cases, limits = load_plan()
@@ -456,15 +467,22 @@ def main() -> None:
             if state["status"] not in {"complete", "wave_complete"}:
                 raise SystemExit(2)
             return
+        from .live import plan_disclosure
+
+        selected = [case for case in cases if args.wave in (None, case["wave"])]
+        disclosure = plan_disclosure(run_path(args.run_id), selected, arms, reservations, args.d1_worktree)
     except (OSError, KeyError, TypeError, ValueError) as exc:
         parser.exit(2, f"STOP: {exc}\n")
     print(_json({
         "mode": "dry-run", "arms": list(arms), "root": str(run_path(args.run_id)), "global_token_limit": GLOBAL_TOKEN_LIMIT,
-        "wave_limits": limits, "cases": [case["id"] for case in cases if args.wave in (None, case["wave"])],
+        "wave_limits": limits, "cases": [case["id"] for case in selected],
         "reservation_per_run": reservations, "waves": waves, "total_planned_tokens": total,
-        **({"blocked_arms": {"A=": "Requires a ruling on delegation and role-scoped tools"}} if "A=" in arms else {}),
+        "disclosure": disclosure,
     }))
 
 
 if __name__ == "__main__":
-    main()
+    # Live runners import ArmResult and accounting exceptions from the package module.
+    from .run_arms import main as run_main
+
+    run_main()

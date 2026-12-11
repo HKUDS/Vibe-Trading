@@ -66,19 +66,28 @@ def test_blind_renderer_normalizes_supported_styles_without_removing_claims():
     )
 
 
-def test_pair_arm_is_listed_and_confirmed_dispatch_stops(experiment, monkeypatch, capsys):
+def test_pair_arm_is_listed_and_requires_registered_coverage(experiment, monkeypatch, capsys):
     root, _ = experiment
     monkeypatch.setattr("sys.argv", ["run_arms", root.name, "--arms", "A=,D2"])
     main()
     plan = json.loads(capsys.readouterr().out)
     assert plan["arms"] == ["A=", "D2"]
     assert plan["reservation_per_run"]["A="] == plan["reservation_per_run"]["D2"]
-    assert "A=" in plan["blocked_arms"]
+    for case in plan["disclosure"].values():
+        rows = case["arms"]
+        assert rows["A="]["pairing"] == "A= 等于 D2 去掉委派"
+        assert rows["A="]["actual_token_ceiling"] == rows["D2"]["actual_token_ceiling"]
+        assert rows["A="]["report_reserve_tokens"] == rows["D2"]["report_reserve_tokens"]
+        d2_tools = {name for names in rows["D2"]["tools"].values() for name in names}
+        lead = set(rows["D2"]["tools"]["lead"])
+        expected = d2_tools - {"delegate", "read_evidence", "read_file", "load_skill"}
+        expected |= lead & {"read_file", "load_skill"}
+        assert set(rows["A="]["tools"]["solo"]) == expected
     monkeypatch.setattr("sys.argv", ["run_arms", root.name, "--arms", "A=", "--confirmed", "--wave", "1"])
     with pytest.raises(SystemExit) as error:
         main()
     assert error.value.code == 2
-    assert "A= requires a ruling" in capsys.readouterr().err
+    assert "requires public-market coverage" in capsys.readouterr().err
     assert not (root / "state.json").is_file()
 
 

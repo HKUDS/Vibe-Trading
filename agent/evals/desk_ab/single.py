@@ -13,9 +13,11 @@ from src.agent.tools import ToolRegistry
 from src.config.accessor import get_env_config
 from src.desk.contracts import Allocation
 from src.desk.evidence_capture import EvidenceCapture, _ReadEvidenceTool, capture_registry
-from src.desk.lead import _CONFIG, _EVIDENCE_GUIDE, _LEAD_CONFIG, _READ_GUIDE, _ledger, _limit
+from src.desk.lead import _CONFIG, _EVIDENCE_GUIDE, _READ_GUIDE, _WORKSPACES, _ledger, _limit
+from src.desk.lead_compute import ComputeTool
 from src.desk.lead_budget import DeskModel, RunAccounting
 from src.desk.markdown import render_markdown, verify_markdown
+from src.desk.nodes import COMPUTE_TOOL_NAME, _RESEARCH_MODULES
 from src.product.identity.ledger import agent_authored_request
 from src.product.resources.memory import WorkspaceMemory
 from src.providers.response import usage_metadata
@@ -23,11 +25,12 @@ from src.swarm.node import NodeStop
 from src.tools.background_tools import BackgroundScope, get_background_manager
 from src.tools.redaction import redact_text
 
+from .live import _desk_limits, _desk_tool_surface
 from .run_arms import ArmResult
 from .snapshot import _json
 
 
-def run_single(root, playbook, budget, frozen, snapshot, policy, account, *, started):
+def run_single(root, playbook, budget, frozen, snapshot, policy, account, *, started, paired=False):
     """Run the complete research manual in one sandboxed agent.
 
     Args:
@@ -39,6 +42,7 @@ def run_single(root, playbook, budget, frozen, snapshot, policy, account, *, sta
         policy: Operator tool restrictions.
         account: Parent's persisted usage account.
         started: Monotonic start of arm preparation.
+        paired: Whether to match D2’s data tools, file scope and report reserve.
 
     Returns:
         Verified Markdown, final verdict and zero subagents.
@@ -46,23 +50,18 @@ def run_single(root, playbook, budget, frozen, snapshot, policy, account, *, sta
     config = yaml.safe_load(_CONFIG.read_text(encoding="utf-8"))
     directory = Path(mkdtemp(prefix="a-", dir=root))
     account.meter.bind_run(account.reservation, directory.name)
-    work = directory / "workspace"
-    work.mkdir()
+    work = directory / _WORKSPACES / "lead" if paired else directory / "workspace"
+    work.mkdir(parents=True)
     grants = {"lead": True}
     capture = EvidenceCapture(_ledger(directory, frozen.as_of, grants), grants)
-    lead_config = yaml.safe_load(_LEAD_CONFIG.read_text(encoding="utf-8"))
-    limits = lead_config["actual_token_limits"]["frozen"]
-    accounting = RunAccounting(
-        budget, limits.get(playbook.definition_id, limits["default"]),
-        report_tokens=lead_config["report_reserve_tokens"],
-    )
+    _, ceiling, report_reserve = _desk_limits(playbook.definition_id, paired)
+    accounting = RunAccounting(budget, ceiling, report_tokens=report_reserve)
     cancelled = Event()
     account.bind_cancel(cancelled.set)
     stop = NodeStop(cancelled, max(0, accounting.deadline - monotonic()))
-    limit = _limit(
-        Allocation(tokens=accounting.research_tokens, requests=budget.profile.run.requests),
-        Allocation(tokens=budget.profile.report.tokens),
-    )
+    limit = Allocation(tokens=accounting.research_tokens, requests=budget.profile.run.requests)
+    if not paired:
+        limit = _limit(limit, Allocation(tokens=budget.profile.report.tokens))
     output = config["model_budgets"].get(snapshot.provider, {}).get(snapshot.model, {}).get(
         "report", {},
     ).get("output_tokens", config["default_model_budgets"]["report"]["output_tokens"])
@@ -93,20 +92,35 @@ def run_single(root, playbook, budget, frozen, snapshot, policy, account, *, sta
         accept_presentation=lambda fields: capture.record_presentation("lead", fields),
         final_instructions=report_instructions,
     )
-    base = ToolRegistry(policy=policy)
-    for tool in frozen.tools.values():
-        base.register(tool)
-    names = set(frozen.tools)
+    if paired:
+        base, _, names = _desk_tool_surface(playbook, frozen.tools, policy)
+    else:
+        base = ToolRegistry(policy=policy)
+        for tool in frozen.tools.values():
+            base.register(tool)
+        names = set(frozen.tools)
     registry = capture_registry(
-        base, work, names, owner="lead", capture=capture, frozen=frozen, observations=names - {"search_symbol"},
+        base, work, names - {COMPUTE_TOOL_NAME}, owner="lead", capture=capture, frozen=frozen,
+        observations=set(_RESEARCH_MODULES) if paired else names - {"search_symbol"},
+        read_root=directory if paired else None,
         stopped=stop.is_set, tools_blocked=model.tools_blocked,
     )
-    if not policy.denies("read_evidence"):
+    if COMPUTE_TOOL_NAME in names:
+        registry.register(ComputeTool(
+            base.get(COMPUTE_TOOL_NAME), work, owner="lead", capture=capture, registry=base,
+            stopped=stop.is_set, tools_blocked=model.tools_blocked,
+        ))
+    if not paired and not policy.denies("read_evidence"):
         registry.register(_ReadEvidenceTool("lead", capture, lambda: stop.is_set() or model.tools_blocked()))
+    evidence_instructions = (
+        "Use evidence returned by your own tools. Use read_file for run-local files referenced by tool results. "
+        "If a result contains next_offset, follow its pagination before reporting a coverage gap."
+        if paired else _READ_GUIDE
+    )
     system = (
         "You are a solo researcher. Work through all required steps yourself and use the available evidence tools. "
         "Follow the same recommended order and cover both sides of each debate. Explain evidence gaps. "
-        f"{_READ_GUIDE}\n\nAs of: {frozen.as_of.isoformat()}.\n{report_instructions}\n\n"
+        f"{evidence_instructions}\n\nAs of: {frozen.as_of.isoformat()}.\n{report_instructions}\n\n"
         f"Playbook:\n{_json(asdict(playbook))}"
     )
     runtime = AgentRuntime(

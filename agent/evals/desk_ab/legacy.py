@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import io
 import json
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
-from tempfile import mkdtemp
+from tempfile import TemporaryDirectory, mkdtemp
 
 from .run_arms import ArmResult
 from .snapshot import _json, _read, _write
@@ -73,23 +75,24 @@ finally:
         })
 """
 
-_DISCLOSE = _ARCHIVE_INIT + """
+_DISCLOSE_ROWS = """
 from dataclasses import asdict
-from evals.desk_ab.live import _desk_registries, _replay_tools
+from evals.desk_ab.live import _desk_registries, _replay_tools, _research_tools
 from src.desk.contracts import DEFAULT_BUDGET_PROFILE, NodeKind
 from src.desk.definitions import load_definition, load_role_card
 from src.desk.model_client import _actual_token_ceiling
 from src.desk.nodes import COMPUTE_TOOLS, _RESEARCH_MODULES, model_tools
 from src.desk.runner import _mode, _overlay
 
-request = envelope["binding"]
-live = pinned_live(Path(sys.argv[2]), request)
 rows = {}
 for snapshot in envelope["snapshots"]:
     case = snapshot["case"]
     definition = load_definition("builtin/" + case["preset"])
-    replay = _replay_tools(snapshot, live.policy)
-    registry, model_registry = _desk_registries(replay, live.policy)
+    if "replay_names" in snapshot:
+        replay = {tool.name: tool for tool in _research_tools(policy) if tool.name in snapshot["replay_names"]}
+    else:
+        replay = _replay_tools(snapshot, policy)
+    registry, model_registry = _desk_registries(replay, policy)
     profile = DEFAULT_BUDGET_PROFILE
     allocation = _overlay(profile.run, definition.budget_override)
     limit = _actual_token_ceiling(frozen=True)
@@ -118,6 +121,62 @@ for snapshot in envelope["snapshots"]:
     }
 print(json.dumps(rows))
 """
+
+
+_DISCLOSE = _ARCHIVE_INIT + """
+request = envelope["binding"]
+policy = pinned_live(Path(sys.argv[2]), request).policy
+""" + _DISCLOSE_ROWS
+
+_PLAN = """
+import json
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path.cwd() / "agent"))
+from src.config.accessor import get_env_config
+from src.product.tool_policy import ToolPolicy
+
+envelope = json.load(sys.stdin)
+request = envelope["binding"]
+policy = ToolPolicy.from_config(get_env_config())
+""" + _DISCLOSE_ROWS
+
+
+def plan_d1(worktree, cases, maximum):
+    """Read the archived D1 scopes without resolving credentials or launching a run.
+
+    Args:
+        worktree: Optional clean detached checkout of the pinned archive.
+        cases: Planned cases with the names of applicable frozen tools.
+        maximum: Experiment token reservation for D1.
+
+    Returns:
+        Tool and budget disclosure keyed by case ID.
+
+    Raises:
+        ValueError: If the pinned archive cannot supply a disclosure.
+    """
+    def read_plan(directory):
+        result = subprocess.run(
+            [sys.executable, "-IB", "-c", _PLAN], cwd=directory, text=True, capture_output=True, check=False,
+            input=_json({"binding": {"maximum": maximum}, "snapshots": cases}),
+        )
+        if result.returncode:
+            raise ValueError("D1 archive could not disclose the planned tools and budget")
+        return json.loads(result.stdout)
+
+    if worktree is not None:
+        return read_plan(verify_d1_worktree(worktree))
+    packed = subprocess.run(
+        ["git", "--no-lazy-fetch", "archive", REVISION, "agent/src", "agent/evals"],
+        cwd=Path(__file__).resolve().parents[3], capture_output=True, check=False,
+    )
+    if packed.returncode:
+        raise ValueError(f"D1 dry-run requires the local archive {REVISION}")
+    with TemporaryDirectory(prefix="desk-ab-plan-") as directory:
+        with tarfile.open(fileobj=io.BytesIO(packed.stdout)) as archive:
+            archive.extractall(directory, filter="data")
+        return read_plan(directory)
 
 
 def _request(live):

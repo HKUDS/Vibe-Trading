@@ -28,8 +28,9 @@ from src.product.tool_policy import ToolPolicy
 from src.product.tool_results import _is_tool_success, _looks_like_tool_call_syntax, parse_tool_payload
 from src.product.usage import _normalize_llm_usage
 from src.providers.chat import ChatLLM
-from src.providers.response import ProviderStreamError
 from src.providers.content_filter import MAX_CONSECUTIVE_CONTENT_FILTER_SKIPS
+from src.providers.response import ProviderStreamError
+from src.providers.settings import ProviderConfig
 from src.session.replay import STOPPED_TURN_NOTES, replay, replay_with_seqs
 from src.session.thread import ThreadLog
 from src.session.thread_schema import ThreadItemError
@@ -453,8 +454,8 @@ class NodeModel:
         llm: Provider client used for chat requests.
         stop: Node cancellation signal and deadline.
         emit: Callback accepting an event kind and payload.
-        record_usage: Optional callback accepting a usage measurement and raw or estimated token
-            counts.
+        record_usage: Optional callback accepting a usage measurement and a provider receipt.
+            None in the receipt slot marks an attempt of unknown usage.
     """
 
     def __init__(self, llm, stop: NodeStop, emit, record_usage):
@@ -491,10 +492,7 @@ class NodeModel:
         measure = _measure_usage(messages, response)
         self.measures.append(measure)
         if self.record_usage is not None:
-            raw = response.usage_metadata if measure.token_source == "provider" else {
-                "input_tokens": measure.input_tokens, "output_tokens": measure.output_tokens,
-            }
-            self.record_usage(measure, raw)
+            self.record_usage(measure, response.usage_metadata)
 
     def stream_chat(self, messages, *, timeout, idle_timeout_s, on_text_chunk, **kwargs):
         """Stream a provider request and record its text, usage, and filter state.
@@ -540,8 +538,14 @@ class NodeModel:
                     "iteration": self.iteration, "usage": exc.usage_metadata, "status": "failed_stream",
                 })
                 raise
+            except Exception:
+                if self.record_usage is not None:
+                    self.record_usage(None, None)
+                raise
         if not self.stop.is_set() or _normalize_llm_usage(result.usage_metadata):
             self.account(messages, result)
+        elif self.record_usage is not None:
+            self.record_usage(None, result.usage_metadata)
         if result.content:
             self.last_content = result.content
         if result.content_filter_triggered:
@@ -565,7 +569,12 @@ class NodeModel:
         Returns:
             Provider response.
         """
-        response = self.llm.chat(messages, **kwargs)
+        try:
+            response = self.llm.chat(messages, **kwargs)
+        except Exception:
+            if self.record_usage is not None:
+                self.record_usage(None, None)
+            raise
         self.account(messages, response)
         return response
 
@@ -910,6 +919,7 @@ def run_node(
     successful_reads: dict[tuple[str, str], str] | None = None,
     frozen_tools: FrozenTools | None = None,
     capture_evidence: _CaptureEvidence | None = None,
+    provider: ProviderConfig | None = None,
 ) -> WorkerResult:
     """Run one child turn and publish its task result.
 
@@ -924,13 +934,14 @@ def run_node(
         grounding_block: Optional Markdown market snapshot included in the system prompt.
         agent_config: Optional configuration for worker tool assembly.
         cancel_event: Optional parent cancellation signal.
-        record_usage: Optional callback accepting a usage measurement and its raw token counts.
+        record_usage: Optional callback accepting a usage measurement and a receipt or unknown marker.
         resume: Whether to replay the task's saved thread before running.
         policy: Tool policy applied when assembling the registry and model.
         successful_reads: Optional cache of successful read results that can be reused on retry.
         frozen_tools: Optional offline evidence bindings scoped to this run.
         capture_evidence: Optional callback accepting tool name, redacted arguments and redacted
             result, and returning a ledger short ID if the result was captured.
+        provider: Optional pinned provider snapshot for the worker.
 
     Returns:
         Worker result with status, available summary and artifacts, and any collected usage or error
@@ -1044,7 +1055,8 @@ def run_node(
         emit("worker_resumed", {"messages": len(resumed) + 1})
     # Like the system prompt, the data message is rebuilt per attempt; the thread records the task prompt.
     history = [data, *(resumed or [{"role": "user", "content": prompt}])] if data else resumed
-    llm = ChatLLM(model_name=agent_spec.model_name, policy=policy)
+    llm = (ChatLLM(policy=policy, snapshot=provider) if provider is not None
+           else ChatLLM(model_name=agent_spec.model_name, policy=policy))
     stop = NodeStop(cancel_event, agent_spec.timeout_seconds or get_env_config().swarm.swarm_worker_timeout)
     model = NodeModel(llm, stop, emit, record_usage)
     try:

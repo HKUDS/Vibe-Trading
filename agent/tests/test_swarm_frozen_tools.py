@@ -13,6 +13,7 @@ from evals.desk_ab.snapshot import load_plan, market_evidence
 from src.config.accessor import get_env_config
 from src.kernel.contracts import LLMResponse, ToolCallRequest
 from src.product.tool_policy import ToolPolicy
+from src.providers.settings import resolve_config
 from src.swarm import node, runtime
 from src.swarm.models import RunStatus, SwarmAgentSpec, SwarmTask
 from src.swarm.store import SwarmStore
@@ -67,9 +68,18 @@ def test_frozen_start_run_skips_prefetch_and_threads_bindings_to_node(tmp_path, 
     store = SwarmStore(tmp_path / "runs")
     finished = threading.Event()
     captured = []
+    macro_attempts = []
+    config = resolve_config(environment={
+        "LANGCHAIN_PROVIDER": "openai", "LANGCHAIN_MODEL_NAME": "pinned-classic-fixture",
+        "LANGCHAIN_REASONING_EFFORT": "high", "LANGCHAIN_USE_RESPONSES_API": "true",
+    })
 
     def run_node(**kw):
-        captured.append((kw["frozen_tools"], kw["grounding_block"]))
+        captured.append((kw["frozen_tools"], kw["grounding_block"], kw["provider"]))
+        if kw["task"].id == "task-macro":
+            macro_attempts.append(kw["provider"])
+            if len(macro_attempts) == 1:
+                return node.WorkerResult(status="failed", summary="", error="Scripted transient failure")
         return node.WorkerResult(status="completed", summary="Frozen result")
 
     def no_prefetch(*args):
@@ -78,15 +88,21 @@ def test_frozen_start_run_skips_prefetch_and_threads_bindings_to_node(tmp_path, 
     monkeypatch.setattr(runtime, "run_node", run_node)
     monkeypatch.setattr(runtime.SwarmRuntime, "_prefetch_grounding_data", no_prefetch)
     monkeypatch.setattr(runtime, "invalidate_mcp_specs_cache", no_prefetch)
+    monkeypatch.setattr(runtime, "_worker_retry_delay_s", lambda _: 0)
     run = runtime.SwarmRuntime(store, policy=policy).start_run(
-        case["preset"], case["variables"], frozen_tools=bindings,
+        case["preset"], case["variables"], frozen_tools=bindings, provider=config,
         live_callback=lambda event: finished.set() if event.type == "run_completed" else None,
     )
     assert finished.wait(10)
     saved = store.load_run(run.id)
     assert saved.status == RunStatus.completed
     assert saved.grounding_data == bindings.grounding
-    assert captured and all(got is bindings and case["day"] in block for got, block in captured)
+    assert len(macro_attempts) == 2 and all(snapshot is config for snapshot in macro_attempts)
+    assert captured and all(got is bindings and case["day"] in block and snapshot is config
+                            for got, block, snapshot in captured)
+    assert (saved.provider, saved.model, saved.reasoning_effort, saved.use_responses_api) == (
+        config.provider, config.model, "high", True,
+    )
 
 
 def _call(call_id, name, **arguments):

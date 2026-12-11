@@ -104,7 +104,10 @@ def _tool_call_response() -> LLMResponse:
     )
 
 
-def _run(tmp_path: Path, llm: _ScriptedLLM, registry: _Registry, cancel_event: threading.Event | None, *, on_event=None):
+def _run(
+    tmp_path: Path, llm: _ScriptedLLM, registry: _Registry, cancel_event: threading.Event | None,
+    *, on_event=None, record_usage=None,
+):
     """Run one tool-enabled worker against the scripted LLM and registry."""
     agent = SwarmAgentSpec(
         id="analyst",
@@ -136,6 +139,7 @@ def _run(tmp_path: Path, llm: _ScriptedLLM, registry: _Registry, cancel_event: t
             run_dir=tmp_path,
             event_callback=record_event,
             cancel_event=cancel_event,
+            record_usage=record_usage,
         )
     return result, events
 
@@ -146,8 +150,10 @@ def test_cancel_set_before_first_iteration_makes_no_llm_call(tmp_path):
     llm = _ScriptedLLM(_tool_call_response())
     registry = _Registry()
 
-    result, events = _run(tmp_path, llm, registry, cancel_event)
+    callbacks = []
+    result, events = _run(tmp_path, llm, registry, cancel_event, record_usage=lambda *item: callbacks.append(item))
 
+    assert callbacks == []
     assert isinstance(result, WorkerResult)
     assert result.status == "cancelled"
     assert llm.calls == 0, "a cancel signalled before the iteration must not start an LLM call"
@@ -161,8 +167,10 @@ def test_cancel_during_stream_skips_that_turns_tool_calls(tmp_path):
     llm = _ScriptedLLM(_tool_call_response(), cancel_event=cancel_event, set_on_stream=True)
     registry = _Registry()
 
-    result, events = _run(tmp_path, llm, registry, cancel_event)
+    callbacks = []
+    result, events = _run(tmp_path, llm, registry, cancel_event, record_usage=lambda *item: callbacks.append(item))
 
+    assert callbacks == [(None, None)]
     assert result.status == "cancelled"
     assert llm.calls == 1
     assert registry.executed == [], (

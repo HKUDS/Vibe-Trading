@@ -14,7 +14,7 @@ import pytest
 from evals.desk_ab.gate import evaluate
 from evals.desk_ab.judge_pack import JUDGES, RUBRIC, build_packets
 from evals.desk_ab.recompute import audit
-from evals.desk_ab.run_arms import ARMS, GLOBAL_TOKEN_LIMIT, run_wave as _run_wave
+from evals.desk_ab.run_arms import ARM_CHOICES, ARMS, GLOBAL_TOKEN_LIMIT, run_wave as _run_wave
 from evals.desk_ab.snapshot import freeze, load_plan, read_snapshot, run_path, tool_result
 
 
@@ -319,13 +319,21 @@ def test_cli_defaults_to_full_plan_and_requires_online_coverage(experiment, monk
     main()
     plan = json.loads(capsys.readouterr().out)
     assert plan["mode"] == "dry-run"
-    assert plan["arms"] == list(ARMS)
-    assert plan["reservation_per_run"] == {"S": 12_000_000, "D1": 600_000, "D2": 600_000, "A": 600_000, "judge": 1_000_000}
+    assert plan["arms"] == list(ARM_CHOICES)
+    assert plan["reservation_per_run"] == {
+        "S": 12_000_000, "D1": 600_000, "D2": 600_000, "A": 600_000, "A=": 600_000, "judge": 1_000_000,
+    }
     assert [(row["runs"], row["reserved_tokens"]) for row in plan["waves"]] == [
-        ({"S": 3, "D1": 3, "D2": 3, "A": 3, "judge": 0}, 41_400_000),
-        ({"S": 3, "D1": 3, "D2": 3, "A": 3, "judge": 2}, 43_400_000),
+        ({"S": 3, "D1": 3, "D2": 3, "A": 3, "A=": 3, "judge": 0}, 43_200_000),
+        ({"S": 3, "D1": 3, "D2": 3, "A": 3, "A=": 3, "judge": 2}, 45_200_000),
     ]
-    assert plan["total_planned_tokens"] == 84_800_000 <= plan["global_token_limit"]
+    assert plan["total_planned_tokens"] == 88_400_000 <= plan["global_token_limit"]
+    assert set(plan["disclosure"]) == set(plan["cases"])
+    for case in plan["disclosure"].values():
+        assert set(case["arms"]) == set(ARM_CHOICES)
+        assert case["arms"]["D1"]["tools"]
+        assert case["arms"]["D1"]["roles"]
+        assert case["basis"] == "preregistered pack" and case["snapshot"] is None
     assert not (root / "state.json").exists()
     monkeypatch.setattr("sys.argv", ["run_arms", "offline", "--confirmed", "--wave", "1"])
     with pytest.raises(SystemExit) as error:
@@ -783,8 +791,6 @@ def test_selected_arms_are_written_and_cannot_change_on_resume(experiment, monke
 
 
 def test_d2_and_solo_use_real_frozen_runtime_with_common_prompt(tmp_path, monkeypatch, expanded_equity):
-    from functools import partial
-
     from evals.desk_ab import live, single
     from evals.desk_ab.recompute import report_instruction
     from src.config.accessor import reset_env_config
@@ -805,7 +811,10 @@ def test_d2_and_solo_use_real_frozen_runtime_with_common_prompt(tmp_path, monkey
     reset_env_config()
     config = resolve_config(environment=settings)
     monkeypatch.setattr(live, "resolve_config", lambda: config)
-    monkeypatch.setattr(lead, "resolve_config", lambda: config)
+    def unexpected_provider_resolution():
+        pytest.fail("Desk must use the injected experiment snapshot")
+
+    monkeypatch.setattr(lead, "resolve_config", unexpected_provider_resolution)
     monkeypatch.setattr(live, "_prices", lambda *args: ("USD", {"input": "1", "cache_read": "0.5", "output": "2"}))
     case, collect = expanded_equity
     envelope = freeze(tmp_path, case, lambda _: collect(_sample_filing))
@@ -858,8 +867,12 @@ def test_d2_and_solo_use_real_frozen_runtime_with_common_prompt(tmp_path, monkey
         def close(self):
             pass
 
+    def desk_model(policy, snapshot, *args, **kwargs):
+        assert snapshot is config
+        return DeskModel(policy, snapshot, *args, provider=Transport, **kwargs)
+
     for module in (lead, single):
-        monkeypatch.setattr(module, "DeskModel", partial(DeskModel, provider=Transport))
+        monkeypatch.setattr(module, "DeskModel", desk_model)
     try:
         runner = live.LiveExperiment(tmp_path, {"D2": 600_000, "A": 600_000})
         state = run_wave(

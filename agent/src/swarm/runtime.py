@@ -23,8 +23,8 @@ from typing import Callable
 
 from src.config.accessor import get_env_config
 from src.config.schema import AgentConfig
-from src.providers.settings import _ensure_dotenv
 from src.providers.llm import uses_responses_api
+from src.providers.settings import ProviderConfig, _ensure_dotenv
 from src.session.thread import ThreadLog
 from src.session.thread_schema import ThreadItemError
 from src.swarm import grounding
@@ -219,7 +219,7 @@ def _merge_token_source(current: str | None, incoming: str | None) -> str | None
 class _RunUsage:
     """Combine node calls and serialize usage with run snapshots."""
 
-    def __init__(self, run: SwarmRun, store: SwarmStore, parent: Callable[[dict], None] | None):
+    def __init__(self, run: SwarmRun, store: SwarmStore, parent: Callable[[dict | None], None] | None):
         self.run = run
         self.store = store
         self.parent = parent
@@ -227,12 +227,13 @@ class _RunUsage:
         self._reported: set[str] = set()
         self._finalized = False
 
-    def record(self, task_id: str, measured: UsageMeasure, raw: dict) -> None:
-        with self._lock:
-            self._reported.add(task_id)
-            self._add(measured)
-            if self._finalized:
-                self.store.update_run(self.run)
+    def record(self, task_id: str, measured: UsageMeasure | None, raw: dict | None) -> None:
+        if measured is not None:
+            with self._lock:
+                self._reported.add(task_id)
+                self._add(measured)
+                if self._finalized:
+                    self.store.update_run(self.run)
         if self.parent is not None:
             self.parent(raw)
 
@@ -395,8 +396,9 @@ class SwarmRuntime:
         resume_from: SwarmRun | None = None,
         *,
         session_id: str | None = None,
-        record_usage: Callable[[dict], None] | None = None,
+        record_usage: Callable[[dict | None], None] | None = None,
         frozen_tools: FrozenTools | None = None,
+        provider: ProviderConfig | None = None,
         retry_source_id: str | None = None,
     ) -> SwarmRun:
         """Start a swarm run in a background thread.
@@ -409,8 +411,9 @@ class SwarmRuntime:
             resume_from: Optional prior run whose completed work and compatible task threads can be
                 reused.
             session_id: Owning session, if the run should be indexed for cancellation.
-            record_usage: Optional usage sink bound to the turn that launched the run.
+            record_usage: Optional sink for provider receipts or None when usage is unknown.
             frozen_tools: Run-local evidence bindings for a fresh historical evaluation.
+            provider: Pinned provider snapshot for all workers and retries.
             retry_source_id: Archive excluded from launch-time recovery during a fresh retry.
 
         Returns:
@@ -419,7 +422,7 @@ class SwarmRuntime:
         Raises:
             FileNotFoundError: If the preset does not exist.
             ValueError: If a required preset variable is missing, DAG or task validation fails,
-                or the prior run lacks supported node threads or contains an unknown tool outcome.
+                a preset worker overrides the pinned model, or the prior run cannot safely resume.
             RuntimeError: If the background thread cannot be started.
         """
         if frozen_tools is not None and resume_from is not None:
@@ -456,14 +459,18 @@ class SwarmRuntime:
         run.session_id = session_id or None
 
         # Pin the provider settings used at launch for cost audits, including environment overrides.
-        _cfg = get_env_config()
-        run.provider = public_provider_metadata(_cfg.llm.langchain_provider.lower())
-        run.model = public_model_metadata(_cfg.llm.langchain_model_name)
-        run.reasoning_effort = public_reasoning_effort(_cfg.llm.langchain_reasoning_effort)
+        if provider is not None:
+            if any(agent.model_name and agent.model_name != provider.model for agent in run.agents):
+                raise ValueError("Classic preset overrides the pinned model")
+            provider_name, model_name, options = provider.provider, provider.model, provider.options
+        else:
+            options = get_env_config().llm
+            provider_name, model_name = options.langchain_provider.lower(), options.langchain_model_name
+        run.provider = public_provider_metadata(provider_name)
+        run.model = public_model_metadata(model_name)
+        run.reasoning_effort = public_reasoning_effort(options.langchain_reasoning_effort)
         run.use_responses_api = uses_responses_api(
-            _cfg.llm.langchain_provider,
-            _cfg.llm.langchain_use_responses_api,
-            _cfg.llm.vibe_trading_deepseek_adapter,
+            provider_name, options.langchain_use_responses_api, options.vibe_trading_deepseek_adapter,
         )
 
         self._store.create_run(run)
@@ -473,7 +480,10 @@ class SwarmRuntime:
         thread = threading.Thread(
             target=self._run_with_cleanup,
             args=(run, cancel_event, include_shell_tools, resume_from, record_usage),
-            kwargs={"frozen_tools": frozen_tools} if frozen_tools is not None else {},
+            kwargs={
+                **({"frozen_tools": frozen_tools} if frozen_tools is not None else {}),
+                **({"provider": provider} if provider is not None else {}),
+            },
             name=f"swarm-{run.id}",
             daemon=True,
         )
@@ -504,9 +514,10 @@ class SwarmRuntime:
         cancel_event: threading.Event,
         include_shell_tools: bool,
         resume_from: SwarmRun | None,
-        record_usage: Callable[[dict], None] | None = None,
+        record_usage: Callable[[dict | None], None] | None = None,
         *,
         frozen_tools: FrozenTools | None = None,
+        provider: ProviderConfig | None = None,
     ) -> None:
         finished = threading.Event()
 
@@ -523,6 +534,7 @@ class SwarmRuntime:
             self._execute_run(
                 run, cancel_event, include_shell_tools, resume_from, record_usage,
                 **({"frozen_tools": frozen_tools} if frozen_tools is not None else {}),
+                **({"provider": provider} if provider is not None else {}),
             )
         finally:
             finished.set()
@@ -589,9 +601,10 @@ class SwarmRuntime:
         cancel_event: threading.Event,
         include_shell_tools: bool = False,
         resume_from: SwarmRun | None = None,
-        record_usage: Callable[[dict], None] | None = None,
+        record_usage: Callable[[dict | None], None] | None = None,
         *,
         frozen_tools: FrozenTools | None = None,
+        provider: ProviderConfig | None = None,
     ) -> None:
         """Schedule the DAG by layer in the run’s background thread."""
         run_id = run.id
@@ -670,6 +683,7 @@ class SwarmRuntime:
                     grounding_block=grounding_block,
                     usage=usage,
                     **({"frozen_tools": frozen_tools} if frozen_tools is not None else {}),
+                    **({"provider": provider} if provider is not None else {}),
                 )
 
                 for tid, result in layer_results.items():
@@ -940,6 +954,7 @@ class SwarmRuntime:
         grounding_block: str = "",
         usage: _RunUsage | None = None,
         frozen_tools: FrozenTools | None = None,
+        provider: ProviderConfig | None = None,
     ) -> dict[str, WorkerResult]:
         """Execute all tasks in a single layer in parallel, with retry on failure."""
         results: dict[str, WorkerResult] = {}
@@ -1045,6 +1060,7 @@ class SwarmRuntime:
                     cancel_event=layer_stop,
                     **({"record_usage": partial(usage.record, tid)} if usage is not None else {}),
                     **({"frozen_tools": frozen_tools} if frozen_tools is not None else {}),
+                    **({"provider": provider} if provider is not None else {}),
                 )
                 futures[future] = tid
                 task_agents[tid] = agent_spec.id
@@ -1110,8 +1126,9 @@ class SwarmRuntime:
         include_shell_tools: bool = False,
         grounding_block: str = "",
         cancel_event: _CancellationSignal | None = None,
-        record_usage: Callable[[UsageMeasure, dict], None] | None = None,
+        record_usage: Callable[[UsageMeasure | None, dict | None], None] | None = None,
         frozen_tools: FrozenTools | None = None,
+        provider: ProviderConfig | None = None,
     ) -> WorkerResult:
         """Run a worker with automatic retry on failure."""
         max_retries = agent_spec.max_retries
@@ -1187,6 +1204,7 @@ class SwarmRuntime:
                 successful_reads=successful_reads,
                 **({"record_usage": record_usage} if record_usage is not None else {}),
                 **({"frozen_tools": frozen_tools} if frozen_tools is not None else {}),
+                **({"provider": provider} if provider is not None else {}),
             )
 
             for field in totals:
