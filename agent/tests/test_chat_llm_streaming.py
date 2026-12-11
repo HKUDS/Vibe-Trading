@@ -599,6 +599,26 @@ def test_only_complete_tool_arguments_can_execute(metadata, args, valid):
     assert not cancelled.has_tool_calls and cancelled.finish_reason == "stop"
 
 
+def test_a_repeated_tool_call_id_is_refused_before_dispatch():
+    """Two calls sharing one ID cannot both be answered in the next request (#2541)."""
+    calls = [
+        {"id": "dup", "index": 0, "name": "read_file", "args": '{"path": "a.txt"}'},
+        {"id": "dup", "index": 1, "name": "read_file", "args": '{"path": "b.txt"}'},
+    ]
+    chunk = AIMessageChunk(content="", response_metadata={"finish_reason": "tool_calls"}, tool_call_chunks=calls)
+    with pytest.raises(ValueError, match="repeated a tool-call ID"):
+        parse_response(chunk)
+    fake = _FakeStreamingLLM([chunk])
+    with pytest.raises(ProviderStreamError, match="repeated a tool-call ID") as raised:
+        _client(fake).stream_chat([{"role": "user", "content": "Hi"}])
+    assert raised.value.retryable
+    assert not parse_response(chunk, cancelled=True).has_tool_calls
+    distinct = AIMessageChunk(content="", response_metadata={"finish_reason": "tool_calls"}, tool_call_chunks=[
+        {**calls[0], "id": "one"}, {**calls[1], "id": "two"},
+    ])
+    assert [call.id for call in parse_response(distinct).tool_calls] == ["one", "two"]
+
+
 @pytest.mark.parametrize("cancel", [False, True])
 def test_empty_stream_fallback_keeps_cancellation_and_timeout(cancel):
     release, stopped = threading.Event(), threading.Event()

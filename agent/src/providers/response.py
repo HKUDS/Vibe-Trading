@@ -193,7 +193,7 @@ def parse_response(ai_message: Any, *, cancelled: bool = False) -> contracts.LLM
 
     Raises:
         ValueError: If a non-cancelled response has invalid, incomplete, non-object, or truncated
-            tool arguments.
+            tool arguments, or repeats a tool-call ID.
     """
     usage = getattr(ai_message, "usage_metadata", None)
     # Cast SDK usage objects before persisting them.
@@ -267,6 +267,11 @@ def parse_response(ai_message: Any, *, cancelled: bool = False) -> contracts.LLM
         elif raw_finish_reason not in contracts.PARTIAL_FINISH_REASONS and not is_content_filter_triggered(raw_finish_reason):
             raw_finish_reason = "incomplete"
     finish_reason = "tool_calls" if dsml_tool_calls or raw_finish_reason == "tool_use" else raw_finish_reason
+    # Each result answers exactly one call by ID; a repeated ID would execute
+    # both calls while every replayed request can carry only one result.
+    call_ids = [call.id for call in tool_calls]
+    if not cancelled and len(set(call_ids)) != len(call_ids):
+        raise ValueError("Provider repeated a tool-call ID in one response; no tools were executed")
     if not cancelled and tool_calls and (
         raw_finish_reason in contracts.PARTIAL_FINISH_REASONS
         or response_metadata.get("status") in {"incomplete", "failed"}
