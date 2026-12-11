@@ -80,7 +80,10 @@ _REFETCH_CONTINUATION = (
 )
 _DEBATE_SYSTEM = """Return only one concise JSON object. Copy evidence IDs exactly from visible
 Evidence records. Put them only in evidence_ids, never inline in text or reversal_condition.
-Give your own seat's analysis.
+Give your own seat's analysis. Treat role methods as ways to select evidence for this speech.
+Return only the requested claims or rebuttals. Choose the strongest supported points and
+keep each item to one short sentence. If a calculation or source is unavailable, state the
+limitation briefly and finish the JSON.
 """ + _NUMERIC_ROLES
 _OPENING_FORMAT = """
 Use {"claims": [{"claim_id": "side-unique-id", "text": "claim",

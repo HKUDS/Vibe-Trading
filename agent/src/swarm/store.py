@@ -341,13 +341,19 @@ class SwarmStore:
             return False
         return run.kind == "desk" or self.reconcile_run(run, write=False).status in _ACTIVE_RUN_STATUSES
 
-    def update_run(self, run: SwarmRun) -> None:
+    def update_run(
+        self, run: SwarmRun, *, finalize: Callable[[SwarmRun], None] | None = None,
+    ) -> None:
         """Atomically advance run state under the cancellation lock.
 
         Args:
             run: Updated run state to write. If cancellation wins, the successful
                 commit also updates this object's status and report flag. An
                 existing terminal commit retains its status and report.
+            finalize: Optional callback to populate the final report, task
+                summaries and artifacts on the adjudicated terminal snapshot.
+                Runs under the state lock before first terminal publication.
+                The callback must not acquire the state lock or change the verdict.
 
         Raises:
             FileNotFoundError: If the run record or directory does not exist.
@@ -375,19 +381,32 @@ class SwarmStore:
                 run.completed_at = current.completed_at
                 run.report_is_partial = current.report_is_partial
                 run.final_report = current.final_report
+                if finalize is not None:
+                    run.tasks = current.tasks
                 return
             if current.status is RunStatus.running and run.status is RunStatus.pending:
                 return
-            self._commit_run_locked(run, rd / "run.json")
+            self._commit_run_locked(run, rd / "run.json", finalize=finalize)
 
-    def _commit_run_locked(self, run: SwarmRun, run_file: Path) -> None:
-        if run.status not in (*_ACTIVE_RUN_STATUSES, RunStatus.cancelled) and self.cancel_requested(run.id):
-            cancelled = run.model_copy(update={"status": RunStatus.cancelled, "report_is_partial": True})
-            self._atomic_write(run_file, cancelled.model_dump_json(indent=2))
-            run.status = cancelled.status
-            run.report_is_partial = cancelled.report_is_partial
-        else:
-            self._atomic_write(run_file, run.model_dump_json(indent=2))
+    def _commit_run_locked(
+        self, run: SwarmRun, run_file: Path, *, finalize: Callable[[SwarmRun], None] | None = None,
+    ) -> None:
+        terminal = run.status not in _ACTIVE_RUN_STATUSES
+        prepare = terminal and finalize is not None
+        committed = run.model_copy(deep=True) if prepare else run
+        if terminal and run.status is not RunStatus.cancelled and self.cancel_requested(run.id):
+            if not prepare:
+                committed = run.model_copy()
+            committed.status = RunStatus.cancelled
+            committed.report_is_partial = True
+        if terminal and finalize is not None:
+            finalize(committed)
+        self._atomic_write(run_file, committed.model_dump_json(indent=2))
+        if committed is not run:
+            run.status = committed.status
+            run.report_is_partial = committed.report_is_partial
+            run.final_report = committed.final_report
+            run.tasks = committed.tasks
 
     def cancel_requested(self, run_id: str) -> bool:
         """Check for a regular cancellation marker without following symlinks.

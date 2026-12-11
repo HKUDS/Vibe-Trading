@@ -153,10 +153,14 @@ def test_frozen_desk_stock_model_reads_aapl_10k_item_7(expanded_equity, tmp_path
 
     tasks = {task.id: task for task in run.tasks}
     assert tasks["stock"].status == TaskStatus.completed, tasks["stock"].error
-    # The PIT pack deliberately excludes consolidated financial statements.
+    # The routed price-history need still has missing evidence in this fixture.
     assert run.status == RunStatus.failed and run.report_is_partial and run.final_report
     assert tasks["collect"].status == TaskStatus.failed
-    assert "Collection tool disabled for stock.candidate_statements" in tasks["collect"].error
+    collector = json.loads((store.run_dir(run.id) / "desk/nodes/collect.json").read_text())
+    gaps = collector["result"]["gaps"]
+    statements = next(gap for gap in gaps if gap["need_id"] == "stock.candidate_statements")
+    assert statements["declared"] and statements["reason"] in run.final_report
+    assert any(not gap["declared"] and gap["need_id"].endswith("price_history") for gap in gaps)
     if not refetch:
         (result,) = received
         assert result["ok"] and result["source"] == "sec_edgar"

@@ -119,6 +119,13 @@ class _Cancelled(Exception):
     pass
 
 
+class _DeskRunUsage(_RunUsage):
+    def persist_terminal(self, finalize: Callable[[SwarmRun], None]) -> None:
+        with self._lock:
+            self.store.update_run(self.run, finalize=finalize)
+            self._finalized = True
+
+
 class DeskInputError(ValueError):
     """Signal a rejected Desk launch input with a stable, safe error code.
 
@@ -646,6 +653,7 @@ class _Execution:
         self.admission = Lock()
         self.accounting_finalized = False
         self.accounting_error = False
+        self.report_step: _Step | None = None
         self.report_completion: tuple[str, str, dict] | None = None
         self.cancel_closed = False
         self.preview = preview
@@ -708,7 +716,7 @@ class _Execution:
                 snapshot.provider, snapshot.options.langchain_use_responses_api,
                 snapshot.options.vibe_trading_deepseek_adapter,
             )
-        self.usage = _RunUsage(self.state, self.store, record_usage)
+        self.usage = _DeskRunUsage(self.state, self.store, record_usage)
         self.tasks = {task.id: task for task in self.state.tasks}
         self.layers = topological_layers(self.state.tasks)
         self.pool = BudgetPool(
@@ -904,8 +912,28 @@ class _Execution:
         self.cancel_closed = True
         self.state.completed_at = _now()
         self.state.report_is_partial = self.state.status is not RunStatus.completed
-        self.usage.persist(final=True)
+        self.usage.persist_terminal(self._publish_report)
         self.accounting_finalized = True
+
+    def _publish_report(self, terminal: SwarmRun) -> None:
+        step = self.report_step
+        if step is None:
+            return
+        title, body = step.outputs["report_md"].text.split("\n\n", 1)
+        label = self.report_labels["incomplete" if terminal.report_is_partial else "complete"]
+        markdown = f"{title}\n\n**{label}**\n\n{body}"
+        finalized = replace(step, outputs={"report_md": CitedText(text=markdown)})
+        result = self._save_step(self.report, finalized)
+        markdown = finalized.outputs["report_md"].text
+        staged = self.run_dir / f".report-{uuid4().hex}.tmp"
+        try:
+            staged.write_text(markdown, encoding="utf-8")
+            staged.replace(self.run_dir / "report.md")
+        finally:
+            staged.unlink(missing_ok=True)
+        terminal.final_report = markdown
+        next(task for task in terminal.tasks if task.id == self.report.node_id).summary = markdown
+        self.results[self.report.node_id] = result
 
     def _release(self, key: str) -> None:
         with self.admission:
@@ -971,11 +999,11 @@ class _Execution:
             _LOG.warning("Invalid Desk inputs or result for node %s: %s", node.node_id, redact_text(exc)[:200])
             step = _Step(gaps=[NodeGap(reason="Could not validate node inputs or output")])
 
-        if node.kind is not NodeKind.REPORT or "report_md" not in step.outputs:
-            self._check_cancel()
-        result = self._save_step(node, step)
-        self.results[node.node_id] = result
         delivered = node.kind is NodeKind.REPORT and "report_md" in step.outputs
+        if not delivered:
+            self._check_cancel()
+        result = self._save_step(node, step, persist=not delivered)
+        self.results[node.node_id] = result
         task.status = TaskStatus.completed if result.status is NodeStatus.COMPLETE or delivered else TaskStatus.failed
         if step.gaps:
             task.error = "; ".join(gap.reason for gap in step.gaps)
@@ -983,7 +1011,7 @@ class _Execution:
         task.worker_iterations = sum(usage.used.requests or 0 for usage in result.usage)
         task.artifacts = list(dict.fromkeys(ref.locator.split("#", 1)[0] for ref in result.artifacts))
         if delivered:
-            task.summary = self.state.final_report = step.outputs["report_md"].text
+            self.report_step = step
             self.unverified_segments = step.unverified_segments
         # The report and final task status are published with the terminal run snapshot.
         if node.kind is not NodeKind.REPORT:
@@ -1235,10 +1263,21 @@ class _Execution:
         offered = self._research_domain(node.node_id) - self.frozen_exclusions.keys()
         frozen = self.frozen_collection
         frozen_needs = {spec.need_id for spec in self.frozen_rows}
+        unavailable = {}
         needs = defaultdict(list)
         rows = []
         for need in node.data_requirements:
-            if need.tool_name in self.frozen_exclusions:
+            if frozen and (
+                need.tool_name in self.frozen_exclusions
+                or need.tool_name not in self.client._replay_names(self.as_of)
+            ):
+                if need.required:
+                    reason = self.frozen_exclusions.get(need.tool_name)
+                    unavailable[need] = NodeGap(
+                        reason=f"Unavailable in the frozen pack as of {self.as_of.isoformat()} for "
+                               f"{need.need_id} ({need.data_surface})" + (f": {reason}" if reason else ""),
+                        need_id=need.need_id, declared=True,
+                    )
                 continue
             needs[need.need_id].append(need)
             rows.append({
@@ -1256,9 +1295,7 @@ class _Execution:
         paged_queries = {}
         cooldowns = {}
         round_number = 0
-        required = {
-            need for need in node.data_requirements if need.required and need.tool_name not in self.frozen_exclusions
-        }
+        required = {need for routes in needs.values() for need in routes if need.required}
         optional = {need for need in node.data_requirements if not need.required and need.tool_name in offered}
         attempted = set()
         previous_progress = (0, 0)
@@ -1451,16 +1488,12 @@ class _Execution:
         for need in node.data_requirements:
             if need.need_id in frozen_needs:
                 continue
+            if need in unavailable:
+                gaps.append(unavailable[need])
+                continue
             if need in fulfilled or not (need.required or frozen and any(
                 owner == need and not query.complete for (owner, _), query in paged_queries.items()
             )):
-                continue
-            if need.tool_name in self.frozen_exclusions:
-                gaps.append(NodeGap(
-                    reason=f"Unavailable in the frozen pack as of {self.as_of.isoformat()} for "
-                           f"{need.need_id} ({need.data_surface}): {self.frozen_exclusions[need.tool_name]}",
-                    need_id=need.need_id, declared=True,
-                ))
                 continue
             if need.tool_name is None:
                 reason = "No collection tool declared"
@@ -2286,7 +2319,6 @@ class _Execution:
                 if lines:
                     sections.append(f"## {title}\n\n" + "\n".join(lines))
         blocking = [(name, gap) for name, gap in gaps if not gap.declared]
-        sections.insert(1, f"**{labels['incomplete' if blocking else 'complete']}**")
         if self.collection_notes:
             sections.append(f"## {labels['optional_data_gaps']}\n\n" + "\n".join(
                 f"- {need}: {reason}" for need, reason in self.collection_notes.items()
@@ -2295,13 +2327,6 @@ class _Execution:
             sections.append(footer)
         markdown = redact_text("\n\n".join(sections) + "\n")
         self._check_cancel()
-        staged = self.run_dir / f".report-{uuid4().hex}.tmp"
-        try:
-            staged.write_text(markdown, encoding="utf-8")
-            self._check_cancel()
-            staged.replace(self.run_dir / "report.md")
-        finally:
-            staged.unlink(missing_ok=True)
         return _Step(
             outputs={"report_md": CitedText(text=markdown)}, snapshot_id=projection.snapshot_id,
             unverified_segments=citations.unverified_segments,
@@ -2309,7 +2334,7 @@ class _Execution:
             or ([NodeGap(reason="Upstream gaps are listed in the report")] if blocking else []),
         )
 
-    def _save_step(self, node: DeskNode, step: _Step) -> NodeResult:
+    def _save_step(self, node: DeskNode, step: _Step, *, persist: bool = True) -> NodeResult:
         step.outputs = {
             name: CitedText(segments=tuple(replace(segment, text=redact_text(segment.text)) for segment in value.segments))
             for name, value in step.outputs.items()
@@ -2342,8 +2367,9 @@ class _Execution:
             gaps=tuple(step.gaps),
             usage=tuple(item for item in self.pool.summary().settlements if item.node_id == node.node_id),
         )
-        _atomic_write_json(self.run_dir / locator, {
-            "result": asdict(result), "outputs": {key: asdict(value) for key, value in step.outputs.items()},
-            "debate": asdict(step.debate) if step.debate else None,
-        })
+        if persist:
+            _atomic_write_json(self.run_dir / locator, {
+                "result": asdict(result), "outputs": {key: asdict(value) for key, value in step.outputs.items()},
+                "debate": asdict(step.debate) if step.debate else None,
+            })
         return result

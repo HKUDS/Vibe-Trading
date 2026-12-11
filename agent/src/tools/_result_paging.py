@@ -61,8 +61,8 @@ def fit_records(
             character budget.
 
     Returns:
-        The serialized envelope, at most ``limit`` characters, containing whole
-        records only.
+        A JSON envelope containing whole records, or a compact error asking the
+        caller to narrow the query if even the minimum page exceeds the limit.
     """
     remaining = records[offset:]
     count = len(remaining)
@@ -73,8 +73,14 @@ def fit_records(
         page = remaining[:count]
         meta = page_metadata(len(records), offset, len(page))
         payload = json.dumps(build(page, meta), ensure_ascii=False)
-        if len(payload) <= limit or count <= 1:
+        if len(payload) <= limit:
             return payload
+        if count <= 1:
+            return json.dumps({
+                "ok": False,
+                "code": "page_too_large",
+                "error": "Page exceeds the result limit. Narrow the query.",
+            }, separators=(",", ":"))
         # Shrink proportionally to the overflow, then one further so a page of
         # unusually wide records still converges in a couple of rounds.
         count = max(1, min(count - 1, int(count * limit / len(payload))))

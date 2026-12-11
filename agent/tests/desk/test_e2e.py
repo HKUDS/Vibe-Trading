@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 from threading import Event, Lock
 from time import monotonic, sleep
@@ -779,6 +783,58 @@ def test_cancel_mid_model_preserves_terminal_disk_state(cancel_method, isolated,
             release.set()
         assert returning.wait(5)
         _assert_late_settlement_only(path, before)
+
+
+@pytest.mark.parametrize("cancel_first", [True, False], ids=["cancel-first", "commit-first"])
+def test_terminal_report_matches_store_verdict_after_cross_process_cancel(
+    isolated, registry, monkeypatch, cancel_first,
+):
+    """Race an independent process against the terminal update and verify each public copy."""
+    definition, scripts = _setup(EQUITY, isolated)
+    update = isolated.update_run
+
+    def request_cancel(run_id):
+        result = subprocess.run(
+            [sys.executable, "-c",
+             "import sys; from pathlib import Path; from src.swarm.store import SwarmStore; "
+             "print(SwarmStore(Path(sys.argv[1])).request_cancel(sys.argv[2]))",
+             str(isolated.base_dir), run_id],
+            capture_output=True, text=True, timeout=10,
+            env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2])},
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == str(cancel_first)
+
+    def competing_update(run, *, finalize=None):
+        if finalize is None:
+            return update(run)
+        assert run.status is RunStatus.completed
+        assert not (isolated.run_dir(run.id) / "report.md").exists()
+        if cancel_first:
+            request_cancel(run.id)
+        update(run, finalize=finalize)
+        if not cancel_first:
+            request_cancel(run.id)
+
+    monkeypatch.setattr(isolated, "update_run", competing_update)
+    run = _run(definition, scripts, registry)
+    expected = RunStatus.cancelled if cancel_first else RunStatus.completed
+    assert run.status is expected and run.report_is_partial is cancel_first
+    assert isolated.load_run(run.id) == run
+    root = isolated.run_dir(run.id)
+    markdown = (root / "report.md").read_text()
+    assert markdown == run.final_report == run.tasks[-1].summary
+    assert markdown.splitlines()[2] == (
+        "**Status: incomplete**" if cancel_first else "**Status: complete**"
+    )
+    report_node = json.loads((root / "desk/nodes/report.json").read_text())
+    assert CitedText.from_payload(report_node["outputs"]["report_md"], stored=True).text == markdown
+    assert report_node["result"]["artifacts"][0]["content_hash"] == sha256(markdown.encode()).hexdigest()
+    events = [event for event in isolated.read_events(run.id) if event.type == "run_completed"]
+    assert len(events) == 1
+    assert events[0].data["status"] == expected.value
+    assert events[0].data["report_is_partial"] is cancel_first
+    assert events[0].data["final_report"] == markdown
 
 
 def test_disk_handoff_rejects_changed_output(isolated, registry, monkeypatch):

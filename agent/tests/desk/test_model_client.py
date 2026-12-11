@@ -956,6 +956,7 @@ def test_calibrated_debate_repairs_invalid_citation_before_sealing(isolated, reg
 
     assert response.speech.claims[0].evidence_ids == (record.evidence_id,)
     assert len(attempts) == response.used.requests == 2
+    assert "Treat role methods as ways to select evidence for this speech." in attempts[0][0]["content"]
     assert attempts[1][:-1] == attempts[0]
     assert "invalid" in attempts[1][-1]["content"]
 
@@ -1200,19 +1201,24 @@ def test_provider_corrects_or_reports_missing_output_ports(isolated, registry, m
         assert "Missing declared output port liquidity_drivers" in run.final_report
 
 
-@pytest.mark.parametrize(("historical", "excluded", "expected"), [
-    (False, True, RunStatus.failed),
-    (True, False, RunStatus.failed),
-    (True, True, RunStatus.completed),
+@pytest.mark.parametrize(("historical", "route", "expected", "plans"), [
+    (False, "absent", RunStatus.failed, True),
+    (False, "no-tool", RunStatus.failed, False),
+    (True, "available", RunStatus.failed, True),
+    (True, "excluded", RunStatus.completed, False),
+    (True, "absent", RunStatus.completed, False),
+    (True, "no-tool", RunStatus.completed, False),
 ])
-def test_only_frozen_pack_exclusions_allow_missing_required_collection(
-    isolated, registry, mocked_transport, historical, excluded, expected,
+def test_frozen_pack_declares_only_required_needs_without_a_route(
+    isolated, registry, mocked_transport, historical, route, expected, plans,
 ):
-    """Keep missing required coverage fatal unless the bound historical pack excludes it."""
+    """Declare absent historical routes and preserve blocking gaps for usable routes and live runs."""
     install, live_tools = mocked_transport
     definition = replace(_definition(None), as_of=AS_OF if historical else None)
     collect = definition.nodes[0]
     need = next(item for item in collect.data_requirements if item.tool_name == "get_market_data")
+    if route == "no-tool":
+        need = replace(need, tool_name=None)
     definition = replace(definition, nodes=(replace(collect, data_requirements=(need,)), *definition.nodes[1:]))
     planner_calls = []
 
@@ -1224,10 +1230,11 @@ def test_only_frozen_pack_exclusions_allow_missing_required_collection(
         return _completion(output="market_transmission" if "## Methods" in messages[1]["content"] else "report_md")
 
     client = install(handler)
+    replay_tool = "get_market_data" if route in {"available", "excluded"} else "get_sec_filings"
     client.frozen_replay = FrozenReplayTools(
         as_of=AS_OF,
-        handlers={"get_market_data": lambda _: pytest.fail("No collection requested")},
-        exclusions={"get_market_data": "No archived observations"} if excluded else {},
+        handlers={replay_tool: lambda _: pytest.fail("No collection requested")},
+        exclusions={"get_market_data": "No archived observations"} if route == "excluded" else {},
     )
     run = run_desk(definition, variables={}, store=isolated, registry=registry, model_client=client)
     assert run.status == expected
@@ -1236,12 +1243,14 @@ def test_only_frozen_pack_exclusions_allow_missing_required_collection(
     (gap,) = collect_data["result"]["gaps"]
     assert gap["declared"] == (expected == RunStatus.completed)
     assert gap["reason"] in run.final_report and gap["need_id"] == need.need_id
+    assert bool(planner_calls) is plans
     if expected == RunStatus.completed:
-        assert not planner_calls and not run.report_is_partial
+        assert not run.report_is_partial
         assert "Status: complete**" in run.final_report
-        assert "No archived observations" in run.final_report
+        assert f"Unavailable in the frozen pack as of {AS_OF.isoformat()}" in run.final_report
+        assert ("No archived observations" in run.final_report) is (route == "excluded")
     else:
-        assert planner_calls and run.report_is_partial
+        assert run.report_is_partial
         assert "Status: incomplete**" in run.final_report
 
 

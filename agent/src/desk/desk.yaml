@@ -79,17 +79,19 @@ report_labels:
 market_price_units:
   "^TNX": percent
 
-# The existing input allowances come from NVDA Desk run 95c1fae6a37446cfb6b060c972c2e001.
-# Output allowances include reasoning. Collection and report set explicit minimums.
+# Per shape, keep the larger of d7166f200 and the subsequent single-run calibration,
+# including later output fixes. The older limits have three completed runs
+# (92d2ddf5, 0fae791c, 2e02c170). Output allowances include reasoning.
+# Keep the per-submission ledger to calibrate against more completed runs.
 # Seconds apply to one debate speech or to the entire non-debate node.
 model_budgets:
   custom:
     deepseek-v4-1-flash-261017:
-      collect: {input_bytes: 41321, output_tokens: 4000}
+      collect: {input_bytes: 41930, output_tokens: 4000}
       debate_opening: {input_bytes: 25236, output_tokens: 15842, speech_requests: 2, seconds: 120}
       # r3 AAPL.US reached 3963 tokens with incomplete or empty JSON.
       debate_rebuttal: {input_bytes: 30981, output_tokens: 7926, speech_requests: 2, seconds: 120}
       # r3 review reached 19614 tokens before closing the JSON.
       review: {input_bytes: 43554, output_tokens: 26000, seconds: 216}
-      chair: {input_bytes: 29655, output_tokens: 17876, seconds: 192}
-      report: {input_bytes: 33770, output_tokens: 16000}
+      chair: {input_bytes: 41930, output_tokens: 17876, seconds: 192}
+      report: {input_bytes: 41930, output_tokens: 16000}
