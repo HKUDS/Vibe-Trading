@@ -9,5 +9,111 @@
   "legacy_intraday_sources": {
     "yahoo": {"timezone": "UTC", "timestamp_basis": "bar_open"}
   },
-  "close_point_sources": ["yahoo"]
+  "close_point_sources": ["yahoo"],
+  "exchange_timezones": {
+    "markets": {
+      "a_share": "Asia/Shanghai",
+      "hk_equity": "Asia/Hong_Kong",
+      "us_equity": "America/New_York",
+      "india_equity": "Asia/Kolkata",
+      "kr_equity": "Asia/Seoul",
+      "jp_equity": "Asia/Tokyo",
+      "ca_equity": "America/Toronto",
+      "ar_equity": "America/Argentina/Buenos_Aires",
+      "br_equity": "America/Sao_Paulo",
+      "uk_equity": "Europe/London",
+      "vietnam_equity": "Asia/Ho_Chi_Minh",
+      "taiwan_equity": "Asia/Taipei",
+      "crypto": "UTC",
+      "forex": "UTC"
+    },
+    "europe_equity_venues": {
+      "DE": "Europe/Berlin",
+      "PA": "Europe/Paris",
+      "AS": "Europe/Amsterdam",
+      "MI": "Europe/Rome",
+      "SW": "Europe/Zurich",
+      "WA": "Europe/Warsaw"
+    },
+    "china_futures": "Asia/Shanghai",
+    "futures_venues": {
+      "CME": "America/Chicago",
+      "CBOT": "America/Chicago",
+      "NYMEX": "America/New_York",
+      "COMEX": "America/New_York",
+      "EUREX": "Europe/Berlin"
+    }
+  },
+  "intraday_sources": {
+    "yahoo": {
+      "timezone": "UTC", "timestamp_basis": "bar_open",
+      "evidence": "observed 2026-12-11, chart v8 5m epoch seconds: 600519.SS 01:30Z..06:55Z, 0700.HK 01:30Z..08:05Z, AAPL 14:30Z..20:55Z, each followed by a zero-volume close point"
+    },
+    "yfinance": {
+      "timezone": "exchange", "timestamp_basis": "bar_open",
+      "evidence": "library code: history() returns an index aware in the exchange zone, labelled like the chart endpoint it wraps"
+    },
+    "eastmoney": {
+      "timezone": "Asia/Shanghai", "timestamp_basis": "bar_end",
+      "evidence": "observed 2026-12-11, push2his klines in Beijing wall time for every market: 600519 1m 09:31..15:00, 5m 09:35..15:00; 00700 1m 09:31..16:00; AAPL 1m 22:31..05:00"
+    },
+    "tushare": {
+      "timezone": "Asia/Shanghai", "timestamp_basis": "bar_end",
+      "evidence": "observed in repo probe 2026-10-21 (src/tools/paper_trade/data_5m.py T1): 600519.SH 5m labels 09:30 (opening auction print), 09:35..11:30, 13:05..15:00 Beijing wall time, each the bar end"
+    },
+    "futu": {
+      "timezone": "exchange", "timestamp_basis": "bar_end",
+      "evidence": "from docs, not observed: request_history_kline time_key is market-local wall time, minute bars stamped at their close"
+    },
+    "longbridge": {
+      "timezone": "UTC", "timestamp_basis": "bar_open",
+      "evidence": "unverified: kept from the loader's earlier UTC-instant handling; candlestick basis not documented in the repo"
+    },
+    "okx": {
+      "timezone": "UTC", "timestamp_basis": "bar_open",
+      "evidence": "observed 2026-12-11, history-candles BTC-USDT 5m: newest ts 13:10Z unconfirmed while the clock read 13:1x"
+    },
+    "binance": {
+      "timezone": "UTC", "timestamp_basis": "bar_open",
+      "evidence": "from docs, not observed: ccxt OHLCV timestamp is the kline open time in UTC milliseconds"
+    },
+    "ccxt": {
+      "timezone": "UTC", "timestamp_basis": "bar_open",
+      "evidence": "from docs, not observed: ccxt OHLCV timestamp is the candle open time in UTC milliseconds"
+    },
+    "nobitex": {
+      "timezone": "UTC", "timestamp_basis": "bar_open",
+      "evidence": "from loader docs, not observed: UDF history t is the bar open in epoch seconds"
+    },
+    "wallex": {
+      "timezone": "UTC", "timestamp_basis": "bar_open",
+      "evidence": "from loader docs, not observed: UDF history t is the bar open in epoch seconds"
+    },
+    "mt5": {
+      "timezone": "UTC", "timestamp_basis": "bar_open",
+      "evidence": "from docs, not observed: MetaTrader5 copy_rates_range time is the bar open in UTC seconds"
+    },
+    "india_broker": {
+      "timezone": "Asia/Kolkata", "timestamp_basis": "bar_open",
+      "evidence": "from connector code, not observed: Zerodha/Dhan epoch seconds are instants; Shoonya time strings are IST wall time"
+    },
+    "local": {
+      "timezone": "UTC", "timestamp_basis": "bar_open",
+      "evidence": "loader contract: a configured file's timestamps are UTC unless they carry an offset"
+    },
+    "tencent": {"intraday": false},
+    "akshare": {"intraday": false},
+    "baostock": {
+      "timezone": "Asia/Shanghai", "timestamp_basis": "bar_end",
+      "evidence": "history adapter code (src/data_gateway/history_source.py) admits a chunk only when its labels equal the bar-end grid 09:35..11:30, 13:05..15:00 Beijing wall time; the backtest loader itself serves daily bars only"
+    },
+    "sina": {"intraday": false},
+    "finnhub": {"intraday": false},
+    "alphavantage": {"intraday": false},
+    "tiingo": {"intraday": false},
+    "fmp": {"intraday": false},
+    "gildata": {"intraday": false},
+    "pykrx": {"intraday": false},
+    "b3_cotahist": {"intraday": false}
+  }
 }

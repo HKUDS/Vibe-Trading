@@ -20,21 +20,26 @@ def test_daily_and_hour_unchanged() -> None:
     assert _to_yfinance_interval("4H") == "1h"
 
 
-def test_normalization_labels_intraday_bars_in_utc_and_names_the_clock() -> None:
+def test_normalization_labels_intraday_bars_on_the_exchange_clock() -> None:
     import pandas as pd
+    import pytest
     from backtest.loaders.yfinance_loader import _normalize_frame
 
     frame = pd.DataFrame(
         {"Open": [10], "High": [11], "Low": [9], "Close": [10], "Volume": [100]},
         index=pd.DatetimeIndex(["2026-11-12 09:30"], tz="America/New_York"),
     )
-    minute = _normalize_frame(frame, "1m")
-    assert minute.index.tz is None
-    assert minute.index[0] == pd.Timestamp("2026-11-12 14:30")
-    assert minute.attrs["timezone"] == "UTC"
+    minute = _normalize_frame(frame, "1m", code="AAPL")
+    assert str(minute.index.tz) == "America/New_York"
+    assert minute.index[0] == pd.Timestamp("2026-11-12 09:30", tz="America/New_York")
+    assert minute.attrs["timezone"] == "America/New_York"
     assert minute.attrs["timestamp_basis"] == "bar_open"
     month = _normalize_frame(frame, "1M")
+    assert month.index.tz is None
     assert month.attrs["timezone"] == "America/New_York"
     assert month.attrs["timestamp_basis"] == "session_date"
-    unknown = _normalize_frame(frame.tz_localize(None), "1m")
-    assert "timezone" not in unknown.attrs
+    # yfinance names its exchange; a naive frame is that exchange's wall time.
+    naive = _normalize_frame(frame.tz_localize(None), "1m", code="AAPL")
+    assert naive.index.equals(minute.index)
+    with pytest.raises(ValueError, match="symbol"):
+        _normalize_frame(frame, "1m")

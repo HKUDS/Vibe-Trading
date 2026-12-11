@@ -13,6 +13,7 @@ import yfinance as yf
 from backtest.loaders.base import (
     declared_currency_required,
     is_intraday_interval,
+    label_intraday_bars,
     loader_cache_get,
     loader_cache_put,
     normalize_declared_quote_currency,
@@ -194,17 +195,31 @@ def _extract_symbol_frame(frame: pd.DataFrame, symbol: str, total_symbols: int) 
     return pd.DataFrame()
 
 
-def _normalize_frame(frame: pd.DataFrame, requested_interval: str) -> pd.DataFrame:
+def _normalize_frame(
+    frame: pd.DataFrame,
+    requested_interval: str,
+    *,
+    code: str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+) -> pd.DataFrame:
     """Normalize raw yfinance data into the backtest OHLCV schema.
 
     Args:
         frame: Raw or symbol-scoped yfinance dataframe.
         requested_interval: Original backtest interval.
+        code: Project symbol; required for intraday bars, whose exchange
+            clock it decides.
+        start_date: Optional inclusive window start for intraday clipping.
+        end_date: Optional inclusive window end for intraday clipping.
 
     Returns:
-        Normalized OHLCV dataframe indexed by a tz-naive ``trade_date``: UTC
-        bar opens for intraday intervals, exchange session dates otherwise.
-        ``attrs["timezone"]`` names that clock when the source declared one.
+        Normalized OHLCV dataframe indexed by ``trade_date``: exchange-zone
+        bar opens (tz-aware) for intraday intervals, naive exchange session
+        dates otherwise. ``attrs["timezone"]`` names that clock.
+
+    Raises:
+        ValueError: Intraday bars without a ``code``.
     """
     if frame.empty:
         return pd.DataFrame(columns=_OHLCV_COLUMNS)
@@ -225,14 +240,9 @@ def _normalize_frame(frame: pd.DataFrame, requested_interval: str) -> pd.DataFra
     index = pd.DatetimeIndex(pd.to_datetime(normalized.index))
     intraday = is_intraday_interval(requested_interval)
     source_timezone = str(index.tz) if index.tz is not None else None
-    if index.tz is not None:
-        if intraday:
-            # Intraday labels are naive UTC bar opens, the clock of the Yahoo
-            # chart loader ahead of this one in every chain. Keeping New York
-            # wall time here put the same physical bar on two labels whenever
-            # one run mixed the two sources (#2539, #2551, #2552).
-            index = index.tz_convert("UTC")
-            source_timezone = "UTC"
+    if intraday and not code:
+        raise ValueError("intraday yfinance bars need the symbol whose exchange clock labels them")
+    if index.tz is not None and not intraday:
         # A daily bar keeps its exchange session date.
         index = index.tz_localize(None)
     normalized.index = index
@@ -241,6 +251,18 @@ def _normalize_frame(frame: pd.DataFrame, requested_interval: str) -> pd.DataFra
     normalized["volume"] = normalized["volume"].fillna(0.0)
     normalized = normalized.dropna(subset=["open", "high", "low", "close"])
     normalized = validate_ohlc(normalized)
+    if intraday:
+        # Exchange-local bar opens, the clock every intraday loader shares, so
+        # 4H bins below start at local midnight like Yahoo's.
+        normalized = label_intraday_bars(
+            normalized,
+            source="yfinance",
+            code=code,
+            interval=requested_interval,
+            start_date=start_date,
+            end_date=end_date,
+            declared_timezone=source_timezone,
+        )
 
     # ``requested_interval`` reaches here with whatever case the caller used
     # (``_INTERVAL_MAP`` accepts both ``4H`` and ``4h``). A case-sensitive
@@ -248,6 +270,7 @@ def _normalize_frame(frame: pd.DataFrame, requested_interval: str) -> pd.DataFra
     # ``_to_yfinance_interval`` but skip this resample, silently returning
     # native 1h bars mislabeled as 4H.
     if str(requested_interval).strip().upper() == "4H" and not normalized.empty:
+        attrs = dict(normalized.attrs)
         normalized = normalized.resample("4h").agg(
             {
                 "open": "first",
@@ -259,10 +282,12 @@ def _normalize_frame(frame: pd.DataFrame, requested_interval: str) -> pd.DataFra
         )
         normalized = normalized.dropna(subset=["open", "high", "low", "close"])
         normalized.index.name = "trade_date"
+        normalized.attrs = attrs
 
-    if source_timezone:
-        normalized.attrs["timezone"] = source_timezone
-    normalized.attrs["timestamp_basis"] = "bar_open" if intraday else "session_date"
+    if not intraday:
+        if source_timezone:
+            normalized.attrs["timezone"] = source_timezone
+        normalized.attrs["timestamp_basis"] = "session_date"
     return normalized
 
 
@@ -364,7 +389,13 @@ class DataLoader:
                 if symbol_frame.empty:
                     symbol_frame = _download_history(symbol, start_date, yf_end_date, yf_interval)
 
-                normalized = _normalize_frame(symbol_frame, requested_interval)
+                normalized = _normalize_frame(
+                    symbol_frame,
+                    requested_interval,
+                    code=symbol_groups[symbol][0],
+                    start_date=start_date,
+                    end_date=end_date,
+                )
                 if normalized.empty:
                     logger.warning("yfinance returned no usable data for %s", symbol)
                     continue

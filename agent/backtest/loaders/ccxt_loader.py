@@ -20,6 +20,7 @@ import pandas as pd
 from backtest.loaders.base import (
     cached_loader_fetch,
     check_budget,
+    label_intraday_bars,
     positive_env_float,
     positive_env_int,
     retry_with_budget,
@@ -328,6 +329,10 @@ class DataLoader:
                     end_date=end_date,
                     fields=None,
                     fetch=fetch_frame,
+                )
+                df = label_intraday_bars(
+                    df, source=self.name, code=code, interval=interval,
+                    start_date=start_date, end_date=end_date,
                 )
                 if df is not None and not df.empty:
                     if instrument_type == "swap":

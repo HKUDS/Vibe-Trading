@@ -52,8 +52,9 @@ def test_fetch_four_hour_bars_preserves_provider_contract(interval: str) -> None
     assert request.call_args.kwargs["params"] == {
         "interval": "1h",
         "events": "div,splits",
-        "period1": int(pd.Timestamp("2024-01-02", tz="UTC").timestamp()),
-        "period2": int(pd.Timestamp("2024-01-05", tz="UTC").timestamp()),
+        # A day of margin either side: the window is London's local days.
+        "period1": int(pd.Timestamp("2024-01-01", tz="UTC").timestamp()),
+        "period2": int(pd.Timestamp("2024-01-06", tz="UTC").timestamp()),
     }
     expected = pd.DataFrame(
         {
@@ -66,11 +67,11 @@ def test_fetch_four_hour_bars_preserves_provider_contract(interval: str) -> None
         index=pd.DatetimeIndex(
             ["2024-01-02 00:00", "2024-01-02 04:00", "2024-01-04 20:00"],
             name="trade_date",
-        ),
+        ).tz_localize("Europe/London"),
     )
     pd.testing.assert_frame_equal(result, expected, check_index_type=False)
     assert result.attrs == {
-        "timezone": "UTC",
+        "timezone": "Europe/London",
         "timestamp_basis": "bar_open",
         "quote_currency": "GBP",
         "currency_conversion": "GBp→GBP (÷100)",
@@ -112,8 +113,10 @@ def test_fetch_four_hour_bars_resamples_existing_hourly_cache() -> None:
 
 @pytest.mark.parametrize("interval", ["1H", "1D"])
 def test_fetch_other_intervals_keep_source_bars(interval: str) -> None:
+    # Hourly bars at 10:00 and 11:00 New York; daily bars on two dates.
     times = pd.date_range(
-        "2024-01-02", periods=2, freq="h" if interval == "1H" else "D", tz="UTC"
+        "2024-01-02 15:00" if interval == "1H" else "2024-01-02",
+        periods=2, freq="h" if interval == "1H" else "D", tz="UTC",
     )
     rows = [
         dict(trade_date=int(stamp.timestamp()), open=value, high=value + 0.5,
@@ -132,7 +135,8 @@ def test_fetch_other_intervals_keep_source_bars(interval: str) -> None:
         )["AAPL.US"]
 
     assert chart.call_args.kwargs["interval"] == interval.lower()
-    assert list(result.index) == list(times.tz_localize(None))
+    expected = times.tz_convert("America/New_York") if interval == "1H" else times.tz_localize(None)
+    assert list(result.index) == list(expected)
     assert result["open"].tolist() == [1.0, 2.0]
     assert result["close"].tolist() == [1.25, 2.25]
     assert result["volume"].tolist() == [10.0, 20.0]

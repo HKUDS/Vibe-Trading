@@ -26,6 +26,8 @@ from backtest.loaders.additive_conversion import convert_additive_to_multiplicat
 from backtest.loaders.base import (
     RAW_CACHE_FIELDS,
     cached_loader_fetch,
+    is_intraday_interval,
+    label_intraday_bars,
     stamp_raw,
     validate_date_range,
     wants_raw,
@@ -219,14 +221,26 @@ class DataLoader:
         if not secid:
             return None
 
+        intraday = is_intraday_interval(interval)
+        # Intraday labels are Beijing wall time for every market, so a US
+        # session runs past Beijing midnight: fetch a day either side and let
+        # label_intraday_bars clip to the exchange's own local days.
+        margin = pd.Timedelta(days=1 if intraday else 0)
         rows = eastmoney_client.fetch_kline(
             secid,
             klt=klt,
             fqt=fqt,
-            beg=_to_compact_date(start_date),
-            end=_to_compact_date(end_date),
+            beg=_to_compact_date(str((pd.Timestamp(start_date) - margin).date())),
+            end=_to_compact_date(str((pd.Timestamp(end_date) + margin).date())),
         )
-        return self._frame_from_rows(rows)
+        frame = self._frame_from_rows(rows)
+        if frame is None or not intraday:
+            return frame
+        frame = label_intraday_bars(
+            frame, source=self.name, code=code, interval=interval,
+            start_date=start_date, end_date=end_date,
+        )
+        return frame if not frame.empty else None
 
     @staticmethod
     def _frame_from_rows(rows: List[dict]) -> Optional[pd.DataFrame]:

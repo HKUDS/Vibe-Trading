@@ -167,6 +167,7 @@ def get_chart(
     period1: Optional[int] = None,
     period2: Optional[int] = None,
     range_: Optional[str] = None,
+    meta_out: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """Fetch OHLCV bars from the v8 chart endpoint as ascending rows.
 
@@ -182,6 +183,8 @@ def get_chart(
         period1: Inclusive start as epoch seconds, or ``None``.
         period2: Exclusive end as epoch seconds, or ``None``.
         range_: Relative range string; takes precedence over period1/period2.
+        meta_out: When given, receives ``exchange_timezone``: the IANA zone
+            the chart meta declares for the instrument's exchange.
 
     Returns:
         ``(rows, currency)`` where ``rows`` is an ascending list of
@@ -214,14 +217,18 @@ def get_chart(
         min_interval=_min_interval(),
         params=params,
     )
-    return _parse_chart(payload, yahoo_symbol)
+    return _parse_chart(payload, yahoo_symbol, meta_out)
 
 
 _GBP_PENCE_CURRENCY = "GBp"
 
 
-def _parse_chart(payload: Any, yahoo_symbol: str) -> Tuple[List[Dict[str, Any]], str]:
+def _parse_chart(
+    payload: Any, yahoo_symbol: str, meta_out: Optional[Dict[str, Any]] = None
+) -> Tuple[List[Dict[str, Any]], str]:
     """Convert a v8 chart payload into ascending OHLCV row dicts.
+
+    ``meta_out``, when given, receives the exchange zone the meta declares.
 
     Returns:
         ``(rows, currency)``: rows as in :func:`get_chart`, plus the quote
@@ -239,6 +246,8 @@ def _parse_chart(payload: Any, yahoo_symbol: str) -> Tuple[List[Dict[str, Any]],
         return [], ""
     result = results[0] or {}
     currency = (result.get("meta") or {}).get("currency") or ""
+    if meta_out is not None:
+        meta_out["exchange_timezone"] = (result.get("meta") or {}).get("exchangeTimezoneName") or None
 
     timestamps = result.get("timestamp") or []
     quotes = (((result.get("indicators") or {}).get("quote")) or [{}])[0] or {}

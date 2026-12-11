@@ -31,6 +31,7 @@ import pandas as pd
 
 from backtest.loaders.base import (
     NoAvailableSourceError,
+    label_intraday_bars,
     loader_cache_get,
     loader_cache_put,
     validate_date_range,
@@ -396,7 +397,11 @@ class LongbridgeLoader:
                     )
                     continue
 
-                normalized = _normalize_frame(all_bars)
+                normalized = label_intraday_bars(
+                    _normalize_frame(all_bars),
+                    source=self.name, code=code, interval=interval,
+                    start_date=start_date, end_date=end_date,
+                )
                 loader_cache_put(
                     source=self.name,
                     symbol=code,

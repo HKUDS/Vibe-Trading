@@ -167,9 +167,10 @@ class TestDailyIndexNormalization:
         rows = [
             _intraday_stamped_row("2024-01-02", 10, 11, 9, 10.5, 1000),
         ]
-        df = _rows_to_frame(rows, "2024-01-01", "2024-01-31", "1H")
+        df = _rows_to_frame(rows, "2024-01-01", "2024-01-31", "1H", code="AAPL.US")
         ts = df.index[0]
-        assert ts.hour == 14 and ts.minute == 30
+        # 14:30 UTC is the 09:30 New York open, labelled on that clock.
+        assert ts == pd.Timestamp("2024-01-02 09:30", tz="America/New_York")
 
     def test_default_interval_normalizes_to_midnight(self):
         rows = [_intraday_stamped_row("2024-01-02", 10, 11, 9, 10.5, 1000)]
@@ -459,10 +460,18 @@ def test_mainland_currency_and_original_identity(symbol, currency):
         assert DataLoader.volume_units["a_share"] == "shares"
 
 
-def test_intraday_normalization_declares_utc_bar_open():
+def test_intraday_normalization_declares_exchange_bar_open():
     frame = _rows_to_frame(
         [_intraday_stamped_row("2026-11-12", 10, 11, 9, 10, 100)],
-        "2026-11-12", "2026-11-12", interval="1m",
+        "2026-11-12", "2026-11-12", interval="1m", code="AAPL.US",
     )
-    assert frame.index[0] == pd.Timestamp("2026-11-12 14:30")
-    assert frame.attrs == {"timezone": "UTC", "timestamp_basis": "bar_open"}
+    assert frame.index[0] == pd.Timestamp("2026-11-12 09:30", tz="America/New_York")
+    assert frame.attrs == {"timezone": "America/New_York", "timestamp_basis": "bar_open"}
+
+
+def test_intraday_normalization_needs_the_symbol():
+    with pytest.raises(ValueError, match="symbol"):
+        _rows_to_frame(
+            [_intraday_stamped_row("2026-11-12", 10, 11, 9, 10, 100)],
+            "2026-11-12", "2026-11-12", interval="1m",
+        )

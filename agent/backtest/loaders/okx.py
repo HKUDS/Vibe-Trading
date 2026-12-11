@@ -36,6 +36,7 @@ from backtest.loaders.acquisition import source_deadline
 from backtest.loaders.base import (
     cached_loader_fetch,
     check_budget,
+    label_intraday_bars,
     positive_env_float,
     positive_env_int,
     retry_with_budget,
@@ -170,6 +171,7 @@ class DataLoader:
                 sorted(set(_INTERVAL_MAP.values())),
             )
             return {}
+        requested_interval = interval.strip()
         interval = mapped
 
         codes = [c.replace("/", "-").upper() for c in codes]
@@ -207,6 +209,10 @@ class DataLoader:
                         max_pages,
                         prefer_history=use_history,
                     ),
+                )
+                df = label_intraday_bars(
+                    df, source=self.name, code=symbol, interval=requested_interval,
+                    start_date=start_date, end_date=end_date,
                 )
                 if df is not None and not df.empty:
                     result[symbol] = df

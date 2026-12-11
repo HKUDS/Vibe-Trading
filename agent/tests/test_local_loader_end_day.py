@@ -12,7 +12,11 @@ from backtest.loaders import base, local_loader
 def test_end_day_includes_subsecond_bars_but_not_next_midnight(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, interval: str
 ) -> None:
-    """Exercise real CSV parsing, range filtering, and OHLCV aggregation."""
+    """Exercise real CSV parsing, range filtering, and OHLCV aggregation.
+
+    The instrument trades on UTC so the file's UTC day and the exchange's
+    local day are the same day for the intraday case.
+    """
     path = tmp_path / "bars.csv"
     pd.DataFrame(
         {
@@ -33,12 +37,12 @@ def test_end_day_includes_subsecond_bars_but_not_next_midnight(
     monkeypatch.setattr(
         local_loader,
         "_load_config",
-        lambda: {"sources": [{"symbol": "AAA.US", "type": "csv", "path": str(path)}]},
+        lambda: {"sources": [{"symbol": "BTC-USDT", "type": "csv", "path": str(path)}]},
     )
 
     frame = local_loader.DataLoader().fetch(
-        ["AAA.US"], "2025-01-02", "2025-01-02", interval=interval
-    )["AAA.US"]
+        ["BTC-USDT"], "2025-01-02", "2025-01-02", interval=interval
+    )["BTC-USDT"]
 
     assert len(frame) == 1
     assert frame.iloc[0].to_dict() == {

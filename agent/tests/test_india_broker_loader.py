@@ -131,7 +131,8 @@ class _SessionSdk:
         idx = pd.date_range("2026-03-02 09:15", "2026-03-31 15:25", freq=freq)
         idx = idx[(idx.dayofweek < 5) & (idx.time >= dt.time(9, 15)) & (idx.time <= dt.time(15, 25))]
         bars = [
-            {"time": int(t.timestamp()), "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1}
+            # Kite epochs are instants of IST wall times (zerodha/sdk.py).
+            {"time": int(t.tz_localize("Asia/Kolkata").timestamp()), "open": 1, "high": 1, "low": 1, "close": 1, "volume": 1}
             for t in idx
         ]
         return {"status": "ok", "bars": bars[-limit:]}
@@ -145,7 +146,7 @@ def test_intraday_limit_is_sized_in_bars_not_calendar_days(monkeypatch) -> None:
     period, limit = _SessionSdk.seen
     assert period == "5m"
     assert limit == 22 * 75
-    assert frame.index[0] == pd.Timestamp("2026-03-02 09:15")
+    assert frame.index[0] == pd.Timestamp("2026-03-02 09:15", tz="Asia/Kolkata")
     assert frame.index.normalize().nunique() == 22
 
 
@@ -163,6 +164,6 @@ def test_capped_window_warns_with_the_first_date(monkeypatch, caplog) -> None:
         frame = DataLoader().fetch(["RELIANCE.NS"], "2026-03-02", "2026-03-31", interval="1m")
     assert _SessionSdk.seen[1] == mod._MAX_BARS
     first = frame["RELIANCE.NS"].index[0]
-    assert first.normalize() > pd.Timestamp("2026-03-02")
+    assert first.normalize() > pd.Timestamp("2026-03-02", tz="Asia/Kolkata")
     assert "capped at 2000 bars" in caplog.text
     assert str(first) in caplog.text

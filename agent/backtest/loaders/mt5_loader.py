@@ -30,7 +30,7 @@ from typing import Any
 
 import pandas as pd
 
-from backtest.loaders.base import cached_loader_fetch, validate_date_range, validate_ohlc
+from backtest.loaders.base import cached_loader_fetch, label_intraday_bars, validate_date_range, validate_ohlc
 from backtest.loaders.registry import register
 from src.data_gateway.reads import availability_probe
 
@@ -240,6 +240,10 @@ class DataLoader:
                     end_date=end_date,
                     fields=None,
                     fetch=lambda c=clean: self._fetch_one(c, start_date, end_date, timeframe_name),
+                )
+                frame = label_intraday_bars(
+                    frame, source=self.name, code=clean, interval=str(interval).strip(),
+                    start_date=start_date, end_date=end_date,
                 )
             except Exception as exc:  # noqa: BLE001 - one symbol never poisons the batch
                 logger.warning("mt5: fetch failed for %s: %s", clean, exc)

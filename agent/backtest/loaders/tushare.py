@@ -14,6 +14,7 @@ from backtest.loaders._symbol_utils import _is_etf_listed
 from backtest.loaders.base import (
     RAW_CACHE_FIELDS,
     cached_loader_fetch,
+    label_intraday_bars,
     stamp_raw,
     validate_date_range,
     wants_raw,
@@ -478,7 +479,12 @@ class DataLoader:
                 ohlcv = df[["open", "high", "low", "close", "volume"]].dropna(
                     subset=["open", "high", "low", "close"]
                 )
-                result[code] = ohlcv
+                ohlcv = label_intraday_bars(
+                    ohlcv, source=self.name, code=code, interval=interval,
+                    start_date=start_date, end_date=end_date,
+                )
+                if not ohlcv.empty:
+                    result[code] = ohlcv
             except Exception as exc:
                 logger.warning("failed to fetch minute data %s: %s", code, exc)
         return result

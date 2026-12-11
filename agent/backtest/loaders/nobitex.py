@@ -33,6 +33,7 @@ import requests
 
 from backtest.loaders.base import (
     cached_loader_fetch,
+    label_intraday_bars,
     check_budget,
     positive_env_int,
     retry_with_budget,
@@ -180,6 +181,10 @@ class DataLoader:
                     fetch=lambda symbol=symbol: self._fetch_one(
                         session, symbol, resolution, start_ts, end_ts
                     ),
+                )
+                df = label_intraday_bars(
+                    df, source=self.name, code=code, interval=interval.strip(),
+                    start_date=start_date, end_date=end_date,
                 )
                 if df is not None and not df.empty:
                     result[code] = df

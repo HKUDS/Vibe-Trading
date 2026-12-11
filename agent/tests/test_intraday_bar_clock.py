@@ -1,10 +1,12 @@
 """Intraday bars from Yahoo and yfinance carry one clock (#2539, #2551, #2552).
 
-The Yahoo chart loader labels intraday bars with naive UTC bar opens; the
-yfinance loader used to strip its New York zone and keep wall time. A run that
-took one symbol (or the benchmark) from each source joined labels belonging to
-different instants. Every network call is replaced by a synthetic provider
-response; the loaders' own normalization runs unchanged.
+The yfinance loader used to strip its New York zone and keep wall time while
+Yahoo labelled UTC, so a run that took one symbol (or the benchmark) from each
+source joined labels belonging to different instants. Both now label every
+intraday bar at its open on the exchange's own clock (a New York-aware index
+for US equities; owner decision 2026-12-11, superseding the naive-UTC labels
+these tests pinned before). Every network call is replaced by a synthetic
+provider response; the loaders' own normalization runs unchanged.
 """
 
 from __future__ import annotations
@@ -49,7 +51,7 @@ def providers(monkeypatch):
     yahoo: dict[str, pd.DataFrame] = {}
     yf: dict[str, pd.DataFrame] = {}
 
-    def get_chart(code, *, interval, period1, period2):
+    def get_chart(code, *, interval, period1, period2, **_):
         frame = yahoo.get(code)
         if frame is None:
             return [], None
@@ -72,7 +74,7 @@ def providers(monkeypatch):
 
 
 @pytest.mark.parametrize("day", ["2026-01-05", "2026-07-06"])
-def test_both_sources_label_one_hourly_bar_with_one_utc_instant(providers, day):
+def test_both_sources_label_one_hourly_bar_with_one_local_open(providers, day):
     yahoo, yf = providers
     index = pd.date_range(f"{day} 09:30", periods=7, freq="1h", tz=NEW_YORK)
     bars = _bars(index, range(100, 107), range(101, 108))
@@ -82,10 +84,10 @@ def test_both_sources_label_one_hourly_bar_with_one_utc_instant(providers, day):
     from_yahoo = YahooLoader().fetch(["AAPL.US"], day, day, interval="1H")["AAPL.US"]
     from_yf = YfinanceLoader().fetch(["AAPL.US"], day, day, interval="1H")["AAPL.US"]
 
-    expected = pd.DatetimeIndex(index.tz_convert("UTC").tz_localize(None), name="trade_date")
+    expected = pd.DatetimeIndex(index, name="trade_date")
     pd.testing.assert_index_equal(from_yf.index, expected)
     pd.testing.assert_frame_equal(from_yf, from_yahoo, check_freq=False)
-    assert from_yf.attrs["timezone"] == from_yahoo.attrs["timezone"] == "UTC"
+    assert from_yf.attrs["timezone"] == from_yahoo.attrs["timezone"] == NEW_YORK
     assert from_yf.attrs["timestamp_basis"] == "bar_open"
 
 
@@ -126,7 +128,8 @@ def test_cached_intraday_frame_keeps_its_clock(providers, monkeypatch, tmp_path)
     warm = YfinanceLoader().fetch(["AAPL.US"], "2025-03-03", "2025-03-03", interval="5m")["AAPL.US"]
 
     pd.testing.assert_index_equal(warm.index, cold.index)
-    assert warm.attrs["timezone"] == "UTC"
+    assert str(warm.index.tz) == NEW_YORK
+    assert warm.attrs["timezone"] == NEW_YORK
     assert warm.attrs["timestamp_basis"] == "bar_open"
 
 
@@ -226,4 +229,7 @@ def test_risk_xray_basket_across_sources_measures_one_sample(providers):
     assert result["status"] == "ok", result
     data = result["data"]
     assert data["inputs"]["return_observations"] == 155
+    # One shared exchange clock: labels are New York times with their offset.
+    assert data["inputs"]["first_date"] == "2025-03-03T09:30:00-05:00"
+    assert data["inputs"]["last_date"] == "2025-03-04T15:55:00-05:00"
     assert data["correlation"]["max_pair"]["corr"] == pytest.approx(1.0)

@@ -29,6 +29,7 @@ from backtest.loaders.base import (
     cached_loader_fetch,
     acquisition_error_kind,
     is_intraday_interval,
+    label_intraday_bars,
     normalize_declared_quote_currency,
     validate_date_range,
 )
@@ -115,15 +116,22 @@ def _epoch_seconds(date_str: str) -> int:
 
 
 def _rows_to_frame(
-    rows: List[dict], start_date: str, end_date: str, interval: str = "1D"
+    rows: List[dict],
+    start_date: str,
+    end_date: str,
+    interval: str = "1D",
+    *,
+    code: Optional[str] = None,
+    declared_timezone: Optional[str] = None,
 ) -> pd.DataFrame:
     """Build the OHLCV frame from chart rows, clipped to the inclusive window.
 
     For daily-and-coarser intervals the DatetimeIndex is normalized to midnight
     so the dates line up with every other loader's midnight-indexed daily bars
     (Yahoo stamps daily bars at the US market-open epoch, e.g. 14:30 UTC, which
-    would otherwise break fallback merge/join/dedup). Minute/hour intervals keep
-    their real intraday timestamp.
+    would otherwise break fallback merge/join/dedup). Minute/hour bars go
+    through :func:`label_intraday_bars`: exchange-local, tz-aware bar opens,
+    clipped to the window's local days.
 
     Args:
         rows: Ascending ``{trade_date(epoch s), open, high, low, close, volume}``
@@ -132,18 +140,28 @@ def _rows_to_frame(
         end_date: Inclusive window end (``YYYY-MM-DD``).
         interval: Backtest interval such as ``1D`` or ``1H``; selects whether the
             index is normalized to midnight.
+        code: Project symbol; required for intraday bars, whose zone it decides.
+        declared_timezone: Exchange zone the chart meta declared, used when the
+            symbol's market names none (a ``^`` index).
 
     Returns:
-        DataFrame indexed by a tz-naive ``trade_date`` with float OHLCV columns,
-        or an empty frame when no row carries usable OHLC.
+        DataFrame indexed by ``trade_date`` with float OHLCV columns: naive
+        session dates for daily bars, an exchange-zone index for intraday ones;
+        an empty frame when no row carries usable OHLC.
+
+    Raises:
+        ValueError: Intraday rows without a ``code``.
     """
     if not rows:
         return pd.DataFrame()
 
+    intraday = is_intraday_interval(interval)
+    if intraday and not code:
+        raise ValueError("intraday Yahoo bars need the symbol whose exchange clock labels them")
     frame = pd.DataFrame(rows)
-    index = pd.to_datetime(frame["trade_date"], unit="s", utc=True).dt.tz_convert(None)
-    if not is_intraday_interval(interval):
-        index = index.dt.normalize()
+    index = pd.to_datetime(frame["trade_date"], unit="s", utc=True)
+    if not intraday:
+        index = index.dt.tz_convert(None).dt.normalize()
     frame = frame.drop(columns=["trade_date"])
     frame.index = pd.DatetimeIndex(index)
     frame.index.name = "trade_date"
@@ -156,12 +174,34 @@ def _rows_to_frame(
     frame["volume"] = frame["volume"].fillna(0.0)
     frame = frame.dropna(subset=["open", "high", "low", "close"])
 
+    if intraday:
+        frame = label_intraday_bars(
+            frame.astype(float).sort_index(),
+            source="yahoo",
+            code=code,
+            interval=interval,
+            start_date=start_date,
+            end_date=end_date,
+            declared_timezone=declared_timezone,
+        )
+        return frame
     lower = pd.Timestamp(start_date).normalize()
     upper = pd.Timestamp(end_date).normalize() + pd.Timedelta(days=1)
     frame = frame[(frame.index >= lower) & (frame.index < upper)]
     frame = frame.astype(float).sort_index()
-    frame.attrs.update(timezone="UTC", timestamp_basis="bar_open" if is_intraday_interval(interval) else "session_date")
+    frame.attrs.update(timezone="UTC", timestamp_basis="session_date")
     return frame
+
+
+def _market_names_zone(code: str) -> bool:
+    """Return whether the exchange-zone table decides ``code``'s clock alone."""
+    from src.data_gateway.calendars import exchange_timezone
+
+    try:
+        exchange_timezone(code)
+    except ValueError:
+        return False
+    return True
 
 
 @register
@@ -276,17 +316,28 @@ class DataLoader:
 
         # period2 is exclusive on Yahoo; extend one day past end_date so the
         # final inclusive bar is fetched, then clip precisely in _rows_to_frame.
-        period1 = _epoch_seconds(start_date)
-        period2 = _epoch_seconds(end_date) + 86400
+        # Intraday windows are exchange-local days, which can start or end
+        # up to a day either side of the UTC day; fetch that margin too.
+        margin = 86400 if is_intraday_interval(interval) else 0
+        period1 = _epoch_seconds(start_date) - margin
+        period2 = _epoch_seconds(end_date) + 86400 + margin
 
+        # Only an instrument whose market names no exchange (a ``^`` index)
+        # needs the zone the chart meta declares.
+        meta: dict = {}
+        extra = {"meta_out": meta} if margin and not _market_names_zone(code) else {}
         rows, currency = yahoo_client.get_chart(
             code,
             interval=_to_yahoo_interval(interval),
             period1=period1,
             period2=period2,
+            **extra,
         )
         if _is_a_share(code) and currency != "CNY":
             raise ValueError("Mainland A-share quotes must declare CNY")
-        frame = _rows_to_frame(rows, start_date, end_date, interval)
+        frame = _rows_to_frame(
+            rows, start_date, end_date, interval,
+            code=code, declared_timezone=meta.get("exchange_timezone"),
+        )
         frame = normalize_declared_quote_currency(frame, code, currency)
         return frame if not frame.empty else None

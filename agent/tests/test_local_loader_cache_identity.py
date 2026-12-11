@@ -206,7 +206,8 @@ def test_intraday_ranges_on_one_date_do_not_share_a_cache_entry(
     monkeypatch.setattr(base, "loader_cache_enabled", lambda: True)
     monkeypatch.setattr(base, "loader_cache_root", lambda: tmp_path / "cache")
     path = tmp_path / "bars.csv"
-    dates = pd.date_range("2026-01-05 09:30", "2026-01-05 13:00", freq="30min")
+    # UTC file instants for 09:30..13:00 New York; request bounds are local.
+    dates = pd.date_range("2026-01-05 14:30", "2026-01-05 18:00", freq="30min")
     pd.DataFrame(
         {"date": dates.strftime("%Y-%m-%d %H:%M:%S"), "open": 10.0, "high": 11.0,
          "low": 9.0, "close": 10.0, "volume": 100}

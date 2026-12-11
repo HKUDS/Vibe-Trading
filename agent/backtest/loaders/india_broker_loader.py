@@ -31,7 +31,7 @@ from typing import Dict, List, Optional
 
 import pandas as pd
 
-from backtest.loaders.base import validate_date_range
+from backtest.loaders.base import is_intraday_interval, label_intraday_bars, validate_date_range
 from backtest.loaders.registry import register
 
 logger = logging.getLogger(__name__)
@@ -122,21 +122,46 @@ def _base_symbol(code: str) -> str:
     return cleaned
 
 
-def _bars_to_frame(bars: list[dict], start_date: str, end_date: str) -> Optional[pd.DataFrame]:
-    """Convert the broker ``bars`` list into a clipped OHLCV frame, or ``None``."""
+def _bars_to_frame(
+    bars: list[dict],
+    start_date: str,
+    end_date: str,
+    *,
+    code: str | None = None,
+    interval: str = "1D",
+) -> Optional[pd.DataFrame]:
+    """Convert the broker ``bars`` list into a clipped OHLCV frame, or ``None``.
+
+    Args:
+        bars: Broker bar dicts with ``time`` and OHLCV keys.
+        start_date: Inclusive window start.
+        end_date: Inclusive window end.
+        code: Project symbol; required for intraday bars.
+        interval: Project interval the bars were requested at.
+
+    Returns:
+        Naive session dates for daily bars; for intraday bars an exchange-zone,
+        tz-aware index of bar opens (:func:`label_intraday_bars`).
+    """
     if not bars:
         return None
     frame = pd.DataFrame(bars)
     if "time" not in frame.columns:
         return None
-    # ``time`` is epoch seconds (Shoonya ssboe / Dhan candle[0]) or an ISO string.
+    intraday = is_intraday_interval(interval)
+    # ``time`` is epoch seconds (Zerodha / Dhan, or Shoonya ``ssboe``) or a
+    # Shoonya ``dd-mm-yyyy HH:MM:SS`` IST string. Epoch seconds are instants.
     ts = pd.to_numeric(frame["time"], errors="coerce")
     if ts.notna().any():
-        index = pd.to_datetime(ts, unit="s", errors="coerce")
+        index = pd.to_datetime(ts, unit="s", errors="coerce", utc=intraday)
     else:
-        index = pd.to_datetime(frame["time"], errors="coerce")
+        index = pd.to_datetime(frame["time"], format="%d-%m-%Y %H:%M:%S", errors="coerce")
+        if index.isna().all():
+            index = pd.to_datetime(frame["time"], errors="coerce")
     frame = frame.drop(columns=["time"])
-    frame.index = pd.DatetimeIndex(index).tz_localize(None)
+    frame.index = pd.DatetimeIndex(index)
+    if not intraday:
+        frame.index = frame.index.tz_localize(None) if frame.index.tz is not None else frame.index
     frame.index.name = "trade_date"
 
     for col in _OUTPUT_COLUMNS:
@@ -144,7 +169,14 @@ def _bars_to_frame(bars: list[dict], start_date: str, end_date: str) -> Optional
             frame[col] = 0.0 if col == "volume" else pd.NA
     frame = frame[_OUTPUT_COLUMNS].apply(pd.to_numeric, errors="coerce")
     frame = frame.dropna(subset=["open", "high", "low", "close"]).sort_index()
+    frame = frame[frame.index.notna()]
 
+    if intraday:
+        frame = label_intraday_bars(
+            frame.astype(float), source="india_broker", code=code, interval=interval,
+            start_date=start_date, end_date=end_date,
+        )
+        return frame if not frame.empty else None
     lower = pd.Timestamp(start_date).normalize()
     upper = pd.Timestamp(end_date).normalize() + pd.Timedelta(days=1)
     frame = frame[(frame.index >= lower) & (frame.index < upper)]
@@ -224,11 +256,11 @@ class DataLoader:
             if not isinstance(envelope, dict) or str(envelope.get("status", "")).lower() != "ok":
                 continue
             bars = envelope.get("bars", [])
-            frame = _bars_to_frame(bars, start_date, end_date)
+            frame = _bars_to_frame(bars, start_date, end_date, code=code, interval=interval)
             if frame is not None and not frame.empty:
                 if limit == _MAX_BARS and isinstance(bars, list) and len(bars) >= _MAX_BARS:
                     first = frame.index[0]
-                    if first.normalize() > pd.Timestamp(start_date):
+                    if first.date() > pd.Timestamp(start_date).date():
                         logger.warning(
                             "%s bridge: %s %s history is capped at %d bars and starts %s, "
                             "after the requested %s; use Yahoo for the earlier bars",
