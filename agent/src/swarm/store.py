@@ -197,8 +197,11 @@ class SwarmStore:
         run_dir = self.run_dir(run_id)
         if run_dir.is_symlink():
             return False
+        active = (RunStatus.pending, RunStatus.running)
         run = self.load_run(run_id)
-        if run is None or run.status not in {RunStatus.pending, RunStatus.running}:
+        if run is None or run.status not in active:
+            return False
+        if run.kind != "desk" and self.reconcile_run(run, write=False).status not in active:
             return False
         request = run_dir / CANCEL_REQUESTED_FILENAME
         try:

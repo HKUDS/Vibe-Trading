@@ -23,7 +23,7 @@ from pydantic import ValidationError
 from src.config.paths import get_runtime_root
 from src.desk.contracts import PortSpec, RoleRef
 from src.desk.definitions import (
-    _atomic_text_at, _check_directory, _directory_handle, _read_bytes_at, _regular_bytes, compile_definition,
+    _atomic_text_at, _check_directory, _directory_handle, _read_bytes_at, _regular_bytes, _split_ref, compile_definition,
     list_role_ids, load_role_card, valid_definition_name,
 )
 from src.desk.nodes import COMPUTE_TOOL_NAME
@@ -657,11 +657,13 @@ def trusted_migration(definition_id: str, source: str, revision: object) -> bool
     Returns:
         Whether the migrator has authorized the definition, source and revision.
     """
-    name = definition_id.removeprefix("user/")
-    if type(revision) is not int or not valid_definition_name(name):
+    if type(revision) is not int:
         return False
     desk = get_runtime_root() / "desk"
     try:
+        namespace, name = _split_ref(definition_id, roles=False)
+        if namespace != "user":
+            return False
         with _directory_handle(desk) as directory:
             state = _read_state(desk / "migration_state.json", directory=directory)
         destination = desk / "definitions" / f"{name}.yaml"

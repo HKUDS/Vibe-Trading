@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from threading import Event
 from time import monotonic, sleep
@@ -21,8 +23,9 @@ import src.desk.entry as entry
 import src.tools.swarm_tool as swarm_tool
 from src.desk.runner import run_desk
 from src.providers.session_context import current_llm_session_id
-from src.swarm.models import RunStatus
+from src.swarm.models import RunStatus, SwarmRun, SwarmTask, TaskStatus
 from src.swarm.runtime import SwarmRuntime
+from src.swarm.task_store import TaskStore
 
 from .test_e2e import AS_OF, COMMITTEE, EQUITY, _setup
 from .test_e2e import isolated as isolated
@@ -129,6 +132,44 @@ def test_agent_tool_runs_desk_in_legacy_envelope(offline_entry, registry):
     start, *rest = events
     assert start[0] == "swarm.started" and start[1]["kind"] == "desk" and start[1]["preview"] is True
     assert rest and all(event[1]["run_id"] == result["run_id"] for event in rest)
+
+
+def test_swarm_tool_scrubs_launch_log_and_started_event(isolated, registry, monkeypatch, caplog):
+    """Launch telemetry must scrub both labeled fields and credentials embedded in text."""
+    variables = {
+        "market": "DEMO-MARKET",
+        "api_key": "synthetic-value-under-sensitive-key",
+        "goal": "Evaluate candidates with password=synthetic-value-in-ordinary-variable",
+    }
+    token = "ghp_" + "A" * 36
+    prompt = "Review the equity market".ljust(94) + " " + token
+    events = []
+
+    def start(_runtime, preset, inputs, **_options):
+        assert inputs == variables
+        run = SwarmRun(
+            id="redaction", preset_name=preset, status=RunStatus.completed, kind="desk",
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+        isolated.create_run(run)
+        return run
+
+    monkeypatch.setattr(entry, "start_swarm_run", start)
+    monkeypatch.setattr(swarm_tool, "_POLL_INTERVAL_SECONDS", 0)
+    caplog.set_level(logging.INFO, logger=swarm_tool.__name__)
+    tool = swarm_tool.SwarmTool(policy=registry.policy, event_callback=lambda *event: events.append(event))
+    result = json.loads(tool.execute(prompt=prompt, preset_name=EQUITY, variables=variables))
+
+    assert result["status"] == "completed"
+    [(event, payload)] = events
+    assert event == "swarm.started"
+    assert payload["variables"] == {
+        "market": "DEMO-MARKET", "api_key": "[redacted]", "goal": "Evaluate candidates with password=[redacted]",
+    }
+    assert "Review the equity market" in caplog.text
+    assert "DEMO-MARKET" in caplog.text and "[redacted]" in caplog.text
+    assert "ghp_" not in caplog.text
+    assert "synthetic-value-" not in caplog.text
 
 
 def test_mcp_start_status_and_result(offline_entry, isolated):
@@ -418,3 +459,38 @@ def test_rest_cancels_classic_owned_by_another_runtime(isolated, registry, monke
         assert client.post(f"/swarm/runs/{run.id}/cancel").status_code == 404
     finally:
         owner.cancel_run(run.id)
+
+
+@pytest.mark.parametrize(("task_status", "terminal"), [
+    (TaskStatus.in_progress, "failed"),
+    (TaskStatus.completed, "completed"),
+    (TaskStatus.cancelled, "cancelled"),
+])
+def test_classic_projected_terminal_cannot_be_cancelled(isolated, registry, monkeypatch, task_status, terminal):
+    """MCP and REST honor terminal status reconstructed from the same archive."""
+    runtime = SwarmRuntime(store=isolated, policy=registry.policy)
+    monkeypatch.setattr(swarm_routes, "_swarm_runtime", runtime)
+    task = SwarmTask(id="step", agent_id="analyst", prompt_template="Local research")
+    run = SwarmRun(
+        id="terminal", preset_name="research", status=RunStatus.running, tasks=[task],
+        created_at=(datetime.now(timezone.utc) - timedelta(days=1)).isoformat(),
+    )
+    run_dir = isolated.create_run(run)
+    TaskStore(run_dir).save_task(task.model_copy(update={"status": task_status}))
+    before = {path: path.read_bytes() for path in run_dir.rglob("*") if path.is_file()}
+
+    assert json.loads(mcp_server.get_swarm_status(run.id))["status"] == terminal
+
+    def unexpected_cancel(_run_id):
+        pytest.fail("Terminal run reached its in-process cancellation callback")
+
+    monkeypatch.setattr(runtime, "cancel_run", unexpected_cancel)
+    client = TestClient(api_server.app, client=("127.0.0.1", 50000))
+    response = client.post(f"/swarm/runs/{run.id}/cancel")
+    assert response.status_code == 404
+    assert response.json() == {"detail": f"No active run {run.id}"}
+    assert json.loads(mcp_server.cancel_swarm(run.id)) == {
+        "status": "error", "error": "Run already finished", "run_id": run.id, "run_status": terminal,
+    }
+    assert not isolated.cancel_requested(run.id)
+    assert {path: path.read_bytes() for path in run_dir.rglob("*") if path.is_file()} == before

@@ -34,7 +34,7 @@ export function DeskEditor({ initial, library }: Props) {
   const [placements, setPlacements] = useState(new Map<string, DeskPosition>());
   const [search, setSearch] = useState("");
   const [openGroups, setOpenGroups] = useState(() => new Set(library.cards.slice(0, 1).map((card) => card.group)));
-  const [validation, setValidation] = useState<{ document: DeskDefinition; error?: DeskErrorKey }>();
+  const [validation, setValidation] = useState<{ document: DeskDefinition; error?: DeskErrorKey; stale?: boolean }>();
   const [error, setError] = useState<DeskErrorKey>();
   const [notice, setNotice] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -77,7 +77,8 @@ export function DeskEditor({ initial, library }: Props) {
   }
 
   const disconnected = disconnectedNodes(document);
-  const canSave = dirty && disconnected.length === 0 && validation?.document === document && !validation.error;
+  const canSubmitDraft = dirty && disconnected.length === 0 && validation?.document === document && !validation.error;
+  const staleDraft = validation?.document === document && validation.stale;
 
   useEffect(() => {
     if (!dirty) return;
@@ -87,7 +88,13 @@ export function DeskEditor({ initial, library }: Props) {
         await api.desk.validate(document, controller.signal);
         if (!controller.signal.aborted) setValidation({ document });
       } catch (error) {
-        if (!controller.signal.aborted) setValidation({ document, error: deskErrorKey(error) });
+        if (controller.signal.aborted) return;
+        if (error instanceof ApiError && error.status === 409) {
+          setValidation({ document, stale: true });
+          setConflict(true);
+        } else {
+          setValidation({ document, error: deskErrorKey(error) });
+        }
       }
     }, 250);
     return () => {
@@ -279,7 +286,7 @@ export function DeskEditor({ initial, library }: Props) {
         <button type="button" ref={deleteTrigger} className={deskButton} disabled={busy || dirty} onClick={() => setConfirmDelete(true)}>{t("desk.delete")}</button>
         <button type="button" className={deskButton} disabled={busy || !dirty} onClick={() => discardDraft()}>{t("desk.discard")}</button>
         <button type="button" className={deskPrimary}
-          disabled={busy || conflict || !canSave}
+          disabled={busy || conflict || !canSubmitDraft}
           onClick={save}>{t("desk.save")}</button>
       </div>
     </header>
@@ -299,7 +306,7 @@ export function DeskEditor({ initial, library }: Props) {
       <p className="text-sm text-destructive" role="alert">{t("desk.versionConflict.description")}</p>
       <div className="flex flex-wrap gap-2">
         <button type="button" className={deskButton} disabled={busy} onClick={() => resolveConflict(false)}>{t("desk.versionConflict.load")}</button>
-        <button type="button" className={deskButton} disabled={busy || !canSave} onClick={() => resolveConflict(true)}>{t("desk.versionConflict.keep")}</button>
+        <button type="button" className={deskButton} disabled={busy || !canSubmitDraft} onClick={() => resolveConflict(true)}>{t("desk.versionConflict.keep")}</button>
       </div>
     </section>}
     {error && <p className="break-words text-sm text-destructive" role="alert">{t(error)}</p>}
@@ -358,7 +365,7 @@ export function DeskEditor({ initial, library }: Props) {
           selectEdge={(edge) => { setSelectedEdge(edge); setSelected(""); }}
           removeEdge={removeEdge} add={add} move={move} />
         <p className="hidden text-xs text-muted-foreground md:block">{t("desk.moveHint")}</p>
-        {dirty && <p role="status" className="break-words text-sm" aria-live="polite">
+        {dirty && !staleDraft && <p role="status" className="break-words text-sm" aria-live="polite">
           {disconnected.length ? t("desk.disconnected", { nodes: disconnected.map(label).join(" / ") }) :
             validation?.document !== document ? t("desk.checking") : validation.error ? t(validation.error) : t("desk.valid")}
         </p>}

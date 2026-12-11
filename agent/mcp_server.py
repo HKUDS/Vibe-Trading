@@ -3156,10 +3156,29 @@ def _build_run_payload(store, run_id: str, preset_name: str | None, *, timed_out
 
 @mcp.tool
 def cancel_swarm(run_id: str) -> str:
-    """Request cooperative cancellation by the run ID returned by run_swarm."""
+    """Request cooperative cancellation by the run ID returned by run_swarm.
+
+    Args:
+        run_id: The run ID returned by run_swarm.
+
+    Returns:
+        JSON acknowledgement or an error with the terminal status, if known.
+    """
+    from src.swarm.models import RunStatus
+
+    store = _get_swarm_store()
     try:
-        if _get_swarm_store().request_cancel(run_id):
+        if store.request_cancel(run_id):
             return json.dumps({"status": "cancel_requested", "run_id": run_id})
+        if not store.run_dir(run_id).is_symlink():
+            run = store.load_run(run_id)
+            if run is not None and run.kind != "desk":
+                status = store.reconcile_run(run, write=False).status
+                if status in (RunStatus.failed, RunStatus.completed, RunStatus.cancelled):
+                    return json.dumps({
+                        "status": "error", "error": "Run already finished", "run_id": run_id,
+                        "run_status": status.value,
+                    })
     except ValueError as exc:
         return json.dumps({"status": "error", "error": str(exc)})
     return json.dumps({"status": "error", "error": "Run not found or already finished", "run_id": run_id})

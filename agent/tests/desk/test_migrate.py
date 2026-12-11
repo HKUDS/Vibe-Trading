@@ -603,6 +603,9 @@ def test_v2_content_receipt_binds_only_verified_source(runtime, valuation_preset
         assert result.status == "needs review"
         assert finding in report.report_path.read_text(encoding="utf-8")
         assert state_path.read_bytes() == original[state_path]
+        if scenario == "nonportable ID":
+            definition = load_definition(result.definition_id)
+            assert definition.definition_id == "user/Valuation" and definition.migrated_from == preset.name
     else:
         assert result.status == "skipped" and not result.backup_missing
         upgraded_state = state_path.read_bytes()

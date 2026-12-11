@@ -371,15 +371,13 @@ def cancel_swarm_run(runtime: SwarmRuntime, store: SwarmStore, run_id: str) -> b
     Returns:
         Whether the owner signalled cancellation or the store queued it.
     """
-    if runtime.cancel_run(run_id) or cancel_indexed_run(run_id):
-        return True
     try:
         run = store.load_run(run_id)
-        return (
-            run is not None
-            and store.reconcile_run(run, write=False).status in (RunStatus.pending, RunStatus.running)
-            and store.request_cancel(run_id)
-        )
+        status = store.reconcile_run(run, write=False).status if run is not None else None
+        active = status in (RunStatus.pending, RunStatus.running)
+        if run is not None and run.kind != "desk" and not active:
+            return False
+        return runtime.cancel_run(run_id) or cancel_indexed_run(run_id) or (active and store.request_cancel(run_id))
     except (OSError, ValueError):
         return False
 

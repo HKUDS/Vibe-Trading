@@ -108,12 +108,10 @@ def _invalid(location: str, message: str) -> HTTPException:
 
 
 def _compile(document: dict[str, Any]) -> DeskDefinition:
-    definition_id = document.get("definition_id")
-    if not isinstance(definition_id, str):
-        raise _invalid("definition_id", "Expected a builtin/<id> or user/<id> definition")
-    namespace, _, name = definition_id.partition("/")
-    if namespace not in ("builtin", "user") or not definitions.valid_definition_name(name):
-        raise _invalid("definition_id", "Expected a builtin/<id> or user/<id> definition")
+    try:
+        definitions._split_ref(document.get("definition_id"), roles=False)
+    except ValueError as exc:
+        raise _invalid("definition_id", "Expected a builtin/<id> or user/<id> definition") from exc
     try:
         definition = definitions.compile_definition(document)
     except (ValueError, OverflowError) as exc:
@@ -202,6 +200,8 @@ def _copy_definition(source_id: Annotated[str, Query()], definition_id: Annotate
     if not source_id.startswith("builtin/"):
         raise HTTPException(400, "Choose a built-in template to copy")
     path = _definition_path(definition_id, writable=True)
+    if not definitions.valid_definition_name(path.stem):
+        raise HTTPException(400, "Expected a portable slug for the new definition ID")
     with _locked_directory(path.parent / ".definitions.lock") as directory:
         try:
             os.stat(path if directory is None else path.name, dir_fd=directory, follow_symlinks=False)
@@ -266,7 +266,10 @@ def _delete_definition(definition_id: str, revision: Annotated[int, Query(ge=1)]
 
 @router.post("/validate")
 def _validate(document: dict[str, Any]):
-    if document.get("migrated_from") is not None:
+    source = document.get("migrated_from")
+    if source is not None:
+        from src.desk.migrate import trusted_migration
+
         definition_id = document.get("definition_id")
         if not isinstance(definition_id, str):
             raise _invalid("migrated_from", "Migration provenance is managed by the migrator")
@@ -274,8 +277,15 @@ def _validate(document: dict[str, Any]):
             existing = _read_document(definition_id)
         except HTTPException as exc:
             raise _invalid("migrated_from", "Migration provenance is managed by the migrator") from exc
-        if (existing.get("migrated_from") != document["migrated_from"]
-                or existing.get("revision") != document.get("revision")):
+        if existing.get("migrated_from") != source:
+            raise _invalid("migrated_from", "Migration provenance is managed by the migrator")
+        revision = document.get("revision")
+        current_revision = existing.get("revision")
+        if revision != current_revision:
+            # Older receipts may only prove the publication still on disk.
+            if (type(revision) is int and type(current_revision) is int and 1 <= revision < current_revision
+                    and trusted_migration(definition_id, source, current_revision)):
+                raise HTTPException(409, "This definition changed. Reopen it before saving.")
             raise _invalid("migrated_from", "Migration provenance is managed by the migrator")
     _profile(_compile(document))
     return {"valid": True}

@@ -306,6 +306,35 @@ it.each([false, true])("recovers a stale draft after 409 (keep draft: %s)", asyn
   }
 });
 
+it.each([false, true])("recovers a migrated draft when pre-validation returns 409 (keep draft: %s)", async (keepDraft) => {
+  const migrated = { ...definition, migrated_from: "audit.yaml" };
+  const latest = { ...migrated, revision: 4 };
+  desk.validate.mockRejectedValueOnce(new ApiError("This definition changed. Reopen it before saving.", 409));
+  desk.definition.mockReset().mockResolvedValue(latest);
+  desk.save.mockImplementation(async (draft: DeskDefinition) => ({ ...draft, revision: draft.revision + 1 }));
+  renderEditor(migrated);
+  fireEvent.click(screen.getByRole("button", { name: "Auto arrange" }));
+
+  const recovery = await screen.findByRole("button", {
+    name: keepDraft ? "Keep my draft based on the latest version" : "Load latest version (discard draft)",
+  });
+  expect(desk.validate.mock.calls[0][0].revision).toBe(1);
+  expect(screen.getByRole("button", { name: "Save workflow" })).toBeDisabled();
+  expect(screen.queryByText("Check the workflow configuration and connections.")).not.toBeInTheDocument();
+  expect(desk.save).not.toHaveBeenCalled();
+  expect(recovery).toBeEnabled();
+  fireEvent.click(recovery);
+  expect(desk.definition).toHaveBeenCalledExactlyOnceWith("user/example");
+
+  if (keepDraft) {
+    expect(await screen.findByText("Workflow saved.")).toBeVisible();
+    expect(desk.save).toHaveBeenCalledExactlyOnceWith({ ...desk.validate.mock.calls[0][0], revision: 4 });
+  } else {
+    expect(await screen.findByText(/Revision 4/)).toBeVisible();
+    expect(desk.save).not.toHaveBeenCalled();
+  }
+});
+
 it("keeps the draft protected if the rebased submission also conflicts", async () => {
   desk.definition.mockReset().mockResolvedValueOnce({ ...definition, revision: 4 })
     .mockResolvedValueOnce({ ...definition, revision: 7 });

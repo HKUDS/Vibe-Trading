@@ -16,6 +16,7 @@ from threading import Lock
 from typing import Any
 
 from src.agent.tools import BaseTool
+from src.tools.redaction import redact_payload, redact_text
 from src.tools.swarm_variables import build_variables as _build_variables
 from src.tools.swarm_variables import merge_variables as _merge_variables
 
@@ -624,13 +625,14 @@ class SwarmTool(BaseTool):
                     ensure_ascii=False,
                 )
 
+        launch_variables = redact_payload(variables)
+        if resume_from is None:
             logger.info(
                 "SwarmTool: resolved preset=%s, variables=%s from prompt: %s",
                 preset,
-                variables,
-                prompt[:100],
+                launch_variables,
+                redact_text(prompt)[:100],
             )
-
 
         pending_live_events: list[dict[str, Any]] = []
         live_lock = Lock()
@@ -681,7 +683,7 @@ class SwarmTool(BaseTool):
             {
                 "run_id": run_id,
                 "preset": preset,
-                "variables": variables,
+                "variables": launch_variables,
                 "status": run.status.value,
                 **desk_card_fields(store, run),
                 "agents": [agent.model_dump() for agent in run.agents],

@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from errno import ELOOP, ENOTDIR
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import TypeVar
 from uuid import uuid4
 
@@ -163,14 +163,22 @@ def _directory(namespace: str, *, roles: bool) -> Path:
     return get_runtime_root() / "desk" / ("roles" if roles else "definitions")
 
 
-def _path(ref: str, *, roles: bool) -> Path:
+def _split_ref(ref: str, *, roles: bool) -> tuple[str, str]:
     try:
         RoleRef(role_id=ref, revision=1)
     except ValueError as exc:
         raise ValueError(f"Expected a builtin/<id> or user/<id> reference, got {ref!r}") from exc
     namespace, name = ref.split("/", 1)
-    if not roles and not valid_definition_name(name):
-        raise ValueError("Invalid Desk definition filename")
+    if not roles and os.name == "nt":
+        # A legacy stem may contain punctuation, but cannot address an NTFS
+        # alternate stream or a Windows device.
+        if re.search(r'[<>:"|?*]', name) or PureWindowsPath(f"{name}.yaml").is_reserved():
+            raise ValueError("Invalid Desk definition filename")
+    return namespace, name
+
+
+def _path(ref: str, *, roles: bool) -> Path:
+    namespace, name = _split_ref(ref, roles=roles)
     directory = _directory(namespace, roles=roles)
     _check_directory(directory)
     path = directory / f"{name}.yaml"
@@ -187,8 +195,15 @@ def _list_ids(*, roles: bool) -> tuple[str, ...]:
         except UnsafeDeskPath:
             continue
         for path in sorted(directory.glob("*.yaml")):
-            if not path.is_symlink() and path.is_file() and (roles or valid_definition_name(path.stem)):
-                refs.append(f"{namespace}/{path.stem}")
+            if path.is_symlink() or not path.is_file():
+                continue
+            ref = f"{namespace}/{path.stem}"
+            if not roles:
+                try:
+                    _split_ref(ref, roles=False)
+                except ValueError:
+                    continue
+            refs.append(ref)
     return tuple(refs)
 
 

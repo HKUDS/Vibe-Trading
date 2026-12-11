@@ -7,6 +7,7 @@ from shutil import copyfile
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 import api_server
@@ -264,6 +265,44 @@ def test_definition_namespace_blocks_traversal_symlinks_and_builtin_writes(clien
     assert outside.read_text(encoding="utf-8") == "outside: true\n"
 
 
+def test_legacy_definition_id_can_be_listed_read_and_launched(client, monkeypatch):
+    definition_id = "user/Alpha.v1"
+    original = client.get(f"{BASE}/definitions/{TEMPLATE}").json()
+    original.update(definition_id=definition_id, revision=1)
+    path = get_runtime_root() / "desk" / "definitions" / "Alpha.v1.yaml"
+    path.parent.mkdir(parents=True)
+    path.write_text(yaml.safe_dump(original), encoding="utf-8")
+    original_bytes = path.read_bytes()
+
+    assert definition_id in client.get(f"{BASE}/catalog").json()["definitions"]
+    response = client.get(f"{BASE}/definitions/{definition_id}")
+    assert response.status_code == 200, response.text
+    assert response.json() == original
+    plan = client.get(f"{BASE}/plan", params={"definition_id": definition_id})
+    assert plan.status_code == 200, plan.text
+    assert plan.json()["definition_id"] == definition_id
+    assert _copy(client, definition_id).status_code == 400
+    assert _copy(client, "user/Beta.v1").status_code == 400
+
+    run = SwarmRun(
+        id="legacy-launch", preset_name=definition_id, kind="desk",
+        created_at=datetime.now(timezone.utc).isoformat(),
+    )
+    monkeypatch.setattr("src.tools.build_swarm_registry", Mock())
+    monkeypatch.setattr(entry, "_provider_model_client", Mock())
+    launch = Mock(return_value=run)
+    monkeypatch.setattr(entry, "run_desk", launch)
+    response = client.post("/swarm/runs", json={
+        "definition_id": definition_id, "revision": 1, "user_vars": COMMITTEE_INPUTS,
+    })
+    assert response.status_code == 200, response.text
+    assert response.json() == {"id": run.id, "status": "pending", "preset_name": definition_id}
+    launch.assert_called_once()
+    assert launch.call_args.args[0].definition_id == definition_id
+    assert path.read_bytes() == original_bytes
+    assert list(path.parent.glob("*.yaml")) == [path]
+
+
 def test_run_projection_uses_frozen_snapshot_and_filters_node_visibility(client):
     store = SwarmStore(swarm_runs_root())
     as_of = datetime(2026, 1, 2, tzinfo=timezone.utc)
@@ -436,6 +475,19 @@ def test_rest_migration_provenance_is_issued_by_migrator(client, monkeypatch):
     definition = load_definition(migrated.definition_id)
     assert definition.revision == 2 and definition.migrated_from == source.name
     assert definition.nodes[1].custom_instructions == "Reviewed local notes"
+
+    document["nodes"][1]["custom_instructions"] = "Keep the other editor's draft"
+    stale = client.post(f"{BASE}/validate", json=document)
+    assert stale.status_code == 409, stale.text
+    assert client.put(url, json=document).status_code == 409
+    assert client.get(url).json() == saved.json()
+    assert client.post(f"{BASE}/validate", json={**document, "migrated_from": "other.yaml"}).status_code == 422
+    rebased = {**document, "revision": saved.json()["revision"]}
+    assert client.post(f"{BASE}/validate", json=rebased).status_code == 200
+    kept = client.put(url, json=rebased)
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["revision"] == 3
+    assert load_definition(migrated.definition_id).nodes[1].custom_instructions == "Keep the other editor's draft"
 
 
 def test_invalid_stored_definition_has_same_public_error_for_read_and_launch(client, monkeypatch):
