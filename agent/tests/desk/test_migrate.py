@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import re
+from dataclasses import replace
+from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 from shutil import copyfile
@@ -15,9 +18,21 @@ from cli import main
 from cli.commands import common
 from src.config.paths import get_runtime_root
 from src.desk import migrate
+from src.desk.contracts import Allocation, EvidenceKind, EvidenceRecord, NodeKind
 from src.desk.definitions import load_definition, load_role_card
+from src.desk.ledger import evidence_content_hash
+from src.desk.nodes import CitedText, ModelResponse
+from src.desk.runner import run_desk
 from src.swarm import presets
+from src.swarm.models import RunStatus, TaskStatus
 from src.swarm.presets import PRESETS_DIR
+from src.swarm.store import SwarmStore
+from src.tools.etf_holdings_tool import EtfHoldingsTool
+from src.tools.options_chain_tool import OptionsChainTool
+from src.tools.stock_news_tool import StockNewsTool
+
+from .test_templates import desk_home as desk_home
+from .test_templates import offline_registry as offline_registry
 
 
 @pytest.fixture
@@ -57,9 +72,48 @@ def _write(directory, name, preset):
     return path
 
 
-def test_all_31_shipped_swarm_presets_produce_compiled_user_definitions(runtime):
-    """Feed all 31 live bundled files through the same path as user presets."""
+class _MigrationScript:
+    def __init__(self, definition):
+        self.calls = []
+        self.visibility = frozenset(node.node_id for node in definition.nodes)
+        self.report_ports = {port.name for node in definition.nodes if node.kind is NodeKind.REPORT for port in node.inputs}
+
+    def fetch(self, need, variables, cutoff, tools):
+        record = EvidenceRecord(
+            evidence_id=f"fixture:{need.tool_name}:{need.data_surface}", kind=EvidenceKind.OBSERVATION,
+            source="migration-fixture", locator=f"fixtures/{need.data_surface}", subject=need.data_surface,
+            value="Frozen migration test observation", retrieved_at=cutoff, observed_at=cutoff,
+            available_at=cutoff, visibility=self.visibility, content_hash="",
+        )
+        return (replace(record, content_hash=evidence_content_hash(record)),)
+
+    def estimate(self, request):
+        return Allocation(tokens=10, requests=1)
+
+    def complete(self, request):
+        node = request.node
+        self.calls.append(node.node_id)
+        if node.kind is NodeKind.REPORT:
+            assert request.inputs.keys() == self.report_ports
+            assert all(values[0].text == name for name, values in request.inputs.items())
+            assert not request.tools
+            outputs = {"report_md": CitedText(text="Scripted migration report")}
+        else:
+            outputs = {port.name: CitedText(text=f"{node.node_id}.{port.name}") for port in node.outputs}
+        return ModelResponse(used=Allocation(tokens=7, requests=1), outputs=outputs)
+
+
+def _unexpected_tool(*args, **kwargs):
+    pytest.fail("Migration execution must use only the script and frozen observations")
+
+
+def test_all_31_shipped_swarm_presets_compile_and_run(runtime, offline_registry, monkeypatch):
+    """Run all 31 live bundled files through the migration and Desk entry points."""
+    for tool in (EtfHoldingsTool(), OptionsChainTool(), StockNewsTool()):
+        monkeypatch.setattr(type(tool), "execute", _unexpected_tool)
+        offline_registry.register(tool)
     source = runtime / "swarm" / "presets"
+    store = SwarmStore(runtime / "swarm" / "runs")
     originals = sorted(PRESETS_DIR.glob("*.yaml"))
     assert len(originals) == 31
     for path in originals:
@@ -87,9 +141,12 @@ def test_all_31_shipped_swarm_presets_produce_compiled_user_definitions(runtime)
         assert definition.definition_id == f"user/{path.stem}"
         assert definition.migrated_from == path.name
         nodes = {node.node_id: node for node in definition.nodes}
+        node_ids = dict(result.node_ids)
+        assert set(node_ids) == {task["id"] for task in raw["tasks"]}
         assert len(nodes) == len(raw["tasks"]) + 2
+        assert all(re.fullmatch(r"[A-Za-z0-9_-]+", node_id) for node_id in nodes)
         for task in raw["tasks"]:
-            node = nodes[f"task.{task['id']}"]
+            node = nodes[node_ids[task["id"]]]
             match = matches[task["agent_id"]]
             assert (node.role_ref.role_id, node.mode) == (match.role_id, match.mode)
             if task.get("prompt_template", "").strip():
@@ -99,6 +156,19 @@ def test_all_31_shipped_swarm_presets_produce_compiled_user_definitions(runtime)
                 assert original in node.custom_instructions
             if "tools" in task:
                 assert {need.tool_name for need in node.data_requirements if need.tool_name} <= set(task["tools"])
+        script = _MigrationScript(definition)
+        run = run_desk(
+            replace(definition, as_of=datetime(2026, 12, 10, tzinfo=timezone.utc)),
+            variables={var.name: "Fixture value" for var in definition.variables},
+            store=store, registry=offline_registry, initial_fetch=script.fetch,
+            refetch_fetch=_unexpected_tool, model_client=script,
+        )
+        assert run.status is RunStatus.completed, (path.name, [(task.id, task.error) for task in run.tasks])
+        assert all(task.status is TaskStatus.completed for task in run.tasks), path.name
+        assert sorted(script.calls) == sorted(nodes.keys() - {"collect"})
+        rendered = (store.run_dir(run.id) / "report.md").read_text(encoding="utf-8")
+        assert rendered == run.final_report == store.load_run(run.id).final_report
+        assert "**Status: complete**" in rendered and "Scripted migration report" in rendered
         published.append(result.definition_id)
     assert len(set(published)) == 31
     assert {path.stem for path in (runtime / "desk" / "definitions").glob("*.yaml")} == {path.stem for path in originals}
@@ -146,7 +216,7 @@ def test_unknown_tool_is_reported_and_not_carried_into_definitions(runtime, valu
     assert "tools not declared by any packaged Desk role: custom_tool_outside_desk" in markdown
     definition = load_definition("user/valuation")
     assert all(need.tool_name != "custom_tool_outside_desk" for node in definition.nodes for need in node.data_requirements)
-    assert any(edge.source == "task.collect" and edge.target == "task.finish" for edge in definition.edges)
+    assert any(edge.source == "task-collect" and edge.target == "task-finish" for edge in definition.edges)
     assert {item.name: item.required for item in definition.variables} == {"market": False, "goal": True}
 
 
@@ -263,6 +333,192 @@ def test_content_receipt_is_idempotent_and_different_content_cannot_overwrite_id
     assert destination.read_bytes() == editor_version
     assert Path(first.backup).read_bytes() == prior
     assert Path(conflict.backup).read_bytes() == preset.read_bytes()
+
+
+def test_task_id_collision_mapping_is_stable_and_rewrites_all_references(runtime, valuation_preset):
+    source = runtime / "swarm" / "presets"
+    ids = ("risk.v1", "risk-v1", "risk-v1-2", "risk/v1", "RISK-V1", "风控|核对", "report")
+    tasks = [
+        {"id": task_id, "agent_id": "analyst", "depends_on": [ids[index - 1]] if index else []}
+        for index, task_id in enumerate(ids)
+    ]
+    _write(source, "ordered", {**valuation_preset, "tasks": tasks})
+    _write(source, "reversed", {**valuation_preset, "tasks": tasks[::-1]})
+
+    report = migrate.ensure_user_presets_migrated()
+    ordered, reversed_result = report.presets
+    assert ordered.status == reversed_result.status == "migrated"
+    assert ordered.node_ids == reversed_result.node_ids
+    node_ids = dict(ordered.node_ids)
+    assert node_ids["risk-v1"] == "task-risk-v1"
+    assert node_ids["risk-v1-2"] == "task-risk-v1-2"
+    assert node_ids["report"] == "task-report"
+    assert len(set(node_ids.values())) == len(ids)
+    assert all(re.fullmatch(r"[A-Za-z0-9_-]+", node_id) for node_id in node_ids.values())
+    for result in report.presets:
+        definition = load_definition(result.definition_id)
+        chain = ["collect", *(node_ids[task_id] for task_id in ids), "report"]
+        assert {(edge.source, edge.target) for edge in definition.edges if edge.binding is None} == set(
+            zip(chain, chain[1:])
+        )
+        bindings = [edge for edge in definition.edges if edge.binding is not None]
+        assert {edge.target for edge in bindings if edge.source == "collect"} == set(node_ids.values())
+        report_node = next(node for node in definition.nodes if node.kind is NodeKind.REPORT)
+        assert {edge.binding.input_port for edge in bindings if edge.target == "report"} == {
+            port.name for port in report_node.inputs
+        }
+        assert all(
+            edge.binding.input_port == f"{edge.source}.{edge.binding.output_port}"
+            for edge in bindings if edge.target == "report"
+        )
+    markdown = report.report_path.read_text(encoding="utf-8")
+    assert "| Classic task ID | Desk node ID |" in markdown
+    assert f"风控&#124;核对&quot;</code> | `{node_ids['风控|核对']}`" in markdown
+
+
+@pytest.fixture
+def legacy_receipt(runtime, valuation_preset):
+    """Write an authoring definition and receipt in the original v1 formats."""
+    source = runtime / "swarm" / "presets"
+    preset = _write(source, "valuation", valuation_preset)
+    backup = source / ".migrated_backup_2026-12-10" / preset.name
+    backup.parent.mkdir()
+    copyfile(preset, backup)
+    card = load_role_card("builtin/valuation")
+    nodes = [
+        {"node_id": "collect", "kind": "collect", "outputs": [{"name": "snapshot", "schema": "snapshot/v1"}]},
+        {"node_id": "task.collect", "kind": "role", "role_ref": {"role_id": card.role_id, "revision": card.revision},
+         "mode": None, "custom_instructions": "Review {market}."},
+        {"node_id": "task.finish", "kind": "role", "role_ref": {"role_id": card.role_id, "revision": card.revision},
+         "mode": None},
+        {"node_id": "report", "kind": "report", "inputs": [],
+         "outputs": [{"name": "report_md", "schema": "report_md/v1"}]},
+    ]
+    edges = [
+        {"source": "collect", "target": "task.collect"},
+        {"source": "task.collect", "target": "task.finish"},
+        {"source": "task.finish", "target": "report"},
+    ]
+    for node in nodes[1:3]:
+        edges.append({"source": "collect", "target": node["node_id"],
+                      "binding": {"output_port": "snapshot", "input_port": "snapshot"}})
+        for port in card.output_fields:
+            name = f"{node['node_id']}.{port.name}"
+            nodes[-1]["inputs"].append({"name": name, "schema": port.schema})
+            edges.append({"source": node["node_id"], "target": "report",
+                          "binding": {"output_port": port.name, "input_port": name, "required": False}})
+    definition_id = "user/valuation"
+    target = runtime / "desk" / "definitions"
+    target.mkdir(parents=True)
+    definition = _write(target, "valuation", {
+        "definition_id": definition_id, "revision": 1, "migrated_from": preset.name,
+        "variables": [{"name": "market", "value_type": "string", "required": False}], "nodes": nodes, "edges": edges,
+    })
+    state_path = target.parent / "migration_state.json"
+    digest = sha256(preset.read_bytes()).hexdigest()
+    state_path.write_text(json.dumps({"version": 1, "presets": {digest: {
+        "result": {"definition_id": definition_id, "source": preset.name, "status": "migrated",
+                   "backup": str(backup), "matches": [], "review": ["Confirm the matched role."]},
+        "output_hash": sha256(definition.read_bytes()).hexdigest(), "committed": True,
+    }}}), encoding="utf-8")
+    return preset, definition, state_path
+
+
+@pytest.mark.parametrize("source_present", [True, False])
+def test_v1_receipt_rewrites_definition_once(runtime, legacy_receipt, source_present):
+    preset, destination, state_path = legacy_receipt
+    original = preset.read_bytes()
+    digest = sha256(original).hexdigest()
+    if not source_present:
+        preset.unlink()
+    legacy = load_definition("user/valuation")
+    assert [node.node_id for node in legacy.nodes] == ["collect", "task.collect", "task.finish", "report"]
+
+    report = migrate.ensure_user_presets_migrated()
+    result, = report.presets
+    assert result.status == "migrated"
+    assert result.upgraded_from_version == 1
+    assert dict(result.node_ids) == {"collect": "task-collect", "finish": "task-finish"}
+    assert "Node IDs upgraded from migration version 1." in report.report_path.read_text(encoding="utf-8")
+    assert Path(result.backup).read_bytes() == original
+    if source_present:
+        assert preset.read_bytes() == original
+
+    definition = load_definition("user/valuation")
+    assert definition.revision == legacy.revision + 1
+    assert definition.migrated_from == legacy.migrated_from
+    assert definition.nodes[1].custom_instructions == legacy.nodes[1].custom_instructions
+    assert [node.node_id for node in definition.nodes] == ["collect", "task-collect", "task-finish", "report"]
+    assert all("task." not in edge.source and "task." not in edge.target for edge in definition.edges)
+    assert {edge.binding.input_port for edge in definition.edges if edge.target == "report" and edge.binding} == {
+        port.name for port in definition.nodes[-1].inputs
+    }
+    assert all(port.name.startswith(("task-collect.", "task-finish.")) for port in definition.nodes[-1].inputs)
+    state_before = state_path.read_bytes()
+    upgraded = destination.read_bytes()
+    state = json.loads(state_before)
+    assert state["version"] == 2
+    receipt = state["presets"][digest]
+    assert receipt["migration_version"] == 2 and receipt["committed"] is True
+    assert receipt["output_hash"] == sha256(upgraded).hexdigest()
+    assert receipt["result"]["node_ids"] == [list(pair) for pair in result.node_ids]
+
+    repeated = migrate.ensure_user_presets_migrated().presets
+    assert [item.status for item in repeated] == (["skipped"] if source_present else [])
+    assert state_path.read_bytes() == state_before
+    assert destination.read_bytes() == upgraded
+
+
+@pytest.mark.parametrize("publication_finished", [False, True])
+def test_retry_finishes_interrupted_node_id_upgrade(legacy_receipt, monkeypatch, publication_finished):
+    preset, destination, state_path = legacy_receipt
+    digest = sha256(preset.read_bytes()).hexdigest()
+    real_write = migrate.write_atomic
+    real_publish = migrate._publish_file
+
+    def interrupt_publication(path, data, *, replace_existing=False):
+        if path == destination:
+            raise OSError("interrupted before definition publication")
+        return real_publish(path, data, replace_existing=replace_existing)
+
+    def interrupt_commit(path, text):
+        if path == state_path and json.loads(text)["presets"][digest]["committed"]:
+            raise OSError("interrupted before committing the upgraded receipt")
+        return real_write(path, text)
+
+    with monkeypatch.context() as patch:
+        if publication_finished:
+            patch.setattr(migrate, "write_atomic", interrupt_commit)
+        else:
+            patch.setattr(migrate, "_publish_file", interrupt_publication)
+        for _ in range(2):
+            report = migrate.ensure_user_presets_migrated()
+            interrupted, = report.presets
+            assert interrupted.status == "needs review"
+            assert any("interrupted" in finding for finding in interrupted.review)
+            assert "Node IDs upgraded" not in report.report_path.read_text(encoding="utf-8")
+    assert json.loads(state_path.read_bytes())["presets"][digest]["committed"] is False
+    assert load_definition("user/valuation").revision == (2 if publication_finished else 1)
+
+    recovered, = migrate.ensure_user_presets_migrated().presets
+    assert recovered.status == "migrated" and recovered.upgraded_from_version == 1
+    assert load_definition("user/valuation").revision == 2
+    committed = json.loads(state_path.read_bytes())["presets"][digest]
+    assert committed["committed"] is True and "previous_output_hash" not in committed
+
+
+def test_v1_receipt_does_not_replace_user_edits(legacy_receipt):
+    _, destination, state_path = legacy_receipt
+    edited = destination.read_bytes() + b"\n# Added by the user.\n"
+    destination.write_bytes(edited)
+    state_before = state_path.read_bytes()
+
+    report = migrate.ensure_user_presets_migrated()
+    result, = report.presets
+    assert result.status == "needs review"
+    assert "differs from the recorded migration output" in report.report_path.read_text(encoding="utf-8")
+    assert destination.read_bytes() == edited
+    assert state_path.read_bytes() == state_before
 
 
 def test_retry_recovers_definition_published_before_receipt_commits(runtime, valuation_preset, monkeypatch):

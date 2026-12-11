@@ -9,6 +9,7 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from hashlib import sha256
+from html import escape
 from math import isfinite
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -27,6 +28,10 @@ from src.swarm.models import SwarmAgentSpec, SwarmTask
 from src.swarm.task_store import validate_dag
 
 _DEFAULT_MATCH_THRESHOLD = 0.30
+_MIGRATION_VERSION = 2
+# Match the character set used by run_desk for node IDs on disk.
+_UNSAFE_NODE_CHARS = re.compile(r"[^A-Za-z0-9_-]+")
+_LEGACY_TASK_PREFIX = "task."
 _SNAPSHOT = PortSpec(name="snapshot", schema="snapshot/v1")
 
 
@@ -58,6 +63,8 @@ class PresetMigration:
         backup: Backup path, if the source was readable.
         matches: Best role and mode match for each agent.
         review: Findings that require manual confirmation.
+        node_ids: Pairs of classic task IDs and their Desk node IDs.
+        upgraded_from_version: Earlier migration version when a definition was rewritten.
     """
 
     source: str
@@ -66,6 +73,8 @@ class PresetMigration:
     backup: str | None = None
     matches: tuple[AgentMatch, ...] = ()
     review: tuple[str, ...] = ()
+    node_ids: tuple[tuple[str, str], ...] = ()
+    upgraded_from_version: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,9 +209,39 @@ def _step_instructions(system_prompt: str, task_prompt: str) -> str | None:
     return None
 
 
+def _task_node_ids(task_ids: Iterable[str]) -> dict[str, str]:
+    by_base = defaultdict(list)
+    for task_id in sorted(task_ids):
+        by_base["task-" + _UNSAFE_NODE_CHARS.sub("-", task_id).lower()].append(task_id)
+
+    # Reserve natural names before assigning suffixes. Lowercase also prevents
+    # collisions between artifact filenames on case-insensitive filesystems.
+    used = set(by_base)
+    mapping = {}
+    for base, group in by_base.items():
+        preferred = base.removeprefix("task-")
+        if preferred in group:
+            group.remove(preferred)
+            group.insert(0, preferred)
+        first, *collisions = group
+        mapping[first] = base
+        suffix = 2
+        for task_id in collisions:
+            while f"{base}-{suffix}" in used:
+                suffix += 1
+            node_id = f"{base}-{suffix}"
+            mapping[task_id] = node_id
+            used.add(node_id)
+    return mapping
+
+
+def _report_input(node_id: str, port: str) -> str:
+    return f"{node_id}.{port}"
+
+
 def _graph(
     definition_id: str, source_name: str, variables: list[dict], tasks: list[SwarmTask],
-    choices: dict[str, _Candidate], original_prompts: dict[str, str],
+    choices: dict[str, _Candidate], original_prompts: dict[str, str], node_ids: dict[str, str],
 ) -> dict:
     nodes = [{"node_id": "collect", "kind": "collect", "outputs": [asdict(_SNAPSHOT)]}]
     edges = []
@@ -210,7 +249,7 @@ def _graph(
     predecessors = {upstream for task in tasks for upstream in task.depends_on}
 
     for task in tasks:
-        node_id = f"task.{task.id}"
+        node_id = node_ids[task.id]
         choice = choices[task.agent_id]
         node = {
             "node_id": node_id, "kind": "role", "role_ref": asdict(choice.role), "mode": choice.mode,
@@ -221,7 +260,7 @@ def _graph(
         if task.tools is not None:
             node["data_requirement_tools"] = sorted(choice.tools.intersection(task.tools))
         nodes.append(node)
-        parents = [f"task.{item}" for item in task.depends_on] or ["collect"]
+        parents = [node_ids[item] for item in task.depends_on] or ["collect"]
         edges.extend({"source": parent, "target": node_id} for parent in parents)
         if task.id not in predecessors:
             edges.append({"source": node_id, "target": "report"})
@@ -233,7 +272,7 @@ def _graph(
                 })
         for port in choice.outputs:
             # Keep every typed role output available to the fixed report endpoint.
-            name = f"{node_id}.{port.name}"
+            name = _report_input(node_id, port.name)
             report_inputs.append({"name": name, "schema": port.schema})
             edges.append({
                 "source": node_id, "target": "report",
@@ -273,6 +312,7 @@ def _convert(
     threshold: float,
     matches: list[AgentMatch],
     review: list[str],
+    node_ids: dict[str, str],
 ) -> dict | None:
     raw = _mapping(yaml.safe_load(data), "Swarm preset")
     agent_rows = _sequence(raw.get("agents", []), "agents")
@@ -368,13 +408,14 @@ def _convert(
     variables = _variables(raw.get("variables", []), review)
     if blocked:
         return None
-    document = _graph(definition_id, source_name, variables, tasks, choices, original_prompts)
+    node_ids.update(_task_node_ids(task.id for task in tasks))
+    document = _graph(definition_id, source_name, variables, tasks, choices, original_prompts, node_ids)
     compile_definition(document)
     return document
 
 
-def _create_file(path: Path, data: bytes) -> None:
-    """Publish a complete file without replacing an existing destination."""
+def _publish_file(path: Path, data: bytes, *, replace_existing: bool = False) -> None:
+    """Publish a complete file from a private temporary file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     stream = NamedTemporaryFile(dir=path.parent, delete=False)
     temporary = Path(stream.name)
@@ -383,7 +424,10 @@ def _create_file(path: Path, data: bytes) -> None:
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        os.link(temporary, path)
+        if replace_existing:
+            temporary.replace(path)
+        else:
+            os.link(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -391,12 +435,12 @@ def _create_file(path: Path, data: bytes) -> None:
 def _backup(source: Path, directory: Path, data: bytes, digest: str) -> Path:
     path = directory / source.name
     try:
-        _create_file(path, data)
+        _publish_file(path, data)
     except FileExistsError:
         if path.read_bytes() != data:
             path = directory / digest / source.name
             try:
-                _create_file(path, data)
+                _publish_file(path, data)
             except FileExistsError:
                 if path.read_bytes() != data:
                     raise ValueError(f"Existing backup does not match the source at {path}") from None
@@ -407,7 +451,7 @@ def _read_state(path: Path) -> dict:
     if not path.exists():
         return {}
     raw = _mapping(json.loads(path.read_text(encoding="utf-8")), path.name)
-    if raw.get("version") != 1:
+    if raw.get("version") not in (1, _MIGRATION_VERSION):
         raise ValueError(f"{path.name}: unsupported migration state version")
     state = _mapping(raw.get("presets"), f"{path.name} presets")
     for entry in state.values():
@@ -415,8 +459,17 @@ def _read_state(path: Path) -> dict:
         result = _mapping(receipt.get("result"), f"{path.name} receipt result")
         if type(receipt.get("committed")) is not bool or not isinstance(receipt.get("output_hash"), str):
             raise ValueError(f"{path.name}: invalid migration receipt")
+        version = receipt.get("migration_version", 1)
+        if version not in (1, _MIGRATION_VERSION):
+            raise ValueError(f"{path.name}: unsupported receipt migration version")
+        if "previous_output_hash" in receipt and (
+            version != _MIGRATION_VERSION or receipt["committed"] or not isinstance(receipt["previous_output_hash"], str)
+        ):
+            raise ValueError(f"{path.name}: invalid pending upgrade receipt")
         try:
-            RoleRef(role_id=result.get("definition_id"), revision=1)
+            definition_id = RoleRef(role_id=result.get("definition_id"), revision=1).role_id
+            if not definition_id.startswith("user/"):
+                raise ValueError("Migration receipts must refer to user definitions")
             _saved_result(receipt)
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError(f"{path.name}: invalid migration receipt result") from exc
@@ -424,7 +477,8 @@ def _read_state(path: Path) -> dict:
 
 
 def _write_state(path: Path, state: dict) -> None:
-    write_atomic(path, json.dumps({"version": 1, "presets": state}, indent=2, ensure_ascii=False) + "\n")
+    state_json = {"version": _MIGRATION_VERSION, "presets": state}
+    write_atomic(path, json.dumps(state_json, indent=2, ensure_ascii=False) + "\n")
 
 
 def _saved_result(receipt: dict) -> PresetMigration:
@@ -432,7 +486,80 @@ def _saved_result(receipt: dict) -> PresetMigration:
     return PresetMigration(**{
         **result, "matches": tuple(AgentMatch(**match) for match in result["matches"]),
         "review": tuple(result["review"]),
+        "node_ids": tuple((task_id, node_id) for task_id, node_id in result.get("node_ids", ())),
     })
+
+
+def _rewrite_legacy_ids(document: dict) -> dict[str, str]:
+    task_ids = [
+        node["node_id"].removeprefix(_LEGACY_TASK_PREFIX)
+        for node in document["nodes"] if node["node_id"].startswith(_LEGACY_TASK_PREFIX)
+    ]
+    node_ids = _task_node_ids(task_ids)
+    renames = {_LEGACY_TASK_PREFIX + task_id: node_id for task_id, node_id in node_ids.items()}
+    report_ports = {}
+    for edge in document["edges"]:
+        old_source = edge["source"]
+        edge["source"] = renames.get(old_source, old_source)
+        edge["target"] = renames.get(edge["target"], edge["target"])
+        binding = edge.get("binding")
+        if binding and edge["target"] == "report" and old_source in renames:
+            new_port = _report_input(edge["source"], binding["output_port"])
+            report_ports[binding["input_port"]] = new_port
+            binding["input_port"] = new_port
+    for node in document["nodes"]:
+        node["node_id"] = renames.get(node["node_id"], node["node_id"])
+        if node["node_id"] == "report":
+            for port in node["inputs"]:
+                port["name"] = report_ports.get(port["name"], port["name"])
+    document["revision"] += 1
+    return node_ids
+
+
+def _upgrade_receipt(digest: str, target_dir: Path, state_path: Path, state: dict) -> PresetMigration | None:
+    receipt = state[digest]
+    old_hash = receipt.get("previous_output_hash")
+    if receipt.get("migration_version", 1) == 1:
+        old_hash = receipt["output_hash"]
+    if old_hash is None:
+        return None
+
+    previous = _saved_result(receipt)
+    stem = previous.definition_id.split("/", 1)[1]
+    destination = target_dir / f"{stem}.yaml"
+    try:
+        # The editor uses the same lock when saving or deleting definitions.
+        with locked(target_dir / ".definitions.lock"):
+            if destination.is_symlink():
+                raise ValueError("Existing definition is a symlink")
+            if not destination.exists() and not receipt["committed"] and "previous_output_hash" not in receipt:
+                return None  # The original migration never published its definition.
+            data = destination.read_bytes()
+            output_hash = sha256(data).hexdigest()
+            if "previous_output_hash" not in receipt or output_hash != receipt["output_hash"]:
+                if output_hash != old_hash:
+                    raise ValueError("Existing definition differs from the recorded migration output")
+                document = _mapping(yaml.safe_load(data), "Saved Desk definition")
+                node_ids = _rewrite_legacy_ids(document)
+                compile_definition(document)
+                rendered = yaml.safe_dump(document, allow_unicode=True, sort_keys=False).encode("utf-8")
+                success = replace(previous, node_ids=tuple(node_ids.items()), upgraded_from_version=1)
+                receipt = {
+                    "result": asdict(success), "output_hash": sha256(rendered).hexdigest(),
+                    "migration_version": _MIGRATION_VERSION, "committed": False, "previous_output_hash": old_hash,
+                }
+                _write_state(state_path, {**state, digest: receipt})
+                state[digest] = receipt
+                _publish_file(destination, rendered, replace_existing=True)
+            committed = {key: value for key, value in receipt.items() if key != "previous_output_hash"}
+            committed["committed"] = True
+            _write_state(state_path, {**state, digest: committed})
+            state[digest] = committed
+            return _saved_result(committed)
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        return replace(previous, status="needs review", upgraded_from_version=None, review=(
+            *previous.review, f"Node ID upgrade for {previous.definition_id} could not finish: {exc}.",
+        ))
 
 
 def _one_file(
@@ -447,6 +574,9 @@ def _one_file(
         digest = sha256(data).hexdigest()
         receipt = state.get(digest)
         if receipt is not None:
+            upgraded = _upgrade_receipt(digest, target_dir, state_path, state)
+            if upgraded is not None:
+                return replace(upgraded, source=source.name)
             previous = _saved_result(receipt)
             if receipt["committed"]:
                 return replace(previous, source=source.name, status="skipped")
@@ -462,18 +592,25 @@ def _one_file(
         result = replace(result, backup=str(backup))
         definition_id = RoleRef(role_id=f"user/{source.stem}", revision=1).role_id
         destination = target_dir / f"{source.stem}.yaml"
-        document = _convert(data, definition_id, source.name, candidates, threshold, matches, review)
+        node_ids: dict[str, str] = {}
+        document = _convert(data, definition_id, source.name, candidates, threshold, matches, review, node_ids)
         if destination.exists() or destination.is_symlink():
             raise ValueError(f"Duplicate definition ID {definition_id!r}. Review the existing definition before reimporting.")
         if document is None:
             return replace(result, status="needs review", matches=tuple(matches), review=tuple(review))
 
         rendered = yaml.safe_dump(document, allow_unicode=True, sort_keys=False).encode("utf-8")
-        success = replace(result, status="migrated", definition_id=definition_id, matches=tuple(matches), review=tuple(review))
-        state[digest] = {"result": asdict(success), "output_hash": sha256(rendered).hexdigest(), "committed": False}
+        success = replace(
+            result, status="migrated", definition_id=definition_id, matches=tuple(matches), review=tuple(review),
+            node_ids=tuple(node_ids.items()),
+        )
+        state[digest] = {
+            "result": asdict(success), "output_hash": sha256(rendered).hexdigest(),
+            "migration_version": _MIGRATION_VERSION, "committed": False,
+        }
         _write_state(state_path, state)
         try:
-            _create_file(destination, rendered)
+            _publish_file(destination, rendered)
         except FileExistsError:
             del state[digest]
             _write_state(state_path, state)
@@ -506,15 +643,24 @@ def _markdown(results: tuple[PresetMigration, ...], threshold: float) -> str:
             lines.append(f"- Definition: {result.definition_id}")
         if result.backup:
             lines.append(f"- Backup: {result.backup}")
+        if result.upgraded_from_version is not None:
+            lines.append(f"- Node IDs upgraded from migration version {result.upgraded_from_version}.")
         for match in result.matches:
             mode = f" / {match.mode}" if match.mode else " / base"
             lines.append(f"- Agent {match.agent_id}: {match.role_id}{mode} ({match.score:.3f})")
         lines.extend(f"- Manual confirmation: {item}" for item in result.review)
+        if result.node_ids:
+            lines.extend(["", "| Classic task ID | Desk node ID |", "| --- | --- |"])
+            for task_id, node_id in result.node_ids:
+                label = escape(json.dumps(task_id, ensure_ascii=False)).replace("|", "&#124;")
+                lines.append(f"| <code>{label}</code> | `{node_id}` |")
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
 
-def _migrate(sources: Iterable[Path], target_dir: Path, backup_dir: Path) -> MigrationReport:
+def _migrate(
+    sources: Iterable[Path], target_dir: Path, backup_dir: Path, *, upgrade_unseen: bool = False,
+) -> MigrationReport:
     desk_dir = target_dir.parent
     report_path = desk_dir / "migration_report.md"
     state_path = desk_dir / "migration_state.json"
@@ -524,14 +670,22 @@ def _migrate(sources: Iterable[Path], target_dir: Path, backup_dir: Path) -> Mig
         state = _read_state(state_path)
         paths = tuple(sources)
         candidates = _candidates() if paths else ()
-        results = tuple(_one_file(path, target_dir, backups, state_path, state, candidates, threshold) for path in paths)
+        results = [_one_file(path, target_dir, backups, state_path, state, candidates, threshold) for path in paths]
+        if upgrade_unseen:
+            reported = {result.definition_id for result in results}
+            for digest, receipt in state.items():
+                if receipt["result"]["definition_id"] not in reported:
+                    upgraded = _upgrade_receipt(digest, target_dir, state_path, state)
+                    if upgraded is not None:
+                        results.append(upgraded)
+                        reported.add(upgraded.definition_id)
         if results or not report_path.is_file():
-            write_atomic(report_path, _markdown(results, threshold))
-    return MigrationReport(results, report_path)
+            write_atomic(report_path, _markdown(tuple(results), threshold))
+    return MigrationReport(tuple(results), report_path)
 
 
 def migrate_user_presets(source_dir: Path, target_dir: Path) -> MigrationReport:
-    """Migrate the Swarm YAML files directly within a presets directory.
+    """Migrate a directory's Swarm YAML files and upgrade saved definitions.
 
     Args:
         source_dir: Classic user presets directory. Originals remain in place.
@@ -547,11 +701,11 @@ def migrate_user_presets(source_dir: Path, target_dir: Path) -> MigrationReport:
     """
     source_dir = Path(source_dir)
     sources = sorted(path for path in source_dir.glob("*.yaml") if path.is_file())
-    return _migrate(sources, Path(target_dir), source_dir)
+    return _migrate(sources, Path(target_dir), source_dir, upgrade_unseen=True)
 
 
 def ensure_user_presets_migrated() -> MigrationReport:
-    """Scan classic and runtime-root user preset directories for unseen files.
+    """Migrate current presets and upgrade definitions from earlier migrations.
 
     Returns:
         The report for the scan. Resolve per-preset failures from its entries.
@@ -568,7 +722,7 @@ def ensure_user_presets_migrated() -> MigrationReport:
         for path in sorted(directory.glob("*.yaml")):
             if path.is_file():
                 sources.setdefault(path.resolve(), path)
-    return _migrate(sources.values(), root / "desk" / "definitions", runtime_presets)
+    return _migrate(sources.values(), root / "desk" / "definitions", runtime_presets, upgrade_unseen=True)
 
 
 def import_user_preset(source: Path) -> MigrationReport:
