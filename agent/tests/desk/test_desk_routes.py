@@ -17,7 +17,7 @@ from src.desk.contracts import DEFAULT_BUDGET_PROFILE, EvidenceKind, EvidenceRec
 from src.desk.definitions import load_definition, load_role_card
 from src.desk.ledger import FileEvidenceLedger, _atomic_write_json, evidence_content_hash
 from src.providers import custom_profiles
-from src.swarm.models import SwarmRun
+from src.swarm.models import RunStatus, SwarmRun
 from src.swarm.store import SwarmStore, swarm_runs_root
 
 BASE = "/api/desk"
@@ -285,6 +285,104 @@ def test_run_projection_uses_frozen_snapshot_and_filters_node_visibility(client)
     report = client.get(f"{BASE}/runs/desk-run/report")
     assert "attachment" in report.headers["content-disposition"]
     assert report.text.endswith("A claim [evidence:shown]\n")
+
+
+def test_run_name_survives_definition_rename_and_deletion(client):
+    definition_url = f"{BASE}/definitions/{USER}"
+    document = _copy(client).json()
+    saved = client.put(definition_url, json={**document, "display_name": "Credit: 収益 & FX"})
+    assert saved.status_code == 200, saved.text
+    definition = load_definition(USER)
+
+    store = SwarmStore(swarm_runs_root())
+    run_dir = store.create_run(SwarmRun(
+        id="named", preset_name="old_alias", kind="desk", created_at="2026-12-10T00:00:00+00:00",
+    ))
+    _atomic_write_json(run_dir / "desk" / "definition.json", asdict(definition))
+
+    renamed = client.put(definition_url, json={**saved.json(), "display_name": "Current name"})
+    assert renamed.status_code == 200, renamed.text
+    assert client.get(definition_url).json()["display_name"] == "Current name"
+
+    expected = {"definition_id": USER, "revision": 2, "display_name": "Credit: 収益 & FX"}
+
+    def assert_run_metadata():
+        listing = client.get(f"{BASE}/runs")
+        detail = client.get("/swarm/runs/named")
+        assert listing.status_code == detail.status_code == 200
+        assert {key: listing.json()[0][key] for key in expected} == expected
+        assert {key: detail.json()[key] for key in expected} == expected
+        assert detail.json()["preset_name"] == "old_alias"
+
+    assert_run_metadata()
+    assert client.delete(definition_url, params={"revision": renamed.json()["revision"]}).status_code == 204
+    assert client.get(definition_url).status_code == 404
+    assert_run_metadata()
+
+
+@pytest.mark.parametrize(("display_name", "title", "expected_name"), [
+    ("Frozen name", "Fallback title", "Frozen name"),
+    (None, "Frozen title", "Frozen title"),
+    ("  ", "Frozen title", "Frozen title"),
+    (None, None, None),
+])
+def test_run_name_projects_display_name_or_title(client, display_name, title, expected_name):
+    store = SwarmStore(swarm_runs_root())
+    run_dir = store.create_run(SwarmRun(
+        id="named", preset_name=TEMPLATE, kind="desk", created_at="2026-12-10T00:00:00+00:00",
+    ))
+    snapshot = asdict(replace(load_definition(TEMPLATE), display_name=display_name))
+    if title is not None:
+        snapshot["title"] = title
+    _atomic_write_json(run_dir / "desk" / "definition.json", snapshot)
+
+    for payload in (client.get(f"{BASE}/runs").json()[0], client.get("/swarm/runs/named").json()):
+        assert payload["definition_id"] == TEMPLATE
+        assert payload["revision"] == snapshot["revision"]
+        if expected_name is None:
+            assert "display_name" not in payload
+        else:
+            assert payload["display_name"] == expected_name
+
+
+@pytest.mark.parametrize("artifact", [None, "{", "[]", '{"definition_id":"user/local","revision":true}'])
+def test_run_endpoints_fall_back_when_snapshot_identity_is_unavailable(client, artifact):
+    store = SwarmStore(swarm_runs_root())
+    run_dir = store.create_run(SwarmRun(
+        id="legacy-desk", preset_name="legacy", kind="desk", created_at="2026-12-10T00:00:00+00:00",
+    ))
+    if artifact is not None:
+        (run_dir / "desk").mkdir()
+        (run_dir / "desk" / "definition.json").write_text(artifact, encoding="utf-8")
+
+    listing = client.get(f"{BASE}/runs")
+    detail = client.get("/swarm/runs/legacy-desk")
+    assert listing.status_code == detail.status_code == 200
+    assert listing.json() == [{
+        "id": "legacy-desk", "definition_id": "legacy", "status": "pending", "created_at": "2026-12-10T00:00:00+00:00",
+    }]
+    assert detail.json()["preset_name"] == "legacy"
+    assert detail.json()["kind"] == "desk"
+    assert not {"definition_id", "revision", "display_name"} & detail.json().keys()
+
+
+def test_classic_detail_preserves_pre_projection_response_bytes(client):
+    store = SwarmStore(swarm_runs_root())
+    run_dir = store.create_run(SwarmRun(
+        id="classic", preset_name="legacy", status=RunStatus.completed, user_vars={"target": "DEMO"},
+        created_at="2026-12-10T00:00:00+00:00", completed_at="2026-12-10T00:00:01+00:00",
+    ))
+    _atomic_write_json(run_dir / "desk" / "definition.json", asdict(load_definition(TEMPLATE)))
+
+    response = client.get("/swarm/runs/classic")
+    assert response.status_code == 200
+    # Raw FastAPI response captured for this run before adding the Desk projection.
+    assert response.content == (
+        b'{"id":"classic","preset_name":"legacy","status":"completed","is_stale":false,'
+        b'"user_vars":{"target":"DEMO"},"agents":[],"tasks":[],"created_at":"2026-12-10T00:00:00+00:00",'
+        b'"completed_at":"2026-12-10T00:00:01+00:00","final_report":null,"report_is_partial":false,'
+        b'"total_input_tokens":0,"total_output_tokens":0,"provider":null,"model":null,"token_source":null}'
+    )
 
 
 def test_rest_migration_provenance_is_issued_by_migrator(client, monkeypatch):

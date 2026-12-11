@@ -7,7 +7,9 @@ const apiMock = vi.hoisted(() => ({
   getGoal: vi.fn(),
   getLLMSettings: vi.fn(),
   getRunPreview: vi.fn(),
+  getSwarmRun: vi.fn(),
   getSessionThread: vi.fn(),
+  desk: { definition: vi.fn() },
   sseUrl: vi.fn((sid: string) => `/sessions/${sid}/events`),
 }));
 
@@ -53,7 +55,7 @@ async function renderStreamingAttempt(attemptId: string): Promise<void> {
   expect(useAgentStore.getState().status).toBe("streaming");
 }
 
-describe("Agent numeric streaming", () => {
+describe("Agent live stream", () => {
   beforeEach(() => {
     useAgentStore.getState().reset();
     sseMock.connect.mockClear();
@@ -88,5 +90,41 @@ describe("Agent numeric streaming", () => {
     });
     await waitFor(() => expect(screen.getByText(/On Oct 13, revenue was USD 96.22B; growth 13%/)).toBeInTheDocument());
     expect(screen.queryByText(STATUS_TEXT)).not.toBeInTheDocument();
+  });
+
+  it("hydrates the Desk chat card with the run's frozen name after swarm.started", async () => {
+    const definitionId = "user/local";
+    const detail = Promise.withResolvers<Record<string, unknown>>();
+    apiMock.desk.definition.mockRejectedValue(new Error("Definition deleted"));
+    apiMock.getSwarmRun.mockReturnValue(detail.promise);
+    await renderStreamingAttempt("attempt-1");
+    act(() => {
+      latestHandlers()["swarm.started"]({ run_id: "desk-run", preset: definitionId, kind: "desk", status: "pending" });
+    });
+    expect(apiMock.desk.definition).not.toHaveBeenCalled();
+    await act(async () => detail.resolve({
+      id: "desk-run", preset_name: definitionId, kind: "desk",
+      definition_id: definitionId, revision: 2, display_name: "Launch name",
+    }));
+
+    expect(await screen.findByText("Launch name")).toBeVisible();
+    expect(apiMock.getSwarmRun).toHaveBeenCalledExactlyOnceWith("desk-run");
+    expect(apiMock.desk.definition).not.toHaveBeenCalled();
+    expect(useAgentStore.getState().swarmRuns["desk-run"]).toMatchObject({
+      definition_id: definitionId, revision: 2, display_name: "Launch name", status: "pending",
+    });
+  });
+
+  it("falls back to the current definition after the Desk snapshot lookup fails", async () => {
+    const definitionId = "user/local";
+    apiMock.getSwarmRun.mockRejectedValue(new Error("Run detail unavailable"));
+    apiMock.desk.definition.mockResolvedValue({ definition_id: definitionId, display_name: "Current name" });
+    await renderStreamingAttempt("attempt-1");
+    act(() => {
+      latestHandlers()["swarm.started"]({ run_id: "desk-run", preset: definitionId, kind: "desk", status: "pending" });
+    });
+
+    expect(await screen.findByText("Current name")).toBeVisible();
+    expect(apiMock.getSwarmRun).toHaveBeenCalledExactlyOnceWith("desk-run");
   });
 });

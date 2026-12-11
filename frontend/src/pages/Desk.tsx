@@ -5,6 +5,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api, type ApiError } from "@/lib/api";
 import { STATUS_TRANSLATION_KEYS } from "@/lib/swarmI18n";
+import { deskDisplayName } from "@/components/desk/labels";
 import { deskButton, deskDefinitionIdClass, deskErrorKey, deskField, deskPage, deskPrimary, deskTemplateCopy, type DeskErrorKey } from "@/components/desk/ui";
 import { deskDefinitionRef, useDeskDisplayNames } from "@/components/desk/useDeskDisplayNames";
 import { useDeskOperation } from "@/components/desk/useDeskOperation";
@@ -34,7 +35,7 @@ export function Desk() {
   const definitionIds = useMemo(() => [
     ...(catalog?.templates ?? []),
     ...(catalog?.definitions ?? []),
-    ...(runs?.map((run) => deskDefinitionRef(run.definition_id)) ?? []),
+    ...(runs?.filter((run) => run.revision === undefined).map((run) => deskDefinitionRef(run.definition_id)) ?? []),
   ], [catalog, runs]);
   const displayNames = useDeskDisplayNames(definitionIds);
   const [loadError, setLoadError] = useState<DeskErrorKey>();
@@ -213,7 +214,7 @@ export function Desk() {
             {runs?.length === 0 && <p className="text-sm text-muted-foreground">{t("desk.empty")}</p>}
             {runs?.map((run) => {
               const definitionId = deskDefinitionRef(run.definition_id);
-              const displayName = displayNames.get(definitionId);
+              const displayName = deskDisplayName(run) ?? (run.revision === undefined ? displayNames.get(definitionId) : undefined);
               return <Link key={run.id} to={`/desk/runs/${encodeURIComponent(run.id)}`}
                 className="flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-md border bg-card px-3 py-2 text-sm hover:bg-muted">
                 <div className="min-w-0">

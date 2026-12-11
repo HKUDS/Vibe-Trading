@@ -181,14 +181,16 @@ def register_swarm_routes(
 
         run = runtime._store.reconcile_run(loaded, write=False)
 
-        from src.api.desk_routes import _run_step_labels
+        from src.api.desk_routes import _read_run_definition_snapshot, _run_definition_metadata, _run_step_labels
         from src.desk.entry import desk_card_fields
         from src.swarm.models import public_model_metadata, public_provider_metadata
         from src.swarm.serialization import serialize_task
 
         desk_fields: dict[str, Any] = {**desk_card_fields(runtime._store, run)}
         if run.kind == "desk":
-            desk_fields["desk_steps"] = _run_step_labels(runtime._store.run_dir(run_id), run)
+            definition_snapshot = _read_run_definition_snapshot(runtime._store, run_id)
+            desk_fields.update(_run_definition_metadata(definition_snapshot))
+            desk_fields["desk_steps"] = _run_step_labels(definition_snapshot, run)
         return {
             "id": run.id,
             "preset_name": run.preset_name,

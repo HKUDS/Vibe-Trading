@@ -19,6 +19,17 @@ it("projects Desk metadata from live, replay and tool-result records", () => {
   expect(buildSwarmStatusFromStarted({ run_id: "classic", preview: "true" })).not.toHaveProperty("preview");
 });
 
+it("hydrates and retains the frozen definition metadata without changing a classic card", () => {
+  const snapshot = { definition_id: "user/local", revision: 2, display_name: "Launch name" };
+  const live = buildSwarmStatusFromStarted({ run_id: "r1", kind: "desk", preset: "old_alias" })!;
+  const detail = { id: "r1", kind: "desk", ...snapshot };
+  const hydrated = mergeSwarmRunUsage(live, detail);
+  expect(hydrated).toMatchObject({ ...snapshot, preset: "old_alias" });
+  expect(mergeSwarmRunUsage(hydrated, { kind: "desk" })).toMatchObject(snapshot);
+  expect(buildSwarmStatusFromRunDetail(detail, "")).toMatchObject(snapshot);
+  expect(buildSwarmStatusFromRunDetail({ ...detail, kind: "classic" }, "")).not.toHaveProperty("definition_id");
+});
+
 describe("swarmStatus server timestamps", () => {
   it("leaves the run start unset until a server timestamp arrives", () => {
     const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => {

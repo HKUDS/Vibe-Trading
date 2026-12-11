@@ -18,11 +18,19 @@ function asNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-function cardFields(payload: AnyRecord): Pick<SwarmRunStatus, "kind" | "preview"> {
+function cardFields(
+  payload: AnyRecord,
+): Pick<SwarmRunStatus, "kind" | "preview" | "definition_id" | "revision" | "display_name"> {
   const { kind, preview } = payload;
+  const definitionId = asString(payload.definition_id);
+  const revision = asNumber(payload.revision);
+  const displayName = asString(payload.display_name);
   return {
     ...(kind === "desk" || kind === "classic" ? { kind } : {}),
     ...(typeof preview === "boolean" ? { preview } : {}),
+    ...(kind === "desk" && definitionId.trim() && revision !== undefined && Number.isInteger(revision) && revision > 0
+      ? { definition_id: definitionId, revision, ...(displayName.trim() ? { display_name: displayName } : {}) }
+      : {}),
   };
 }
 

@@ -70,7 +70,6 @@ import {
 } from "@/components/chat/LiveRuntimePanel";
 import {
   applySwarmEvent,
-  buildSwarmStatusFromRunDetail,
   buildSwarmStatusFromStarted,
   buildSwarmStatusFromToolResultPreview,
   mergeSwarmRunUsage,
@@ -83,13 +82,12 @@ import { groupMessages, type MsgGroup } from "@/pages/agentTranscript";
 
 const act = () => useAgentStore.getState();
 
-function hydrateSwarmRunUsage(runId: string): void {
-  void api.getSwarmRun(runId).then((payload) => {
-    const current = act().swarmRuns[runId]
-      ?? buildSwarmStatusFromRunDetail(payload, runId);
-    if (!current) return;
-    act().upsertSwarmStatus(mergeSwarmRunUsage(current, payload));
-  }).catch(() => undefined);
+async function hydrateSwarmRunDetail(runId: string): Promise<void> {
+  const payload = await api.getSwarmRun(encodeURIComponent(runId)).catch(() => null);
+  act().updateSwarmStatus(runId, (current) => {
+    const next = payload ? mergeSwarmRunUsage(current, payload) : current;
+    return next.definitionLoading ? { ...next, definitionLoading: false } : next;
+  });
 }
 
 interface RuntimeIdentity {
@@ -858,7 +856,7 @@ export function Agent() {
           const fallback = buildSwarmStatusFromToolResultPreview(contentText(item.content));
           if (fallback && !act().swarmRuns[fallback.runId]) {
             act().upsertSwarmStatus(fallback);
-            hydrateSwarmRunUsage(fallback.runId);
+            void hydrateSwarmRunDetail(fallback.runId);
           }
         }
       }
@@ -945,7 +943,9 @@ export function Agent() {
         replayAttemptSeenRef.current = true;
         const status = buildSwarmStatusFromStarted(d);
         if (!status) return;
-        act().upsertSwarmStatus(status);
+        const definitionLoading = status.kind === "desk" && status.revision === undefined;
+        act().upsertSwarmStatus(definitionLoading ? { ...status, definitionLoading } : status);
+        if (definitionLoading) void hydrateSwarmRunDetail(status.runId);
         scrollToBottom();
       },
 

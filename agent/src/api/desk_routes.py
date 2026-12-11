@@ -320,14 +320,50 @@ def _run_definition(run_dir: Path) -> DeskDefinition:
     return validate_definition(_read_artifact(run_dir / "desk" / "definition.json"))
 
 
-def _run_step_labels(run_dir: Path, run: SwarmRun) -> dict[str, dict[str, str]]:
+def _read_run_definition_snapshot(store: SwarmStore, run_id: str) -> dict[str, Any]:
+    """Read the optional frozen definition used by the run projections.
+
+    Args:
+        store: Storage for the Desk run.
+        run_id: ID of the Desk run.
+
+    Returns:
+        Frozen definition snapshot, or an empty mapping if unavailable.
+    """
     try:
-        definition = _run_definition(run_dir)
+        run_dir = store.run_dir(run_id)
+        document = _read_artifact(run_dir / "desk" / "definition.json")
     except HTTPException as exc:
         if exc.status_code != 404:
             raise
         return {}
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError):
+        _LOG.warning("Desk run definition snapshot could not be read", exc_info=True)
+        return {}
+    return document if isinstance(document, dict) else {}
+
+
+def _run_definition_metadata(document: dict[str, Any]) -> dict[str, str | int]:
+    definition_id = document.get("definition_id")
+    revision = document.get("revision")
+    if not isinstance(definition_id, str) or not definition_id.strip() or type(revision) is not int or revision < 1:
+        return {}
+
+    metadata: dict[str, str | int] = {"definition_id": definition_id, "revision": revision}
+    for key in ("display_name", "title"):
+        name = document.get(key)
+        if isinstance(name, str) and name.strip():
+            metadata["display_name"] = name
+            break
+    return metadata
+
+
+def _run_step_labels(document: dict[str, Any], run: SwarmRun) -> dict[str, dict[str, str]]:
+    if not document:
+        return {}
+    try:
+        definition = validate_definition(document)
+    except (ValueError, TypeError):
         _LOG.warning("Desk run definition could not be read for step labels", exc_info=True)
         return {}
 
@@ -354,7 +390,13 @@ def _list_runs(limit: Annotated[int, Query(ge=1, le=100)] = 20):
     store = SwarmStore(swarm_runs_root())
     runs = (run for run in store.list_runs(limit=sys.maxsize) if run.kind == "desk")
     return [
-        {"id": run.id, "definition_id": run.preset_name, "status": run.status, "created_at": run.created_at}
+        {
+            "id": run.id,
+            "definition_id": run.preset_name,
+            "status": run.status,
+            "created_at": run.created_at,
+            **_run_definition_metadata(_read_run_definition_snapshot(store, run.id)),
+        }
         for run in islice(runs, limit)
     ]
 

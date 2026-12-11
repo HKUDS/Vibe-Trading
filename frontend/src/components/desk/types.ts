@@ -105,6 +105,8 @@ export interface DeskDefinition {
 export interface DeskRunSummary {
   id: string;
   definition_id: string;
+  revision?: number;
+  display_name?: string;
   status: string;
   created_at: string;
 }

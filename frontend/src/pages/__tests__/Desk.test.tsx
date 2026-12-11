@@ -159,6 +159,39 @@ it.each([
   }
 });
 
+it("lists the name frozen for each run while the catalog shows the renamed definition", async () => {
+  const id = "user/local";
+  desk.catalog.mockResolvedValue({ templates: [], definitions: [id] });
+  desk.definition.mockResolvedValue({ definition_id: id, display_name: "Current name" });
+  desk.runs.mockResolvedValue([
+    { id: "a", definition_id: id, revision: 1, display_name: "First name", status: "completed" },
+    { id: "b", definition_id: id, revision: 2, display_name: "Second name", status: "completed" },
+    { id: "c", definition_id: id, revision: 3, status: "completed" },
+  ]);
+  render(<Desk />, { wrapper: MemoryRouter });
+
+  expect(await screen.findByRole("button", { name: "Current name" })).toBeVisible();
+  expect(screen.getByRole("link", { name: /First name/ })).toHaveAttribute("href", "/desk/runs/a");
+  expect(screen.getByRole("link", { name: /Second name/ })).toHaveAttribute("href", "/desk/runs/b");
+  expect(screen.getByRole("link", { name: "local Completed" })).toHaveAttribute("href", "/desk/runs/c");
+  expect(screen.queryByRole("link", { name: /Current name/ })).toBeNull();
+});
+
+it("uses the frozen name and ID on the run page without the current definition", async () => {
+  getSwarmRun.mockResolvedValue({
+    id: "prior", kind: "desk", preset_name: "launch_alias", status: "completed",
+    definition_id: "user/credit-research", revision: 2, display_name: "Credit: 収益 & FX",
+  });
+  desk.definition.mockRejectedValue(new ApiError("Definition not found", 404));
+  render(<MemoryRouter initialEntries={["/desk/runs/prior"]}>
+    <Routes><Route path="/desk/runs/:runId" element={<DeskRun />} /></Routes>
+  </MemoryRouter>);
+
+  expect(await screen.findByRole("heading", { name: "Credit: 収益 & FX", level: 1 })).toBeVisible();
+  expect(screen.getByText("user/credit-research")).toHaveClass("font-mono", "text-xs");
+  expect(desk.definition).not.toHaveBeenCalled();
+});
+
 it("uses the language of the run page for primary step labels and retains the identifiers", async () => {
   await i18n.changeLanguage("zh-CN");
   getSwarmRun.mockResolvedValue({
@@ -340,6 +373,7 @@ it.each(["/other", "/desk?definition=user%2Fsecond"])("keeps %s open when an ear
 
 it("localizes a Desk API status without displaying its server message", async () => {
   await i18n.changeLanguage("fa");
+  await waitFor(() => expect(i18n.hasResourceBundle("fa", "translation")).toBe(true));
   desk.plan.mockRejectedValueOnce(new ApiError("Internal details", 404));
   render(<MemoryRouter initialEntries={["/desk?definition=user%2Fmissing"]}><Desk /></MemoryRouter>);
   expect(await screen.findByRole("alert")).toHaveTextContent("منبع میز پیدا نشد.");

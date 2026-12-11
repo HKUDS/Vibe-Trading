@@ -8,6 +8,7 @@ import { buildSwarmStatusFromRunDetail, mergeSwarmRunUsage } from "@/lib/swarmSt
 import { Clock, Users } from "lucide-react";
 import { SwarmDashboard } from "@/components/chat/SwarmDashboard";
 import { deskDefinitionIdClass, deskTemplateCopy } from "@/components/desk/ui";
+import { deskDisplayName } from "@/components/desk/labels";
 import { deskDefinitionRef, useDeskDisplayName } from "@/components/desk/useDeskDisplayNames";
 import { DeskMarkdown } from "@/components/desk/DeskMarkdown";
 import { abbreviateNum } from "@/lib/formatters";
@@ -228,8 +229,12 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
   };
   const { t: typedT } = useTranslation();
   const t = typedT as unknown as ManifestTranslation;
-  const template = status.kind === "desk" ? deskTemplateCopy(status.preset, typedT) : undefined;
-  const displayName = useDeskDisplayName(status.kind === "desk" ? status.preset : undefined);
+  const definitionId = status.definition_id ?? status.preset;
+  const template = status.kind === "desk" ? deskTemplateCopy(definitionId, typedT) : undefined;
+  const currentName = useDeskDisplayName(
+    status.kind === "desk" && status.revision === undefined && !status.definitionLoading ? definitionId : undefined,
+  );
+  const displayName = status.kind === "desk" ? deskDisplayName(status) ?? currentName : undefined;
   const done = status.agents.filter((agent) =>
     ["done", "failed", "blocked", "cancelled"].includes(agent.status),
   ).length;
@@ -246,7 +251,7 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <span className={`${displayName ? "min-w-0 break-words" : "truncate"} text-sm font-semibold text-foreground`}>
-              {displayName ? <bdi>{displayName}</bdi> : template?.title ?? localizePreset(status.preset, t)}
+              {displayName ? <bdi>{displayName}</bdi> : template?.title ?? localizePreset(definitionId, t)}
             </span>
             <span
               className={[
@@ -275,7 +280,7 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
           )}
         </div>
 
-        {displayName && <bdi className={deskDefinitionIdClass}>{deskDefinitionRef(status.preset)}</bdi>}
+        {displayName && <bdi className={deskDefinitionIdClass}>{deskDefinitionRef(definitionId)}</bdi>}
         {status.kind === "desk" && <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
           <span className="rounded bg-primary/10 px-1.5 py-0.5 font-medium text-primary">
             {typedT(status.preview ? "desk.previewRun" : "desk.title")}

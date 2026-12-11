@@ -5,7 +5,7 @@ import { SwarmDashboard } from "@/components/chat/SwarmDashboard";
 import { DeskReport } from "@/components/desk/DeskReport";
 import type { DeskDebate, DeskKind, DeskStepLabel } from "@/components/desk/types";
 import { deskButton, deskDefinitionIdClass, deskErrorKey, deskPage, deskTemplateCopy, type DeskErrorKey } from "@/components/desk/ui";
-import { deskRoleName } from "@/components/desk/labels";
+import { deskDisplayName, deskRoleName } from "@/components/desk/labels";
 import { useDeskOperation } from "@/components/desk/useDeskOperation";
 import { deskDefinitionRef, useDeskDisplayName } from "@/components/desk/useDeskDisplayNames";
 import { api } from "@/lib/api";
@@ -34,7 +34,9 @@ function Run({ id }: { id: string }) {
   const { key: locationKey } = useLocation();
   const startOperation = useDeskOperation(id);
   const [status, setStatus] = useState<SwarmRunStatus>();
-  const displayName = useDeskDisplayName(status?.preset);
+  const definitionId = status?.definition_id ?? status?.preset;
+  const currentName = useDeskDisplayName(status?.revision === undefined ? definitionId : undefined);
+  const displayName = (status && deskDisplayName(status)) ?? currentName;
   const [steps, setSteps] = useState<Record<string, DeskStepLabel>>();
   const [debates, setDebates] = useState<DeskDebate[]>([]);
   const [error, setError] = useState<DeskErrorKey | "desk.notDesk" | "desk.awaitingTerminal">();
@@ -198,9 +200,9 @@ function Run({ id }: { id: string }) {
       <h1 className="break-words text-2xl font-semibold tracking-tight">
         {displayName ? <bdi>{displayName}</bdi> : t("desk.runTitle")}
       </h1>
-      {status && (displayName ? <bdi className={deskDefinitionIdClass}>{deskDefinitionRef(status.preset)}</bdi>
+      {definitionId && (displayName ? <bdi className={deskDefinitionIdClass}>{deskDefinitionRef(definitionId)}</bdi>
         : <p className="break-words text-sm text-muted-foreground">
-          <bdi>{deskTemplateCopy(status.preset, t)?.title ?? status.preset}</bdi>
+          <bdi>{deskTemplateCopy(definitionId, t)?.title ?? definitionId}</bdi>
         </p>)}
     </header>
     {!status && !error && <p role="status">{t("desk.loading")}</p>}
