@@ -23,6 +23,7 @@ from src.swarm.evidence_handoff import prepare_handoff
 from src.swarm.models import SwarmTask
 from src.swarm.task_store import TaskStore
 from src.swarm.artifacts import agent_artifact_dir, node_thread
+from src.data_gateway.bar_artifact import export_bars_csv
 from src.tools.data_refs import resolve_data_refs
 from src.tools.options_payoff_tool import OptionsPayoffTool
 from src.tools.quantlib_tool import QuantlibCallTool
@@ -63,6 +64,40 @@ def test_sampled_rows_are_not_reinterpreted_as_consecutive_prices(tmp_path, poin
     path.write_text(json.dumps({"X": {"truncated": True, "data": [{"close": 10}, {"close": 11}]}}))
     with pytest.raises(ValueError, match="max_rows=0"):
         resolve_data_refs(reference(path, pointer=pointer, column="close", transform="pct_change"), str(tmp_path), [], roots=FileRoots.from_config(get_env_config().api))
+
+
+def _bars(closes):
+    return [{"trade_date": f"2026-11-{16 + i}", "open": c, "high": c, "low": c, "close": c, "volume": 1}
+            for i, c in enumerate(closes)]
+
+
+def test_a_sampled_csv_export_is_not_reinterpreted_as_consecutive_prices(tmp_path):
+    """#2537: 100,60,100,90,100 sampled to 100,100,100 must not become a zero VaR."""
+    roots = FileRoots.from_config(get_env_config().api)
+    sampled_dir, full_dir = tmp_path / "sampled", tmp_path / "full"
+    sampled_dir.mkdir()
+    full_dir.mkdir()
+    sampled = export_bars_csv({"X.US": {"rows": 5, "returned": 3, "truncated": True,
+                                        "data": _bars([100, 100, 100])}}, sampled_dir, tmp_path.resolve())
+    full = export_bars_csv({"X.US": {"rows": 5, "returned": 5, "truncated": False,
+                                     "data": _bars([100, 60, 100, 90, 100])}}, full_dir, tmp_path.resolve())
+    returns = dict(column="close", index="trade_date", transform="pct_change")
+    tool = QuantlibCallTool(roots=roots)
+    refused = json.loads(tool.execute(action="call", module="risk", function="historical_var",
+                                      run_dir=str(tmp_path), kwargs={"returns": reference(sampled["path"], **returns)}))
+    assert refused["ok"] is False and "max_rows=0" in refused["error"]
+    for pointer in ("/0", "/2/close"):
+        with pytest.raises(ValueError, match="max_rows=0"):
+            resolve_data_refs(reference(sampled["path"], pointer=pointer, transform="pct_change"),
+                              str(tmp_path), [], roots=roots)
+    complete = json.loads(tool.execute(action="call", module="risk", function="historical_var",
+                                       run_dir=str(tmp_path), kwargs={"returns": reference(full["path"], **returns)}))
+    assert complete["ok"] is True and complete["result"] > 0
+    assert complete["input_sources"][0]["sampled"] is False
+    sources = []
+    assert resolve_data_refs(reference(sampled["path"], column="close", index="trade_date", select="last"),
+                             str(tmp_path), sources, roots=roots) == 100
+    assert sources[0]["sampled"] is True
 
 
 def test_data_boundaries_hashes_csv_and_pointer_escaping(tmp_path):

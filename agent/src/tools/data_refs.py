@@ -47,6 +47,24 @@ def resolve_json_pointer(data: Any, pointer: str) -> tuple[Any, bool]:
     return data, sampled
 
 
+def _csv_rows_sampled(rows: list[dict], pointer: str) -> bool:
+    """Report whether the CSV rows a pointer selects carry a true ``sampled`` cell.
+
+    A market-data CSV export marks every row of a sampled series in its ``sampled``
+    column; the JSON ``truncated`` flag has no counterpart once rows are parsed.
+
+    Args:
+        rows: Parsed CSV records, one dict per row.
+        pointer: Already validated JSON pointer into ``rows``.
+
+    Returns:
+        True when the selected row, or any row for a whole-file selection, is sampled.
+    """
+    tokens = pointer.split("/")[1:]
+    selected = [rows[int(tokens[0])]] if tokens else rows
+    return any(str(row.get("sampled")).strip().lower() == "true" for row in selected)
+
+
 def resolve_data_refs(value: Any, run_dir: str | None, sources: list[dict], *, roots: FileRoots) -> Any:
     """Resolve nested JSON/CSV references and record their calculation basis.
 
@@ -79,11 +97,12 @@ def resolve_data_refs(value: Any, run_dir: str | None, sources: list[dict], *, r
     digest = hashlib.sha256(raw).hexdigest()
     if ref.get("sha256") and ref["sha256"] != digest:
         raise ValueError("Data file changed since the supplied sha256; read the current result")
+    csv_rows = None
     if path.suffix.lower() == ".json":
         data = json.loads(raw)
     elif path.suffix.lower() == ".csv":
         import io
-        data = pd.read_csv(io.BytesIO(raw)).to_dict(orient="records")
+        data = csv_rows = pd.read_csv(io.BytesIO(raw)).to_dict(orient="records")
     else:
         raise ValueError("Data references support JSON and CSV only")
     provenance = data.get("_provenance") if isinstance(data, dict) else None
@@ -91,6 +110,8 @@ def resolve_data_refs(value: Any, run_dir: str | None, sources: list[dict], *, r
     data, sampled = resolve_json_pointer(data, pointer)
     if isinstance(data, dict) and sampled and isinstance(data.get("data"), list):
         data = data["data"]
+    if csv_rows is not None:
+        sampled |= _csv_rows_sampled(csv_rows, pointer)
     basis = {"path": str(path), "sha256": digest, "pointer": pointer,
              "column": ref.get("column"), "transform": ref.get("transform", "none"),
              "sampled": sampled}
