@@ -333,6 +333,7 @@ def test_tool_and_strict_json_artifact_preserve_drawdown_periods(
             "source": "auto",
             "interval": "1D",
             "max_rows": 0,
+            "include_provenance": True,
         }
     ]
     episodes = payload["data"]["drawdown"]["episodes"]

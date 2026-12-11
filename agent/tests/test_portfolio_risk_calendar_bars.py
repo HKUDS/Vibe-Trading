@@ -19,7 +19,6 @@ from src.tools.portfolio_risk_tool import PortfolioRiskXrayTool
         ("1w", "W-FRI", 52),
         ("1M", "MS", 12),
         ("1D", "B", 252),
-        ("1m", "min", 252),
     ],
 )
 def test_public_tool_annualizes_calendar_bars(
@@ -51,6 +50,55 @@ def test_public_tool_annualizes_calendar_bars(
     assert vol["daily_vol"] > 0
     observed_vol = pd.Series(closes).pct_change(fill_method=None).dropna().std(ddof=1)
     assert vol["annualized_vol"] == pytest.approx(observed_vol * math.sqrt(annual_bars))
+
+
+def _alternating_five_minute_records(start: str = "2025-03-03 14:30") -> list[dict]:
+    closes = [100.0]
+    for step in range(30):
+        closes.append(closes[-1] * (1.001 if step % 2 == 0 else 0.999))
+    dates = pd.date_range(start, periods=len(closes), freq="5min")
+    return [{"trade_date": str(date), "close": close} for date, close in zip(dates, closes)]
+
+
+def test_five_minute_us_bars_annualize_by_the_session_bar_count() -> None:
+    """#2540: 30 five-minute returns are annualized with 252 x 78, not 252."""
+    records = _alternating_five_minute_records()
+
+    result = json.loads(
+        PortfolioRiskXrayTool(data_fetcher=lambda **kwargs: {"AAPL.US": records}).execute(
+            symbols=["AAPL.US"], interval="5m", start_date="2025-03-03", end_date="2025-03-04",
+        )
+    )
+
+    assert result["status"] == "ok", result
+    assert result["meta"]["periods_per_year"] == 252 * 78
+    volatility = result["data"]["volatility"]
+    assert volatility["annualized_vol"] == pytest.approx(0.142597, abs=5e-7)
+    assert volatility["downside_deviation_annualized"] == pytest.approx(0.099136, abs=5e-7)
+
+
+def test_intraday_factor_follows_the_serving_source() -> None:
+    records = _alternating_five_minute_records("2025-03-03 01:30")
+
+    def fetch(**kwargs):
+        assert kwargs["include_provenance"] is True
+        return {
+            "600519.SH": records, "AAPL.US": records,
+            "_provenance": {"600519.SH": {"source": "tencent"}, "AAPL.US": {"source": "yahoo"}},
+        }
+
+    tool = PortfolioRiskXrayTool(data_fetcher=fetch)
+    a_share = json.loads(tool.execute(
+        symbols=["600519.SH"], interval="5m", start_date="2025-03-03", end_date="2025-03-04",
+    ))
+    assert a_share["meta"]["periods_per_year"] == 252 * 48
+    mixed = json.loads(tool.execute(
+        symbols=["600519.SH", "AAPL.US"], interval="5m", start_date="2025-03-03", end_date="2025-03-04",
+    ))
+    # Different session lengths have no one bar count: annualize from the
+    # observed span, the cross-market backtest convention.
+    assert mixed["status"] == "ok", mixed
+    assert mixed["meta"]["periods_per_year"] is None
 
 
 @pytest.fixture
