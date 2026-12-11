@@ -107,11 +107,79 @@ def model_tools(
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class CitedText:
-    """One output value and the evidence IDs that support its contents."""
+class CitedSegment:
+    """A finding with only the evidence IDs declared for that finding."""
 
     text: str
     evidence_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class CitedText:
+    """A sequence of findings, also accepting legacy whole-port text.
+
+    Args:
+        text: Legacy whole-port text.
+        evidence_ids: The shared citations for legacy text.
+        segments: Findings with individually declared citations.
+
+    Raises:
+        ValueError: If the two forms are mixed or there are no findings.
+    """
+
+    segments: tuple[CitedSegment, ...]
+
+    def __init__(
+        self, *, text: str | None = None, evidence_ids: tuple[str, ...] = (),
+        segments: tuple[CitedSegment, ...] | None = None,
+    ) -> None:
+        if segments is None and text is not None:
+            segments = (CitedSegment(text=text, evidence_ids=evidence_ids),)
+        elif not segments or text is not None or evidence_ids:
+            raise ValueError("output requires either text or a non-empty sequence of segments")
+        object.__setattr__(self, "segments", tuple(segments))
+
+    @classmethod
+    def from_payload(cls, raw: object) -> CitedText:
+        """Read a model or artifact output in its declared wire format.
+
+        Args:
+            raw: JSON-decoded output for a single port.
+
+        Returns:
+            Parsed text with its original citation boundaries.
+
+        Raises:
+            ValueError: If the output or citation fields are malformed.
+        """
+        if not isinstance(raw, dict):
+            raise ValueError("output must be an object")
+        if "segments" in raw:
+            entries = raw["segments"]
+            if raw.keys() != {"segments"} or not isinstance(entries, list):
+                raise ValueError("segmented output requires only a segments list")
+        else:
+            entries = [raw]
+        segments = []
+        for entry in entries:
+            if (
+                not isinstance(entry, dict) or entry.keys() != {"text", "evidence_ids"}
+                or not isinstance(entry["text"], str) or not isinstance(entry["evidence_ids"], list)
+                or not all(isinstance(key, str) for key in entry["evidence_ids"])
+            ):
+                raise ValueError("each output segment requires text and a list of evidence IDs")
+            segments.append(CitedSegment(text=entry["text"], evidence_ids=tuple(entry["evidence_ids"])))
+        return cls(segments=tuple(segments))
+
+    @property
+    def text(self) -> str:
+        """Return the plain Markdown body of the findings."""
+        return "\n\n".join(segment.text for segment in self.segments)
+
+    @property
+    def evidence_ids(self) -> tuple[str, ...]:
+        """Return the ordered union used for projection checks and grants."""
+        return tuple(dict.fromkeys(key for segment in self.segments for key in segment.evidence_ids))
 
     def checked(self, visible_ids: set[str]) -> CitedText:
         """Validate the output against the current projection.
@@ -125,33 +193,18 @@ class CitedText:
         Raises:
             ValueError: If the text or citations are invalid.
         """
-        if not isinstance(self.text, str) or not self.text.strip() or "[evidence:" in self.text:
-            raise ValueError("output must contain text with citations declared separately")
-        if (
-            not isinstance(self.evidence_ids, tuple)
-            or not all(isinstance(key, str) for key in self.evidence_ids)
-            or not visible_ids.issuperset(self.evidence_ids)
-        ):
-            raise ValueError("output cites evidence outside its projection")
-        if not self.evidence_ids and any(char.isdigit() for char in self.text):
-            raise ValueError("numeric output requires an evidence citation")
+        for segment in self.segments:
+            if not isinstance(segment.text, str) or not segment.text.strip() or "[evidence:" in segment.text:
+                raise ValueError("output segment must contain text with citations declared separately")
+            if (
+                not isinstance(segment.evidence_ids, tuple)
+                or not all(isinstance(key, str) for key in segment.evidence_ids)
+                or not visible_ids.issuperset(segment.evidence_ids)
+            ):
+                raise ValueError("output segment cites evidence outside its projection")
+            if not segment.evidence_ids and any(char.isdigit() for char in segment.text):
+                raise ValueError("numeric output segment requires its own evidence citation")
         return self
-
-    def markdown(self) -> str:
-        """Render citations alongside the supported text.
-
-        Returns:
-            Markdown with a citation on each numeric line.
-        """
-        if not self.evidence_ids:
-            return self.text
-        suffix = " " + " ".join(f"[evidence:{key}]" for key in dict.fromkeys(self.evidence_ids))
-        lines = self.text.splitlines()
-        numeric = {index for index, line in enumerate(lines) if any(char.isdigit() for char in line)}
-        return "\n".join(
-            line + suffix if index in (numeric or {len(lines) - 1}) else line
-            for index, line in enumerate(lines)
-        )
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

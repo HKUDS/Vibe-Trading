@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tomllib
 from dataclasses import replace
 from datetime import datetime
@@ -388,15 +389,17 @@ def test_template_runs_offline(template, output_script, include_options, desk_ho
     ledger = FileEvidenceLedger(run_dir / "desk", as_of=as_of, node_grants={report_node.node_id: True})
     evidence = ledger.project(ledger.get_snapshot().snapshot_id, node_id=report_node.node_id)
     assert {record.evidence_id for record in evidence.records} == observations.keys()
+    body, footer = markdown.split("\n## 证据\n")
+    footnotes = {key: f"[{number}]" for number, key in re.findall(r"(?m)^- \[(\d+)] .+ · `([^`]+)`$", footer)}
     if template == _CRYPTO:
         for surface in ("crypto.network_metrics", "defi.tvl_dex_lending", "crypto.funding_oi"):
-            assert f"[evidence:{surface}]" in markdown
-        assert (f"[evidence:{_OPTIONS_SURFACE}]" in markdown) == include_options
+            assert footnotes[surface] in body
+        assert (_OPTIONS_SURFACE in footnotes) == include_options
         assert ("Published options indicator unavailable." in markdown) == (not include_options)
     else:
         assert (
-            "Fixture return after costs: 4.90%. "
-            "[evidence:quant.price_panel] [evidence:market.execution_costs]"
-        ) in markdown
+            "Fixture return after costs: 4.90%. **未核实** "
+            f"{footnotes['quant.price_panel']} {footnotes['market.execution_costs']}"
+        ) in body
         assert "Audit of example." in markdown
         assert "Scripted replay over the supplied fixture panel." in markdown

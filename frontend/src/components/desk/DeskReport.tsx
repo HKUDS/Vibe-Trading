@@ -11,6 +11,24 @@ const evidenceAnchor = "#desk-evidence-";
 
 function remarkDeskCitations() {
   return (root: Root) => {
+    const numbers = new Map<string, string>();
+    let evidenceList: RootContent | undefined;
+    root.children.forEach((node, index) => {
+      if (node.type === "heading" && node.depth === 2 && node.children.length === 1 &&
+        node.children[0].type === "text" && node.children[0].value === "证据") {
+        evidenceList = root.children[index + 1];
+      }
+    });
+    if (evidenceList?.type === "list") {
+      for (const item of evidenceList.children) {
+        const paragraph = item.children[0];
+        if (paragraph?.type !== "paragraph") continue;
+        const first = paragraph.children[0];
+        const last = paragraph.children[paragraph.children.length - 1];
+        const number = first?.type === "text" && /^\[(\d+)] /.exec(first.value)?.[1];
+        if (number && last?.type === "inlineCode") numbers.set(number, last.value);
+      }
+    }
     function rewrite(node: Root | RootContent | PhrasingContent) {
       if (!("children" in node) || node.type === "link" || node.type === "linkReference") return;
       const parent = node as { children: (RootContent | PhrasingContent)[] };
@@ -19,15 +37,15 @@ function remarkDeskCitations() {
           rewrite(child);
           return [child];
         }
-        const markers = [...child.value.matchAll(/\[evidence:([^\]\r\n]+)]/g)];
-        if (markers.length === 0) return [child];
         const parts: PhrasingContent[] = [];
         let offset = 0;
-        for (const match of markers) {
+        for (const match of child.value.matchAll(/\[(?:evidence:([^\]\r\n]+)|(\d+))]/g)) {
+          const id = match[1] ?? numbers.get(match[2]);
+          if (!id) continue;
           if (offset < match.index) parts.push({ type: "text", value: child.value.slice(offset, match.index) });
           parts.push({
-            type: "link", url: evidenceAnchor + encodeURIComponent(match[1]),
-            children: [{ type: "text", value: match[1] }],
+            type: "link", url: evidenceAnchor + encodeURIComponent(id),
+            children: [{ type: "text", value: match[1] ?? match[0] }],
           });
           offset = match.index + match[0].length;
         }
@@ -67,10 +85,10 @@ export function DeskReport({ runId, markdown, debates }: Props) {
     return () => { active = false; };
   }, [runId, selection]);
 
-  function cite(id: string, nodeId?: string, snapshotId?: string) {
+  function cite(id: string, nodeId?: string, snapshotId?: string, label?: React.ReactNode) {
     return <button key={id} type="button" className="inline min-h-8 break-all rounded px-1 text-primary underline underline-offset-2 focus-visible:ring-2 focus-visible:ring-primary"
       aria-label={t("desk.openEvidence", { id })}
-      onClick={() => setSelection({ id, nodeId, snapshotId })}><bdi>{id}</bdi></button>;
+      onClick={() => setSelection({ id, nodeId, snapshotId })}><bdi>{label ?? id}</bdi></button>;
   }
 
   function date(value: string) {
@@ -98,7 +116,7 @@ export function DeskReport({ runId, markdown, debates }: Props) {
         <DeskMarkdown remarkPlugins={[remarkDeskCitations]} link={({ href, children }) => {
           if (href?.startsWith(evidenceAnchor)) {
             try {
-              return cite(decodeURIComponent(href.slice(evidenceAnchor.length)));
+              return cite(decodeURIComponent(href.slice(evidenceAnchor.length)), undefined, undefined, children);
             } catch {
               return <span>{children}</span>;
             }

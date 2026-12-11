@@ -124,7 +124,7 @@ def test_agent_tool_runs_desk_in_legacy_envelope(offline_entry, registry):
     result = json.loads(tool.execute(prompt="Review the equity market", preset_name=EQUITY, variables=EQUITY_VARIABLES))
     assert result["status"] == "completed"
     assert result["preset"] == EQUITY and result["auto_variables"] == EQUITY_VARIABLES
-    assert result["tasks"] and "[evidence:" in result["final_report"]
+    assert result["tasks"] and "[1]" in result["final_report"] and "## 证据" in result["final_report"]
     assert set(result["token_usage"]) == {"total_input_tokens", "total_output_tokens", "token_source"}
     start, *rest = events
     assert start[0] == "swarm.started" and start[1]["kind"] == "desk" and start[1]["preview"] is True
@@ -188,7 +188,9 @@ def test_rest_explicit_start_uses_desk_and_streams_run(copy, toggles, isolated, 
                 "source_id": definition_id, "definition_id": "user/launch",
             })
             assert response.status_code == 201, response.text
-            response = client.put("/api/desk/definitions/user/launch", json=response.json())
+            response = client.put(
+                "/api/desk/definitions/user/launch", json={**response.json(), "display_name": "Frozen user workflow"},
+            )
             assert response.status_code == 200, response.text
             definition_id = "user/launch"
         plan = client.get("/api/desk/plan", params={"definition_id": definition_id}).json()
@@ -209,6 +211,11 @@ def test_rest_explicit_start_uses_desk_and_streams_run(copy, toggles, isolated, 
         assert compiled["definition_id"] == definition_id and compiled["revision"] == plan["revision"]
         detail = client.get(f"/swarm/runs/{run.id}").json()
         assert detail["preview"] is False
+        assert detail["definition_id"] == definition_id and detail["revision"] == plan["revision"]
+        if copy:
+            assert compiled["display_name"] == detail["display_name"] == "Frozen user workflow"
+        else:
+            assert "display_name" not in detail
         events = client.get(f"/swarm/runs/{run.id}/events").text
         assert "event: task_started" in events and "event: task_completed" in events
         assert 'event: done\ndata: {"status": "completed"}' in events

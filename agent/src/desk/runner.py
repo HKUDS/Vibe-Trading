@@ -11,12 +11,14 @@ from concurrent.futures import Future, wait
 from contextvars import Context, copy_context
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, DecimalException
 from hashlib import sha256
 from math import ceil, inf
 from threading import Event, Lock, Thread
 from time import monotonic
 from types import MappingProxyType
 from typing import TYPE_CHECKING, TypeVar
+from urllib.parse import parse_qs, urlencode
 from uuid import uuid4
 
 from src.config.accessor import get_env_config
@@ -38,7 +40,10 @@ from src.tools.redaction import RESULT_SINK, redact_payload, redact_text, redact
 
 from .budget import BudgetPool
 from .collection import _result_summary, _retry_after, _sample
-from .compute import _Computation, _check_backtest_claims, _execute as _execute_compute, _local as _compute_path
+from .compute import (
+    _BACKTEST_CLAIM, _NUMERIC, _Computation, _check_backtest_claims, _execute as _execute_compute,
+    _local as _compute_path, _metric_numbers,
+)
 from .contracts import (
     DEFAULT_BUDGET_PROFILE,
     DEFAULT_DEBATE_ROUNDS,
@@ -70,8 +75,8 @@ from .definitions import load_role_card
 from .ledger import FileEvidenceLedger, _atomic_write_json, _digest, _json_value, evidence_content_hash
 from .model_client import _RESEARCH_WORKSPACE_ARGS, _execute_desk_tool, ProviderModelClient
 from .nodes import (
-    COMPUTE_TOOLS, CitedText, ModelClient, ModelRequest, ModelResponse, ToolRefetchRequest, build_prompt, model_tools,
-    _prompt_record, research_tools,
+    COMPUTE_TOOLS, CitedSegment, CitedText, ModelClient, ModelRequest, ModelResponse, ToolRefetchRequest, build_prompt,
+    model_tools, _prompt_record, research_tools,
 )
 from .refetch import DEFAULT_REFETCH_LIMITS, _SCOPED_TOOLS, _scoped_arguments, RefetchController, RefetchLimits
 
@@ -88,6 +93,18 @@ _POLL_SECONDS = 0.1
 _CALCULATION_FILES = {"metrics_json": "metrics.json", "compute_script": "compute.py"}
 _UNAUTHORIZED = "Tool is not authorized for this need"
 _INVALID_SCHEMA = "Tool arguments are outside the declared schema"
+_CITATION_PARAMETERS = (
+    "symbol", "symbols", "ticker", "code", "codes", "series_id", "start_date", "end_date", "start", "end",
+    "interval", "period", "freq", "days", "expiration", "as_of", "market",
+)
+# These explicit scales mirror evals/grounding/figures.py; report checks run without evals.
+_CITATION_MAGNITUDES = {
+    "K": 3, "M": 6, "B": 9, "千": 3, "万": 4, "亿": 8,
+    "thousand": 3, "million": 6, "billion": 9, "trillion": 12,
+}
+_CITATION_MAGNITUDE = re.compile(r"(?:[KMB](?![A-Za-z])|[千万亿]|(?:thousand|million|billion|trillion)\b)")
+_PERCENT_UNITS = frozenset({"%", "％", "percent", "percentage", "pct"})
+_FRACTION_UNITS = frozenset({"ratio", "fraction", "decimal"})
 
 
 class _Cancelled(Exception):
@@ -159,6 +176,7 @@ class _Step:
     debate: DebateOutcome | None = None
     budget_exhausted: bool = False
     files: tuple[ArtifactRef, ...] = ()
+    unverified_segments: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,8 +213,147 @@ def _has_named_calculation(node: DeskNode) -> bool:
 
 def _checked(text: CitedText, projection: EvidenceProjection) -> CitedText:
     text.checked({record.evidence_id for record in projection.records})
-    _check_backtest_claims(text.text, text.evidence_ids, projection.records)
+    heading = ""
+    for segment in text.segments:
+        _check_backtest_claims(heading + segment.text, segment.evidence_ids, projection.records)
+        headings = re.findall(r"(?m)^[^\S\r\n]*#.*", segment.text)
+        if headings:
+            heading = "# Backtest\n" if _BACKTEST_CLAIM.search(headings[-1]) else ""
     return text
+
+
+def _citation_parameters(arguments: Mapping) -> dict[str, str]:
+    summary = {}
+    for key in _CITATION_PARAMETERS:
+        value = arguments.get(key)
+        if key == "days" and type(value) is int:
+            value = str(value)
+        values = value if isinstance(value, (list, tuple)) else (value,)
+        if values and all(isinstance(item, str) and re.fullmatch(r"[\w.,^:/+ -]{1,80}", item) for item in values[:8]):
+            summary[key] = ", ".join(values[:8]) + (" …" if len(values) > 8 else "")
+    return summary
+
+
+def _evidence_parameters(record: EvidenceRecord) -> str:
+    query = parse_qs(record.locator.partition("?")[2]) if record.locator.startswith("tool:") else {}
+    if any(key in query for key in _CITATION_PARAMETERS):
+        return ", ".join(f"{key}={query[key][0]}" for key in _CITATION_PARAMETERS if key in query)
+    # Historical locators contain hashes. Use only metadata present in their sealed results.
+    result = record.value
+    if isinstance(result, Mapping):
+        coverage = result.get("_coverage")
+        if isinstance(coverage, Mapping):
+            intervals = [
+                f"{symbol} {' … '.join(str(entry[key]) for key in ('requested_start', 'requested_end') if entry.get(key))}"
+                .strip()
+                for symbol, entry in coverage.items() if isinstance(entry, Mapping)
+            ]
+            if intervals:
+                return ", ".join(intervals)
+        params = _citation_parameters(result)
+        data = result.get("data")
+        if isinstance(data, Mapping):
+            params.update({key: value for key, value in _citation_parameters(data).items() if key not in params})
+        if params:
+            return ", ".join(f"{key}={value}" for key, value in params.items())
+    return record.subject
+
+
+def _displayed_numbers(text: str):
+    for match in _NUMERIC.finditer(text):
+        token = match[0].strip().replace(",", "").replace("−", "-")
+        percent = token.endswith(("%", "％"))
+        magnitude = _CITATION_MAGNITUDE.match(text, match.end()) if not percent else None
+        try:
+            number = Decimal(token[:-1].strip() if percent else token)
+            # Half of the last displayed unit, as in the grounding figure check.
+            tolerance = Decimal(5).scaleb(number.as_tuple().exponent - 1) if "." in token else Decimal(0)
+            scale = _CITATION_MAGNITUDES[magnitude[0]] if magnitude else 0
+            yield number, tolerance, scale, percent
+        except DecimalException:
+            continue
+
+
+def _report_numbers(value: object):
+    if isinstance(value, Mapping):
+        for item in value.values():
+            yield from _report_numbers(item)
+    elif isinstance(value, tuple):
+        for item in value:
+            yield from _report_numbers(item)
+    elif isinstance(value, str):
+        written = value.strip()
+        if _NUMERIC.fullmatch(written) and not written.endswith(("%", "％")):
+            try:
+                yield Decimal(written.replace(",", "").replace("−", "-"))
+            except DecimalException:
+                pass
+    else:
+        yield from _metric_numbers(value)
+
+
+def _matches_display(displayed: tuple[Decimal, Decimal, int, bool], observed: Decimal, unit: str | None) -> bool:
+    number, tolerance, scale, percent = displayed
+    try:
+        if not percent:
+            return abs(observed.scaleb(-scale) - number) <= tolerance
+        if unit is None or unit in _PERCENT_UNITS:
+            if abs(observed - number) <= tolerance:
+                return True
+        return (unit is None or unit in _FRACTION_UNITS) and abs(observed.scaleb(2) - number) <= tolerance
+    except DecimalException:
+        return False
+
+
+def _markdown_text(value: str) -> str:
+    return re.sub(r"([\\`*_{}\[\]<>])", r"\\\1", " ".join(value.split()))
+
+
+class _ReportCitations:
+    def __init__(self, projection: EvidenceProjection) -> None:
+        self.records = {record.evidence_id: record for record in projection.records}
+        self.numbers: dict[str, int] = {}
+        self.values: dict[str, set[Decimal]] = {}
+        self.unverified_segments = 0
+
+    def render(self, value: CitedText) -> str:
+        return "\n\n".join(self._render_segment(segment) for segment in value.segments)
+
+    def _render_segment(self, segment: CitedSegment) -> str:
+        keys = tuple(dict.fromkeys(segment.evidence_ids))
+        displayed = tuple(_displayed_numbers(segment.text))
+        suffix = []
+        if displayed and not any(self._matches(key, displayed) for key in keys):
+            self.unverified_segments += 1
+            suffix.append("**未核实**")
+        suffix.extend(f"[{self.numbers.setdefault(key, len(self.numbers) + 1)}]" for key in keys)
+        text = segment.text.rstrip()
+        last_line = text.split("\n")[-1].lstrip()
+        separator = "\n\n" if last_line.startswith(("```", "~~~", "|")) else " "
+        return text + (separator + " ".join(suffix) if suffix else "")
+
+    def _matches(self, key: str, displayed: tuple) -> bool:
+        record = self.records[key]
+        if record.kind is EvidenceKind.FAILURE:
+            return False
+        if key not in self.values:
+            self.values[key] = set(_report_numbers(record.value))
+        unit = record.unit.casefold().strip() if record.unit else None
+        return any(
+            _matches_display(figure, value, unit) for figure in displayed for value in self.values[key]
+        )
+
+    def footer(self) -> str:
+        rows = []
+        for key, number in self.numbers.items():
+            record = self.records[key]
+            delimiter = "`" * (max((len(run) for run in re.findall(r"`+", key)), default=0) + 1)
+            code = f" {key} " if "`" in key or key != key.strip() else key
+            rows.append(
+                f"- [{number}] {_markdown_text(record.source)} · {_markdown_text(_evidence_parameters(record))} "
+                f"· {record.retrieved_at.isoformat()} · {delimiter}{code}{delimiter}"
+            )
+        return "## 证据\n\n" + "\n".join(rows) if rows else ""
 
 
 def _checked_outputs(node: DeskNode, response: ModelResponse, projection: EvidenceProjection) -> dict[str, CitedText]:
@@ -365,6 +522,7 @@ class _Execution:
         self.deferred: dict[tuple[str, str | None], DataRequirement] = {}
         self.collection_notes: dict[str, str] = {}
         self.recovered_needs: set[str] = set()
+        self.unverified_segments: int | None = None
         self.bindings = defaultdict(list)
         predecessors = defaultdict(list)
         self.successors = defaultdict(set)
@@ -464,7 +622,7 @@ class _Execution:
                 self.desk_dir / "definition.json",
                 redact_payload(definition, sink=RESULT_SINK),
             )
-            _atomic_write_json(self.desk_dir / "run_card.json", {"preview": self.preview, "as_of": self.as_of})
+            self._write_run_card()
             register_active_run(self.state.id, self.state.session_id or "", self._cancel)
             if background:
                 pending = self.state.model_copy(deep=True)
@@ -539,12 +697,22 @@ class _Execution:
             self.accounting_finalized = True
         self.state.completed_at = _now()
         self.state.report_is_partial = self.state.status is not RunStatus.completed
+        report_quality = {}
+        if self.unverified_segments is not None:
+            self._write_run_card()
+            report_quality["unverified_segments"] = self.unverified_segments
         self._event(
             "run_completed", status=self.state.status.value, report_is_partial=self.state.report_is_partial,
-            final_report=self.state.final_report,
+            final_report=self.state.final_report, **report_quality,
         )
         self.usage.persist(final=True)
         return self.state
+
+    def _write_run_card(self) -> None:
+        card = {"preview": self.preview, "as_of": self.as_of}
+        if self.unverified_segments is not None:
+            card["unverified_segments"] = self.unverified_segments
+        _atomic_write_json(self.desk_dir / "run_card.json", card)
 
     def _write_accounting(self) -> None:
         accounting = self.pool.summary()
@@ -590,6 +758,7 @@ class _Execution:
         task.artifacts = list(dict.fromkeys(ref.locator.split("#", 1)[0] for ref in result.artifacts))
         if delivered:
             task.summary = self.state.final_report = step.outputs["report_md"].text
+            self.unverified_segments = step.unverified_segments
         # The report and final task status are published with the terminal run snapshot.
         if node.kind is not NodeKind.REPORT:
             self.usage.persist()
@@ -754,7 +923,8 @@ class _Execution:
         return self._tool_record(name, arguments, need, result)
 
     def _tool_record(self, name: str, arguments: dict, need: DataRequirement | None, result: str) -> EvidenceRecord:
-        arguments_hash = _digest(redact_payload(arguments))
+        safe_arguments = redact_payload(arguments)
+        arguments_hash = _digest(safe_arguments)
         result = redact_tool_result(result, preserve_format=True)
         retrieved = datetime.now(timezone.utc)
         try:
@@ -768,10 +938,13 @@ class _Execution:
             or (bool(payload.get("_unresolved")) and all(key.startswith("_") for key in payload))
         )
         result_hash = sha256(result.encode("utf-8")).hexdigest()
+        locator = urlencode({
+            "args_sha256": arguments_hash, "result_sha256": result_hash, **_citation_parameters(safe_arguments),
+        })
         record = EvidenceRecord(
             evidence_id=f"fetch:{uuid4().hex}", kind=EvidenceKind.FAILURE if failed else EvidenceKind.OBSERVATION,
             subject=need.data_surface if need else "unrecognized data need", source=name,
-            locator=f"tool:{name}?args_sha256={arguments_hash}&result_sha256={result_hash}",
+            locator=f"tool:{name}?{locator}",
             field=need.need_id if need else None, value=payload, retrieved_at=retrieved, available_at=retrieved,
             observed_at=None if failed else _observed_at(payload),
             visibility=self._need_readers(need) if need else frozenset({self.report.node_id}), content_hash="",
@@ -1008,10 +1181,11 @@ class _Execution:
         raw = json.loads(path.read_text(encoding="utf-8"))["outputs"][ref.port]
         if _digest(raw) != ref.content_hash:
             raise ValueError("Artifact hash mismatch")
+        output = CitedText.from_payload(raw)
         snapshot = self.ledger.get_snapshot(ref.snapshot_id)
-        if not snapshot.evidence_ids.issuperset(raw["evidence_ids"]):
+        if not snapshot.evidence_ids.issuperset(output.evidence_ids):
             raise ValueError("Artifact cites evidence missing from its snapshot")
-        return CitedText(text=raw["text"], evidence_ids=tuple(raw["evidence_ids"]))
+        return output
 
     def _request(
         self, node, projection, inputs, *, side=None, round_number=None, opponent_claims=(), gaps=(), refusals=(),
@@ -1440,24 +1614,19 @@ class _Execution:
         claims = outcome.rounds[0].claims
         rebuttals = outcome.rounds[-1].rebuttals
         issues = outcome.unresolved
-        openings = CitedText(
-            text="\n".join(f"{claim.side}: {claim.text} Reversal: {claim.reversal_condition}" for claim in claims)
-            or "No sealed openings.",
-            evidence_ids=tuple(dict.fromkeys(evidence for claim in claims for evidence in claim.evidence_ids)),
-        )
-        responses = CitedText(
-            text="\n".join(f"{reply.side} ({reply.stance}): {reply.text}" for reply in rebuttals)
-            or "No sealed rebuttals.",
-            evidence_ids=tuple(dict.fromkeys(evidence for reply in rebuttals for evidence in reply.evidence_ids)),
-        )
+        openings = tuple(CitedSegment(
+            text=f"{claim.side}: {claim.text} Reversal: {claim.reversal_condition}", evidence_ids=claim.evidence_ids,
+        ) for claim in claims)
+        responses = tuple(CitedSegment(
+            text=f"{reply.side} ({reply.stance}): {reply.text}", evidence_ids=reply.evidence_ids,
+        ) for reply in rebuttals)
+        concessions = tuple(CitedSegment(text=reply.text, evidence_ids=reply.evidence_ids)
+                            for reply in rebuttals if reply.stance.value == "concede")
         outputs = {
-            "blind_openings": openings,
+            "blind_openings": CitedText(segments=openings) if openings else CitedText(text="No sealed openings."),
             "claim_ids": CitedText(text=", ".join(claim.claim_id for claim in claims) or "No claim IDs."),
-            "rebuttals": responses,
-            "concessions": CitedText(
-                text="\n".join(reply.text for reply in rebuttals if reply.stance.value == "concede") or "No concessions.",
-                evidence_ids=responses.evidence_ids,
-            ),
+            "rebuttals": CitedText(segments=responses) if responses else CitedText(text="No sealed rebuttals."),
+            "concessions": CitedText(segments=concessions) if concessions else CitedText(text="No concessions."),
             "unresolved_issues": CitedText(text="\n".join(issue.reason for issue in issues) or "No unresolved issues."),
         }
         gaps.extend(NodeGap(reason=issue.reason) for issue in issues)
@@ -1489,10 +1658,11 @@ class _Execution:
         except (KeyError, ValueError) as exc:
             _LOG.info("Desk report synthesis rejected (%s): %s", type(exc).__name__, redact_text(exc))
             gaps.append((node.node_id, NodeGap(reason="Report synthesis was unavailable")))
+        citations = _ReportCitations(projection)
         if synthesis is not None:
-            sections.append(synthesis.markdown())
+            sections.append(citations.render(synthesis))
         for port, values in inputs.items():
-            sections.append(f"## {port}\n\n" + "\n\n".join(value.markdown() for value in values))
+            sections.append(f"## {port}\n\n" + "\n\n".join(citations.render(value) for value in values))
         if synthesis is None or not inputs:
             facts = []
             for record in projection.records:
@@ -1501,9 +1671,9 @@ class _Execution:
                 value = json.dumps(_prompt_record(record)["value"], default=_json_value, ensure_ascii=False)
                 unit = f" {record.unit}" if record.unit else ""
                 label = record.field or record.kind.value
-                facts.append(CitedText(
+                facts.append(citations.render(CitedText(
                     text=f"{record.subject} · {label}: {value}{unit}", evidence_ids=(record.evidence_id,),
-                ).markdown())
+                )))
             if facts:
                 sections.append("## Available evidence\n\n" + "\n".join(f"- {fact}" for fact in facts))
         if gaps:
@@ -1518,6 +1688,8 @@ class _Execution:
             sections.append("## Optional data gaps\n\n" + "\n".join(
                 f"- {need}: {reason}" for need, reason in self.collection_notes.items()
             ))
+        if footer := citations.footer():
+            sections.append(footer)
         markdown = redact_text("\n\n".join(sections) + "\n")
         self._check_cancel()
         staged = self.run_dir / f".report-{uuid4().hex}.tmp"
@@ -1529,12 +1701,16 @@ class _Execution:
             staged.unlink(missing_ok=True)
         return _Step(
             outputs={"report_md": CitedText(text=markdown)}, snapshot_id=projection.snapshot_id,
+            unverified_segments=citations.unverified_segments,
             gaps=[gap for name, gap in gaps if name == node.node_id or gap in missing]
             or ([NodeGap(reason="Upstream gaps are listed in the report")] if gaps else []),
         )
 
     def _save_step(self, node: DeskNode, step: _Step) -> NodeResult:
-        step.outputs = {name: replace(value, text=redact_text(value.text)) for name, value in step.outputs.items()}
+        step.outputs = {
+            name: CitedText(segments=tuple(replace(segment, text=redact_text(segment.text)) for segment in value.segments))
+            for name, value in step.outputs.items()
+        }
         step.gaps = [
             replace(gap, reason=redact_text(gap.reason), need_id=redact_text(gap.need_id) if gap.need_id else None)
             for gap in step.gaps

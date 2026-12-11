@@ -9,6 +9,7 @@ from functools import partial
 from hashlib import sha256
 from threading import Event
 from time import monotonic, sleep
+from urllib.parse import parse_qs
 
 import httpx
 import pytest
@@ -384,7 +385,13 @@ def test_production_committee_plans_and_refetches_over_provider(
     for record, args in zip(observations, expected_calls, strict=True):
         encoded = json.dumps(args, sort_keys=True, separators=(",", ":")).encode()
         expected_hash = sha256(responses[args["end_date"]].encode()).hexdigest()
-        assert record.locator == f"tool:get_market_data?args_sha256={sha256(encoded).hexdigest()}&result_sha256={expected_hash}"
+        source, query = record.locator.split("?", 1)
+        assert source == "tool:get_market_data"
+        assert parse_qs(query) == {
+            "args_sha256": [sha256(encoded).hexdigest()], "result_sha256": [expected_hash],
+            **{key: [", ".join(value) if isinstance(value, list) else value] for key, value in args.items()
+               if key in {"codes", "start_date", "end_date", "interval"}},
+        }
         assert record.content_hash == evidence_content_hash(record)
         assert datetime.fromisoformat(run.created_at) < record.available_at == record.retrieved_at < cutoff
     assert observations[0].observed_at == datetime.fromisoformat("2026-10-02T10:00:00+00:00")
@@ -802,8 +809,11 @@ def test_calibrated_debate_repairs_invalid_citation_before_sealing(isolated, reg
 
 
 @pytest.mark.parametrize("node_id", ["independent_review", "chair_decision", "report"])
-def test_model_repairs_unauthorized_citation_before_publishing(node_id, isolated, registry, mocked_transport):
-    """Use the existing correction budget for a valid JSON response with an invalid citation."""
+@pytest.mark.parametrize("invalid_citations", [["outside-the-projection"], []], ids=["invisible", "missing"])
+def test_model_repairs_invalid_segment_citation_before_publishing(
+    node_id, invalid_citations, isolated, registry, mocked_transport,
+):
+    """A numeric segment must declare its own visible ID in the provider response."""
     install, _ = mocked_transport
     definition = load_definition(f"builtin/{COMMITTEE}")
     node = next(node for node in definition.nodes if node.node_id == node_id)
@@ -812,9 +822,12 @@ def test_model_repairs_unauthorized_citation_before_publishing(node_id, isolated
 
     def handler(req):
         attempts.append(json.loads(req.content)["messages"])
-        citation = "outside-the-projection" if len(attempts) == 1 else record.evidence_id
+        citations = invalid_citations if len(attempts) == 1 else [record.evidence_id]
         return _completion(content={"outputs": {
-            node.outputs[0].name: {"text": "Evidence reviewed.", "evidence_ids": [citation]},
+            node.outputs[0].name: {"segments": [
+                {"text": "Evidence reviewed.", "evidence_ids": [record.evidence_id]},
+                {"text": "The closing price is 10.", "evidence_ids": citations},
+            ]},
         }})
 
     execution = runner_module._Execution(
@@ -831,8 +844,10 @@ def test_model_repairs_unauthorized_citation_before_publishing(node_id, isolated
     assert len(attempts) == response.used.requests == 2
     assert attempts[1][:-1] == attempts[0]
     correction = attempts[1][-1]["content"]
-    assert "output cites evidence outside its projection" in correction
+    assert ("output segment cites evidence outside its projection" if invalid_citations
+            else "numeric output segment requires its own evidence citation") in correction
     assert "outside-the-projection" not in correction
+    assert '"segments"' in attempts[0][0]["content"]
 
 
 def test_report_can_correct_one_invalid_response_with_its_existing_budget(isolated, registry, mocked_transport):

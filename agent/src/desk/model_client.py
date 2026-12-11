@@ -35,10 +35,12 @@ _LOG = logging.getLogger(__name__)
 _BOUNDED_BACKENDS = frozenset({"openai_compatible", "anthropic", "deepseek"})
 _UNSUPPORTED_PROVIDERS = frozenset({"openai_codex", "copilot", "claude_cli"})
 _SYSTEM = """Your entire final answer must be one valid JSON object.
-Use the form {"outputs": {"port_name": {"text": "answer", "evidence_ids": ["id"]}}}.
+Use the form {"outputs": {"port_name": {"segments": [{"text": "one finding", "evidence_ids": ["id"]}]}}}.
 Use JSON double quotes and escape line breaks in strings. Begin with { and end with }.
 Fill every listed port with a concise answer. Put each finding in its matching port.
-Place citations only in evidence_ids; do not put citation markup in text. Copy each ID exactly.
+Make each finding or short paragraph a separate segment. Give it only the evidence IDs
+supporting that segment, with an empty list for uncited prose. Copy each ID exactly.
+Place citations only in evidence_ids; do not put citation markup in text.
 Use the role methods for analysis. This JSON contract governs the final answer format.
 Omit claims unless needed. Every claim requires claim_id, text, evidence_ids and reversal_condition.
 To ask for more evidence, optionally include refetch: {need_id, port, reason,
@@ -46,7 +48,7 @@ arguments: {concrete arguments for the declared need's tool},
 selector: {subjects: [string], fields: [string], limit: integer}}. Include a timezone
 offset in ISO timestamps when specifying selector as_of, start or end.
 Use only evidence in the supplied projection and evidence IDs returned by the coordinator for citations.
-Every text containing a number must have a visible evidence ID that supports it.
+Every segment containing a number must have its own visible evidence ID that supports it.
 When a figure cannot be supported, state the limitation and proceed with the evidence at hand.
 Use refetch only when an essential conclusion is blocked by a missing, fetchable observation."""
 _DEBATE_SYSTEM = """Return only one concise JSON object. Copy evidence IDs exactly from visible
@@ -186,12 +188,7 @@ def _response(content: str | None, used: Allocation, request: ModelRequest) -> M
         if request.side is not None:
             rebuttals = tuple(Rebuttal(side=request.side, **entry) for entry in raw.get("rebuttals", ()))
             return ModelResponse(used=used, speech=DebateSpeech(claims=claims, rebuttals=rebuttals, refetch=refetch))
-        outputs = {}
-        for name, value in raw.get("outputs", {}).items():
-            evidence_ids = value["evidence_ids"]
-            if not isinstance(evidence_ids, list) or not all(isinstance(item, str) for item in evidence_ids):
-                raise ValueError("Desk citations must be a list of evidence IDs")
-            outputs[name] = CitedText(text=value["text"], evidence_ids=tuple(evidence_ids))
+        outputs = {name: CitedText.from_payload(value) for name, value in raw.get("outputs", {}).items()}
         if not outputs and not claims and refetch is None and request.node.mode != "requested_calculation":
             raise ValueError("Desk model response has no output, claim or refetch")
         return ModelResponse(used=used, outputs=outputs, claims=claims, refetch=refetch)

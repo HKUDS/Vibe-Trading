@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from dataclasses import replace
@@ -18,7 +19,7 @@ from src.desk.compute import _execute
 from src.desk.contracts import Allocation, ArtifactRef, EvidenceKind, EvidenceProjection, EvidenceRecord
 from src.desk.definitions import load_definition
 from src.desk.ledger import FileEvidenceLedger, evidence_content_hash
-from src.desk.nodes import CitedText, ModelResponse
+from src.desk.nodes import CitedSegment, CitedText, ModelResponse
 from src.desk.runner import _checked, run_desk
 from src.product.tool_policy import ToolPolicy
 from src.swarm.models import RunStatus
@@ -127,8 +128,9 @@ def test_research_replay_produces_real_backtest_receipt_and_named_files(isolated
     script = _ResearchScript()
     run = _run_research(isolated, compute_registry, script)
     assert run.status is RunStatus.completed, run.final_report
-    assert f"[evidence:{script.evidence_id}]" in run.final_report
-    assert "Backtest trade count" in run.final_report
+    body, footer = run.final_report.split("\n## 证据\n")
+    note = re.search(rf"(?m)^- (\[\d+]) .+ · `{re.escape(script.evidence_id)}`$", footer)
+    assert note and any(line.endswith(note[1]) and "Backtest trade count" in line for line in body.splitlines())
     root = isolated.run_dir(run.id)
     assert (root / "report.md").read_text() == run.final_report
     compute = root / "nodes" / "analyst" / "compute"
@@ -185,7 +187,10 @@ def test_report_rejects_matching_backtest_metrics_without_executed_computation(k
     projection = EvidenceProjection(
         snapshot_id="fixture", version=1, as_of=AS_OF, projection_hash="", records=(record,),
     )
-    report = CitedText(text="Backtest trade count: 17.", evidence_ids=(record.evidence_id,))
+    report = CitedText(segments=(
+        CitedSegment(text="## Backtest"),
+        CitedSegment(text="Trade count: 17.", evidence_ids=(record.evidence_id,)),
+    ))
 
     with pytest.raises(ValueError, match="Backtest numbers must match cited, executed computation metrics"):
         _checked(report, projection)

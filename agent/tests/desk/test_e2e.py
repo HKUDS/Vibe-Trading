@@ -26,6 +26,7 @@ from src.desk.contracts import (
     DebateSide,
     DebateSpeech,
     EvidenceKind,
+    EvidenceProjection,
     EvidenceRecord,
     NodeKind,
     Rebuttal,
@@ -36,7 +37,7 @@ from src.desk.contracts import (
 from src.desk.definitions import compile_definition, load_definition, load_role_card
 from src.desk.ledger import FileEvidenceLedger, evidence_content_hash
 from src.desk.nodes import CitedText, ModelResponse, build_prompt, model_tools, research_tools
-from src.desk.runner import run_desk
+from src.desk.runner import _ReportCitations, run_desk
 from src.product.tool_policy import ToolPolicy
 from src.swarm.models import RunStatus, TaskStatus
 from src.swarm.runtime import cancel_indexed_run
@@ -245,6 +246,61 @@ def _setup(template, store):
     return definition, Scripts(store, frozenset(node.node_id for node in definition.nodes))
 
 
+def test_report_keeps_segment_citations_and_records_unverified_segments(isolated, registry):
+    """Carry separate citations through a role artifact, ledger grants and report."""
+    definition, scripts = _setup(EQUITY, isolated)
+    complete = scripts.complete
+    segments = [
+        {"text": "Inflation rounded to 2.70%.", "evidence_ids": ["fixture-inflation"]},
+        {"text": "Sector sales growth is 8.40%.", "evidence_ids": ["fixture-sector-sales"]},
+        {"text": "Inflation was 8.40%.", "evidence_ids": ["fixture-inflation"]},
+    ]
+
+    def segment_outputs(request):
+        if request.node.node_id == "macro":
+            return _response({"market_transmission": CitedText.from_payload({"segments": segments})})
+        if request.node.node_id == "report":
+            return _response({"report_md": CitedText.from_payload({"segments": segments})})
+        if request.node.node_id == "sector":
+            assert request.inputs["macro_context"][0] == CitedText.from_payload({"segments": segments})
+        return complete(request)
+
+    scripts.complete = segment_outputs
+    run = _run(definition, scripts, registry)
+    assert run.status is RunStatus.completed
+    body, footer = run.final_report.split("\n## 证据\n")
+    assert "[evidence:" not in body
+    assert "Inflation rounded to 2.70%. [1]\n" in body
+    assert "Sector sales growth is 8.40%. [2]\n" in body
+    assert "Inflation was 8.40%. **未核实** [1]\n" in body
+    assert "**未核实**" not in body.replace("Inflation was 8.40%. **未核实**", "")
+    assert re.search(r"(?m)^- \[1] .*fixture-inflation`$", footer)
+    assert re.search(r"(?m)^- \[2] .*fixture-sector-sales`$", footer)
+    desk = isolated.run_dir(run.id) / "desk"
+    artifact = json.loads((desk / "nodes" / "macro.json").read_text())
+    assert artifact["outputs"]["market_transmission"] == {"segments": segments}
+    assert json.loads((desk / "run_card.json").read_text())["unverified_segments"] == body.count("**未核实**")
+
+
+@pytest.mark.parametrize(("text", "value", "unit", "unverified"), [
+    ("Revenue reached 478.834B.", {"rows": ["478834100000"]}, "USD", False),
+    ("The yield was 4.13%.", 0.0413, "ratio", False),
+    ("The yield was 4.13%.", 0.0413, "USD", True),
+    ("Close: 42.50, target: 98.70.", 42.499, "USD", False),
+    ("Close: 42.51.", 42.499, "USD", True),
+])
+def test_report_numeric_check_uses_displayed_units_and_precision(text, value, unit, unverified):
+    """Check display rounding, explicit scale and the minimum one-match threshold."""
+    records = _records(("metric", "DEMO", "value", value, unit), frozenset({"report"}))
+    projection = EvidenceProjection(
+        snapshot_id="fixture", version=1, as_of=AS_OF, projection_hash="", records=records,
+    )
+    citations = _ReportCitations(projection)
+    result = citations.render(CitedText(text=text, evidence_ids=("metric",)))
+    assert result == text + (" **未核实**" if unverified else "") + " [1]"
+    assert citations.unverified_segments == int(unverified)
+
+
 def _run(definition, scripts, registry, **kwargs):
     variables = {spec.name: VARIABLES[spec.name] for spec in definition.variables if spec.name in VARIABLES}
     return run_desk(
@@ -278,12 +334,15 @@ def test_real_templates_deliver_cited_markdown_and_swarm_reads(template, isolate
     projection = ledger.project(ledger.get_snapshot().snapshot_id, node_id="report")
     evidence = {record.evidence_id: str(record.value) for record in projection.records}
     numeric_lines = []
-    for line in report.splitlines():
-        refs = re.findall(r"\[evidence:([^\]]+)\]", line)
-        numbers = re.findall(r"\d+(?:\.\d+)?", re.sub(r"\[evidence:[^\]]+\]", "", line))
+    body, footer = report.split("\n## 证据\n")
+    footnotes = dict(re.findall(r"(?m)^- \[(\d+)] .+ · `([^`]+)`$", footer))
+    assert "[evidence:" not in body
+    for line in body.splitlines():
+        refs = re.findall(r"\[(\d+)]", line)
+        numbers = re.findall(r"\d+(?:\.\d+)?", re.sub(r"\[\d+]", "", line))
         if numbers:
             numeric_lines.append(line)
-            assert refs and all(number in {evidence[ref] for ref in refs} for number in numbers)
+            assert refs and all(number in {evidence[footnotes[ref]] for ref in refs} for number in numbers)
     assert numeric_lines
 
     if template == COMMITTEE:
@@ -302,7 +361,7 @@ def test_real_templates_deliver_cited_markdown_and_swarm_reads(template, isolate
         assert refetched.version == initial.version + 1
         assert stock[0].projection.snapshot_id == ledger.get_snapshot(stock[-1].projection.snapshot_id).parent_snapshot_id
         assert len(scripts.late_calls) == 1
-        assert "[evidence:fixture-candidate-sales]" in report
+        assert "fixture-candidate-sales" in footnotes.values()
         assert all("fixture-candidate-sales" not in call.prompt for call in scripts.calls if call.node.node_id == "macro")
 
     before = _bytes_and_mtime(run_dir)
@@ -387,7 +446,7 @@ def test_compute_declaration_and_platform_boundary(isolated, registry):
     }), as_of=AS_OF)
     scripts = Scripts(isolated, frozenset({"valuation", "report"}))
     run = _run(definition, scripts, registry)
-    assert run.status is RunStatus.completed and "[evidence:fixture-peer]" in run.final_report
+    assert run.status is RunStatus.completed and "`fixture-peer`" in run.final_report
     valuation, report = scripts.calls
     assert valuation.node.node_id == "valuation" and "quantlib_call" in valuation.tools
     assert "quantlib_call" not in report.tools
@@ -457,7 +516,9 @@ def test_exhaustion_keeps_reserved_report_and_lists_gaps(isolated, registry):
     assert "**Status: incomplete**" in report
     assert "macro: Research budget exhausted" in report
     assert "report: Missing authorized stock.ranked_candidates" in report
-    assert "2.7 % [evidence:fixture-inflation]" in report
+    body, footer = report.split("\n## 证据\n")
+    note = re.search(r"(?m)^- (\[\d+]) .+ · `fixture-inflation`$", footer)
+    assert note and f"2.7 % {note[1]}" in body
     saved = json.loads((isolated.run_dir(run.id) / "desk" / "nodes" / "report.json").read_text())
     assert saved["result"]["usage"][0]["used"]["tokens"] == 7
 
@@ -511,7 +572,7 @@ def test_disk_handoff_rejects_changed_output(isolated, registry, monkeypatch):
         if event.type == "task_completed" and event.task_id == "macro":
             path = isolated.run_dir(run_id) / "desk" / "nodes" / "macro.json"
             saved = json.loads(path.read_text())
-            saved["outputs"]["market_transmission"]["text"] = "Invalid replacement"
+            saved["outputs"]["market_transmission"]["segments"][0]["text"] = "Invalid replacement"
             path.write_text(json.dumps(saved))
 
     monkeypatch.setattr(isolated, "append_event", tamper)
