@@ -249,3 +249,44 @@ def test_fill_delayed_past_expiry_is_rejected(tmp_path: Path) -> None:
     assert trades.iloc[0]["timestamp"] == "2025-01-03"
     assert trades.iloc[0]["reason"] == "option expired before the fill bar"
     assert equity["cash"].tolist() == pytest.approx([100_000.0] * 3)
+
+
+@pytest.mark.parametrize(("action", "counted"), [("open", 1), ("close", 0)])
+def test_unpriced_signal_counts_as_a_rejected_open_only_when_it_opens(
+    tmp_path: Path, action: str, counted: int
+) -> None:
+    """A close refused for a missing underlying bar is a reject row, but
+    ``options_rejected_opens`` counts refused opens only."""
+
+    class _Engine:
+        def generate(self, data_map):  # noqa: ANN001
+            return [
+                {
+                    "date": "2025-01-02",
+                    "action": action,
+                    "underlying": "SPY",
+                    "legs": [{"type": "call", "strike": _STRIKE, "expiry": _EXPIRY, "qty": _QTY}],
+                }
+            ]
+
+    run_options_backtest(
+        {
+            "codes": ["SPY", "QQQ"],
+            "start_date": "2025-01-01",
+            "end_date": "2025-01-03",
+            "source": "local",
+            "engine": "options",
+            "initial_cash": 100_000.0,
+            "commission": 0.0,
+            "options_config": {"risk_free_rate": 0.0, "default_iv": 0.3, "contract_multiplier": 100},
+        },
+        _GappedLoader(),
+        _Engine(),
+        tmp_path,
+    )
+    artifacts = tmp_path / "artifacts"
+    trades = pd.read_csv(artifacts / "trades.csv")
+    metrics = pd.read_csv(artifacts / "metrics.csv")
+
+    assert trades["side"].tolist() == ["reject"]
+    assert metrics.iloc[0]["options_rejected_opens"] == counted

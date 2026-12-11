@@ -328,6 +328,9 @@ def run_options_backtest(
     cash = float(initial_cash)
     positions: List[OptionPosition] = []
     trade_records: List[Dict[str, Any]] = []
+    # Reject rows that refused an open leg; a refused close is a reject row
+    # too but must not count as a rejected open.
+    rejected_opens = 0
     greeks_records: List[Dict[str, Any]] = []
     equity_records: List[Dict[str, Any]] = []
 
@@ -424,6 +427,8 @@ def run_options_backtest(
         for sig in unpriced_by_bar.get(ts, []):
             underlying = sig.get("underlying", codes[0] if codes else "")
             for leg in sig.get("legs", []):
+                if sig.get("action", "") == "open":
+                    rejected_opens += 1
                 trade_records.append({
                     "timestamp": date_str,
                     "code": underlying,
@@ -464,6 +469,7 @@ def run_options_backtest(
                 if action == "open" and _time_until_expiry(expiry_ts, ts, calendar_tz) < pd.Timedelta(0):
                     # The underlying's next close came after expiry: the
                     # contract no longer exists to be bought or written.
+                    rejected_opens += 1
                     trade_records.append({
                         "timestamp": date_str,
                         "code": underlying,
@@ -498,6 +504,7 @@ def run_options_backtest(
                                 >= posted + leg_margin
                             )
                         if not affordable:
+                            rejected_opens += 1
                             trade_records.append({
                                 "timestamp": date_str,
                                 "code": underlying,
@@ -680,9 +687,7 @@ def run_options_backtest(
         metrics["options_margin_hold"] = round(
             float(equity_df["margin_hold"].iloc[-1]), 4
         )
-        metrics["options_rejected_opens"] = sum(
-            1 for record in trade_records if record.get("side") == "reject"
-        )
+        metrics["options_rejected_opens"] = rejected_opens
 
     # Write artifacts
     out = run_dir / "artifacts"
