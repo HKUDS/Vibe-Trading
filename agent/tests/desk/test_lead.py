@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from functools import partial
 from threading import Barrier, Event
 from time import monotonic, sleep
@@ -12,7 +13,7 @@ import pytest
 from src.agent.tools import BaseTool, ToolRegistry
 from src.api import state
 from src.desk import lead
-from src.desk.contracts import Allocation
+from src.desk.contracts import DEFAULT_BUDGET_PROFILE, Allocation
 from src.desk.frozen import _at
 from src.desk.lead_budget import DeskModel, RunAccounting
 from src.desk.playbook import Playbook, PlaybookStep
@@ -217,45 +218,121 @@ def test_missing_required_step_is_partial_even_if_report_says_complete(sandbox, 
     assert view.unverified_count == int("42" in report)
 
 
-def test_delegation_budget_exhaustion_returns_partial_child(sandbox, monkeypatch):
+def _reply_usage(reply, total):
+    reply.usage_metadata = {"input_tokens": total - 1, "output_tokens": 1, "total_tokens": total}
+    return reply
+
+
+def test_delegation_budget_exhaustion_returns_partial_child_after_one_text_only_attempt(sandbox, monkeypatch):
+    child_calls = []
+
     def script(messages, tools):
-        system = messages[0]["content"]
         value = _tool_message(messages)
-        if system.startswith("You are the lead"):
+        if messages[0]["content"].startswith("You are the lead"):
             if value is None:
-                return _call("delegate", steps=["review"], step_budgets={"review": {"tokens": 1}})
+                return _call("delegate", steps=["review"], step_budgets={"review": {"tokens": 100}})
             _, payload = value.split("\n", 1)
             result = json.loads(payload)["results"][0]
             assert result["status"] == "partial"
-            assert "budget exhausted" in result["reason"]
-            return _answer("Review was unavailable.")
-        pytest.fail("Child provider call crossed its token cap")
+            assert result["content"] == "Partial review."
+            assert "soft budget exhausted" in result["reason"]
+            return _answer("The review has gaps.")
+        child_calls.append(tools)
+        if len(child_calls) == 1:
+            assert tools
+            assert "Wrap up outstanding work" not in messages[-1]["content"]
+            return _reply_usage(_call("get_stock_news"), 80)
+        if len(child_calls) == 2:
+            assert tools
+            assert "Wrap up outstanding work" in messages[-1]["content"]
+            return _call("read_file", path="thread.jsonl")
+        assert len(child_calls) == 3 and not tools
+        assert "Write your final answer" in messages[-1]["content"]
+        return _answer("Partial review.")
 
     _provider(monkeypatch, script)
     run_id = lead.start_desk_run(_playbook(_step("review")), as_of=None, budget=lead.RunBudget())
     view = _await_finish(sandbox, run_id)
     assert view.status == "partial", view
     assert view.subtasks[0]["status"] == "partial"
-    assert view.usage["total_tokens"] == 40
+    assert len(child_calls) == 3
+    assert view.usage["total_tokens"] == 160
+    assert view.usage["stop_reason"] is None
+    news = [entry for entry in view.evidence if entry.source == "get_stock_news"]
+    assert len(news) == 1
+    assert not any(entry.source == "read_file" for entry in view.evidence)
 
 
-def test_run_guard_reserves_inflight_and_fails_closed_on_unknown_usage():
+def test_run_guard_charges_all_settlements_and_fails_closed_on_unknown_usage():
     account = RunAccounting(lead.RunBudget(actual_token_limit=10_000), ceiling=20_000)
-    request = Allocation(tokens=6_000, requests=1)
-    key = account.admit("lead", request, for_report=True)
-    assert key is not None
-    assert account.admit("lead", request, for_report=True) is None
-    account.settle(key, "lead", request, None, 0.1)
-    assert account.usage()["unconfirmed_tokens"] == 6_000
+    assert account.begin_request(report=False)
+    assert account.begin_request(report=False)
+    account.settle("lead", _reply_usage(_answer(""), 6_000).usage_metadata)
+    account.end_request()
+    assert account.phase() == "report"
+    assert not account.begin_request(report=False)
+    account.settle("child", None, no_response=True)
+    assert account.phase() == "report"
+    account.settle("lead", None)
     assert account.usage()["unavailable_requests"] == 1
-    assert account.admit("lead", Allocation(tokens=1, requests=1), for_report=True) is None
+    assert account.phase() == "stopped"
+    assert not account.begin_request(report=True)
+    account.settle("another-child", _reply_usage(_answer(""), 500).usage_metadata)
+    account.end_request()
+    account.close()
+    assert account.usage()["total_tokens"] == 6_500
 
 
-def test_required_opening_is_offered_before_research_and_final_has_a_budget_reserve(sandbox, monkeypatch):
-    from dataclasses import replace
+def test_long_input_reaches_provider_under_actual_budget(sandbox, monkeypatch):
+    profile = replace(
+        DEFAULT_BUDGET_PROFILE, run=Allocation(tokens=1_000, seconds=160),
+        report_reserve=Allocation(tokens=100, seconds=30),
+    )
+    requests = []
 
-    from src.desk.contracts import DEFAULT_BUDGET_PROFILE
+    def script(messages, tools):
+        requests.append(tools)
+        assert len(requests) == 1 and tools
+        assert "long topic" in messages[-1]["content"]
+        assert len(messages[-1]["content"]) > 10_000
+        return _answer("## Findings\n\nFinished within budget.")
 
+    _provider(monkeypatch, script)
+    playbook = replace(_playbook(), goal="long topic " * 1_000)
+    run_id = lead.start_desk_run(playbook, as_of=None, budget=lead.RunBudget(profile))
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "complete", view
+    assert view.usage["stop_reason"] is None
+    assert view.usage["total_tokens"] == 20
+
+
+@pytest.mark.parametrize("defined,cap", [(100, 500), (500, 100)])
+def test_actual_run_guard_stops_new_model_and_tool_calls(sandbox, monkeypatch, defined, cap):
+    profile = replace(
+        DEFAULT_BUDGET_PROFILE, run=Allocation(tokens=defined, seconds=160),
+        report_reserve=Allocation(tokens=20, seconds=30),
+    )
+    requests = []
+
+    def script(messages, tools):
+        requests.append(tools)
+        assert len(requests) == 1 and tools
+        return _reply_usage(_call("delegate", steps=["review"]), 101)
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(
+        _playbook(_step("review")), as_of=None, budget=lead.RunBudget(profile, actual_token_limit=cap),
+    )
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "failed", view
+    assert len(requests) == 1
+    assert not view.subtasks
+    assert view.usage["total_tokens"] == 101
+    assert view.usage["actual_token_limit"] == 100
+    assert view.usage["stop_reason"] == "Desk run reached the actual token limit"
+
+
+def test_first_turn_can_research_and_report_reserve_uses_actual_remaining(sandbox, monkeypatch):
     profile = replace(
         DEFAULT_BUDGET_PROFILE, run=Allocation(tokens=55_000, requests=4, seconds=160),
         report_reserve=Allocation(tokens=32_000, requests=1, seconds=30),
@@ -265,15 +342,18 @@ def test_required_opening_is_offered_before_research_and_final_has_a_budget_rese
     def script(messages, tools):
         requests.append(tools)
         if len(requests) == 1:
-            assert {schema["function"]["name"] for schema in tools} == {"delegate"}
-            # Simulate a first turn that uses most of the research allocation
-            # and an erroneous batch request. The next request can still report.
-            reply = _call("delegate", steps=["unavailable"])
-            reply.usage_metadata = {"input_tokens": 1_000, "output_tokens": 15_000, "total_tokens": 16_000}
-            return reply
-        assert tools == []
-        assert len(messages) == 2 and "Write the final Markdown report" in messages[0]["content"]
-        assert "Invalid" in messages[1]["content"] or "distinct" in messages[1]["content"]
+            assert {"delegate", "get_stock_news"} <= {schema["function"]["name"] for schema in tools}
+            assert "Use delegate to complete all required steps" in messages[0]["content"]
+            return _reply_usage(_call("get_stock_news"), 22_999)
+        if len(requests) == 2:
+            # The first receipt leaves the run just above the report reserve.
+            assert tools
+            assert "Wrap up outstanding work" in messages[-1]["content"]
+            assert "[E1]" in _tool_message(messages)
+            return _reply_usage(_call("delegate", steps=["review"]), 2)
+        assert len(requests) == 3 and not tools
+        assert "Write the final Markdown report" in messages[-1]["content"]
+        assert any("[E1]" in message["content"] for message in messages if message.get("role") == "tool")
         return _answer("## Evidence gaps\n\nThe required review could not run.")
 
     _provider(monkeypatch, script)
@@ -281,9 +361,84 @@ def test_required_opening_is_offered_before_research_and_final_has_a_budget_rese
     view = _await_finish(sandbox, run_id)
     assert view.status == "partial", view
     assert view.report_markdown and "required review could not run" in view.report_markdown
-    assert view.usage["total_tokens"] == 16_020
+    assert view.usage["total_tokens"] == 23_021
     assert view.error == "Research budget reached; delivered with the protected report reserve"
     assert view.missing_steps == ("review",)
+    assert not view.subtasks
+
+
+def test_delegation_result_is_delivered_when_child_uses_remaining_research_budget(sandbox, monkeypatch):
+    profile = replace(
+        DEFAULT_BUDGET_PROFILE, run=Allocation(tokens=200, seconds=160),
+        report_reserve=Allocation(tokens=80, seconds=30),
+    )
+
+    def script(messages, tools):
+        if not messages[0]["content"].startswith("You are the lead"):
+            return _reply_usage(_answer("The delegated finding."), 110)
+        if result := _tool_message(messages):
+            assert "The delegated finding." in result
+            assert not tools
+            return _answer("## Findings\n\nThe step delivered its finding.")
+        assert tools
+        return _call("delegate", steps=["review"])
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(_playbook(_step("review")), as_of=None, budget=lead.RunBudget(profile))
+    view = _await_finish(sandbox, run_id)
+    assert view.report_markdown
+    assert not view.missing_steps
+    assert view.subtasks[0]["status"] == "complete"
+    assert view.usage["total_tokens"] == 150
+    assert view.error == "Research budget reached; delivered with the protected report reserve"
+
+
+def test_mode_limits_child_tools_skills_and_compute(sandbox, monkeypatch):
+    from src.tools import build_swarm_registry
+
+    monkeypatch.setattr(lead, "build_swarm_registry", build_swarm_registry)
+    offered = {}
+    skills = []
+    load_skill = lead.LoadSkillTool
+
+    def collect_skills(*, allowed_skills):
+        skills.append(allowed_skills)
+        return load_skill(allowed_skills=allowed_skills)
+
+    monkeypatch.setattr(lead, "LoadSkillTool", collect_skills)
+    steps = (
+        replace(_step("bear"), mode="bear"),
+        replace(_step("bull"), mode="bull"),
+        replace(_step("etf"), role_id="builtin/fund_selection", mode="etf"),
+        replace(_step("fund"), role_id="builtin/fund_selection", mode="active_fund"),
+        replace(_step("risk"), role_id="builtin/portfolio_risk", mode="risk_consolidation"),
+        replace(_step("tail"), role_id="builtin/portfolio_risk", mode="tail"),
+    )
+
+    def script(messages, tools):
+        names = {schema["function"]["name"] for schema in tools}
+        if messages[0]["content"].startswith("You are the lead"):
+            assert {"delegate", "get_options_chain", "etf_holdings"} <= names
+            if _tool_message(messages) is None:
+                return _call("delegate", steps=[step.step_id for step in steps])
+            return _answer("Completed the assignments.")
+        user = next(message["content"] for message in messages if message["role"] == "user")
+        assignment = json.loads(user)["assignment"].split()[-1]
+        offered[assignment] = names
+        return _answer("Assignment complete.")
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(_playbook(*steps), as_of=None, budget=lead.RunBudget())
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "complete", view
+    assert "get_options_chain" in offered["bear"]
+    assert "get_options_chain" not in offered["bull"]
+    assert "etf_holdings" in offered["etf"]
+    assert "etf_holdings" not in offered["fund"]
+    assert "quantlib_call" in offered["tail"]
+    assert "quantlib_call" not in offered["risk"]
+    assert frozenset({"etf-analysis", "fund-analysis", "tushare"}) in skills
+    assert frozenset({"fund-analysis", "fundamental-filter", "etf-analysis"}) in skills
 
 
 def test_primary_conversation_can_answer_while_desk_is_blocked(sandbox, monkeypatch):

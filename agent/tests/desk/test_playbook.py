@@ -66,6 +66,10 @@ def test_template_step_snapshots(name, desk_home):
     playbook = compile_playbook(document, values, "zh-Hant")
     assert (playbook.definition_id, playbook.revision, playbook.language) == (document["definition_id"], 1, "zh-Hant")
     source_roles = [node for node in document["nodes"] if node["kind"] not in ("collect", "report")]
+    steps_by_id = {step.step_id: step for step in playbook.steps}
+    for node in source_roles:
+        if node["kind"] != "debate":
+            assert steps_by_id[node["node_id"]].mode == node.get("mode")
     assert len(playbook.steps) == len(source_roles) + 3 * sum(node["kind"] == "debate" for node in source_roles)
     assert all(value in playbook.goal for value in values.values())
     report = next(node for node in document["nodes"] if node["kind"] == "report")
@@ -93,6 +97,7 @@ def test_native_debate_seals_two_openings_before_one_rebuttal_round(desk_home):
     graph = compile_definition(document)
     playbook = compile_playbook(graph, {"target": "DEMO", "market": "TEST-MARKET"}, "ja")
     bull, bear, bull_reply, bear_reply, review, chair = playbook.steps
+    assert [step.mode for step in playbook.steps] == ["bull", "bear", "bull", "bear", "committee_risk", "investment"]
     assert bull.blind_group == bull.parallel_group == bear.blind_group == bear.parallel_group
     assert bull.blind_group
     assert bull.after == bear.after == ()

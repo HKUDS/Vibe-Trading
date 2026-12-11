@@ -188,7 +188,7 @@ class _CaptureTool(_WorkspaceTool):
     def __init__(
         self, tool: BaseTool, workspace: Path, *, owner: str, capture: EvidenceCapture,
         frozen: FrozenReplay | None, observation: bool, stopped: Callable[[], bool],
-        read_root: Path | None = None,
+        read_root: Path | None = None, tools_blocked: Callable[[], bool] | None = None,
     ) -> None:
         super().__init__(tool, workspace, pin_undeclared=True)
         self._owner = owner
@@ -196,7 +196,11 @@ class _CaptureTool(_WorkspaceTool):
         self._frozen = frozen
         self._observation = observation
         self._stopped = stopped
+        self._tools_blocked = tools_blocked
         self._read_root = read_root.resolve() if read_root else self._workspace
+
+    def _cannot_start(self) -> bool:
+        return self._stopped() or (self._tools_blocked is not None and self._tools_blocked())
 
     def to_openai_schema(self) -> dict:
         """Keep the replay pagination contract while hiding live export arguments."""
@@ -212,7 +216,7 @@ class _CaptureTool(_WorkspaceTool):
 
     def execute(self, **kwargs: Any) -> str:
         """Run and capture an admitted live or frozen tool."""
-        if self._stopped():
+        if self._cannot_start():
             return _error("Desk agent stopped before the tool started")
         args, refusal = self.workspace_arguments(kwargs)
         if refusal:
@@ -276,6 +280,7 @@ def capture_registry(
     base: ToolRegistry, workspace: Path, names: set[str], *, owner: str,
     capture: EvidenceCapture, frozen: FrozenReplay | None, observations: set[str],
     stopped: Callable[[], bool], read_root: Path | None = None,
+    tools_blocked: Callable[[], bool] | None = None,
 ) -> ToolRegistry:
     """Assemble an isolated, capture-enabled projection of local tool bindings.
 
@@ -289,6 +294,7 @@ def capture_registry(
         observations: Names that report independent research data.
         stopped: Local or run cancellation and deadline predicate.
         read_root: Optional request file root. Defaults to the agent workspace.
+        tools_blocked: Budget predicate to check before starting a tool.
 
     Returns:
         Fresh registry with no parent hooks, memory tools, or child delegation.
@@ -304,7 +310,7 @@ def capture_registry(
         # file handling. The provider adapter translates the reserved ID.
         wrapped = _CaptureTool(
             copy(tool), workspace.resolve(), owner=owner, capture=capture, frozen=frozen,
-            observation=name in observations, stopped=stopped, read_root=read_root,
+            observation=name in observations, stopped=stopped, read_root=read_root, tools_blocked=tools_blocked,
         )
         registry.register(wrapped)
     return registry

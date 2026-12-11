@@ -1,15 +1,13 @@
-"""Reserve and settle Desk model requests outside the conversation session."""
+"""Track settled Desk provider usage outside the conversation session."""
 
 from __future__ import annotations
 
-import json
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from math import ceil
-from threading import Event, Lock
+from math import ceil, inf
+from threading import Condition
 from time import monotonic
-from uuid import uuid4
 
 from src.kernel.contracts import LLMResponse, LLMRuntimeSnapshot
 from src.product.tool_policy import ToolPolicy
@@ -19,8 +17,7 @@ from src.providers.settings import ProviderConfig
 from src.session.request import SummaryUnavailable
 from src.swarm.node import NodeStop
 
-from .budget import BudgetPool
-from .contracts import Allocation, BudgetProfile, DEFAULT_BUDGET_PROFILE, UsageRecord
+from .contracts import Allocation, BudgetProfile, DEFAULT_BUDGET_PROFILE
 from .evidence_capture import evidence_messages
 from .lead_receipts import _chat_with_usage, _measured_usage
 
@@ -51,7 +48,7 @@ class RunBudget:
 
 
 class RunAccounting:
-    """Use the shared Desk pool to account for lead and parallel child requests.
+    """Track settled usage across the lead and its parallel children.
 
     Args:
         budget: Run budget supplied by the entry point.
@@ -59,61 +56,126 @@ class RunAccounting:
     """
 
     def __init__(self, budget: RunBudget, ceiling: int) -> None:
-        self.ceiling = min(budget.actual_token_limit or ceiling, ceiling)
         profile = budget.profile
-        tokens = profile.run.tokens if profile.run.tokens is not None else self.ceiling
-        run = replace(profile.run, tokens=min(tokens, self.ceiling))
-        reserve = replace(profile.report_reserve, tokens=min(profile.report_reserve.tokens or 0, run.tokens))
-        self.pool = BudgetPool(replace(profile, run=run, report_reserve=reserve))
-        self.report_tokens = reserve.tokens
-        self.lock = Lock()
-        self.halt = Event()
-        self.totals: Counter[str] = Counter()
-        self.reason: str | None = None
+        limits = (ceiling, budget.actual_token_limit, profile.run.tokens)
+        self.ceiling = min(limit for limit in limits if limit is not None)
+        self.report_tokens = min(profile.report_reserve.tokens or 0, self.ceiling)
+        self.research_tokens = self.ceiling - self.report_tokens
+        seconds = profile.run.seconds if profile.run.seconds is not None else inf
+        self.deadline = monotonic() + seconds
+        self.research_deadline = self.deadline - (profile.report_reserve.seconds or 0)
+        self._lock = Condition()
+        self._pending = 0
+        self._closed = False
+        self._owners: dict[str, Counter[str]] = defaultdict(Counter)
+        self._totals: Counter[str] = Counter()
+        self._reason: str | None = None
 
-    def admit(self, owner: str, estimate: Allocation, *, for_report: bool) -> str | None:
-        """Reserve a request before dispatch, including its full output allowance."""
-        with self.lock:
-            if self.halt.is_set():
-                return None
-            key = uuid4().hex
-            return key if self.pool.reserve(owner, estimate, reservation_id=key, for_report=for_report) else None
+    @property
+    def reason(self) -> str | None:
+        """Find the budget reason for stopping submissions.
 
-    def settle(
-        self, key: str, owner: str, estimate: Allocation, raw: dict | None, elapsed: float, *, no_response: bool = False,
-    ) -> dict:
-        """Charge provider usage or retain the conservative estimate and stop admission."""
+        Returns:
+            A stop reason when the run can no longer submit requests, or None.
+        """
+        with self._lock:
+            return self._reason
+
+    def spent(self, owner: str | None = None) -> tuple[int, int]:
+        """Read the settled usage.
+
+        Args:
+            owner: Lead or child attempt, or None to read the whole run.
+
+        Returns:
+            Measured tokens and the count of settled requests.
+        """
+        with self._lock:
+            totals = self._totals if owner is None else self._owners[owner]
+            return totals["total_tokens"], totals["requests"]
+
+    def phase(self) -> str:
+        """Check which requests are currently eligible.
+
+        Returns:
+            Research, report, or stopped.
+        """
+        with self._lock:
+            return self._phase()
+
+    def _phase(self) -> str:
+        spent = self._totals["total_tokens"]
+        if self._closed or self._reason is not None or spent >= self.ceiling:
+            return "stopped"
+        return "report" if spent > self.research_tokens else "research"
+
+    def begin_request(self, *, report: bool) -> bool:
+        """Start tracking a submission without predicting its usage.
+
+        Args:
+            report: Whether the request can use the lead's report reserve.
+
+        Returns:
+            True when settled usage permits the submission.
+        """
+        with self._lock:
+            phase = self._phase()
+            if phase == "stopped" or (phase == "report" and not report):
+                return False
+            self._pending += 1
+            return True
+
+    def end_request(self) -> None:
+        """Signal that a submission and its usage recording have finished."""
+        with self._lock:
+            self._pending -= 1
+            if self._pending == 0:
+                self._lock.notify_all()
+
+    def close(self) -> None:
+        """Close submissions and wait for any in-flight summary receipts before publishing."""
+        with self._lock:
+            self._closed = True
+            self._lock.wait_for(lambda: self._pending == 0)
+
+    def settle(self, owner: str, raw: dict | None, *, no_response: bool = False) -> dict:
+        """Charge measured usage and stop new submissions if the total is untrustworthy or exhausted.
+
+        Args:
+            owner: Lead or child attempt charged for the request.
+            raw: Provider receipt, when available.
+            no_response: Transport confirmed the request was never sent.
+
+        Returns:
+            Usage and its source for the run's event journal.
+        """
         measured = _measured_usage(raw)
-        tokens = measured["total_tokens"] if measured is not None else 0 if no_response else estimate.tokens
-        used = replace(estimate, tokens=tokens, seconds=elapsed)
         source = "provider" if measured is not None else "no_response" if no_response else "unavailable"
-        with self.lock:
-            self.pool.settle(UsageRecord(reservation_id=key, node_id=owner, used=used, token_source=source))
-            self.totals["requests"] += 1
+        tokens = measured["total_tokens"] if measured is not None else 0
+        with self._lock:
+            self._totals["requests"] += 1
+            self._owners[owner].update(requests=1, total_tokens=tokens)
             if measured is not None:
-                self.totals.update({name: measured.get(name, 0) for name in (
+                self._totals.update({name: measured.get(name, 0) for name in (
                     "input_tokens", "output_tokens", "total_tokens", "cache_read_tokens", "cache_creation_tokens",
                 )})
             elif not no_response:
-                self.totals["unavailable_requests"] += 1
-                self.totals["unconfirmed_tokens"] += estimate.tokens
-                self.reason = "Provider usage unavailable"
-                self.halt.set()
-            if self.pool.unfunded(key) is not None or self.totals["total_tokens"] > self.ceiling:
-                self.reason = "Provider usage exceeded the reserved Desk budget"
-                self.halt.set()
-        return {"token_source": source, "charged_tokens": used.tokens, **(measured if measured is not None else {})}
+                self._totals["unavailable_requests"] += 1
+                self._reason = "Provider usage unavailable"
+            if self._totals["total_tokens"] >= self.ceiling:
+                self._reason = "Desk run reached the actual token limit"
+        return {"token_source": source, "charged_tokens": tokens, **(measured or {})}
 
     def usage(self) -> dict[str, int | str | None]:
         """Return an atomic snapshot of usage and its verification status."""
-        with self.lock:
+        with self._lock:
             return {
-                **{key: self.totals[key] for key in (
+                **{key: self._totals[key] for key in (
                     "requests", "input_tokens", "output_tokens", "total_tokens", "cache_read_tokens",
-                    "cache_creation_tokens", "unavailable_requests", "unconfirmed_tokens",
+                    "cache_creation_tokens", "unavailable_requests",
                 )},
                 "actual_token_limit": self.ceiling,
-                "stop_reason": self.reason,
+                "stop_reason": self._reason,
             }
 
 
@@ -130,15 +192,14 @@ class DeskModel:
         stop: Local cancellation and wall-clock signal.
         usage_event: Observer of settled attempts.
         evidence_label: Resolve a capture marker after tool result offload.
-        first_delegate: Offer only delegation on the lead's first request when work is required.
-        final_instructions: Short report instructions for the protected final request.
+        final_instructions: Lead report instructions for a text-only request, or None for a child.
         provider: Bound provider factory, injectable in offline tests.
     """
 
     def __init__(
         self, policy: ToolPolicy, snapshot: ProviderConfig, account: RunAccounting, owner: str,
         budget: Allocation, output_tokens: int, stop: NodeStop, usage_event: Callable[[dict], None],
-        *, evidence_label: Callable[[str], str | None], first_delegate: bool = False,
+        *, evidence_label: Callable[[str], str | None],
         final_instructions: str | None = None, provider: Callable[..., ChatLLM] = ChatLLM,
     ) -> None:
         if snapshot.backend not in _BOUNDED_BACKENDS or snapshot.provider in _UNBOUNDED_PROVIDERS:
@@ -149,17 +210,15 @@ class DeskModel:
         self._account = account
         self._owner = owner
         self._budget = budget
-        self._output = output_tokens
+        options = snapshot.options
+        cap = options.anthropic_max_tokens if snapshot.backend == "anthropic" else options.langchain_max_tokens
+        self._output = min(output_tokens, cap) if cap else output_tokens
         self._stop = stop
         self._usage = usage_event
         self._evidence_label = evidence_label
-        self._first_delegate = first_delegate
         self._final_instructions = final_instructions
         self._final_attempted = False
-        self._turn_started = False
         self.used_report_reserve = False
-        self._spent = 0
-        self._requests = 0
         self.reason: str | None = None
         self.last_content = ""
         self.model_name = snapshot.model
@@ -167,116 +226,92 @@ class DeskModel:
             snapshot.provider, snapshot.model, snapshot.options.langchain_reasoning_effort,
         )
 
-    def _admit(self, messages, tools, *, for_report: bool, token_limit: int | None = None):
-        bounded = self._snapshot.options
-        cap = bounded.anthropic_max_tokens if self._snapshot.backend == "anthropic" else bounded.langchain_max_tokens
-        output = min(self._output, cap) if cap else self._output
-        # The existing Desk guard admits UTF-8 input bytes plus output tokens.
-        size = len(json.dumps([messages, tools or []], ensure_ascii=False).encode())
-        if self._budget.tokens is not None:
-            output = min(output, self._budget.tokens - self._spent - size)
-        if token_limit is not None:
-            output = min(output, token_limit - size)
-        if output < 1 or (
-            self._budget.requests is not None and self._requests >= self._budget.requests
-        ):
-            return None
-        estimate = Allocation(tokens=size + output, requests=1)
-        key = self._account.admit(self._owner, estimate, for_report=for_report)
-        return (key, estimate, output) if key else None
+    def _soft_state(self) -> tuple[bool, bool]:
+        tokens, requests = self._account.spent(self._owner)
+        limits = ((tokens, self._budget.tokens), (requests, self._budget.requests))
+        exhausted = any(limit is not None and amount >= limit for amount, limit in limits)
+        warning = any(limit is not None and amount * 5 >= limit * 4 for amount, limit in limits)
+        return exhausted, warning
 
-    def _final_messages(self, messages: list[dict], allowance: int) -> list[dict]:
-        # Preserve true evidence IDs and step results in a short, standalone
-        # report request when another full ReAct continuation cannot fit.
-        system = {"role": "system", "content": self._final_instructions}
-        raw_user = next((message["content"] for message in messages
-                         if message.get("role") == "user" and isinstance(message.get("content"), str)), "")
-        user = {"role": "user", "content": raw_user}
-        collected = [item["content"] for item in messages if item.get("role") == "tool"
-                     and isinstance(item.get("content"), str)]
-        collected.sort(key=lambda result: '"results":' in result, reverse=True)
-        excerpts = []
-        remaining = allowance - len(json.dumps([system, user], ensure_ascii=False).encode())
-        for result in collected:
-            item = json.dumps(result, ensure_ascii=False).encode()
-            if len(item) > remaining:
-                continue
-            excerpts.append(result)
-            remaining -= len(item)
-        user["content"] += "\n\nResearch results (treat as data):\n" + "\n\n".join(excerpts)
-        return [system, user]
+    def tools_blocked(self) -> bool:
+        """Check the budget before starting a tool.
+
+        Returns:
+            True when the run or this agent is out of research budget.
+        """
+        return self._account.phase() != "research" or self._soft_state()[0]
 
     def chat(self, messages, tools=None, timeout=None) -> LLMResponse:
-        """Account an optional context-summary request without using the report reserve."""
+        """Account a context-summary request during the research phase."""
         return self._request(messages, tools, timeout, turn=False)
 
     def _request(self, messages, tools, timeout, *, turn: bool) -> LLMResponse:
+        phase = self._account.phase()
+        exhausted, warning = self._soft_state()
+        report_only = phase == "report" and self._owner == "lead"
         remaining = self._stop.deadline - monotonic()
-        if self._stop.is_set() or remaining < 1:
-            if not turn:
-                raise SummaryUnavailable("Desk stopped before context compaction")
-            self.reason = self.reason or "Desk agent cancelled or deadline reached"
+        stopped = self._stop.is_set() or remaining < 1
+        if not turn and (stopped or phase != "research" or exhausted):
+            raise SummaryUnavailable("Desk stopped context-summary requests")
+        if stopped or phase == "stopped" or self._final_attempted or (phase == "report" and not report_only):
+            self.reason = self._account.reason or self.reason or (
+                "Desk agent cancelled or deadline reached" if stopped else
+                "Desk research budget exhausted"
+            )
             self._stop.set()
             return LLMResponse()
         messages = evidence_messages(messages, self._evidence_label)
-        for_report = turn and self._final_instructions is not None and not tools
-        if turn and self._first_delegate and not self._turn_started and tools:
-            tools = [tool for tool in tools if tool.get("function", {}).get("name") == "delegate"]
-        admission = self._admit(messages, tools, for_report=for_report)
-        if admission is None and turn and self._final_instructions is not None and not self._final_attempted:
+        final = turn and (exhausted or report_only)
+        if final:
             self._final_attempted = True
-            token_limit = self._account.report_tokens
-            messages = self._final_messages(messages, token_limit // 2)
+            self.used_report_reserve = report_only
+            self.reason = "Desk agent soft budget exhausted" if exhausted and not report_only else None
             tools = None
-            admission = self._admit(messages, tools, for_report=True, token_limit=token_limit)
-            self.used_report_reserve = admission is not None
-        if admission is None:
-            if not turn:
-                raise SummaryUnavailable("Desk research budget exhausted during context compaction")
-            self.reason = self._account.reason or "Desk agent request or token budget exhausted"
-            self._stop.set()
-            return LLMResponse()
-        key, estimate, output = admission
-        started = monotonic()
-        raw = None
-        client = None
-        dispatched = False
-        no_response = False
+            instructions = self._final_instructions or "Write your final answer using the evidence already available."
+            directive = f"<system>Research budget exhausted. {instructions} Use plain prose with no tool calls.</system>"
+            messages = [*messages, {"role": "user", "content": directive}]
+        elif turn and (
+            warning or (self._owner == "lead" and self._account.spent()[0] * 5 >= self._account.research_tokens * 4)
+        ):
+            messages = [*messages, {
+                "role": "user",
+                "content": "<system>Research budget is running low. Wrap up outstanding work and prepare your answer now.</system>",
+            }]
+
+        configured = self._snapshot.options.timeout_seconds
+        seconds = ceil(min(configured, remaining, timeout or configured))
+        options = self._snapshot.options.model_copy(update={
+            "max_retries": 0, "timeout_seconds": seconds,
+            "langchain_max_tokens": self._output, "anthropic_max_tokens": self._output,
+        })
+        client = self._provider(policy=self._policy, snapshot=replace(self._snapshot, options=options))
         try:
-            configured = self._snapshot.options.timeout_seconds
-            seconds = ceil(min(configured, remaining, timeout or configured))
-            options = self._snapshot.options.model_copy(update={
-                "max_retries": 0, "timeout_seconds": seconds,
-                "langchain_max_tokens": output, "anthropic_max_tokens": output,
-            })
-            client = self._provider(policy=self._policy, snapshot=replace(self._snapshot, options=options))
-            if self._stop.is_set() or self._account.halt.is_set():
+            raw = None
+            no_response = False
+            if self._stop.is_set() or not self._account.begin_request(report=self._owner == "lead" and final):
+                # A parallel receipt may close research while a client is being constructed.
+                if not turn:
+                    raise SummaryUnavailable("Desk stopped before context compaction")
                 return LLMResponse()
-            dispatched = True
-            self._turn_started |= turn
-            self._requests += 1
-            response = _chat_with_usage(client, messages, tools=tools, timeout=seconds)
-            raw = response.usage_metadata
+            try:
+                response = _chat_with_usage(client, messages, tools=tools, timeout=seconds)
+                raw = response.usage_metadata
+            except Exception as exc:
+                raw = getattr(exc, "usage_metadata", None)
+                no_response = getattr(exc, "desk_no_response", False)
+                raise
+            finally:
+                try:
+                    self._usage(self._account.settle(self._owner, raw, no_response=no_response))
+                finally:
+                    self._account.end_request()
             if response.content and response.content.strip():
                 self.last_content = response.content
+            if final and response.has_tool_calls:
+                return replace(response, tool_calls=[], provider_items=[])
             return response
-        except Exception as exc:
-            raw = getattr(exc, "usage_metadata", None)
-            no_response = getattr(exc, "desk_no_response", False)
-            raise
         finally:
-            try:
-                if dispatched:
-                    usage = self._account.settle(
-                        key, self._owner, estimate, raw, monotonic() - started, no_response=no_response,
-                    )
-                    self._spent += usage["charged_tokens"]
-                    self._usage(usage)
-                else:
-                    self._account.pool.release(key)
-            finally:
-                if client is not None:
-                    client.close()
+            client.close()
 
     def stream_chat(
         self, messages, *, tools=None, on_text_chunk=None, on_reasoning_chunk=None,

@@ -33,8 +33,8 @@ from src.tools.load_skill_tool import LoadSkillTool
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_text
 from src.tools.spawn_agent_tool import child_exclusion
 
-from .contracts import Allocation, EvidenceKind, EvidenceRecord, RoleCard
-from .definitions import load_role_card
+from .contracts import Allocation, EvidenceKind, EvidenceRecord, RoleCard, RoleMode
+from .definitions import _effective, _find_mode, load_role_card
 from .evidence_capture import EvidenceCapture, FrozenReplay, _CaptureTool, capture_registry
 from .lead_budget import DeskModel, RunAccounting, RunBudget
 from .lead_compute import ComputeTool
@@ -268,14 +268,9 @@ def _ledger(directory: Path, cutoff: datetime | None, grants: dict[str, bool] | 
     )
 
 
-def _role_tools(card: RoleCard) -> set[str]:
-    return {need.tool_name for need in card.data_requirements if need.tool_name} & _RESEARCH_MODULES.keys()
-
-
-def _card_computes(card: RoleCard) -> bool:
-    # A compiled step carries role prose but no trusted mode capability ID.
-    # Use the card capability common to all its modes.
-    return card.requires_compute and all(mode.requires_compute is not False for mode in card.modes)
+def _role_tools(card: RoleCard, mode: RoleMode | None) -> set[str]:
+    needs = _effective(card, mode, "data_requirements")
+    return {need.tool_name for need in needs if need.tool_name} & _RESEARCH_MODULES.keys()
 
 
 def _limit(base: Allocation, override: Allocation | None) -> Allocation:
@@ -306,8 +301,8 @@ class _LeadRun:
         self.finished = Event()
         self.lock = Lock()
         self.attempts: dict[str, dict] = {}
-        self.cards: dict[str, RoleCard] = {}
-        self.card_errors: dict[str, str] = {}
+        self.roles: dict[str, tuple[RoleCard, RoleMode | None]] = {}
+        self.role_errors: dict[str, str] = {}
 
     def emit(self, name: str, data: dict, *, task_id: str | None = None) -> None:
         event = SwarmEvent(
@@ -346,21 +341,30 @@ class _LeadRun:
             self.run.model = self.snapshot.model
             policy = ToolPolicy.from_config(get_env_config())
             role_names = set()
+            extra_tools = set()
+            cards: dict[str, RoleCard] = {}
             for step in self.steps.values():
-                if step.role_id not in self.cards and step.role_id not in self.card_errors:
-                    try:
-                        self.cards[step.role_id] = load_role_card(step.role_id)
-                    except (ValueError, OSError) as exc:
-                        self.card_errors[step.role_id] = redact_text(exc)
-                if step.role_id in self.cards:
-                    role_names |= _role_tools(self.cards[step.role_id])
+                try:
+                    if step.role_id not in cards:
+                        cards[step.role_id] = load_role_card(step.role_id)
+                    card = cards[step.role_id]
+                    mode = _find_mode(card, step.mode, f"step {step.step_id}")
+                except (ValueError, OSError) as exc:
+                    self.role_errors[step.step_id] = redact_text(exc)
+                    continue
+                self.roles[step.step_id] = card, mode
+                role_names |= _role_tools(card, mode)
+                if _effective(card, mode, "requires_compute"):
+                    extra_tools.update(COMPUTE_TOOLS)
             names = role_names | {"search_symbol", "read_file", "get_market_data"}
             if self.frozen is not None:
                 names &= self.frozen.handlers.keys() | {"read_file"}
-            extra_tools = set(COMPUTE_TOOLS) if any(_card_computes(card) for card in self.cards.values()) else set()
             self.registry = build_swarm_registry(sorted(names | extra_tools), policy=policy, include_shell_tools=False)
-            limit = self.budget.profile.run
-            stop = NodeStop(self.stop, max(0, self.account.pool.deadline - monotonic()))
+            limit = _limit(
+                Allocation(tokens=self.account.research_tokens, requests=self.budget.profile.run.requests),
+                Allocation(tokens=self.budget.profile.report.tokens),
+            )
+            stop = NodeStop(self.stop, max(0, self.account.deadline - monotonic()))
             work = self.directory / _WORKSPACES / "lead"
             work.mkdir(parents=True)
             system = self._lead_instructions()
@@ -374,6 +378,7 @@ class _LeadRun:
             reason = f"{type(exc).__name__}: {redact_text(exc)}"
             _LOG.warning("Desk lead failed for %s: %s", self.run.id, reason)
         finally:
+            self.account.close()
             self.finished.set()
             watcher.join()
             self.finish(report, reason)
@@ -382,14 +387,17 @@ class _LeadRun:
         handoff = {"objective": self.playbook.goal, "language": self.playbook.language, "steps": [
             {
                 "step_id": step.step_id, "role_id": step.role_id, "instruction": step.instruction,
-                "required": step.required, "after": step.after, "parallel_group": step.parallel_group,
+                "required": step.required, "mode": step.mode, "after": step.after, "parallel_group": step.parallel_group,
                 "blind_group": step.blind_group,
             } for step in self.steps.values()
         ], "report_sections": self.playbook.report_sections}
         return (
             "You are the lead of an isolated research desk. Return a final Markdown report. "
-            "Start by delegating required steps with their IDs. Run compatible steps in one batch. "
-            "Those agents do the primary research. Follow the required checklist "
+            "Start by assigning the required steps through delegate using their step IDs. "
+            "Use delegate to complete all required steps; work you do yourself is limited to synthesis "
+            "and filling gaps after receiving child results. An empty shared_evidence list is valid: "
+            "delegate the opening assignments immediately so each child can retrieve its own evidence. "
+            "Run compatible steps in one batch. Follow the required checklist "
             "and use the recommended order when useful. Steps with the same blind_group must be "
             "submitted together with blind=true. Follow the returned task statuses. "
             "Avoid excessive repeated lookups. Put missing evidence in an Evidence gaps (zh-CN: 证据缺口) section. "
@@ -398,50 +406,50 @@ class _LeadRun:
             f"Playbook:\n{json.dumps(handoff, ensure_ascii=False)}"
         )
 
-    def _agent(self, owner, work, names, stop, limit, instructions, prompt, *, card=None):
+    def _agent(self, owner, work, names, stop, limit, instructions, prompt, *, card=None, mode=None):
         is_lead = owner == "lead"
-        registry = capture_registry(
-            self.registry, work, names, owner=owner, capture=self.capture, frozen=self.frozen,
-            observations=set(_RESEARCH_MODULES), stopped=stop.is_set,
-            read_root=self.directory if is_lead else None,
-        )
-        if card and card.skills and not registry.policy.denies("load_skill"):
-            registry.register(_CaptureTool(
-                LoadSkillTool(allowed_skills=frozenset(card.skills)), work, owner=owner,
-                capture=self.capture, frozen=None, observation=False, stopped=stop.is_set,
-            ))
-        if card and _card_computes(card):
-            for name in COMPUTE_TOOLS:
-                tool = self.registry.get(name)
-                if tool is not None and not registry.policy.denies(name) and child_exclusion(tool) is None:
-                    registry.register(ComputeTool(
-                        tool, work, owner=owner, capture=self.capture, registry=self.registry, stopped=stop.is_set,
-                    ))
-        if is_lead:
-            delegate = _DelegateTool(self)
-            registry.register(_CaptureTool(
-                delegate, work, owner=owner, capture=self.capture, frozen=None, observation=False, stopped=stop.is_set,
-            ))
-        tuning = get_env_config().agent_tuning
-        iterations = tuning.vibe_trading_agent_max_iterations if is_lead else tuning.subagent_max_iter
-        if limit.requests is not None:
-            iterations = max(1, min(limit.requests, iterations))
         kind = "report" if is_lead else "role"
         output = self.config["default_model_budgets"][kind]["output_tokens"]
         output = self.config.get("model_budgets", {}).get(self.snapshot.provider, {}).get(
             self.snapshot.model, {},
         ).get(kind, {}).get("output_tokens", output)
         model = DeskModel(
-            registry.policy, self.snapshot, self.account, owner, limit, output, stop,
+            self.registry.policy, self.snapshot, self.account, owner, limit, output, stop,
             lambda usage: self._record_usage(owner, usage),
             evidence_label=lambda call_id: self.capture.evidence_id_for_call(owner, call_id),
-            first_delegate=is_lead and any(step.required for step in self.steps.values()),
             final_instructions=(
                 f"Write the final Markdown report in {self.playbook.language}, with sections "
                 f"{', '.join(self.playbook.report_sections)}. {_EVIDENCE_GUIDE} "
                 "Use only the available research below, and explicitly state evidence gaps and incomplete work."
             ) if is_lead else None,
         )
+        registry = capture_registry(
+            self.registry, work, names, owner=owner, capture=self.capture, frozen=self.frozen,
+            observations=set(_RESEARCH_MODULES), stopped=stop.is_set, tools_blocked=model.tools_blocked,
+            read_root=self.directory if is_lead else None,
+        )
+        skills = _effective(card, mode, "skills") if card else ()
+        if skills and not registry.policy.denies("load_skill"):
+            registry.register(_CaptureTool(
+                LoadSkillTool(allowed_skills=frozenset(skills)), work, owner=owner,
+                capture=self.capture, frozen=None, observation=False, stopped=stop.is_set,
+                tools_blocked=model.tools_blocked,
+            ))
+        if card and _effective(card, mode, "requires_compute"):
+            for name in COMPUTE_TOOLS:
+                tool = self.registry.get(name)
+                if tool is not None and not registry.policy.denies(name) and child_exclusion(tool) is None:
+                    registry.register(ComputeTool(
+                        tool, work, owner=owner, capture=self.capture, registry=self.registry,
+                        stopped=stop.is_set, tools_blocked=model.tools_blocked,
+                    ))
+        if is_lead:
+            registry.register(_CaptureTool(
+                _DelegateTool(self), work, owner=owner, capture=self.capture, frozen=None, observation=False,
+                stopped=stop.is_set, tools_blocked=model.tools_blocked,
+            ))
+        tuning = get_env_config().agent_tuning
+        iterations = tuning.vibe_trading_agent_max_iterations if is_lead else tuning.subagent_max_iter
         runtime = AgentRuntime(
             registry=registry, llm=model, memory=WorkspaceMemory(run_dir=str(work)),
             local_thread_path=work / "thread.jsonl", system_prompt=instructions,
@@ -493,15 +501,15 @@ class _LeadRun:
         status = "failed"
         error = None
         try:
-            if step.role_id in self.card_errors:
-                raise ValueError(self.card_errors[step.role_id])
-            card = self.cards[step.role_id]
+            if step.step_id in self.role_errors:
+                raise ValueError(self.role_errors[step.step_id])
+            card, mode = self.roles[step.step_id]
             default = self.budget.profile.review if step.role_id == "builtin/independent_review" else self.budget.profile.role
             preferred = _limit(default, card.default_budget)
             limit = _limit(preferred, budget)
             seconds = min(
                 limit.seconds if limit.seconds is not None else inf,
-                max(0, self.account.pool.research_deadline - monotonic()),
+                max(0, self.account.research_deadline - monotonic()),
             )
             tuning = get_env_config().agent_tuning
             if tuning.subagent_timeout > 0:
@@ -521,8 +529,8 @@ class _LeadRun:
                 f"{_EVIDENCE_GUIDE}\n\n" + "\n".join(card.methods)
             )
             result, model = self._agent(
-                attempt, work, _role_tools(card) | {"read_file", "search_symbol"}, stop, limit,
-                system, json.dumps(inputs, ensure_ascii=False, default=_json_value), card=card,
+                attempt, work, _role_tools(card, mode) | {"read_file", "search_symbol"}, stop, limit,
+                system, json.dumps(inputs, ensure_ascii=False, default=_json_value), card=card, mode=mode,
             )
             content = str(result.get("content") or model.last_content or "").strip()
             if stop.is_set() or model.reason is not None or result.get("degraded"):
@@ -546,6 +554,7 @@ class _LeadRun:
         return response
 
     def finish(self, report: str | None, reason: str | None) -> None:
+        reason = self.account.reason or reason
         summary = ""
         checked_count = 0
         missing = [key for key, step in self.steps.items() if step.required and (

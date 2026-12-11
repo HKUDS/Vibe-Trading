@@ -7,9 +7,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from src.desk.contracts import (
-    DebateSide, DeskDefinition, DeskNode, NodeKind, RoleCard, validate_definition,
+    DebateSeat, DebateSide, DeskDefinition, DeskNode, NodeKind, RoleCard, RoleMode, validate_definition,
 )
-from src.desk.definitions import _compile_document, _control_predecessors, _control_stages, load_role_card
+from src.desk.definitions import _compile_document, _control_predecessors, _control_stages, _find_mode, load_role_card
 from src.tools.redaction import redact_payload
 
 _ROLE_FOR_KIND = {
@@ -33,6 +33,7 @@ class PlaybookStep:
         blind_group: Openings that receive shared evidence without each other's answers.
         required: Whether the lead needs this step for a complete report.
         after: Step IDs whose results are expected to inform this step.
+        mode: Selected role-card mode, including the seat of a native debate.
     """
 
     step_id: str
@@ -42,6 +43,7 @@ class PlaybookStep:
     blind_group: str | None
     required: bool
     after: tuple[str, ...]
+    mode: str | None = None
 
 
 @dataclass(frozen=True)
@@ -110,12 +112,7 @@ def _heading(name: str) -> str:
     return label[:1].upper() + label[1:]
 
 
-def _instructions(node: DeskNode, card: RoleCard, side: DebateSide | None) -> str:
-    seat = next((seat for seat in node.parameters.seats if seat.side is side), None)
-    mode_name = seat.mode if seat and seat.mode is not None else node.mode
-    if mode_name is None and node.kind is NodeKind.DEBATE and side is not None:
-        mode_name = side.value
-    mode = next((mode for mode in card.modes if mode.name == mode_name), None)
+def _instructions(node: DeskNode, card: RoleCard, seat: DebateSeat | None, mode: RoleMode | None) -> str:
     methods = list(card.methods)
     if mode and mode.methods:
         methods.extend(mode.methods)
@@ -210,12 +207,17 @@ def compile_playbook(
         card = cards[role_id]
         if node.role_ref and node.role_ref.revision != card.revision:
             raise ValueError(f"Desk role {role_id!r} no longer has revision {node.role_ref.revision}")
+        seat = next((seat for seat in node.parameters.seats if seat.side is side), None)
+        mode_name = seat.mode if seat and seat.mode is not None else node.mode
+        mode = _find_mode(card, mode_name, f"step {step_id}")
+        if mode is None and node.kind is NodeKind.DEBATE and side is not None:
+            mode = next((mode for mode in card.modes if mode.name == side.value), None)
         must_do = node.kind in _ROLE_FOR_KIND or role_id in _REQUIRED_ROLES or side is not None
         # Apply both forms in one pass so inserted user text stays literal.
         instructions = interpolate.sub(
             lambda match: (values.get(match[1], match[0]) if match[1] is not None
                            else card_values.get(match[0].casefold(), match[0])),
-            _instructions(node, card, side),
+            _instructions(node, card, seat, mode),
         )
         if side is not None:
             assignment = (
@@ -226,7 +228,7 @@ def compile_playbook(
             instructions = f"{assignment}\n\n{instructions}"
         return PlaybookStep(
             step_id, role_id, "\n\n".join(part for part in (instructions, context) if part), group,
-            group if blind else None, required.get(node_id, must_do), dependencies,
+            group if blind else None, required.get(node_id, must_do), dependencies, mode=mode.name if mode else None,
         )
 
     for stage_index, stage in enumerate(stages):
