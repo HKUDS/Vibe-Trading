@@ -165,10 +165,12 @@ def resolve_benchmark(
     except Exception:
         return None
 
-    result = benchmark_from_prices(ticker, bench_df)
-    # Keep the full-fetch admission rule. A frozen result was already admitted;
-    # a shorter trial window should apply the window's own entry-price rules.
-    return result if result is not None and result.total_ret is not None else None
+    # Admission is the evaluated window's: ``normalized_equity_over`` refuses a
+    # window without two closes, a positive entry or a finite final mark. The
+    # full fetch's close-to-close ``total_ret`` is no test here, because a
+    # negative close before the entry (a warm-up bar, or the first bar's close
+    # after its positive open) leaves it undefined for a valid position (#2548).
+    return benchmark_from_prices(ticker, bench_df)
 
 
 def benchmark_from_prices(ticker: str, prices: pd.DataFrame) -> BenchmarkResult | None:

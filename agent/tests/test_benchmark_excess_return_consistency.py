@@ -169,3 +169,52 @@ def test_signed_price_policy_applies_to_the_lazily_loaded_benchmark(monkeypatch,
     assert signed["benchmark_return"] == pytest.approx(-1.5)
     assert signed["excess_return"] == pytest.approx(1.5)
     assert run("strict-after", False)["benchmark_kind"] == "equal_weight"
+
+
+@pytest.mark.parametrize(
+    "opens,closes,warmup,expected",
+    [
+        # #2548: bought at the first open (10), marked at 12, although the
+        # first close of the fetch is negative.
+        ([10.0, 8.0, 10.0, 12.0], [-2.0, 8.0, 10.0, 12.0], 0, 0.2),
+        # A negative close inside the warm-up never reaches the scored window.
+        ([1.0, 1.0, 10.0, 11.0], [-1.0, 5.0, 10.0, 12.0], 2, 0.2),
+    ],
+)
+def test_signed_benchmark_with_a_negative_first_close_is_kept(
+    monkeypatch, tmp_path, opens, closes, warmup, expected
+):
+    dates = pd.bdate_range("2026-01-05", periods=4)
+    sources = []
+    for symbol, open_, close in (
+        ("000001.SZ", [10.0] * 4, [10.0] * 4),
+        ("BENCH", opens, closes),
+    ):
+        csv_path = tmp_path / f"{symbol}.csv"
+        pd.DataFrame(
+            {
+                "date": dates,
+                "open": open_,
+                "high": [max(pair) for pair in zip(open_, close)],
+                "low": [min(pair) for pair in zip(open_, close)],
+                "close": close,
+                "volume": [1_000] * 4,
+            }
+        ).to_csv(csv_path, index=False)
+        sources.append({"symbol": symbol, "type": "csv", "path": str(csv_path)})
+    config_path = tmp_path / "data.yaml"
+    config_path.write_text(yaml.safe_dump({"sources": sources}), encoding="utf-8")
+    monkeypatch.setattr(local_loader, "_CONFIG_PATH", config_path)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    config = _config(run_dir, dates) | {"source": "local", "allow_nonpositive_prices": True}
+    if warmup:
+        config["warmup_bars"] = warmup
+    fetched = fetch_data_map(config, roots=FileRoots.from_config(get_env_config().api))
+    loader = _AutoLoader(fetched.data_map, inner=fetched.loader, name="local")
+
+    metrics = ChinaAEngine(config).run_backtest(config, loader, _FlatSignal(), run_dir)
+
+    assert metrics["benchmark_kind"] == "external"
+    assert metrics["benchmark_return"] == pytest.approx(expected)
+    assert metrics["excess_return"] == pytest.approx(-expected)
