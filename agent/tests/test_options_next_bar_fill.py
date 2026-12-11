@@ -227,11 +227,18 @@ def test_same_day_fill_uses_the_underlyings_decision_close(tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize("same_day", [False, True])
-def test_signal_dated_where_its_underlying_has_no_close_never_fills(
+def test_signal_dated_where_its_underlying_has_no_close_is_rejected(
     tmp_path: Path, same_day: bool
 ) -> None:
-    trades, _ = _run_gapped(tmp_path, date="2025-01-02", same_day=same_day)
-    assert trades.empty
+    """01-02 is on the run's calendar (QQQ) but SPY has no close there: the
+    instruction is refused visibly on that bar, never filled or dropped."""
+    trades, equity = _run_gapped(tmp_path, date="2025-01-02", same_day=same_day)
+
+    assert trades["side"].tolist() == ["reject"]
+    assert trades.iloc[0]["timestamp"] == "2025-01-02"
+    assert trades.iloc[0]["code"] == "SPY"
+    assert trades.iloc[0]["reason"] == "underlying has no bar on the signal date"
+    assert equity["cash"].tolist() == pytest.approx([100_000.0] * 3)
 
 
 def test_fill_delayed_past_expiry_is_rejected(tmp_path: Path) -> None:
