@@ -19,7 +19,7 @@ from src.providers.registry import get_provider_capabilities, provider_requires_
 from src.providers.request_guards import _validate_authorization_credential
 from src.providers.selection import LLM_API_KEY_PLACEHOLDERS, is_configured_secret
 from src.providers.settings import CONFIG_LOCK, current_settings, resolve_config
-from src.swarm.models import SwarmEvent, SwarmRun
+from src.swarm.models import RunStatus, SwarmEvent, SwarmRun
 from src.swarm.runtime import cancel_indexed_run
 from src.swarm.store import SwarmStore
 
@@ -44,6 +44,10 @@ class DeskRevisionConflict(ValueError):
     """Signal that the requested revision differs from the loaded definition."""
 
 
+class DeskLaunchConfigurationError(ValueError):
+    """Desk launch settings could not be loaded."""
+
+
 class DeskModelConfigurationError(ValueError):
     """An actionable local model configuration error.
 
@@ -66,7 +70,7 @@ def _mapping(value: object, source: str) -> dict:
 def _yaml(path: Path) -> dict:
     try:
         return _mapping(yaml.safe_load(path.read_text(encoding="utf-8")), path.name)
-    except (OSError, yaml.YAMLError) as exc:
+    except (OSError, UnicodeError, yaml.YAMLError, RecursionError) as exc:
         raise ValueError(f"Cannot load {path.name}") from exc
 
 
@@ -82,36 +86,50 @@ def _desk_config() -> tuple[dict, bool, bool]:
     rollback, preview = config.get("rollback_to_classic"), config.get("preview")
     if type(rollback) is not bool or type(preview) is not bool:
         raise ValueError("desk.yaml requires boolean preview and rollback_to_classic")
+    _modes(config.get("families"), "desk.yaml families")
     return config, rollback, preview
 
 
-def _selection(preset_id: str) -> tuple[bool, bool]:
-    if not isinstance(preset_id, str) or not _FAMILIES_PATH.is_file():
+def select_swarm_engine(preset_id: str) -> tuple[bool, bool]:
+    """Choose the compatibility engine and Desk preview setting.
+
+    Args:
+        preset_id: Classic preset name as used by both launch and inspect.
+
+    Returns:
+        Whether to use Desk, followed by its preview setting.
+    """
+    if not isinstance(preset_id, str):
         return False, True
     preset_id = preset_id.strip()
-    config, rollback, preview = _desk_config()
-    if rollback:
-        return False, preview
-
-    family = _yaml(_FAMILIES_PATH).get(preset_id)
-    if not isinstance(family, str):
+    try:
+        config, rollback, preview = _desk_config()
+        index = _yaml(_FAMILIES_PATH)
+        if any(not isinstance(family, str) for family in index.values()):
+            raise ValueError("families.yaml requires string family names")
+        modes = config["families"]
+        overrides = {}
+        raw = get_env_value("VIBE_TRADING_DESK_FAMILIES")
+        if raw and not rollback:
+            overrides = _modes(json.loads(raw), "VIBE_TRADING_DESK_FAMILIES")
+    except (ValueError, RecursionError):
+        _LOG.warning("Invalid Desk family configuration; falling back to classic")
+        return False, True
+    for source, configured in (("desk.yaml", modes), ("VIBE_TRADING_DESK_FAMILIES", overrides)):
+        unknown = configured.keys() - set(index.values())
+        if unknown:
+            _LOG.warning("Unknown Desk family keys in %s: %r", source, sorted(unknown))
+    family = index.get(preset_id)
+    if rollback or family is None:
         return False, preview
 
     # A classic user YAML can shadow a built-in with the same name.
-    from src.swarm import presets
+    from src.swarm.presets import USER_PRESETS_DIR, resolve_preset_path
 
-    path = presets.resolve_preset_path(preset_id)
-    if path is not None and path.parent == presets.USER_PRESETS_DIR:
+    path = resolve_preset_path(preset_id)
+    if path is not None and path.parent == USER_PRESETS_DIR:
         return False, preview
-
-    modes = _modes(config.get("families"), "desk.yaml families")
-    raw = get_env_value("VIBE_TRADING_DESK_FAMILIES")
-    if raw:
-        try:
-            overrides = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise ValueError("VIBE_TRADING_DESK_FAMILIES must be a JSON object") from exc
-        modes = {**modes, **_modes(overrides, "VIBE_TRADING_DESK_FAMILIES")}
+    modes = {**modes, **overrides}
     return modes.get(family) == "desk", preview
 
 
@@ -278,7 +296,10 @@ def start_swarm_run(
     if definition_id is not None:
         if prior is not None:
             raise ValueError(DESK_RETRY_ERROR)
-        _, rollback, preview = _desk_config()
+        try:
+            _, rollback, preview = _desk_config()
+        except ValueError as exc:
+            raise DeskLaunchConfigurationError("Desk launch configuration is invalid.") from exc
         if rollback:
             raise ValueError("Desk launches are disabled while rollback_to_classic is enabled.")
         if not isinstance(definition_id, str) or not definition_id.startswith(("builtin/", "user/")):
@@ -289,9 +310,7 @@ def start_swarm_run(
             definition_id, user_vars, store=runtime._store, policy=runtime.policy, preview=preview,
             revision=revision, as_of=as_of, **desk_options,
         )
-    if revision is not None or as_of not in (None, ""):
-        raise ValueError("Desk revision and as_of require definition_id.")
-    use_desk, preview = _selection(preset_id) if prior is None else (False, False)
+    use_desk, preview = select_swarm_engine(preset_id) if prior is None else (False, False)
     if not use_desk:
         migrate_presets_best_effort()
         return runtime.start_run(preset_id, user_vars, **kwargs)
@@ -299,7 +318,7 @@ def start_swarm_run(
 
 
 def cancel_swarm_run(runtime: SwarmRuntime, store: SwarmStore, run_id: str) -> bool:
-    """Cancel a run through its owner, with cross-process support for Desk.
+    """Cancel a run through its owner or the shared cross-process marker.
 
     Args:
         runtime: Classic runtime available to the caller.
@@ -307,13 +326,17 @@ def cancel_swarm_run(runtime: SwarmRuntime, store: SwarmStore, run_id: str) -> b
         run_id: ID of the run to cancel.
 
     Returns:
-        Whether the owner signalled cancellation or the Desk store queued it.
+        Whether the owner signalled cancellation or the store queued it.
     """
     if runtime.cancel_run(run_id) or cancel_indexed_run(run_id):
         return True
     try:
         run = store.load_run(run_id)
-        return run is not None and run.kind == "desk" and store.request_cancel(run_id)
+        return (
+            run is not None
+            and store.reconcile_run(run, write=False).status in (RunStatus.pending, RunStatus.running)
+            and store.request_cancel(run_id)
+        )
     except (OSError, ValueError):
         return False
 

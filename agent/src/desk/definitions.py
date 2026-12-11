@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import os
+import re
+import stat
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import contextmanager
 from dataclasses import replace
+from errno import ELOOP, ENOTDIR
 from pathlib import Path
 from typing import TypeVar
+from uuid import uuid4
 
 import yaml
 
@@ -21,9 +27,134 @@ from src.desk.contracts import (
     RoleRef,
     validate_definition,
 )
+from src.projects.files import write_atomic
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
 _T = TypeVar("_T")
+_DEFINITION_NAME = re.compile(r"[a-z0-9_-]+")
+_RESERVED_NAME = re.compile(r"con|prn|aux|nul|com[1-9]|lpt[1-9]")
+
+
+class UnsafeDeskPath(ValueError):
+    """The requested Desk file or a directory below its trusted root is unsafe."""
+
+
+class InvalidDeskDefinition(ValueError):
+    """A stored definition exists but cannot be loaded or compiled."""
+
+
+def valid_definition_name(name: str) -> bool:
+    """Check a definition stem against the portable Desk naming rules.
+
+    Args:
+        name: Definition ID without its namespace.
+
+    Returns:
+        Whether it is a slug usable as a YAML filename on supported platforms.
+    """
+    return bool(_DEFINITION_NAME.fullmatch(name) and not _RESERVED_NAME.fullmatch(name))
+
+
+def _check_regular(path: Path, *, directory: bool = False) -> None:
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return
+    if directory:
+        valid = stat.S_ISDIR(mode) and not getattr(path, "is_junction", lambda: False)()
+    else:
+        valid = stat.S_ISREG(mode)
+    if not valid:
+        raise UnsafeDeskPath("Desk paths must use regular files and directories")
+
+
+def _trusted_directory(directory: Path) -> tuple[Path, tuple[str, ...]]:
+    if directory.parent == _PACKAGE_DIR:
+        return _PACKAGE_DIR, (directory.name,)
+    runtime = get_runtime_root().absolute()
+    if runtime == runtime.parent:
+        return runtime, directory.absolute().relative_to(runtime).parts
+    return runtime.parent.resolve(), (runtime.name, *directory.absolute().relative_to(runtime).parts)
+
+
+def _check_directory(directory: Path) -> None:
+    root, components = _trusted_directory(directory)
+    for part in components:
+        root /= part
+        _check_regular(root, directory=True)
+
+
+@contextmanager
+def _directory_handle(directory: Path, *, create: bool = False):
+    if os.open not in os.supports_dir_fd:  # Windows
+        _check_directory(directory)
+        if create:
+            directory.mkdir(parents=True, exist_ok=True)
+        yield None
+        return
+
+    root, components = _trusted_directory(directory)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    if create:
+        root.mkdir(parents=True, exist_ok=True)
+    fd = os.open(root, flags)
+    try:
+        for part in components:
+            if create:
+                try:
+                    os.mkdir(part, dir_fd=fd)
+                except FileExistsError:
+                    pass
+            try:
+                child = os.open(part, flags, dir_fd=fd)
+            except OSError as exc:
+                if exc.errno in (ELOOP, ENOTDIR):
+                    raise UnsafeDeskPath("Desk paths must use regular files and directories") from exc
+                raise
+            os.close(fd)
+            fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _read_bytes_at(path: Path, directory: int | None) -> bytes:
+    if directory is None:
+        _check_directory(path.parent)
+        _check_regular(path)
+    name = path if directory is None else path.name
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(name, flags, dir_fd=directory), "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise UnsafeDeskPath("Desk paths must use regular files and directories")
+        return stream.read()
+
+
+def _regular_bytes(path: Path) -> bytes:
+    _check_regular(path)
+    with _directory_handle(path.parent) as directory:
+        return _read_bytes_at(path, directory)
+
+
+def _atomic_text_at(path: Path, content: str, directory: int | None) -> None:
+    if directory is None:
+        _check_directory(path.parent)
+        write_atomic(path, content)
+        return
+    temporary = f".{uuid4().hex}.tmp"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    fd = os.open(temporary, flags, 0o600, dir_fd=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path.name, src_dir_fd=directory, dst_dir_fd=directory)
+    finally:
+        try:
+            os.unlink(temporary, dir_fd=directory)
+        except FileNotFoundError:
+            pass
 
 
 def _directory(namespace: str, *, roles: bool) -> Path:
@@ -38,16 +169,27 @@ def _path(ref: str, *, roles: bool) -> Path:
     except ValueError as exc:
         raise ValueError(f"Expected a builtin/<id> or user/<id> reference, got {ref!r}") from exc
     namespace, name = ref.split("/", 1)
-    return _directory(namespace, roles=roles) / f"{name}.yaml"
+    if not roles and not valid_definition_name(name):
+        raise ValueError("Invalid Desk definition filename")
+    directory = _directory(namespace, roles=roles)
+    _check_directory(directory)
+    path = directory / f"{name}.yaml"
+    _check_regular(path)
+    return path
 
 
 def _list_ids(*, roles: bool) -> tuple[str, ...]:
-    return tuple(
-        f"{namespace}/{path.stem}"
-        for namespace in ("builtin", "user")
-        for path in sorted(_directory(namespace, roles=roles).glob("*.yaml"))
-        if path.is_file()
-    )
+    refs = []
+    for namespace in ("builtin", "user"):
+        directory = _directory(namespace, roles=roles)
+        try:
+            _check_directory(directory)
+        except UnsafeDeskPath:
+            continue
+        for path in sorted(directory.glob("*.yaml")):
+            if not path.is_symlink() and path.is_file() and (roles or valid_definition_name(path.stem)):
+                refs.append(f"{namespace}/{path.stem}")
+    return tuple(refs)
 
 
 def list_role_ids() -> tuple[str, ...]:
@@ -74,10 +216,11 @@ def _mapping(value: object, field: str) -> dict:
     return dict(value)
 
 
-def _read_yaml(path: Path, id_field: str, ref: str) -> dict:
+def _read_yaml(path: Path, id_field: str, ref: str, *, directory: int | None = None) -> dict:
     try:
-        raw = _mapping(yaml.safe_load(path.read_text(encoding="utf-8")), id_field)
-    except (ValueError, yaml.YAMLError) as exc:
+        data = _regular_bytes(path) if directory is None else _read_bytes_at(path, directory)
+        raw = _mapping(yaml.safe_load(data.decode("utf-8")), id_field)
+    except (ValueError, yaml.YAMLError, RecursionError) as exc:
         raise ValueError(f"{path}: {exc}") from exc
     if raw.setdefault(id_field, ref) != ref:
         raise ValueError(f"{path}: {id_field} must match {ref!r}")
@@ -289,7 +432,9 @@ def _collect_requirements(requirements: Iterable[DataRequirement]) -> tuple[Data
     return tuple(by_surface.values())
 
 
-def compile_definition(document: Mapping[str, object]) -> DeskDefinition:
+def compile_definition(
+    document: Mapping[str, object], *, _migration: tuple[str, str, int] | None = None,
+) -> DeskDefinition:
     """Resolve a Desk authoring document into the frozen graph contract.
 
     The document uses the contract field names. Nodes with a ``role_ref``
@@ -304,6 +449,7 @@ def compile_definition(document: Mapping[str, object]) -> DeskDefinition:
 
     Args:
         document: Parsed authoring definition with references to role cards.
+        _migration: Internal authorization for a migration undergoing publication.
 
     Returns:
         The normalized definition after contract and graph validation.
@@ -314,10 +460,16 @@ def compile_definition(document: Mapping[str, object]) -> DeskDefinition:
     raw = _mapping(document, "definition")
     definition_id = raw.get("definition_id")
     migrated_from = raw.get("migrated_from")
-    migrated = (
+    claims_migration = (
         isinstance(definition_id, str) and definition_id.startswith("user/")
         and isinstance(migrated_from, str) and bool(migrated_from.strip()) and migrated_from.isprintable()
     )
+    migrated = False
+    if claims_migration:
+        from src.desk.migrate import trusted_migration
+
+        identity = (definition_id, migrated_from, raw.get("revision"))
+        migrated = _migration == identity or trusted_migration(*identity)
     cards: dict[str, RoleCard] = {}
     nodes = [
         _resolve_node(value, f"nodes[{index}]", cards, migrated=migrated)
@@ -332,6 +484,8 @@ def compile_definition(document: Mapping[str, object]) -> DeskDefinition:
             if "data_requirements" in node:
                 raise ValueError(f"nodes[{index}].data_requirements: derived from role nodes")
             node["data_requirements"] = collect_needs
+    if migrated_from is not None and not migrated:
+        raise ValueError("migrated_from: expected a trusted migration receipt")
     return validate_definition({**raw, "nodes": nodes})
 
 
@@ -348,9 +502,12 @@ def load_definition(definition_id: str) -> DeskDefinition:
         FileNotFoundError: If the referenced definition file does not exist.
         ValueError: If the namespace, file contents, or resolved graph is invalid.
     """
-    path = _path(definition_id, roles=False)
-    raw = _read_yaml(path, "definition_id", definition_id)
+    path = None
     try:
+        path = _path(definition_id, roles=False)
+        raw = _read_yaml(path, "definition_id", definition_id)
         return compile_definition(raw)
-    except ValueError as exc:
-        raise ValueError(f"{path}: {exc}") from exc
+    except FileNotFoundError:
+        raise
+    except (OSError, ValueError, OverflowError, RecursionError) as exc:
+        raise InvalidDeskDefinition(f"{path or definition_id}: {exc}") from exc

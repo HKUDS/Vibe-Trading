@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -431,7 +432,15 @@ def test_migrated_user_yaml_keeps_provenance_and_limits_effective_role_needs(des
         "custom_instructions": "Use the coverage notes.", "data_requirement_tools": ["get_market_data"],
     }
     document = {**_authoring_doc(analysis), "migrated_from": "legacy.yaml"}
-    _write_yaml(desk_home / "definitions", "migrated", document)
+    stored = _write_yaml(desk_home / "definitions", "migrated", document)
+    (desk_home / "migration_state.json").write_text(json.dumps({
+        "version": 2,
+        "presets": {"legacy-digest": {
+            "result": {"source": "legacy.yaml", "status": "migrated", "definition_id": "user/migrated",
+                       "matches": [], "review": []},
+            "output_hash": sha256(stored.read_bytes()).hexdigest(), "committed": True,
+        }},
+    }), encoding="utf-8")
     definition = load_definition("user/migrated")
     collect, node, _ = definition.nodes
     assert node.migration_source == definition.migrated_from == "legacy.yaml"
@@ -554,3 +563,10 @@ def test_invalid_yaml_names_the_file_and_yaml_mark(desk_home):
         load_definition("user/bad")
     assert str(path) in str(error.value)
     assert "nodes: [unclosed" in str(error.value)
+
+
+def test_compiler_requires_receipt_for_printable_migration_source(desk_home):
+    document = _authoring_doc({"node_id": "analysis", "kind": "review", "custom_instructions": "Local notes."})
+    document.update(definition_id="user/no-receipt", migrated_from="ordinary.yaml")
+    with pytest.raises(ValueError, match="custom_instructions"):
+        compile_definition(document)

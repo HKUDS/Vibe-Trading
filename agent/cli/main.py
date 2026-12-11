@@ -1046,6 +1046,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         )
 
     interactive = _is_interactive_invocation(raw_argv)
+    resume = len(raw_argv) == 2 and raw_argv[0] == "resume"
+    if interactive or resume:
+        from src.desk.entry import migrate_presets_best_effort
+
+        migrate_presets_best_effort()
 
     if interactive:
         if not _maybe_run_onboarding():
@@ -1054,7 +1059,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         max_iter = _extract_max_iter(raw_argv, default=50)
         return _interactive_loop(max_iter)
 
-    if len(raw_argv) == 2 and raw_argv[0] == "resume":
+    if resume:
         max_iter = _extract_max_iter(raw_argv, default=50)
         return _interactive_loop(max_iter=max_iter, resume_session_id=raw_argv[1])
 

@@ -76,7 +76,7 @@ def test_swarm_retry_passes_prior_run_only_for_resume(
 
         def reconcile_run(self, run, *, write):
             assert run is prior
-            assert write is True
+            assert write is False
             return prior
 
     class FakeRuntime:

@@ -285,3 +285,73 @@ def test_run_projection_uses_frozen_snapshot_and_filters_node_visibility(client)
     report = client.get(f"{BASE}/runs/desk-run/report")
     assert "attachment" in report.headers["content-disposition"]
     assert report.text.endswith("A claim [evidence:shown]\n")
+
+
+def test_rest_migration_provenance_is_issued_by_migrator(client, monkeypatch):
+    from src.desk.migrate import ensure_user_presets_migrated
+
+    ordinary = _copy(client).json()
+    invented = {**ordinary, "migrated_from": "legacy.yaml"}
+    assert client.post(f"{BASE}/validate", json=invented).status_code == 422
+    assert client.put(f"{BASE}/definitions/{USER}", json=invented).status_code == 422
+    assert client.get(f"{BASE}/definitions/{USER}").json() == ordinary
+
+    source = get_runtime_root() / "swarm" / "presets" / "Local Research.yaml"
+    source.parent.mkdir(parents=True)
+    source.write_text("agents: [{id: analyst}]\ntasks: [{id: step, agent_id: analyst, prompt_template: 'Local notes'}]\n")
+    monkeypatch.setattr("src.swarm.presets.USER_PRESETS_DIR", source.parent)
+    migrated, = ensure_user_presets_migrated().presets
+    assert migrated.definition_id == "user/local-research"
+    url = f"{BASE}/definitions/{migrated.definition_id}"
+    document = client.get(url).json()
+    assert document["display_name"] == "Local Research"
+    assert client.post(f"{BASE}/validate", json=document).status_code == 200
+    assert client.post(f"{BASE}/validate", json={**document, "revision": 99}).status_code == 422
+    assert client.put(url, json={**document, "migrated_from": "other.yaml"}).status_code == 422
+    edited = {key: value for key, value in document.items() if key != "migrated_from"}
+    edited["nodes"][1]["custom_instructions"] = "Reviewed local notes"
+    saved = client.put(url, json=edited)
+    assert saved.status_code == 200, saved.text
+    definition = load_definition(migrated.definition_id)
+    assert definition.revision == 2 and definition.migrated_from == source.name
+    assert definition.nodes[1].custom_instructions == "Reviewed local notes"
+
+
+def test_invalid_stored_definition_has_same_public_error_for_read_and_launch(client, monkeypatch):
+    definition_id = "user/broken"
+    directory = get_runtime_root() / "desk" / "definitions"
+    directory.mkdir(parents=True)
+    (directory / "broken.yaml").write_text("variables: [fixture-private-yaml\n", encoding="utf-8")
+    monkeypatch.setattr(entry, "run_desk", lambda *args, **kwargs: pytest.fail("Ran invalid definition"))
+    read = client.get(f"{BASE}/definitions/{definition_id}")
+    launch = client.post("/swarm/runs", json={"definition_id": definition_id})
+    assert read.status_code == launch.status_code == 422
+    assert read.json() == launch.json() == {"detail": {
+        "code": "desk_definition_invalid", "message": "Stored Desk definition is invalid.",
+    }}
+    assert str(directory) not in launch.text and "fixture-private-yaml" not in launch.text
+
+
+@pytest.mark.parametrize("link_component", ["desk", "definitions"])
+def test_definition_loader_and_editor_reject_symlinked_namespace(client, link_component):
+    outside = Path.home() / "unrelated"
+    path = get_runtime_root() / "desk"
+    target = outside / "definitions" if link_component == "desk" else outside
+    target.mkdir(parents=True)
+    if link_component == "definitions":
+        path.mkdir(parents=True)
+        path /= "definitions"
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    path.symlink_to(outside, target_is_directory=True)
+
+    unrelated = target / "my_committee.yaml"
+    unrelated.write_text("definition_id: user/my_committee\nrevision: 1\n")
+    before = unrelated.read_bytes()
+    with pytest.raises(ValueError, match="regular files and directories"):
+        load_definition(USER)
+    assert client.get(f"{BASE}/definitions/{USER}").status_code == 400
+    assert client.delete(f"{BASE}/definitions/{USER}?revision=1").status_code == 400
+    assert _copy(client, "user/new").status_code == 400
+    assert unrelated.read_bytes() == before
+    assert list(target.iterdir()) == [unrelated]

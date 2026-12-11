@@ -8,6 +8,7 @@ from functools import partial
 from threading import Event
 from time import monotonic, sleep
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import mcp_server
 import pytest
@@ -23,9 +24,25 @@ from src.providers.session_context import current_llm_session_id
 from src.swarm.models import RunStatus
 from src.swarm.runtime import SwarmRuntime
 
-from .test_e2e import AS_OF, COMMITTEE, EQUITY, VARIABLES, _setup
+from .test_e2e import AS_OF, COMMITTEE, EQUITY, _setup
 from .test_e2e import isolated as isolated
 from .test_e2e import registry as registry
+
+
+EQUITY_VARIABLES = {"market": "DEMO-MARKET", "goal": "Find candidates"}
+COMMITTEE_VARIABLES = {"market": "DEMO-MARKET", "target": "DEMO"}
+VARIABLES = {**EQUITY_VARIABLES, **COMMITTEE_VARIABLES}
+
+
+@pytest.fixture(autouse=True)
+def offline_startup(isolated, monkeypatch):
+    """Keep API lifespan callers offline while retaining real Desk migration."""
+    monkeypatch.setattr("src.config.migrate.migrate_legacy_state", lambda: None)
+    monkeypatch.setattr("src.preflight.run_preflight", lambda console: None)
+    monkeypatch.setattr(api_server, "_start_scheduled_research_executor", lambda: None)
+    monkeypatch.setattr(api_server, "_stop_scheduled_research_on_shutdown", AsyncMock())
+    monkeypatch.setenv("VIBE_TRADING_CHANNELS_AUTO_START", "false")
+    monkeypatch.setattr("src.config.accessor._instance", None)
 
 
 @pytest.fixture
@@ -104,9 +121,9 @@ def test_agent_tool_runs_desk_in_legacy_envelope(offline_entry, registry):
     tool = swarm_tool.SwarmTool(
         policy=registry.policy, session_id="desk-agent", event_callback=lambda *event: events.append(event),
     )
-    result = json.loads(tool.execute(prompt="Review the equity market", preset_name=EQUITY, variables=VARIABLES))
+    result = json.loads(tool.execute(prompt="Review the equity market", preset_name=EQUITY, variables=EQUITY_VARIABLES))
     assert result["status"] == "completed"
-    assert result["preset"] == EQUITY and result["auto_variables"] == VARIABLES
+    assert result["preset"] == EQUITY and result["auto_variables"] == EQUITY_VARIABLES
     assert result["tasks"] and "[evidence:" in result["final_report"]
     assert set(result["token_usage"]) == {"total_input_tokens", "total_output_tokens", "token_source"}
     start, *rest = events
@@ -116,7 +133,7 @@ def test_agent_tool_runs_desk_in_legacy_envelope(offline_entry, registry):
 
 def test_mcp_start_status_and_result(offline_entry, isolated):
     """MCP start_only, status and report use their existing run ID and envelopes."""
-    started = json.loads(asyncio.run(mcp_server.run_swarm(EQUITY, VARIABLES, start_only=True)))
+    started = json.loads(asyncio.run(mcp_server.run_swarm(EQUITY, EQUITY_VARIABLES, start_only=True)))
     assert started["status"] in {"pending", "running", "completed"}
     assert started["preset"] == EQUITY and started["timed_out"] is False
     run = _wait_for_terminal(isolated, started["run_id"])
@@ -129,7 +146,9 @@ def test_mcp_start_status_and_result(offline_entry, isolated):
 def test_rest_start_and_read_card(offline_entry, isolated, toggles):
     """REST keeps its launch envelope and adds preview metadata on Desk run cards."""
     with TestClient(api_server.app) as client:
-        response = client.post("/swarm/runs", json={"preset_name": EQUITY, "user_vars": VARIABLES})
+        response = client.post("/swarm/runs", json={
+            "preset_name": EQUITY, "user_vars": EQUITY_VARIABLES, "revision": {"ignored": True}, "as_of": "unused",
+        })
         assert response.status_code == 200
         started = response.json()
         assert set(started) == {"id", "status", "preset_name"}
@@ -178,7 +197,7 @@ def test_rest_explicit_start_uses_desk_and_streams_run(copy, toggles, isolated, 
             "revision": plan["revision"],
             "as_of": "",
             "preset_name": "unused-classic-preset",
-            "user_vars": VARIABLES,
+            "user_vars": COMMITTEE_VARIABLES,
         })
         assert response.status_code == 200, response.text
         started = response.json()
@@ -215,7 +234,7 @@ def test_rest_explicit_start_rejects_before_launch(toggles, isolated, registry, 
     monkeypatch.setattr("src.tools.build_swarm_registry", lambda *args, **kwargs: pytest.fail("Built a tool registry"))
     with TestClient(api_server.app, client=("127.0.0.1", 50000)) as client:
         response = client.post("/swarm/runs", json={
-            "definition_id": f"builtin/{EQUITY}", "user_vars": VARIABLES, **options,
+            "definition_id": f"builtin/{EQUITY}", "user_vars": EQUITY_VARIABLES, **options,
         })
     assert response.status_code == status, response.text
     assert message in response.json()["detail"]
@@ -235,14 +254,16 @@ def test_rest_legacy_start_keeps_classic_payload(toggles, isolated, registry, mo
 
     monkeypatch.setattr(runtime, "start_run", classic)
     with TestClient(api_server.app, client=("127.0.0.1", 50000)) as client:
-        response = client.post("/swarm/runs", json={"preset_name": EQUITY, "user_vars": VARIABLES})
+        response = client.post("/swarm/runs", json={
+            "preset_name": EQUITY, "user_vars": VARIABLES, "revision": {"ignored": True}, "as_of": "unused",
+        })
     assert response.status_code == 200
     assert response.json() == {"id": "classic-run", "status": "pending", "preset_name": EQUITY}
 
 
 def test_cli_slash_run_uses_desk(offline_entry, isolated):
     """The interactive slash handler selects Desk via the same runtime path."""
-    assert cli_swarm.dispatch(f"run {EQUITY} {json.dumps(VARIABLES)}") == 0
+    assert cli_swarm.dispatch(f"run {EQUITY} {json.dumps(EQUITY_VARIABLES)}") == 0
     (run,) = isolated.list_runs()
     assert run.kind == "desk" and run.status is RunStatus.completed
 
@@ -260,7 +281,7 @@ def test_cancel_running_desk_through_shared_store(offline_entry, isolated, monke
         return complete(request)
 
     monkeypatch.setattr(offline_entry, "complete", blocked)
-    payload = json.loads(asyncio.run(mcp_server.run_swarm(EQUITY, VARIABLES, start_only=True)))
+    payload = json.loads(asyncio.run(mcp_server.run_swarm(EQUITY, EQUITY_VARIABLES, start_only=True)))
     try:
         assert started.wait(4)
         assert json.loads(mcp_server.cancel_swarm(payload["run_id"]))["status"] == "cancel_requested"
@@ -312,8 +333,74 @@ def test_session_context_survives_parallel_debate(isolated, registry, monkeypatc
 
     monkeypatch.setattr(scripts, "complete", complete)
     pending = run_desk(
-        definition, variables=VARIABLES, store=isolated, registry=registry, session_id="desk-debate",
+        definition, variables=COMMITTEE_VARIABLES, store=isolated, registry=registry, session_id="desk-debate",
         initial_fetch=scripts.initial, refetch_fetch=scripts.late, model_client=scripts, background=True,
     )
     assert _wait_for_terminal(isolated, pending.id).status is RunStatus.completed
     assert len([call for call in scripts.calls if call.side is not None]) == 4
+
+
+@pytest.mark.parametrize("bad_config", [None, "families: [", "families: []\npreview: true\nrollback_to_classic: false"])
+def test_invalid_desk_config_uses_classic_and_explicit_launch_returns_422(
+    toggles, isolated, registry, monkeypatch, caplog, bad_config,
+):
+    config, _ = toggles
+    if bad_config is not None:
+        config.write_text(bad_config, encoding="utf-8")
+    runtime = SwarmRuntime(store=isolated, policy=registry.policy)
+    monkeypatch.setattr(swarm_routes, "_swarm_runtime", runtime)
+    monkeypatch.setattr(runtime, "start_run", lambda *args, **kwargs: SimpleNamespace(
+        id="classic", status=RunStatus.pending, preset_name=EQUITY,
+    ))
+    monkeypatch.setattr(entry, "start_desk_run", lambda *args, **kwargs: pytest.fail("Desk launch was reached"))
+    client = TestClient(api_server.app, client=("127.0.0.1", 50000))
+    assert client.post("/swarm/runs", json={"preset_name": EQUITY, "user_vars": COMMITTEE_VARIABLES}).status_code == 200
+    explicit = client.post("/swarm/runs", json={"definition_id": f"builtin/{EQUITY}", "user_vars": COMMITTEE_VARIABLES})
+    assert explicit.status_code == 422
+    assert explicit.json()["detail"]["code"] == "desk_launch_configuration_invalid"
+    assert str(config) not in explicit.text and "falling back to classic" in caplog.text
+
+
+def test_unknown_family_keys_warn_in_file_and_environment(toggles, monkeypatch, caplog):
+    config, _ = toggles
+    config.write_text("families: {权益与事件: desk, typo_file: desk}\npreview: true\nrollback_to_classic: false\n")
+    monkeypatch.setenv("VIBE_TRADING_DESK_FAMILIES", '{"typo_env":"desk"}')
+    assert entry.select_swarm_engine(EQUITY) == (True, True)
+    assert "typo_file" in caplog.text and "typo_env" in caplog.text
+
+
+def test_cli_inspect_shows_the_definition_used_by_run(offline_entry, isolated, capsys):
+    assert cli_swarm.dispatch(f"inspect {EQUITY}") == 0
+    inspected = capsys.readouterr().out
+    assert f"builtin/{EQUITY}" in inspected and "revision" in inspected
+    assert cli_swarm.dispatch(f"run {EQUITY} {json.dumps(EQUITY_VARIABLES)}") == 0
+    run, = isolated.list_runs()
+    definition = json.loads((isolated.run_dir(run.id) / "desk" / "definition.json").read_text())
+    assert all(node["node_id"] in inspected for node in definition["nodes"])
+
+
+def test_rest_cancels_classic_owned_by_another_runtime(isolated, registry, monkeypatch):
+    owner = SwarmRuntime(store=isolated, policy=registry.policy)
+    api_runtime = SwarmRuntime(store=isolated, policy=registry.policy)
+    monkeypatch.setattr(swarm_routes, "_swarm_runtime", api_runtime)
+    started = Event()
+
+    def execute(self, run, cancel_event, *_args, **_kwargs):
+        run.status = RunStatus.running
+        isolated.update_run(run)
+        started.set()
+        if cancel_event.wait(4):
+            run.status = RunStatus.cancelled
+            isolated.update_run(run)
+
+    monkeypatch.setattr(SwarmRuntime, "_execute_run", execute)
+    run = owner.start_run("research", {"data_request": "data", "analysis_request": "analysis", "report_request": "report"})
+    try:
+        assert started.wait(4)
+        client = TestClient(api_server.app, client=("127.0.0.1", 50000))
+        assert client.post(f"/swarm/runs/{run.id}/cancel").json() == {"status": "cancelled"}
+        assert isolated.cancel_requested(run.id)
+        assert _wait_for_terminal(isolated, run.id).status is RunStatus.cancelled
+        assert client.post(f"/swarm/runs/{run.id}/cancel").status_code == 404
+    finally:
+        owner.cancel_run(run.id)

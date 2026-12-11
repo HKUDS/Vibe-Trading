@@ -438,36 +438,52 @@ class SwarmStore:
             Run view with live task state, a recovered status if every task is terminal, or failure
             state if the run is stale and still running.
         """
-        from src.swarm.models import RunStatus, TaskStatus
+        projected, event = self.project_run(run)
+        if write and event is not None:
+            self._persist_recovery(projected, event)
+        return projected
+
+    def project_run(self, run: SwarmRun) -> tuple[SwarmRun, SwarmEvent | None]:
+        """Derive a run view and its recovery event without changing the archive.
+
+        Args:
+            run: Snapshot loaded from storage.
+
+        Returns:
+            The hydrated snapshot and, when recovery is needed, its synthetic journal event.
+        """
+        from src.swarm.models import TaskStatus
 
         hydrated = self.hydrate_run(run)
-        now = datetime.now(timezone.utc)
         terminal_run = {RunStatus.completed, RunStatus.failed, RunStatus.cancelled}
         terminal_task = {TaskStatus.completed, TaskStatus.failed, TaskStatus.cancelled}
 
         if hydrated.status in terminal_run:
-            return hydrated
+            return hydrated, None
 
+        last_event = _last_event_timestamp(self.run_dir(run.id) / "events.jsonl")
+        last_activity = last_event or _parse_iso(hydrated.created_at)
         all_terminal = bool(hydrated.tasks) and all(t.status in terminal_task for t in hydrated.tasks)
         if all_terminal:
-            recovered = self._recover_terminal(hydrated, now=now)
-            if write and recovered is not hydrated:
-                self._persist_recovery(recovered, kind="run_recovered_terminal", reason="all tasks terminal")
-            return recovered
+            finished = max((t for task in hydrated.tasks if (t := _parse_iso(task.completed_at))), default=None)
+            completed_at = finished or last_activity or datetime.fromtimestamp(0, tz=timezone.utc)
+            recovered = self._recover_terminal(hydrated, now=completed_at)
+            return recovered, SwarmEvent(
+                type="run_recovered_terminal", data={"reason": "all tasks terminal"}, timestamp=recovered.completed_at,
+            )
 
-        if self.is_run_stale(hydrated, now=now):
-            reaped = self._reap_stale(hydrated, now=now)
-            if write and reaped is not hydrated:
-                threshold = int(self.compute_stale_threshold(hydrated))
-                self._persist_recovery(
-                    reaped,
-                    kind="run_reaped",
-                    reason=f"no event for >{threshold}s; host process likely exited",
-                    extra={"stale_seconds": threshold},
+        if hydrated.status == RunStatus.running and last_activity is not None:
+            threshold = self.compute_stale_threshold(hydrated)
+            if (datetime.now(timezone.utc) - last_activity).total_seconds() > threshold:
+                reaped = self._reap_stale(hydrated, now=last_activity, last_event_at=last_event, threshold=int(threshold))
+                event = SwarmEvent(
+                    type="run_reaped", timestamp=reaped.completed_at,
+                    data={"reason": f"no event for >{int(threshold)}s; host process likely exited",
+                          "stale_seconds": int(threshold)},
                 )
-            return reaped
+                return reaped, event
 
-        return hydrated
+        return hydrated, None
 
     def _recover_terminal(self, run: SwarmRun, *, now: datetime) -> SwarmRun:
         """Pure: derive a terminal SwarmRun from already-terminal tasks."""
@@ -494,13 +510,13 @@ class SwarmStore:
         refresh_report(recovered, layers[-1] if layers else [])
         return recovered
 
-    def _reap_stale(self, run: SwarmRun, *, now: datetime) -> SwarmRun:
+    def _reap_stale(
+        self, run: SwarmRun, *, now: datetime, last_event_at: datetime | None, threshold: int,
+    ) -> SwarmRun:
         """Pure: mark non-terminal tasks failed; derive run status from tasks."""
         from src.swarm.models import TaskStatus
 
         terminal_task = {TaskStatus.completed, TaskStatus.failed, TaskStatus.cancelled}
-        last_event_at = _last_event_timestamp(self.run_dir(run.id) / "events.jsonl")
-        threshold = int(self.compute_stale_threshold(run))
         error_msg = (
             f"Run reaped: no event for >{threshold}s "
             f"(last event at {last_event_at.isoformat() if last_event_at else 'never'}); "
@@ -526,14 +542,7 @@ class SwarmStore:
         post = run.model_copy(update={"tasks": updated_tasks})
         return self._recover_terminal(post, now=now)
 
-    def _persist_recovery(
-        self,
-        run: SwarmRun,
-        *,
-        kind: str,
-        reason: str,
-        extra: dict | None = None,
-    ) -> None:
+    def _persist_recovery(self, run: SwarmRun, event: SwarmEvent) -> None:
         """Write a reconciled SwarmRun back to disk and append a recovery event."""
         from src.swarm.task_store import TaskStore
 
@@ -548,25 +557,18 @@ class SwarmStore:
             return
 
         existing = self.read_events(run.id)
-        if any(e.type == kind for e in existing):
+        if any(e.type == event.type for e in existing):
             return
         try:
-            data = {"reason": reason}
-            if extra:
-                data.update(extra)
-            self.append_event(
-                run.id,
-                SwarmEvent(
-                    type=kind,
-                    data=data,
-                    timestamp=datetime.now(timezone.utc).isoformat(),
-                ),
-            )
+            self.append_event(run.id, event)
         except Exception:  # pragma: no cover
             pass
 
-    def reap_stale_running_runs(self) -> list[str]:
+    def reap_stale_running_runs(self, *, exclude_run_id: str | None = None) -> list[str]:
         """Sweep stored running swarms and reconcile their status.
+
+        Args:
+            exclude_run_id: Optional source archive left untouched while a retry starts.
 
         Returns:
             IDs of runs recovered or reaped from running into a terminal state.
@@ -578,7 +580,7 @@ class SwarmStore:
 
         reaped: list[str] = []
         for entry in self.base_dir.iterdir():
-            if not entry.is_dir():
+            if entry.name == exclude_run_id or not entry.is_dir():
                 continue
             run = self.load_run(entry.name)
             if run is None or run.status != RunStatus.running:

@@ -435,6 +435,7 @@ class DeskDefinition:
         as_of: Pinned observation cutoff, or None to use the run start.
         budget_override: Optional whole-run limits over the chosen profile.
         migrated_from: Original preset filename for a migrated user definition.
+        display_name: Optional label shown separately from the definition ID.
     """
 
     definition_id: str
@@ -446,10 +447,12 @@ class DeskDefinition:
     as_of: datetime | None = None
     budget_override: Allocation | None = None
     migrated_from: str | None = None
+    display_name: str | None = None
 
     def __post_init__(self) -> None:
         _check_revision(self.revision)
         _check_type(self.budget_override, Allocation, "budget_override", optional=True)
+        _check_type(self.display_name, str, "display_name", optional=True)
         _freeze_tuples(self, nodes=DeskNode, edges=DeskEdge, variables=VariableSpec)
         if self.migrated_from is not None and (
             not isinstance(self.migrated_from, str)

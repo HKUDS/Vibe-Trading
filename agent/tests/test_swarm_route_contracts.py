@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -123,6 +124,7 @@ def test_swarm_detail_projects_archives_without_writing(
     assert payload["status"] == status
     assert payload["is_stale"] is False
     assert payload["completed_at"] is not None
+    assert _client().get(f"/swarm/runs/{run_id}").json()["completed_at"] == payload["completed_at"]
     assert payload["tasks"][0]["status"] == status
     assert payload["report_is_partial"] is (status == "failed")
     if status == "failed":
@@ -141,7 +143,12 @@ def test_swarm_events_finishes_stale_archive_without_writing(archived_runs: Swar
 
     assert response.status_code == 200
     assert "id: 1\nevent: archived_event" in response.text
+    assert "id: 2\nevent: run_reaped" in response.text
     assert response.text.endswith('event: done\ndata: {"status": "failed"}\n\n')
+    after_first = _client().get("/swarm/runs/old-stale/events", headers={"Last-Event-ID": "1"})
+    after_reap = _client().get("/swarm/runs/old-stale/events", headers={"Last-Event-ID": "2"})
+    assert "id: 2\nevent: run_reaped" in after_first.text
+    assert after_reap.text == 'event: done\ndata: {"status": "failed"}\n\n'
     assert _file_snapshot(archived_runs.base_dir) == before
 
 
@@ -232,3 +239,45 @@ def test_swarm_detail_uses_redacted_public_task_projection(
     assert "prompt_template" not in task
     assert task["worker_iterations"] == 3
     assert task["iterations"] == 3
+
+
+@pytest.mark.parametrize("surface", ["rest", "cli"])
+def test_retry_stale_archive_leaves_original_bytes_untouched(archived_runs, monkeypatch, surface):
+    from cli.commands import swarm_runtime
+    from src.config.accessor import get_env_config
+    from src.product.tool_policy import ToolPolicy
+    from src.swarm.runtime import SwarmRuntime
+
+    old = archived_runs.load_run("old-stale")
+    old.preset_name = "research"
+    old.user_vars = {"data_request": "data", "analysis_request": "analysis", "report_request": "report"}
+    archived_runs.update_run(old)
+    original = archived_runs.run_dir(old.id)
+    before = _file_snapshot(original)
+    runtime = SwarmRuntime(store=archived_runs, policy=ToolPolicy.from_config(get_env_config()))
+    monkeypatch.setattr(swarm_routes, "_swarm_runtime", runtime)
+    finished = Event()
+
+    def execute(self, run, *_args, **_kwargs):
+        run.status = RunStatus.completed
+        self._store.update_run(run)
+        finished.set()
+
+    monkeypatch.setattr(SwarmRuntime, "_execute_run", execute)
+    if surface == "rest":
+        client = _client()
+        resume = client.post(f"/swarm/runs/{old.id}/retry?resume=true")
+        assert resume.status_code == 400
+        assert "Start a new run explicitly" in resume.text
+        assert _file_snapshot(original) == before
+        fresh = client.post(f"/swarm/runs/{old.id}/retry")
+        assert fresh.status_code == 200, fresh.text
+        assert fresh.json()["id"] != old.id
+    else:
+        monkeypatch.setattr(swarm_runtime.common, "SWARM_DIR", archived_runs.base_dir)
+        monkeypatch.setattr(swarm_runtime, "_watch_swarm_run", lambda *args: 0)
+        assert swarm_runtime.cmd_swarm_retry_live(old.id, resume=True) == 2
+        assert _file_snapshot(original) == before
+        assert swarm_runtime.cmd_swarm_retry_live(old.id) == 0
+    assert finished.wait(4)
+    assert _file_snapshot(original) == before

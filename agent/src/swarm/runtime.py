@@ -397,6 +397,7 @@ class SwarmRuntime:
         session_id: str | None = None,
         record_usage: Callable[[dict], None] | None = None,
         frozen_tools: FrozenTools | None = None,
+        retry_source_id: str | None = None,
     ) -> SwarmRun:
         """Start a swarm run in a background thread.
 
@@ -410,6 +411,7 @@ class SwarmRuntime:
             session_id: Owning session, if the run should be indexed for cancellation.
             record_usage: Optional usage sink bound to the turn that launched the run.
             frozen_tools: Run-local evidence bindings for a fresh historical evaluation.
+            retry_source_id: Archive excluded from launch-time recovery during a fresh retry.
 
         Returns:
             Newly created run, initially pending.
@@ -442,7 +444,8 @@ class SwarmRuntime:
         _ensure_dotenv()
         # Allow for task timeouts and heartbeats when deciding whether an active run is stale.
         try:
-            reaped = self._store.reap_stale_running_runs()
+            source_id = resume_from.id if resume_from is not None else retry_source_id
+            reaped = self._store.reap_stale_running_runs(exclude_run_id=source_id)
             if reaped:
                 logger.info("Reaped %d stale swarm run(s): %s", len(reaped), reaped)
         except Exception:

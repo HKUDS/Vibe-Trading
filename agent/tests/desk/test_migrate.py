@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -295,11 +296,12 @@ def test_auto_scan_uses_both_paths_once_and_keeps_outputs_in_runtime_root(runtim
     (runtime_presets / "same_file_alias.yaml").symlink_to(first)
 
     result = migrate.ensure_user_presets_migrated()
-    assert [item.source for item in result.presets] == [first.name, second.name]
-    assert [item.status for item in result.presets] == ["migrated", "migrated"]
+    assert [item.source for item in result.presets] == [first.name, second.name, "same_file_alias.yaml"]
+    assert [item.status for item in result.presets] == ["migrated", "migrated", "failed"]
+    assert result.presets[-1].backup is None
     assert result.report_path == override / "desk" / "migration_report.md"
     assert not (runtime / "desk").exists()
-    for item in result.presets:
+    for item in result.presets[:2]:
         assert Path(item.backup).is_relative_to(runtime_presets)
         assert load_definition(item.definition_id).migrated_from == item.source
 
@@ -315,7 +317,8 @@ def test_content_receipt_is_idempotent_and_different_content_cannot_overwrite_id
     state_path = runtime / "desk" / "migration_state.json"
     state_before = state_path.read_bytes()
     digest = sha256(preset.read_bytes()).hexdigest()
-    assert json.loads(state_before)["presets"][digest]["committed"]
+    receipt, = json.loads(state_before)["presets"].values()
+    assert receipt["committed"] and receipt["source_hash"] == digest
 
     repeated, = migrate.ensure_user_presets_migrated().presets
     assert repeated.status == "skipped"
@@ -589,13 +592,183 @@ def test_cli_import_migrate_and_list_use_the_public_dispatch(runtime, valuation_
     source = runtime / "swarm" / "presets"
     copyfile(preset, source / preset.name)
     assert main(["desk", "migrate"]) == 0
-    assert "my_valuation.yaml: skipped (user/my_valuation)" in capsys.readouterr().out
-    assert list(source.glob(".migrated_backup_*/*")) == [
-        next(source.glob(".migrated_backup_*")) / preset.name,
-    ]
+    assert "my_valuation.yaml: migrated (user/my_valuation-2)" in capsys.readouterr().out
+    backups = sorted(source.glob(f".migrated_backup_*/**/{preset.name}"))
+    assert len(backups) == 2 and all(path.read_bytes() == preset.read_bytes() for path in backups)
 
     (source / "broken.yaml").write_text("agents: []\n", encoding="utf-8")
     assert main(["desk", "migrate"]) == 1
     assert "broken.yaml: failed" in capsys.readouterr().out
     assert main(["desk"]) == 2
     assert "desk_command" in capsys.readouterr().err
+
+
+def test_changed_source_updates_untouched_definition_and_keeps_prior_backup(runtime, valuation_preset):
+    directory = runtime / "swarm" / "presets"
+    source = _write(directory, "valuation", valuation_preset)
+    first, = migrate.ensure_user_presets_migrated().presets
+    original = source.read_bytes()
+    valuation_preset["tasks"][0]["prompt_template"] = "Completed source prompt."
+    _write(directory, source.stem, valuation_preset)
+
+    updated, = migrate.ensure_user_presets_migrated().presets
+    assert (updated.status, updated.definition_id) == ("migrated", first.definition_id)
+    definition = load_definition(updated.definition_id)
+    assert definition.revision == 2
+    assert "Completed source prompt." in definition.nodes[1].custom_instructions
+    assert Path(first.backup).read_bytes() == original
+    assert Path(updated.backup).read_bytes() == source.read_bytes()
+    assert migrate.ensure_user_presets_migrated().presets[0].status == "skipped"
+
+
+@pytest.mark.parametrize("publication_finished", [False, True])
+def test_changed_source_recovers_interrupted_publication(runtime, valuation_preset, monkeypatch, publication_finished):
+    directory = runtime / "swarm" / "presets"
+    _write(directory, "valuation", valuation_preset)
+    first, = migrate.ensure_user_presets_migrated().presets
+    destination = runtime / "desk" / "definitions" / "valuation.yaml"
+    valuation_preset["tasks"][0]["prompt_template"] = "Completed source prompt."
+    _write(directory, "valuation", valuation_preset)
+    real_publish = migrate._publish_file
+
+    def interrupt(path, data, *, replace_existing=False):
+        if path != destination or publication_finished:
+            real_publish(path, data, replace_existing=replace_existing)
+        if path == destination:
+            raise OSError("Interrupted source update")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(migrate, "_publish_file", interrupt)
+        interrupted, = migrate.ensure_user_presets_migrated().presets
+        assert interrupted.status == "failed"
+        assert load_definition(first.definition_id).revision == (2 if publication_finished else 1)
+    recovered, = migrate.ensure_user_presets_migrated().presets
+    assert recovered.status == ("skipped" if publication_finished else "migrated")
+    assert load_definition(first.definition_id).revision == 2
+
+
+def test_identical_content_has_separate_receipts_with_normalized_stable_ids(runtime, valuation_preset):
+    directory = runtime / "swarm" / "presets"
+    stems = ["Local Research", "Local:Research", "ＡＬＰＨＡ", "风控"]
+    for stem in stems:
+        _write(directory, stem, valuation_preset)
+    report = migrate.ensure_user_presets_migrated()
+    by_source = {result.source: result for result in report.presets}
+    expected = ["local-research", "local-research-2", "alpha", "preset"]
+    for stem, expected_id in zip(stems, expected, strict=True):
+        result = by_source[f"{stem}.yaml"]
+        assert result.status == "migrated"
+        assert result.definition_id == f"user/{expected_id}"
+        definition = load_definition(result.definition_id)
+        assert definition.display_name == stem and definition.migrated_from == result.source
+    assert len({item.backup for item in report.presets}) == len(stems)
+    (directory / "Local Research.yaml").unlink()
+    replay = migrate.ensure_user_presets_migrated()
+    assert next(item for item in replay.presets if item.source == "Local:Research.yaml").definition_id == "user/local-research-2"
+
+
+@pytest.mark.parametrize("byte_limit", [4096, 1_048_576], ids=["configured", "default"])
+def test_yaml_limits_are_per_file_and_report_backup_status(runtime, valuation_preset, byte_limit):
+    directory = runtime / "swarm" / "presets"
+    desk = runtime / "desk"
+    desk.mkdir()
+    if byte_limit == 4096:
+        (desk / "migration.yaml").write_text("max_yaml_bytes: 4096\n", encoding="utf-8")
+    _write(directory, "z-good", valuation_preset)
+    (directory / "a-large.yaml").write_bytes(b"#" + b"x" * byte_limit)
+    (directory / "b-deep.yaml").write_bytes(b"nodes: " + b"[" * 65 + b"1" + b"]" * 65)
+    (directory / "c-recursive.yaml").write_text("nodes: &nested [*nested]\n", encoding="utf-8")
+    report = migrate.ensure_user_presets_migrated()
+    large, deep, recursive, good = report.presets
+    assert [row.status for row in report.presets] == ["failed", "failed", "failed", "migrated"]
+    assert large.backup is None and f"max_yaml_bytes ({byte_limit})" in large.review[0]
+    assert "nesting" in deep.review[0] and Path(deep.backup).is_file()
+    assert "Recursive YAML aliases" in recursive.review[0] and Path(recursive.backup).is_file()
+    assert good.definition_id == "user/z-good" and report.report_path.is_file()
+
+
+def test_scan_reports_dangling_and_outside_source_links(runtime, valuation_preset):
+    directory = runtime / "swarm" / "presets"
+    ordinary = _write(directory, "z-good", valuation_preset)
+    outside = _write(runtime, "outside", valuation_preset)
+    (directory / "a-link.yaml").symlink_to(outside)
+    (directory / "b-broken.yaml").symlink_to(runtime / "missing.yaml")
+    linked, dangling, good = migrate.ensure_user_presets_migrated().presets
+
+    assert linked.status == dangling.status == "failed"
+    assert linked.backup is dangling.backup is None
+    assert all("regular file" in row.review[0] for row in (linked, dangling))
+    assert good.source == ordinary.name and good.status == "migrated"
+    assert sorted(path.name for path in (runtime / "desk" / "definitions").glob("*.yaml")) == ["z-good.yaml"]
+
+
+def test_receipt_reports_deleted_target_and_missing_backup_independently(runtime, valuation_preset):
+    directory = runtime / "swarm" / "presets"
+    source = _write(directory, "valuation", valuation_preset)
+    first, = migrate.ensure_user_presets_migrated().presets
+    destination = runtime / "desk" / "definitions" / source.name
+    backup = Path(first.backup)
+    initial_backup = backup.read_bytes()
+
+    backup.unlink()
+    missing, = migrate.ensure_user_presets_migrated().presets
+    assert missing.status == "backup_missing" and missing.backup_missing
+    backup.write_bytes(initial_backup)
+    destination.unlink()
+    deleted, = migrate.ensure_user_presets_migrated().presets
+    assert deleted.status == "deleted_by_user" and not deleted.backup_missing
+    backup.unlink()
+    both, = migrate.ensure_user_presets_migrated().presets
+    assert both.status == "deleted_by_user" and both.backup_missing
+    assert not destination.exists() and not backup.exists()
+
+
+@pytest.mark.parametrize("interactive", [False, True], ids=["desk-list", "interactive"])
+def test_first_cli_entry_migrates_user_preset(runtime, valuation_preset, monkeypatch, capsys, interactive):
+    from importlib import import_module
+
+    cli_main = import_module("cli.main")
+    _write(runtime / "swarm" / "presets", "first", valuation_preset)
+    if interactive:
+        monkeypatch.setattr(cli_main, "_is_interactive_invocation", lambda argv: True)
+        monkeypatch.setattr(cli_main, "_maybe_run_onboarding", lambda: True)
+        monkeypatch.setattr(cli_main, "_show_banner", lambda: None)
+
+        def loop(*_args):
+            assert load_definition("user/first").revision == 1
+            return 0
+
+        monkeypatch.setattr(cli_main, "_interactive_loop", loop)
+        assert main([]) == 0
+    else:
+        assert main(["desk", "list"]) == 0
+        assert "user/first" in capsys.readouterr().out
+    assert (runtime / "desk" / "migration_report.md").is_file()
+
+
+def test_source_change_during_conversion_does_not_publish(runtime, valuation_preset, monkeypatch):
+    directory = runtime / "swarm" / "presets"
+    preset = _write(directory, "valuation", valuation_preset)
+    convert = migrate._convert
+
+    def change_source(*args, **kwargs):
+        with preset.open("ab") as stream:
+            stream.write(b"# New source bytes.\n")
+        return convert(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(migrate, "_convert", change_source)
+        result, = migrate.ensure_user_presets_migrated().presets
+    assert result.status == "failed" and "changed during conversion" in result.review[-1]
+    assert not (runtime / "desk" / "definitions" / "valuation.yaml").exists()
+    assert migrate.ensure_user_presets_migrated().presets[0].status == "migrated"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows filenames cannot contain line breaks")
+def test_original_filename_with_line_break_is_preserved_in_receipt(runtime, valuation_preset):
+    source = _write(runtime / "swarm" / "presets", "two\nlines", valuation_preset)
+    result, = migrate.ensure_user_presets_migrated().presets
+    assert result.status == "migrated" and result.source == source.name
+    definition = load_definition("user/two-lines")
+    assert definition.display_name == source.stem
+    assert definition.migrated_from == r"two\nlines.yaml"

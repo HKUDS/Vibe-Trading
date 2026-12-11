@@ -95,8 +95,14 @@ def register_swarm_routes(
     @app.post("/swarm/runs", dependencies=[Depends(require_auth)])
     async def create_swarm_run(payload: dict, http_request: Request):
         """Start a compatibility preset or an explicitly selected Desk definition."""
-        from src.api.desk_routes import _definition_path
-        from src.desk.entry import DeskModelConfigurationError, DeskRevisionConflict, start_swarm_run
+        from src.api.desk_routes import INVALID_DEFINITION_DETAIL, _definition_path
+        from src.desk.definitions import InvalidDeskDefinition
+        from src.desk.entry import (
+            DeskLaunchConfigurationError,
+            DeskModelConfigurationError,
+            DeskRevisionConflict,
+            start_swarm_run,
+        )
 
         runtime = _get_swarm_runtime()
         preset_name = payload.get("preset_name", "")
@@ -114,8 +120,8 @@ def register_swarm_routes(
                 runtime, preset_name,
                 user_vars,
                 definition_id=definition_id,
-                revision=payload.get("revision"),
-                as_of=payload.get("as_of"),
+                revision=payload.get("revision") if definition_id is not None else None,
+                as_of=payload.get("as_of") if definition_id is not None else None,
                 **launch_options,
             )
             return {"id": run.id, "status": run.status.value, "preset_name": run.preset_name}
@@ -123,6 +129,12 @@ def register_swarm_routes(
             raise HTTPException(status_code=404, detail=str(e))
         except DeskRevisionConflict as e:
             raise HTTPException(status_code=409, detail=str(e))
+        except InvalidDeskDefinition:
+            raise HTTPException(status_code=422, detail=INVALID_DEFINITION_DETAIL) from None
+        except DeskLaunchConfigurationError as e:
+            raise HTTPException(
+                status_code=422, detail={"code": "desk_launch_configuration_invalid", "message": str(e)},
+            ) from None
         except DeskModelConfigurationError as e:
             raise HTTPException(
                 status_code=422,
@@ -236,16 +248,21 @@ def register_swarm_routes(
             while True:
                 if await request.is_disconnected():
                     break
-                events = runtime._store.read_events(run_id, after_index=idx)
-                for evt in events:
-                    idx += 1
-                    yield f"id: {idx}\nevent: {evt.type}\ndata: {json.dumps(evt.model_dump(), ensure_ascii=False)}\n\n"
                 run = runtime._store.load_run(run_id)
                 if not run:
                     yield 'event: done\ndata: {"status": "missing"}\n\n'
                     break
-                # A projected terminal status lets the stream close after the host exits.
-                reconciled = runtime._store.reconcile_run(run, write=False)
+                reconciled, recovery = runtime._store.project_run(run)
+                if recovery is not None:
+                    journal = runtime._store.read_events(run_id)
+                    if all(evt.type != recovery.type for evt in journal):
+                        journal.append(recovery)
+                    events = journal[idx:]
+                else:
+                    events = runtime._store.read_events(run_id, after_index=idx)
+                for evt in events:
+                    idx += 1
+                    yield f"id: {idx}\nevent: {evt.type}\ndata: {json.dumps(evt.model_dump(), ensure_ascii=False)}\n\n"
                 if reconciled.status.value in ("completed", "failed", "cancelled"):
                     yield f'event: done\ndata: {{"status": "{reconciled.status.value}"}}\n\n'
                     break
@@ -283,7 +300,7 @@ def register_swarm_routes(
         # before we gate on status; only a genuinely active run blocks retry.
         from src.swarm.models import RunStatus
 
-        reconciled = runtime._store.reconcile_run(loaded, write=True)
+        reconciled = runtime._store.reconcile_run(loaded, write=False)
         if reconciled.status == RunStatus.running:
             raise HTTPException(
                 status_code=409, detail="Cannot retry a running run. Cancel it first."
@@ -307,6 +324,7 @@ def register_swarm_routes(
                 reconciled.user_vars or {},
                 include_shell_tools=_host_shell_tools_enabled_for_request(http_request, runtime.policy),
                 resume_from=reconciled if resume else None,
+                retry_source_id=run_id,
             )
             return {
                 "id": new_run.id,

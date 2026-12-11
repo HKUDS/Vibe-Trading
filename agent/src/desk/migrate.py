@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 from collections import defaultdict
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
@@ -14,13 +15,17 @@ from math import isfinite
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Iterable
+from unicodedata import normalize
 
 import yaml
 from pydantic import ValidationError
 
 from src.config.paths import get_runtime_root
 from src.desk.contracts import PortSpec, RoleRef
-from src.desk.definitions import compile_definition, list_role_ids, load_role_card
+from src.desk.definitions import (
+    _atomic_text_at, _check_directory, _directory_handle, _read_bytes_at, _regular_bytes, compile_definition,
+    list_role_ids, load_role_card, valid_definition_name,
+)
 from src.desk.nodes import COMPUTE_TOOL_NAME
 from src.projects.files import locked, write_atomic
 from src.swarm import presets
@@ -28,6 +33,9 @@ from src.swarm.models import SwarmAgentSpec, SwarmTask
 from src.swarm.task_store import validate_dag
 
 _DEFAULT_MATCH_THRESHOLD = 0.30
+_DEFAULT_MAX_YAML_BYTES = 1_048_576
+_MAX_YAML_DEPTH = 64
+_MAX_YAML_NODES = 100_000
 _MIGRATION_VERSION = 2
 # Match the character set used by run_desk for node IDs on disk.
 _UNSAFE_NODE_CHARS = re.compile(r"[^A-Za-z0-9_-]+")
@@ -65,6 +73,7 @@ class PresetMigration:
         review: Findings that require manual confirmation.
         node_ids: Pairs of classic task IDs and their Desk node IDs.
         upgraded_from_version: Earlier migration version when a definition was rewritten.
+        backup_missing: Whether a recorded backup is missing or is no longer a regular file.
     """
 
     source: str
@@ -75,6 +84,7 @@ class PresetMigration:
     review: tuple[str, ...] = ()
     node_ids: tuple[tuple[str, str], ...] = ()
     upgraded_from_version: int | None = None
+    backup_missing: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,15 +123,111 @@ def _sequence(raw: object, label: str) -> list:
     return raw
 
 
-def _threshold(desk_dir: Path) -> float:
+def _source_label(filename: str) -> str:
+    # Keep the raw filename in the receipt and a single line in the definition.
+    return filename if filename.isprintable() else filename.encode("unicode_escape").decode("ascii")
+
+
+def _settings(desk_dir: Path) -> tuple[float, int]:
     path = desk_dir / "migration.yaml"
     if not path.exists():
-        return _DEFAULT_MATCH_THRESHOLD
-    config = _mapping(yaml.safe_load(path.read_text(encoding="utf-8")), path.name)
+        return _DEFAULT_MATCH_THRESHOLD, _DEFAULT_MAX_YAML_BYTES
+    config = _mapping(_bounded_yaml(_source_bytes(path, _DEFAULT_MAX_YAML_BYTES)), path.name)
     value = config.get("match_threshold", _DEFAULT_MATCH_THRESHOLD)
+    byte_limit = config.get("max_yaml_bytes", _DEFAULT_MAX_YAML_BYTES)
     if type(value) not in (int, float) or not isfinite(value) or not 0 < value <= 1:
         raise ValueError(f"{path.name}: match_threshold must be a number in (0, 1]")
-    return value
+    if type(byte_limit) is not int or byte_limit <= 0:
+        raise ValueError(f"{path.name}: max_yaml_bytes must be a positive integer")
+    return value, byte_limit
+
+
+def _read_bounded_source(source: Path, limit: int, directory: int | None) -> bytes:
+    def signature(info: os.stat_result) -> tuple:
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+    name = source if directory is None else source.name
+    before = os.stat(name, dir_fd=directory, follow_symlinks=False)
+    if not stat.S_ISREG(before.st_mode):
+        raise ValueError("The source must be a regular file (symbolic links are excluded).")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    with os.fdopen(os.open(name, flags, dir_fd=directory), "rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if signature(before) != signature(opened):
+            raise ValueError("Source changed while opening; retry after saving has finished.")
+        if opened.st_size > limit:
+            raise ValueError(f"Source exceeds max_yaml_bytes ({limit}); no backup was written.")
+        data = stream.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError(f"Source exceeds max_yaml_bytes ({limit}); no backup was written.")
+        after = os.stat(name, dir_fd=directory, follow_symlinks=False)
+        if signature(opened) != signature(os.fstat(stream.fileno())) or signature(opened) != signature(after):
+            raise ValueError("Source changed while reading; retry after saving has finished.")
+    return data
+
+
+def _source_bytes(source: Path, limit: int) -> bytes:
+    if os.open not in os.supports_dir_fd:
+        if source.parent.is_symlink():
+            raise ValueError("The source directory must not be a symbolic link.")
+        return _read_bounded_source(source, limit, None)
+    directory = os.open(source.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        return _read_bounded_source(source, limit, directory)
+    finally:
+        os.close(directory)
+
+
+class _PresetLoader(yaml.SafeLoader):
+    _depth = 0
+
+    def compose_node(self, parent, index):
+        if self._depth >= _MAX_YAML_DEPTH:
+            raise ValueError(f"YAML nesting exceeds {_MAX_YAML_DEPTH} levels.")
+        self._depth += 1
+        try:
+            return super().compose_node(parent, index)
+        finally:
+            self._depth -= 1
+
+
+def _bounded_yaml(data: bytes) -> object:
+    # Charge repeated anchors by expanded size before SafeLoader constructs
+    # objects or flattens merge keys. Shared, acyclic anchors still work.
+    sizes: dict[yaml.Node, tuple[int, int]] = {}
+    visiting: set[yaml.Node] = set()
+
+    def measure(node: yaml.Node) -> tuple[int, int]:
+        if node in visiting:
+            raise ValueError("Recursive YAML aliases are not supported.")
+        if node in sizes:
+            return sizes[node]
+        visiting.add(node)
+        size = depth = 1
+        children = ()
+        if isinstance(node, yaml.MappingNode):
+            children = (child for pair in node.value for child in pair)
+        elif isinstance(node, yaml.SequenceNode):
+            children = node.value
+        for child in children:
+            child_size, child_depth = measure(child)
+            size += child_size
+            depth = max(depth, child_depth + 1)
+            if size > _MAX_YAML_NODES or depth > _MAX_YAML_DEPTH:
+                raise ValueError("Expanded YAML exceeds the nesting or structure limit.")
+        visiting.remove(node)
+        sizes[node] = size, depth
+        return sizes[node]
+
+    loader = _PresetLoader(data)
+    try:
+        node = loader.get_single_node()
+        if node is None:
+            return None
+        measure(node)
+        return loader.construct_document(node)
+    finally:
+        loader.dispose()
 
 
 def _candidates() -> tuple[_Candidate, ...]:
@@ -314,7 +420,7 @@ def _convert(
     review: list[str],
     node_ids: dict[str, str],
 ) -> dict | None:
-    raw = _mapping(yaml.safe_load(data), "Swarm preset")
+    raw = _mapping(_bounded_yaml(data), "Swarm preset")
     agent_rows = _sequence(raw.get("agents", []), "agents")
     if not agent_rows:
         raise ValueError("No agents declared")
@@ -402,15 +508,15 @@ def _convert(
     omitted = raw.keys() - {"agents", "tasks", "variables", "name"}
     if omitted:
         review.append(f"Review source preset fields {', '.join(sorted(omitted))}.")
-    stem = definition_id.split("/", 1)[1]
+    stem = Path(source_name).stem
     if raw.get("name", stem) != stem:
         review.append("The source name differs from its filename. The Desk ID follows Swarm filename lookup.")
     variables = _variables(raw.get("variables", []), review)
     if blocked:
         return None
     node_ids.update(_task_node_ids(task.id for task in tasks))
-    document = _graph(definition_id, source_name, variables, tasks, choices, original_prompts, node_ids)
-    compile_definition(document)
+    document = _graph(definition_id, _source_label(source_name), variables, tasks, choices, original_prompts, node_ids)
+    document["display_name"] = stem
     return document
 
 
@@ -433,30 +539,45 @@ def _publish_file(path: Path, data: bytes, *, replace_existing: bool = False) ->
 
 
 def _backup(source: Path, directory: Path, data: bytes, digest: str) -> Path:
+    if directory.is_symlink():
+        raise ValueError("The backup directory must not be a symbolic link.")
     path = directory / source.name
     try:
         _publish_file(path, data)
     except FileExistsError:
-        if path.read_bytes() != data:
+        if path.is_symlink():
+            raise ValueError("Existing backup must be a regular file.")
+        if path.stat().st_size != len(data) or _source_bytes(path, len(data)) != data:
             path = directory / digest / source.name
+            if path.parent.is_symlink():
+                raise ValueError("The backup directory must not be a symbolic link.")
             try:
                 _publish_file(path, data)
             except FileExistsError:
-                if path.read_bytes() != data:
+                if _source_bytes(path, len(data)) != data:
                     raise ValueError(f"Existing backup does not match the source at {path}") from None
     return path
 
 
-def _read_state(path: Path) -> dict:
-    if not path.exists():
+def _read_state(path: Path, *, directory: int | None = None) -> dict:
+    try:
+        if directory is not None:
+            data = _read_bytes_at(path, directory)
+        else:
+            if path.is_symlink() or (path.exists() and not path.is_file()):
+                raise ValueError(f"{path.name}: migration state must be a regular file")
+            data = path.read_bytes()
+    except FileNotFoundError:
         return {}
-    raw = _mapping(json.loads(path.read_text(encoding="utf-8")), path.name)
+    raw = _mapping(json.loads(data), path.name)
     if raw.get("version") not in (1, _MIGRATION_VERSION):
         raise ValueError(f"{path.name}: unsupported migration state version")
     state = _mapping(raw.get("presets"), f"{path.name} presets")
     for entry in state.values():
         receipt = _mapping(entry, f"{path.name} receipt")
         result = _mapping(receipt.get("result"), f"{path.name} receipt result")
+        if not isinstance(result.get("source"), str):
+            raise ValueError(f"{path.name}: invalid migration receipt source filename")
         if type(receipt.get("committed")) is not bool or not isinstance(receipt.get("output_hash"), str):
             raise ValueError(f"{path.name}: invalid migration receipt")
         version = receipt.get("migration_version", 1)
@@ -466,6 +587,16 @@ def _read_state(path: Path) -> dict:
             version != _MIGRATION_VERSION or receipt["committed"] or not isinstance(receipt["previous_output_hash"], str)
         ):
             raise ValueError(f"{path.name}: invalid pending upgrade receipt")
+        if "source_path" in receipt and (
+            not isinstance(receipt["source_path"], str)
+            or not isinstance(receipt.get("source_hash"), str)
+        ):
+            raise ValueError(f"{path.name}: invalid source identity")
+        if "revisions" in receipt and (
+            not isinstance(receipt["revisions"], list)
+            or any(type(revision) is not int or revision < 1 for revision in receipt["revisions"])
+        ):
+            raise ValueError(f"{path.name}: invalid definition revisions")
         try:
             definition_id = RoleRef(role_id=result.get("definition_id"), revision=1).role_id
             if not definition_id.startswith("user/"):
@@ -488,6 +619,89 @@ def _saved_result(receipt: dict) -> PresetMigration:
         "review": tuple(result["review"]),
         "node_ids": tuple((task_id, node_id) for task_id, node_id in result.get("node_ids", ())),
     })
+
+
+def _receipt_for(state: dict, definition_id: str, source: str):
+    for key, receipt in state.items():
+        result = receipt["result"]
+        if result["definition_id"] == definition_id and _source_label(result["source"]) == source:
+            yield key, receipt
+
+
+def _matches_revision(receipt: dict, definition_id: str, revision: int, destination: Path) -> bool:
+    revisions = receipt.get("revisions")
+    if receipt["committed"] and revisions is not None:
+        return revision in revisions
+    # Legacy and interrupted receipts have a byte-level proof of publication.
+    data = _regular_bytes(destination)
+    known_hashes = {receipt["output_hash"], receipt.get("previous_output_hash")}
+    previous = receipt.get("previous")
+    if previous is not None:
+        known_hashes.add(previous["output_hash"])
+        if previous["committed"] and revision in previous.get("revisions", ()):
+            return True
+    if sha256(data).hexdigest() not in known_hashes:
+        return False
+    document = _mapping(_bounded_yaml(data), "Saved Desk definition")
+    return document.get("definition_id", definition_id) == definition_id and document.get("revision") == revision
+
+
+def trusted_migration(definition_id: str, source: str, revision: object) -> bool:
+    """Check migration provenance against the runtime's publication receipts.
+
+    Args:
+        definition_id: Namespaced user definition ID.
+        source: Claimed original filename.
+        revision: Definition revision shown in the authoring document.
+
+    Returns:
+        Whether the migrator has authorized the definition, source and revision.
+    """
+    name = definition_id.removeprefix("user/")
+    if type(revision) is not int or not valid_definition_name(name):
+        return False
+    desk = get_runtime_root() / "desk"
+    try:
+        with _directory_handle(desk) as directory:
+            state = _read_state(desk / "migration_state.json", directory=directory)
+        destination = desk / "definitions" / f"{name}.yaml"
+        return any(
+            _matches_revision(receipt, definition_id, revision, destination)
+            for _, receipt in _receipt_for(state, definition_id, source)
+        )
+    except (OSError, ValueError, yaml.YAMLError, RecursionError):
+        return False
+
+
+def record_migration_edit(definition_id: str, source: str, revision: int, *, directory: int | None) -> None:
+    """Authorize the successor to a trusted migrated definition.
+
+    The editor holds the migration and definition locks through publication.
+
+    Args:
+        definition_id: Namespaced user definition ID.
+        source: Preserved source filename.
+        revision: Current, positively matched definition revision.
+        directory: Descriptor for the locked Desk directory when supported.
+
+    Raises:
+        ValueError: If the existing tuple does not match a migration receipt.
+    """
+    desk = get_runtime_root() / "desk"
+    state_path = desk / "migration_state.json"
+    state = _read_state(state_path, directory=directory)
+    destination = desk / "definitions" / f"{definition_id.removeprefix('user/')}.yaml"
+    for key, receipt in _receipt_for(state, definition_id, source):
+        if _matches_revision(receipt, definition_id, revision, destination):
+            revisions = {*receipt.get("revisions", ()), revision, revision + 1}
+            state[key] = {**receipt, "revisions": sorted(revisions), "committed": True}
+            state[key].pop("previous_output_hash", None)
+            state[key].pop("previous", None)
+            content = json.dumps({"version": _MIGRATION_VERSION, "presets": state}, indent=2, ensure_ascii=False) + "\n"
+            _atomic_text_at(state_path, content, directory)
+            return
+    raise ValueError("The existing definition is missing a trusted migration receipt.")
+
 
 
 def _rewrite_legacy_ids(document: dict) -> dict[str, str]:
@@ -516,7 +730,9 @@ def _rewrite_legacy_ids(document: dict) -> dict[str, str]:
     return node_ids
 
 
-def _upgrade_receipt(digest: str, target_dir: Path, state_path: Path, state: dict) -> PresetMigration | None:
+def _upgrade_receipt(
+    digest: str, target_dir: Path, state_path: Path, state: dict, *, source: Path | None = None,
+) -> PresetMigration | None:
     receipt = state[digest]
     old_hash = receipt.get("previous_output_hash")
     if receipt.get("migration_version", 1) == 1:
@@ -539,15 +755,18 @@ def _upgrade_receipt(digest: str, target_dir: Path, state_path: Path, state: dic
             if "previous_output_hash" not in receipt or output_hash != receipt["output_hash"]:
                 if output_hash != old_hash:
                     raise ValueError("Existing definition differs from the recorded migration output")
-                document = _mapping(yaml.safe_load(data), "Saved Desk definition")
+                document = _mapping(_bounded_yaml(data), "Saved Desk definition")
                 node_ids = _rewrite_legacy_ids(document)
-                compile_definition(document)
+                document.setdefault("display_name", Path(previous.source).stem)
+                compile_definition(document, _migration=(previous.definition_id, previous.source, document["revision"]))
                 rendered = yaml.safe_dump(document, allow_unicode=True, sort_keys=False).encode("utf-8")
                 success = replace(previous, node_ids=tuple(node_ids.items()), upgraded_from_version=1)
                 receipt = {
-                    "result": asdict(success), "output_hash": sha256(rendered).hexdigest(),
+                    **receipt, "result": asdict(success), "output_hash": sha256(rendered).hexdigest(),
                     "migration_version": _MIGRATION_VERSION, "committed": False, "previous_output_hash": old_hash,
                 }
+                if source is not None:
+                    receipt.update(source_path=_source_key(source), source_hash=digest)
                 _write_state(state_path, {**state, digest: receipt})
                 state[digest] = receipt
                 _publish_file(destination, rendered, replace_existing=True)
@@ -562,62 +781,155 @@ def _upgrade_receipt(digest: str, target_dir: Path, state_path: Path, state: dic
         ))
 
 
+def _destination(target_dir: Path, definition_id: str) -> Path:
+    stem = definition_id.split("/", 1)[1]
+    return target_dir / f"{stem}.yaml"
+
+
+def _source_key(source: Path) -> str:
+    return str(source.parent.resolve() / source.name)
+
+
+def _find_receipt(state: dict, source: Path, digest: str) -> tuple[str, dict | None]:
+    source_path = _source_key(source)
+    for key, receipt in state.items():
+        if receipt.get("source_path") == source_path:
+            return key, receipt
+    legacy = state.get(digest)
+    if legacy is not None and "source_path" not in legacy and legacy["result"]["source"] == source.name:
+        return digest, legacy
+    if any("source_path" not in row and row["result"]["source"] == source.name for row in state.values()):
+        raise ValueError("STOP: legacy receipt has no source path and the source bytes changed. Verify the original source before rebinding its definition.")
+    return f"source:{source_path}", None
+
+
+def _new_definition_id(source: Path, target_dir: Path, state: dict) -> str:
+    base = re.sub(r"[^a-z0-9_-]+", "-", normalize("NFKC", source.stem).lower()).strip("-") or "preset"
+    reserved = {receipt["result"]["definition_id"] for receipt in state.values()}
+    stem = base
+    suffix = 2
+    while True:
+        definition_id = f"user/{stem}"
+        destination = _destination(target_dir, definition_id)
+        if (valid_definition_name(stem) and definition_id not in reserved
+                and not destination.exists() and not destination.is_symlink()):
+            return definition_id
+        stem = f"{base}-{suffix}"
+        suffix += 1
+
+
+def _receipt_status(receipt: dict, destination: Path) -> PresetMigration:
+    prior = _saved_result(receipt)
+    backup = Path(prior.backup) if prior.backup else None
+    backup_missing = backup is None or backup.is_symlink() or not backup.is_file()
+    if not destination.exists() and not destination.is_symlink():
+        return replace(prior, status="deleted_by_user", backup_missing=backup_missing)
+    if not destination.is_file() or destination.is_symlink():
+        return replace(
+            prior, status="failed", backup_missing=backup_missing,
+            review=(*prior.review, "Existing definition must be a regular file."),
+        )
+    return replace(prior, status="backup_missing" if backup_missing else "skipped", backup_missing=backup_missing)
+
+
+def _commit(state_path: Path, state: dict, key: str, receipt: dict) -> dict:
+    committed = {name: value for name, value in receipt.items() if name != "previous"}
+    committed["committed"] = True
+    _write_state(state_path, {**state, key: committed})
+    state[key] = committed
+    return committed
+
+
 def _one_file(
     source: Path, target_dir: Path, backups: Path, state_path: Path, state: dict,
-    candidates: tuple[_Candidate, ...], threshold: float,
+    candidates: tuple[_Candidate, ...], threshold: float, byte_limit: int,
 ) -> PresetMigration:
     result = PresetMigration(source.name, "failed")
     matches: list[AgentMatch] = []
     review: list[str] = []
     try:
-        data = source.read_bytes()
+        data = _source_bytes(source, byte_limit)
         digest = sha256(data).hexdigest()
-        receipt = state.get(digest)
-        if receipt is not None:
-            upgraded = _upgrade_receipt(digest, target_dir, state_path, state)
-            if upgraded is not None:
-                return replace(upgraded, source=source.name)
-            previous = _saved_result(receipt)
-            if receipt["committed"]:
-                return replace(previous, source=source.name, status="skipped")
-            # Recover a definition published just before the receipt was committed.
-            pending_id = previous.definition_id.split("/", 1)[1]
-            published = target_dir / f"{pending_id}.yaml"
-            if published.is_file() and sha256(published.read_bytes()).hexdigest() == receipt["output_hash"]:
-                receipt["committed"] = True
-                _write_state(state_path, state)
-                return replace(previous, source=source.name, status="skipped")
+        key, receipt = _find_receipt(state, source, digest)
+        dir_lock = target_dir / ".definitions.lock"
+        if dir_lock.is_symlink():
+            raise ValueError("The definition lock must not be a symbolic link.")
+        with locked(dir_lock):
+            definition_id = receipt["result"]["definition_id"] if receipt else _new_definition_id(source, target_dir, state)
+            destination = _destination(target_dir, definition_id)
+            backup_dir = backups
+            if any(other_key != key and row["result"]["source"] == source.name for other_key, row in state.items()):
+                if backups.is_symlink():
+                    raise ValueError("The backup directory must not be a symbolic link.")
+                backup_dir = backups / destination.stem
+            revision = 1
+            previous = None
+            if receipt is not None:
+                status = _receipt_status(receipt, destination)
+                if not valid_definition_name(destination.stem):
+                    return replace(status, status="needs review", review=(
+                        *status.review, "STOP: legacy receipt has a nonportable ID. Review its references before renaming.",
+                    ))
+                if receipt["committed"] and status.status in ("deleted_by_user", "failed"):
+                    return status
+                upgraded = _upgrade_receipt(key, target_dir, state_path, state, source=source)
+                if upgraded is not None:
+                    return replace(upgraded, backup_missing=status.backup_missing)
+                if receipt["committed"] and receipt.get("source_hash", key) == digest:
+                    if "source_path" not in receipt:
+                        receipt = _commit(state_path, state, key, {
+                            **receipt, "source_path": _source_key(source), "source_hash": digest,
+                        })
+                    return _receipt_status(receipt, destination)
+                if destination.is_file() and not destination.is_symlink():
+                    current = _source_bytes(destination, max(byte_limit, _DEFAULT_MAX_YAML_BYTES))
+                    output_hash = sha256(current).hexdigest()
+                    if not receipt["committed"] and output_hash == receipt["output_hash"]:
+                        receipt = _commit(state_path, state, key, receipt)
+                    if not receipt["committed"] and receipt.get("previous") is not None:
+                        receipt = receipt["previous"]
+                    if receipt["committed"] and receipt.get("source_hash", key) == digest:
+                        if receipt is not state[key] and output_hash == receipt["output_hash"]:
+                            _commit(state_path, state, key, receipt)
+                        return _receipt_status(receipt, destination)
+                    if not receipt["committed"] or output_hash != receipt["output_hash"]:
+                        backup = _backup(source, backup_dir, data, digest)
+                        result = replace(result, definition_id=definition_id, backup=str(backup))
+                        raise ValueError(f"Duplicate definition ID {definition_id!r}. The existing definition has edits.")
+                    previous = receipt
+                    revision = _mapping(_bounded_yaml(current), "Saved Desk definition")["revision"] + 1
+                elif receipt.get("previous") is not None:
+                    return status
 
-        backup = _backup(source, backups, data, digest)
-        result = replace(result, backup=str(backup))
-        definition_id = RoleRef(role_id=f"user/{source.stem}", revision=1).role_id
-        destination = target_dir / f"{source.stem}.yaml"
-        node_ids: dict[str, str] = {}
-        document = _convert(data, definition_id, source.name, candidates, threshold, matches, review, node_ids)
-        if destination.exists() or destination.is_symlink():
-            raise ValueError(f"Duplicate definition ID {definition_id!r}. Review the existing definition before reimporting.")
-        if document is None:
-            return replace(result, status="needs review", matches=tuple(matches), review=tuple(review))
+            backup = _backup(source, backup_dir, data, digest)
+            result = replace(result, backup=str(backup))
+            node_ids: dict[str, str] = {}
+            document = _convert(data, definition_id, source.name, candidates, threshold, matches, review, node_ids)
+            if document is None:
+                return replace(result, status="needs review", matches=tuple(matches), review=tuple(review))
+            document["revision"] = revision
+            compile_definition(document, _migration=(definition_id, _source_label(source.name), revision))
+            if _source_bytes(source, byte_limit) != data:
+                raise ValueError("Source changed during conversion; retry after saving has finished.")
 
-        rendered = yaml.safe_dump(document, allow_unicode=True, sort_keys=False).encode("utf-8")
-        success = replace(
-            result, status="migrated", definition_id=definition_id, matches=tuple(matches), review=tuple(review),
-            node_ids=tuple(node_ids.items()),
-        )
-        state[digest] = {
-            "result": asdict(success), "output_hash": sha256(rendered).hexdigest(),
-            "migration_version": _MIGRATION_VERSION, "committed": False,
-        }
-        _write_state(state_path, state)
-        try:
-            _publish_file(destination, rendered)
-        except FileExistsError:
-            del state[digest]
-            _write_state(state_path, state)
-            raise ValueError(f"Duplicate definition ID {definition_id!r} during publication.") from None
-        state[digest]["committed"] = True
-        _write_state(state_path, state)
-        return success
+            rendered = yaml.safe_dump(document, allow_unicode=True, sort_keys=False).encode("utf-8")
+            success = replace(
+                result, status="migrated", definition_id=definition_id, matches=tuple(matches), review=tuple(review),
+                node_ids=tuple(node_ids.items()),
+            )
+            pending = {
+                "result": asdict(success), "output_hash": sha256(rendered).hexdigest(),
+                "migration_version": _MIGRATION_VERSION, "committed": False,
+                "source_path": _source_key(source), "source_hash": digest, "revisions": [revision],
+            }
+            if previous is not None:
+                pending["previous"] = previous
+                pending["revisions"] = sorted({*previous.get("revisions", (revision - 1,)), revision})
+            _write_state(state_path, {**state, key: pending})
+            state[key] = pending
+            _publish_file(destination, rendered, replace_existing=previous is not None)
+            _commit(state_path, state, key, pending)
+            return success
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
         line = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
@@ -628,7 +940,7 @@ def _one_file(
             f"{'.'.join(map(str, error['loc']))}: {error['msg']}"
             for error in exc.errors(include_input=False, include_context=False)
         )
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError, OverflowError) as exc:
         review.append(str(exc))
     return replace(result, matches=tuple(matches), review=tuple(review))
 
@@ -638,11 +950,13 @@ def _markdown(results: tuple[PresetMigration, ...], threshold: float) -> str:
     if not results:
         lines.append("No Swarm YAML presets found.")
     for result in results:
-        lines += [f"## {result.source}", "", f"- Result: {result.status}"]
+        lines += [f"## {_source_label(result.source)}", "", f"- Result: {result.status}"]
         if result.definition_id:
             lines.append(f"- Definition: {result.definition_id}")
         if result.backup:
             lines.append(f"- Backup: {result.backup}")
+        if result.backup_missing:
+            lines.append("- The recorded backup is missing or is no longer a regular file.")
         if result.upgraded_from_version is not None:
             lines.append(f"- Node IDs upgraded from migration version {result.upgraded_from_version}.")
         for match in result.matches:
@@ -665,16 +979,35 @@ def _migrate(
     report_path = desk_dir / "migration_report.md"
     state_path = desk_dir / "migration_state.json"
     backups = backup_dir / f".migrated_backup_{datetime.now(timezone.utc).date().isoformat()}"
+    if target_dir == get_runtime_root() / "desk" / "definitions":
+        _check_directory(target_dir)
+    if any(path.is_symlink() for path in (desk_dir, target_dir, desk_dir / ".migration.lock")):
+        raise ValueError("Migration output paths must not use symbolic links")
     with locked(desk_dir / ".migration.lock"):
-        threshold = _threshold(desk_dir)
+        threshold, byte_limit = _settings(desk_dir)
         state = _read_state(state_path)
         paths = tuple(sources)
         candidates = _candidates() if paths else ()
-        results = [_one_file(path, target_dir, backups, state_path, state, candidates, threshold) for path in paths]
+        results = [
+            _one_file(path, target_dir, backups, state_path, state, candidates, threshold, byte_limit)
+            for path in paths
+        ]
         if upgrade_unseen:
             reported = {result.definition_id for result in results}
-            for digest, receipt in state.items():
+            for digest, receipt in tuple(state.items()):
                 if receipt["result"]["definition_id"] not in reported:
+                    definition_id = receipt["result"]["definition_id"]
+                    status = _receipt_status(receipt, _destination(target_dir, definition_id))
+                    if receipt["committed"] and status.status in ("deleted_by_user", "backup_missing", "failed"):
+                        results.append(status)
+                        reported.add(definition_id)
+                        continue
+                    if not valid_definition_name(definition_id.split("/", 1)[1]):
+                        results.append(replace(status, status="needs review", review=(
+                            *status.review, "STOP: legacy receipt has a nonportable ID. Review its references before renaming.",
+                        )))
+                        reported.add(definition_id)
+                        continue
                     upgraded = _upgrade_receipt(digest, target_dir, state_path, state)
                     if upgraded is not None:
                         results.append(upgraded)
@@ -682,6 +1015,12 @@ def _migrate(
         if results or not report_path.is_file():
             write_atomic(report_path, _markdown(tuple(results), threshold))
     return MigrationReport(tuple(results), report_path)
+
+
+def _scan_sources(directory: Path) -> list[Path]:
+    if directory.is_symlink() or directory.parent.is_symlink():
+        raise ValueError("The Swarm preset root must not use symbolic links.")
+    return sorted(directory.glob("*.yaml"))
 
 
 def migrate_user_presets(source_dir: Path, target_dir: Path) -> MigrationReport:
@@ -700,7 +1039,7 @@ def migrate_user_presets(source_dir: Path, target_dir: Path) -> MigrationReport:
         yaml.YAMLError: If the migration configuration YAML is malformed.
     """
     source_dir = Path(source_dir)
-    sources = sorted(path for path in source_dir.glob("*.yaml") if path.is_file())
+    sources = _scan_sources(source_dir)
     return _migrate(sources, Path(target_dir), source_dir, upgrade_unseen=True)
 
 
@@ -719,9 +1058,8 @@ def ensure_user_presets_migrated() -> MigrationReport:
     runtime_presets = root / "swarm" / "presets"
     sources: dict[Path, Path] = {}
     for directory in (presets.USER_PRESETS_DIR, runtime_presets):
-        for path in sorted(directory.glob("*.yaml")):
-            if path.is_file():
-                sources.setdefault(path.resolve(), path)
+        for path in _scan_sources(directory):
+            sources.setdefault(directory.resolve() / path.name, path)
     return _migrate(sources.values(), root / "desk" / "definitions", runtime_presets, upgrade_unseen=True)
 
 

@@ -389,7 +389,7 @@ def cmd_swarm_retry_live(run_id: str, resume: bool = False) -> common.Optional[i
         common.console.print(f"[red]Run {run_id} not found[/red]")
         return common.EXIT_USAGE_ERROR
 
-    reconciled = store.reconcile_run(loaded, write=True)
+    reconciled = store.reconcile_run(loaded, write=False)
     if reconciled.status == RunStatus.running:
         common.console.print("[red]Cannot retry a running run. Cancel or reap it first.[/red]")
         return common.EXIT_USAGE_ERROR
@@ -419,6 +419,7 @@ def cmd_swarm_retry_live(run_id: str, resume: bool = False) -> common.Optional[i
             live_callback=dashboard.handle_event,
             include_shell_tools=True,
             resume_from=reconciled if resume else None,
+            retry_source_id=run_id,
         )
     except FileNotFoundError as exc:
         common.console.print(f"[red]{exc}[/red]")
@@ -473,9 +474,31 @@ def cmd_swarm_inspect(preset: str) -> int:
         Success for a valid preset, a usage error if missing, or failure if inspection or validation
         fails.
     """
+    from src.desk.definitions import load_definition
+    from src.desk.entry import migrate_presets_best_effort, select_swarm_engine
     from src.swarm.presets import inspect_preset
 
     try:
+        use_desk, _ = select_swarm_engine(preset)
+        if use_desk:
+            migrate_presets_best_effort()
+            definition = load_definition(f"builtin/{preset.strip()}")
+            common.console.print(f"Desk definition {definition.definition_id} (revision {definition.revision})")
+            common.console.print(
+                "Variables: " + (", ".join(variable.name for variable in definition.variables) or "-"),
+                markup=False,
+            )
+            plan = common.Table(title="Desk Execution Plan")
+            plan.add_column("Step")
+            plan.add_column("Kind")
+            plan.add_column("Depends On")
+            parents = {node.node_id: set() for node in definition.nodes}
+            for edge in definition.edges:
+                parents[edge.target].add(edge.source)
+            for node in definition.nodes:
+                plan.add_row(node.node_id, node.kind.value, ", ".join(sorted(parents[node.node_id])) or "-")
+            common.console.print(plan)
+            return common.EXIT_SUCCESS
         report = inspect_preset(preset)
     except FileNotFoundError as exc:
         common.console.print(f"[red]{exc}[/red]")

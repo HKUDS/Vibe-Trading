@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import stat
 import sys
+from contextlib import contextmanager
 from dataclasses import asdict, fields, replace
 from itertools import islice
 from pathlib import Path
@@ -29,16 +32,16 @@ from src.desk.contracts import (
     validate_definition,
 )
 from src.desk.ledger import FileEvidenceLedger, _json_value
-from src.projects.files import locked, write_atomic
+from src.projects.files import locked
 from src.swarm.models import SwarmRun
 from src.swarm.store import SwarmStore, swarm_runs_root
 
 router = APIRouter(prefix="/api/desk", dependencies=[Depends(require_auth)])
 _LOG = logging.getLogger(__name__)
-_UNSAFE_FILENAME = re.compile(r'[<>:"|?*]|^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:[.]|$)', re.IGNORECASE)
 _NODE_ID = re.compile(r"[A-Za-z0-9_-]+")
 _LOCATION = re.compile(r"^(nodes(?:\[\d+\])?(?:\.\w+)*|edges|variables|definition_id|schema_version|as_of)(?=[:\s])")
 _LENS_DIR = Path(__file__).resolve().parents[1] / "skills" / "investor-lenses" / "references"
+INVALID_DEFINITION_DETAIL = {"code": "desk_definition_invalid", "message": "Stored Desk definition is invalid."}
 
 
 def register_desk_routes(app: FastAPI) -> None:
@@ -51,28 +54,53 @@ def register_desk_routes(app: FastAPI) -> None:
 
 
 def _definition_path(definition_id: str, *, writable: bool = False) -> Path:
-    name = definition_id.partition("/")[2]
-    if _UNSAFE_FILENAME.search(name):
-        raise HTTPException(400, "Invalid Desk definition filename")
     try:
         path = definitions._path(definition_id, roles=False)
+    except definitions.UnsafeDeskPath as exc:
+        raise HTTPException(400, "Desk definitions must use regular files and directories") from exc
     except ValueError as exc:
         raise HTTPException(400, "Expected a builtin/<id> or user/<id> definition") from exc
     if writable and not definition_id.startswith("user/"):
         raise HTTPException(403, "Built-in templates are read-only")
-    # A local YAML symlink must not let this API read or replace an unrelated file.
-    if path.is_symlink():
-        raise HTTPException(400, "Desk definitions must be regular files")
     return path
 
 
-def _read_document(definition_id: str) -> dict[str, Any]:
+def _read_document(
+    definition_id: str, *, path: Path | None = None, directory: int | None = None,
+) -> dict[str, Any]:
     try:
-        return definitions._read_yaml(_definition_path(definition_id), "definition_id", definition_id)
+        return definitions._read_yaml(
+            path or _definition_path(definition_id), "definition_id", definition_id, directory=directory,
+        )
     except FileNotFoundError as exc:
         raise HTTPException(404, "Desk definition not found") from exc
-    except ValueError as exc:
-        raise HTTPException(422, "Stored Desk definition is invalid") from exc
+    except (ValueError, OSError) as exc:
+        raise HTTPException(422, INVALID_DEFINITION_DETAIL) from exc
+
+
+@contextmanager
+def _locked_directory(lock: Path):
+    try:
+        definitions._check_regular(lock)
+        with definitions._directory_handle(lock.parent, create=True) as directory:
+            if directory is None:
+                with locked(lock):
+                    definitions._check_directory(lock.parent)
+                    yield None
+            else:
+                import fcntl
+
+                flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+                fd = os.open(lock.name, flags, 0o600, dir_fd=directory)
+                try:
+                    if not stat.S_ISREG(os.fstat(fd).st_mode):
+                        raise definitions.UnsafeDeskPath("Desk definition lock must be a regular file")
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                    yield directory
+                finally:
+                    os.close(fd)
+    except definitions.UnsafeDeskPath as exc:
+        raise HTTPException(400, "Desk definitions must use regular files and directories") from exc
 
 
 def _invalid(location: str, message: str) -> HTTPException:
@@ -80,6 +108,12 @@ def _invalid(location: str, message: str) -> HTTPException:
 
 
 def _compile(document: dict[str, Any]) -> DeskDefinition:
+    definition_id = document.get("definition_id")
+    if not isinstance(definition_id, str):
+        raise _invalid("definition_id", "Expected a builtin/<id> or user/<id> definition")
+    namespace, _, name = definition_id.partition("/")
+    if namespace not in ("builtin", "user") or not definitions.valid_definition_name(name):
+        raise _invalid("definition_id", "Expected a builtin/<id> or user/<id> definition")
     try:
         definition = definitions.compile_definition(document)
     except (ValueError, OverflowError) as exc:
@@ -117,7 +151,9 @@ def _profile(definition: DeskDefinition) -> BudgetProfile:
     return profile
 
 
-def _write_document(path: Path, document: dict[str, Any], definition: DeskDefinition) -> dict[str, Any]:
+def _write_document(
+    path: Path, document: dict[str, Any], definition: DeskDefinition, directory: int | None,
+) -> dict[str, Any]:
     pinned = {
         **document,
         "nodes": [
@@ -125,7 +161,8 @@ def _write_document(path: Path, document: dict[str, Any], definition: DeskDefini
             for raw, node in zip(document["nodes"], definition.nodes, strict=True)
         ],
     }
-    write_atomic(path, yaml.safe_dump(pinned, allow_unicode=True, sort_keys=False))
+    content = yaml.safe_dump(pinned, allow_unicode=True, sort_keys=False)
+    definitions._atomic_text_at(path, content, directory)
     return pinned
 
 
@@ -137,13 +174,11 @@ def _catalog():
         "definitions": [ref for ref in ids if ref.startswith("user/")],
     }
     report_path = get_runtime_root() / "desk" / "migration_report.md"
-    if report_path.is_symlink():
-        return catalog
     try:
-        report = report_path.read_text(encoding="utf-8")
+        report = definitions._regular_bytes(report_path).decode("utf-8")
     except FileNotFoundError:
         pass
-    except (OSError, UnicodeError):
+    except (OSError, ValueError):
         _LOG.warning("Desk migration report could not be read", exc_info=True)
     else:
         return {**catalog, "migration_report": report}
@@ -167,10 +202,15 @@ def _copy_definition(source_id: Annotated[str, Query()], definition_id: Annotate
     if not source_id.startswith("builtin/"):
         raise HTTPException(400, "Choose a built-in template to copy")
     path = _definition_path(definition_id, writable=True)
-    with locked(path.parent / ".definitions.lock"):
-        if path.exists():
+    with _locked_directory(path.parent / ".definitions.lock") as directory:
+        try:
+            os.stat(path if directory is None else path.name, dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
             raise HTTPException(409, "A definition with that ID already exists")
         document = {**_read_document(source_id), "definition_id": definition_id, "revision": 1}
+        document.pop("migrated_from", None)
         # Template coordinates are defaults, not moves made in the editor.
         document["nodes"] = [
             {key: value for key, value in node.items() if key != "position"}
@@ -178,7 +218,7 @@ def _copy_definition(source_id: Annotated[str, Query()], definition_id: Annotate
         ]
         definition = _compile(document)
         _profile(definition)
-        return _write_document(path, document, definition)
+        return _write_document(path, document, definition, directory)
 
 
 @router.get("/definitions/{definition_id:path}")
@@ -191,28 +231,52 @@ def _save_definition(definition_id: str, document: dict[str, Any]):
     path = _definition_path(definition_id, writable=True)
     if document.get("definition_id") != definition_id:
         raise _invalid("definition_id", "Definition ID must match the document URL")
-    checked = _compile(document)
-    _profile(checked)
-    with locked(path.parent / ".definitions.lock"):
-        existing = _read_document(definition_id)
-        if existing["revision"] != checked.revision:
+    from src.desk.migrate import record_migration_edit, trusted_migration
+
+    migration_lock = path.parent.parent / ".migration.lock"
+    with _locked_directory(migration_lock) as state_dir, _locked_directory(path.parent / ".definitions.lock") as directory:
+        existing = _read_document(definition_id, path=path, directory=directory)
+        if existing["revision"] != document.get("revision"):
             raise HTTPException(409, "This definition changed. Reopen it before saving.")
+        source = existing.get("migrated_from")
+        if not isinstance(source, str) or not trusted_migration(definition_id, source, existing["revision"]):
+            source = None
+        if "migrated_from" in document and document["migrated_from"] != source:
+            raise _invalid("migrated_from", "Migration provenance is managed by the migrator")
+        document = {**document, "migrated_from": source} if source is not None else document
+        checked = _compile(document)
+        _profile(checked)
         saved = {**document, "revision": checked.revision + 1}
-        return _write_document(path, saved, checked)
+        if source is not None:
+            record_migration_edit(definition_id, source, checked.revision, directory=state_dir)
+        return _write_document(path, saved, checked, directory)
 
 
 @router.delete("/definitions/{definition_id:path}", status_code=204)
 def _delete_definition(definition_id: str, revision: Annotated[int, Query(ge=1)]):
     path = _definition_path(definition_id, writable=True)
-    with locked(path.parent / ".definitions.lock"):
-        if _read_document(definition_id).get("revision") != revision:
+    with _locked_directory(path.parent / ".definitions.lock") as directory:
+        if _read_document(definition_id, path=path, directory=directory).get("revision") != revision:
             raise HTTPException(409, "This definition changed. Reopen it before deleting.")
-        path.unlink()
+        if directory is None:
+            definitions._check_directory(path.parent)
+        os.unlink(path if directory is None else path.name, dir_fd=directory)
     return Response(status_code=204)
 
 
 @router.post("/validate")
 def _validate(document: dict[str, Any]):
+    if document.get("migrated_from") is not None:
+        definition_id = document.get("definition_id")
+        if not isinstance(definition_id, str):
+            raise _invalid("migrated_from", "Migration provenance is managed by the migrator")
+        try:
+            existing = _read_document(definition_id)
+        except HTTPException as exc:
+            raise _invalid("migrated_from", "Migration provenance is managed by the migrator") from exc
+        if (existing.get("migrated_from") != document["migrated_from"]
+                or existing.get("revision") != document.get("revision")):
+            raise _invalid("migrated_from", "Migration provenance is managed by the migrator")
     _profile(_compile(document))
     return {"valid": True}
 

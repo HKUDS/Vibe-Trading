@@ -22,6 +22,9 @@ def dispatch(args: Namespace) -> int:
 
     try:
         if args.desk_command == "list":
+            from src.desk.entry import migrate_presets_best_effort
+
+            migrate_presets_best_effort()
             for definition_id in list_definition_ids():
                 common.console.print(definition_id, markup=False)
             return common.EXIT_SUCCESS
@@ -42,6 +45,6 @@ def dispatch(args: Namespace) -> int:
     if not report.presets:
         common.console.print("No Swarm YAML presets found.")
     common.console.print(f"Report: {report.report_path}", markup=False)
-    if any(preset.status in ("needs review", "failed") for preset in report.presets):
+    if any(preset.status in ("needs review", "failed", "backup_missing") or preset.backup_missing for preset in report.presets):
         return common.EXIT_RUN_FAILED
     return common.EXIT_SUCCESS
