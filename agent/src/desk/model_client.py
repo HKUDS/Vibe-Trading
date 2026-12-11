@@ -38,7 +38,8 @@ from .contracts import (
 from .frozen import FrozenCoverage, _availability
 from .ledger import _digest, _row_at_cutoff
 from .nodes import (
-    COMPUTE_TOOLS, CitedText, ModelRequest, ModelResponse, ToolRefetchRequest, _SegmentValidation, _parse_segment_fields,
+    COMPUTE_TOOLS, CitedText, ModelRequest, ModelResponse, ToolRefetchRequest, _OutputPortsError, _SegmentValidation,
+    _parse_segment_fields,
 )
 
 _Submit = Callable[[Allocation, Callable[[], LLMResponse], int], LLMResponse]
@@ -86,6 +87,11 @@ _REFETCH_CONTINUATION = (
     "\nThe refetch continuation is already in progress. Omit refetch and fill every output port "
     "from the visible evidence. State any remaining evidence limitation in the output."
 )
+_CHAIR_SEGMENTS = """
+Write compact findings as a segments array for each output port. Use one short sentence per
+segment, with separate evidence_ids for each. Put each finding in one port only. Omit Markdown,
+tables, quotations, nested reports and repeated upstream arguments. Prioritize essential
+decision details. Finish the complete JSON before adding any further detail."""
 _DEBATE_SYSTEM = """Return only one concise JSON object. Copy evidence IDs exactly from visible
 Evidence records. Put them only in evidence_ids, never inline in text or reversal_condition.
 Give your own seat's analysis. Treat role methods as ways to select evidence for this speech.
@@ -220,7 +226,9 @@ def _estimate(
     return Allocation(tokens=size + max_output, requests=1)
 
 
-def _chair_format(snapshot: ProviderConfig, request: ModelRequest) -> dict | None:
+def _chair_format(
+    snapshot: ProviderConfig, request: ModelRequest, ports: tuple[str, ...] = (),
+) -> dict | None:
     if request.node.kind is not NodeKind.CHAIR or snapshot.backend not in {"openai_compatible", "deepseek"}:
         return None
     endpoint = urlsplit(snapshot.base_url or "")
@@ -257,7 +265,7 @@ def _chair_format(snapshot: ProviderConfig, request: ModelRequest) -> dict | Non
         "type": "object", "required": ["segments"], "additionalProperties": False,
         "properties": {"segments": {"type": "array", "minItems": 1, "items": segment}},
     }
-    names = [spec.name for spec in request.node.outputs]
+    names = list(ports) if ports else [spec.name for spec in request.node.outputs]
     schema = {
         "type": "object",
         "properties": {"outputs": {
@@ -265,7 +273,7 @@ def _chair_format(snapshot: ProviderConfig, request: ModelRequest) -> dict | Non
             "properties": dict.fromkeys(names, port),
         }},
     }
-    if request.refetch_continuation or not any(need.port for need in request.node.data_requirements):
+    if ports or request.refetch_continuation or not any(need.port for need in request.node.data_requirements):
         schema["required"] = ["outputs"]
     return {"type": "json_schema", "json_schema": {"name": "desk_chair", "strict": False, "schema": schema}}
 
@@ -469,7 +477,22 @@ def _refetch(raw: dict | None, request: ModelRequest) -> RefetchRequest | None:
     return ToolRefetchRequest(**fields, arguments=MappingProxyType(arguments))
 
 
-def _response_object(content: str | None) -> dict:
+def _close_json_containers(text: str, error: json.JSONDecodeError) -> dict:
+    # Only complete value tokens may precede the missing closers. In particular,
+    # never finish a string, extend a number, or erase an unparseable suffix.
+    if error.pos != len(text) or error.msg != "Expecting ',' delimiter" or text[-1] not in '"}]':
+        raise error
+    pending = []
+    for match in re.finditer(r'"(?:[^"\\]|\\.)*"|[{}\[\]]', text):
+        token = match.group()
+        if token in ("{", "["):
+            pending.append("}" if token == "{" else "]")
+        elif token in ("}", "]") and (not pending or pending.pop() != token):
+            raise error
+    return json.loads(text + "".join(reversed(pending)))
+
+
+def _response_object(content: str | None, *, repair_eof: bool = False) -> dict:
     text = (content or "").strip()
     try:
         raw = json.loads(text)
@@ -477,9 +500,15 @@ def _response_object(content: str | None) -> dict:
         start = re.search(r"[\[{]", text)
         if start is None:
             raise
-        raw, end = json.JSONDecoder().raw_decode(text, start.start())
-        if "{" in text[end:]:
-            raise ValueError("Desk response contains ambiguous JSON objects")
+        try:
+            raw, end = json.JSONDecoder().raw_decode(text, start.start())
+        except json.JSONDecodeError as exc:
+            if not repair_eof or start.start() != 0:
+                raise
+            raw = _close_json_containers(text, exc)
+        else:
+            if "{" in text[end:]:
+                raise ValueError("Desk response contains ambiguous JSON objects")
     if not isinstance(raw, dict):
         raise TypeError("Desk response must be a JSON object")
     return raw
@@ -487,9 +516,10 @@ def _response_object(content: str | None) -> dict:
 
 def _response(
     content: str | None, used: Allocation, request: ModelRequest, checks: _SegmentValidation | None = None,
+    *, raw: dict | None = None,
 ) -> ModelResponse:
     try:
-        raw = _response_object(content)
+        raw = _response_object(content) if raw is None else raw
         checks = checks if checks is not None else _SegmentValidation()
         if request.node.kind is NodeKind.COLLECT:
             return ModelResponse(used=used)
@@ -518,8 +548,8 @@ def _response(
                 outputs[name] = CitedText.from_payload(value, checks=checks, port=f"outputs.{name}")
             except ValueError as exc:
                 if str(exc).startswith(f"outputs.{name} "):
-                    raise
-                raise ValueError(f"outputs.{name}: {exc}") from exc
+                    raise _OutputPortsError(str(exc), (name,)) from exc
+                raise _OutputPortsError(f"outputs.{name}: {exc}", (name,)) from exc
         if not outputs and not claims and refetch is None and request.node.mode != "requested_calculation":
             raise ValueError("Desk model response has no output, claim or refetch")
         return ModelResponse(used=used, outputs=outputs, claims=claims, refetch=refetch)
@@ -721,6 +751,9 @@ class ProviderModelClient:
         tool_rounds = 0
         seen_ids: set[str] = set()
         corrected = False
+        scoped_outputs = request.node.kind in {NodeKind.CHAIR, NodeKind.REVIEW}
+        correction_ports: tuple[str, ...] = ()
+        previous: dict | None = None
         while True:
             check_cancel()
             remaining = deadline - monotonic()
@@ -732,7 +765,9 @@ class ProviderModelClient:
                 "langchain_max_tokens": max_output,
                 "anthropic_max_tokens": max_output,
             })
-            offered = tools if request.tool_round_limit is None or tool_rounds < request.tool_round_limit else []
+            offered = tools if not correction_ports and (
+                request.tool_round_limit is None or tool_rounds < request.tool_round_limit
+            ) else []
             if request.remaining_input is not None:
                 messages = self._fit_continuation(
                     request, messages, offered, request.remaining_input(max_output), response_format=response_format,
@@ -765,13 +800,28 @@ class ProviderModelClient:
             if monotonic() >= deadline:
                 raise TimeoutError("Desk model deadline reached")
             if not response.tool_calls:
+                raw = None
                 try:
                     if request.side is not None and (
                         response.finish_reason in PARTIAL_FINISH_REASONS or not (response.content or "").strip()
                     ):
                         raise ValueError("Debate output was truncated or had no JSON body")
+                    if scoped_outputs:
+                        try:
+                            raw = _response_object(response.content, repair_eof=response.finish_reason == "stop")
+                            if correction_ports:
+                                outputs = raw.get("outputs")
+                                if raw.keys() != {"outputs"} or not isinstance(outputs, dict) or (
+                                    outputs.keys() != set(correction_ports)
+                                ):
+                                    raise ValueError("Correction must return exactly the requested output ports")
+                                raw = {**previous, "outputs": {**previous["outputs"], **outputs}}
+                        except (TypeError, ValueError) as exc:
+                            raise ValueError("Desk model returned an invalid response object") from exc
                     checks = _SegmentValidation(degrade=corrected)
-                    result = _response(response.content, Allocation(tokens=tokens, requests=requests), request, checks)
+                    result = _response(
+                        response.content, Allocation(tokens=tokens, requests=requests), request, checks, raw=raw,
+                    )
                     if request.validate_speech is not None:
                         result = request.validate_speech(result, checks)
                     if request.validate_result is not None:
@@ -793,7 +843,25 @@ class ProviderModelClient:
                     ):
                         raise
                     corrected = True
-                    messages.append(_correction_message(detail, request.side is not None))
+                    port_error = exc if isinstance(exc, _OutputPortsError) else exc.__cause__
+                    if (
+                        scoped_outputs and raw is not None and raw.get("refetch") is None
+                        and isinstance(raw.get("outputs"), dict) and isinstance(port_error, _OutputPortsError)
+                    ):
+                        names = tuple(port.name for port in request.node.outputs)
+                        correction_ports = tuple(
+                            name for name in names if name in port_error.ports or name not in raw["outputs"]
+                        )
+                        previous = raw
+                        response_format = _chair_format(self.snapshot, request, correction_ports)
+                        messages.append({"role": "user", "content": (
+                            f"The response was invalid. {detail}. Return a JSON object containing only "
+                            f"these ports under outputs: {', '.join(correction_ports)}. "
+                            "Use the specified segments format. The other ports are already retained. "
+                            "Use one short sentence per segment, with evidence_ids, then close the JSON."
+                        )})
+                    else:
+                        messages.append(_correction_message(detail, request.side is not None))
                     continue
             if not offered:
                 raise PermissionError("Desk model requested a tool when no tool round was offered")
@@ -945,6 +1013,8 @@ class ProviderModelClient:
             system = _DEBATE_SYSTEM + (_OPENING_FORMAT if request.round_number == 1 else _REBUTTAL_FORMAT)
         elif request.node.kind is not NodeKind.COLLECT:
             system += _REFETCH_CONTINUATION if request.refetch_continuation else _REFETCH_FORMAT
+            if request.node.kind is NodeKind.CHAIR:
+                system += _CHAIR_SEGMENTS
             if request.node.kind is NodeKind.CHAIR or (
                 request.historical and request.node.kind in {NodeKind.ROLE, NodeKind.REVIEW}
             ):

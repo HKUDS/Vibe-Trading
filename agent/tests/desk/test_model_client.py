@@ -7,6 +7,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from functools import partial
 from hashlib import sha256
+from pathlib import Path
 from threading import Event
 from time import monotonic, sleep
 from urllib.parse import parse_qs
@@ -1042,15 +1043,19 @@ def test_chair_format_and_specific_correction_on_wire(review_request, mocked_tra
         attempts.append(body)
         response_format = body.get("response_format")
         assert (response_format or {}).get("type") == kind
+        requested = [port.name for port in node.outputs] if len(attempts) == 1 else [node.outputs[0].name]
         if kind == "json_schema":
             outputs = response_format["json_schema"]["schema"]["properties"]["outputs"]
-            assert set(outputs["required"]) == {port.name for port in node.outputs}
+            assert set(outputs["required"]) == set(requested)
             for schema in outputs["properties"].values():
                 assert "evidence_ids" in schema["properties"]["segments"]["items"]["required"]
         segments = [{"text": "The available evidence is limited.", "role": "judgment", "evidence_ids": []}]
-        outputs = {port.name: {"segments": [segments[0].copy()]} for port in node.outputs}
+        outputs = {name: {"segments": [segments[0].copy()]} for name in requested}
         if len(attempts) == 1:
             del outputs[node.outputs[0].name]["segments"][0]["evidence_ids"]
+            outputs[node.outputs[1].name]["segments"][0]["text"] = "Keep this original finding."
+        else:
+            assert "only these ports under outputs: " + node.outputs[0].name + "." in body["messages"][-1]["content"]
         return _completion(content={"outputs": outputs})
 
     client = install(handler)
@@ -1059,8 +1064,94 @@ def test_chair_format_and_specific_correction_on_wire(review_request, mocked_tra
     result = execution._model(replace(example, node=node), monotonic() + 10)
     assert len(attempts) == result.used.requests == 2
     assert all(output.evidence_ids == () for output in result.outputs.values())
+    assert result.outputs[node.outputs[1].name].segments[0].text == "Keep this original finding."
     detail = f"outputs.{node.outputs[0].name} segment 1: missing required fields: evidence_ids"
     assert detail in attempts[-1]["messages"][-1]["content"]
+
+
+@pytest.mark.parametrize("missing", [2, 4])
+@pytest.mark.parametrize("node_id", ["chair_decision", "independent_review"])
+def test_structured_outputs_accept_bare_eof_closers_on_wire(review_request, mocked_transport, missing, node_id):
+    """Accept synthetic missing closers while preserving published text and citations."""
+    install, _ = mocked_transport
+    execution, example, _, _ = review_request()
+    node = execution.nodes[node_id]
+    (record,) = _records(("price", "DEMO", "close", 10, "USD"), frozenset({node.node_id}))
+    quoted = 'The close was 10. The review calls this "[bounded]".'
+    outputs = {
+        port.name: {"segments": [{"text": quoted, "evidence_ids": [record.evidence_id], "role": "observed"}]}
+        for port in node.outputs
+    }
+    incomplete = json.dumps({"outputs": outputs})[:-missing]
+    with pytest.raises(json.JSONDecodeError) as exc:
+        json.loads(incomplete)
+    assert exc.value.pos == len(incomplete)
+
+    execution.client = install(lambda _: _completion(content=incomplete, finish="stop"))
+    result = execution._model(replace(example, node=node, projection=replace(example.projection, records=(record,))),
+                              monotonic() + 10)
+    assert result.used.requests == 1
+    assert result.segment_degradations == ()
+    assert set(result.outputs) == outputs.keys()
+    assert all(item.segments[0].text == quoted and item.evidence_ids == (record.evidence_id,)
+               for item in result.outputs.values())
+
+
+@pytest.mark.parametrize("broken", ['{"outputs": {"decision": "unfinished', '{"outputs": [1',
+                                    '{"outputs": {"x": "y" "z": "w"}}', '{"outputs": ["x",'])
+def test_chair_repair_never_supplies_values_or_drops_invalid_tokens(broken):
+    """Reject damage that would require completing or removing non-structural tokens."""
+    with pytest.raises(json.JSONDecodeError):
+        model_client_module._response_object(broken, repair_eof=True)
+
+
+def test_repair_accepts_recorded_review_eof():
+    """Reproduce the missing final delimiter from the second frozen 10-06 run."""
+    recorded = Path(__file__).with_name("review_missing_closer.txt").read_text(encoding="utf-8")
+    with pytest.raises(json.JSONDecodeError) as exc:
+        json.loads(recorded)
+    assert (exc.value.msg, exc.value.pos) == ("Expecting ',' delimiter", len(recorded))
+
+    recovered = model_client_module._response_object(recorded, repair_eof=True)
+    assert recovered == json.loads(recorded + "}")
+    assert recovered["outputs"].keys() == {
+        "audit_findings", "severity", "evidence_crosscheck", "concentration_limits", "review_verdict",
+    }
+
+
+@pytest.mark.parametrize(("bad_segment", "diagnostic"), [
+    ({"text": "Wait for better evidence."}, "missing required fields: evidence_ids"),
+    ({"text": "Wait for better evidence.", "evidence_ids": ["outside"]}, "cites evidence outside"),
+    ({"text": "The backtest win rate was 60%.", "evidence_ids": []}, "numeric output segment"),
+])
+def test_chair_validates_repaired_json_before_scoped_correction(
+    review_request, mocked_transport, bad_segment, diagnostic,
+):
+    """Reject invalid segments after closing JSON, then validate the merged correction."""
+    install, _ = mocked_transport
+    execution, example, _, _ = review_request()
+    node = execution.nodes["chair_decision"]
+    first_port = node.outputs[0].name
+    good = {"segments": [{"text": "Wait for better evidence.", "evidence_ids": []}]}
+    outputs = {port.name: good for port in node.outputs}
+    outputs[first_port] = {"segments": [bad_segment]}
+    attempts = []
+
+    def handler(req):
+        attempts.append(json.loads(req.content))
+        if len(attempts) == 1:
+            return _completion(content=json.dumps({"outputs": outputs})[:-2], finish="stop")
+        detail = attempts[-1]["messages"][-1]["content"]
+        assert diagnostic in detail
+        assert f"only these ports under outputs: {first_port}." in detail
+        assert "tools" not in attempts[-1]
+        return _completion(content={"outputs": {first_port: good}})
+
+    execution.client = install(handler)
+    result = execution._model(replace(example, node=node), monotonic() + 10)
+    assert result.used.requests == len(attempts) == 2
+    assert set(result.outputs) == outputs.keys()
+    assert result.segment_degradations == ()
 
 
 def test_role_can_dispatch_three_tool_rounds_then_answer(isolated, registry, mocked_transport):
@@ -1142,12 +1233,17 @@ def test_model_repairs_invalid_segment_citation_before_publishing(
     def handler(req):
         attempts.append(json.loads(req.content)["messages"])
         citations = invalid_citations if len(attempts) == 1 else [record.evidence_id]
-        return _completion(content={"outputs": {
+        outputs = {
+            port.name: {"segments": [{"text": "Evidence reviewed.", "evidence_ids": []}]}
+            for port in node.outputs if port.name != node.outputs[0].name and len(attempts) == 1
+        }
+        outputs.update({
             node.outputs[0].name: {"segments": [
                 {"text": "Evidence reviewed.", "evidence_ids": [record.evidence_id]},
                 {"text": "The closing price is 10.", "evidence_ids": citations},
             ]},
-        }})
+        })
+        return _completion(content={"outputs": outputs})
 
     execution = runner_module._Execution(
         definition, COMMITTEE_VARIABLES, isolated, registry, None, None, install(handler),

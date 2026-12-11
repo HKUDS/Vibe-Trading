@@ -193,13 +193,14 @@ modes:
   - 'Final target and stop levels'
   - 'Expected holding horizon (short / medium / long)'
   - 'Final position size within risk bounds'
-  - 'Required output — **PM decision statement** — One paragraph: direction, size, core rationale—no ambiguity'
-  - 'Required output — **Ruling on arguments** — Which points adopted/rejected, with PM reasoning'
-  - 'Required output — **How risk input was used** — Accept / adjust / reject each CRO item with reasons'
-  - 'Required output — **Execution plan** — First tranche, add triggers, trim triggers, timeline'
-  - 'Required output — **Targets & stops** — PM-final bull/base/bear price objectives and hard stop'
-  - 'Required output — **Confidence & review triggers** — Confidence 0–100% and what forces a re-evaluation'
-  - 'Required output — **Backtest summary** — If run: historical win rate, mean return, max drawdown'
+  - |-
+    Publish only the decision that follows from the debate and risk review. Use one or two
+    short, single-sentence segments per port. Put the action in decision, the level of
+    conviction in confidence, the decisive argument and risk constraint in rationale,
+    sizing and execution in position_plan, material evidence gaps in open_issues, and
+    the conditions that would change the decision in review_triggers. State conditions
+    qualitatively when the exact level is ungrounded. Skip arguments that do not affect
+    the decision. These ports are the deliverable; the report node handles composition.
   - |-
     Inherited risk calculations retain their own entry price, date, premiums and
     position size. If you choose a different price or hedge structure, rerun

@@ -349,8 +349,12 @@ class ToolRefetchRequest(RefetchRequest):
     arguments: Mapping[str, object]
 
 
-class _IncompleteOutputs(ValueError):
-    """Request a correction for missing declared ports."""
+class _OutputPortsError(ValueError):
+    """Identify the output ports that need to be sent again."""
+
+    def __init__(self, detail: str, ports: tuple[str, ...]) -> None:
+        super().__init__(detail)
+        self.ports = ports
 
 
 class _ModelAdapterError(ValueError):

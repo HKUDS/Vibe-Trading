@@ -88,7 +88,7 @@ from .model_client import (
 )
 from .nodes import (
     COMPUTE_TOOLS, _RESEARCH_MODULES, CitedSegment, CitedText, ModelClient, ModelRequest, ModelResponse, ToolRefetchRequest,
-    _IncompleteOutputs, _ModelAdapterError, _SegmentValidation, _prompt_record, build_prompt, model_tools, research_tools,
+    _ModelAdapterError, _OutputPortsError, _SegmentValidation, _prompt_record, build_prompt, model_tools, research_tools,
 )
 from .refetch import (
     DEFAULT_REFETCH_LIMITS, _FROZEN_SCOPED_TOOLS, _SCOPED_TOOLS, _replay_available_at, _scoped_arguments, _scoped_payload,
@@ -500,10 +500,14 @@ def _checked_outputs(
     if set(response.outputs) - {port.name for port in node.outputs}:
         raise ValueError("Model returned an undeclared output port")
     computed = _CALCULATION_FILES if _has_named_calculation(node) else ()
-    return {
-        name: _checked(output, projection, checks=checks, location=f"outputs.{name}")
-        for name, output in response.outputs.items() if name not in computed
-    }
+    outputs = {}
+    for name, output in response.outputs.items():
+        if name not in computed:
+            try:
+                outputs[name] = _checked(output, projection, checks=checks, location=f"outputs.{name}")
+            except ValueError as exc:
+                raise _OutputPortsError(str(exc), (name,)) from exc
+    return outputs
 
 
 def _claims(
@@ -1717,7 +1721,7 @@ class _Execution:
                         "using stance and text to state the response. If no opponent claims are sealed, "
                         'return {"rebuttals": []}.'
                     )
-            if node.kind in {NodeKind.REVIEW, NodeKind.CHAIR}:
+            if node.kind is NodeKind.REVIEW:
                 suffix += (
                     "\n\nUse one short paragraph or up to four short bullets per output port. "
                     "Keep only decision-relevant findings and cite the records they use."
@@ -1735,6 +1739,8 @@ class _Execution:
                 if frozen_evidence_ready and node.kind is NodeKind.REVIEW:
                     suffix += (
                         " Give a concise qualitative risk review using the cited frozen observations. "
+                        "Write one or two short, single-sentence segments per port. "
+                        "Put each material finding in one port and omit scorecards and repeated arguments. "
                         "Use qualitative scenarios, risk ratings, and limits when supporting calculations are absent. "
                         "Give no proxy or hypothetical numbers for unmeasured metrics. "
                         "If mentioning the missing backtest, use its own segment with no figures or metric names."
@@ -1957,7 +1963,8 @@ class _Execution:
                 computed = _CALCULATION_FILES if _has_named_calculation(node) else {}
                 missing = {port.name for port in node.outputs} - outputs.keys() - computed.keys()
                 if missing and response.refetch is None and not checks.degrade:
-                    raise _IncompleteOutputs(f"Missing declared output ports: {', '.join(sorted(missing))}")
+                    ports = tuple(sorted(missing))
+                    raise _OutputPortsError(f"Missing declared output ports: {', '.join(ports)}", ports)
                 return replace(response, outputs=outputs, claims=claims)
 
             request = replace(request, validate_result=validate_result)
