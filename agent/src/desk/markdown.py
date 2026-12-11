@@ -6,6 +6,7 @@ import json
 from html import escape
 import re
 from collections.abc import Iterator, Mapping, Sequence
+from bisect import bisect_right
 from dataclasses import dataclass, replace
 from decimal import Decimal, DecimalException
 
@@ -15,19 +16,22 @@ from .compute import _RATE_METRICS, _backtest_figures
 from .contracts import EvidenceKind, EvidenceRecord
 from .figures import (
     _MISSING, _PRICE_FIELDS, _RATE_SCALES, _YEAR, _Figure, _displayed_figures, _evidence_figure,
-    _paragraph_figure_matches, _record_path, _unit, _value_at, _window,
+    _paragraph_figure_matches, _record_path, _unit, _value_at, _visible_field, _window,
 )
 
 _CITATION_IDS = r"E[0-9]+(?:,\s*E[0-9]+)*"
 _CITATION = re.compile(rf"\[({_CITATION_IDS})\]|\{{({_CITATION_IDS})\}}")
 _FIELD_ATTACHMENT = re.compile(
-    r"(?:\*{1,3}|_{1,3})?(?:[ \t]+(?:on|at|as of)[ \t]+(?:\d{4}-\d{2}-\d{2}|the same date))?[ \t]*",
+    r"(?:\*{1,3}|_{1,3})?(?:[ \t]+(?:open|close|high|low))?"
+    r"(?:[ \t]+(?:on|at|as of)[ \t]+(?:\d{4}-\d{2}-\d{2}|the same date))?[ \t]*",
     re.I,
 )
-_RANGE_SEPARATOR = re.compile(r"[ \t]*[–—~][ \t]*")
+_RANGE_SEPARATOR = re.compile(r"[ \t]*(?:[–—~]|\bvs\.?|versus)[ \t]*", re.I)
 _FIELD_PAIR_SEPARATOR = re.compile(r"[ \t]*[–—~/][ \t]*")
 _PROPOSED_ROLE = re.compile(r"\{figure:role=proposed\}")
 _FIELD = re.compile(r"\{(E[0-9]+):([^{}\r\n]+)\}")
+_FIELD_GROUP = re.compile(r"\{E[0-9]+:[^{}\r\n]+\}")
+_FIELD_GROUP_SEPARATOR = re.compile(r";[ \t]+(?=E[0-9]+:)")
 _HEADING = re.compile(r" {0,3}#{1,6}[ \t]+(.+?)\s*#*\s*$")
 _GAP_HEADINGS = {"evidence gaps", "data gaps", "证据缺口", "数据缺口", "未完成项"}
 _NO_GAPS = {"none", "no gaps", "n/a", "无", "无缺口"}
@@ -39,6 +43,9 @@ _COUNT = re.compile(
     re.I,
 )
 _COUNT_TOTAL = re.compile(r"\b(?:total|all)\b|总计|全部|共计", re.I)
+_LIST_START = re.compile(r"^[ \t]*(?:[-*+]|\d+[.)、])[ \t]+")
+_TABLE_ROW = re.compile(r"^ {0,3}\|")
+_SENTENCE_END = re.compile(r"[。！？]|[.!?](?=[ \t\n]|$)")
 _BACKTEST_UNITS = dict.fromkeys(_RATE_METRICS, "ratio")
 
 
@@ -52,6 +59,7 @@ class FigureCheck:
         removed: Whether an unsupported backtest figure was removed.
         role: Verification outcome or proposed designation.
         operands: Verified evidence fields that support a derivation.
+        start: Offset in the source Markdown block.
     """
 
     display: str
@@ -59,6 +67,7 @@ class FigureCheck:
     removed: bool = False
     role: str = "unverified"
     operands: tuple[str, ...] = ()
+    start: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,10 +162,52 @@ def _blocks(text: str) -> Iterator[str]:
         yield "\n".join(block)
 
 
+def _units(markdown: str, masked: str) -> list[tuple[int, int, bool]]:
+    """Return spans of table rows, list items and prose sentences."""
+    spans = []
+    offset = prose_start = 0
+    in_list = False
+
+    def sentences(start, end):
+        for match in _SENTENCE_END.finditer(masked, start, end):
+            # Citations immediately after terminal punctuation belong to
+            # the preceding sentence. Skip whitespace hidden by masking.
+            stop = match.end()
+            while stop < end and masked[stop].isspace():
+                stop += 1
+            if stop > start:
+                spans.append((start, stop, True))
+            start = stop
+        if start < end:
+            spans.append((start, end, True))
+
+    for line in markdown.splitlines(keepends=True):
+        if _TABLE_ROW.match(line) or _LIST_START.match(line):
+            if prose_start < offset:
+                if in_list:
+                    spans.append((prose_start, offset, False))
+                else:
+                    sentences(prose_start, offset)
+            if _TABLE_ROW.match(line):
+                spans.append((offset, offset + len(line), False))
+                prose_start = offset + len(line)
+                in_list = False
+            else:
+                prose_start = offset
+                in_list = True
+        offset += len(line)
+    if prose_start < offset:
+        if in_list:
+            spans.append((prose_start, offset, False))
+        else:
+            sentences(prose_start, offset)
+    return spans
+
+
 def _paths(value: object, path: tuple[str | int, ...] = ()) -> Iterator[tuple[tuple[str | int, ...], object]]:
     if isinstance(value, Mapping):
         for key, item in value.items():
-            if not key.startswith("_") and key not in {"paging", "pagination", "provenance"}:
+            if _visible_field(key, root=not path) and key not in {"paging", "pagination", "provenance"}:
                 yield from _paths(item, (*path, key))
     elif isinstance(value, (tuple, list)):
         yield path, value
@@ -177,7 +228,13 @@ def _show_path(path: tuple[str | int, ...]) -> str:
 
 
 def _record_value(record: EvidenceRecord) -> Mapping | tuple:
-    if isinstance(record.value, (Mapping, tuple)):
+    if isinstance(record.value, Mapping):
+        if "_summary" in record.value and not (
+            record.kind is EvidenceKind.OBSERVATION and record.source == "get_market_data"
+        ):
+            return {key: item for key, item in record.value.items() if key != "_summary"}
+        return record.value
+    if isinstance(record.value, tuple):
         return record.value
     return {record.field or "value": record.value}
 
@@ -232,19 +289,31 @@ def _bindings(text, figure, candidates, marker, *, metric, is_backtest, presente
             ):
                 field = _show_path(path)
                 inferred_unit = None
-                if figure.unit is None and path and path[-1] in _PRICE_FIELDS:
+                if figure.unit in {None, "dollar", "yen_yuan"} and path and path[-1] in _PRICE_FIELDS:
                     observed = _evidence_figure(root, record.unit or record.currency, path)
                     inferred_unit = _unit(observed.unit) if observed else None
                 yield f"{short_id}:{'len(' + field + ')' if isinstance(raw, (list, tuple)) else field}", (
-                    figure.unit or inferred_unit
-                )
+                    inferred_unit if figure.unit in {None, "dollar", "yen_yuan"} else figure.unit
+                ) or figure.unit
 
 
 def _citation_ids(match: re.Match[str]) -> list[str]:
     return re.split(r",\s*", match[1] or match[2])
 
 
+def _expand_fields(markdown: str) -> str:
+    # Adjacent explicit field citations sometimes share one brace pair.
+    # Preserve source offsets used by the report and the replay harness.
+    return _FIELD_GROUP.sub(
+        lambda group: _FIELD_GROUP_SEPARATOR.sub(
+            lambda separator: "}" + " " * (len(separator[0]) - 2) + "{", group[0],
+        ),
+        markdown,
+    )
+
+
 def _mask_references(markdown: str) -> str:
+    markdown = _expand_fields(markdown)
     for pattern in (_FIELD, _CITATION, _PROPOSED_ROLE):
         markdown = pattern.sub(lambda match: " " * len(match[0]), markdown)
     return markdown
@@ -266,7 +335,7 @@ def _price_ranges(evidence):
 
 def _measurement(text, figure, ranges, candidates):
     raw = text[figure.start:figure.end]
-    if figure.unit is not None or "." in raw:
+    if figure.unit is not None or "." in raw or "," in raw:
         return True
     line_start = text.rfind("\n", 0, figure.start) + 1
     line_end = text.find("\n", figure.end)
@@ -319,39 +388,76 @@ def _same_dimension(left: _Figure, right: _Figure) -> bool:
     return left.unit == right.unit or left.unit in _RATE_SCALES and right.unit in _RATE_SCALES
 
 
-def _arithmetic(claim: _Figure, left: _Figure, right: _Figure, operation: str) -> bool:
-    if not _same_dimension(left, right):
-        return False
+def _arithmetic(claim: _Figure, left: _Figure, right: _Figure, operation: str) -> _Figure | None:
     value, first, second = (item.number.scaleb(_RATE_SCALES.get(item.unit, 0)) for item in (claim, left, right))
     tolerance = claim.tolerance.scaleb(_RATE_SCALES.get(claim.unit, 0))
-    if operation in {"difference", "sum"}:
-        if claim.unit is not None and not _same_dimension(claim, left):
-            return False
-        result = first - second if operation == "difference" else first + second
+    compatible = _same_dimension(left, right)
+    first_scalar = left.unit is None or left.unit in _RATE_SCALES
+    second_scalar = right.unit is None or right.unit in _RATE_SCALES
+    target_unit = left.unit
+    if operation in {"difference", "sum", "gap"}:
+        if not compatible:
+            return None
+        result = first + second if operation == "sum" else first - second
+        if operation == "gap":
+            result = abs(result)
+    elif operation == "product":
+        if not (first_scalar or second_scalar):
+            return None
+        target_unit = right.unit if first_scalar else left.unit
+        if first_scalar and second_scalar:
+            target_unit = "ratio"
+        result = first * second
     else:
-        if not second or (claim.unit is not None and claim.unit not in _RATE_SCALES):
-            return False
+        if not second or not (compatible or second_scalar):
+            return None
+        target_unit = "ratio" if compatible or first_scalar else left.unit
         result = first / second
         if operation == "change":
-            if claim.unit not in _RATE_SCALES:
-                return False
+            if not compatible or claim.unit not in _RATE_SCALES:
+                return None
             result -= 1
-    return result.is_signed() == value.is_signed() and abs(result - value) <= tolerance
+    if claim.unit is not None and claim.unit != target_unit and not (
+        claim.unit in _RATE_SCALES and target_unit in _RATE_SCALES
+    ):
+        return None
+    if result.is_signed() == value.is_signed() and abs(result - value) <= tolerance:
+        return replace(claim, unit=claim.unit or target_unit)
+    return None
 
 
-_EXPRESSION_OPERATORS = {"+": "sum", "-": "difference", "−": "difference", "/": "ratio", "÷": "ratio"}
+_EXPRESSION_OPERATORS = {
+    "+": "sum", "-": "difference", "−": "difference", "/": "ratio", "÷": "ratio",
+    "×": "product", "*": "product",
+}
 _RESULT_SEPARATOR = re.compile(r"[ \t*]*[=(:][ \t*]*")
 _CHANGE_SUFFIX = re.compile(r"[^\S\n]*[) ]*[-−][^\S\n]*1[^\S\n]*\)?[^\S\n]*=[^\S\n]*")
+_MOVE_SEPARATOR = re.compile(
+    r"(?:[ \t*]*[→]|[ \t*]*(?:on[ \t]+\d{4}-\d{2}-\d{2}[ \t]+)?(?:to|至|到))[ \t*]*", re.I,
+)
+_MOVE_FROM = re.compile(r"[ \t)*]*(?:\bfrom[ \t*]+|从[ \t*]*)", re.I)
+_MOVE_RESULT = re.compile(
+    r"[ \t*]*(?:over (?:the|this) (?:window|period)[ \t*]*)?(?:[=:,(（]|\bby\b)?[ \t*]*",
+    re.I,
+)
+_COMPARED_BASE = re.compile(
+    r"[ \t*]*(?:on[ \t]+\d{4}-\d{2}-\d{2}[ \t]+)?(?:against|vs\.?|versus)[ \t*]*", re.I,
+)
+_COMPARED_RESULT = re.compile(r"[ \t*]*[(（]?[ \t*]*")
+_GAP_LEAD = re.compile(r"[ \t*]*[—–:,][ \t*]*(?:an?[ \t]+)?", re.I)
+_GAP_LABEL = re.compile(r"[ \t*]*(?:\([+−-]?\d+(?:\.\d+)?\s*%\)\s*)?difference\b", re.I)
+_REPEATED_RESULT = re.compile(r"[ \t*]*[;；][ \t*]*")
+_NEXT_OPERATOR = re.compile(r"[ \t*]*[/÷×+−-][ \t*]*\(?[+−-]?(?:\d|\.)")
 _BASE_SEPARATOR = re.compile(r"[^\S\n]*\)[^\S\n]*[/÷][^\S\n]*")
 
 
-def _formula_matches(text, claim, left, right, following):
+def _formula_result(text, claim, left, right, following):
     if left.start <= claim.start < right.end:
-        return False
+        return None
     separator = text[left.end:right.start].strip()
     operation = _EXPRESSION_OPERATORS.get(separator)
     if operation is None:
-        return False
+        return None
     if right.end < claim.start:
         tail = text[right.end:claim.start]
         if operation == "ratio" and _CHANGE_SUFFIX.fullmatch(tail):
@@ -359,37 +465,47 @@ def _formula_matches(text, claim, left, right, following):
         if operation == "difference" and following is not None and following.end < claim.start:
             if (_BASE_SEPARATOR.fullmatch(text[right.end:following.start])
                     and _RESULT_SEPARATOR.fullmatch(text[following.end:claim.start])):
-                return following.number == right.number and _same_dimension(following, right) and (
-                    _arithmetic(claim, left, right, "change")
-                )
-        return bool(_RESULT_SEPARATOR.fullmatch(tail)) and _arithmetic(claim, left, right, operation)
-    return bool(_RESULT_SEPARATOR.fullmatch(text[claim.end:left.start])) and _arithmetic(claim, left, right, operation)
+                if following.number == right.number and _same_dimension(following, right):
+                    return _arithmetic(claim, left, right, "change")
+        if _RESULT_SEPARATOR.fullmatch(tail):
+            return _arithmetic(claim, left, right, operation)
+    elif _RESULT_SEPARATOR.fullmatch(text[claim.end:left.start]):
+        return _arithmetic(claim, left, right, operation)
+    return None
 
 
 def _derivation(text, claim, operands):
     # Ordered, independently verified operands in this block bound each
     # expression. No search against unrelated combinations from the ledger.
     for index, ((left, first), (right, second)) in enumerate(zip(operands, operands[1:])):
-        if first == second:
-            continue
         following = operands[index + 2][0] if index + 2 < len(operands) else None
-        if _formula_matches(text, claim, left, right, following):
-            return first, second
-        separator = text[left.end:right.start].strip().casefold()
-        if separator == "→" or (
-            separator in {"to", "至", "到"}
-            and re.search(r"(?:\bfrom[ \t]+|从[ \t]*)$", text[:left.start], re.I)
+        if result := _formula_result(text, claim, left, right, following):
+            return result, tuple(dict.fromkeys((*first, *second)))
+        separator = text[left.end:right.start]
+        if claim.end <= left.start and _COMPARED_RESULT.fullmatch(text[claim.end:left.start]):
+            if _COMPARED_BASE.fullmatch(separator):
+                if result := _arithmetic(claim, left, right, "change"):
+                    return result, tuple(dict.fromkeys((*first, *second)))
+        if right.end <= claim.start and _GAP_LEAD.fullmatch(text[right.end:claim.start]):
+            if _GAP_LABEL.match(text, claim.end):
+                if result := _arithmetic(claim, left, right, "gap"):
+                    return result, tuple(dict.fromkeys((*first, *second)))
+        if _MOVE_SEPARATOR.fullmatch(separator) and (
+            "→" in separator or re.search(r"(?:\bfrom[ \t*]+|从[ \t*]*)$", text[:left.start], re.I)
         ):
-            region = text[min(claim.start, left.start):max(claim.end, right.end)]
-            if "\n" not in region and _arithmetic(claim, right, left, "change"):
-                return second, first
-    return ()
+            after_move = right.end <= claim.start and _MOVE_RESULT.fullmatch(text[right.end:claim.start])
+            before_move = claim.end <= left.start and _MOVE_FROM.fullmatch(text[claim.end:left.start])
+            if after_move or before_move:
+                if result := _arithmetic(claim, right, left, "change"):
+                    return result, tuple(dict.fromkeys((*second, *first)))
+    return None
 
 
 def _paragraph(
     markdown: str, evidence: Mapping[str, EvidenceRecord], *,
     backtest, presented, price_ranges, decision: bool = False,
 ) -> MarkdownParagraph:
+    markdown = _expand_fields(markdown)
     inline = tuple(_FIELD.finditer(markdown))
     citations = tuple(_CITATION.finditer(markdown))
     ids = tuple(dict.fromkeys(key for marker in citations for key in _citation_ids(marker)))
@@ -399,44 +515,67 @@ def _paragraph(
     declarations = tuple(_PROPOSED_ROLE.finditer(markdown))
     edits = [(match.start(), match.end(), "") for match in (*inline, *declarations)]
     fields = []
-    operands = []
+    operands = {}
     pending = []
     for match in citations:
         keys = [key for key in _citation_ids(match) if key in visible]
-        if match[2] or len(keys) != 1 or len(_citation_ids(match)) != 1:
+        if match[2] or len(keys) != len(_citation_ids(match)):
             edits.append((match.start(), match.end(), " ".join(f"[{key}]" for key in keys)))
     figures = []
     used_fields = set()
     detected = tuple(_displayed_figures(masked))
     attached, paired = _attached_fields(markdown, detected, inline)
     proposals, _ = _attached_fields(markdown, detected, declarations)
-    attached_starts = {marker.start() for marker in attached.values()}
-    floating_fields = [marker for marker in inline if marker.start() not in attached_starts]
     edits.extend((start, end, " ") for start, end in paired)
+    spans = _units(markdown, masked)
+    starts = [start for start, _, _ in spans]
+    refs = sorted((*citations, *inline), key=lambda match: match.start())
+
+    def unit_refs(start, end, prose):
+        local = [match for match in refs if start <= match.start() < end]
+        return local or (
+            [match for match in refs if spans[bisect_right(starts, match.start()) - 1][2]]
+            if prose else []
+        )
+
+    def sources(refs):
+        cited_ids = []
+        named_fields = {}
+        for ref in refs:
+            if ref.re is _CITATION:
+                cited_ids.extend(_citation_ids(ref))
+            elif ref[1] in evidence:
+                named_fields.setdefault(ref[1], []).append(ref[2].strip())
+        for key, names in named_fields.items():
+            root = _record_value(evidence[key])
+            paths = (_record_path(root, name) for name in names)
+            # A field-anchored number is still checked against its own
+            # field. A valid reference also cites the record for the unit.
+            if all(
+                path and _delivered(key, path, presented)
+                and _value_at(root, path, missing=_MISSING) is not _MISSING
+                for path in paths
+            ):
+                cited_ids.append(key)
+        return cited_ids, {key: names for key, names in named_fields.items() if key not in cited_ids}
+
+    scopes = [sources(unit_refs(*span)) for span in spans]
     for figure in detected:
+        unit_index = bisect_right(starts, figure.start) - 1
+        unit_start, unit_end, _ = spans[unit_index]
+        unit_masked = masked[unit_start:unit_end]
+        local_figure = replace(figure, start=figure.start - unit_start, end=figure.end - unit_start)
         marker = attached.get(figure.start)
-        row_start = markdown.rfind("\n", 0, figure.start) + 1
-        row_end = markdown.find("\n", figure.end)
-        row_ids = [
-            key for match in citations if row_start <= match.start() and (row_end < 0 or match.end() <= row_end)
-            for key in _citation_ids(match)
-        ]
-        line = markdown[row_start:row_end if row_end >= 0 else len(markdown)]
-        if line.lstrip().startswith("|"):
-            cell_start = markdown.rfind("|", row_start, figure.start) + 1
-            cell_end = line.find("|", figure.end - row_start)
-            cell_end = row_start + (len(line) if cell_end < 0 else cell_end)
-            cell_ids = [key for match in citations if cell_start <= match.start() and match.end() <= cell_end
-                        for key in _citation_ids(match)]
-            candidate_ids = cell_ids or row_ids
-        else:
-            candidate_ids = row_ids or ids
-        row_fields = {}
-        for field in floating_fields:
-            if row_start <= field.start() and (row_end < 0 or field.end() <= row_end) and field[1] in evidence:
-                row_fields.setdefault(field[1], []).append(field[2].strip())
-        candidates = {key: visible[key] for key in candidate_ids if key in visible}
-        candidates.update((key, evidence[key]) for key in row_fields)
+        row_ids, row_fields = scopes[unit_index]
+        preferred = ()
+        if _TABLE_ROW.match(unit_masked):
+            cell_start = markdown.rfind("|", unit_start, figure.start) + 1
+            cell_end = markdown.find("|", figure.end, unit_end)
+            preferred = tuple(
+                key for ref in citations if cell_start <= ref.start() < cell_end
+                for key in _citation_ids(ref)
+            )
+        candidates = {key: evidence[key] for key in (*preferred, *row_ids, *row_fields) if key in evidence}
         field_ref = None
         if marker:
             used_fields.add(marker.start())
@@ -449,15 +588,16 @@ def _paragraph(
         if not (is_backtest or declared or decision or _measurement(masked, figure, price_ranges, candidates)):
             continue
         if declared:
-            figures.append(FigureCheck(markdown[figure.start:figure.end], role="proposed"))
+            figures.append(FigureCheck(markdown[figure.start:figure.end], role="proposed", start=figure.start))
             continue
         try:
-            matches = iter(_bindings(
-                masked, figure, candidates, field_ref, metric=backtest.get(figure.start),
-                is_backtest=is_backtest, presented=presented, row_fields=row_fields,
-            ))
+            matches = _bindings(
+                unit_masked, local_figure, candidates, field_ref, metric=backtest.get(figure.start),
+                is_backtest=is_backtest, presented=presented,
+                row_fields=row_fields,
+            )
             match = next(matches, None)
-            if next(matches, None) is not None:
+            if is_backtest and next(matches, None) is not None:
                 match = None
         except (DecimalException, ValueError, RecursionError):
             match = None
@@ -465,29 +605,64 @@ def _paragraph(
         if reference:
             key, field = reference.split(":", 1)
             fields.append((key, field))
-            operands.append((replace(figure, unit=unit), reference))
+            operands.setdefault(unit_index, []).append((replace(local_figure, unit=unit), (reference,)))
         elif marker is None and not is_backtest:
-            pending.append((len(figures), figure))
+            pending.append((len(figures), local_figure, unit_index))
         removed = is_backtest and reference is None
         if removed:
             edits.append((figure.start, figure.end, ""))
         if reference and marker:
             key = marker[1]
             visible[key] = evidence[key]
-            replacement = "" if key in row_ids else f"[{key}]"
+            replacement = f"[{key}]"
             edits.append((marker.start(), marker.end(), replacement))
         figures.append(FigureCheck(
             markdown[figure.start:figure.end], reference, removed,
-            "verified" if reference else "unverified",
+            "verified" if reference else "unverified", start=figure.start,
         ))
 
-    for index, figure in pending:
+    for marker in inline:
+        key = marker[1]
+        if marker.start() in used_fields or key not in evidence or not _eligible(evidence[key]):
+            continue
+        record = evidence[key]
+        root = _record_value(record)
+        path = _record_path(root, marker[2].strip())
+        if not path or not _delivered(key, path, presented):
+            continue
+        observed = _evidence_figure(root, record.unit or record.currency, path)
+        if observed is not None:
+            unit_index = bisect_right(starts, marker.start()) - 1
+            start = starts[unit_index]
+            operands.setdefault(unit_index, []).append((
+                _Figure(observed.number, Decimal(0), _unit(observed.unit), marker.start() - start, marker.end() - start),
+                (f"{key}:{_show_path(path)}",),
+            ))
+
+    derived = {}
+    for index, figure, unit_index in pending:
+        start, end, _ = spans[unit_index]
+        unit_text = masked[start:end]
+        local_operands = operands.setdefault(unit_index, [])
+        prior = derived.get(unit_index)
+        binding = None
         try:
-            sources = _derivation(masked, figure, operands)
+            binding = _derivation(unit_text, figure, sorted(local_operands, key=lambda entry: entry[0].start))
+            if not binding and prior is not None:
+                value, sources = prior
+                if (
+                    _REPEATED_RESULT.fullmatch(unit_text[value.end:figure.start])
+                    and _NEXT_OPERATOR.match(unit_text, figure.end)
+                    and (figure.unit is None or _same_dimension(figure, value))
+                    and figure.number == value.number and figure.number.is_signed() == value.number.is_signed()
+                ):
+                    binding = replace(figure, unit=figure.unit or value.unit), sources
         except DecimalException:
-            sources = ()
-        if sources:
-            figures[index] = replace(figures[index], role="derived-verified", operands=sources)
+            pass
+        if binding:
+            derived[unit_index] = binding
+            local_operands.append(binding)
+            figures[index] = replace(figures[index], role="derived-verified", operands=binding[1])
         elif decision:
             figures[index] = replace(figures[index], role="proposed")
 
@@ -531,21 +706,36 @@ def verify_markdown(
     Returns:
         Checked paragraphs with their figure roles.
     """
-    paragraphs = []
-    in_gaps = has_gaps = False
     if presented is not None:
         evidence = {key: record for key, record in evidence.items() if presented.get(key)}
+    price_ranges = _price_ranges(evidence)
+    paragraphs = []
+    has_gaps = False
+    for block, backtest, decision, in_gaps in _report_layout(tuple(_blocks(text)), decision_sections):
+        if in_gaps:
+            has_gaps |= any(
+                line.strip(" -*.。").casefold() not in _NO_GAPS
+                for line in block.splitlines() if line.strip()
+            )
+        paragraphs.append(_paragraph(
+            block, evidence, backtest=backtest, presented=presented, price_ranges=price_ranges, decision=decision,
+        ))
+    return MarkdownOutput(tuple(paragraphs), has_gaps)
+
+
+def _report_layout(blocks, decision_sections):
+    """Resolve report headings and backtest context for each block."""
     decisions = {heading.casefold() for heading in decision_sections}
-    blocks = tuple(_blocks(text))
     decision_depth = None
+    in_gaps = False
     masked = "\n\n".join(_mask_references(block) for block in blocks)
     backtest = {start: metric for start, _, metric, _ in _backtest_figures(masked, report=True)}
-    price_ranges = _price_ranges(evidence)
     offset = 0
     for block in blocks:
         start = offset
         offset += len(block) + 2
-        if match := _HEADING.fullmatch(block):
+        match = _HEADING.fullmatch(block)
+        if match:
             heading = match[1].casefold()
             depth = len(block.lstrip()) - len(block.lstrip().lstrip("#"))
             if heading in decisions:
@@ -553,17 +743,8 @@ def verify_markdown(
             elif decision_depth is not None and depth <= decision_depth:
                 decision_depth = None
             in_gaps = heading in _GAP_HEADINGS
-        elif in_gaps:
-            has_gaps |= any(
-                line.strip(" -*.。").casefold() not in _NO_GAPS
-                for line in block.splitlines() if line.strip()
-            )
         local = {position - start: field for position, field in backtest.items() if start <= position < offset}
-        paragraphs.append(_paragraph(
-            block, evidence, backtest=local, presented=presented, price_ranges=price_ranges,
-            decision=decision_depth is not None and not _HEADING.fullmatch(block),
-        ))
-    return MarkdownOutput(tuple(paragraphs), has_gaps)
+        yield block, local, decision_depth is not None and match is None, in_gaps and match is None
 
 
 def _safe_paragraph(text: str) -> str:

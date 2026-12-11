@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal, DecimalException
 from functools import lru_cache
@@ -29,7 +29,8 @@ _MARK = "|".join(
 _MONEY = rf"(?:{_MARK}|(?:{_ISO})(?![A-Za-z]))"
 _MAGNITUDES = {
     "k": 3, "m": 6, "b": 9, "t": 12, "千": 3, "万": 4, "亿": 8,
-    "thousand": 3, "million": 6, "billion": 9, "trillion": 12, "mn": 6, "bn": 9,
+    "thousand": 3, "million": 6, "billion": 9, "trillion": 12, "mn": 6, "bn": 9, "tn": 12,
+    "百万": 6, "十亿": 9, "万亿": 12,
 }
 _RATE_SCALES = {
     "%": -2, "％": -2, "percent": -2, "percentage": -2, "pct": -2,
@@ -54,6 +55,7 @@ _REPORT_NUMBER = re.compile(
     r"(?P<closing>[)）])?(?![\d])",
     re.IGNORECASE,
 )
+_RATIO_SUFFIX = re.compile(r":1(?![\d:.])")
 _CALENDAR = re.compile(
     r"(?<![A-Za-z0-9_.$€£¥￥+−-])(?:"
     r"(?P<year>\d{4})(?P<sep>[-/.])(?P<month>\d{1,2})(?P=sep)(?P<day>\d{1,2})"
@@ -73,9 +75,20 @@ _HEADING_OUTLINE = re.compile(r"(?m)^ {0,3}#{1,6}[ \t]+\d+(?:\.\d+)+[.)]?[ \t]+"
 _OBSERVATION_DATES = ("trade_date", "date", "timestamp", "observed_at", "as_of", "period_end")
 _SYMBOL = re.compile(r"\^?[A-Z][A-Z0-9]*(?:[.-][A-Z0-9]+)*")
 _ISO_DATE = re.compile(r"(?<![0-9])\d{4}-\d{2}-\d{2}(?![0-9])")
+_DATED_FIELD_AFTER = re.compile(
+    r"[, \t]*(?:(?:which is|actually is|is) (?:in fact )?)?(?:the )?(\d{4}-\d{2}-\d{2})"
+    r" (?:open|close|high|low|volume)\b", re.I,
+)
+_ARITHMETIC_AFTER = re.compile(r"[ \t*]*[+−×÷*/-][ \t*]+[+−-]?(?:\d|\.)")
 _EXCLUDED_METADATA = frozenset({
-    "row_count", "rows", "total_rows", "returned", "returned_rows", "page", "pages",
+    "row_count", "rows", "total_rows", "returned", "returned_rows", "source_rows", "page", "pages",
     "limit", "offset", "sample_size", "requested_rows", "rank", "revision",
+    "year", "fiscal_year", "calendaryear", "calendar_year", "fiscalyear", "fiscalquarter",
+    "fiscal_quarter", "month", "quarter",
+})
+_COUNT_FIELDS = frozenset({
+    "volume", "volume_sum", "open_interest", "openinterest", "trade_count", "shares", "shares_outstanding",
+    "weightedaveragenumberofdilutedsharesoutstanding", "weightedaveragenumberofsharesoutstandingbasic",
 })
 _FIELD_REF = re.compile(r"(?m)^ref:[ \t]+([^\s]+?)::([^\r\n]+)\r?$")
 _PATH_KEY = r"[^.\[\]\s]+"
@@ -150,7 +163,10 @@ def _displayed_figures(text: str) -> Iterator[_Figure]:
             if len(raw) == 4 or _valid_date(int(raw[:4]), int(raw[4:6]), int(raw[6:])):
                 continue
         try:
-            yield _figure(match)
+            figure = _figure(match)
+            if figure.unit is None and _RATIO_SUFFIX.match(shaped, figure.end):
+                figure = replace(figure, unit="ratio")
+            yield figure
         except DecimalException:
             continue
 
@@ -168,24 +184,30 @@ def _exact_path(path: str) -> tuple[str | int, ...]:
         return ()
 
 
-def _path_candidates(value: object, parts: tuple) -> Iterator[tuple]:
+def _visible_field(key: str, *, root: bool = False) -> bool:
+    # Desk projects this one tool-authored metadata object as evidence only
+    # for eligible market observations.
+    return (root and key == "_summary") or not key.startswith("_")
+
+
+def _path_candidates(value: object, parts: tuple, *, root: bool = True) -> Iterator[tuple]:
     if not parts:
         yield ()
         return
     first = parts[0]
     if isinstance(value, (list, tuple)) and isinstance(first, int) and 0 <= first < len(value):
-        for tail in _path_candidates(value[first], parts[1:]):
+        for tail in _path_candidates(value[first], parts[1:], root=False):
             yield first, *tail
     if not isinstance(value, Mapping):
         return
     keys = []
     for index, part in enumerate(parts, 1):
-        if not isinstance(part, str) or part.startswith("_"):
+        if not isinstance(part, str) or not _visible_field(part, root=root and index == 1):
             break
         keys.append(part)
         key = ".".join(keys)
         if key in value:
-            for tail in _path_candidates(value[key], parts[index:]):
+            for tail in _path_candidates(value[key], parts[index:], root=False):
                 yield key, *tail
 
 
@@ -203,6 +225,8 @@ def _unit(value: str | None) -> str | None:
     if not value:
         return None
     value = value.strip()
+    if per_share := re.fullmatch(rf"({_ISO})(?:\s*/\s*|\s+per\s+)shares?", value, re.I):
+        value = per_share[1]
     return _CURRENCIES.get(value.upper(), value.casefold())
 
 
@@ -222,7 +246,7 @@ def _matches_display(displayed: _Figure, observed: Decimal, unit: str | None) ->
                 or shown == "yen_yuan" and unit in {"jpy", "cny", "cnh"}
             ):
                 return False
-        return number.is_signed() == observed.is_signed() and abs(observed - number) < tolerance
+        return number.is_signed() == observed.is_signed() and abs(observed - number) <= tolerance
     except DecimalException:
         return False
 
@@ -293,8 +317,8 @@ def _evidence_figure(
     price_units: Mapping[str, str] | None = None, field_units: Mapping[str, str] | None = None,
 ) -> _EvidenceFigure | None:
     provenance = None
-    for key in path:
-        if isinstance(value, Mapping) and isinstance(key, str) and key in value and not key.startswith("_"):
+    for index, key in enumerate(path):
+        if isinstance(value, Mapping) and isinstance(key, str) and key in value and _visible_field(key, root=index == 0):
             unit = next((
                 item for name in ("quote_currency", "currency", "unit")
                 if isinstance((item := value.get(name)), str) and item.strip()
@@ -309,8 +333,17 @@ def _evidence_figure(
             item = value[key]
             if isinstance(item, (Mapping, list, tuple)):
                 subject = _subject_name(key) or subject
-            elif key in _EXCLUDED_METADATA:
+            elif key.casefold() in _EXCLUDED_METADATA:
                 return None
+            elif key.casefold() in _COUNT_FIELDS:
+                unit = "count"
+            if path[0] == "_summary":
+                if key in {"first_close", "last_close"}:
+                    observed_on = _observed_date(value.get(key.replace("close", "time")))
+                    if isinstance(details := value.get("provenance"), Mapping):
+                        unit = details.get("quote_currency") or unit
+                elif key == "first_to_last_close_change_pct":
+                    unit = "percent"
             units = value.get("_units")
             if isinstance(units, Mapping) and isinstance(field_unit := units.get(key), str):
                 unit = field_unit
@@ -343,10 +376,14 @@ def _matching_evidence(text: str, figure: _Figure, evidence: _EvidenceFigure) ->
     symbols = list(_CANONICAL_SYMBOL_RE.finditer(preceding))
     before = list(_ISO_DATE.finditer(preceding))
     after = _ISO_DATE.search(following) if re.match(r"\s+(?:on|at|as of)\b", following, re.I) else None
+    dated_field = _DATED_FIELD_AFTER.match(text, figure.end)
+    opens_formula = text[figure.start] in "(（" and _ARITHMETIC_AFTER.match(text, figure.end)
     # A price described as the starting point of a move can precede the
     # date attached to the destination price earlier in the clause.
-    prior_date = before[-1][0] if before and not re.search(r"\bfrom\s+$", preceding, re.I) else None
-    observed_on = _observed_date(after[0] if after else prior_date)
+    prior_date = before[-1][0] if before and not (
+        opens_formula or re.search(r"\bfrom\s+$", preceding, re.I)
+    ) else None
+    observed_on = _observed_date(after[0] if after else dated_field[1] if dated_field else prior_date)
     return (
         (not symbols or evidence.subject == symbols[-1][0].upper())
         and (observed_on is None or evidence.observed_on == observed_on)
@@ -356,8 +393,8 @@ def _matching_evidence(text: str, figure: _Figure, evidence: _EvidenceFigure) ->
 
 
 def _value_at(value: object, path: tuple[str | int, ...], *, missing: object = None) -> object:
-    for key in path:
-        if isinstance(value, Mapping) and isinstance(key, str) and not key.startswith("_"):
+    for index, key in enumerate(path):
+        if isinstance(value, Mapping) and isinstance(key, str) and _visible_field(key, root=index == 0):
             value = value.get(key, missing)
         elif isinstance(value, (tuple, list)) and isinstance(key, int) and 0 <= key < len(value):
             value = value[key]

@@ -27,7 +27,7 @@ from .ledger import (
     FileEvidenceLedger, _atomic_write_json, _computation_binding, _digest, _json_value, _row_at_cutoff,
     evidence_content_hash,
 )
-from .figures import _exact_path, _record_path
+from .figures import _exact_path, _record_path, _value_at
 from .markdown import _record_value, _show_path
 
 _MARKER = "_desk_evidence"
@@ -356,16 +356,6 @@ class EvidenceCapture:
             }
 
 
-def _selected_field(value: object, path: tuple) -> object:
-    for part in path:
-        if isinstance(value, Mapping) and isinstance(part, str) and not part.startswith("_"):
-            value = value.get(part, _ABSENT)
-        elif isinstance(value, (tuple, list)) and isinstance(part, int) and 0 <= part < len(value):
-            value = value[part]
-        else:
-            return _ABSENT
-    return value
-
 
 class _ReadEvidenceTool(BaseTool):
     name = "read_evidence"
@@ -429,7 +419,7 @@ class _ReadEvidenceTool(BaseTool):
             root = _record_value(record)
             for name in paths:
                 path = _record_path(root, name)
-                found = _selected_field(root, path)
+                found = _value_at(root, path, missing=_ABSENT)
                 if found is not _ABSENT:
                     selected[name] = found
                     selected_paths.add(path)

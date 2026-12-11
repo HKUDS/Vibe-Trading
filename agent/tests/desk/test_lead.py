@@ -77,13 +77,15 @@ def sandbox(tmp_path, monkeypatch):
     return store
 
 
-def _provider(monkeypatch, script, *, models=None):
+def _provider(monkeypatch, script, *, models=None, options=None):
     class Client:
         def __init__(self, *, snapshot, **kwargs):
             assert snapshot.options.max_retries == 0
             assert snapshot.options.langchain_max_tokens > 0
             if models is not None:
                 models.append(snapshot.model)
+            if options is not None:
+                options.append(snapshot.options)
 
         def chat(self, messages, *, tools, timeout):
             return script(messages, tools or [])
@@ -288,7 +290,7 @@ def _admit(account, owner="lead", *, input_tokens=1, output_tokens=100_000, repo
     )
 
 
-def test_run_guard_charges_each_receipt_once_and_fails_closed_on_unknown_usage():
+def test_run_guard_charges_each_receipt_once_and_stops_at_the_ceiling():
     profile = replace(DEFAULT_BUDGET_PROFILE, report_reserve=Allocation(tokens=5_000))
     account = RunAccounting(lead.RunBudget(profile, actual_token_limit=10_000), ceiling=20_000)
     regular = _admit(account)
@@ -301,12 +303,50 @@ def test_run_guard_charges_each_receipt_once_and_fails_closed_on_unknown_usage()
     assert not _admit(account)
     report = _admit(account, report=True)
     assert report.output_tokens == 4_999
-    account.settle(report, None)
+    assert account.settle(report, None) == {"token_source": "unavailable", "charged_tokens": 5_000}
     assert account.usage()["unavailable_requests"] == 1
+    assert account.usage()["unknown_tokens"] == 5_000
+    assert account.usage()["total_tokens"] == 5_000
     assert account.phase() == "stopped"
     assert not _admit(account, report=True)
-    assert account.spent() == (5_000, 2)
+    assert account.spent() == (10_000, 2)
 
+
+def test_unknown_receipt_uses_only_its_reservation_and_research_continues():
+    profile = replace(DEFAULT_BUDGET_PROFILE, report_reserve=Allocation(tokens=100))
+    account = RunAccounting(lead.RunBudget(profile), ceiling=500)
+    first = _admit(account, input_tokens=30, output_tokens=20)
+    charge = account.settle(first, None)
+    assert charge == {"token_source": "unavailable", "charged_tokens": 50}
+    assert account.settle(first, None) == {}
+    assert account.phase() == "research"
+    assert account.spent() == (50, 1)
+    assert account.usage()["total_tokens"] == 0
+    assert account.usage()["request_ledger"][first.request_id]["status"] == "unknown"
+    next_request = _admit(account, input_tokens=100, output_tokens=400)
+    assert next_request.output_tokens == 250
+    assert account.settle(next_request, None, no_response=True)["charged_tokens"] == 0
+    assert account.reason is None
+
+
+
+def test_missing_research_receipt_still_delivers_a_report(sandbox, monkeypatch):
+    def script(messages, tools):
+        result = _tool_message(messages)
+        if messages[0]["content"].startswith("You are the lead"):
+            return _call("delegate", steps=["review"]) if result is None else _answer("The review finished.")
+        if result is None:
+            return replace(_call("get_stock_news"), usage_metadata=None)
+        return _answer("Observation received.")
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(_playbook(_step("review")), as_of=None, budget=lead.RunBudget())
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "complete"
+    assert view.report_markdown.startswith("The review finished.")
+    assert view.usage["unavailable_requests"] == 1
+    assert view.usage["charged_tokens"] == view.usage["total_tokens"] + view.usage["unknown_tokens"]
+    assert view.usage["stop_reason"] is None
 
 def test_child_reservations_admit_batch_atomically_and_hold_inflight_capacity():
     profile = replace(DEFAULT_BUDGET_PROFILE, report_reserve=Allocation(tokens=50))
@@ -478,7 +518,8 @@ def test_lead_input_not_fitting_research_switches_to_report_without_submitting_r
         assert "Write the final Markdown report" in messages[-1]["content"]
         return _answer("## Findings\n\nThe desk could prepare a report.")
 
-    _provider(monkeypatch, script)
+    options = []
+    _provider(monkeypatch, script, options=options)
     playbook = replace(_playbook(), goal="long topic " * 1_000)
     run_id = lead.start_desk_run(playbook, as_of=None, budget=lead.RunBudget(profile))
     view = _await_finish(sandbox, run_id)
@@ -486,6 +527,7 @@ def test_lead_input_not_fitting_research_switches_to_report_without_submitting_r
     assert view.usage["requests"] == 1
     assert next(iter(view.usage["request_ledger"].values()))["phase"] == "report"
     assert view.error == "Research budget reached; delivered with the protected report reserve"
+    assert [request.langchain_reasoning_effort for request in options] == ["low"]
 
 
 @pytest.mark.parametrize("ceiling", [1_000_000, 90_000], ids=["complete", "protected_report"])
@@ -1189,7 +1231,7 @@ def test_blind_retries_exclude_same_group_observations_and_allow_lead_data(sandb
     assert origins[ids["old"]]["generation"] == 1
 
 
-@pytest.mark.parametrize("state", ["pending", "running", "staged"])
+@pytest.mark.parametrize("state", ["pending", "running", "staged", "staged_partial", "finished"])
 def test_desk_recovers_orphaned_process_leases_and_preserves_known_usage(sandbox, monkeypatch, state):
     import os
     import subprocess
@@ -1221,9 +1263,15 @@ if state != "pending":
     account.settle(ticket, {"input_tokens": 13, "output_tokens": 7, "total_tokens": 20})
 if state == "running":
     assert account.begin_request(report=False, input_tokens=20, output_tokens=20)
-if state == "staged":
+if state.startswith("staged") or state == "finished":
     (directory / "lead-report.md").write_text("Verified report.")
-    (directory / "lead-result.json").write_text('{"status":"complete","summary":"Verified report."}')
+    (directory / "lead-result.json").write_text(json.dumps({
+        "status": "partial" if state == "staged_partial" else "complete",
+        "summary": "Verified report.", "missing_steps": [], "unverified_count": 5,
+        "proposed_count": 2, "derived_count": 3,
+        "citations": [{"start_line": 1, "end_line": 1, "references": {"E1": ["close"]}}],
+    }))
+if state == "finished":
     store.append_event(run.id, SwarmEvent(type="desk.finished", timestamp=lead._now(), data={
         "status": "complete", "run_status": "completed",
     }))
@@ -1239,14 +1287,25 @@ os._exit(0)
     events = started.read_events("orphan")
     assert [event.type for event in events] == ["desk.finished"]
     assert started.load_run("orphan").completed_at == events[-1].timestamp
-    assert view.status == {"pending": "failed", "running": "partial", "staged": "complete"}[state]
+    assert view.status == {
+        "pending": "failed", "running": "failed", "staged": "complete",
+        "staged_partial": "partial", "finished": "complete",
+    }[state]
     assert view.usage["total_tokens"] == (0 if state == "pending" else 20)
     assert view.usage["unavailable_requests"] == int(state == "running")
     assert not started.request_cancel("orphan")
     if state == "running":
         assert "charges may be unknown" in view.error
+        assert view.report_markdown is None
+        assert not (started.run_dir("orphan") / "lead-report.md").exists()
+        assert view.usage["charged_tokens"] == 60
+        assert view.usage["unknown_tokens"] == 40
         assert sorted(row["status"] for row in view.usage["request_ledger"].values()) == ["settled", "unknown"]
         assert view.usage["requests"] == 2
+    if state.startswith("staged") or state == "finished":
+        assert view.report_markdown == "Verified report."
+        assert (view.unverified_count, view.proposed_count, view.derived_count) == (5, 2, 3)
+        assert view.citations == ({"start_line": 1, "end_line": 1, "references": {"E1": ["close"]}},)
     started.recover_desk_runs()
     assert started.read_events("orphan") == events
 

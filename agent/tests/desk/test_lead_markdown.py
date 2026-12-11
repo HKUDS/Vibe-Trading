@@ -24,7 +24,7 @@ def _row(key, value, **kwargs):
     "text, expected",
     [
         ("Close was USD 42 [E1].", "E1:close"),
-        ("Close was USD 42 [E1] [E2].", None),
+        ("Close was USD 42 [E1] [E2].", "E1:close"),
         ("Close was USD 42 {E1:close} [E2].", "E1:close"),
         ("Close was USD 42 {E1:high} [E2].", None),
         ("Close was USD 42 [E9].", None),
@@ -35,7 +35,7 @@ def _row(key, value, **kwargs):
         ("NVDA.US close was HKD 42 [E1].", None),
     ],
 )
-def test_only_a_unique_same_paragraph_match_verifies(text, expected):
+def test_any_eligible_cited_value_can_verify(text, expected):
     evidence = {
         "E1": _row("E1", {"close": 42, "high": 45}),
         "E2": _row("E2", {"close": 42}),
@@ -356,3 +356,111 @@ def test_derived_tolerance_is_inclusive_at_half_the_last_digit(display, verified
     checked = verify_markdown(text, evidence)
     assert checked.derived_count == int(verified)
     assert checked.unverified_count == int(not verified)
+
+
+def test_rows_bullets_and_sentences_bound_citations_at_their_own_scope():
+    evidence = {"E1": _row("E1", {"close": 42.25}), "E2": _row("E2", {"close": 49.75})}
+    text = (
+        "Close was $42.25 [E1]. Other close was 42.25 USD [E2]. Close repeated at $42.25.\n\n"
+        "- USD 42.25 is the close.\n  The source is [E1].\n- USD 42.25 [E2].\n\n"
+        "| Close | Source |\n|---|---|\n| USD 42.25 | [E1] |\n| USD 42.25 | [E2] |"
+    )
+    checked = verify_markdown(text, evidence)
+    assert [[f.role for f in block.figures] for block in checked.paragraphs] == [
+        ["verified", "unverified", "verified"], ["verified", "unverified"], ["verified", "unverified"],
+    ]
+    assert all(block.text in text for block in checked.paragraphs)
+
+
+def test_calibrated_percent_change_requires_signed_rounding_and_keeps_sources():
+    evidence = {"E11": _row("E11", {"close": 669.12}), "E10": _row("E10", {"close": 779.09})}
+    text = "- SPY rose from 669.12 to 779.09 USD over the window = **+16.44%** [E11][E10]."
+    checked = verify_markdown(text, evidence)
+    part, = checked.paragraphs
+    assert part.text == text
+    assert [f.role for f in part.figures] == ["verified", "verified", "derived-verified"]
+    assert part.figures[-1].operands == ("E10:close", "E11:close")
+    for replacement in ("+16.43%", "+17.44%", "−16.44%"):
+        assert verify_markdown(text.replace("+16.44%", replacement), evidence).derived_count == 0
+    for wrong_base in ("642.36", "779.09"):
+        # E10's value belongs to the same unit, but it cannot support the stated change.
+        swapped = verify_markdown(text.replace("669.12", wrong_base), evidence)
+        assert swapped.derived_count == 0
+
+
+def test_arithmetic_product_requires_a_dimensionless_factor():
+    evidence = {"E1": _row("E1", {
+        "price": 12.5, "factor": 2.5, "_units": {"factor": "ratio", "price": "USD"},
+    })}
+    report = "12.50 USD {E1:price} × 250% {E1:factor} = 31.25 USD."
+    assert verify_markdown(report, evidence).derived_count == 1
+    assert verify_markdown(report.replace("31.25", "32.25"), evidence).derived_count == 0
+
+
+def test_formula_can_use_two_presented_fields_as_operands():
+    evidence = {"E1": _row("E1", {"high": 12.5, "low": 10})}
+    text = "The range is {E1:high} − {E1:low} = 2.50 USD."
+    assert verify_markdown(text, evidence, presented={"E1": {()}}).derived_count == 1
+    assert verify_markdown(text, evidence, presented={"E1": {("high",)}}).derived_count == 0
+    assert verify_markdown(text.replace("2.50", "2.34"), evidence).derived_count == 0
+
+
+def test_currency_claim_does_not_bind_to_trade_volume_or_fiscal_year():
+    evidence = {"E1": _row("E1", {"close": 42.25, "volume": 440_000, "FISCAL_YEAR": 2025})}
+    assert verify_markdown("Volume was 440,000 [E1].", evidence).unverified_count == 0
+    for text in ("The close was 440,000 USD [E1].", "The close was 2025.00 USD [E1]."):
+        assert verify_markdown(text, evidence).unverified_count == 1
+
+
+def test_repeated_derived_difference_can_anchor_a_local_return():
+    evidence = {"E1": _row("E1", {"high": 333.63, "low": 256.48})}
+    report = "- Spread: 333.63 − 256.48 = **+77.15 USD**; 77.15 / 256.48 = **+30.08%** {E1:high}{E1:low}."
+    checked = verify_markdown(report, evidence)
+    assert checked.derived_count == 3
+    assert checked.unverified_count == 0
+    assert verify_markdown(report.replace("; 77.15", "; 79.15"), evidence).derived_count == 1
+
+
+def test_presented_market_summary_fields_ground_only_their_own_date_and_unit():
+    summary = {"NVDA.US": {
+        "last_time": "2026-10-06T00:00:00", "last_close": 42.251,
+        "provenance": {"quote_currency": "USD"},
+    }}
+    evidence = {"E1": _row("E1", {"_summary": summary})}
+    claim = "42.25 USD on 2026-10-06 {E1:_summary.NVDA.US.last_close}."
+    assert verify_markdown(claim, evidence, presented={"E1": {("_summary", "NVDA.US")}}).unverified_count == 0
+    assert verify_markdown(claim.replace("10-06", "10-05"), evidence).unverified_count == 1
+    assert verify_markdown(claim.replace("USD", "EUR"), evidence).unverified_count == 1
+    assert verify_markdown(claim, evidence, presented={"E1": {("NVDA.US",)}}).unverified_count == 1
+    other_tool = {"E1": _row("E1", {"_summary": summary}, source="get_stock_news")}
+    assert verify_markdown(claim, other_tool).unverified_count == 1
+
+
+def test_grouped_field_citations_remain_in_the_formula_source():
+    evidence = {"E1": _row("E1", {"high": 12.5, "low": 10})}
+    text = "- 12.50 − 10.00 = 2.50 USD {E1:high; E1:low}."
+    block, = verify_markdown(text, evidence).paragraphs
+    assert block.figures[-1].role == "derived-verified"
+    assert block.figures[-1].operands == ("E1:high", "E1:low")
+    assert block.text.endswith("[E1][E1].")
+
+
+def test_referenced_observation_cannot_verify_a_relative_clause_with_the_wrong_date():
+    evidence = {"E1": _row("E1", {"NVDA.US": [{"date": "2026-10-05", "open": 332.81}]})}
+    text = "The desk read an open of 332.81 USD, which is in fact the 2025-10-05 open [E1]."
+    assert verify_markdown(text, evidence).unverified_count == 1
+    assert verify_markdown(text.replace("2025", "2026"), evidence).unverified_count == 0
+
+
+def test_close_label_keeps_the_explicit_marker_attached():
+    evidence = {"E1": _row("E1", {"close": 440.90, "high": 470.31})}
+    text = "Multiple today: 440.90 USD close {E1:close} [E1]."
+    assert verify_markdown(text, evidence).unverified_count == 0
+    assert verify_markdown(text.replace("440.90", "470.31"), evidence).unverified_count == 1
+
+
+def test_ratio_literal_requires_a_rate_field():
+    evidence = {"E1": _row("E1", {"close": 1.7, "ratio": 1.8, "_units": {"ratio": "ratio"}})}
+    text = "The measured ratio is 1.8:1 [E1]."
+    assert verify_markdown(text, evidence).unverified_count == 0
+    assert verify_markdown(text.replace("1.8", "1.7"), evidence).unverified_count == 1

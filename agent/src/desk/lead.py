@@ -795,11 +795,13 @@ class _LeadRun:
                       for key, pair in self.config["report_labels"].items()}
             try:
                 presented = self.capture.report_presentation()
+                raw_report = redact_text(report)
                 checked = verify_markdown(
-                    redact_text(report), self.capture.records(), presented=presented,
+                    raw_report, self.capture.records(), presented=presented,
                     decision_sections=self.playbook.decision_sections,
                 )
                 _atomic_write_json(self.directory / "lead-verification.json", {
+                    "raw_report": raw_report, "decision_sections": self.playbook.decision_sections,
                     "presented": {key: sorted(fields, key=repr) for key, fields in presented.items()},
                     "paragraphs": [asdict(block) for block in checked.paragraphs if block.unverified],
                 })

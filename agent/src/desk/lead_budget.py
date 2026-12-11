@@ -13,7 +13,9 @@ from uuid import uuid4
 
 from src.kernel.contracts import LLMResponse, LLMRuntimeSnapshot
 from src.product.tool_policy import ToolPolicy
+from src.providers.adapters.reasoning import _sends_top_level_reasoning_effort
 from src.providers.chat import ChatLLM
+from src.providers.registry import get_provider_capabilities
 from src.providers.response import ProviderStreamError
 from src.providers.settings import ProviderConfig
 from src.session.context_budget import estimate_tokens
@@ -123,11 +125,15 @@ class RunAccounting:
             owner: Lead or child attempt, or None to read the whole run.
 
         Returns:
-            Measured tokens and the count of settled requests.
+            Charged tokens and the count of settled requests.
         """
         with self._lock:
             totals = self._totals if owner is None else self._owners[owner]
-            return totals["total_tokens"], totals["requests"]
+            tokens = self._charged_tokens() if owner is None else totals["total_tokens"]
+            return tokens, totals["requests"]
+
+    def _charged_tokens(self) -> int:
+        return self._totals["total_tokens"] + self._totals["unknown_tokens"]
 
     def phase(self) -> str:
         """Check which requests are currently eligible.
@@ -139,7 +145,7 @@ class RunAccounting:
             return self._phase()
 
     def _phase(self) -> str:
-        spent = self._totals["total_tokens"]
+        spent = self._charged_tokens()
         if self._closed or self._reason is not None or spent >= self.ceiling:
             return "stopped"
         used_slots = self._totals["requests"] + len(self._pending)
@@ -199,7 +205,7 @@ class RunAccounting:
 
     def _available_research(self) -> int:
         pending = sum(request.tokens for request in self._pending.values() if request.owner == "lead")
-        return self.research_tokens - self._totals["total_tokens"] - sum(self._child_reserves.values()) - pending
+        return self.research_tokens - self._charged_tokens() - sum(self._child_reserves.values()) - pending
 
     def persist_to(self, write: Callable[[dict], None]) -> None:
         """Install the synchronous request journal writer before starting agents.
@@ -238,7 +244,7 @@ class RunAccounting:
             ):
                 return None
             pending = sum(request.tokens for request in self._pending.values())
-            available = self.ceiling - self._totals["total_tokens"] - pending
+            available = self.ceiling - self._charged_tokens() - pending
             if report:
                 available = min(available, self.report_tokens)
                 phase = "report"
@@ -299,7 +305,9 @@ class RunAccounting:
         """
         measured = _measured_usage(raw)
         source = "provider" if measured is not None else "no_response" if no_response else "unavailable"
-        tokens = measured["total_tokens"] if measured is not None else 0
+        tokens = measured["total_tokens"] if measured is not None else (
+            0 if no_response else request.tokens
+        )
         with self._lock:
             if self._pending.get(request.request_id) != request:
                 return {}
@@ -324,8 +332,8 @@ class RunAccounting:
                     self._reason = "Provider usage exceeded the Desk request reservation"
             elif not no_response:
                 self._totals["unavailable_requests"] += 1
-                self._reason = "Provider usage unavailable"
-            if self._totals["total_tokens"] >= self.ceiling:
+                self._totals["unknown_tokens"] += tokens
+            if self._charged_tokens() >= self.ceiling:
                 self._reason = "Desk run reached the actual token limit"
             receipt = {"token_source": source, "charged_tokens": tokens, **(measured or {})}
             self._receipts[request.request_id] = self._journal_entry(
@@ -348,8 +356,9 @@ class RunAccounting:
             return {
                 **{key: self._totals[key] for key in (
                     "requests", "input_tokens", "output_tokens", "total_tokens", "cache_read_tokens",
-                    "cache_creation_tokens", "unavailable_requests",
+                    "cache_creation_tokens", "unavailable_requests", "unknown_tokens",
                 )},
+                "charged_tokens": self._charged_tokens(),
                 "request_ledger": self._receipts | {
                     key: self._journal_entry(request, "pending") for key, request in self._pending.items()
                 },
@@ -517,10 +526,16 @@ class DeskModel:
             self.reason = "Desk agent soft budget exhausted" if exhausted and self._owner != "lead" else None
         configured = self._snapshot.options.timeout_seconds
         seconds = ceil(min(configured, remaining, timeout or configured))
-        options = self._snapshot.options.model_copy(update={
+        updates = {
             "max_retries": 0, "timeout_seconds": seconds,
             "langchain_max_tokens": request.output_tokens, "anthropic_max_tokens": request.output_tokens,
-        })
+        }
+        if request.phase == "report" and self._snapshot.backend == "openai_compatible":
+            snapshot = self._snapshot
+            caps = get_provider_capabilities(snapshot.provider, snapshot.model)
+            if caps.openrouter_reasoning_body or _sends_top_level_reasoning_effort(caps, snapshot.model, snapshot.base_url):
+                updates["langchain_reasoning_effort"] = "low"
+        options = self._snapshot.options.model_copy(update=updates)
         client = None
         try:
             raw = None

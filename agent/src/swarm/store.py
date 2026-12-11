@@ -819,17 +819,23 @@ class SwarmStore:
         usage = json.loads(usage_file.read_text(encoding="utf-8")) if usage_file.is_file() else {}
         journal = usage.get("request_ledger", {})
         unknown = [entry for entry in journal.values() if entry["status"] == "pending"]
+        unknown_tokens = usage.get("unknown_tokens", 0)
         for entry in unknown:
-            entry.update(status="unknown", token_source="unavailable", charged_tokens=0)
+            reserved = entry["estimated_input"] + entry["max_tokens"]
+            entry.update(status="unknown", token_source="unavailable", charged_tokens=reserved)
+            unknown_tokens += reserved
         usage["requests"] = usage.get("requests", 0) + len(unknown)
         usage["unavailable_requests"] = usage.get("unavailable_requests", 0) + len(unknown)
+        usage["unknown_tokens"] = unknown_tokens
+        usage["charged_tokens"] = usage.get("total_tokens", 0) + unknown_tokens
         run.total_input_tokens = usage.get("input_tokens", 0)
         run.total_output_tokens = usage.get("output_tokens", 0)
         run.cache_read_tokens = usage.get("cache_read_tokens", 0)
         run.cache_creation_tokens = usage.get("cache_creation_tokens", 0)
         uncertain = bool(usage["unavailable_requests"])
         run.token_source = "unavailable" if uncertain else "provider" if usage["requests"] else None
-        finished = next((evt for evt in self.read_events(run.id) if evt.type == "desk.finished"), None)
+        events = self.read_events(run.id)
+        finished = next((evt for evt in events if evt.type == "desk.finished"), None)
         report = rd / "lead-report.md"
         if finished:
             status = finished.data["status"]
@@ -838,6 +844,8 @@ class SwarmStore:
             ))
             run.completed_at = finished.timestamp
             run.report_is_partial = status != "complete"
+            if unknown:
+                self._atomic_write(usage_file, json.dumps(usage))
         else:
             reason = "Desk host exited before finishing"
             if uncertain:
@@ -847,19 +855,30 @@ class SwarmStore:
             meta_path = rd / "lead.json"
             meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
             staged = json.loads(result_path.read_text(encoding="utf-8")) if result_path.is_file() else {}
-            resumable_report = report.is_file() and staged.get("status") in {"complete", "partial"}
-            partial = uncertain or resumable_report
-            status = "partial" if partial else "failed"
-            run.status = RunStatus.completed if partial else RunStatus.failed
-            run.completed_at = datetime.now(timezone.utc).isoformat()
-            run.report_is_partial = True
-            if partial and not resumable_report:
-                self._atomic_write(report, reason)
-            result = {
-                "status": status, "summary": staged.get("summary", "") if resumable_report else "",
-                "error": reason, "unverified_count": staged.get("unverified_count", 0) if resumable_report else 0,
-                "missing_steps": staged.get("missing_steps", meta.get("required", [])),
+            succeeded = {
+                evt.data["step_id"] for evt in events
+                if evt.type == "desk.step.finished" and evt.data.get("status") == "complete"
             }
+            missing = staged.get("missing_steps", [key for key in meta.get("required", []) if key not in succeeded])
+            text = report.read_text(encoding="utf-8").strip() if report.is_file() else ""
+            has_report = (
+                bool(text) and staged.get("status") != "failed"
+                and text not in {"Desk host exited before finishing",
+                                 "Desk host exited before finishing; provider charges may be unknown"}
+            )
+            if has_report:
+                status = "partial" if missing or staged.get("status") == "partial" else "complete"
+                result = {**staged, "status": status, "missing_steps": missing,
+                          "error": staged.get("error") or reason}
+                run.status = RunStatus.completed
+            else:
+                status = "failed"
+                result = {"status": status, "summary": "", "error": reason,
+                          "unverified_count": 0, "missing_steps": missing}
+                run.status = RunStatus.failed
+                report.unlink(missing_ok=True)
+            run.completed_at = datetime.now(timezone.utc).isoformat()
+            run.report_is_partial = status != "complete"
             self._atomic_write(usage_file, json.dumps(usage))
             self._atomic_write(result_path, json.dumps(result))
             self.append_event(run.id, SwarmEvent(

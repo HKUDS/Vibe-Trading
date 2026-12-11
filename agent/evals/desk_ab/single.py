@@ -83,7 +83,8 @@ def run_single(root, playbook, budget, frozen, snapshot, policy, account, *, sta
 
     report_instructions = (
         f"Write a final Markdown report in {playbook.language}, with sections "
-        f"{', '.join(playbook.report_sections)}. {_EVIDENCE_GUIDE}"
+        f"{', '.join(playbook.report_sections)}. Decision headings: "
+        f"{', '.join(playbook.decision_sections) or 'none'}. {_EVIDENCE_GUIDE}"
     )
     model = DeskModel(
         policy, snapshot, accounting, "lead", limit, output, stop, record,
@@ -141,14 +142,16 @@ def run_single(root, playbook, budget, frozen, snapshot, policy, account, *, sta
     account.finish(expected=usage["total_tokens"], incomplete=bool(usage["unavailable_requests"]),
                    allow_empty=usage["requests"] == 0)
     report = str(result.get("content") or "").strip()
-    if not report or cancelled.is_set():
+    if not report or stop.is_set():
         return ArmResult("", "failed", subagents=0, worker_attempts=0,
                          cold_start_seconds=cold_start, run_seconds=elapsed)
-    checked = verify_markdown(redact_text(report), capture.records(), presented=capture.report_presentation())
+    checked = verify_markdown(
+        redact_text(report), capture.records(), presented=capture.report_presentation(),
+        decision_sections=playbook.decision_sections,
+    )
     labels = {key: words["en"] for key, words in config["report_labels"].items()}
     outcome = "partial" if (
-        result.get("status") != "success" or result.get("degraded") or model.reason
-        or model.used_report_reserve or checked.unverified_count or checked.has_gaps
+        model.used_report_reserve or result.get("status") != "success" or result.get("degraded")
     ) else "complete"
     return ArmResult(render_markdown(checked, labels=labels, chinese=False), outcome, checked.unverified_count,
                      0, 0, cold_start, elapsed)

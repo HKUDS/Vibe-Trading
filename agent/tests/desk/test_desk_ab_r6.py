@@ -17,7 +17,9 @@ from src.kernel.contracts import LLMResponse, ToolCallRequest
 from src.swarm.models import RunStatus, SwarmRun
 from src.swarm.store import SwarmStore
 
-from .test_desk_ab import _sample_filing, expanded_equity, experiment
+from .test_desk_ab import _sample_filing
+from .test_desk_ab import expanded_equity as expanded_equity
+from .test_desk_ab import experiment as experiment
 from .test_desk_ab_r5 import _desk_usage, _provider
 
 
@@ -97,7 +99,10 @@ def test_pair_launches_from_bound_ledger_and_uses_d2_tool_surface(tmp_path, monk
                 )
             label, payload = results["filing"].split("\n", 1)
             archived_filings.append(json.loads(payload))
-            return LLMResponse(content=f"The archived filing was reviewed {label}.", usage_metadata=receipt)
+            return LLMResponse(content=(
+                f"The archived filing was reviewed {label}.\n\n"
+                "## Evidence gaps\n\nThe claimed close of 1234.56 USD lacked a market observation."
+            ), usage_metadata=receipt)
 
         def close(self):
             pass
@@ -135,7 +140,10 @@ def test_pair_launches_from_bound_ledger_and_uses_d2_tool_surface(tmp_path, monk
     assert state["status"] == "complete"
     assert [row["tokens"] for row in state["usage"]] == [11, 33]
     assert state["usage"][0]["run_id"] == launches[0][1]
-    assert state["jobs"][f"{case['id']}/A="]["subagents"] == 0
+    solo = state["jobs"][f"{case['id']}/A="]
+    assert solo["subagents"] == 0
+    assert solo["outcome"] == "complete"
+    assert solo["unverified_count"] == 1
 
 
 def test_classic_persists_unknown_callbacks_without_settling(experiment, monkeypatch):
