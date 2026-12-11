@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { api } from "@/lib/api";
 import { STATUS_TRANSLATION_KEYS } from "@/lib/swarmI18n";
-import { deskButton, deskField, deskPage, deskPrimary } from "@/components/desk/ui";
+import { deskButton, deskField, deskPage, deskPrimary, deskTemplateCopy } from "@/components/desk/ui";
 import type { DeskCatalog, DeskPlan, DeskRunSummary } from "@/components/desk/types";
 
 function definitionName(id: string): string {
@@ -90,12 +90,7 @@ export function Desk() {
     }
   }
 
-  function title(id: string) {
-    const name = id.split("/")[1];
-    if (name === "investment_committee") return t("desk.committee");
-    if (name === "equity_research_team") return t("desk.equity");
-    return definitionName(id);
-  }
+  const selectedTemplate = deskTemplateCopy(selected, t);
 
   return (
     <div className={deskPage}>
@@ -112,16 +107,21 @@ export function Desk() {
               <h2 className="text-sm font-semibold">{t(`desk.${label}`)}</h2>
               {ids.length === 0 && <p className="text-sm text-muted-foreground">{t("desk.empty")}</p>}
               <ul className="max-h-60 divide-y overflow-y-auto rounded-lg border bg-card">
-                {ids.map((id) => <li key={id}>
-                  <button type="button" aria-pressed={id === selected} disabled={copyBusy || planBusy}
-                    onClick={() => {
-                      setQuery({ definition: id });
-                      planHeading.current?.focus();
-                    }}
-                    className="min-h-11 w-full px-3 py-2 text-start text-sm capitalize hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary aria-pressed:bg-primary/10 aria-pressed:font-semibold">
-                    <bdi>{title(id)}</bdi>
-                  </button>
-                </li>)}
+                {ids.map((id) => {
+                  const template = deskTemplateCopy(id, t);
+                  return <li key={id}>
+                    <button type="button" aria-pressed={id === selected} disabled={copyBusy || planBusy}
+                      aria-label={template?.title} aria-description={template?.description}
+                      onClick={() => {
+                        setQuery({ definition: id });
+                        planHeading.current?.focus();
+                      }}
+                      className="min-h-11 w-full px-3 py-2 text-start text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary aria-pressed:bg-primary/10">
+                      <bdi className={`break-words font-medium ${template ? "" : "capitalize"}`}>{template?.title ?? definitionName(id)}</bdi>
+                      {template && <span className="mt-0.5 block text-xs text-muted-foreground" dir="auto">{template.description}</span>}
+                    </button>
+                  </li>;
+                })}
               </ul>
             </section>,
           )}
@@ -131,7 +131,7 @@ export function Desk() {
             {runs?.length === 0 && <p className="text-sm text-muted-foreground">{t("desk.empty")}</p>}
             {runs?.map((run) => <Link key={run.id} to={`/desk/runs/${encodeURIComponent(run.id)}`}
               className="flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-md border bg-card px-3 py-2 text-sm hover:bg-muted">
-              <bdi className="break-all capitalize">{title(run.definition_id)}</bdi>
+              <bdi className="break-words">{deskTemplateCopy(run.definition_id, t)?.title ?? definitionName(run.definition_id)}</bdi>
               <span className="text-xs text-muted-foreground">{runStatus(run.status)}</span>
             </Link>)}
           </section>
@@ -143,7 +143,8 @@ export function Desk() {
           {planError && <p role="alert" className="break-words text-sm text-destructive">{planError}</p>}
           {plan && plan.definition_id === selected && <>
             <div className="space-y-1">
-              <h3 className="break-words font-semibold capitalize"><bdi>{title(selected)}</bdi></h3>
+              <h3 className="break-words font-semibold"><bdi>{selectedTemplate?.title ?? definitionName(selected)}</bdi></h3>
+              {selectedTemplate && <p className="text-sm text-muted-foreground" dir="auto">{selectedTemplate.description}</p>}
               <p className="text-sm text-muted-foreground">
                 {t("desk.version", { revision: plan.revision, schema: plan.schema_version })}
               </p>
@@ -190,7 +191,7 @@ export function Desk() {
                 <label className="grid min-w-0 flex-1 basis-40 gap-1 text-sm">
                   {t("desk.copyName")}
                   <input className={deskField} dir="ltr" value={copyName} onChange={(event) => setCopyName(event.target.value)}
-                    pattern="[A-Za-z0-9_\\-]+" required disabled={copyBusy} />
+                    pattern="[A-Za-z0-9_\-]+" required disabled={copyBusy} />
                 </label>
                 <button disabled={copyBusy} className={deskButton}>{t("desk.copy")}</button>
               </form>

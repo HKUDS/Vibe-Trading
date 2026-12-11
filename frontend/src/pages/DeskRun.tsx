@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { SwarmDashboard } from "@/components/chat/SwarmDashboard";
 import { DeskReport } from "@/components/desk/DeskReport";
 import type { DeskDebate } from "@/components/desk/types";
-import { deskButton, deskPage } from "@/components/desk/ui";
+import { deskButton, deskPage, deskTemplateCopy } from "@/components/desk/ui";
 import { api } from "@/lib/api";
 import { STATUS_TRANSLATION_KEYS } from "@/lib/swarmI18n";
 import { buildSwarmStatusFromRunDetail, mergeSwarmRunRoster } from "@/lib/swarmStatus";
@@ -77,7 +77,9 @@ function Run({ id }: { id: string }) {
     <header className="space-y-2 border-b pb-4">
       <Link to="/desk" className="text-sm text-primary underline underline-offset-4">{t("desk.back")}</Link>
       <h1 className="text-2xl font-semibold tracking-tight">{t("desk.runTitle")}</h1>
-      {status && <p className="break-all text-sm text-muted-foreground"><bdi>{status.preset}</bdi></p>}
+      {status && <p className="break-words text-sm text-muted-foreground">
+        <bdi>{deskTemplateCopy(status.preset, t)?.title ?? status.preset}</bdi>
+      </p>}
     </header>
     {!status && !error && <p role="status">{t("desk.loading")}</p>}
     {error && <div className="flex flex-wrap items-center gap-3">

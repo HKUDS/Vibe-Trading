@@ -10,8 +10,6 @@
     "plan": "Plan de ejecución",
     "choose": "Elige un flujo para ver su plan.",
     "chooseSaved": "Abre un flujo guardado para editarlo.",
-    "committee": "Comité de inversión",
-    "equity": "Equipo de análisis bursátil",
     "version": "Revisión {{revision}} · Esquema {{schema}}",
     "target": "Instrumento",
     "market": "Mercado",
@@ -113,7 +111,138 @@
       "risk": "Riesgo y cartera",
       "debate": "Debate",
       "chair": "Presidencia"
-    }
+    },
+    "templateCatalog": {
+      "commodity_research_team": {
+        "title": "Equipo de análisis de materias primas",
+        "description": "Compara oferta, demanda e inventarios para evaluar el ciclo de las materias primas."
+      },
+      "convertible_bond_team": {
+        "title": "Equipo de análisis de bonos convertibles",
+        "description": "Evalúa el valor del componente de deuda, el potencial de la acción y las opciones implícitas de los bonos convertibles."
+      },
+      "credit_research_team": {
+        "title": "Equipo de análisis de crédito de renta fija",
+        "description": "Combina solvencia del emisor, tipos de interés y diferenciales sectoriales para evaluar bonos."
+      },
+      "crypto_research_lab": {
+        "title": "Laboratorio de criptoactivos",
+        "description": "Compara actividad en cadena, protocolos DeFi y señales del mercado cripto."
+      },
+      "crypto_trading_desk": {
+        "title": "Mesa de negociación y riesgo cripto",
+        "description": "Analiza tasas de financiación, liquidaciones, flujos en cadena y riesgos de ejecución."
+      },
+      "derivatives_strategy_desk": {
+        "title": "Mesa de estrategias con derivados",
+        "description": "Utiliza la volatilidad y las griegas para diseñar y evaluar estrategias con opciones."
+      },
+      "earnings_research_desk": {
+        "title": "Mesa de análisis de resultados",
+        "description": "Analiza resultados empresariales, revisiones de estimaciones y actividad de opciones en torno a su publicación."
+      },
+      "equity_research_team": {
+        "title": "Equipo de análisis de renta variable",
+        "description": "Integra el entorno macroeconómico, las tendencias sectoriales y los fundamentales de la empresa."
+      },
+      "etf_allocation_desk": {
+        "title": "Mesa de asignación de ETF",
+        "description": "Filtra ETF, define la asignación y el presupuesto de riesgo, y valida las ponderaciones con datos históricos."
+      },
+      "event_driven_task_force": {
+        "title": "Equipo de análisis de eventos",
+        "description": "Identifica eventos del mercado, analiza sus efectos y prueba una estrategia de respuesta."
+      },
+      "factor_research_committee": {
+        "title": "Comité de análisis de factores",
+        "description": "Identifica y valida factores, los combina y revisa las pruebas retrospectivas."
+      },
+      "fund_selection_panel": {
+        "title": "Panel de selección de fondos",
+        "description": "Filtra fondos, atribuye rentabilidades y optimiza una cartera de fondos de fondos."
+      },
+      "fundamental_research_team": {
+        "title": "Equipo de análisis fundamental",
+        "description": "Integra estados financieros, valoración y calidad del negocio en un informe para inversores."
+      },
+      "geopolitical_war_room": {
+        "title": "Gabinete de riesgo geopolítico",
+        "description": "Rastrea el impacto de los choques geopolíticos en la energía, las cadenas de suministro y las carteras."
+      },
+      "global_allocation_committee": {
+        "title": "Comité de asignación global",
+        "description": "Compara acciones de China continental, Hong Kong y Estados Unidos y criptoactivos para orientar la asignación y el rebalanceo."
+      },
+      "global_equities_desk": {
+        "title": "Mesa de renta variable global",
+        "description": "Compara fundamentales, resultados y flujos de capital en distintos mercados bursátiles."
+      },
+      "investment_committee": {
+        "title": "Comité de inversión",
+        "description": "Debate las tesis alcista y bajista, revisa el riesgo y presenta la decisión del gestor."
+      },
+      "macro_rates_fx_desk": {
+        "title": "Mesa de macroeconomía, tipos y divisas",
+        "description": "Relaciona la política monetaria, la curva de tipos, las divisas y la inflación con la asignación de activos."
+      },
+      "macro_strategy_forum": {
+        "title": "Foro de estrategia macro",
+        "description": "Reúne perspectivas globales, nacionales y de política económica para evaluar escenarios de distintos activos."
+      },
+      "ml_quant_lab": {
+        "title": "Laboratorio cuantitativo de aprendizaje automático",
+        "description": "Desarrolla variables y modelos y, después, los valida fuera de muestra."
+      },
+      "pairs_research_lab": {
+        "title": "Laboratorio de negociación por pares",
+        "description": "Filtra correlaciones, comprueba la cointegración y evalúa la ejecución de ambas posiciones."
+      },
+      "portfolio_review_board": {
+        "title": "Junta de revisión de carteras",
+        "description": "Revisa la atribución de rentabilidad, el riesgo y la ejecución para orientar el rebalanceo."
+      },
+      "quant_strategy_desk": {
+        "title": "Mesa de estrategias cuantitativas",
+        "description": "Filtra acciones y factores, prueba la estrategia con datos históricos y audita el riesgo."
+      },
+      "research": {
+        "title": "Investigación",
+        "description": "Recopila observaciones, realiza los cálculos solicitados e informa de los resultados y su metodología."
+      },
+      "risk_committee": {
+        "title": "Comité de riesgos",
+        "description": "Revisa las caídas desde máximos, el riesgo de cola y los regímenes del mercado antes de dar su aprobación."
+      },
+      "sector_rotation_team": {
+        "title": "Equipo de rotación sectorial",
+        "description": "Combina ciclo económico, situación sectorial y flujos para probar una estrategia de rotación."
+      },
+      "sentiment_intelligence_team": {
+        "title": "Unidad de inteligencia del sentimiento de mercado",
+        "description": "Integra noticias, opiniones en redes y flujos de capital para evaluar el sentimiento y las señales de reversión."
+      },
+      "social_alpha_team": {
+        "title": "Equipo de datos alternativos de redes sociales",
+        "description": "Compara señales de X, Telegram y Reddit para comprobar el valor del sentimiento como factor."
+      },
+      "statistical_arbitrage_desk": {
+        "title": "Mesa de arbitraje estadístico",
+        "description": "Filtra pares, estudia la microestructura y revisa los riesgos de la estrategia."
+      },
+      "technical_analysis_panel": {
+        "title": "Panel de análisis técnico",
+        "description": "Compara el análisis gráfico clásico, Ichimoku, patrones armónicos, ondas de Elliott y SMC."
+      },
+      "value_investing_committee": {
+        "title": "Comité de inversión en valor",
+        "description": "Evalúa una empresa a través de los métodos de Buffett, Munger, Duan Yongping y Li Lu."
+      }
+    },
+    "searchRoles": "Buscar roles",
+    "noRoles": "No hay roles que coincidan.",
+    "removeSelectedConnection": "Eliminar la conexión seleccionada",
+    "previewRun": "Mesa de investigación · Vista previa",
+    "viewRun": "Ver en la mesa de investigación"
   },
   "gildata": {
     "partner": "Socio de datos · Gildata",

@@ -155,6 +155,11 @@ def _copy_definition(source_id: Annotated[str, Query()], definition_id: Annotate
         if path.exists():
             raise HTTPException(409, "A definition with that ID already exists")
         document = {**_read_document(source_id), "definition_id": definition_id, "revision": 1}
+        # Template coordinates are defaults, not moves made in the editor.
+        document["nodes"] = [
+            {key: value for key, value in node.items() if key != "position"}
+            for node in document["nodes"]
+        ]
         definition = _compile(document)
         _profile(definition)
         return _write_document(path, document, definition)

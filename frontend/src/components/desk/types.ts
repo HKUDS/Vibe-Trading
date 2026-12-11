@@ -12,6 +12,7 @@ export interface DeskPort {
 }
 
 interface CardFields {
+  methods?: string[] | null;
   input_ports?: DeskPort[] | null;
   output_fields?: DeskPort[] | null;
   data_requirements?: DeskNeed[] | null;

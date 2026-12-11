@@ -1,11 +1,13 @@
 import { useTranslation } from "react-i18next";
 import { memo, useEffect, useState } from "react";
+import { Link } from "react-router";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "@/lib/api";
 import { buildSwarmStatusFromRunDetail, mergeSwarmRunUsage } from "@/lib/swarmStatus";
 import { Clock, Users } from "lucide-react";
 import { SwarmDashboard } from "@/components/chat/SwarmDashboard";
+import { deskTemplateCopy } from "@/components/desk/ui";
 import { abbreviateNum } from "@/lib/formatters";
 import {
   localizePreset,
@@ -224,6 +226,7 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
   };
   const { t: typedT } = useTranslation();
   const t = typedT as unknown as ManifestTranslation;
+  const template = status.kind === "desk" ? deskTemplateCopy(status.preset, typedT) : undefined;
   const done = status.agents.filter((agent) =>
     ["done", "failed", "blocked", "cancelled"].includes(agent.status),
   ).length;
@@ -240,7 +243,7 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <span className="truncate text-sm font-semibold text-foreground">
-              {localizePreset(status.preset, t)}
+              {template?.title ?? localizePreset(status.preset, t)}
             </span>
             <span
               className={[
@@ -269,6 +272,15 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
           )}
         </div>
 
+        {status.kind === "desk" && <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <span className="rounded bg-primary/10 px-1.5 py-0.5 font-medium text-primary">
+            {typedT(status.preview ? "desk.previewRun" : "desk.title")}
+          </span>
+          <Link to={`/desk/runs/${encodeURIComponent(status.runId)}`} className="text-primary underline underline-offset-4">
+            {typedT("desk.viewRun")}
+          </Link>
+        </div>}
+
         {(status.totalLayers > 0 || isActive) && (
           <div className="mt-3">
             <LayerStepper status={status} t={t} />
@@ -285,7 +297,7 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
             </div>
           </details>
         )}
-        {["failed", "cancelled"].includes(status.status) && (
+        {status.kind !== "desk" && ["failed", "cancelled"].includes(status.status) && (
           <button type="button" className="mt-3 rounded border px-3 py-1 text-xs" disabled={resuming} onClick={() => void resume()}>
             {t("swarmStatus.continueWork")}
           </button>

@@ -1,24 +1,63 @@
 .desk-canvas {
   min-inline-size: 0;
+  block-size: max(420px, calc(100dvh - var(--canvas-top, 0px) - 16px));
+  overflow: auto;
+  background-image: radial-gradient(hsl(var(--border)) 1px, transparent 1px);
+  background-size: 16px 16px;
 }
 
 .desk-stage {
-  display: grid;
-  gap: 0.5rem;
-  padding: 0.75rem;
+  position: relative;
+  inline-size: max(100%, var(--stage-width));
+  block-size: max(100%, var(--stage-height));
 }
 
 .desk-flow {
-  display: none;
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  pointer-events: none;
+}
+
+.desk-flow-hit,
+.desk-flow-line {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.desk-flow-hit {
+  stroke: transparent;
+  stroke-width: 16;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.desk-flow-line {
+  stroke: hsl(var(--primary));
+  stroke-width: 2;
+}
+
+.desk-flow-edge:focus {
+  outline: none;
+}
+
+.desk-flow-edge:hover .desk-flow-line,
+.desk-flow-edge[aria-pressed="true"] .desk-flow-line,
+.desk-flow-edge:focus-visible .desk-flow-line {
+  stroke-width: 3;
 }
 
 .desk-node {
+  position: absolute;
+  inset-inline-start: var(--node-inline);
+  inset-block-start: var(--node-top);
+  inline-size: var(--node-width);
+  block-size: var(--node-height);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
-  min-inline-size: 0;
-  min-block-size: 2.75rem;
   padding: 0.375rem 0.625rem;
   border: 1px solid hsl(var(--border));
   border-radius: 0.375rem;
@@ -27,6 +66,10 @@
   text-align: start;
   font-size: 0.875rem;
   font-weight: 500;
+}
+
+.desk-node[draggable="true"] {
+  cursor: grab;
 }
 
 .desk-node[aria-pressed="true"],
@@ -46,41 +89,4 @@
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-}
-
-@media (min-width: 768px) {
-  .desk-canvas {
-    overflow: auto;
-    max-block-size: 34rem;
-    background-image: radial-gradient(hsl(var(--border)) 1px, transparent 1px);
-    background-size: 16px 16px;
-  }
-
-  .desk-stage {
-    position: relative;
-    display: block;
-    inline-size: max(100%, var(--stage-width));
-    block-size: var(--stage-height);
-    padding: 0;
-  }
-
-  .desk-flow {
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline-start: 0;
-    display: block;
-    pointer-events: none;
-  }
-
-  .desk-node {
-    position: absolute;
-    inset-inline-start: var(--node-inline);
-    inset-block-start: var(--node-top);
-    inline-size: var(--node-width);
-    block-size: var(--node-height);
-  }
-
-  .desk-node[draggable="true"] {
-    cursor: grab;
-  }
 }

@@ -10,8 +10,6 @@
     "plan": "Ausführungsplan",
     "choose": "Wähle einen Ablauf, um den Plan zu sehen.",
     "chooseSaved": "Öffne einen gespeicherten Ablauf zur Bearbeitung.",
-    "committee": "Anlageausschuss",
-    "equity": "Aktienresearch-Team",
     "version": "Revision {{revision}} · Schema {{schema}}",
     "target": "Finanzinstrument",
     "market": "Markt",
@@ -113,7 +111,138 @@
       "risk": "Risiko und Portfolio",
       "debate": "Debatte",
       "chair": "Vorsitz"
-    }
+    },
+    "templateCatalog": {
+      "commodity_research_team": {
+        "title": "Rohstoffresearch",
+        "description": "Untersucht Angebot, Nachfrage und Lagerbestände, um den Rohstoffzyklus einzuordnen."
+      },
+      "convertible_bond_team": {
+        "title": "Research für Wandelanleihen",
+        "description": "Bewertet Anleiheuntergrenze, Aktienpotenzial und eingebettete Optionen von Wandelanleihen."
+      },
+      "credit_research_team": {
+        "title": "Kreditresearch für Anleihen",
+        "description": "Verknüpft Bonität, Zinsumfeld und Branchen-Spreads zur Bewertung von Anleihen."
+      },
+      "crypto_research_lab": {
+        "title": "Researchlabor für Kryptoanlagen",
+        "description": "Vergleicht On-Chain-Aktivität, DeFi-Protokolle und Signale am Kryptomarkt."
+      },
+      "crypto_trading_desk": {
+        "title": "Kryptohandel und Risikoprüfung",
+        "description": "Untersucht Funding-Raten, Liquidationen, On-Chain-Flüsse und Ausführungsrisiken."
+      },
+      "derivatives_strategy_desk": {
+        "title": "Derivatestrategien",
+        "description": "Entwickelt und bewertet Optionsstrategien anhand von Volatilität und Griechen."
+      },
+      "earnings_research_desk": {
+        "title": "Quartalszahlen-Research",
+        "description": "Analysiert Geschäftszahlen, Schätzungsrevisionen und Optionsaktivität rund um Ergebnisberichte."
+      },
+      "equity_research_team": {
+        "title": "Aktienresearch",
+        "description": "Verbindet Konjunktur, Branchentrends und Unternehmensdaten in einem Bericht."
+      },
+      "etf_allocation_desk": {
+        "title": "ETF-Allokation",
+        "description": "Wählt ETFs aus, setzt Makrogewichte und Risikobudgets an und testet die Portfoliogewichte historisch."
+      },
+      "event_driven_task_force": {
+        "title": "Ereignisorientiertes Research",
+        "description": "Identifiziert Marktereignisse, analysiert ihre Folgen und testet eine passende Strategie."
+      },
+      "factor_research_committee": {
+        "title": "Faktorresearch-Kommission",
+        "description": "Sucht und validiert Faktoren, kombiniert sie und prüft den Backtest."
+      },
+      "fund_selection_panel": {
+        "title": "Fondsauswahl-Gremium",
+        "description": "Filtert Fonds, analysiert Renditebeiträge und optimiert ein Dachfondsportfolio."
+      },
+      "fundamental_research_team": {
+        "title": "Fundamentalanalyse",
+        "description": "Führt Abschlüsse, Bewertung und Geschäftsqualität in einem Buy-Side-Bericht zusammen."
+      },
+      "geopolitical_war_room": {
+        "title": "Krisenstab für geopolitische Risiken",
+        "description": "Verfolgt geopolitische Schocks über Energie und Lieferketten bis zu den Portfoliorisiken."
+      },
+      "global_allocation_committee": {
+        "title": "Ausschuss für globale Allokation",
+        "description": "Vergleicht Aktien aus Festlandchina, Hongkong und den USA sowie Kryptoanlagen für Allokation und Rebalancing."
+      },
+      "global_equities_desk": {
+        "title": "Globales Aktienresearch",
+        "description": "Vergleicht Fundamentaldaten, Geschäftszahlen und Kapitalflüsse verschiedener Aktienmärkte."
+      },
+      "investment_committee": {
+        "title": "Anlageausschuss",
+        "description": "Wägt Kauf- und Verkaufsargumente ab, prüft Risiken und formuliert eine Portfolioentscheidung."
+      },
+      "macro_rates_fx_desk": {
+        "title": "Makro, Zinsen und Devisen",
+        "description": "Verbindet Geldpolitik, Zinskurven, Währungen und Inflation mit der Vermögensallokation."
+      },
+      "macro_strategy_forum": {
+        "title": "Forum für Makrostrategien",
+        "description": "Bündelt globale, inländische und politische Perspektiven zur Bewertung marktübergreifender Szenarien."
+      },
+      "ml_quant_lab": {
+        "title": "Quant-Labor für maschinelles Lernen",
+        "description": "Entwickelt Merkmale und Modelle und validiert sie außerhalb der Stichprobe."
+      },
+      "pairs_research_lab": {
+        "title": "Researchlabor für Paarhandel",
+        "description": "Sucht Korrelationen, prüft Kointegration und untersucht die Ausführung beider Positionen."
+      },
+      "portfolio_review_board": {
+        "title": "Ausschuss für Portfolioprüfung",
+        "description": "Untersucht Renditebeiträge, Risiken und Ausführungsqualität für eine Neugewichtung."
+      },
+      "quant_strategy_desk": {
+        "title": "Quantitative Strategien",
+        "description": "Filtert Aktien und Faktoren, testet eine Strategie historisch und prüft ihre Risiken."
+      },
+      "research": {
+        "title": "Research",
+        "description": "Sammelt Beobachtungen, führt die gewünschten Berechnungen durch und dokumentiert Ergebnisse und Methoden."
+      },
+      "risk_committee": {
+        "title": "Risikoausschuss",
+        "description": "Prüft Drawdowns, Extremrisiken und Marktregime vor der Freigabe."
+      },
+      "sector_rotation_team": {
+        "title": "Research zur Branchenrotation",
+        "description": "Verknüpft Konjunktur, Branchenlage und Kapitalflüsse, um eine Rotationsstrategie zu testen."
+      },
+      "sentiment_intelligence_team": {
+        "title": "Analyse der Marktstimmung",
+        "description": "Kombiniert Nachrichten, soziale Stimmung und Kapitalflüsse zur Bewertung von Stimmung und Umkehrsignalen."
+      },
+      "social_alpha_team": {
+        "title": "Alternative Daten aus sozialen Medien",
+        "description": "Vergleicht Signale von X, Telegram und Reddit und prüft soziale Stimmung als Faktor."
+      },
+      "statistical_arbitrage_desk": {
+        "title": "Statistische Arbitrage",
+        "description": "Filtert Paare, untersucht die Marktmikrostruktur und prüft Strategierisiken."
+      },
+      "technical_analysis_panel": {
+        "title": "Gremium für technische Analyse",
+        "description": "Vergleicht klassische Chartanalyse, Ichimoku, harmonische Muster, Elliott-Wellen und SMC."
+      },
+      "value_investing_committee": {
+        "title": "Ausschuss für Value-Investing",
+        "description": "Bewertet ein Unternehmen mit den Methoden von Buffett, Munger, Duan Yongping und Li Lu."
+      }
+    },
+    "searchRoles": "Rollen suchen",
+    "noRoles": "Keine passenden Rollen.",
+    "removeSelectedConnection": "Ausgewählte Verbindung entfernen",
+    "previewRun": "Research-Desk · Vorschau",
+    "viewRun": "Im Research-Desk ansehen"
   },
   "gildata": {
     "partner": "Datenpartner · Gildata",

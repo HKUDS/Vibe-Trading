@@ -10,8 +10,6 @@
     "plan": "Çalıştırma planı",
     "choose": "Planını görmek için bir akış seçin.",
     "chooseSaved": "Düzenlemek için kayıtlı bir akış açın.",
-    "committee": "Yatırım komitesi",
-    "equity": "Hisse araştırma ekibi",
     "version": "Revizyon {{revision}} · Şema {{schema}}",
     "target": "Finansal araç",
     "market": "Piyasa",
@@ -113,7 +111,138 @@
       "risk": "Risk ve portföy",
       "debate": "Tartışma",
       "chair": "Başkan"
-    }
+    },
+    "templateCatalog": {
+      "commodity_research_team": {
+        "title": "Emtia Araştırma Ekibi",
+        "description": "Emtia döngüsünü değerlendirmek için arzı, talebi ve stokları karşılaştırır."
+      },
+      "convertible_bond_team": {
+        "title": "Dönüştürülebilir Tahvil Araştırma Ekibi",
+        "description": "Dönüştürülebilir tahvillerin tahvil tabanını, hisse potansiyelini ve gömülü opsiyonlarını değerlendirir."
+      },
+      "credit_research_team": {
+        "title": "Sabit Getirili Menkul Kıymetler Kredi Araştırma Ekibi",
+        "description": "Tahvilleri değerlendirmek için ihraççı kredi kalitesini, faizleri ve sektör spreadlerini bir araya getirir."
+      },
+      "crypto_research_lab": {
+        "title": "Kripto Varlık Araştırma Laboratuvarı",
+        "description": "Zincir üstü etkinliği, DeFi protokollerini ve kripto piyasası sinyallerini karşılaştırır."
+      },
+      "crypto_trading_desk": {
+        "title": "Kripto İşlem ve Risk Masası",
+        "description": "Fonlama oranlarını, likidasyonları, zincir üstü akışları ve işlem risklerini değerlendirir."
+      },
+      "derivatives_strategy_desk": {
+        "title": "Türev Stratejileri Masası",
+        "description": "Opsiyon stratejilerini tasarlamak ve değerlendirmek için oynaklığı ve Yunan harflerini kullanır."
+      },
+      "earnings_research_desk": {
+        "title": "Finansal Sonuçlar Araştırma Masası",
+        "description": "Şirket sonuçlarını, tahmin revizyonlarını ve bilanço açıklamaları çevresindeki opsiyon işlemlerini inceler."
+      },
+      "equity_research_team": {
+        "title": "Hisse Senedi Araştırma Ekibi",
+        "description": "Makro koşulları, sektör eğilimlerini ve şirketin temel göstergelerini tek raporda birleştirir."
+      },
+      "etf_allocation_desk": {
+        "title": "ETF Tahsis Masası",
+        "description": "ETF’leri tarar, makro tahsisi ve risk bütçesini belirler, portföy ağırlıklarını geçmiş verilerle sınar."
+      },
+      "event_driven_task_force": {
+        "title": "Olay Odaklı Araştırma Ekibi",
+        "description": "Piyasa olaylarını belirler, etkilerini inceler ve bir tepki stratejisini sınar."
+      },
+      "factor_research_committee": {
+        "title": "Faktör Araştırma Komitesi",
+        "description": "Faktör adaylarını bulur ve doğrular, ardından bunları birleştirip geriye dönük testi inceler."
+      },
+      "fund_selection_panel": {
+        "title": "Fon Seçim Kurulu",
+        "description": "Fonları tarar, performansın kaynaklarını inceleyip fon sepeti portföyünü optimize eder."
+      },
+      "fundamental_research_team": {
+        "title": "Derinlemesine Temel Analiz Ekibi",
+        "description": "Mali tabloları, değerlemeyi ve işletme kalitesini yatırımcı odaklı bir raporda toplar."
+      },
+      "geopolitical_war_room": {
+        "title": "Jeopolitik Risk Kriz Masası",
+        "description": "Jeopolitik şokların enerji ve tedarik zincirleri üzerinden portföye etkisini izler."
+      },
+      "global_allocation_committee": {
+        "title": "Küresel Varlık Tahsis Komitesi",
+        "description": "Tahsis ve yeniden dengeleme için Çin ana karası, Hong Kong ve ABD hisseleri ile kripto varlıkları karşılaştırır."
+      },
+      "global_equities_desk": {
+        "title": "Küresel Hisse Araştırma Masası",
+        "description": "Hisse piyasaları arasında temel göstergeleri, şirket kârlarını ve sermaye akışlarını karşılaştırır."
+      },
+      "investment_committee": {
+        "title": "Yatırım Komitesi",
+        "description": "Yükseliş ve düşüş tezlerini tartışır, riski inceler ve portföy yöneticisinin kararını sunar."
+      },
+      "macro_rates_fx_desk": {
+        "title": "Makro, Faiz ve Döviz Masası",
+        "description": "Merkez bankası politikalarını, getiri eğrilerini, döviz kurlarını ve enflasyonu varlık tahsisiyle ilişkilendirir."
+      },
+      "macro_strategy_forum": {
+        "title": "Makro Strateji Forumu",
+        "description": "Varlık sınıfları arasındaki senaryoları değerlendirmek için küresel, yerel ve politika perspektiflerini birleştirir."
+      },
+      "ml_quant_lab": {
+        "title": "Makine Öğrenmesi ve Nicel Araştırma Laboratuvarı",
+        "description": "Özellikler ve modeller geliştirir, ardından bunları örneklem dışında doğrular."
+      },
+      "pairs_research_lab": {
+        "title": "Çift İşlem Araştırma Laboratuvarı",
+        "description": "Korelasyonları tarar, eşbütünleşmeyi sınar ve iki bacağın uygulanabilirliğini inceler."
+      },
+      "portfolio_review_board": {
+        "title": "Portföy İnceleme Kurulu",
+        "description": "Yeniden dengelemeye yön vermek için getiri kaynaklarını, riski ve işlem kalitesini inceler."
+      },
+      "quant_strategy_desk": {
+        "title": "Nicel Strateji Masası",
+        "description": "Hisseleri ve faktörleri tarar, stratejiyi geçmiş verilerle sınar ve riskini denetler."
+      },
+      "research": {
+        "title": "Araştırma",
+        "description": "Gözlemleri toplar, istenen hesaplamaları yapar ve sonuçları yöntemleriyle raporlar."
+      },
+      "risk_committee": {
+        "title": "Risk Komitesi",
+        "description": "Onay vermeden önce zirveden düşüşleri, kuyruk riskini ve piyasa rejimlerini inceler."
+      },
+      "sector_rotation_team": {
+        "title": "Sektör Rotasyonu Araştırma Ekibi",
+        "description": "Rotasyon stratejisini sınamak için ekonomik döngüleri, sektör koşullarını ve sermaye akışlarını birleştirir."
+      },
+      "sentiment_intelligence_team": {
+        "title": "Piyasa Duyarlılığı Analiz Birimi",
+        "description": "Duyarlılığı ve dönüş sinyallerini değerlendirmek için haberleri, sosyal medya duyarlılığını ve sermaye akışlarını birleştirir."
+      },
+      "social_alpha_team": {
+        "title": "Sosyal Medya Alternatif Veri Ekibi",
+        "description": "Sosyal medya duyarlılığını bir faktör olarak sınamak için X, Telegram ve Reddit sinyallerini karşılaştırır."
+      },
+      "statistical_arbitrage_desk": {
+        "title": "İstatistiksel Arbitraj Masası",
+        "description": "Çiftleri tarar, piyasa mikro yapısını inceler ve strateji risklerini gözden geçirir."
+      },
+      "technical_analysis_panel": {
+        "title": "Teknik Analiz Kurulu",
+        "description": "Klasik grafik analizini, Ichimoku’yu, harmonik formasyonları, Elliott dalgalarını ve SMC’yi karşılaştırır."
+      },
+      "value_investing_committee": {
+        "title": "Değer Yatırımı Komitesi",
+        "description": "Bir şirketi değerlendirmek için Buffett, Munger, Duan Yongping ve Li Lu’nun yöntemlerini karşılaştırır."
+      }
+    },
+    "searchRoles": "Rol ara",
+    "noRoles": "Eşleşen rol yok.",
+    "removeSelectedConnection": "Seçili bağlantıyı kaldır",
+    "previewRun": "Araştırma masası · Önizleme",
+    "viewRun": "Araştırma masasında görüntüle"
   },
   "gildata": {
     "partner": "Veri ortağı · Gildata",

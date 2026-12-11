@@ -1,6 +1,7 @@
 // @vitest-environment node
 
 import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router";
 import i18n from "../../../i18n";
 import { SwarmStatusCard } from "../SwarmStatusCard";
 import {
@@ -67,6 +68,25 @@ describe("SwarmStatusCard", () => {
     expect(html).toContain("Retrying");
     expect(html).toContain("checking exposure");
     expect(html).toContain("missing data");
+  });
+
+  it("shows Desk preview metadata and a link to the Desk run", () => {
+    const html = renderToStaticMarkup(<MemoryRouter>
+      <SwarmStatusCard status={makeStatus({ runId: "r 1", preset: "etf_allocation_desk", kind: "desk", preview: true, status: "failed" })} />
+    </MemoryRouter>);
+    expect(html).toContain("Desk · Preview");
+    expect(html).toContain("ETF Allocation Desk");
+    expect(html).toContain("View in Desk");
+    expect(html).toContain('href="/desk/runs/r%201"');
+    expect(html).not.toContain("Continue");
+  });
+
+  it("shows the Desk link without a preview label on ordinary Desk runs", () => {
+    const html = renderToStaticMarkup(<MemoryRouter>
+      <SwarmStatusCard status={makeStatus({ kind: "desk", preview: false })} />
+    </MemoryRouter>);
+    expect(html).toContain('href="/desk/runs/r1"');
+    expect(html).not.toContain("Preview");
   });
 
   it("shows empty state while waiting for events", () => {

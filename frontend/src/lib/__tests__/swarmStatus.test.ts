@@ -1,9 +1,23 @@
 import {
   applySwarmEvent,
+  buildSwarmStatusFromRunDetail,
   buildSwarmStatusFromStarted,
   buildSwarmStatusFromToolResultPreview,
+  mergeSwarmRunUsage,
   stopSwarmRun,
 } from "../swarmStatus";
+
+it("projects Desk metadata from live, replay and tool-result records", () => {
+  const live = buildSwarmStatusFromStarted({ run_id: "r1", kind: "desk", preview: true })!;
+  expect(live).toMatchObject({ kind: "desk", preview: true });
+  expect(mergeSwarmRunUsage(live, { tasks: [] })).toMatchObject({ kind: "desk", preview: true });
+  expect(mergeSwarmRunUsage(live, { preview: false }).preview).toBe(false);
+  expect(buildSwarmStatusFromRunDetail({ id: "r1", kind: "desk", preview: false }, ""))
+    .toMatchObject({ kind: "desk", preview: false });
+  expect(buildSwarmStatusFromToolResultPreview('{"run_id":"r1","kind":"desk","preview":true}'))
+    .toMatchObject({ kind: "desk", preview: true });
+  expect(buildSwarmStatusFromStarted({ run_id: "classic", preview: "true" })).not.toHaveProperty("preview");
+});
 
 describe("swarmStatus server timestamps", () => {
   it("leaves the run start unset until a server timestamp arrives", () => {

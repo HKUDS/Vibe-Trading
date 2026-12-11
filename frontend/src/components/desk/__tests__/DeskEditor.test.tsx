@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router";
 import i18n from "@/i18n";
 import { DeskEditor } from "../DeskEditor";
 import { ROLE_DRAG_TYPE } from "../DeskCanvas";
+import { deskNodeSize, layoutDeskNodes } from "../graph";
 import type { DeskDefinition, DeskRoleLibrary } from "../types";
 
 const desk = vi.hoisted(() => ({ validate: vi.fn(), save: vi.fn(), remove: vi.fn() }));
@@ -20,8 +21,11 @@ const definition: DeskDefinition = {
 const library: DeskRoleLibrary = {
   cards: [{
     role_id: "builtin/bull_bear_debate", revision: 1, group: "辩论",
-    name_en: "Bull–bear debate", name_zh: "多空辩论", modes: [{ name: "bull" }],
+    name_en: "Bull–bear debate", name_zh: "多空辩论", modes: [{ name: "bull", methods: ["Challenge the thesis"] }],
     output_fields: [{ name: "finding", schema: "finding/v1" }],
+  }, {
+    role_id: "builtin/macro_analysis", revision: 1, group: "宏观",
+    name_en: "Macro Analyst", name_zh: "宏观分析", methods: ["Compare GDP and inflation"], modes: [],
   }],
   lenses: ["munger-inversion"], max_debate_rounds: 2,
 };
@@ -40,11 +44,16 @@ it("adds a role by keyboard and requires a complete dependency path before savin
   const user = userEvent.setup();
   renderEditor();
   // jsdom lacks native keyboard activation for HTML summary elements.
-  await user.click(screen.getByText("Debate", { selector: "summary" }));
+  const group = screen.getByText("Debate", { selector: "summary" });
+  expect(group.parentElement).toHaveAttribute("open");
+  group.focus();
   await user.tab();
   expect(screen.getByRole("button", { name: "Add Bull–bear debate" })).toHaveFocus();
   await user.keyboard("{Enter}");
 
+  const node = screen.getByRole("button", { name: "Bull–bear debate" });
+  expect(node).toHaveFocus();
+  expect(node).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("status")).toHaveTextContent("Connect these steps");
   expect(screen.getByRole("button", { name: "Save workflow" })).toBeDisabled();
   fireEvent.change(screen.getByLabelText("From step"), { target: { value: "collect" } });
@@ -125,4 +134,64 @@ it.each(["ar", "fa"])("mirrors the canvas and control direction in %s", async (l
   const { container } = renderEditor();
   expect(container.querySelector('.desk-stage')?.closest('[dir]')).toHaveAttribute('dir', 'rtl');
   expect(container.querySelector(".desk-flow g")).toHaveAttribute("transform", expect.stringContaining("scale(-1 1)"));
+});
+
+it("filters roles by either name and by card or mode methods", () => {
+  renderEditor();
+  const search = screen.getByRole("searchbox", { name: "Search roles" });
+  const macro = screen.getByText("Macro", { selector: "summary" }).parentElement;
+  expect(macro).not.toHaveAttribute("open");
+
+  for (const query of ["宏观分析", "macro analyst", "GDP inflation"]) {
+    fireEvent.change(search, { target: { value: query } });
+    expect(screen.getByRole("button", { name: "Add Macro Analyst" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Add Bull–bear debate" })).not.toBeInTheDocument();
+  }
+  fireEvent.change(search, { target: { value: "challenge thesis" } });
+  expect(screen.getByRole("button", { name: "Add Bull–bear debate" })).toBeVisible();
+  fireEvent.change(search, { target: { value: "no such method" } });
+  expect(screen.getByText("No matching roles.")).toBeVisible();
+  fireEvent.change(search, { target: { value: "" } });
+  expect(screen.getByText("Macro", { selector: "summary" }).parentElement).not.toHaveAttribute("open");
+});
+
+it("draws selectable direction arrows and removes a connection by keyboard or button", () => {
+  const { rerender } = renderEditor();
+  const edge = screen.getByRole("button", { name: "Collect data to Report" });
+  expect(edge.querySelector(".desk-flow-line")).toHaveAttribute("marker-end", expect.stringMatching(/^url\(#/));
+  fireEvent.click(edge);
+  expect(edge).toHaveAttribute("aria-pressed", "true");
+  fireEvent.keyDown(edge, { key: "Delete" });
+  expect(screen.queryByRole("button", { name: "Collect data to Report" })).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Workflow canvas" })).toHaveFocus();
+
+  rerender(<DeskEditor key="another-workflow" initial={definition} library={library} />);
+  const restored = screen.getByRole("button", { name: "Collect data to Report" });
+  fireEvent.keyDown(restored, { key: "Enter" });
+  fireEvent.click(screen.getByRole("button", { name: "Remove selected connection" }));
+  expect(screen.queryByRole("button", { name: "Collect data to Report" })).not.toBeInTheDocument();
+});
+
+it("lays out fan-in by longest dependency path and preserves manually positioned nodes", () => {
+  const graph: DeskDefinition = {
+    ...definition,
+    nodes: [
+      { node_id: "report", kind: "report" },
+      { node_id: "manual", kind: "role", position: { x: 180, y: 48 } },
+      { node_id: "auto", kind: "role" },
+      { node_id: "collect", kind: "collect" },
+    ],
+    edges: [
+      { source: "collect", target: "auto" }, { source: "auto", target: "report" },
+      { source: "collect", target: "manual" }, { source: "manual", target: "report" },
+      { source: "collect", target: "report" },
+    ],
+  };
+  const { nodes, positions } = layoutDeskNodes(graph, new Map());
+  expect(nodes.map(({ node_id }) => node_id)).toEqual(["collect", "manual", "auto", "report"]);
+  expect(positions.get("manual")).toEqual({ x: 180, y: 48 });
+  expect(positions.get("auto")?.x).toBe(positions.get("manual")?.x);
+  expect(positions.get("auto")!.y - positions.get("manual")!.y).toBeGreaterThanOrEqual(deskNodeSize.height);
+  expect(positions.get("collect")!.x + deskNodeSize.width).toBeLessThan(positions.get("auto")!.x);
+  expect(positions.get("auto")!.x + deskNodeSize.width).toBeLessThan(positions.get("report")!.x);
 });

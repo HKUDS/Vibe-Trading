@@ -10,8 +10,6 @@
     "plan": "실행 계획",
     "choose": "워크플로를 선택해 계획을 확인하세요.",
     "chooseSaved": "저장된 워크플로를 열어 수정하세요.",
-    "committee": "투자위원회",
-    "equity": "주식 리서치 팀",
     "version": "리비전 {{revision}} · 스키마 {{schema}}",
     "target": "종목",
     "market": "시장",
@@ -113,7 +111,138 @@
       "risk": "위험 및 포트폴리오",
       "debate": "토론",
       "chair": "의장"
-    }
+    },
+    "templateCatalog": {
+      "commodity_research_team": {
+        "title": "원자재 리서치팀",
+        "description": "공급, 수요, 재고를 비교해 원자재 사이클을 평가합니다."
+      },
+      "convertible_bond_team": {
+        "title": "전환사채 리서치팀",
+        "description": "전환사채의 채권가치 하한, 주가 상승 여력, 내재 옵션을 평가합니다."
+      },
+      "credit_research_team": {
+        "title": "채권 신용 리서치팀",
+        "description": "발행사 신용도, 금리, 업종별 스프레드를 종합해 채권을 평가합니다."
+      },
+      "crypto_research_lab": {
+        "title": "가상자산 리서치 랩",
+        "description": "온체인 활동, DeFi 프로토콜, 가상자산 시장 신호를 비교합니다."
+      },
+      "crypto_trading_desk": {
+        "title": "가상자산 거래·리스크 데스크",
+        "description": "펀딩비율, 강제 청산, 온체인 자금 흐름, 체결 위험을 평가합니다."
+      },
+      "derivatives_strategy_desk": {
+        "title": "파생상품 전략 데스크",
+        "description": "변동성과 그릭스를 활용해 옵션 전략을 설계하고 평가합니다."
+      },
+      "earnings_research_desk": {
+        "title": "실적 리서치 데스크",
+        "description": "기업 실적, 전망치 조정, 실적 발표 전후의 옵션 거래를 분석합니다."
+      },
+      "equity_research_team": {
+        "title": "주식 리서치팀",
+        "description": "거시 여건, 업종 동향, 기업 펀더멘털을 하나의 보고서로 정리합니다."
+      },
+      "etf_allocation_desk": {
+        "title": "ETF 자산 배분 데스크",
+        "description": "ETF를 선별하고 거시 자산 배분과 위험 예산을 정한 뒤 편입 비중을 백테스트합니다."
+      },
+      "event_driven_task_force": {
+        "title": "이벤트 중심 리서치팀",
+        "description": "시장 이벤트를 찾아 영향을 분석하고 대응 전략을 검증합니다."
+      },
+      "factor_research_committee": {
+        "title": "팩터 리서치 위원회",
+        "description": "팩터 후보를 찾아 검증하고 조합한 다음 백테스트 결과를 검토합니다."
+      },
+      "fund_selection_panel": {
+        "title": "펀드 선정 위원회",
+        "description": "펀드를 선별해 성과 요인을 분석하고 재간접 펀드 포트폴리오의 비중을 최적화합니다."
+      },
+      "fundamental_research_team": {
+        "title": "펀더멘털 심층 리서치팀",
+        "description": "재무제표, 가치평가, 사업의 질을 운용사 관점의 보고서로 종합합니다."
+      },
+      "geopolitical_war_room": {
+        "title": "지정학 리스크 대응팀",
+        "description": "지정학적 충격이 에너지와 공급망을 거쳐 포트폴리오에 미치는 영향을 추적합니다."
+      },
+      "global_allocation_committee": {
+        "title": "글로벌 자산 배분 위원회",
+        "description": "중국 본토·홍콩·미국 주식과 가상자산을 비교해 자산 배분과 리밸런싱을 검토합니다."
+      },
+      "global_equities_desk": {
+        "title": "글로벌 주식 리서치 데스크",
+        "description": "주식시장별 펀더멘털, 기업 실적, 자금 흐름을 비교합니다."
+      },
+      "investment_committee": {
+        "title": "투자위원회",
+        "description": "상승·하락 시나리오를 토론하고 리스크를 검토해 포트폴리오 운용 결정을 내립니다."
+      },
+      "macro_rates_fx_desk": {
+        "title": "거시·금리·외환 데스크",
+        "description": "중앙은행 정책, 수익률 곡선, 환율, 인플레이션을 자산 배분과 연결합니다."
+      },
+      "macro_strategy_forum": {
+        "title": "거시 전략 포럼",
+        "description": "글로벌, 국내, 정책 관점을 종합해 자산군별 시나리오를 평가합니다."
+      },
+      "ml_quant_lab": {
+        "title": "머신러닝 퀀트 랩",
+        "description": "특성과 모형을 개발해 표본 외 데이터로 검증합니다."
+      },
+      "pairs_research_lab": {
+        "title": "페어 트레이딩 리서치 랩",
+        "description": "상관관계로 후보를 선별하고 공적분을 검정해 양쪽 포지션의 체결 가능성을 평가합니다."
+      },
+      "portfolio_review_board": {
+        "title": "포트폴리오 검토 위원회",
+        "description": "성과 기여도, 리스크, 체결 품질을 검토해 리밸런싱에 반영합니다."
+      },
+      "quant_strategy_desk": {
+        "title": "퀀트 전략 데스크",
+        "description": "종목과 팩터를 선별하고 전략을 백테스트한 뒤 리스크를 점검합니다."
+      },
+      "research": {
+        "title": "리서치",
+        "description": "관측 자료를 수집하고 요청된 계산을 수행해 결과와 계산 방법을 보고합니다."
+      },
+      "risk_committee": {
+        "title": "리스크 위원회",
+        "description": "승인에 앞서 고점 대비 낙폭, 꼬리 위험, 시장 국면을 검토합니다."
+      },
+      "sector_rotation_team": {
+        "title": "업종 순환 리서치팀",
+        "description": "경기 사이클, 업종 여건, 자금 흐름을 종합해 업종 순환 전략을 검증합니다."
+      },
+      "sentiment_intelligence_team": {
+        "title": "시장 심리 분석팀",
+        "description": "뉴스, 소셜 미디어 심리, 자금 흐름을 종합해 시장 심리와 반전 신호를 평가합니다."
+      },
+      "social_alpha_team": {
+        "title": "소셜 미디어 대체 데이터팀",
+        "description": "X, 텔레그램, 레딧의 신호를 비교해 소셜 미디어 심리가 팩터로 유효한지 검증합니다."
+      },
+      "statistical_arbitrage_desk": {
+        "title": "통계적 차익거래 데스크",
+        "description": "종목 쌍을 선별하고 시장 미시구조와 전략 위험을 검토합니다."
+      },
+      "technical_analysis_panel": {
+        "title": "기술적 분석 위원회",
+        "description": "전통 차트 분석, 일목균형표, 하모닉 패턴, 엘리엇 파동, SMC를 비교합니다."
+      },
+      "value_investing_committee": {
+        "title": "가치투자 위원회",
+        "description": "버핏, 멍거, 돤융핑, 리루의 방법론을 비교해 한 기업을 평가합니다."
+      }
+    },
+    "searchRoles": "역할 검색",
+    "noRoles": "일치하는 역할이 없습니다.",
+    "removeSelectedConnection": "선택한 연결 삭제",
+    "previewRun": "리서치 데스크 · 미리보기",
+    "viewRun": "리서치 데스크에서 보기"
   },
   "gildata": {
     "partner": "데이터 파트너 · Gildata",

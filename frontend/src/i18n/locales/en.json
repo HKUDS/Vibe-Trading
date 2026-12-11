@@ -10,8 +10,6 @@
     "plan": "Run plan",
     "choose": "Choose a workflow to see its plan.",
     "chooseSaved": "Open a saved workflow to edit it.",
-    "committee": "Investment Committee",
-    "equity": "Equity Research Team",
     "version": "Revision {{revision}} · Schema {{schema}}",
     "target": "Instrument",
     "market": "Market",
@@ -113,7 +111,138 @@
       "risk": "Risk and portfolio",
       "debate": "Debate",
       "chair": "Chair"
-    }
+    },
+    "templateCatalog": {
+      "commodity_research_team": {
+        "title": "Commodity Research Team",
+        "description": "Compare supply, demand and inventories to assess the commodity cycle."
+      },
+      "convertible_bond_team": {
+        "title": "Convertible Bond Research Team",
+        "description": "Assess bond floors, equity upside and embedded options in convertible bonds."
+      },
+      "credit_research_team": {
+        "title": "Fixed Income Credit Research Team",
+        "description": "Combine issuer credit quality, interest rates and sector spreads to assess bonds."
+      },
+      "crypto_research_lab": {
+        "title": "Crypto Asset Research Lab",
+        "description": "Compare on-chain activity, DeFi protocols and crypto market signals."
+      },
+      "crypto_trading_desk": {
+        "title": "Crypto Trading & Risk Desk",
+        "description": "Assess funding rates, liquidations, on-chain flows and execution risk."
+      },
+      "derivatives_strategy_desk": {
+        "title": "Derivatives Strategy Desk",
+        "description": "Use volatility and Greeks to design and assess options strategies."
+      },
+      "earnings_research_desk": {
+        "title": "Earnings Research Desk",
+        "description": "Analyze company results, estimate revisions and options activity around earnings."
+      },
+      "equity_research_team": {
+        "title": "Equity Research Team",
+        "description": "Connect macro conditions, sector trends and company fundamentals in one report."
+      },
+      "etf_allocation_desk": {
+        "title": "ETF Allocation Desk",
+        "description": "Screen ETFs, set macro allocations and risk budgets, then backtest portfolio weights."
+      },
+      "event_driven_task_force": {
+        "title": "Event-Driven Task Force",
+        "description": "Identify market events, analyze their impact and test a response strategy."
+      },
+      "factor_research_committee": {
+        "title": "Factor Research Committee",
+        "description": "Find and validate candidate factors, combine them and review the backtest."
+      },
+      "fund_selection_panel": {
+        "title": "Fund Selection Panel",
+        "description": "Screen funds, attribute performance and optimize a fund-of-funds portfolio."
+      },
+      "fundamental_research_team": {
+        "title": "Fundamental Deep Research Team",
+        "description": "Combine financial statements, valuation and business quality in a buy-side report."
+      },
+      "geopolitical_war_room": {
+        "title": "Geopolitical Risk War Room",
+        "description": "Trace geopolitical shocks through energy and supply chains to portfolio exposures."
+      },
+      "global_allocation_committee": {
+        "title": "Global Allocation Committee",
+        "description": "Compare mainland Chinese, Hong Kong and US equities and crypto to inform allocation and rebalancing."
+      },
+      "global_equities_desk": {
+        "title": "Global Equities Research Desk",
+        "description": "Compare fundamentals, earnings and capital flows across equity markets."
+      },
+      "investment_committee": {
+        "title": "Investment Committee",
+        "description": "Debate the bull and bear cases, review risk and deliver a portfolio manager’s decision."
+      },
+      "macro_rates_fx_desk": {
+        "title": "Macro, Rates & FX Desk",
+        "description": "Connect central bank policy, yield curves, currencies and inflation to asset allocation."
+      },
+      "macro_strategy_forum": {
+        "title": "Macro Strategy Forum",
+        "description": "Combine global, domestic and policy perspectives to assess cross-asset scenarios."
+      },
+      "ml_quant_lab": {
+        "title": "Machine Learning Quant Lab",
+        "description": "Develop features and models, then validate them out of sample."
+      },
+      "pairs_research_lab": {
+        "title": "Pairs Trading Research Lab",
+        "description": "Screen correlations, test cointegration and check two-leg execution."
+      },
+      "portfolio_review_board": {
+        "title": "Portfolio Review Board",
+        "description": "Review performance attribution, risk and execution quality to inform rebalancing."
+      },
+      "quant_strategy_desk": {
+        "title": "Quant Strategy Desk",
+        "description": "Screen stocks and factors, backtest a strategy and audit its risk."
+      },
+      "research": {
+        "title": "Research",
+        "description": "Collect observations, run the requested calculations and report the results with their methods."
+      },
+      "risk_committee": {
+        "title": "Risk Committee",
+        "description": "Review drawdowns, tail risk and market regimes before signing off."
+      },
+      "sector_rotation_team": {
+        "title": "Sector Rotation Research Team",
+        "description": "Combine economic cycles, sector conditions and flows to test a rotation strategy."
+      },
+      "sentiment_intelligence_team": {
+        "title": "Market Sentiment Intelligence Unit",
+        "description": "Combine news, social sentiment and capital flows to assess sentiment and reversal signals."
+      },
+      "social_alpha_team": {
+        "title": "Social Media Alternative Data Team",
+        "description": "Compare signals from X, Telegram and Reddit to test social sentiment as a factor."
+      },
+      "statistical_arbitrage_desk": {
+        "title": "Statistical Arbitrage Desk",
+        "description": "Screen pairs, study market microstructure and review strategy risks."
+      },
+      "technical_analysis_panel": {
+        "title": "Technical Analysis Panel",
+        "description": "Compare classical chart analysis, Ichimoku, harmonic patterns, Elliott Wave and SMC."
+      },
+      "value_investing_committee": {
+        "title": "Value Investing Committee",
+        "description": "Compare the methods of Buffett, Munger, Duan Yongping and Li Lu to assess one company."
+      }
+    },
+    "searchRoles": "Search roles",
+    "noRoles": "No matching roles.",
+    "removeSelectedConnection": "Remove selected connection",
+    "previewRun": "Desk · Preview",
+    "viewRun": "View in Desk"
   },
   "gildata": {
     "partner": "Data partner · Gildata",

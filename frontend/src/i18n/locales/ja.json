@@ -10,8 +10,6 @@
     "plan": "実行計画",
     "choose": "フローを選ぶと実行計画が表示されます。",
     "chooseSaved": "保存済みのフローを開いて編集します。",
-    "committee": "投資委員会",
-    "equity": "株式調査チーム",
     "version": "リビジョン {{revision}}・スキーマ {{schema}}",
     "target": "銘柄",
     "market": "市場",
@@ -113,7 +111,138 @@
       "risk": "リスクとポートフォリオ",
       "debate": "討論",
       "chair": "議長"
-    }
+    },
+    "templateCatalog": {
+      "commodity_research_team": {
+        "title": "コモディティ調査チーム",
+        "description": "供給、需要、在庫を比較し、商品市況のサイクルを分析します。"
+      },
+      "convertible_bond_team": {
+        "title": "転換社債調査チーム",
+        "description": "転換社債の債券価値の下限、株価上昇余地、組み込みオプションを評価します。"
+      },
+      "credit_research_team": {
+        "title": "債券クレジット調査チーム",
+        "description": "発行体の信用力、金利、業種別スプレッドから債券を評価します。"
+      },
+      "crypto_research_lab": {
+        "title": "暗号資産調査ラボ",
+        "description": "オンチェーン活動、DeFiプロトコル、暗号資産市場のシグナルを比較します。"
+      },
+      "crypto_trading_desk": {
+        "title": "暗号資産取引・リスクデスク",
+        "description": "資金調達率、強制清算、オンチェーンの資金フロー、執行リスクを評価します。"
+      },
+      "derivatives_strategy_desk": {
+        "title": "デリバティブ戦略デスク",
+        "description": "ボラティリティとグリークスを使ってオプション戦略を設計・評価します。"
+      },
+      "earnings_research_desk": {
+        "title": "決算調査デスク",
+        "description": "決算内容、業績予想の修正、決算発表前後のオプション取引を分析します。"
+      },
+      "equity_research_team": {
+        "title": "株式調査チーム",
+        "description": "マクロ環境、業界動向、企業のファンダメンタルズを一つのレポートにまとめます。"
+      },
+      "etf_allocation_desk": {
+        "title": "ETF資産配分デスク",
+        "description": "ETFを選別し、マクロ配分とリスク予算を定め、ポートフォリオの配分比率をバックテストします。"
+      },
+      "event_driven_task_force": {
+        "title": "イベントドリブン調査チーム",
+        "description": "市場イベントを特定し、その影響を分析して対応戦略を検証します。"
+      },
+      "factor_research_committee": {
+        "title": "ファクター調査委員会",
+        "description": "ファクター候補を見つけて検証し、組み合わせたうえでバックテスト結果を精査します。"
+      },
+      "fund_selection_panel": {
+        "title": "ファンド選定委員会",
+        "description": "ファンドを選別し、運用成績の要因を分析してファンド・オブ・ファンズの配分を最適化します。"
+      },
+      "fundamental_research_team": {
+        "title": "ファンダメンタルズ精査チーム",
+        "description": "財務諸表、企業価値評価、事業の質をバイサイド向けレポートにまとめます。"
+      },
+      "geopolitical_war_room": {
+        "title": "地政学リスク対策室",
+        "description": "地政学的ショックがエネルギーや供給網を通じてポートフォリオに及ぼす影響を追います。"
+      },
+      "global_allocation_committee": {
+        "title": "グローバル資産配分委員会",
+        "description": "中国本土・香港・米国の株式と暗号資産を比較し、配分とリバランスの判断に役立てます。"
+      },
+      "global_equities_desk": {
+        "title": "グローバル株式調査デスク",
+        "description": "株式市場を横断して、ファンダメンタルズ、業績、資金フローを比較します。"
+      },
+      "investment_committee": {
+        "title": "投資委員会",
+        "description": "強気・弱気の投資仮説を討議し、リスクを審査して運用責任者の判断を示します。"
+      },
+      "macro_rates_fx_desk": {
+        "title": "マクロ・金利・為替デスク",
+        "description": "中央銀行の政策、イールドカーブ、為替、インフレを資産配分に結び付けます。"
+      },
+      "macro_strategy_forum": {
+        "title": "マクロ戦略フォーラム",
+        "description": "世界・国内・政策の観点を組み合わせ、資産クラスをまたぐシナリオを評価します。"
+      },
+      "ml_quant_lab": {
+        "title": "機械学習クオンツ研究室",
+        "description": "特徴量とモデルを開発し、アウト・オブ・サンプルで検証します。"
+      },
+      "pairs_research_lab": {
+        "title": "ペアトレード研究室",
+        "description": "相関で候補を選び、共和分と両建ての執行可能性を検証します。"
+      },
+      "portfolio_review_board": {
+        "title": "ポートフォリオ検証委員会",
+        "description": "運用成績の要因、リスク、執行品質を検証し、リバランスの判断に役立てます。"
+      },
+      "quant_strategy_desk": {
+        "title": "クオンツ戦略デスク",
+        "description": "銘柄とファクターを選別し、戦略のバックテストとリスク監査を行います。"
+      },
+      "research": {
+        "title": "リサーチ",
+        "description": "観測データを集め、指定された計算を行い、結果と手法を報告します。"
+      },
+      "risk_committee": {
+        "title": "リスク委員会",
+        "description": "承認前にドローダウン、テールリスク、市場レジームを確認します。"
+      },
+      "sector_rotation_team": {
+        "title": "セクターローテーション調査チーム",
+        "description": "景気循環、業界の状況、資金フローを合わせてローテーション戦略を検証します。"
+      },
+      "sentiment_intelligence_team": {
+        "title": "市場センチメント分析室",
+        "description": "ニュース、SNS上の見方、資金フローを統合し、市場心理と反転シグナルを評価します。"
+      },
+      "social_alpha_team": {
+        "title": "SNSオルタナティブデータチーム",
+        "description": "X、Telegram、Redditのシグナルを比較し、SNSのセンチメントがファクターとして使えるかを検証します。"
+      },
+      "statistical_arbitrage_desk": {
+        "title": "統計的裁定デスク",
+        "description": "ペアを選別し、市場のマイクロストラクチャーと戦略のリスクを調べます。"
+      },
+      "technical_analysis_panel": {
+        "title": "テクニカル分析委員会",
+        "description": "古典的なチャート分析、一目均衡表、ハーモニックパターン、エリオット波動、SMCを比較します。"
+      },
+      "value_investing_committee": {
+        "title": "バリュー投資委員会",
+        "description": "バフェット、マンガー、段永平、李録の手法を比較して一社を評価します。"
+      }
+    },
+    "searchRoles": "役割を検索",
+    "noRoles": "一致する役割がありません。",
+    "removeSelectedConnection": "選択した接続を削除",
+    "previewRun": "リサーチデスク · プレビュー",
+    "viewRun": "リサーチデスクで表示"
   },
   "gildata": {
     "partner": "データパートナー · Gildata",

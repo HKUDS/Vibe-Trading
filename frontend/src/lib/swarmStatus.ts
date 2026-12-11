@@ -18,6 +18,14 @@ function asNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+function cardFields(payload: AnyRecord): Pick<SwarmRunStatus, "kind" | "preview"> {
+  const { kind, preview } = payload;
+  return {
+    ...(kind === "desk" || kind === "classic" ? { kind } : {}),
+    ...(typeof preview === "boolean" ? { preview } : {}),
+  };
+}
+
 function asTokenSource(value: unknown): SwarmRunStatus["token_source"] {
   return value === "provider" || value === "estimated" ? value : undefined;
 }
@@ -179,6 +187,7 @@ export function buildSwarmStatusFromStarted(data: AnyRecord): SwarmRunStatus | n
 
   return {
     runId,
+    ...cardFields(data),
     preset: asString(data.preset) || asString(data.preset_name) || "swarm",
     status: normalizeRunStatus(data.status),
     currentLayer: 0,
@@ -397,6 +406,7 @@ export function buildSwarmStatusFromToolResultPreview(preview: string): SwarmRun
     const usage = asRecord(parsed.token_usage);
     return {
       runId,
+      ...cardFields(parsed),
       preset: asString(parsed.preset) || "swarm",
       finalReport: asString(parsed.final_report) || undefined,
       reportIsPartial: parsed.report_is_partial === true,
@@ -504,6 +514,7 @@ export function buildSwarmStatusFromRunDetail(
   const times = serverRunTimes(payload);
   return {
     runId: id,
+    ...cardFields(payload),
     preset: asString(payload.preset_name) || asString(payload.preset) || "swarm",
     finalReport: asString(payload.final_report) || undefined,
     reportIsPartial: payload.report_is_partial === true,
@@ -528,6 +539,7 @@ export function mergeSwarmRunUsage(
   const withRoster = mergeSwarmRunRoster(status, payload);
   return {
     ...withRoster,
+    ...cardFields(payload),
     finalReport: asString(payload.final_report) || withRoster.finalReport,
     reportIsPartial: typeof payload.report_is_partial === "boolean" ? payload.report_is_partial : withRoster.reportIsPartial,
     total_input_tokens: asNumber(payload.total_input_tokens) ?? withRoster.total_input_tokens,

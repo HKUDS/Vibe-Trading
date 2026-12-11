@@ -10,8 +10,6 @@
     "plan": "Rencana eksekusi",
     "choose": "Pilih alur untuk melihat rencananya.",
     "chooseSaved": "Buka alur tersimpan untuk mengeditnya.",
-    "committee": "Komite investasi",
-    "equity": "Tim riset saham",
     "version": "Revisi {{revision}} · Skema {{schema}}",
     "target": "Instrumen",
     "market": "Pasar",
@@ -113,7 +111,138 @@
       "risk": "Risiko dan portofolio",
       "debate": "Debat",
       "chair": "Ketua"
-    }
+    },
+    "templateCatalog": {
+      "commodity_research_team": {
+        "title": "Tim Riset Komoditas",
+        "description": "Membandingkan penawaran, permintaan, dan persediaan untuk menilai siklus komoditas."
+      },
+      "convertible_bond_team": {
+        "title": "Tim Riset Obligasi Konversi",
+        "description": "Menilai nilai dasar obligasi, potensi kenaikan saham, dan opsi melekat pada obligasi konversi."
+      },
+      "credit_research_team": {
+        "title": "Tim Riset Kredit Pendapatan Tetap",
+        "description": "Menggabungkan kualitas kredit penerbit, suku bunga, dan spread sektoral untuk menilai obligasi."
+      },
+      "crypto_research_lab": {
+        "title": "Laboratorium Riset Aset Kripto",
+        "description": "Membandingkan aktivitas on-chain, protokol DeFi, dan sinyal pasar kripto."
+      },
+      "crypto_trading_desk": {
+        "title": "Meja Perdagangan dan Risiko Kripto",
+        "description": "Menilai tingkat pendanaan, likuidasi, arus on-chain, dan risiko eksekusi."
+      },
+      "derivatives_strategy_desk": {
+        "title": "Meja Strategi Derivatif",
+        "description": "Menggunakan volatilitas dan Greeks untuk merancang serta menilai strategi opsi."
+      },
+      "earnings_research_desk": {
+        "title": "Meja Riset Laporan Keuangan",
+        "description": "Menganalisis hasil perusahaan, revisi estimasi, dan aktivitas opsi di sekitar pengumuman laba."
+      },
+      "equity_research_team": {
+        "title": "Tim Riset Saham",
+        "description": "Mengaitkan kondisi makro, tren sektor, dan fundamental perusahaan dalam satu laporan."
+      },
+      "etf_allocation_desk": {
+        "title": "Meja Alokasi ETF",
+        "description": "Menyaring ETF, menentukan alokasi makro dan anggaran risiko, lalu menguji bobot portofolio dengan data historis."
+      },
+      "event_driven_task_force": {
+        "title": "Satuan Tugas Riset Peristiwa",
+        "description": "Mengidentifikasi peristiwa pasar, menganalisis dampaknya, dan menguji strategi respons."
+      },
+      "factor_research_committee": {
+        "title": "Komite Riset Faktor",
+        "description": "Menemukan dan memvalidasi kandidat faktor, menggabungkannya, lalu meninjau hasil backtest."
+      },
+      "fund_selection_panel": {
+        "title": "Panel Seleksi Dana Investasi",
+        "description": "Menyaring dana, menguraikan sumber kinerja, dan mengoptimalkan portofolio dana yang berinvestasi di dana lain."
+      },
+      "fundamental_research_team": {
+        "title": "Tim Riset Fundamental Mendalam",
+        "description": "Menggabungkan laporan keuangan, valuasi, dan kualitas bisnis dalam laporan untuk investor."
+      },
+      "geopolitical_war_room": {
+        "title": "Pusat Kajian Risiko Geopolitik",
+        "description": "Menelusuri guncangan geopolitik melalui energi dan rantai pasok hingga dampaknya pada portofolio."
+      },
+      "global_allocation_committee": {
+        "title": "Komite Alokasi Global",
+        "description": "Membandingkan saham Tiongkok daratan, Hong Kong, dan AS serta aset kripto untuk mendukung alokasi dan penyeimbangan ulang."
+      },
+      "global_equities_desk": {
+        "title": "Meja Riset Saham Global",
+        "description": "Membandingkan fundamental, laba, dan arus modal lintas pasar saham."
+      },
+      "investment_committee": {
+        "title": "Komite Investasi",
+        "description": "Membahas tesis bullish dan bearish, menilai risiko, lalu menyampaikan keputusan manajer portofolio."
+      },
+      "macro_rates_fx_desk": {
+        "title": "Meja Makro, Suku Bunga, dan Valas",
+        "description": "Mengaitkan kebijakan bank sentral, kurva imbal hasil, mata uang, dan inflasi dengan alokasi aset."
+      },
+      "macro_strategy_forum": {
+        "title": "Forum Strategi Makro",
+        "description": "Menggabungkan pandangan global, domestik, dan kebijakan untuk menilai skenario lintas aset."
+      },
+      "ml_quant_lab": {
+        "title": "Laboratorium Kuantitatif Pembelajaran Mesin",
+        "description": "Mengembangkan fitur dan model, lalu memvalidasinya pada data di luar sampel."
+      },
+      "pairs_research_lab": {
+        "title": "Laboratorium Riset Perdagangan Pasangan",
+        "description": "Menyaring korelasi, menguji kointegrasi, dan memeriksa eksekusi kedua posisi."
+      },
+      "portfolio_review_board": {
+        "title": "Dewan Peninjau Portofolio",
+        "description": "Meninjau atribusi kinerja, risiko, dan kualitas eksekusi untuk menentukan penyeimbangan ulang."
+      },
+      "quant_strategy_desk": {
+        "title": "Meja Strategi Kuantitatif",
+        "description": "Menyaring saham dan faktor, melakukan backtest strategi, dan mengaudit risikonya."
+      },
+      "research": {
+        "title": "Riset",
+        "description": "Mengumpulkan observasi, menjalankan perhitungan yang diminta, dan melaporkan metode serta hasilnya."
+      },
+      "risk_committee": {
+        "title": "Komite Risiko",
+        "description": "Meninjau penurunan dari puncak, risiko ekor, dan rezim pasar sebelum memberi persetujuan."
+      },
+      "sector_rotation_team": {
+        "title": "Tim Riset Rotasi Sektor",
+        "description": "Menggabungkan siklus ekonomi, kondisi sektor, dan aliran modal untuk menguji strategi rotasi."
+      },
+      "sentiment_intelligence_team": {
+        "title": "Unit Intelijen Sentimen Pasar",
+        "description": "Menggabungkan berita, sentimen media sosial, dan arus modal untuk menilai sentimen serta sinyal pembalikan."
+      },
+      "social_alpha_team": {
+        "title": "Tim Data Alternatif Media Sosial",
+        "description": "Membandingkan sinyal dari X, Telegram, dan Reddit untuk menguji sentimen sosial sebagai faktor."
+      },
+      "statistical_arbitrage_desk": {
+        "title": "Meja Arbitrase Statistik",
+        "description": "Menyaring pasangan, mempelajari mikrostruktur pasar, dan mengkaji risiko strategi."
+      },
+      "technical_analysis_panel": {
+        "title": "Panel Analisis Teknikal",
+        "description": "Membandingkan analisis grafik klasik, Ichimoku, pola harmonik, gelombang Elliott, dan SMC."
+      },
+      "value_investing_committee": {
+        "title": "Komite Investasi Nilai",
+        "description": "Membandingkan metode Buffett, Munger, Duan Yongping, dan Li Lu untuk menilai satu perusahaan."
+      }
+    },
+    "searchRoles": "Cari peran",
+    "noRoles": "Tidak ada peran yang cocok.",
+    "removeSelectedConnection": "Hapus koneksi yang dipilih",
+    "previewRun": "Meja riset · Pratinjau",
+    "viewRun": "Lihat di meja riset"
   },
   "gildata": {
     "partner": "Mitra data · Gildata",

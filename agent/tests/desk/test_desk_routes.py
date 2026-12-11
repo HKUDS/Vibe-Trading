@@ -66,11 +66,15 @@ def test_catalog_and_plan_resolve_actual_definition(client):
 
 
 def test_copy_save_reopen_and_delete_use_revision(client):
+    template = client.get(f"{BASE}/definitions/{TEMPLATE}").json()
+    assert any("position" in node for node in template["nodes"])
     copied = _copy(client)
     assert copied.status_code == 201, copied.text
     document = copied.json()
     assert document["definition_id"] == USER
     assert "data_requirements" not in document["nodes"][0]
+    assert all("position" not in node for node in document["nodes"])
+    assert client.get(f"{BASE}/definitions/{TEMPLATE}").json() == template
     assert _copy(client).status_code == 409
 
     document["nodes"][1]["parameters"]["rounds"] = 1
@@ -82,6 +86,7 @@ def test_copy_save_reopen_and_delete_use_revision(client):
     assert saved.json()["revision"] == 2
     assert client.get(f"{BASE}/definitions/{USER}").json() == saved.json()
     assert load_definition(USER).nodes[1].parameters.rounds == 1
+    assert asdict(load_definition(USER).nodes[1].position) == {"x": 300, "y": 40}
     assert client.get(f"{BASE}/plan", params={"definition_id": USER}).json()["budget"]["seconds"] == 300
     assert client.put(f"{BASE}/definitions/{USER}", json=document).status_code == 409
     assert client.delete(f"{BASE}/definitions/{USER}?revision=1").status_code == 409

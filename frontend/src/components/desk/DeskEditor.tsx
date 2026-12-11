@@ -3,11 +3,11 @@ import { Link, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { isRtl } from "@/i18n";
 import { api } from "@/lib/api";
-import { DeskCanvas, ROLE_DRAG_TYPE, defaultPosition } from "./DeskCanvas";
+import { DeskCanvas, ROLE_DRAG_TYPE, type DeskCanvasHandle } from "./DeskCanvas";
 import { DeskConnections } from "./DeskConnections";
 import { disconnectedNodes, isEndpoint, newDeskNode, portsFor } from "./graph";
 import { deskButton, deskField, deskPage, deskPrimary } from "./ui";
-import type { DeskCard, DeskDefinition, DeskNode, DeskPosition, DeskRoleLibrary } from "./types";
+import type { DeskCard, DeskDefinition, DeskEdge, DeskNode, DeskPosition, DeskRoleLibrary } from "./types";
 
 const groupKeys = {
   "宏观": "macro", "固收与信用": "fixedIncome", "行业与公司": "companies", "量化": "quant",
@@ -23,23 +23,34 @@ export function DeskEditor({ initial, library }: Props) {
   const [saved, setSaved] = useState(initial);
   const [document, setDocument] = useState(initial);
   const [selected, setSelected] = useState("");
+  const [selectedEdge, setSelectedEdge] = useState<DeskEdge>();
+  const [addedNode, setAddedNode] = useState("");
+  const [placements, setPlacements] = useState(new Map<string, DeskPosition>());
+  const [search, setSearch] = useState("");
+  const [openGroups, setOpenGroups] = useState(() => new Set(library.cards.slice(0, 1).map((card) => card.group)));
   const [validation, setValidation] = useState<{ document: DeskDefinition; error: string }>();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const canvasHeading = useRef<HTMLHeadingElement>(null);
+  const canvas = useRef<DeskCanvasHandle>(null);
   const activeNode = document.nodes.find((node) => node.node_id === selected);
   const activeCard = library.cards.find((card) => card.role_id === activeNode?.role_ref?.role_id);
   const dirty = document !== saved;
   const rtl = isRtl(i18n.language);
+  const terms = search.normalize("NFKC").toLowerCase().trim().split(/\s+/).filter(Boolean);
   const groups = new Map<string, DeskCard[]>();
   for (const card of library.cards) {
+    const keywords = [card.name_zh, card.name_en, ...(card.methods ?? []),
+      ...card.modes.flatMap((mode) => [mode.name, ...(mode.methods ?? [])])]
+      .join(" ").normalize("NFKC").toLowerCase();
+    if (!terms.every((term) => keywords.includes(term))) continue;
     const group = groups.get(card.group);
     if (group) group.push(card);
     else groups.set(card.group, [card]);
   }
-  const zh = (i18n.resolvedLanguage ?? i18n.language).startsWith("zh");
+  const zh = i18n.language.startsWith("zh");
 
   function cardName(card: DeskCard) {
     return zh ? card.name_zh : card.name_en;
@@ -84,11 +95,14 @@ export function DeskEditor({ initial, library }: Props) {
 
   function add(id: string, position?: DeskPosition) {
     const card = library.cards.find((item) => item.role_id === id);
-    if (!card) return;
-    const fallback = { ...defaultPosition(document.nodes.length - 1), y: 180 };
-    const node = newDeskNode(card, document.nodes, position ?? fallback);
+    const placement = position ?? canvas.current?.placeRole();
+    if (!card || !placement) return;
+    const node = newDeskNode(card, document.nodes);
     setNotice("");
+    setSelectedEdge(undefined);
     setSelected(node.node_id);
+    setAddedNode(node.node_id);
+    setPlacements((previous) => new Map(previous).set(node.node_id, placement));
     setDocument({ ...document, nodes: [...document.nodes, node] });
   }
 
@@ -105,8 +119,34 @@ export function DeskEditor({ initial, library }: Props) {
     if (node && !isEndpoint(node)) updateNode(id, { position });
   }
 
+  function changeEdges(edges: DeskEdge[]) {
+    setNotice("");
+    setDocument({ ...document, edges });
+    if (selectedEdge && !edges.includes(selectedEdge)) setSelectedEdge(undefined);
+    setPlacements((previous) => {
+      const next = new Map(previous);
+      for (const edge of edges) {
+        if (edge.binding) continue;
+        next.delete(edge.source);
+        next.delete(edge.target);
+      }
+      return next;
+    });
+  }
+
+  function removeEdge(edge: DeskEdge) {
+    changeEdges(document.edges.filter((other) => other !== edge));
+    canvasHeading.current?.focus();
+  }
+
   function removeNode(node: DeskNode) {
     if (isEndpoint(node)) return;
+    setAddedNode("");
+    setPlacements((previous) => {
+      const next = new Map(previous);
+      next.delete(node.node_id);
+      return next;
+    });
     setDocument({
       ...document, nodes: document.nodes.filter((item) => item !== node),
       edges: document.edges.filter((edge) => edge.source !== node.node_id && edge.target !== node.node_id),
@@ -143,7 +183,7 @@ export function DeskEditor({ initial, library }: Props) {
     }
   }
 
-  return <div className={deskPage} dir={rtl ? "rtl" : "ltr"}>
+  return <div className={`${deskPage} desk-editor`} dir={rtl ? "rtl" : "ltr"}>
     <header className="flex flex-wrap items-end justify-between gap-3 border-b pb-4">
       <div className="min-w-0 space-y-2">
         {dirty ? <span className="text-sm text-muted-foreground">{t("desk.unsaved")}</span> :
@@ -154,7 +194,7 @@ export function DeskEditor({ initial, library }: Props) {
       <div className="flex flex-wrap gap-2">
         <button type="button" className={deskButton} disabled={busy || dirty} onClick={() => setConfirmDelete(true)}>{t("desk.delete")}</button>
         <button type="button" className={deskButton} disabled={busy || !dirty} onClick={() => {
-          setDocument(saved); setSelected(""); setNotice(""); setError("");
+          setDocument(saved); setSelected(""); setSelectedEdge(undefined); setAddedNode(""); setPlacements(new Map()); setNotice(""); setError("");
         }}>{t("desk.discard")}</button>
         <button type="button" className={deskPrimary}
           disabled={busy || !dirty || disconnected.length > 0 || validation?.document !== document || Boolean(validation.error)}
@@ -168,12 +208,25 @@ export function DeskEditor({ initial, library }: Props) {
     </section>}
     {error && <p className="break-words text-sm text-destructive" role="alert">{error}</p>}
     {notice && <p className="text-sm text-primary" role="status">{notice}</p>}
-    <fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 p-0 xl:grid-cols-[minmax(12rem,1fr)_minmax(0,3fr)_minmax(13rem,1fr)]">
-      <section className="min-w-0 space-y-3 rounded-lg border bg-card p-3 xl:row-span-2 xl:self-start" aria-labelledby="desk-library">
+    <fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 p-0 lg:grid-cols-[minmax(0,12.5rem)_minmax(0,1fr)] lg:grid-rows-[auto_1fr_auto]">
+      <section className="min-w-0 space-y-3 rounded-lg border bg-card p-3 lg:self-start" aria-labelledby="desk-library">
         <h2 id="desk-library" className="font-semibold">{t("desk.library")}</h2>
-        <div className="divide-y xl:max-h-[32rem] xl:overflow-auto">
-          {Array.from(groups, ([group, cards]) => <details key={group} className="py-2">
-            <summary className="cursor-pointer text-sm font-medium">
+        <input type="search" className={deskField} dir="auto"
+          aria-label={t("desk.searchRoles")} placeholder={t("desk.searchRoles")}
+          value={search} onChange={(event) => setSearch(event.target.value)} />
+        <div className="max-h-40 divide-y overflow-auto lg:max-h-56">
+          {groups.size === 0 && <p className="py-2 text-sm text-muted-foreground" role="status">{t("desk.noRoles")}</p>}
+          {Array.from(groups, ([group, cards]) => <details key={group} className="py-2" open={terms.length > 0 || openGroups.has(group)}>
+            <summary className="cursor-pointer text-sm font-medium" onClick={(event) => {
+              event.preventDefault();
+              if (terms.length) return;
+              setOpenGroups((previous) => {
+                const next = new Set(previous);
+                if (next.has(group)) next.delete(group);
+                else next.add(group);
+                return next;
+              });
+            }}>
               {Object.prototype.hasOwnProperty.call(groupKeys, group) ? t(`desk.groups.${groupKeys[group as keyof typeof groupKeys]}`) : group}
             </summary>
             <ul className="mt-2 space-y-1">
@@ -191,16 +244,25 @@ export function DeskEditor({ initial, library }: Props) {
           </details>)}
         </div>
       </section>
-      <section className="min-w-0 space-y-3" aria-labelledby="desk-canvas">
-        <h2 id="desk-canvas" ref={canvasHeading} tabIndex={-1} className="font-semibold">{t("desk.canvas")}</h2>
-        <DeskCanvas definition={document} label={label} selected={selected} rtl={rtl} select={setSelected} add={add} move={move} />
+      <section className="min-w-0 space-y-3 lg:col-start-2 lg:row-span-2 lg:row-start-1" aria-labelledby="desk-canvas">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="desk-canvas" ref={canvasHeading} tabIndex={-1} className="font-semibold">{t("desk.canvas")}</h2>
+          {selectedEdge && <button type="button" className={deskButton} onClick={() => removeEdge(selectedEdge)}>
+            {t("desk.removeSelectedConnection")}
+          </button>}
+        </div>
+        <DeskCanvas ref={canvas} definition={document} placements={placements} addedNode={addedNode}
+          label={label} selected={selected} selectedEdge={selectedEdge} rtl={rtl} disabled={busy}
+          select={(id) => { setSelected(id); setSelectedEdge(undefined); }}
+          selectEdge={(edge) => { setSelectedEdge(edge); setSelected(""); }}
+          removeEdge={removeEdge} add={add} move={move} />
         <p className="hidden text-xs text-muted-foreground md:block">{t("desk.moveHint")}</p>
         {dirty && <p role="status" className="break-words text-sm" aria-live="polite">
           {disconnected.length ? t("desk.disconnected", { nodes: disconnected.map(label).join(" / ") }) :
             validation?.document !== document ? t("desk.checking") : validation.error || t("desk.valid")}
         </p>}
       </section>
-      <section className="min-w-0 space-y-3 rounded-lg border bg-card p-3 xl:col-start-3 xl:row-span-2 xl:row-start-1 xl:self-start" aria-labelledby="desk-properties">
+      <section className="min-w-0 space-y-3 rounded-lg border bg-card p-3 lg:col-start-1 lg:row-start-2 lg:self-start" aria-labelledby="desk-properties">
         <h2 id="desk-properties" className="font-semibold">{t("desk.properties")}</h2>
         {!activeNode && <p className="text-sm text-muted-foreground">{t("desk.selectStep")}</p>}
         {activeNode && <>
@@ -252,10 +314,8 @@ export function DeskEditor({ initial, library }: Props) {
           </div>}
         </>}
       </section>
-      <div className="min-w-0 xl:col-start-2">
-        <DeskConnections definition={document} cards={library.cards} label={label} change={(edges) => {
-          setNotice(""); setDocument({ ...document, edges });
-        }} />
+      <div className="min-w-0 lg:col-start-2">
+        <DeskConnections definition={document} cards={library.cards} label={label} change={changeEdges} />
       </div>
     </fieldset>
   </div>;
