@@ -178,7 +178,7 @@ def test_refuses_unauthorized_request_before_dispatch(tmp_path, node_id, need_id
     ticket = controller.submit(request)
     assert ticket.status == "refused" and ticket.snapshot_id is None
     assert "authorized" in ticket.reason
-    assert controller.submit(replace(request, port="facts")) == ticket
+    assert controller.submit(request).status == "refused"
     fetcher.assert_not_called()
     with pytest.raises(LookupError):
         ledger.get_snapshot()
@@ -247,7 +247,7 @@ def test_protocol_publishes_at_current_head_and_reuses_the_same_ticket(tmp_path)
         assert pending.status == "pending"
         assert controller.wait(pending.ticket_id, timeout=0) == pending
         assert controller.status(pending.ticket_id) == pending
-        assert controller.submit(_request(subjects=("OTHER",))) == pending
+        assert controller.submit(_request(subjects=("OTHER",))).status == "refused"
         latest = ledger.publish((_record("intervening"),), parent_snapshot_id=root.snapshot_id)
     finally:
         release.set()
@@ -412,7 +412,8 @@ def test_reopen_keeps_terminal_tickets_deduplication_and_node_counts(tmp_path):
     ledger, controller = _open(tmp_path, reboot_fetcher)
     assert controller.status(original.ticket_id) == original
     assert controller.wait(refusal.ticket_id, timeout=0) == refusal
-    assert controller.submit(_request(subjects=("OTHER",))) == original
+    assert controller.submit(_request()) == original
+    assert controller.submit(_request(subjects=("OTHER",))).status == "refused"
     assert _settle(controller, _request("review", "quote")).snapshot_id == original.snapshot_id
     assert "quota" in controller.submit(_request("review", "rates")).reason
     assert ledger.get_snapshot() == head

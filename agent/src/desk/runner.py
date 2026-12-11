@@ -6,12 +6,11 @@ import json
 import logging
 import re
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from concurrent.futures import Future, wait
 from contextvars import Context, copy_context
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, DecimalException
 from hashlib import sha256
 from math import ceil, inf
 from pathlib import Path
@@ -40,11 +39,11 @@ from src.swarm.store import SwarmStore
 from src.swarm.task_store import topological_layers
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_text, redact_tool_result
 
-from .budget import BudgetPool
-from .collection import _result_summary, _retry_after, _sample
+from .budget import BudgetPool, _BudgetExhausted
+from .collection import _collection_outcome, _result_summary, _retry_after, _sample
 from .compute import (
-    _BACKTEST_CLAIM, _NUMERIC, _Computation, _check_backtest_claims, _execute as _execute_compute,
-    _local as _compute_path, _metric_numbers,
+    _BACKTEST_CLAIM, _Computation, _check_backtest_claims, _execute as _execute_compute,
+    _local as _compute_path,
 )
 from .contracts import (
     DEFAULT_BUDGET_PROFILE,
@@ -74,11 +73,12 @@ from .contracts import (
 )
 from .debate import run_debate
 from .definitions import load_role_card
-from .ledger import FileEvidenceLedger, _atomic_write_json, _digest, _json_value, evidence_content_hash
-from .model_client import _RESEARCH_WORKSPACE_ARGS, _execute_desk_tool, ProviderModelClient
+from .figures import _EvidenceFigure, _Figure, _displayed_figures, _evidence_figures, _matching_evidence, _observed_date, _subject_name
+from .ledger import FileEvidenceLedger, _atomic_write_json, _computation_binding, _digest, _json_value, _trim_record, evidence_content_hash
+from .model_client import _RESEARCH_WORKSPACE_ARGS, _execute_desk_tool, _report_language, ProviderModelClient
 from .nodes import (
-    COMPUTE_TOOLS, _MAGNITUDES, CitedSegment, CitedText, ModelClient, ModelRequest, ModelResponse, ToolRefetchRequest,
-    _displayed_figures, _prompt_record, build_prompt, model_tools, research_tools,
+    COMPUTE_TOOLS, CitedSegment, CitedText, ModelClient, ModelRequest, ModelResponse, ToolRefetchRequest,
+    _IncompleteOutputs, _prompt_record, build_prompt, model_tools, research_tools,
 )
 from .refetch import DEFAULT_REFETCH_LIMITS, _SCOPED_TOOLS, _scoped_arguments, RefetchController, RefetchLimits
 
@@ -99,16 +99,9 @@ _CITATION_PARAMETERS = (
     "symbol", "symbols", "ticker", "code", "codes", "series_id", "start_date", "end_date", "start", "end",
     "interval", "period", "freq", "days", "expiration", "as_of", "market",
 )
-_PERCENT_UNITS = frozenset({"%", "％", "percent", "percentage", "pct"})
-_FRACTION_UNITS = frozenset({"ratio", "fraction", "decimal"})
-_LANGUAGE_TAG = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}")
 
 
 class _Cancelled(Exception):
-    pass
-
-
-class _BudgetExhausted(Exception):
     pass
 
 
@@ -142,7 +135,7 @@ class _ToolRefetchController(RefetchController):
             raise ValueError(error)
         arguments = _scoped_arguments(need.tool_name, arguments, request.selector)
         request = replace(request, arguments=arguments)
-        return request, replace(fetch, fetch_id=_digest([fetch.fetch_id, redact_payload(arguments)]))
+        return request, replace(fetch, fetch_id=_digest([fetch.fetch_id, arguments]))
 
 
 def _observed_at(payload: object) -> datetime | None:
@@ -256,58 +249,8 @@ def _evidence_parameters(record: EvidenceRecord) -> str:
     return record.subject
 
 
-def _displayed_numbers(text: str) -> Iterator[tuple[Decimal, Decimal, bool]]:
-    for match in _displayed_figures(text):
-        sign = match["leading"] or match["trailing"] or ""
-        try:
-            number = Decimal(sign.replace("−", "-") + match["number"].replace(",", ""))
-            tolerance = Decimal(5).scaleb(number.as_tuple().exponent - 1)
-            scale = -2 if match["percent"] else _MAGNITUDES.get(match["scale"], 0)
-            yield number.scaleb(scale), tolerance.scaleb(scale), bool(match["percent"])
-        except DecimalException:
-            continue
-
-
-def _report_numbers(value: object):
-    if isinstance(value, Mapping):
-        for item in value.values():
-            yield from _report_numbers(item)
-    elif isinstance(value, tuple):
-        for item in value:
-            yield from _report_numbers(item)
-    elif isinstance(value, str):
-        written = value.strip()
-        if _NUMERIC.fullmatch(written) and not written.endswith(("%", "％")):
-            try:
-                yield Decimal(written.replace(",", "").replace("−", "-"))
-            except DecimalException:
-                pass
-    else:
-        yield from _metric_numbers(value)
-
-
-def _matches_display(displayed: tuple[Decimal, Decimal, bool], observed: Decimal, unit: str | None) -> bool:
-    number, tolerance, percent = displayed
-    try:
-        if percent and unit in _PERCENT_UNITS:
-            observed = observed.scaleb(-2)
-        elif percent and unit is not None and unit not in _FRACTION_UNITS:
-            return False
-        return abs(observed - number) <= tolerance
-    except DecimalException:
-        return False
-
-
 def _markdown_text(value: str) -> str:
     return re.sub(r"([\\`*_{}\[\]<>])", r"\\\1", " ".join(value.split()))
-
-
-def _report_language(language: str | None) -> str:
-    if language is None:
-        return "en"
-    if not isinstance(language, str) or not _LANGUAGE_TAG.fullmatch(language):
-        raise ValueError("Desk language must be a locale tag, such as en or zh-CN.")
-    return language
 
 
 def _report_labels(language: str) -> dict[str, str]:
@@ -322,17 +265,23 @@ class _ReportCitations:
         self.records = {record.evidence_id: record for record in projection.records}
         self.labels = labels
         self.numbers: dict[str, int] = {}
-        self.values: dict[str, set[Decimal]] = {}
+        self.values: dict[str, tuple[_EvidenceFigure, ...]] = {}
         self.unverified_segments = 0
 
-    def render(self, value: CitedText) -> str:
-        return "\n\n".join(self._render_segment(segment) for segment in value.segments)
+    def render(self, value: CitedText, *, verbatim: bool = False) -> str:
+        return "\n\n".join(self._render_segment(segment, verbatim=verbatim) for segment in value.segments)
 
-    def _render_segment(self, segment: CitedSegment) -> str:
+    def _render_segment(self, segment: CitedSegment, *, verbatim: bool) -> str:
         keys = tuple(dict.fromkeys(segment.evidence_ids))
-        displayed = tuple(_displayed_numbers(segment.text))
         suffix = []
-        if displayed and not any(self._matches(key, displayed) for key in keys):
+        unverified = False
+        if not verbatim:
+            try:
+                _check_backtest_claims(segment.text, keys, tuple(self.records[key] for key in keys))
+            except ValueError:
+                unverified = True
+            unverified |= not all(self._matches(segment.text, figure, keys) for figure in _displayed_figures(segment.text))
+        if unverified:
             self.unverified_segments += 1
             suffix.append(f"**{self.labels['unverified']}**")
         suffix.extend(f"[{self.numbers.setdefault(key, len(self.numbers) + 1)}]" for key in keys)
@@ -341,16 +290,20 @@ class _ReportCitations:
         separator = "\n\n" if last_line.startswith(("```", "~~~", "|")) else " "
         return text + (separator + " ".join(suffix) if suffix else "")
 
-    def _matches(self, key: str, displayed: tuple[tuple[Decimal, Decimal, bool], ...]) -> bool:
-        record = self.records[key]
-        if record.kind is EvidenceKind.FAILURE:
-            return False
-        if key not in self.values:
-            self.values[key] = set(_report_numbers(record.value))
-        unit = record.unit.casefold().strip() if record.unit else None
-        return any(
-            _matches_display(figure, value, unit) for figure in displayed for value in self.values[key]
-        )
+    def _matches(self, text: str, figure: _Figure, keys: tuple[str, ...]) -> bool:
+        candidates = []
+        for key in keys:
+            record = self.records[key]
+            if record.kind is EvidenceKind.FAILURE:
+                continue
+            if key not in self.values:
+                root = (record.field,) if record.field else ()
+                self.values[key] = tuple(_evidence_figures(
+                    record.value, record.unit or record.currency, root, subject=_subject_name(record.subject),
+                    observed_on=_observed_date(record.observed_at),
+                ))
+            candidates.extend(self.values[key])
+        return _matching_evidence(text, figure, candidates)
 
     def footer(self) -> str:
         rows = []
@@ -462,7 +415,7 @@ def run_desk(
     execution = _Execution(
         validate_definition(definition), variables, store, registry, initial_fetch, refetch_fetch,
         model_client, profile, refetch_limits, session_id, preset_name, preview,
-        live_callback, record_usage, _report_language(language),
+        live_callback, record_usage, language,
     )
     return execution.start(background=background)
 
@@ -473,7 +426,7 @@ class _Execution:
         registry: ToolRegistry, initial_fetch: InitialFetcher | None, refetch_fetch: RefetchFetcher | None,
         model_client: ModelClient, profile: BudgetProfile, refetch_limits: RefetchLimits, session_id: str | None,
         preset_name: str | None, preview: bool, live_callback: Callable[[SwarmEvent], None] | None,
-        record_usage: Callable[[dict], None] | None, language: str = "en",
+        record_usage: Callable[[dict], None] | None, language: str | None = None,
     ) -> None:
         resolved = dict(variables)
         if resolved.keys() - {spec.name for spec in definition.variables}:
@@ -485,8 +438,9 @@ class _Execution:
                 raise ValueError(f"Missing Desk input {spec.name!r}")
         resolved = redact_payload(resolved)
         self.variables = MappingProxyType(resolved)
-        self.language = language
-        self.report_labels = _report_labels(language)
+        self.language = _report_language(language)
+        self.language_fallback = language is not None and self.language.casefold() != language.casefold()
+        self.report_labels = _report_labels(self.language)
         self.definition = definition
         self.nodes = {node.node_id: node for node in definition.nodes}
         self.cards: dict[str, RoleCard | None] = {}
@@ -524,6 +478,9 @@ class _Execution:
         self.as_of = definition.as_of or run_cutoff
         self.admission = Lock()
         self.accounting_finalized = False
+        self.accounting_error = False
+        self.report_completion: tuple[str, str, dict] | None = None
+        self.cancel_closed = False
         self.preview = preview
         self.live_callback = live_callback
         self.cancelled = Event()
@@ -586,7 +543,8 @@ class _Execution:
         self.run_dir = store.run_dir(self.state.id)
         self.desk_dir = self.run_dir / "desk"
         self.node_dir = self.desk_dir / "nodes"
-        self.ledger = FileEvidenceLedger(self.desk_dir, as_of=self.as_of, node_grants=dict.fromkeys(self.nodes, True))
+        self.ledger = FileEvidenceLedger(self.desk_dir, as_of=self.as_of, node_grants=dict.fromkeys(self.nodes, True),
+                                         enforce_row_cutoff=definition.as_of is not None)
         controller = _ToolRefetchController if refetch_fetch is None else RefetchController
         options = {"validate_tool": self._tool_error} if refetch_fetch is None else {}
         self.refetch = controller(
@@ -598,8 +556,11 @@ class _Execution:
         return research_tools(self.nodes[node_id], self.registry)
 
     def _cancel(self) -> bool:
-        self.cancelled.set()
-        return True
+        with self.admission:
+            if self.cancel_closed:
+                return False
+            self.cancelled.set()
+            return True
 
     def _check_cancel(self) -> None:
         if self.cancelled.is_set() or self.store.cancel_requested(self.state.id):
@@ -677,10 +638,13 @@ class _Execution:
                 for node_id in layer:
                     self._check_cancel()
                     self._run_node(self.nodes[node_id])
-            self.state.status = (
-                RunStatus.completed if all(result.status is NodeStatus.COMPLETE for result in self.results.values())
-                else RunStatus.failed
-            )
+            with self.admission:
+                self._check_cancel()
+                self.state.status = (
+                    RunStatus.completed if all(not self._result_incomplete(result) for result in self.results.values())
+                    else RunStatus.failed
+                )
+                self._persist_terminal(check_cancel=True)
         except _Cancelled:
             self.state.status = RunStatus.cancelled
             for task in self.state.tasks:
@@ -702,27 +666,75 @@ class _Execution:
             stop_heartbeat.set()
             if heartbeat is not None:
                 heartbeat.join()
-            unregister_active_run(self.state.id)
-            self.refetch.stop_pending()
+            try:
+                self.refetch.stop_pending()
+            except OSError:
+                _LOG.warning("Could not persist stopped refetches for run %s", self.state.id)
 
-        with self.admission:
-            self._write_accounting()
-            self.accounting_finalized = True
-        self.state.completed_at = _now()
-        self.state.report_is_partial = self.state.status is not RunStatus.completed
-        report_quality = {}
-        if self.unverified_segments is not None:
-            self._write_run_card()
-            report_quality["unverified_segments"] = self.unverified_segments
-        self._event(
-            "run_completed", status=self.state.status.value, report_is_partial=self.state.report_is_partial,
-            final_report=self.state.final_report, **report_quality,
-        )
-        self.usage.persist(final=True)
+        try:
+            with self.admission:
+                if not self.accounting_finalized:
+                    self.cancel_closed = True
+                    self._persist_terminal()
+            if self.report_completion is not None:
+                kind, task_id, data = self.report_completion
+                self._event(kind, task_id, **data)
+            if self.accounting_error:
+                self._event("run_error", error="Desk could not persist budget accounting")
+            report_quality = {}
+            if self.unverified_segments is not None:
+                self._write_run_card()
+                report_quality["unverified_segments"] = self.unverified_segments
+            self._event(
+                "run_completed", status=self.state.status.value, report_is_partial=self.state.report_is_partial,
+                final_report=self.state.final_report, **report_quality,
+            )
+        finally:
+            unregister_active_run(self.state.id)
         return self.state
 
+    def _result_incomplete(self, result: NodeResult) -> bool:
+        if result.status is NodeStatus.COMPLETE:
+            return False
+        return (
+            result.node_id != self.collect.node_id or result.status is NodeStatus.BUDGET_EXHAUSTED
+            or not result.gaps or any(gap.need_id not in self.recovered_needs for gap in result.gaps)
+        )
+
+    def _persist_terminal(self, *, check_cancel: bool = False) -> None:
+        try:
+            self._write_accounting()
+        except OSError:
+            self.accounting_error = True
+            if self.state.status is not RunStatus.cancelled:
+                self.state.status = RunStatus.failed
+        if check_cancel:
+            self._check_cancel()
+        self.cancel_closed = True
+        self.state.completed_at = _now()
+        self.state.report_is_partial = self.state.status is not RunStatus.completed
+        self.usage.persist(final=True)
+        self.accounting_finalized = True
+
+    def _release(self, key: str) -> None:
+        with self.admission:
+            self.pool.release(key)
+            self._persist_late_accounting()
+
+    def _persist_late_accounting(self) -> None:
+        if self.accounting_finalized:
+            try:
+                self._write_accounting()
+            except OSError:
+                _LOG.warning("Could not persist late Desk accounting for run %s", self.state.id)
+
     def _write_run_card(self) -> None:
-        card = {"preview": self.preview, "as_of": self.as_of, "language": self.language}
+        card = {
+            "preview": self.preview, "as_of": self.as_of, "language": self.language,
+            "historical": self.definition.as_of is not None,
+        }
+        if self.language_fallback:
+            card["language_fallback"] = "unsupported_locale"
         if self.unverified_segments is not None:
             card["unverified_segments"] = self.unverified_segments
         _atomic_write_json(self.desk_dir / "run_card.json", card)
@@ -733,6 +745,11 @@ class _Execution:
             "total": asdict(accounting.total),
             "settlements": [asdict(usage) for usage in accounting.settlements],
             "overruns": {key: asdict(value) for key, value in accounting.overruns.items()},
+            "unfunded": {key: asdict(value) for key, value in accounting.unfunded.items()},
+            "pending_reservations": [
+                {**asdict(reservation), "reserved_at": reserved_at, "status": "unknown"}
+                for reserved_at, reservation in accounting.pending
+            ],
         })
 
     def _run_node(self, node: DeskNode) -> None:
@@ -750,8 +767,8 @@ class _Execution:
                 step = self._report(node, deadline)
             else:
                 step = self._research(node, deadline)
-        except _BudgetExhausted:
-            step = _Step(gaps=[NodeGap(reason="Research budget exhausted")], budget_exhausted=True)
+        except _BudgetExhausted as exc:
+            step = _Step(gaps=[NodeGap(reason=str(exc) or "Research budget exhausted")], budget_exhausted=True)
         except TimeoutError:
             step = _Step(gaps=[NodeGap(reason="Node reached its deadline")], budget_exhausted=True)
         except (LookupError, PermissionError, ValueError) as exc:
@@ -775,10 +792,14 @@ class _Execution:
         # The report and final task status are published with the terminal run snapshot.
         if node.kind is not NodeKind.REPORT:
             self.usage.persist()
-        self._event(
-            f"task_{task.status.value}", task.id, status=task.status.value, iterations=task.worker_iterations,
-            **({"error": task.error} if task.error else {}),
-        )
+        event = f"task_{task.status.value}"
+        data = {"status": task.status.value, "iterations": task.worker_iterations}
+        if task.error:
+            data["error"] = task.error
+        if delivered:
+            self.report_completion = (event, task.id, data)
+        else:
+            self._event(event, task.id, **data)
 
     def _limit(self, node: DeskNode) -> Allocation:
         base = {
@@ -893,7 +914,8 @@ class _Execution:
                 records[record.evidence_id] = replace(scoped, content_hash=evidence_content_hash(scoped))
                 found |= bool(
                     scoped.visibility & consumers
-                    and scoped.kind is not EvidenceKind.FAILURE and scoped.available_at is not None
+                    and scoped.kind is EvidenceKind.OBSERVATION and scoped.available_at is not None
+                    and (self.definition.as_of is None or _trim_record(scoped, self.as_of) is not None)
                     and scoped.available_at <= self.as_of and (scoped.observed_at is None or scoped.observed_at <= self.as_of)
                 )
             if need.required and not found:
@@ -945,11 +967,10 @@ class _Execution:
             _digest(payload)
         except (TypeError, ValueError):
             payload = result
-        failed = isinstance(payload, dict) and (
-            payload.get("status") in ("error", "failed", "failure")
-            or payload.get("ok") is False or payload.get("success") is False or bool(payload.get("error"))
-            or (bool(payload.get("_unresolved")) and all(key.startswith("_") for key in payload))
+        payload, usable = _collection_outcome(
+            name, payload, zero_articles=name == "get_stock_news" and need is not None and need.data_surface == "issuer.events",
         )
+        failed = not usable
         result_hash = sha256(result.encode("utf-8")).hexdigest()
         locator = urlencode({
             "args_sha256": arguments_hash, "result_sha256": result_hash, **_citation_parameters(safe_arguments),
@@ -1135,11 +1156,13 @@ class _Execution:
             measured = True
             return batch
         finally:
-            self.pool.settle(UsageRecord(
-                reservation_id=key, node_id=node.node_id,
-                used=replace(allocation, seconds=monotonic() - started),
-                io_requests=int(not measured or batch is not None),
-            ))
+            with self.admission:
+                self.pool.settle(UsageRecord(
+                    reservation_id=key, node_id=node.node_id,
+                    used=replace(allocation, seconds=monotonic() - started),
+                    io_requests=int(not measured or batch is not None),
+                ))
+                self._persist_late_accounting()
 
     def _fetch_late(self, request: RefetchRequest, tools: frozenset[str]) -> tuple[EvidenceRecord, ...]:
         if not tools.issubset(self._research_domain(request.node_id)):
@@ -1264,19 +1287,21 @@ class _Execution:
                 )
         if refusals:
             prompt += "\n\n## Refetch errors\n" + json.dumps(list(refusals), ensure_ascii=False)
-        if (
-            self.initial_fetch is None or self.refetch_fetch is None
-            or (self.definition.as_of is not None and isinstance(self.client, ProviderModelClient)
-                and self.client.registry is self.registry)
-        ):
+        historical = self.definition.as_of is not None
+        if historical:
+            replay = self.client._replay_names(projection.as_of) if isinstance(self.client, ProviderModelClient) else set()
+            tools &= COMPUTE_TOOLS.keys() | replay
+        elif self.initial_fetch is None or self.refetch_fetch is None:
             tools -= self._research_domain(node.node_id)
         return ModelRequest(
             node=node, projection=projection, inputs=MappingProxyType(inputs.copy()),
             tools=tools, side=side, round_number=round_number, opponent_claims=opponent_claims,
-            language=self.language, prompt=redact_text(prompt),
+            language=self.language, historical=historical, prompt=redact_text(prompt),
         )
 
-    def _compute_tool(self, request: ModelRequest, deadline: float, name: str, args: dict) -> str | None:
+    def _compute_tool(
+        self, request: ModelRequest, deadline: float, name: str, args: dict, issued: list[EvidenceProjection],
+    ) -> str | None:
         if name not in COMPUTE_TOOLS:
             return None
         if name not in request.tools or self.registry.policy.denies(name):
@@ -1285,7 +1310,7 @@ class _Execution:
         if monotonic() >= deadline:
             raise TimeoutError
         node = request.node
-        projection = self._projection(node)
+        projection = issued[-1] if issued else request.projection
         raw, result = self._fetch(node, lambda: _execute_compute(
             self.run_dir, node.node_id, self.registry, name, args, projection.records, self.as_of,
             market_inputs=self.market_inputs,
@@ -1300,7 +1325,7 @@ class _Execution:
             receipt = ArtifactRef(
                 node_id=node.node_id, port="execution_receipt", schema="compute_receipt/v1", revision=1,
                 locator=str(receipt_path.relative_to(self.run_dir.resolve())),
-                snapshot_id=projection.snapshot_id, content_hash=sha256(receipt_path.read_bytes()).hexdigest(),
+                snapshot_id=projection.snapshot_id, content_hash="",
             )
             recipients = {node.node_id}
             work = [node.node_id]
@@ -1316,18 +1341,32 @@ class _Execution:
                 evidence_id=f"compute:{result.directory.name}", kind=EvidenceKind.COMPUTATION,
                 subject=node.node_id, source=name, field=name, locator=receipt.locator,
                 value=result.metrics, visibility=frozenset(recipients), parent_evidence_ids=result.parent_ids,
-                retrieved_at=input_at, execution_receipt=receipt, content_hash="",
+                retrieved_at=input_at, available_at=input_at, execution_receipt=receipt, content_hash="",
             )
+            manifest = json.loads(receipt_path.read_text(encoding="utf-8"))
+            manifest["evidence"] = _computation_binding(record, projection.snapshot_id)
+            _atomic_write_json(receipt_path, manifest)
+            receipt = replace(receipt, content_hash=sha256(receipt_path.read_bytes()).hexdigest())
+            record = replace(record, execution_receipt=receipt)
             record = replace(record, content_hash=evidence_content_hash(record))
             if _has_named_calculation(node):
                 for filename in _CALCULATION_FILES.values():
                     path = _compute_path(result.directory.parent.parent, filename)
                     path.write_bytes((result.directory / filename).read_bytes())
-            self.ledger.publish((record,), parent_snapshot_id=projection.snapshot_id)
+            snapshot = self.ledger._publish_computation(record)
+            records = (*projection.records, record)
+            issued.append(replace(
+                projection, snapshot_id=snapshot.snapshot_id, version=snapshot.version, records=records,
+                projection_hash=_digest({"as_of": projection.as_of, "records": [row.content_hash for row in records]}),
+            ))
             self.latest_computation[node.node_id] = (record, result)
         return json.dumps({"evidence_id": record.evidence_id, **json.loads(raw)}, ensure_ascii=False)
 
-    def _model(self, request: ModelRequest, deadline: float) -> ModelResponse:
+    def _model(
+        self, request: ModelRequest, deadline: float, *, issued: list[EvidenceProjection] | None = None,
+    ) -> ModelResponse:
+        if issued is None:
+            issued = []
         node = request.node
         limit = self._limit(node)
         turn = self.profile.debate_turn if request.side is not None else limit
@@ -1349,7 +1388,7 @@ class _Execution:
         if request.side is not None and isinstance(self.client, ProviderModelClient) and (turn.requests or 0) > 1:
             pinned = request
             request = replace(request, validate_speech=lambda speech: _validate_speech(speech, pinned))
-        elif isinstance(self.client, ProviderModelClient) and node.kind in {NodeKind.REVIEW, NodeKind.CHAIR, NodeKind.REPORT}:
+        elif isinstance(self.client, ProviderModelClient) and node.kind is not NodeKind.COLLECT and request.side is None:
             pinned = request
 
             def validate_result(response: ModelResponse) -> None:
@@ -1359,14 +1398,18 @@ class _Execution:
                         raise ValueError("Report response must provide report_md")
                     _checked(report, pinned.projection)
                 elif response.refetch is None:
-                    projection = self._projection(node) if pinned.tools & COMPUTE_TOOLS.keys() else pinned.projection
-                    _checked_outputs(node, response, projection)
+                    projection = issued[-1] if issued else pinned.projection
+                    outputs = _checked_outputs(node, response, projection)
                     _claims(response.claims, projection)
+                    computed = _CALCULATION_FILES if _has_named_calculation(node) else {}
+                    missing = {port.name for port in node.outputs} - outputs.keys() - computed.keys()
+                    if missing:
+                        raise _IncompleteOutputs(f"Missing declared output ports: {', '.join(sorted(missing))}")
 
             request = replace(request, validate_result=validate_result)
         if request.tools & COMPUTE_TOOLS.keys():
             request = replace(
-                request, execute_tool=lambda name, args: self._compute_tool(request, deadline, name, args),
+                request, execute_tool=lambda name, args: self._compute_tool(request, deadline, name, args, issued),
             )
 
         def reserve(estimate: Allocation) -> str:
@@ -1412,13 +1455,15 @@ class _Execution:
                     reservation_id=key, node_id=node.node_id, used=used,
                     token_source="provider" if usage is not None else None,
                 ))
-                if usage is not None and self.state.status is not RunStatus.cancelled:
-                    if self.accounting_finalized:
-                        self._write_accounting()
-                    self.usage.record(node.node_id, UsageMeasure(
-                        usage["input_tokens"], usage["output_tokens"], usage.get("cache_read_tokens", 0),
-                        usage.get("cache_creation_tokens", 0), "provider",
-                    ), redact_payload(raw, sink=RESULT_SINK))
+                self._persist_late_accounting()
+                unfunded = self.pool.unfunded(key)
+            if usage is not None:
+                self.usage.record(node.node_id, UsageMeasure(
+                    usage["input_tokens"], usage["output_tokens"], usage.get("cache_read_tokens", 0),
+                    usage.get("cache_creation_tokens", 0), "provider",
+                ), redact_payload(raw, sink=RESULT_SINK))
+            if unfunded is not None:
+                raise _BudgetExhausted("Actual model usage exceeded available node and shared capacity")
 
         def submit(estimate: Allocation, call: Callable[[], LLMResponse]) -> LLMResponse:
             key = reserve(estimate)
@@ -1428,7 +1473,7 @@ class _Execution:
                 if started >= deadline:
                     raise TimeoutError
             except (_Cancelled, TimeoutError):
-                self.pool.release(key)
+                self._release(key)
                 raise
             try:
                 response = call()
@@ -1471,7 +1516,7 @@ class _Execution:
                 settle(key, replace(response.used, seconds=monotonic() - started))
                 return response
 
-            return self._bounded(complete, deadline, undispatched=lambda: self.pool.release(key))
+            return self._bounded(complete, deadline, undispatched=lambda: self._release(key))
         except (_Cancelled, _BudgetExhausted, TimeoutError):
             raise
         except Exception as exc:
@@ -1511,7 +1556,11 @@ class _Execution:
             return projection, NodeGap(reason=reason, need_id=ticket.need_id)
         updated = self.ledger.project(ticket.snapshot_id, node_id=node.node_id)
         seen = {record.evidence_id for record in projection.records}
-        if not any(record.evidence_id not in seen and record.kind is not EvidenceKind.FAILURE for record in updated.records):
+        published = self.ledger._snapshot_delta(ticket.snapshot_id)
+        if not any(
+            record.evidence_id in published - seen and record.kind is EvidenceKind.OBSERVATION
+            for record in updated.records
+        ):
             return projection, NodeGap(reason="Refetch returned no newly authorized evidence", need_id=request.need_id)
         for need in node.data_requirements:
             if need.need_id == request.need_id and need.port == request.port:
@@ -1520,6 +1569,25 @@ class _Execution:
                     item.need_id for item in self.collect.data_requirements
                     if (item.data_surface, item.tool_name) == (need.data_surface, need.tool_name)
                 )
+        collected = self.results.get(self.collect.node_id)
+        task = self.tasks[self.collect.node_id]
+        if collected is not None:
+            gaps = tuple(gap for gap in collected.gaps if gap.need_id not in self.recovered_needs)
+            if gaps != collected.gaps:
+                status = collected.status
+                if not gaps and status is NodeStatus.PARTIAL:
+                    status = NodeStatus.COMPLETE
+                collected = replace(collected, gaps=gaps, status=status)
+                path = self.node_dir / f"{self.collect.node_id}.json"
+                artifact = json.loads(path.read_text(encoding="utf-8"))
+                artifact["result"] = asdict(collected)
+                _atomic_write_json(path, artifact)
+                self.results[self.collect.node_id] = collected
+                task.error = "; ".join(gap.reason for gap in gaps) or None
+                if status is NodeStatus.COMPLETE:
+                    task.status = TaskStatus.completed
+                    self._event("task_completed", task.id, status=task.status.value, recovered=True)
+                self.usage.persist()
         return updated, None
 
     def _research(self, node: DeskNode, deadline: float) -> _Step:
@@ -1531,8 +1599,10 @@ class _Execution:
         if node.kind is NodeKind.DEBATE:
             return self._debate(node, projection, inputs, deadline)
 
-        response = self._model(self._request(node, projection, inputs), deadline)
-        projection = self._projection(node)
+        issued = []
+        response = self._model(self._request(node, projection, inputs), deadline, issued=issued)
+        if issued:
+            projection = issued[-1]
         if response.refetch is not None:
             refusals = []
             projection, gap = self._refetch(node, response.refetch, projection, deadline, refusals=refusals)
@@ -1540,11 +1610,15 @@ class _Execution:
                 step.gaps.append(gap)
             if gap is None or refusals:
                 step.snapshot_id = projection.snapshot_id
-                response = self._model(self._request(node, projection, inputs, refusals=refusals), deadline)
+                issued.clear()
+                response = self._model(
+                    self._request(node, projection, inputs, refusals=refusals), deadline, issued=issued,
+                )
+                if issued:
+                    projection = issued[-1]
                 if response.refetch is not None:
                     step.gaps.append(NodeGap(reason="Refetch continuation already used", need_id=response.refetch.need_id))
                     return step
-        projection = self._projection(node)
         step.snapshot_id = projection.snapshot_id
         outputs = _checked_outputs(node, response, projection)
         if _has_named_calculation(node):
@@ -1564,6 +1638,10 @@ class _Execution:
                         content_hash=sha256(content).hexdigest(),
                     ))
                 step.files = tuple(files)
+        step.gaps.extend(
+            NodeGap(reason=f"Missing declared output port {port.name}")
+            for port in node.outputs if port.name not in outputs
+        )
         step.outputs = outputs
         step.claims = _claims(response.claims, projection)
         return step
@@ -1648,6 +1726,22 @@ class _Execution:
             claims=claims, gaps=gaps, snapshot_id=outcome.rounds[-1].snapshot_id, debate=outcome,
         )
 
+    def _is_executed_code(self, value: CitedText, projection: EvidenceProjection) -> bool:
+        for record in projection.records:
+            if record.evidence_id not in value.evidence_ids or record.execution_receipt is None:
+                continue
+            try:
+                receipt = (self.run_dir / record.execution_receipt.locator).resolve()
+                if not receipt.is_relative_to(self.run_dir.resolve()):
+                    continue
+                manifest = json.loads(receipt.read_text(encoding="utf-8"))
+                expected = manifest["outputs"].get(_CALCULATION_FILES["compute_script"])
+            except (KeyError, OSError, ValueError):
+                continue
+            if expected == sha256(value.text.encode("utf-8")).hexdigest():
+                return True
+        return False
+
     def _report(self, node: DeskNode, deadline: float) -> _Step:
         projection = self._projection(node)
         inputs, missing, projection = self._inputs(node, projection)
@@ -1658,6 +1752,11 @@ class _Execution:
         gaps.extend(
             (self.collect.node_id, NodeGap(reason=f"Deferred evidence missing for {need.need_id}", need_id=need.need_id))
             for need in self.deferred.values()
+        )
+        gap_nodes = {name for name, _gap in gaps}
+        gaps.extend(
+            (result.node_id, NodeGap(reason="Upstream node did not complete"))
+            for result in self.results.values() if result.node_id not in gap_nodes and self._result_incomplete(result)
         )
         labels = self.report_labels
         sections = [f"# {labels['title']}"]
@@ -1678,7 +1777,11 @@ class _Execution:
         schemas = {port.name: port.schema.split("/", 1)[0] for port in node.inputs}
         for index, (port, values) in enumerate(inputs.items(), 1):
             title = labels.get(f"port.{port}") or labels.get(f"port.{schemas[port]}") or f"{labels['analysis']} {index}"
-            sections.append(f"## {title}\n\n" + "\n\n".join(citations.render(value) for value in values))
+            rendered = []
+            for value in values:
+                executed_code = schemas[port] == "compute_script" and self._is_executed_code(value, projection)
+                rendered.append(citations.render(value, verbatim=executed_code))
+            sections.append(f"## {title}\n\n" + "\n\n".join(rendered))
         if synthesis is None or not inputs:
             facts = []
             for record in projection.records:
@@ -1689,7 +1792,7 @@ class _Execution:
                 label = record.field or record.kind.value
                 facts.append(citations.render(CitedText(
                     text=f"{record.subject} · {label}: {value}{unit}", evidence_ids=(record.evidence_id,),
-                )))
+                ), verbatim=True))
             if facts:
                 sections.append(f"## {labels['available_evidence']}\n\n" + "\n".join(f"- {fact}" for fact in facts))
         if gaps:

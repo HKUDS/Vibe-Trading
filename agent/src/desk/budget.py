@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from math import inf
 from threading import Lock
 from time import monotonic
@@ -23,6 +24,10 @@ from .contracts import (
 
 _ADMISSION_FIELDS = ("tokens", "requests")
 _USAGE_FIELDS = (*_ADMISSION_FIELDS, "seconds")
+
+
+class _BudgetExhausted(Exception):
+    """Indicate that a scheduled Desk operation has no remaining capacity."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +56,8 @@ class BudgetSummary:
         by_kind: Totals indexed by node kind. None groups unclassified nodes.
         overruns: Positive differences from estimates, indexed by reservation ID.
         settlements: Full usage records, including I/O and billing metadata.
+        unfunded: Actual use beyond available capacity, indexed by reservation.
+        pending: Admission times and estimates for unconfirmed reservations.
     """
 
     total: UsageTotals
@@ -58,12 +65,15 @@ class BudgetSummary:
     by_kind: Mapping[NodeKind | None, UsageTotals]
     overruns: Mapping[str, Allocation]
     settlements: tuple[UsageRecord, ...]
+    unfunded: Mapping[str, Allocation]
+    pending: tuple[tuple[datetime, Reservation], ...]
 
 
 @dataclass(slots=True)
 class _Entry:
     reservation: Reservation
     for_report: bool
+    reserved_at: datetime
     usage: UsageRecord | None = None
     released: bool = False
 
@@ -135,8 +145,12 @@ class BudgetPool(BudgetPoolProtocol):
         self._report_reserve = profile.report_reserve
         self._clock = clock
         self._node_kinds = dict(node_kinds or {})
-        self._downstream = self._node_holds(node_limits or {})
+        self._node_limits = dict(node_limits or {})
+        self._downstream = self._node_holds(self._node_limits)
+        self._node_order = {node_id: index for index, node_id in enumerate(self._node_limits)}
+        self._charged_by_node: dict[str, Counter[str]] = defaultdict(Counter)
         self._entries: dict[str, _Entry] = {}
+        self._unfunded: dict[str, Allocation] = {}
         self._research: Counter[str] = Counter()
         self._report: Counter[str] = Counter()
         self._lock = Lock()
@@ -250,7 +264,7 @@ class BudgetPool(BudgetPoolProtocol):
                 if not for_report and research + requested > limit - (getattr(self._report_reserve, field) or 0):
                     return None
 
-            entry = _Entry(reservation, for_report)
+            entry = _Entry(reservation, for_report, datetime.now(timezone.utc))
             self._adjust_charge(entry, allocation)
             self._entries[reservation_id] = entry
             return reservation
@@ -281,9 +295,39 @@ class BudgetPool(BudgetPoolProtocol):
                 if getattr(estimate, field) and getattr(usage.used, field) is None:
                     raise ValueError(f"settlement for {usage.reservation_id!r} requires actual {field}")
 
+            unfunded = {}
+            charge = {}
+            for field in _ADMISSION_FIELDS:
+                limit = getattr(self._limits, field)
+                actual = getattr(usage.used, field) or 0
+                reserved = getattr(estimate, field) or 0
+                if limit is None or actual <= reserved:
+                    charge[field] = actual
+                    continue
+                protected = self._unspent_holds(usage.node_id, field)
+                if not entry.for_report:
+                    protected = max(protected, (getattr(self._report_reserve, field) or 0) - self._report[field])
+                remaining = max(0, limit - protected - self._research[field] - self._report[field])
+                charge[field] = min(actual, reserved + remaining)
+                if actual > charge[field]:
+                    unfunded[field] = actual - charge[field]
             self._adjust_charge(entry, estimate, sign=-1)
-            self._adjust_charge(entry, usage.used)
+            self._adjust_charge(entry, Allocation(**charge))
+            if unfunded:
+                self._unfunded[usage.reservation_id] = Allocation(**unfunded)
             entry.usage = usage
+
+    def unfunded(self, reservation_id: str) -> Allocation | None:
+        """Return actual usage that could not be paid out of this node's capacity.
+
+        Args:
+            reservation_id: The submission's stable reservation key.
+
+        Returns:
+            The unfunded token or request dimensions, if any.
+        """
+        with self._lock:
+            return self._unfunded.get(reservation_id)
 
     def release(self, reservation_id: str) -> None:
         """Return a reservation once the caller knows it incurred no usage.
@@ -314,6 +358,7 @@ class BudgetPool(BudgetPoolProtocol):
         by_kind = defaultdict(list)
         overruns = {}
         settlements = []
+        pending = []
         with self._lock:
             entries = list(self._entries.values())
             for entry in entries:
@@ -326,13 +371,31 @@ class BudgetPool(BudgetPoolProtocol):
                     excess = _overrun(reservation.allocation, entry.usage.used)
                     if excess is not None:
                         overruns[reservation.reservation_id] = excess
+                elif not entry.released:
+                    pending.append((entry.reserved_at, reservation))
             return BudgetSummary(
                 total=_totals(entries),
                 by_node=MappingProxyType({node_id: _totals(group) for node_id, group in by_node.items()}),
                 by_kind=MappingProxyType({kind: _totals(group) for kind, group in by_kind.items()}),
                 overruns=MappingProxyType(overruns),
                 settlements=tuple(settlements),
+                unfunded=MappingProxyType(self._unfunded.copy()),
+                pending=tuple(pending),
             )
+
+    def _unspent_holds(self, node_id: str, field: str) -> int:
+        index = self._node_order.get(node_id)
+        if index is None:
+            return 0
+        protected = 0
+        for later_node, limit in self._node_limits.items():
+            if self._node_order[later_node] <= index:
+                continue
+            reserved = getattr(limit, field) or 0
+            if self._node_kinds.get(later_node) is NodeKind.REPORT:
+                reserved = max(reserved, getattr(self._report_reserve, field) or 0)
+            protected += max(0, reserved - self._charged_by_node[later_node][field])
+        return protected
 
     def _lookup(self, reservation_id: str) -> _Entry:
         try:
@@ -343,4 +406,6 @@ class BudgetPool(BudgetPoolProtocol):
     def _adjust_charge(self, entry: _Entry, allocation: Allocation, *, sign: int = 1) -> None:
         counter = self._report if entry.for_report else self._research
         for field in _ADMISSION_FIELDS:
-            counter[field] += sign * (getattr(allocation, field) or 0)
+            delta = sign * (getattr(allocation, field) or 0)
+            counter[field] += delta
+            self._charged_by_node[entry.reservation.node_id][field] += delta

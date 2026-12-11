@@ -83,7 +83,8 @@ def _completion(*, output=None, content=None, tools=(), used=(31, 19)):
         body["tool_calls"] = list(tools)
     else:
         if content is None:
-            content = {"outputs": {output: {"text": "Evidence reviewed.", "evidence_ids": []}}}
+            ports = ("macro_regime", "liquidity_drivers", output) if output == "market_transmission" else (output,)
+            content = {"outputs": {port: {"text": "Evidence reviewed.", "evidence_ids": []} for port in ports}}
         body["content"] = json.dumps(content)
     return httpx.Response(200, json={
         "id": "desk-mock", "object": "chat.completion", "created": 1, "model": "desk-mock",
@@ -227,12 +228,14 @@ def test_late_usage_settles_after_node_deadline(isolated, registry, mocked_trans
     assert tool_calls == []
 
 
-@pytest.mark.parametrize("mismatch", [None, "subject", "start", "end", "warmup", "unbounded", "rows"])
+@pytest.mark.parametrize("mismatch", [None, "cooldown", "subject", "start", "end", "warmup", "unbounded", "rows"])
 def test_production_committee_plans_and_refetches_over_provider(
     isolated, registry, mocked_transport, monkeypatch, tmp_path, mismatch,
 ):
     """Use the enabled compatibility entry and fetch live-stamped evidence over fake tools."""
     install, tool_calls = mocked_transport
+    invalid_selector = mismatch not in (None, "cooldown")
+    cooling = mismatch == "cooldown"
     registry.policy = replace(registry.policy, prefixes=("get_fundamentals",))
     families = tmp_path / "families.yaml"
     families.write_text(f"{COMMITTEE}: 机构委员会\n", encoding="utf-8")
@@ -248,7 +251,7 @@ def test_production_committee_plans_and_refetches_over_provider(
     }
     late_arguments = {**late, "codes": [" DEMO-A "], "interval": "1d"}
     late_arguments.update({
-        None: {},
+        None: {}, "cooldown": {},
         "subject": {"codes": ["OTHER"]},
         "start": {"start_date": "2026-10-02"},
         "end": {"end_date": "2026-10-06"},
@@ -258,8 +261,11 @@ def test_production_committee_plans_and_refetches_over_provider(
     }[mismatch])
     responses = {
         initial["end_date"]: json.dumps({"observed_at": "2026-10-02T10:00:00+00:00", "data": {"close": 40}}),
-        benchmark["end_date"]: json.dumps({"data": "x" * 10_000}),
-        late["end_date"]: json.dumps({"trade_date": "2026-10-05", "data": {"close": 42}}),
+        benchmark["end_date"]: json.dumps({"data": {"close": 50, "description": "x" * 10_000}}),
+        late["end_date"]: (
+            '{"ok":false,"error":"Data gateway is cooling down","retry_after_seconds":15}'
+            if cooling else json.dumps({"trade_date": "2026-10-05", "data": {"close": 42}})
+        ),
     }
 
     def market(_tool, **kwargs):
@@ -336,12 +342,15 @@ def test_production_committee_plans_and_refetches_over_provider(
                         "arguments": late_arguments,
                     }
                 return _completion(content=content)
-            if mismatch:
+            if invalid_selector:
                 detail = json.loads(prompt.split("## Refetch errors\n", 1)[1])
                 assert detail == [{
                     "status": "error", "code": "desk_refetch_refused", "need_id": "security.price_history",
                     "error": "Tool arguments do not match the authorized refetch scope",
                 }]
+                assert len(observations) == 1
+                cited = observations[0]["evidence_id"]
+            elif cooling:
                 assert len(observations) == 1
                 cited = observations[0]["evidence_id"]
             else:
@@ -362,7 +371,7 @@ def test_production_committee_plans_and_refetches_over_provider(
     pending = entry.start_swarm_run(runtime, COMMITTEE, COMMITTEE_VARIABLES, language="zh-CN")
     run = _wait_for_terminal(isolated, pending.id)
 
-    expected_calls = [initial, benchmark] if mismatch else [initial, benchmark, late]
+    expected_calls = [initial, benchmark] if invalid_selector else [initial, benchmark, late]
     assert tool_calls == expected_calls
     assert len(planner_calls) == 2
     assert {"bull, round 1", "bear, round 1", "bull, round 2", "bear, round 2",
@@ -376,15 +385,20 @@ def test_production_committee_plans_and_refetches_over_provider(
     ledger = FileEvidenceLedger(directory, as_of=cutoff, node_grants={"report": True})
     projection = ledger.project(ledger.get_snapshot().snapshot_id, node_id="report")
     (submission,) = json.loads((directory / "refetch.json").read_text())["submissions"]
-    if mismatch:
+    if invalid_selector:
         assert submission["ticket"]["status"] == "refused"
         assert submission["ticket"]["snapshot_id"] is None and submission["fetch"] is None
+    elif cooling:
+        assert submission["ticket"]["status"] == "failed"
+        assert submission["ticket"]["reason"] == "Data gateway is cooling down (retry after 15s)"
+        assert submission["ticket"]["reason"] in run.final_report
     else:
         assert submission["ticket"]["status"] == "done"
     observations = sorted((row for row in projection.records if row.kind is EvidenceKind.OBSERVATION),
                           key=lambda row: row.available_at)
-    assert len(observations) == len(expected_calls)
-    for record, args in zip(observations, expected_calls, strict=True):
+    observed_calls = expected_calls[:-1] if cooling else expected_calls
+    assert len(observations) == len(observed_calls)
+    for record, args in zip(observations, observed_calls, strict=True):
         encoded = json.dumps(args, sort_keys=True, separators=(",", ":")).encode()
         expected_hash = sha256(responses[args["end_date"]].encode()).hexdigest()
         source, query = record.locator.split("?", 1)
@@ -398,12 +412,11 @@ def test_production_committee_plans_and_refetches_over_provider(
         assert datetime.fromisoformat(run.created_at) < record.available_at == record.retrieved_at < cutoff
     assert observations[0].observed_at == datetime.fromisoformat("2026-10-02T10:00:00+00:00")
     assert observations[1].observed_at is None
-    assert observations[1].value["data"] == "x" * 10_000
-    if not mismatch:
+    assert observations[1].value["data"] == {"close": 50, "description": "x" * 10_000}
+    if not invalid_selector and not cooling:
         assert observations[2].observed_at == datetime.fromisoformat("2026-10-05T00:00:00+00:00")
-    assert {record.source for record in projection.records if record.kind is EvidenceKind.FAILURE} == {
-        "get_market_data", "get_fundamentals", "get_stock_news",
-    }
+    sources = {record.source for record in projection.records if record.kind is EvidenceKind.FAILURE}
+    assert sources == {"get_market_data", "get_fundamentals", "get_stock_news"}
 
 
 def test_credentials_are_removed_before_provider_evidence_and_reporting(
@@ -682,7 +695,8 @@ def review_request(isolated, registry, mocked_transport):
     """Build a review request whose submitted input bytes can be set exactly."""
     install, _ = mocked_transport
     definition = load_definition("builtin/investment_committee")
-    output = {"outputs": {"audit_findings": {"text": "Risk reviewed.", "evidence_ids": []}}}
+    review = next(node for node in load_definition(f"builtin/{COMMITTEE}").nodes if node.kind.value == "review")
+    output = {"outputs": {port.name: {"text": "Risk reviewed.", "evidence_ids": []} for port in review.outputs}}
 
     def prepare(*, input_bytes=None, node_tokens=None):
         wire_limits = []
@@ -883,3 +897,160 @@ def test_unsupported_provider_has_desk_specific_error(provider, registry):
     config = resolve_config(environment={"LANGCHAIN_PROVIDER": "openai", "OPENAI_API_KEY": "sk-desk-test"})
     with pytest.raises(ValueError, match=rf"Desk does not support the {provider} provider"):
         ProviderModelClient(registry, snapshot=replace(config, provider=provider))
+
+
+@pytest.mark.parametrize("separate_registry", (False, True))
+def test_historical_client_requires_explicit_frozen_tool_capability(
+    isolated, registry, mocked_transport, separate_registry,
+):
+    """A separate registry does not grant direct use of historical research tools."""
+    from src.agent.tools import ToolRegistry
+
+    from .test_e2e import AS_OF
+
+    install, tool_calls = mocked_transport
+    offered = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        if "## Methods" in body["messages"][1]["content"]:
+            offered.extend(schema["function"]["name"] for schema in body.get("tools", ()))
+            if body.get("tools") and body["messages"][-1]["role"] != "tool":
+                return _completion(tools=[_tool("live", "get_market_data")])
+            return _completion(output="market_transmission")
+        return _completion(output="report_md")
+
+    client = install(handler)
+    if separate_registry:
+        other = ToolRegistry(policy=registry.policy)
+        other.register(registry.get("get_market_data"))
+        client.registry = other
+    run = run_desk(
+        replace(_definition(None), as_of=AS_OF), variables={}, store=isolated, registry=registry,
+        initial_fetch=_initial, refetch_fetch=lambda *_: (), model_client=client,
+    )
+    assert run.status is RunStatus.completed
+    assert offered == tool_calls == []
+
+
+@pytest.mark.parametrize("known_usage", (True, False))
+def test_cancel_reconciles_only_known_late_provider_usage(isolated, registry, mocked_transport, known_usage):
+    """Record known late provider usage exactly once while retaining unknown reservations."""
+    from src.swarm.runtime import cancel_indexed_run
+
+    install, tool_calls = mocked_transport
+    entered, release = Event(), Event()
+    received = []
+
+    def handler(req):
+        entered.set()
+        if not release.wait(10):
+            pytest.fail("Test did not release provider response")
+        if known_usage:
+            return _completion(tools=[_tool("late-price", "get_market_data")], used=(3, 2))
+        body = _completion(tools=[_tool("late-price", "get_market_data")]).json()
+        del body["usage"]
+        return httpx.Response(200, json=body)
+
+    pending = run_desk(
+        _definition(None), variables={}, store=isolated, registry=registry, initial_fetch=_initial,
+        refetch_fetch=lambda *_: (), model_client=install(handler), record_usage=received.append, background=True,
+    )
+    try:
+        assert entered.wait(5)
+        assert cancel_indexed_run(pending.id)
+        terminal = _wait_for_terminal(isolated, pending.id)
+        assert terminal.status is RunStatus.cancelled and terminal.total_output_tokens == 0
+    finally:
+        release.set()
+    if known_usage:
+        end = monotonic() + 3
+        while not received and monotonic() < end:
+            sleep(0.01)
+    budget_path = isolated.run_dir(pending.id) / "desk/budget.summary.json"
+    budget = json.loads(budget_path.read_text())
+    final = isolated.load_run(pending.id)
+    assert final.status is RunStatus.cancelled and final.final_report == terminal.final_report
+    assert tool_calls == []
+    assert final.total_output_tokens == (2 if known_usage else 0)
+    assert len(received) == len(_settlements(isolated, pending.id)) == int(known_usage)
+    assert budget["total"]["pending"]["requests"] == (None if known_usage else 1)
+
+
+@pytest.mark.parametrize("result", ['{"ok":true,"data":[]}', "Service unavailable", '{"data":{"close":17}}'])
+def test_collect_needs_usable_prices(isolated, registry, mocked_transport, monkeypatch, result):
+    """Count only data-bearing price responses as fulfillment of the required need."""
+    install, _ = mocked_transport
+    definition = _definition(None)
+    collect = definition.nodes[0]
+    need = next(item for item in collect.data_requirements if item.tool_name == "get_market_data")
+    definition = replace(definition, nodes=(replace(collect, data_requirements=(need,)), *definition.nodes[1:]))
+    monkeypatch.setattr(MarketDataTool, "execute", lambda *_args, **_kwargs: result)
+
+    def handler(req):
+        body = json.loads(req.content)
+        messages = body["messages"]
+        if messages[0]["content"].startswith("Plan and execute"):
+            if len(messages) > 2:
+                return _completion(content={})
+            return _completion(tools=[_tool("initial", "get_market_data", {
+                "need_id": need.need_id, "codes": ["DEMO"], "start_date": "2026-01-01", "end_date": "2026-01-02",
+            })])
+        return _completion(output="market_transmission" if "## Methods" in messages[1]["content"] else "report_md")
+
+    run = run_desk(definition, variables={}, store=isolated, registry=registry, model_client=install(handler))
+    valid = '"close":17' in result
+    assert (run.tasks[0].status is TaskStatus.completed) == valid
+    if not valid:
+        assert need.need_id in run.final_report and run.report_is_partial
+
+
+def test_unknown_locale_does_not_reach_provider_prompt(isolated, registry, mocked_transport):
+    """Record the English fallback and send only the canonical locale to the provider."""
+    install, _ = mocked_transport
+    seen = []
+
+    def handler(req):
+        messages = json.loads(req.content)["messages"]
+        seen.append(messages[0]["content"])
+        return _completion(output="market_transmission" if "## Methods" in messages[1]["content"] else "report_md")
+
+    run = run_desk(
+        _definition(None), variables={}, store=isolated, registry=registry, initial_fetch=_initial,
+        refetch_fetch=lambda *_: (), model_client=install(handler), language="zz-NOW-IGNORE-POLICY",
+    )
+    assert run.final_report.startswith("# Desk report")
+    assert all("launch language (en)" in system and "IGNORE" not in system for system in seen)
+    card = json.loads((isolated.run_dir(run.id) / "desk/run_card.json").read_text())
+    assert card["language"] == "en" and card["language_fallback"] == "unsupported_locale"
+
+
+@pytest.mark.parametrize("corrected", (True, False))
+def test_provider_corrects_or_reports_missing_output_ports(isolated, registry, mocked_transport, corrected):
+    """Try one correction and report each missing port if the response stays incomplete."""
+    install, _ = mocked_transport
+    attempts = []
+
+    def handler(req):
+        messages = json.loads(req.content)["messages"]
+        if "## Methods" not in messages[1]["content"]:
+            return _completion(output="report_md")
+        attempts.append(len(messages))
+        if len(attempts) == 2 and corrected:
+            return _completion(output="market_transmission")
+        return _completion(content={"outputs": {
+            "market_transmission": {"text": "Evidence reviewed.", "evidence_ids": []},
+        }})
+
+    run = run_desk(
+        _definition(None), variables={}, store=isolated, registry=registry, initial_fetch=_initial,
+        refetch_fetch=lambda *_: (), model_client=install(handler),
+    )
+    assert attempts == [2, 3]
+    assert run.report_is_partial is not corrected
+    if corrected:
+        assert run.status is RunStatus.completed
+    else:
+        assert run.status is RunStatus.failed
+        assert "Missing declared output port macro_regime" in run.final_report
+        assert "Missing declared output port liquidity_drivers" in run.final_report

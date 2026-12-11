@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Mapping
-from dataclasses import fields
+from dataclasses import fields, replace
 from datetime import datetime, timezone
 from hashlib import sha256
 from itertools import islice
@@ -17,6 +17,62 @@ from typing import Protocol
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_text
 
 from .contracts import ArtifactRef, EvidenceKind, EvidenceProjection, EvidenceRecord, RefetchRequest, Snapshot
+
+
+_ROW_TIMES = frozenset({
+    "date", "trade_date", "datetime", "timestamp", "report_date", "period_end", "as_of",
+    "observed_at", "available_at", "published", "published_at", "publication_date",
+    "filing_date", "accepted_at", "release_date", "revised_at", "first_time", "last_time",
+})
+_UNAVAILABLE = object()
+
+
+def _row_at_cutoff(value: object, cutoff: datetime) -> object:
+    """Apply observation and publication dates before exposing any panel values."""
+    if isinstance(value, Mapping):
+        for key, stamp in value.items():
+            if key.casefold() not in _ROW_TIMES or stamp is None:
+                continue
+            try:
+                instant = datetime.fromisoformat(stamp)
+            except (TypeError, ValueError):
+                return _UNAVAILABLE
+            if (instant if instant.tzinfo else instant.replace(tzinfo=timezone.utc)) > cutoff:
+                return _UNAVAILABLE
+        children = {key: _row_at_cutoff(item, cutoff) for key, item in value.items()}
+        if children == value:
+            return value
+        # Aggregates and delivery summaries for the original untrimmed panel
+        # are not valid evidence over the retained subset.
+        metadata = {"_summary", "_coverage", "_data_layout", "_request_window", "summary", "statistics", "coverage"}
+        children = {key: item for key, item in children.items() if item is not _UNAVAILABLE and key not in metadata}
+        if any(key in value and key not in children for key in ("data", "rows", "series", "periods", "filings", "articles")):
+            return _UNAVAILABLE
+        if not any(key for key in children if not key.startswith("_") and isinstance(children[key], (Mapping, tuple, list))):
+            return _UNAVAILABLE
+        return children
+    if isinstance(value, (tuple, list)):
+        dated = any(isinstance(row, Mapping) and _ROW_TIMES.intersection(key.casefold() for key in row) for row in value)
+        rows = tuple(
+            clipped for row in value
+            if (not dated or isinstance(row, Mapping) and any(
+                key.casefold() in _ROW_TIMES and stamp is not None for key, stamp in row.items()
+            )) and (clipped := _row_at_cutoff(row, cutoff)) is not _UNAVAILABLE
+        )
+        if len(rows) == len(value) and all(left is right for left, right in zip(rows, value)):
+            return value
+        return rows if rows else _UNAVAILABLE
+    return value
+
+
+def _trim_record(record: EvidenceRecord, cutoff: datetime) -> EvidenceRecord | None:
+    value = _row_at_cutoff(record.value, cutoff)
+    if value is _UNAVAILABLE:
+        return None
+    if value == record.value:
+        return record
+    clipped = replace(record, value=value)
+    return replace(clipped, content_hash=evidence_content_hash(clipped))
 
 
 class _RefetchSubmitter(Protocol):
@@ -56,6 +112,16 @@ def evidence_content_hash(record: EvidenceRecord) -> str:
         Hex digest covering the payload, provenance and visibility.
     """
     return _digest(_record_payload(record))
+
+
+def _computation_binding(record: EvidenceRecord, snapshot_id: str) -> dict:
+    return {
+        "id": record.evidence_id,
+        "snapshot_id": snapshot_id,
+        "parents": sorted(record.parent_evidence_ids),
+        "metrics_hash": _digest(record.value),
+        "scenario": not record.parent_evidence_ids,
+    }
 
 
 def _decode_record(raw: dict) -> EvidenceRecord:
@@ -101,6 +167,7 @@ class FileEvidenceLedger:
         node_grants: Controller's current node authorization map. Missing nodes
             are unknown and nodes mapped to False are denied.
         refetch_controller: Optional controller that accepts refetch submissions.
+        enforce_row_cutoff: Apply the cutoff to dates inside observation payloads.
 
     Raises:
         ValueError: If the cutoff lacks a time zone.
@@ -113,6 +180,7 @@ class FileEvidenceLedger:
         as_of: datetime,
         node_grants: Mapping[str, bool],
         refetch_controller: _RefetchSubmitter | None = None,
+        enforce_row_cutoff: bool = True,
     ) -> None:
         if not isinstance(as_of, datetime) or as_of.utcoffset() is None:
             raise ValueError("as_of must be a timezone-aware datetime")
@@ -120,6 +188,7 @@ class FileEvidenceLedger:
         self._as_of = as_of.astimezone(timezone.utc)
         self._node_grants = node_grants
         self._refetch_controller = refetch_controller
+        self._enforce_row_cutoff = enforce_row_cutoff
         self._publish_lock = Lock()
 
     @property
@@ -226,6 +295,13 @@ class FileEvidenceLedger:
                 raise ValueError("Expected parent is not the current ledger head")
 
             return self._append(entries, existing, records)
+
+    def _publish_computation(self, record: EvidenceRecord) -> Snapshot:
+        with self._publish_lock:
+            entries, existing = self._load()
+            if not self._verified_computation(entries, existing, record, len(entries) + 1):
+                raise ValueError("Desk computation receipt or pinned inputs could not be verified")
+            return self._append(entries, existing, (record,))
 
     def _publish_refetch(
         self, records: tuple[EvidenceRecord, ...], *, fetch_id: str, reason: str | None,
@@ -340,6 +416,11 @@ class FileEvidenceLedger:
                 )
         raise LookupError(f"Unknown ledger snapshot: {snapshot_id!r}")
 
+    def _snapshot_delta(self, snapshot_id: str) -> frozenset[str]:
+        entries, _ = self._load()
+        snapshot = self._lookup_snapshot(entries, snapshot_id)
+        return frozenset(raw["evidence_id"] for raw in entries[snapshot.version - 1]["records"])
+
     def project(self, snapshot_id: str, *, node_id: str) -> EvidenceProjection:
         """Read the node's authorized evidence at a pinned snapshot and cutoff.
 
@@ -359,14 +440,16 @@ class FileEvidenceLedger:
         return self._project(entries, evidence, snapshot_id, node_id=node_id)
 
     def _project(
-        self, entries: list[dict], evidence: dict[str, EvidenceRecord], snapshot_id: str, *, node_id: str,
+        self, entries: list[dict], evidence: dict[str, EvidenceRecord], snapshot_id: str,
+        *, node_id: str, authorize: bool = True, only: frozenset[str] | None = None,
     ) -> EvidenceProjection:
-        try:
-            granted = self._node_grants[node_id]
-        except KeyError as exc:
-            raise LookupError(f"Unknown ledger consumer: {node_id!r}") from exc
-        if granted is not True:
-            raise PermissionError(f"Ledger projection denied for {node_id!r}")
+        if authorize:
+            try:
+                granted = self._node_grants[node_id]
+            except KeyError as exc:
+                raise LookupError(f"Unknown ledger consumer: {node_id!r}") from exc
+            if granted is not True:
+                raise PermissionError(f"Ledger projection denied for {node_id!r}")
 
         snapshot = self._lookup_snapshot(entries, snapshot_id)
         cited = {
@@ -376,6 +459,7 @@ class FileEvidenceLedger:
             for evidence_id in grant["evidence_ids"]
         }
         visible: dict[str, bool] = {}
+        projected: dict[str, EvidenceRecord] = {}
 
         def can_read(evidence_id: str) -> bool:
             if evidence_id not in snapshot.evidence_ids:
@@ -385,25 +469,76 @@ class FileEvidenceLedger:
             record = evidence[evidence_id]
             # A cyclic dependency cannot establish the availability of any input.
             visible[evidence_id] = False
+            if evidence_id not in cited and node_id not in record.visibility:
+                return False
+            if self._enforce_row_cutoff and record.kind is EvidenceKind.OBSERVATION:
+                record = _trim_record(record, self._as_of)
+                if record is None:
+                    return False
+            projected[evidence_id] = record
             if evidence_id in cited:
                 # The producer already passed cutoff and input checks. Its
                 # cited computation can transfer without exposing its inputs.
-                visible[evidence_id] = True
-            elif node_id in record.visibility:
-                if record.kind is EvidenceKind.COMPUTATION:
-                    visible[evidence_id] = record.execution_receipt is not None and all(
-                        can_read(parent) and evidence[parent].kind is not EvidenceKind.FAILURE
-                        for parent in record.parent_evidence_ids
-                    )
-                else:
-                    visible[evidence_id] = self._visible_at_cutoff(record)
+                visible[evidence_id] = (
+                    record.kind is not EvidenceKind.COMPUTATION
+                    or self._verified_computation(entries, evidence, record, snapshot.version)
+                )
+            elif record.kind is EvidenceKind.COMPUTATION:
+                visible[evidence_id] = self._verified_computation(entries, evidence, record, snapshot.version) and all(
+                    can_read(parent) and evidence[parent].kind is not EvidenceKind.FAILURE for parent in record.parent_evidence_ids
+                )
+            else:
+                visible[evidence_id] = self._visible_at_cutoff(record)
             return visible[evidence_id]
 
-        records = [evidence[key] for key in sorted(snapshot.evidence_ids) if can_read(key)]
+        records = [projected[key] for key in sorted(snapshot.evidence_ids if only is None else only) if can_read(key)]
         return EvidenceProjection(
             snapshot_id=snapshot.snapshot_id, version=snapshot.version, as_of=self._as_of, records=tuple(records),
             projection_hash=_digest({"as_of": self._as_of, "records": [record.content_hash for record in records]}),
         )
+
+    def _verified_computation(
+        self, entries: list[dict], evidence: dict[str, EvidenceRecord], record: EvidenceRecord, version: int,
+    ) -> bool:
+        receipt = record.execution_receipt
+        if (
+            receipt is None or receipt.schema != "compute_receipt/v1" or receipt.locator != record.locator
+            or receipt.node_id != record.subject
+            or not self._visible_at_cutoff(record)
+        ):
+            return False
+        try:
+            pinned = self._lookup_snapshot(entries, receipt.snapshot_id)
+            if pinned.version >= version or not record.parent_evidence_ids <= pinned.evidence_ids:
+                return False
+            root = self.run_dir.parent.resolve()
+            path = (root / receipt.locator).resolve()
+            if not path.is_relative_to(root / "nodes" / receipt.node_id / "compute" / "receipts") or path.name != "receipt.json":
+                return False
+            content = path.read_bytes()
+            if sha256(content).hexdigest() != receipt.content_hash:
+                return False
+            manifest = json.loads(content)
+            if (
+                manifest["tool"] != record.source or manifest["status"] != "ok"
+                or manifest["evidence"] != _computation_binding(record, receipt.snapshot_id)
+            ):
+                return False
+            for filename, digest in manifest["outputs"].items():
+                output = (path.parent / filename).resolve()
+                if not output.is_relative_to(path.parent) or sha256(output.read_bytes()).hexdigest() != digest:
+                    return False
+            if not record.parent_evidence_ids:
+                return record.source == "quantlib_call"
+            producer = self._project(
+                entries, evidence, pinned.snapshot_id, node_id=receipt.node_id, authorize=False,
+                only=record.parent_evidence_ids,
+            )
+            return record.parent_evidence_ids <= {
+                parent.evidence_id for parent in producer.records if parent.kind is not EvidenceKind.FAILURE
+            }
+        except (KeyError, LookupError, OSError, PermissionError, TypeError, ValueError):
+            return False
 
     def _visible_at_cutoff(self, record: EvidenceRecord) -> bool:
         if record.observed_at is not None and record.observed_at > self._as_of:

@@ -100,7 +100,8 @@ def test_settlement_charges_and_records_overruns(profile):
     assert summary.total.actual == usage.used
     assert summary.total.pending == Allocation()
     assert summary.settlements == (usage,)
-    assert pool.reserve("report", Allocation(tokens=1, requests=1), reservation_id="report", for_report=True) is None
+    assert pool.unfunded("model") == Allocation(tokens=31)
+    assert pool.reserve("report", Allocation(tokens=30, requests=1), reservation_id="report", for_report=True)
 
 
 def test_release_returns_capacity_once(profile):

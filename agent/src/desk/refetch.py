@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from src.tools.redaction import redact_text
 
+from .collection import _failure_reason
 from .contracts import DeskNode, EvidenceKind, EvidenceRecord, NodeKind, RefetchRequest, RefetchSelector
 from .ledger import FileEvidenceLedger, _atomic_write_json, evidence_content_hash
 
@@ -100,6 +101,7 @@ class _Fetch:
 class _Submission:
     ticket: RefetchTicket
     fetch: _Fetch | None
+    port: str | None = None
 
 
 def _utc(value: datetime) -> datetime:
@@ -260,11 +262,6 @@ class RefetchController:
         if any(not isinstance(value, str) or not value for value in (request.node_id, request.need_id)):
             raise ValueError("Refetch requires non-empty node and need IDs")
         with self._changed:
-            for entry in self._submissions.values():
-                ticket = entry.ticket
-                if (ticket.node_id, ticket.need_id) == (request.node_id, request.need_id):
-                    return self._status(ticket.ticket_id)
-
             ticket = RefetchTicket(
                 ticket_id=uuid4().hex, node_id=redact_text(request.node_id),
                 need_id=redact_text(request.need_id), status="pending",
@@ -273,10 +270,27 @@ class RefetchController:
             dispatch = False
             fetch = None
             try:
-                request, fetch = self._admit(request)
+                request, candidate = self._admit(request)
+                for entry in self._submissions.values():
+                    prior = entry.ticket
+                    if entry.fetch is not None and (prior.node_id, prior.need_id) == (request.node_id, request.need_id):
+                        if entry.fetch != candidate or (entry.port is not None and entry.port != request.port):
+                            raise ValueError("Refetch conflicts with an admitted selector or tool arguments")
+                        if entry.port is None and sum(
+                            need.need_id == request.need_id for need in self._nodes[request.node_id].data_requirements
+                        ) != 1:
+                            raise ValueError("Refetch conflicts with an admitted selector or tool arguments")
+                        return self._status(prior.ticket_id)
+                quota = (
+                    self._limits.per_debate_node if self._nodes[request.node_id].kind is NodeKind.DEBATE
+                    else self._limits.per_role_node
+                )
+                if counts.get(request.node_id, 0) >= quota:
+                    raise ValueError("Node refetch quota exhausted")
             except ValueError as exc:
                 ticket = replace(ticket, status="refused", reason=redact_text(exc))
             else:
+                fetch = candidate
                 counts[request.node_id] = counts.get(request.node_id, 0) + 1
                 for entry in self._submissions.values():
                     if entry.fetch == fetch:
@@ -286,7 +300,7 @@ class RefetchController:
                 else:
                     dispatch = True
 
-            submissions = {**self._submissions, ticket.ticket_id: _Submission(ticket, fetch)}
+            submissions = {**self._submissions, ticket.ticket_id: _Submission(ticket, fetch, request.port if fetch is not None else None)}
             self._save(submissions, counts)
             self._submissions, self._counts = submissions, counts
             if dispatch and fetch is not None:
@@ -373,10 +387,6 @@ class RefetchController:
             raise ValueError("Selector exceeds the subject limit")
         if selector.limit > self._limits.max_records:
             raise ValueError("Selector exceeds the record limit")
-        quota = self._limits.per_debate_node if node.kind is NodeKind.DEBATE else self._limits.per_role_node
-        if self._counts.get(request.node_id, 0) >= quota:
-            raise ValueError("Node refetch quota exhausted")
-
         surface, route_tool = next(iter(routes))
         tools = tuple(sorted(self._effective_domain(node.node_id)))
         if route_tool is not None and route_tool not in tools:
@@ -420,6 +430,11 @@ class RefetchController:
             return
         if reason is None and (not isinstance(records, tuple) or len(records) > request.selector.limit):
             reason = "Fetcher returned an invalid batch or exceeded the requested record limit"
+            records = ()
+        if reason is None and records and all(
+            isinstance(record, EvidenceRecord) and record.kind is EvidenceKind.FAILURE for record in records
+        ):
+            reason = redact_text("; ".join(dict.fromkeys(_failure_reason(record.value) for record in records)))
         self._complete(fetch, records=records, reason=reason)
 
     def _complete(
@@ -484,7 +499,12 @@ class RefetchController:
                 value={"reason": reason}, retrieved_at=datetime.now(timezone.utc), content_hash="", visibility=consumers,
             )
             record = replace(record, content_hash=evidence_content_hash(record))
-            result = self._ledger._publish_refetch((record,), fetch_id=fetch.fetch_id, reason=reason)
+            failures = tuple(
+                self._scope_record(item, consumers | ({self._report_node_id} if self._report_node_id else set()))
+                for item in records if isinstance(item, EvidenceRecord) and item.kind is EvidenceKind.FAILURE
+                and item.content_hash == evidence_content_hash(item)
+            )
+            result = self._ledger._publish_refetch((*failures, record), fetch_id=fetch.fetch_id, reason=reason)
 
         snapshot_id, reason = result
         for ticket_id, entry in self._submissions.items():
@@ -519,16 +539,17 @@ class RefetchController:
             for item in raw["submissions"]:
                 ticket = RefetchTicket(**item["ticket"])
                 key = (ticket.node_id, ticket.need_id)
-                if ticket.ticket_id in submissions or key in keys:
+                if ticket.ticket_id in submissions or (ticket.status != "refused" and key in keys):
                     raise ValueError("Duplicate refetch ticket")
-                keys.add(key)
+                if ticket.status != "refused":
+                    keys.add(key)
                 metadata = item["fetch"]
                 fetch = _Fetch(metadata["fetch_id"], metadata["surface"], tuple(metadata["tools"])) if metadata else None
                 if (fetch is None) != (ticket.status == "refused"):
                     raise ValueError("Refetch ticket and admission metadata disagree")
                 if fetch is not None:
                     counts[ticket.node_id] += 1
-                submissions[ticket.ticket_id] = _Submission(ticket, fetch)
+                submissions[ticket.ticket_id] = _Submission(ticket, fetch, item.get("port"))
             if counts != raw["counts"]:
                 raise ValueError("Stored refetch counts do not match admitted tickets")
             return submissions, dict(counts)

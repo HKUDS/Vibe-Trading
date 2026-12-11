@@ -6,6 +6,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError, replace
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from pathlib import Path
 from threading import Barrier
 from unittest.mock import Mock
@@ -14,7 +15,7 @@ import pytest
 
 from src.desk import ledger as ledger_module
 from src.desk.contracts import ArtifactRef, EvidenceKind, EvidenceRecord, RefetchRequest, RefetchSelector
-from src.desk.ledger import FileEvidenceLedger, evidence_content_hash
+from src.desk.ledger import FileEvidenceLedger, _computation_binding, evidence_content_hash
 from tests.module_os_helpers import patch_module_os
 
 
@@ -38,6 +39,26 @@ def _record(evidence_id, **changes):
     return replace(record, content_hash=evidence_content_hash(record))
 
 
+def _with_receipt(ledger, snapshot, record):
+    root = ledger.run_dir.parent
+    locator = f"nodes/{record.subject}/compute/receipts/{record.evidence_id}/receipt.json"
+    path = root / locator
+    path.parent.mkdir(parents=True)
+    output = b"{}"
+    (path.parent / "metrics.json").write_bytes(output)
+    data = {
+        "tool": record.source, "status": "ok", "evidence": _computation_binding(record, snapshot.snapshot_id),
+        "outputs": {"metrics.json": sha256(output).hexdigest()},
+    }
+    path.write_text(json.dumps(data))
+    receipt = ArtifactRef(
+        node_id=record.subject, port="execution_receipt", locator=locator, schema="compute_receipt/v1",
+        revision=1, content_hash=sha256(path.read_bytes()).hexdigest(), snapshot_id=snapshot.snapshot_id,
+    )
+    record = replace(record, locator=locator, execution_receipt=receipt)
+    return replace(record, content_hash=evidence_content_hash(record))
+
+
 @pytest.fixture
 def ledger(tmp_path):
     """Create an isolated ledger with an authorized role."""
@@ -50,16 +71,12 @@ def test_chain_and_records_survive_reopening(tmp_path, ledger):
         ledger.get_snapshot()
     observation = _record("observation")
     first = ledger.publish((observation,), parent_snapshot_id=None)
-    receipt = ArtifactRef(
-        node_id="collect", port="calculation", locator="inputs/result.json", schema="receipt/v1",
-        revision=1, content_hash="receipt-digest", snapshot_id=first.snapshot_id,
-    )
-    calculation = _record(
+    calculation = _with_receipt(ledger, first, _record(
         "calculation", kind=EvidenceKind.COMPUTATION, parent_evidence_ids={"observation"},
-        execution_receipt=receipt, venue="fixture-venue", field="return", unit="percent",
+        subject="role", source="backtest", venue="fixture-venue", field="return", unit="percent",
         currency="USD", adjustment="total-return",
         available_at=AS_OF.astimezone(timezone(timedelta(hours=8))),
-    )
+    ))
     second = ledger.publish((calculation,), parent_snapshot_id=first.snapshot_id)
 
     reopened = FileEvidenceLedger(tmp_path / "run", as_of=AS_OF, node_grants={"role": True})
@@ -83,6 +100,10 @@ def test_chain_and_records_survive_reopening(tmp_path, ledger):
     )
     with pytest.raises(ValueError, match="Run cutoff"):
         wrong_cutoff.get_snapshot()
+
+    archive = reopened.run_dir.parent / calculation.execution_receipt.locator
+    archive.with_name("metrics.json").write_text('{"tampered": true}')
+    assert reopened.project(second.snapshot_id, node_id="role").records == (observation,)
 
 
 def test_publisher_seals_redacted_values_and_locator(ledger):
@@ -129,6 +150,7 @@ def test_process_crash_during_stage_leaves_published_history_intact(tmp_path, le
 import os
 import sys
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 from src.desk import ledger
@@ -307,22 +329,18 @@ def test_computation_availability_follows_pinned_visible_inputs(tmp_path):
         _record("future", visibility={"role", "editor"}, available_at=AS_OF + timedelta(seconds=1)),
         _record("failure", kind=EvidenceKind.FAILURE, visibility={"role", "editor"}, available_at=None),
     ), parent_snapshot_id=None)
-    receipt = ArtifactRef(
-        node_id="role", port="execution_receipt", locator="receipt.json", schema="compute_receipt/v1",
-        revision=1, content_hash="receipt-digest", snapshot_id=first.snapshot_id,
-    )
-
-    def computation(key, *parents):
-        return _record(
+    def computation(key, *parents, snapshot=first):
+        return _with_receipt(ledger, snapshot, _record(
             key, kind=EvidenceKind.COMPUTATION, parent_evidence_ids=set(parents), observed_at=None,
-            available_at=None, execution_receipt=receipt, visibility={"role", "editor"},
-        )
+            available_at=AS_OF, subject="role", source="backtest", visibility={"role", "editor"},
+        ))
 
+    intermediate = ledger.publish((computation("valid", "shared"),), parent_snapshot_id=first.snapshot_id)
     second = ledger.publish((
-        computation("valid", "shared"), computation("derived", "valid"), computation("hidden", "private"),
+        computation("derived", "valid", snapshot=intermediate), computation("hidden", "private"),
         computation("too-late", "future"), computation("missing", "absent"), computation("failed-input", "failure"),
         computation("cycle-a", "cycle-b"), computation("cycle-b", "cycle-a"),
-    ), parent_snapshot_id=first.snapshot_id)
+    ), parent_snapshot_id=intermediate.snapshot_id)
     assert {row.evidence_id for row in ledger.project(first.snapshot_id, node_id="editor").records} == {
         "failure", "shared",
     }

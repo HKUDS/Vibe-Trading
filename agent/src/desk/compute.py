@@ -9,7 +9,6 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
-from decimal import Decimal
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
@@ -23,6 +22,7 @@ from src.tools.write_file_tool import WriteFileTool
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_text, redact_tool_result
 
 from .contracts import EvidenceKind, EvidenceRecord
+from .figures import _RATE_SCALES, _displayed_figures, _matches_display, _observed_figure
 from .ledger import _atomic_write_json, _digest
 
 _CONFIG = Path("config.json")
@@ -33,8 +33,6 @@ _BACKTEST_CLAIM = re.compile(
     r"back[ -]?test|simulated returns?|historical simulation|\bCAGR\b|\bsharpe\b|\bcalmar\b|"
     r"max(?:imum)?[ _-]+drawdown|回[测測]|年化收益|最大回撤|夏普|卡玛", re.I,
 )
-_NUMERIC = re.compile(r"(?<![A-Za-z0-9_.])[+−-]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?\s*[%％]?")
-_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 _METRIC_FIELDS = (
     (re.compile(r"\bCAGR\b|annual(?:ized|ised)?[ _-]+returns?|年化收益", re.I), "annual_return"),
     (re.compile(r"total[ _-]+returns?|总收益|累计收益", re.I), "total_return"),
@@ -42,7 +40,10 @@ _METRIC_FIELDS = (
     (re.compile(r"\bsharpe\b|夏普", re.I), "sharpe"),
     (re.compile(r"\bcalmar\b|卡玛", re.I), "calmar"),
     (re.compile(r"trade[ _-]+count|交易笔数", re.I), "trade_count"),
+    (re.compile(r"win[ _-]+rate|胜率", re.I), "win_rate"),
+    (re.compile(r"\bsortino\b", re.I), "sortino"),
 )
+_RATE_METRICS = frozenset({"annual_return", "total_return", "max_drawdown", "win_rate"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -344,17 +345,6 @@ def _execute(
         return _error(f"Desk compute rejected the request: {exc}"), None
 
 
-def _metric_numbers(value: object):
-    if type(value) in (int, float):
-        yield Decimal(str(value))
-    elif isinstance(value, Mapping):
-        for entry in value.values():
-            yield from _metric_numbers(entry)
-    elif isinstance(value, tuple):
-        for entry in value:
-            yield from _metric_numbers(entry)
-
-
 def _check_backtest_claims(text: str, evidence_ids: tuple[str, ...], records: Sequence[EvidenceRecord]) -> None:
     metrics = [
         record.value for record in records if record.evidence_id in evidence_ids
@@ -362,23 +352,39 @@ def _check_backtest_claims(text: str, evidence_ids: tuple[str, ...], records: Se
         and record.source == "backtest" and isinstance(record.value, Mapping)
     ]
     backtest_section = False
+    table_fields = ()
     for line in text.splitlines():
         if line.lstrip().startswith("#"):
             backtest_section = bool(_BACKTEST_CLAIM.search(line))
-        if not (backtest_section or _BACKTEST_CLAIM.search(line)):
+            table_fields = ()
+        is_table = line.lstrip().startswith("|")
+        if not (backtest_section or _BACKTEST_CLAIM.search(line) or is_table and table_fields):
             continue
-        numbers = _NUMERIC.findall(_DATE.sub("", line))
-        if not numbers:
+        cells = line.strip().strip("|").split("|") if is_table else [line]
+        if is_table and not tuple(_displayed_figures(line)):
+            header = tuple(
+                next((field for label, field in _METRIC_FIELDS if label.search(cell)), None) for cell in cells
+            )
+            if any(header):
+                table_fields = header
             continue
-        fields = {field for label, field in _METRIC_FIELDS if label.search(line)}
-        values = tuple(
-            number for record in metrics for key, value in record.items() if not fields or key in fields
-            for number in _metric_numbers(value)
-        )
-        for match in numbers:
-            token = match.strip().replace(",", "").replace("−", "-")
-            percentage = token.endswith(("%", "％"))
-            number = Decimal(token[:-1].strip() if percentage else token)
-            tolerance = Decimal(5).scaleb(number.as_tuple().exponent - 1)
-            if not any(abs((metric * 100 if percentage else metric) - number) <= tolerance for metric in values):
-                raise ValueError("Backtest numbers must match cited, executed computation metrics")
+        previous_field = None
+        for column, cell in enumerate(cells):
+            labels = sorted(
+                (match.start(), field) for label, field in _METRIC_FIELDS for match in label.finditer(cell)
+            )
+            for figure in _displayed_figures(cell):
+                preceding = [field for location, field in labels if location < figure.start]
+                field = preceding[-1] if preceding else (
+                    labels[0][1] if len(labels) == 1 else
+                    table_fields[column] if is_table and column < len(table_fields) else previous_field
+                )
+                if figure.unit in _RATE_SCALES and field not in _RATE_METRICS:
+                    raise ValueError("Backtest numbers must match cited, executed computation metrics")
+                observations = (_observed_figure(record.get(field), None) for record in metrics)
+                if field is None or not any(
+                    observed is not None and _matches_display(figure, *observed) for observed in observations
+                ):
+                    raise ValueError("Backtest numbers must match cited, executed computation metrics")
+            if is_table:
+                previous_field = labels[0][1] if len(labels) == 1 else None

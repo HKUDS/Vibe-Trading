@@ -123,7 +123,11 @@ def test_frozen_desk_stock_model_reads_aapl_10k_item_7(expanded_equity, tmp_path
     run = run_desk(
         definition, variables=case["variables"], store=SwarmStore(tmp_path / "runs"),
         registry=capabilities, initial_fetch=_desk_fetch(snapshot, definition), refetch_fetch=lambda *_: (),
-        model_client=model_client.ProviderModelClient(replay, snapshot=config),
+        model_client=model_client.ProviderModelClient(
+            replay, snapshot=config, frozen_replay=model_client.FrozenReplayTools(
+                as_of=definition.as_of, handlers={_FILINGS: lambda args: replay.get(_FILINGS).execute(**args)},
+            ),
+        ),
     )
 
     tasks = {task.id: task for task in run.tasks}

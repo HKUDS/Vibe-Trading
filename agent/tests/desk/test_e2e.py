@@ -9,6 +9,7 @@ from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from threading import Event, Lock
+from time import monotonic, sleep
 from types import SimpleNamespace
 
 import pytest
@@ -128,6 +129,18 @@ def _response(outputs=None, **kwargs):
     return ModelResponse(used=Allocation(tokens=7, requests=1), outputs=outputs or {}, **kwargs)
 
 
+def _fill_ports(request, outputs, *, generated=()):
+    return {
+        **{port.name: CitedText(text="Fixture analysis completed.") for port in request.node.outputs
+           if port.name not in generated},
+        **outputs,
+    }
+
+
+def _port_response(request, outputs):
+    return _response(_fill_ports(request, outputs))
+
+
 class Scripts:
     """Small script clients backed by frozen observations and actual bound ports."""
 
@@ -179,19 +192,19 @@ class Scripts:
                 assert request.inputs["issues"][0].text == "No unresolved issues."
                 assert request.inputs["rebuttals"]
                 verdict = _value(request, "fixture-close", prefix="Conditional support. ")
-                return _response({"audit_findings": verdict, "review_verdict": verdict})
+                return _port_response(request, {"audit_findings": verdict, "review_verdict": verdict})
             case "chair_decision":
                 assert request.inputs["risk_verdict"][0].text.startswith("Conditional support.")
-                return _response({
+                return _port_response(request, {
                     "decision": _value(request, "fixture-close", prefix="Watchlist only. "),
                     "open_issues": CitedText(text="Confirm earnings durability."),
                     "review_triggers": CitedText(text="Revisit after the next filing."),
                 })
             case "macro":
-                return _response({"market_transmission": _value(request, "fixture-inflation")})
+                return _port_response(request, {"market_transmission": _value(request, "fixture-inflation")})
             case "sector":
                 assert "fixture-inflation" in request.inputs["macro_context"][0].evidence_ids
-                return _response({
+                return _port_response(request, {
                     "sector_ranking": _value(request, "fixture-sector-sales"),
                     "candidate_sectors": CitedText(text="Semiconductors", evidence_ids=("fixture-sector",)),
                 })
@@ -202,15 +215,15 @@ class Scripts:
                         node_id="stock", need_id=DEFERRED, port="snapshot", reason="Check the selected sector member.",
                         selector=RefetchSelector(subjects=("DEMO-A",), fields=("revenue",), limit=1),
                     ))
-                return _response({"ranked_candidates": _value(request, "fixture-candidate-sales", prefix="Demo Foundry. ")})
+                return _port_response(request, {"ranked_candidates": _value(request, "fixture-candidate-sales", prefix="Demo Foundry. ")})
             case "valuation":
                 assert "quantlib_call" in request.tools
-                return _response({"comparable_multiples": _value(request, "fixture-peer")})
+                return _port_response(request, {"comparable_multiples": _value(request, "fixture-peer")})
             case "report":
                 assert not request.tools
                 evidence = next(iter(request.inputs.values()), ())
                 body = evidence[0] if evidence else CitedText(text="There are gaps in the research.")
-                return _response({"report_md": body})
+                return _port_response(request, {"report_md": body})
         pytest.fail(f"No script for {node}")
 
     def _debate(self, request):
@@ -258,7 +271,7 @@ def test_report_keeps_segment_citations_and_records_unverified_segments(isolated
 
     def segment_outputs(request):
         if request.node.node_id == "macro":
-            return _response({"market_transmission": CitedText.from_payload({"segments": segments})})
+            return _port_response(request, {"market_transmission": CitedText.from_payload({"segments": segments})})
         if request.node.node_id == "report":
             return _response({"report_md": CitedText.from_payload({"segments": segments})})
         if request.node.node_id == "sector":
@@ -287,29 +300,35 @@ def test_report_keeps_segment_citations_and_records_unverified_segments(isolated
 @pytest.mark.parametrize(("text", "value", "unit", "unverified"), [
     ("Revenue reached 478.834B.", {"rows": ["478834100000"]}, "USD", False),
     ("The yield was 4.13%.", 0.0413, "ratio", False),
-    ("The yield was 4.13%.", 0.04135, None, False),
+    ("The yield was 4.13%.", 0.04135, None, True),
+    ("The yield was 4.13%.", 0.04125, None, True),
+    ("The yield was 4.13%.", 0.041349, None, False),
+    ("The yield was 4.13%.", "4.13%", None, False),
+    ("The yield was 413 bps.", "4.13%", None, False),
+    ("Flow: ($2.10m).", -2100000, "USD", False),
+    ("Close: $42.50, open: $43.12.", {"close":42.499, "open":43.12}, "USD", False),
     ("The yield was 4.13%.", 0.041351, None, True),
     ("The yield was 4.13%.", 4.13, None, True),
     ("The yield was 4.13%.", 4.13, "%", False),
     ("The yield was 4.13%.", 0.0413, "USD", True),
-    ("Close: 42.50, target: 98.70.", 42.499, "USD", False),
+    ("Close: 42.50, target: 98.70.", 42.499, "USD", True),
     ("Close: 42.51.", 42.499, "USD", True),
     ("Close: $ 2025.", 12, "USD", True),
-    ("Close: $2025.", 2024.5, "USD", False),
+    ("Close: $2025.", 2024.5, "USD", True),
     ("Close: $2025.", 2024.49, "USD", True),
     ("Flow: $-130.6 M.", -130577579.0, "USD", False),
     ("Flow: −$130.6M.", -130577579.0, "USD", False),
     ("Flow: -$130.6M.", 130577579.0, "USD", True),
     ("Flow: `-$150.6M`.", -130577579.0, "USD", True),
     ("Flow: -$130,577,579.", -130577579.0, "USD", False),
-    ("Flow: 2 K.", 2500, "USD", False),
+    ("Flow: 2 K.", 2500, "USD", True),
     ("Flow: 2 K.", 2500.01, "USD", True),
-    ("Flow: 1.00T.", 1005000000000, "USD", False),
+    ("Flow: 1.00T.", 1005000000000, "USD", True),
     ("净流出为−13,057.8万。", -130577579.0, "USD", False),
     ("净流出为−1.306亿。", -130577579.0, "USD", False),
 ])
 def test_report_numeric_check_uses_displayed_units_and_precision(text, value, unit, unverified):
-    """Check display rounding, explicit scale and the minimum one-match threshold."""
+    """Check strict display rounding, unit conversion and all displayed measurements."""
     records = _records(("metric", "DEMO", "value", value, unit), frozenset({"report"}))
     projection = EvidenceProjection(
         snapshot_id="fixture", version=1, as_of=AS_OF, projection_hash="", records=records,
@@ -366,7 +385,7 @@ def test_msft_report_citation_regression(text, unverified):
 
 def test_structure_only_model_output_does_not_require_a_citation():
     """Allow identifier and date metadata in an uncited segment."""
-    segment = CitedText(text="MSFT.US window opened 09-14 and ended 2026-12-10; peer 0700.HK.\n\n```\nlookback = 63\n```")
+    segment = CitedText(text="MSFT.US window opened 09-14 and ended 2026-12-10; peer 0700.HK.")
     assert segment.checked(set()) == segment
 
 
@@ -380,6 +399,21 @@ def _run(definition, scripts, registry, **kwargs):
 
 def _bytes_and_mtime(path):
     return {file: (file.read_bytes(), file.stat().st_mtime_ns) for file in path.rglob("*") if file.is_file()}
+
+
+def _assert_late_settlement_only(root, before):
+    accounting_path = root / "desk/budget.summary.json"
+    deadline = monotonic() + 5
+    while accounting_path.read_bytes() == before[accounting_path][0] and monotonic() < deadline:
+        sleep(0.01)
+    after = _bytes_and_mtime(root)
+    assert {path: value for path, value in after.items() if path != accounting_path} == {
+        path: value for path, value in before.items() if path != accounting_path
+    }
+    old = json.loads(before[accounting_path][0])
+    new = json.loads(after[accounting_path][0])
+    assert len(new["settlements"]) == len(old["settlements"]) + 1
+    assert new["total"]["pending"] == {"tokens": None, "requests": None, "seconds": None}
 
 
 @pytest.mark.parametrize("template", (COMMITTEE, EQUITY))
@@ -418,7 +452,7 @@ def test_real_templates_deliver_cited_markdown_and_swarm_reads(template, isolate
         turns = [call for call in scripts.calls if call.side is not None]
         assert {(call.side, call.round_number) for call in turns} == {(side, num) for side in DebateSide for num in (1, 2)}
         assert len({call.projection.projection_hash for call in turns}) == 1
-        assert all("get_market_data" in call.tools for call in turns)
+        assert all("get_market_data" not in call.tools for call in turns)
         assert all("quantlib_call" not in call.tools for call in scripts.calls)
         assert all(not set(task.tools) & FORBIDDEN for task in run.tasks)
         saved = json.loads((run_dir / "desk" / "nodes" / "bull_bear_debate.json").read_text())
@@ -456,7 +490,7 @@ def test_denied_tool_never_reaches_model_or_refetch(isolated, registry):
     assert DEFERRED not in scripts.initial_calls
     assert not scripts.late_calls
     (stock,) = [call for call in scripts.calls if call.node.node_id == "stock"]
-    assert "get_market_data" in stock.tools and "get_financial_statements" not in stock.tools
+    assert not {"get_market_data", "get_financial_statements"} & stock.tools
     assert "Need's fetch tool is disabled for this node" in run.final_report
     root = isolated.run_dir(run.id)
     (ticket,) = json.loads((root / "desk" / "refetch.json").read_text())["submissions"]
@@ -566,7 +600,7 @@ def test_methods_append_in_real_prompt_with_and_without_mode(isolated, registry)
     assert prompt.index(card.methods[-1]) < prompt.index(section)
     assert prompt.index(mode.methods[-1]) < prompt.index(section) < prompt.index("## Evidence")
     assert prompt.replace(f"\n\n{section}", "", 1) == request.prompt
-    assert model_tools(node, card, mode, registry) == request.tools
+    assert request.tools == model_tools(node, card, mode, registry) - research_tools(node, registry)
 
 
 def test_exhaustion_keeps_reserved_report_and_lists_gaps(isolated, registry):
@@ -628,7 +662,7 @@ def test_cancel_mid_model_preserves_terminal_disk_state(cancel_method, isolated,
         finally:
             release.set()
         assert returning.wait(5)
-        assert _bytes_and_mtime(path) == before
+        _assert_late_settlement_only(path, before)
 
 
 def test_disk_handoff_rejects_changed_output(isolated, registry, monkeypatch):
@@ -744,7 +778,7 @@ def test_cancel_pending_refetch_does_not_publish_late_evidence(isolated, registr
         finally:
             release.set()
         assert finished.wait(5)
-        assert _bytes_and_mtime(root) == before
+        _assert_late_settlement_only(root, before)
 
 
 def test_refetch_tool_revoked_after_dispatch_does_not_reach_report(isolated, registry, monkeypatch):

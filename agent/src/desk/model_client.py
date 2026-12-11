@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import lru_cache
 from math import ceil
 from pathlib import Path
 from time import monotonic
@@ -27,8 +28,8 @@ from src.tools.redaction import RESULT_SINK, redact_payload, redact_text, redact
 from .contracts import (
     DEFAULT_BUDGET_PROFILE, Allocation, Claim, DebateSpeech, NodeKind, Rebuttal, RefetchRequest, RefetchSelector,
 )
-from .ledger import _digest
-from .nodes import COMPUTE_TOOLS, CitedText, ModelRequest, ModelResponse, ToolRefetchRequest
+from .ledger import _UNAVAILABLE, _digest, _row_at_cutoff
+from .nodes import COMPUTE_TOOLS, CitedText, ModelRequest, ModelResponse, ToolRefetchRequest, _IncompleteOutputs
 
 _Submit = Callable[[Allocation, Callable[[], LLMResponse]], LLMResponse]
 _LOG = logging.getLogger(__name__)
@@ -76,6 +77,23 @@ Collect required needs together when independent. Use focused date ranges and fi
 Finish once required needs are covered and useful optional tools have been tried.
 When done, return the JSON object {}."""
 _RESEARCH_WORKSPACE_ARGS = frozenset({"run_dir", "export_csv"})
+
+
+_LANGUAGE_TAG = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}")
+
+
+@lru_cache(maxsize=1)
+def _report_locales() -> dict[str, str]:
+    path = Path(__file__).with_name("desk.yaml")
+    return {locale.casefold(): locale for locale in yaml.safe_load(path.read_text(encoding="utf-8"))["report_locales"]}
+
+
+def _report_language(language: str | None) -> str:
+    if language is None:
+        return "en"
+    if not isinstance(language, str) or not _LANGUAGE_TAG.fullmatch(language):
+        raise ValueError("Desk language must be a locale tag, such as en or zh-CN.")
+    return _report_locales().get(language.casefold(), "en")
 
 
 def _execute_desk_tool(registry: ToolRegistry, name: str, arguments: dict) -> str:
@@ -196,16 +214,42 @@ def _response(content: str | None, used: Allocation, request: ModelRequest) -> M
         raise ValueError("Desk model returned an invalid response object") from exc
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FrozenReplayTools:
+    """Declare trusted query handlers for one validated point-in-time snapshot.
+
+    Attributes:
+        as_of: Cutoff of the snapshot that backs the handlers.
+        handlers: Tool name to callable accepting policy-checked arguments.
+            Handlers may only query the frozen snapshot and return JSON.
+    """
+
+    as_of: datetime
+    handlers: Mapping[str, Callable[[dict], str]]
+
+    def __post_init__(self) -> None:
+        if self.as_of.utcoffset() is None:
+            raise ValueError("Desk replay cutoff must be timezone-aware")
+        if not all(isinstance(name, str) and callable(handler) for name, handler in self.handlers.items()):
+            raise ValueError("Desk replay requires named frozen handlers")
+        object.__setattr__(self, "handlers", MappingProxyType(dict(self.handlers)))
+
+
 class ProviderModelClient:
     """Offer only the node's tools and account for each provider submission.
 
     Args:
         registry: Run-local registry with the caller's tool policy.
         snapshot: Optional pinned provider configuration.
+        frozen_replay: Explicit capability for historical direct research tool calls.
     """
 
-    def __init__(self, registry: ToolRegistry, *, snapshot: ProviderConfig | None = None) -> None:
+    def __init__(
+        self, registry: ToolRegistry, *, snapshot: ProviderConfig | None = None,
+        frozen_replay: FrozenReplayTools | None = None,
+    ) -> None:
         self.registry = registry
+        self.frozen_replay = frozen_replay
         self.snapshot = snapshot or resolve_config()
         if self.snapshot.provider in _UNSUPPORTED_PROVIDERS:
             raise ValueError(f"Desk does not support the {self.snapshot.provider} provider. Select a bounded provider.")
@@ -220,9 +264,28 @@ class ProviderModelClient:
     def _output_limit(self, max_output: int) -> int:
         return min(max_output, self.max_output) if self.max_output is not None else max_output
 
+    def _replay_names(self, cutoff: datetime) -> frozenset[str]:
+        replay = self.frozen_replay
+        return frozenset(replay.handlers) if replay is not None and replay.as_of == cutoff else frozenset()
+
+    def _execute_replay(self, cutoff: datetime, name: str, arguments: dict) -> str:
+        if name not in self._replay_names(cutoff):
+            raise PermissionError("Desk historical tool requires an explicit frozen handler at the run cutoff")
+        allowed, reason, arguments = self.registry.check_policy(name, arguments)
+        if not allowed:
+            raise PermissionError(redact_text(reason or "Desk replay tool is not authorized"))
+        result = json.loads(self.frozen_replay.handlers[name](arguments))
+        result = _row_at_cutoff(result, cutoff)
+        if result is _UNAVAILABLE:
+            return json.dumps({"status": "error", "error": "No evidence at the Desk cutoff"})
+        return json.dumps(result, ensure_ascii=False)
+
     def _tools(self, request: ModelRequest) -> list[dict]:
+        names = request.tools
+        if request.historical:
+            names &= COMPUTE_TOOLS.keys() | self._replay_names(request.projection.as_of)
         schemas = [
-            tool.to_openai_schema() for name in sorted(request.tools)
+            tool.to_openai_schema() for name in sorted(names)
             if (tool := self.registry.get(name)) is not None and not self.registry.policy.denies(name)
         ]
         for schema in schemas:
@@ -295,6 +358,8 @@ class ProviderModelClient:
         """
         if deadline is None or max_output is None or submit is None or check_cancel is None:
             raise ValueError("ProviderModelClient requires Desk admission control")
+        if request.historical and request.collection_context is not None:
+            raise PermissionError("Historical Desk collection must use the frozen collector")
         max_output = self._output_limit(max_output)
         messages = self._messages(request)
         tools = self._tools(request)
@@ -347,6 +412,8 @@ class ProviderModelClient:
                         request.node.node_id, redact_text(response.finish_reason or ""), usage["output_tokens"],
                         usage.get("reasoning_tokens"), len(response.content or ""), type(cause).__name__, detail,
                     )
+                    if corrected and isinstance(exc, _IncompleteOutputs):
+                        return result
                     if corrected or request.node.kind is NodeKind.COLLECT or (
                         request.side is not None and request.validate_speech is None
                     ):
@@ -415,6 +482,8 @@ class ProviderModelClient:
                 if content is None:
                     if call.name not in allowed or self.registry.policy.denies(call.name):
                         content = json.dumps({"status": "error", "error": "Tool is not available for this need"})
+                    elif request.historical:
+                        content = self._execute_replay(request.projection.as_of, call.name, call.arguments)
                     else:
                         content = _execute_desk_tool(self.registry, call.name, call.arguments)
                 messages.append({
@@ -427,7 +496,7 @@ class ProviderModelClient:
         if request.side is not None:
             system = _DEBATE_SYSTEM + (_OPENING_FORMAT if request.round_number == 1 else _REBUTTAL_FORMAT)
         system += (
-            f"\nWrite all human-readable analysis and headings in the launch language ({request.language}). "
+            f"\nWrite all human-readable analysis and headings in the launch language ({_report_language(request.language)}). "
             "Preserve IDs, tool names, code, instrument symbols and JSON keys exactly."
         )
         return [{"role": "system", "content": system}, {"role": "user", "content": redact_text(request.prompt)}]

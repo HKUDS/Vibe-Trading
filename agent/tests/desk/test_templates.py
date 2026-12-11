@@ -31,6 +31,8 @@ from src.tools.quantlib_tool import QuantlibCallTool
 from src.tools.stock_profile_tool import StockProfileTool
 
 
+from .test_e2e import _fill_ports
+
 _DESK_DIR = PRESETS_DIR.parents[1] / "desk"
 _PRESETS = sorted(PRESETS_DIR.glob("*.yaml"))
 _FIXTURES = Path(__file__).parent / "fixtures" / "templates"
@@ -254,15 +256,18 @@ def _crypto_outputs(request):
             return {"protocol_comparison": _value(request, "defi.tvl_dex_lending")}
         case "crypto_sentiment_analyst":
             outputs = {"positioning": _value(request, "crypto.funding_oi")}
-            if any(record.evidence_id == _OPTIONS_SURFACE for record in request.projection.records):
-                outputs["options_sentiment"] = _value(request, _OPTIONS_SURFACE)
+            outputs["options_sentiment"] = (
+                _value(request, _OPTIONS_SURFACE)
+                if any(record.evidence_id == _OPTIONS_SURFACE for record in request.projection.records)
+                else CitedText(text="Published options indicator unavailable.")
+            )
             return outputs
         case "alpha_synthesizer":
             signals = [_input(request, name) for name in ("onchain", "defi", "sentiment")]
             assert {value.evidence_ids for value in signals} == {
                 ("crypto.network_metrics",), ("defi.tvl_dex_lending",), ("crypto.funding_oi",),
             }
-            options = request.inputs.get("options_sentiment", ())
+            options = tuple(value for value in request.inputs.get("options_sentiment", ()) if value.evidence_ids)
             signals.extend(options)
             issues = "Use the published options indicator." if options else "Published options indicator unavailable."
             return {
@@ -333,7 +338,7 @@ class _OfflineModel:
         self.calls.append(request.node.node_id)
         if request.node.kind is NodeKind.REPORT:
             assert not request.tools
-        return ModelResponse(used=Allocation(tokens=7, requests=1), outputs=self.output_script(request))
+        return ModelResponse(used=Allocation(tokens=7, requests=1), outputs=_fill_ports(request, self.output_script(request)))
 
 
 @pytest.mark.parametrize(

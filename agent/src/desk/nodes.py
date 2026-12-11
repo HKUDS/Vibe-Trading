@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 import json
-import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Protocol
-
-from src.product.identity.normalize import _CANONICAL_SYMBOL_RE
 
 from .collection import _result_summary
 from .contracts import (
@@ -25,43 +22,11 @@ from .contracts import (
     RoleCard,
     RoleMode,
 )
+from .figures import _displayed_figures
 from .ledger import _json_value, _record_payload
 
 if TYPE_CHECKING:
     from src.agent.tools import ToolRegistry
-
-_CURRENCY_MARKS = "$¥￥€£₩₹"
-_MAGNITUDES = {
-    "K": 3, "M": 6, "B": 9, "T": 12, "千": 3, "万": 4, "亿": 8,
-    "thousand": 3, "million": 6, "billion": 9, "trillion": 12,
-}
-_MAGNITUDE_SHAPE = r"(?:" + "|".join(_MAGNITUDES) + r")(?![A-Za-z])"
-_CALENDAR = re.compile(
-    rf"(?<![A-Za-z0-9_.{_CURRENCY_MARKS}+−-])(?:"
-    r"\d{4}([-/.])\d{1,2}\1\d{1,2}"
-    r"|(?:0[1-9]|1[0-2])[-/](?:0[1-9]|[12]\d|3[01])"
-    r"|\d{4}年(?:\d{1,2}月(?:\d{1,2}[日号])?)?"
-    r")(?!\d|\.\d|[^\S\n]*[%％])"
-)
-_YEAR = re.compile(r"(?:19|20)\d{2}(?:(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))?")
-_REPORT_NUMBER = re.compile(
-    rf"(?<![A-Za-z0-9_.])(?:(?P<leading>[+−-])(?:[{_CURRENCY_MARKS}][^\S\n]*)?"
-    rf"|[{_CURRENCY_MARKS}][^\S\n]*(?P<trailing>[+−-])?)?"
-    r"(?P<number>(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)"
-    rf"(?:[^\S\n]*(?:(?P<percent>[%％])|(?P<scale>{_MAGNITUDE_SHAPE})|[元円원]))?"
-)
-_FENCED_CODE = re.compile(r"(?ms)^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?^ {0,3}\1[`~]*[^\S\n]*$")
-_ORDINAL = re.compile(r"(?m)^[^\S\n]*(?:#{1,6}[^\S\n]*)?\d{1,3}[.)、][^\S\n]+")
-
-
-def _displayed_figures(text: str) -> Iterator[re.Match[str]]:
-    # Keep the boundaries between visible tokens when removing Markdown and identifiers.
-    for pattern in (_FENCED_CODE, _CANONICAL_SYMBOL_RE, _CALENDAR, _ORDINAL):
-        text = pattern.sub("\ufffc", text)
-    for match in _REPORT_NUMBER.finditer(text):
-        if not _YEAR.fullmatch(match[0]):
-            yield match
-
 
 # Deliberately local built-ins. Registry membership alone also admits unrelated
 # host/MCP tools, and a general-purpose strategy runner executes supplied Python.
@@ -252,6 +217,7 @@ class ModelRequest:
     projection: EvidenceProjection
     inputs: Mapping[str, tuple[CitedText, ...]]
     language: str = "en"
+    historical: bool = False
     side: DebateSide | None = None
     round_number: int | None = None
     opponent_claims: tuple[Claim, ...] = ()
@@ -270,6 +236,10 @@ class ToolRefetchRequest(RefetchRequest):
     """
 
     arguments: Mapping[str, object]
+
+
+class _IncompleteOutputs(ValueError):
+    """Request a correction for missing declared ports."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

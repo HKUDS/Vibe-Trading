@@ -28,6 +28,7 @@ from src.tools.market_data_tool import MarketDataTool
 from src.tools.quantlib_tool import QuantlibCallTool
 from src.tools.write_file_tool import WriteFileTool
 
+from .test_e2e import _fill_ports
 from .test_e2e import isolated as isolated
 
 AS_OF = datetime(2026, 3, 1, tzinfo=timezone.utc)
@@ -91,6 +92,7 @@ class _ResearchScript:
         if request.node.node_id == "analyst":
             assert {"backtest", "write_file"} <= request.tools
             assert "bash" not in request.tools
+            outputs = {}
             if self.backtest:
                 for path, content in (("config.json", json.dumps(CONFIG)), ("code/signal_engine.py", STRATEGY)):
                     result = json.loads(request.execute_tool("write_file", {"path": path, "content": content}))
@@ -99,7 +101,13 @@ class _ResearchScript:
                 assert result["status"] == "ok", result
                 assert result["metrics"]["trade_count"] > 0
                 self.evidence_id = result["evidence_id"]
-            return ModelResponse(used=self.estimate(request))
+                outputs["computation_spec"] = CitedText(
+                    text=f"Backtest trade count: {result['metrics']['trade_count']:.0f}.",
+                    evidence_ids=(self.evidence_id,),
+                )
+            return ModelResponse(
+                used=self.estimate(request), outputs=_fill_ports(request, outputs, generated=("metrics_json", "compute_script")),
+            )
 
         assert not request.tools
         if self.forged:
@@ -141,7 +149,7 @@ def test_research_replay_produces_real_backtest_receipt_and_named_files(isolated
     projection = ledger.project(ledger.get_snapshot().snapshot_id, node_id="editor")
     record = next(row for row in projection.records if row.evidence_id == script.evidence_id)
     assert record.kind is EvidenceKind.COMPUTATION and record.value == metrics
-    assert record.parent_evidence_ids == {"quant.price_panel"} and record.available_at is None
+    assert record.parent_evidence_ids == {"quant.price_panel"} and record.available_at == record.retrieved_at
     assert record.retrieved_at <= AS_OF
     receipt_path = root / record.execution_receipt.locator
     assert sha256(receipt_path.read_bytes()).hexdigest() == record.execution_receipt.content_hash

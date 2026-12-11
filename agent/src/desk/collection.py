@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from itertools import islice
-from math import isfinite
+from math import ceil, isfinite
 
 
 _SERIES_LIMIT = 4
@@ -58,3 +58,67 @@ def _retry_after(value):
         return None
     delay = value.get("retry_after_seconds", value.get("retry_after"))
     return delay if type(delay) in (int, float) and isfinite(delay) and delay > 0 else None
+
+# Names from the tool output contracts. Values in pagination and provenance
+# describe delivery and never establish that a required observation exists.
+_CONTAINERS = frozenset({"data", "rows", "periods", "series", "articles", "filings", "points", "calls", "puts"})
+_METADATA = frozenset({
+    "ok", "success", "status", "message", "error", "count", "total", "returned", "row_count", "truncated",
+    "symbol", "ticker", "code", "market", "source", "currency", "unit", "interval", "period", "statement",
+    "start", "end", "start_date", "end_date", "provenance", "pagination",
+    *_DATE_FIELDS,
+})
+
+
+def _has_observation(value, *, fields: frozenset[str] = frozenset()) -> bool:
+    if isinstance(value, (list, tuple)):
+        return any(_has_observation(item, fields=fields) for item in value)
+    if not isinstance(value, Mapping):
+        return False
+    if value.get("ok") is False or value.get("success") is False or value.get("error"):
+        return False
+    containers = _CONTAINERS.intersection(value)
+    if containers:
+        return any(_has_observation(value[key], fields=fields) for key in containers)
+    for key, item in value.items():
+        if key in _METADATA or key.startswith("_"):
+            continue
+        if isinstance(item, (Mapping, list, tuple)):
+            if _has_observation(item, fields=fields):
+                return True
+        elif fields:
+            if key in fields and type(item) in (int, float) and isfinite(item):
+                return True
+        elif item is not None and item != "":
+            return True
+    return False
+
+
+def _collection_outcome(name, payload, *, zero_articles: bool = False):
+    if not isinstance(payload, (dict, list)):
+        return {"error": str(payload)[:160] or "Tool returned no structured evidence"}, False
+    if isinstance(payload, dict) and (
+        payload.get("status") in ("error", "failed", "failure")
+        or payload.get("ok") is False or payload.get("success") is False or bool(payload.get("error"))
+        or _retry_after(payload) is not None
+    ):
+        return payload, False
+    fields = frozenset({"open", "high", "low", "close", "volume"}) if name == "get_market_data" else frozenset()
+    if _has_observation(payload, fields=fields):
+        return payload, True
+    if zero_articles and isinstance(payload, dict) and payload.get("ok") is True:
+        data = payload.get("data")
+        if isinstance(data, dict) and data.get("articles") == []:
+            return payload, True
+    details = {"error": "Tool returned no usable observations"}
+    if isinstance(payload, dict) and payload.get("_unresolved"):
+        details["_unresolved"] = payload["_unresolved"]
+    return details, False
+
+
+def _failure_reason(payload) -> str:
+    if not isinstance(payload, Mapping):
+        return str(payload)[:160] or "Tool did not return usable evidence"
+    message = str(payload.get("error") or "Tool did not return usable evidence")[:160]
+    retry = _retry_after(payload)
+    return f"{message} (retry after {ceil(retry)}s)" if retry is not None else message

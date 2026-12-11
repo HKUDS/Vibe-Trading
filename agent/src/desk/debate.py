@@ -5,6 +5,7 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from math import isfinite
 
+from .budget import _BudgetExhausted
 from .contracts import (
     DEFAULT_BUDGET_PROFILE,
     DEFAULT_DEBATE_ROUNDS,
@@ -102,6 +103,8 @@ def run_debate(
                 speech = future.result()
             except TimeoutError:
                 reason = "speech timed out"
+            except _BudgetExhausted:
+                reason = "speech budget exhausted"
             except Exception as error:
                 reason = f"speech failed ({type(error).__name__})"
             else:
