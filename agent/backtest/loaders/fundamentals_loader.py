@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 # Names what the cached per-symbol frame holds; change it whenever the selection
 # rules or the frame's shape change, so an older entry is never served.
-_CACHE_REVISION = "share-span-v2"
+_CACHE_REVISION = "alias-rank-v3"
 
 _VALID_FREQS = {"annual", "quarterly", "ttm"}
 _ANNUAL_FORMS = {"10-K"}
@@ -63,7 +63,9 @@ def _extract_concept_series(
         concepts: Ordered us-gaap concept aliases to union.
         freq: ``"annual"``, ``"quarterly"``, or ``"ttm"``.
         pit: When true, duplicate ``period_end`` rows keep the earliest filing;
-            when false, they keep the latest filing for research mode.
+            when false, they keep the latest filing for research mode. Facts
+            sharing the kept filing date resolve to the highest-priority alias
+            in both modes.
 
     Returns:
         DataFrame with ``period_end``, ``filed``, and ``value`` columns.
@@ -112,13 +114,20 @@ def _extract_concept_series(
     if df.empty:
         return pd.DataFrame(columns=columns)
 
+    # Rows are deduplicated keeping the first (PIT) or last (research) filing,
+    # so alias rank sorts the same way: whichever row is kept on a shared
+    # filing date is the highest-priority alias, never the lowest.
     keep = "first" if pit else "last"
+    rank_ascending = pit
     if _is_flow_concept_series(concepts):
         # Duration entries mix true quarters, year-to-date frames sharing the
         # same end date, and full-year frames; summing them blindly double
         # counts. Select by (start, end) span before any dedupe or rolling.
         df = df.dropna(subset=["period_start"])
-        df = df.sort_values(["period_start", "period_end", "filed", "_concept_order"])
+        df = df.sort_values(
+            ["period_start", "period_end", "filed", "_concept_order"],
+            ascending=[True, True, True, rank_ascending],
+        )
         df = df.drop_duplicates(subset=["period_start", "period_end"], keep=keep)
         duration = (df["period_end"] - df["period_start"]).dt.days
         if freq == "annual":
@@ -134,7 +143,10 @@ def _extract_concept_series(
         duration = (df["period_end"] - df["period_start"]).dt.days
         span = ANNUAL_SPAN_DAYS if freq == "annual" else QUARTER_SPAN_DAYS
         df = df[df["period_start"].isna() | duration.between(*span)]
-        df = df.sort_values(["period_end", "filed", "_concept_order"])
+        df = df.sort_values(
+            ["period_end", "filed", "_concept_order"],
+            ascending=[True, True, rank_ascending],
+        )
 
     df = df.drop_duplicates(subset=["period_end"], keep=keep).sort_values("period_end")
 
