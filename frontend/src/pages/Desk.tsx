@@ -15,12 +15,14 @@ function definitionName(id: string): string {
   return (id.split("/")[1] ?? id).replace(/[_-]/g, " ");
 }
 
-const modelErrors = {
-  desk_custom_provider_unavailable: "desk.launchErrors.customProvider",
-  desk_model_configuration_invalid: "desk.launchErrors.invalidConfiguration",
-  desk_model_provider_unsupported: "desk.launchErrors.unsupportedProvider",
-  desk_model_missing: "desk.launchErrors.missingModel",
-  desk_model_key_missing: "desk.launchErrors.missingKey",
+const launchErrors = {
+  desk_custom_provider_unavailable: { key: "desk.launchErrors.customProvider", showSettings: true },
+  desk_model_configuration_invalid: { key: "desk.launchErrors.invalidConfiguration", showSettings: true },
+  desk_model_provider_unsupported: { key: "desk.launchErrors.unsupportedProvider", showSettings: true },
+  desk_model_missing: { key: "desk.launchErrors.missingModel", showSettings: true },
+  desk_model_key_missing: { key: "desk.launchErrors.missingKey", showSettings: true },
+  desk_undeclared_user_vars: { key: "desk.launchErrors.undeclaredInputs", showSettings: false },
+  desk_missing_user_vars: { key: "desk.launchErrors.missingInputs", showSettings: false },
 } as const;
 
 export function Desk() {
@@ -156,8 +158,8 @@ export function Desk() {
   const selectedTemplate = deskTemplateCopy(selected, t);
   const selectedDisplayName = displayNames.get(selected);
   const cutoff = asOf || pinnedAsOf;
-  const launchErrorKey = launchError?.code && Object.prototype.hasOwnProperty.call(modelErrors, launchError.code)
-    ? modelErrors[launchError.code as keyof typeof modelErrors]
+  const launchErrorCopy = launchError?.code && Object.prototype.hasOwnProperty.call(launchErrors, launchError.code)
+    ? launchErrors[launchError.code as keyof typeof launchErrors]
     : undefined;
 
   return (
@@ -279,13 +281,13 @@ export function Desk() {
               {launchError && (
                 <div className="space-y-1">
                   <p role="alert" className="break-words text-sm text-destructive">
-                    {t(launchErrorKey ?? (
+                    {t(launchErrorCopy?.key ?? (
                       launchError.status === 400 && launchError.message.startsWith("Historical Desk runs require frozen collectors.")
                         ? "desk.historicalCollectorsRequired"
                         : deskErrorKey(launchError)
                     ))}
                   </p>
-                  {launchErrorKey && <Link to="/settings" className="inline-block text-sm text-primary underline underline-offset-4">
+                  {launchErrorCopy?.showSettings && <Link to="/settings" className="inline-block text-sm text-primary underline underline-offset-4">
                     {t("desk.openModelSettings")}
                   </Link>}
                 </div>

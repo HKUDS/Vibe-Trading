@@ -177,6 +177,8 @@
       "chair": "Presidência"
     },
     "launchErrors": {
+      "undeclaredInputs": "A solicitação inclui entradas que este fluxo de trabalho não define. Atualize o plano e tente novamente.",
+      "missingInputs": "Preencha todos os campos obrigatórios e tente novamente.",
       "customProvider": "Ative nas configurações um provedor personalizado com chave de API.",
       "invalidConfiguration": "Verifique a configuração do provedor do modelo.",
       "unsupportedProvider": "Escolha nas configurações um provedor que respeite os limites de tokens de saída da mesa de pesquisa.",

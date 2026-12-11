@@ -96,6 +96,23 @@ it("localizes the model configuration error next to the run button and links to 
   expect(screen.getByRole("link", { name: "打开模型设置" })).toHaveAttribute("href", "/settings");
 });
 
+it.each([
+  ["desk_undeclared_user_vars", "当前流程未声明部分输入。请刷新计划后重试。"],
+  ["desk_missing_user_vars", "请填写所有必填字段后重试。"],
+])("localizes the %s launch error next to Run Desk", async (code, message) => {
+  await i18n.changeLanguage("zh-CN");
+  desk.launch.mockRejectedValue(new ApiError("Server input error", 422, code));
+  render(<MemoryRouter initialEntries={["/desk?definition=builtin%2Finvestment_committee"]}><Desk /></MemoryRouter>);
+  const run = await screen.findByRole("button", { name: i18n.t("desk.run") });
+  fireEvent.change(screen.getByLabelText(i18n.t("desk.target")), { target: { value: "DEMO" } });
+  fireEvent.click(run);
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(run).toBeEnabled();
+  expect(screen.getByLabelText(i18n.t("desk.target"))).toHaveValue("DEMO");
+  expect(screen.queryByRole("link", { name: i18n.t("desk.openModelSettings") })).toBeNull();
+});
+
 it("shows migration results and manual confirmations from the Desk catalog", async () => {
   desk.catalog.mockResolvedValue({
     templates: [], definitions: ["user/local"],

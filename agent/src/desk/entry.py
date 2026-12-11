@@ -23,10 +23,11 @@ from src.swarm.models import RunStatus, SwarmEvent, SwarmRun
 from src.swarm.runtime import cancel_indexed_run
 from src.swarm.store import SwarmStore
 
+from .contracts import DeskDefinition
 from .definitions import load_definition
 from .model_client import ProviderModelClient
 from .nodes import COMPUTE_TOOLS, ModelClient
-from .runner import InitialFetcher, RefetchFetcher, run_desk
+from .runner import DeskInputError, InitialFetcher, RefetchFetcher, run_desk
 
 if TYPE_CHECKING:
     from src.agent.tools import ToolRegistry
@@ -46,6 +47,21 @@ class DeskRevisionConflict(ValueError):
 
 class DeskLaunchConfigurationError(ValueError):
     """Desk launch settings could not be loaded."""
+
+
+class DeskVariableError(DeskInputError):
+    """A definition-level input error with field names for the launch client.
+
+    Args:
+        code: Stable code identifying why the inputs were rejected.
+        message: Explanation that omits the submitted values.
+        fields: Names of the rejected or missing inputs.
+    """
+
+    def __init__(self, code: str, message: str, fields: list[str]) -> None:
+        super().__init__(message)
+        self.code = code
+        self.fields = fields
 
 
 class DeskModelConfigurationError(ValueError):
@@ -186,6 +202,23 @@ def _provider_model_client(registry: ToolRegistry) -> ProviderModelClient:
     return client
 
 
+def _validate_launch_variables(definition: DeskDefinition, user_vars: Mapping[str, str]) -> None:
+    """Apply the runner's input rules before assembling launch dependencies."""
+    declared = {spec.name for spec in definition.variables}
+    undeclared = sorted(user_vars.keys() - declared)
+    if undeclared:
+        raise DeskVariableError(DeskInputError.code, "Desk user_vars contains undeclared inputs", undeclared)
+
+    missing = []
+    for spec in definition.variables:
+        if spec.required:
+            default = "" if spec.default is None else str(spec.default)
+            if not user_vars.get(spec.name, default).strip():
+                missing.append(spec.name)
+    if missing:
+        raise DeskVariableError("desk_missing_user_vars", "Desk user_vars is missing required inputs", missing)
+
+
 def start_desk_run(
     preset_id: str,
     user_vars: Mapping[str, str],
@@ -228,6 +261,7 @@ def start_desk_run(
         FileNotFoundError: If the requested definition does not exist.
         DeskModelConfigurationError: If the configured model cannot launch a Desk run.
         DeskRevisionConflict: If the expected revision differs from the loaded definition.
+        DeskVariableError: If the inputs include undeclared fields or omit required fields.
         ValueError: If the definition, inputs or point-in-time collectors cannot be used.
     """
     migrate_presets_best_effort()
@@ -248,6 +282,7 @@ def start_desk_run(
         raise ValueError("Historical Desk runs require frozen collectors. Live research tools are disabled.")
     if as_of:
         definition = replace(definition, as_of=datetime.fromisoformat(as_of))
+    _validate_launch_variables(definition, user_vars)
     if registry is None:
         from src.tools import build_swarm_registry
 

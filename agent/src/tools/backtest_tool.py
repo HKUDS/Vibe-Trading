@@ -20,6 +20,7 @@ from src.core.state import RunStateStore
 from src.projects.sdm_models import BENCH_TYPES
 from src.tools.backtest_summary import collect_ohlcv_paths, try_build_backtest_summary
 from src.tools.path_utils import safe_run_dir
+from src.tools.redaction import redact_text
 
 
 def _backtest_timeout_seconds() -> float | None:
@@ -50,12 +51,12 @@ def _persist_timeout_output(run_path: Path, exc: subprocess.TimeoutExpired) -> d
     """Persist partial subprocess output after a timeout.
 
     ``subprocess.run`` exposes captured output on ``TimeoutExpired`` when pipes
-    are used.  Preserve it before returning so a timed-out run remains
+    are used. Preserve the redacted output so a timed-out run remains
     diagnosable instead of appearing to have produced nothing.
     """
     output = {
-        "stdout": _timeout_output(getattr(exc, "stdout", None)),
-        "stderr": _timeout_output(getattr(exc, "stderr", None)),
+        "stdout": redact_text(_timeout_output(exc.stdout)),
+        "stderr": redact_text(_timeout_output(exc.stderr)),
     }
     log_dir = run_path / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)

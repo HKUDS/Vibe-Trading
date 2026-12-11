@@ -177,6 +177,8 @@
       "chair": "Chair"
     },
     "launchErrors": {
+      "undeclaredInputs": "This workflow received inputs it doesn’t define. Refresh the plan and try again.",
+      "missingInputs": "Fill in all required fields and try again.",
       "customProvider": "Activate a custom provider with an API key in Settings.",
       "invalidConfiguration": "Check the model provider configuration in Settings.",
       "unsupportedProvider": "Select a provider that supports Desk’s output-token limits in Settings.",

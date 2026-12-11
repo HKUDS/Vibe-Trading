@@ -177,6 +177,8 @@
       "chair": "Vorsitz"
     },
     "launchErrors": {
+      "undeclaredInputs": "Die Anfrage enthält Eingaben, die in diesem Workflow nicht definiert sind. Aktualisiere den Plan und versuche es erneut.",
+      "missingInputs": "Fülle alle Pflichtfelder aus und versuche es erneut.",
       "customProvider": "Aktiviere in den Einstellungen einen benutzerdefinierten Anbieter mit API-Schlüssel.",
       "invalidConfiguration": "Prüfe die Konfiguration des Modellanbieters in den Einstellungen.",
       "unsupportedProvider": "Wähle in den Einstellungen einen Anbieter, der die Ausgabetokenlimits des Research-Desks unterstützt.",

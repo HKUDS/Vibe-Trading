@@ -23,6 +23,7 @@ from src.swarm.store import SwarmStore, swarm_runs_root
 BASE = "/api/desk"
 TEMPLATE = "builtin/investment_committee"
 USER = "user/my_committee"
+COMMITTEE_INPUTS = {"target": "DEMO", "market": "DEMO-MARKET"}
 
 
 @pytest.fixture
@@ -71,6 +72,28 @@ def test_catalog_and_plan_resolve_actual_definition(client):
     assert payload["data_requirements"] == [asdict(need) for need in collect.data_requirements]
 
 
+@pytest.mark.parametrize(("user_vars", "code", "fields"), [
+    ({**COMMITTEE_INPUTS, "unexpected": "fixture-private-value"}, "desk_undeclared_user_vars", ["unexpected"]),
+    ({}, "desk_missing_user_vars", ["target", "market"]),
+    ({**COMMITTEE_INPUTS, "market": " \t "}, "desk_missing_user_vars", ["market"]),
+])
+def test_launch_rejects_invalid_variables_before_building_provider(client, monkeypatch, user_vars, code, fields):
+    def must_not_launch(*args, **kwargs):
+        pytest.fail("Invalid inputs reached registry or provider assembly")
+
+    monkeypatch.setattr("src.tools.build_swarm_registry", must_not_launch)
+    monkeypatch.setattr(entry, "_provider_model_client", must_not_launch)
+    response = client.post("/swarm/runs", json={"definition_id": TEMPLATE, "user_vars": user_vars})
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == code
+    assert detail["fields"] == fields
+    assert detail["message"]
+    assert "fixture-private-value" not in response.text
+    assert client.get(f"{BASE}/runs").json() == []
+
+
 @pytest.mark.parametrize(("settings", "code", "message"), [
     ({"LANGCHAIN_PROVIDER": "custom"}, "desk_custom_provider_unavailable", "Activate a custom provider"),
     ({"LANGCHAIN_PROVIDER": "openai"}, "desk_model_missing", "Select a model"),
@@ -86,7 +109,7 @@ def test_launch_returns_actionable_model_configuration_error(client, monkeypatch
         pytest.fail("Invalid model settings must be rejected before creating a run")
 
     monkeypatch.setattr(entry, "run_desk", must_not_start)
-    response = client.post("/swarm/runs", json={"definition_id": TEMPLATE, "user_vars": {"target": "DEMO"}})
+    response = client.post("/swarm/runs", json={"definition_id": TEMPLATE, "user_vars": COMMITTEE_INPUTS})
     assert response.status_code == 422, response.text
     error = response.json()["detail"]
     assert error["code"] == code
@@ -106,7 +129,7 @@ def test_launch_accepts_configured_model(client, monkeypatch):
         return SwarmRun(id="offline", preset_name=TEMPLATE, kind="desk", created_at=datetime.now(timezone.utc).isoformat())
 
     monkeypatch.setattr(entry, "run_desk", run_offline)
-    response = client.post("/swarm/runs", json={"definition_id": TEMPLATE, "user_vars": {"target": "DEMO"}})
+    response = client.post("/swarm/runs", json={"definition_id": TEMPLATE, "user_vars": COMMITTEE_INPUTS})
     assert response.status_code == 200, response.text
     assert response.json()["id"] == "offline"
 
@@ -123,7 +146,7 @@ def test_launch_reports_an_unavailable_active_custom_provider(client, monkeypatc
         store.credentials.load.side_effect = Exception("Private vault backend diagnostic")
     monkeypatch.setattr(custom_profiles, "CustomProviderStore", lambda: store)
 
-    response = client.post("/swarm/runs", json={"definition_id": TEMPLATE, "user_vars": {"target": "DEMO"}})
+    response = client.post("/swarm/runs", json={"definition_id": TEMPLATE, "user_vars": COMMITTEE_INPUTS})
     assert response.status_code == 422, response.text
     assert response.json()["detail"]["code"] == "desk_custom_provider_unavailable"
     assert "Private vault backend diagnostic" not in response.text

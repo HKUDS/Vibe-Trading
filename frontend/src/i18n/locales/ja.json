@@ -177,6 +177,8 @@
       "chair": "議長"
     },
     "launchErrors": {
+      "undeclaredInputs": "このワークフローで定義されていない入力が含まれています。プランを更新してやり直してください。",
+      "missingInputs": "すべての必須項目を入力してからやり直してください。",
       "customProvider": "設定で API キーが登録されたカスタムプロバイダーを有効にしてください。",
       "invalidConfiguration": "設定でモデルプロバイダーの構成を確認してください。",
       "unsupportedProvider": "設定で、リサーチデスクの出力トークン上限に対応するプロバイダーを選択してください。",

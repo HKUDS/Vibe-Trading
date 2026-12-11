@@ -177,6 +177,8 @@
       "chair": "Ketua"
     },
     "launchErrors": {
+      "undeclaredInputs": "Permintaan berisi masukan yang tidak didefinisikan dalam alur kerja ini. Muat ulang rencana dan coba lagi.",
+      "missingInputs": "Isi semua kolom wajib, lalu coba lagi.",
       "customProvider": "Aktifkan penyedia khusus yang memiliki kunci API di Pengaturan.",
       "invalidConfiguration": "Periksa konfigurasi penyedia model di Pengaturan.",
       "unsupportedProvider": "Pilih penyedia yang mendukung batas token keluaran meja riset di Pengaturan.",

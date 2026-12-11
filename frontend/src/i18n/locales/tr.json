@@ -177,6 +177,8 @@
       "chair": "Başkan"
     },
     "launchErrors": {
+      "undeclaredInputs": "İstek, bu iş akışında tanımlanmayan girdiler içeriyor. Planı yenileyip tekrar deneyin.",
+      "missingInputs": "Tüm zorunlu alanları doldurup tekrar deneyin.",
       "customProvider": "Ayarlar’da API anahtarı olan bir özel sağlayıcıyı etkinleştirin.",
       "invalidConfiguration": "Ayarlar’da model sağlayıcısının yapılandırmasını kontrol edin.",
       "unsupportedProvider": "Ayarlar’da araştırma masasının çıktı belirteci sınırlarını destekleyen bir sağlayıcı seçin.",

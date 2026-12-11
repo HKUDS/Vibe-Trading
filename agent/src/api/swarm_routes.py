@@ -101,6 +101,7 @@ def register_swarm_routes(
             DeskLaunchConfigurationError,
             DeskModelConfigurationError,
             DeskRevisionConflict,
+            DeskVariableError,
             start_swarm_run,
         )
 
@@ -139,6 +140,10 @@ def register_swarm_routes(
             raise HTTPException(
                 status_code=422,
                 detail={"code": e.code, "message": str(e), "settings_path": "/settings"},
+            ) from None
+        except DeskVariableError as e:
+            raise HTTPException(
+                status_code=422, detail={"code": e.code, "message": str(e), "fields": e.fields},
             ) from None
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))

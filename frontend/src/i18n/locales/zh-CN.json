@@ -177,6 +177,8 @@
       "chair": "主持"
     },
     "launchErrors": {
+      "undeclaredInputs": "当前流程未声明部分输入。请刷新计划后重试。",
+      "missingInputs": "请填写所有必填字段后重试。",
       "customProvider": "请在设置中激活已配置 API 密钥的自定义提供商。",
       "invalidConfiguration": "请在设置中检查模型提供商的配置。",
       "unsupportedProvider": "请在设置中选择支持研究台输出 Token 上限的提供商。",
