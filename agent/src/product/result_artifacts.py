@@ -8,7 +8,7 @@ import logging
 from pathlib import Path
 
 from src.config.limits import TOOL_RESULT_LIMIT, truncate_tool_result
-from src.tools.path_utils import FileRoots, safe_run_dir
+from src.tools.path_utils import FileRoots, safe_run_dir, session_workspace_for_run
 from src.tools.redaction import redact_tool_result
 
 logger = logging.getLogger(__name__)
@@ -278,8 +278,11 @@ def deliver_tool_result(result: str, run_dir: str | Path | None, registry, *, to
         payload = None
         is_json = False
     try:
-        workspace = getattr(registry, "session_workspace", None)
-        root = Path(workspace).expanduser().resolve() if workspace else Path(run_dir).resolve()
+        # The workspace readers derive from the run itself (read_file and
+        # __data_ref__ share session_workspace_for_run), so a later turn of the
+        # session reaches it; a run with no owning session keeps its own files.
+        workspace = session_workspace_for_run(run_dir, roots=registry.policy.file_roots)
+        root = workspace if workspace is not None else Path(run_dir).resolve()
         root.mkdir(parents=True, exist_ok=True)
         ref = _persist_result_files(result, root, is_json=is_json, include_characters=True)
     except (OSError, UnicodeError, ValueError):

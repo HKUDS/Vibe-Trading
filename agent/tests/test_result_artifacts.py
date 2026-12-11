@@ -20,6 +20,7 @@ from src.agent.tools import BaseTool, ToolRegistry
 from src.config.limits import TOOL_RESULT_LIMIT
 from src.kernel.contracts import LLMResponse, ToolCallRequest
 from src.swarm.models import SwarmAgentSpec, SwarmTask
+from src.tools.data_refs import resolve_data_refs
 from src.tools.read_file_tool import ReadFileTool
 import src.swarm.node as worker
 from tests.test_agent_loop_deterministic_cache import _drive
@@ -68,6 +69,38 @@ def test_complete_json_and_every_readable_part(tmp_path):
         parts.append(json.loads(part)['content'])
     assert ''.join(parts) == original
     assert deliver_tool_result(raw, tmp_path, registry) == delivered
+
+
+@pytest.mark.parametrize('session', ['named', 'anonymous'])
+def test_a_receipt_names_files_the_active_run_can_read(tmp_path, session):
+    """#2546: the receipt path and its parts resolve for __data_ref__ and read_file."""
+    roots = FileRoots.from_config(get_env_config().api)
+    run_dir = tmp_path / 'runs' / 'r1'
+    run_dir.mkdir(parents=True)
+    workspace = (tmp_path / 'sessions' / 'S1' / 'workspace' if session == 'named'
+                 else run_dir / 'workspace')
+    workspace.mkdir(parents=True)
+    session_id = 'S1' if session == 'named' else ''
+    (run_dir / 'req.json').write_text(json.dumps(
+        {'context': {'session_id': session_id, 'session_workspace': str(workspace)}}))
+    registry = registry_with_reader()
+    registry.session_workspace = str(workspace)
+    raw = json.dumps({'status': 'ok', 'max_profit_return': 0.13,
+                      'points': [{'x': i, 'y': i * 0.13} for i in range(4000)]})
+    artifact = json.loads(deliver_tool_result(raw, run_dir, registry, tool_name='options_payoff'))['_result_file']
+
+    reference = {'__data_ref__': {'path': artifact['path'], 'sha256': artifact['sha256'],
+                                  'pointer': '/max_profit_return'}}
+    assert resolve_data_refs(reference, str(run_dir), [], roots=roots) - 0.10 == pytest.approx(0.03)
+    part = json.loads(registry.execute('read_file', {
+        'path': artifact['parts_relative_dir'] + '/1.txt', 'run_dir': str(run_dir)}))
+    assert part['status'] == 'ok'
+    assert raw.startswith(part['content'])
+    other = tmp_path / 'sessions' / 'S2' / 'workspace' / 'result.json'
+    other.parent.mkdir(parents=True)
+    other.write_text('{"max_profit_return": 0.13}')
+    with pytest.raises(ValueError, match='allowed file roots'):
+        resolve_data_refs({'__data_ref__': {'path': str(other)}}, str(run_dir), [], roots=roots)
 
 
 @pytest.mark.parametrize('failure', ['no_reader', 'write_failure', 'symlink', 'modified'])

@@ -7,7 +7,7 @@ import json
 import re
 from typing import Any
 
-from src.tools.path_utils import FileRoots, allowed_file_roots, resolve_safe_path
+from src.tools.path_utils import FileRoots, allowed_file_roots, resolve_safe_path, session_workspace_for_run
 
 
 def resolve_json_pointer(data: Any, pointer: str) -> tuple[Any, bool]:
@@ -70,7 +70,8 @@ def resolve_data_refs(value: Any, run_dir: str | None, sources: list[dict], *, r
 
     Args:
         value: Argument tree; references use a sole ``__data_ref__`` key.
-        run_dir: Current task workspace, subject to the ordinary read boundary.
+        run_dir: Current task workspace, subject to the ordinary read boundary; the
+            workspace of the session that owns it is readable too.
         sources: Receives file hashes, projections and observation coverage.
         roots: File roots authorized by the host.
 
@@ -92,7 +93,13 @@ def resolve_data_refs(value: Any, run_dir: str | None, sources: list[dict], *, r
     ref = value["__data_ref__"]
     if not isinstance(ref, dict) or not isinstance(ref.get("path"), str):
         raise ValueError("__data_ref__ needs a path; use the data tool's _result_file.path")
-    path = resolve_safe_path(ref["path"], run_dir, allowed_file_roots(roots=roots), purpose="file", roots=roots)
+    allowed = allowed_file_roots(roots=roots)
+    # The active run's own session workspace, as read_file grants it: an
+    # oversized tool result of this session is saved there.
+    workspace = session_workspace_for_run(run_dir, roots=roots) if run_dir else None
+    if workspace is not None:
+        allowed.append(workspace)
+    path = resolve_safe_path(ref["path"], run_dir, allowed, purpose="file", roots=roots)
     raw = path.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
     if ref.get("sha256") and ref["sha256"] != digest:
