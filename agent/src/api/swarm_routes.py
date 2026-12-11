@@ -93,61 +93,11 @@ def register_swarm_routes(
         return list_presets()
 
     @app.post("/swarm/runs", dependencies=[Depends(require_auth)])
-    async def create_swarm_run(payload: dict, http_request: Request):
-        """Start a compatibility preset or an explicitly selected Desk definition."""
-        from src.api.desk_routes import INVALID_DEFINITION_DETAIL, _definition_path
-        from src.desk.definitions import InvalidDeskDefinition
-        from src.desk.entry import (
-            DeskLaunchConfigurationError,
-            DeskModelConfigurationError,
-            DeskRevisionConflict,
-            DeskVariableError,
-            start_swarm_run,
-        )
+    def create_swarm_run(payload: dict):
+        """Start a lead Desk run using the historical Swarm URL."""
+        from src.api.desk_routes import launch_from_payload
 
-        runtime = _get_swarm_runtime()
-        preset_name = payload.get("preset_name", "")
-        user_vars = payload.get("user_vars", {})
-        definition_id = payload.get("definition_id")
-        try:
-            if definition_id is not None:
-                if not isinstance(definition_id, str):
-                    raise ValueError("Expected a builtin/<id> or user/<id> definition.")
-                _definition_path(definition_id)
-            launch_options = {} if definition_id is not None else {
-                "include_shell_tools": _host_shell_tools_enabled_for_request(http_request, runtime.policy),
-            }
-            run = start_swarm_run(
-                runtime, preset_name,
-                user_vars,
-                definition_id=definition_id,
-                revision=payload.get("revision") if definition_id is not None else None,
-                as_of=payload.get("as_of") if definition_id is not None else None,
-                language=payload.get("language"),
-                **launch_options,
-            )
-            return {"id": run.id, "status": run.status.value, "preset_name": run.preset_name}
-        except FileNotFoundError as e:
-            raise HTTPException(status_code=404, detail=str(e))
-        except DeskRevisionConflict as e:
-            raise HTTPException(status_code=409, detail=str(e))
-        except InvalidDeskDefinition:
-            raise HTTPException(status_code=422, detail=INVALID_DEFINITION_DETAIL) from None
-        except DeskLaunchConfigurationError as e:
-            raise HTTPException(
-                status_code=422, detail={"code": "desk_launch_configuration_invalid", "message": str(e)},
-            ) from None
-        except DeskModelConfigurationError as e:
-            raise HTTPException(
-                status_code=422,
-                detail={"code": e.code, "message": str(e), "settings_path": "/settings"},
-            ) from None
-        except DeskVariableError as e:
-            raise HTTPException(
-                status_code=422, detail={"code": e.code, "message": str(e), "fields": e.fields},
-            ) from None
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e))
+        return launch_from_payload(payload, compatibility=True)
 
     @app.get("/swarm/runs", dependencies=[Depends(require_auth)])
     async def list_swarm_runs(limit: int = Query(20, ge=1, le=100)):

@@ -549,17 +549,26 @@ def test_selected_fields_survive_serialization_and_inspection():
     assert SwarmTask.model_validate(task.model_dump(mode="json")).input_from == task.input_from
     public = serialize_task(task)
     assert public["input_from"] == task.input_from and public["tools"] == ["read_file", "write_file"]
-    assert inspect_preset("research")["valid"]
+    classic = inspect_preset("research")
+    assert classic["valid"] and classic["prefetch_grounding"] is False
+    inspected_task = next(row for row in classic["tasks"] if row["id"] == task.id)
+    assert inspected_task["tools"] == ["read_file", "write_file"]
+    assert inspected_task["input_from"] == task.input_from
+    assert {"path": "metrics.json", "copy_to": "metrics.json", "execution": True} in (
+        inspected_task["input_from"]["results"]["files"]
+    )
+    assert any(row["tools"] is None for row in classic["tasks"])
 
 
-def test_inspect_cli_shows_task_tools_inputs_and_prefetch(capsys):
+def test_inspect_cli_shows_the_playbook_variables_and_research_steps(capsys):
     from cli.commands import common
     from cli.commands.swarm_runtime import cmd_swarm_inspect
 
     assert cmd_swarm_inspect("research") == common.EXIT_SUCCESS
     out = capsys.readouterr().out
-    assert "Recent-price prefetch" in out and "False" in out
-    assert "read_file, write_file" in out and "metrics.json" in out and "inherit" in out
+    assert "Desk Playbook" in out and "builtin/research" in out
+    assert "Variables: data_request, analysis_request, report_request" in out
+    assert "Recommended after" in out and "analyst" in out
 
 
 class _MarketData(_Records):

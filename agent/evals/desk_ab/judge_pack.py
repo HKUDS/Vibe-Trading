@@ -74,16 +74,20 @@ def build_packets(root, cases, state, *, rng=None):
         for case in cases:
             snapshot = snapshots[case["id"]]
             reports = []
-            for arm in ARMS:
+            for arm in state.get("arms", ARMS):
                 job_id = f"{case['id']}/{arm}"
                 job = state["jobs"].get(job_id, {})
                 if job.get("status") != "complete" or job.get("snapshot") != snapshot["sha256"]:
                     raise ValueError(f"Missing or unbound report for {job_id}")
+                if not job.get("report"):
+                    continue
                 identifier = f"r{rng.getrandbits(128):032x}"
                 if identifier in mapping:
                     raise ValueError("Duplicate randomized report ID")
                 reports.append({"id": identifier, "report": _blind(job["report"], presets)})
                 mapping[identifier] = job_id
+            if not reports:
+                continue
             rng.shuffle(reports)
             evidence = {
                 key: {
@@ -131,7 +135,7 @@ def score_reports(key: dict, scores: dict, state: dict) -> dict:
     """
     if key["state"] != _report_binding(state) or set(scores) != set(JUDGES) or set(key["mappings"]) != set(JUDGES):
         raise ValueError("Two complete judge responses bound to this state are required")
-    result = {job_id: [] for job_id in state["jobs"]}
+    result = {job_id: [] for job_id, job in state["jobs"].items() if job.get("report")}
     for judge in JUDGES:
         mapping = key["mappings"][judge]
         if sorted(mapping.values()) != sorted(result):

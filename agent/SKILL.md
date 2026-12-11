@@ -14,7 +14,7 @@ env:
     description: "OpenAI-compatible API key — only needed for run_desk (multi-agent teams). All other tools work without it."
     required: false
   - name: LANGCHAIN_MODEL_NAME
-    description: "LLM model name for run_desk (e.g. deepseek/deepseek-v4-pro). Only needed if using run_swarm."
+    description: "LLM model name for run_desk (e.g. deepseek/deepseek-v4-pro). Only needed if using run_desk."
     required: false
 mcp:
   command: vibe-trading-mcp
@@ -60,7 +60,7 @@ Core research MCP tools work with zero API keys for HK/US/Canada/crypto. After `
 | HK/US/Canada equities & crypto | None | Always free (yfinance / yahoo + OKX) |
 | China A-share data | None | Free via akshare / baostock / tencent / sina / eastmoney fallback (`TUSHARE_TOKEN` optional for premium quality) |
 | Premium US fundamentals/quotes | `FINNHUB_API_KEY` / `ALPHAVANTAGE_API_KEY` / `TIINGO_API_KEY` / `FMP_API_KEY` | Only for optional-key providers (graceful fallback to free sources) |
-| Background research desk (`run_desk`) | `OPENAI_API_KEY` + `LANGCHAIN_MODEL_NAME` | Desk delegates to research workers |
+| Background research desk (`run_desk`) | `OPENAI_API_KEY` + `LANGCHAIN_MODEL_NAME` | Desk runs the playbook with a lead agent and research workers |
 
 ## What You Can Do
 
@@ -109,7 +109,7 @@ Example workflow:
 - **Research**: source collection → requested calculations → report; task tools and selected evidence enforce the handoff
 - And 23 more specialized teams
 
-Use `list_swarm_presets()` to see the teams. `run_desk` accepts the research request and returns a run ID and panel link immediately. Use `desk_runs` to list runs, check status, read the report and evidence, or cancel. `run_swarm` is a launch alias.
+Use `list_swarm_presets()` to find a built-in research playbook. `run_desk` accepts the research request and returns a run ID and panel link immediately. Use `desk_runs` to list runs, check status, read the report and evidence, or cancel. `run_swarm` is a launch alias.
 
 For a collection → calculation → report workflow, select `research` and pass
 `data_request`, `analysis_request` and `report_request` in `variables`: data
@@ -186,7 +186,7 @@ Use `load_skill(name)` to access full methodology docs with code templates.
 ### Research projects
 A research project keeps ideas (hypotheses, strategies, factors), versioned notes and the runs behind them across sessions, under `~/.vibe-trading/projects/`. Over MCP, `project` searches ideas with their per-regime evidence (evidence-gated by default: a strategy with missing or insufficient regime evidence is never recommended), reads notes and compares or exports their revisions; `project_write` only adapts a stored strategy or rebuilds its evidence from local runs. Projects, ideas and notes are created from the Web UI (`/projects`), the `vibe-trading project` CLI or a chat session. Load the `research-projects` skill for the workflow.
 
-## Available MCP Tools (83)
+## Available MCP Tools (85)
 
 | Tool | Description | API Key |
 |------|-------------|---------|
@@ -248,7 +248,8 @@ A research project keeps ideas (hypotheses, strategies, factors), versioned note
 | `render_shadow_report` | HTML/PDF shadow report (8 sections + charts) | None |
 | `scan_shadow_signals` | Today's symbols matching the shadow's cadence | None |
 | `list_swarm_presets` | List multi-agent team presets | None |
-| `run_desk`, `run_swarm` (alias) | Start a background research run | LLM key |
+| `run_desk` | Start a background research run | LLM key |
+| `run_swarm` | Compatibility alias for `run_desk` | LLM key |
 | `desk_runs` | List, inspect, read or cancel Desk runs | None |
 | `cancel_swarm` | Request cooperative cancellation by run ID | None |
 | `get_swarm_status` | Poll swarm run status without blocking | None |

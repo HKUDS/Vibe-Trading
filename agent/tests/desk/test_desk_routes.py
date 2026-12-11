@@ -84,7 +84,7 @@ def test_launch_rejects_invalid_variables_before_building_provider(client, monke
         pytest.fail("Invalid inputs reached registry or provider assembly")
 
     monkeypatch.setattr("src.tools.build_swarm_registry", must_not_launch)
-    monkeypatch.setattr(entry, "_provider_model_client", must_not_launch)
+    monkeypatch.setattr(entry, "_validate_model_configuration", must_not_launch)
     response = client.post("/swarm/runs", json={"definition_id": TEMPLATE, "user_vars": user_vars})
 
     assert response.status_code == 422, response.text
@@ -110,7 +110,7 @@ def test_launch_returns_actionable_model_configuration_error(client, monkeypatch
     def must_not_start(*args, **kwargs):
         pytest.fail("Invalid model settings must be rejected before creating a run")
 
-    monkeypatch.setattr(entry, "run_desk", must_not_start)
+    monkeypatch.setattr("src.desk.lead.start_desk_run", must_not_start)
     response = client.post("/swarm/runs", json={"definition_id": TEMPLATE, "user_vars": COMMITTEE_INPUTS})
     assert response.status_code == 422, response.text
     error = response.json()["detail"]
@@ -125,13 +125,14 @@ def test_launch_accepts_configured_model(client, monkeypatch):
         "LANGCHAIN_MODEL_NAME": "offline-model", "OPENAI_API_KEY": "offline-key",
     })
 
-    def run_offline(definition, *, model_client, **kwargs):
-        assert definition.definition_id == TEMPLATE
-        assert model_client.snapshot.model == "offline-model"
-        return SwarmRun(id="offline", preset_name=TEMPLATE, kind="desk", created_at=datetime.now(timezone.utc).isoformat())
+    def run_offline(playbook, *, as_of, budget, origin_session):
+        assert playbook.definition_id == TEMPLATE
+        assert as_of is None and origin_session is None
+        assert budget.profile.run.tokens > 0
+        return "offline"
 
-    monkeypatch.setattr(entry, "run_desk", run_offline)
-    response = client.post("/swarm/runs", json={"definition_id": TEMPLATE, "user_vars": COMMITTEE_INPUTS})
+    monkeypatch.setattr("src.desk.lead.start_desk_run", run_offline)
+    response = client.post(f"{BASE}/runs", json={"definition_id": TEMPLATE, "user_vars": COMMITTEE_INPUTS})
     assert response.status_code == 200, response.text
     assert response.json()["id"] == "offline"
 
@@ -316,9 +317,9 @@ def test_legacy_definition_id_can_be_listed_read_and_launched(client, monkeypatc
         created_at=datetime.now(timezone.utc).isoformat(),
     )
     monkeypatch.setattr("src.tools.build_swarm_registry", Mock())
-    monkeypatch.setattr(entry, "_provider_model_client", Mock())
-    launch = Mock(return_value=run)
-    monkeypatch.setattr(entry, "run_desk", launch)
+    monkeypatch.setattr(entry, "_validate_model_configuration", Mock())
+    launch = Mock(return_value=run.id)
+    monkeypatch.setattr("src.desk.lead.start_desk_run", launch)
     response = client.post("/swarm/runs", json={
         "definition_id": definition_id, "revision": 1, "user_vars": COMMITTEE_INPUTS,
     })
@@ -547,7 +548,7 @@ def test_invalid_stored_definition_has_same_public_error_for_read_and_launch(cli
     directory = get_runtime_root() / "desk" / "definitions"
     directory.mkdir(parents=True)
     (directory / "broken.yaml").write_text("variables: [fixture-private-yaml\n", encoding="utf-8")
-    monkeypatch.setattr(entry, "run_desk", lambda *args, **kwargs: pytest.fail("Ran invalid definition"))
+    monkeypatch.setattr("src.desk.lead.start_desk_run", lambda *args, **kwargs: pytest.fail("Ran invalid definition"))
     read = client.get(f"{BASE}/definitions/{definition_id}")
     launch = client.post("/swarm/runs", json={"definition_id": definition_id})
     assert read.status_code == launch.status_code == 422
@@ -580,3 +581,35 @@ def test_definition_loader_and_editor_reject_symlinked_namespace(client, link_co
     assert _copy(client, "user/new").status_code == 400
     assert unrelated.read_bytes() == before
     assert list(target.iterdir()) == [unrelated]
+
+
+def test_legacy_and_editor_posts_launch_the_revised_playbook(client, monkeypatch):
+    from src.desk import lead
+    from src.swarm.store import swarm_runs_root
+
+    from .test_lead import _answer, _await_finish, _provider
+
+    monkeypatch.setattr(entry, "current_settings", lambda: {
+        "LANGCHAIN_MODEL_NAME": "offline-model", "OPENAI_API_KEY": "offline-key",
+    })
+    monkeypatch.setattr(lead, "resolve_config", lambda: entry.resolve_config(environment=entry.current_settings()))
+    _provider(monkeypatch, lambda messages, tools: _answer("The valuation was reviewed."))
+    assert _copy(client).status_code == 201
+    plan = client.get(f"{BASE}/plan", params={"definition_id": USER}).json()
+    payload = {"definition_id": USER, "revision": plan["revision"], "user_vars": COMMITTEE_INPUTS}
+    assert client.post(f"{BASE}/runs", json={**payload, "revision": plan["revision"] + 1}).status_code == 409
+    assert client.post(f"{BASE}/runs", json={**payload, "as_of": "2026-10-07T00:00:00Z"}).status_code == 400
+    store = SwarmStore(swarm_runs_root())
+    assert not store.list_runs()
+
+    for url in (f"{BASE}/runs", "/swarm/runs"):
+        response = client.post(url, json=payload)
+        assert response.status_code == 200, response.text
+        run_id = response.json()["id"]
+        view = _await_finish(store, run_id)
+        assert view.status == "partial" and view.missing_steps
+        assert store.load_run(run_id).preset_name == USER
+        report = client.get(f"{BASE}/runs/{run_id}/report")
+        assert report.status_code == 200
+        assert report.text == view.report_markdown
+        assert "The valuation was reviewed." in report.text

@@ -1,104 +1,21 @@
-families:
-  权益与事件: classic
-  机构委员会: classic
-  配置与风险: classic
-  量化验证: classic
-  专题研究: classic
-preview: true
-rollback_to_classic: false
-
 # Supported launch locales follow the application language selector.
 report_locales: [en, zh-CN, ja, ko, ar, fa, es, de, pt-BR, id, tr]
 
 # Labels for generated Markdown. English is supplied when a translation is unavailable.
 report_labels:
-  title: {en: Desk report, zh-cn: 研究台报告}
-  complete: {en: "Status: complete", zh-cn: "状态：已完成"}
-  incomplete: {en: "Status: incomplete", zh-cn: "状态：未完成"}
   unverified: {en: Unverified, zh-cn: 未核实}
   backtest_not_executed: {en: Backtest not executed, zh-cn: 回测未执行}
-  proposed: {en: Proposal, zh-cn: 建议}
-  judgment: {en: Judgment, zh-cn: 判断}
-  count_page: {en: "This page has {count} entries ({path}).", zh-cn: "本页 {count} 条（{path}）。"}
-  count_total: {en: "{count} entries in total ({path}).", zh-cn: "共 {count} 条（{path}）。"}
-  evidence: {en: Evidence, zh-cn: 证据}
-  available_evidence: {en: Available evidence, zh-cn: 可用证据}
-  data_gaps: {en: Data gaps, zh-cn: 数据缺口}
   gaps: {en: Gaps, zh-cn: 未完成项}
-  optional_data_gaps: {en: Optional data gaps, zh-cn: 可选数据缺口}
-  analysis: {en: Additional findings, zh-cn: 补充发现}
-  # Port names can override the title supplied by their schema.
-  port.main_result: {en: Investment decision, zh-cn: 投资决策}
-  port.decision: {en: Decision, zh-cn: 决策}
-  port.open_issues: {en: Open issues, zh-cn: 待解决事项}
-  port.review_triggers: {en: Review triggers, zh-cn: 复核触发条件}
-  port.rebuttals: {en: Debate record, zh-cn: 辩论记录}
-  port.risk_findings: {en: Risk findings, zh-cn: 风险发现}
-  port.risk_rating: {en: Risk rating, zh-cn: 风险评级}
-  port.stress_matrix: {en: Stress scenarios, zh-cn: 压力情景}
-  port.market_transmission: {en: Macro outlook, zh-cn: 宏观展望}
-  port.sector_ranking: {en: Sector ranking, zh-cn: 行业排名}
-  port.ranked_candidates: {en: Ranked candidates, zh-cn: 候选标的排名}
-  port.target_weights: {en: Target weights, zh-cn: 目标权重}
-  port.constraint_checks: {en: Constraint checks, zh-cn: 约束检查}
-  port.backtest_ref: {en: Backtest reference, zh-cn: 回测引用}
-  port.rebalance_rules: {en: Rebalance rules, zh-cn: 再平衡规则}
-  port.factor_specs: {en: Factor specifications, zh-cn: 因子定义}
-  port.ic_panel: {en: Information coefficients, zh-cn: 信息系数}
-  port.validation_registry: {en: Validation results, zh-cn: 验证结果}
-  port.rationale: {en: Rationale, zh-cn: 决策依据}
-  port.strategy_code: {en: Strategy code, zh-cn: 策略代码}
-  port.metrics: {en: Metrics, zh-cn: 指标}
-  port.execution_receipt: {en: Execution receipt, zh-cn: 执行回执}
-  port.car_caar: {en: Cumulative abnormal returns, zh-cn: 累计异常收益}
-  port.cost_breakdown: {en: Cost breakdown, zh-cn: 成本明细}
-  port.capacity: {en: Strategy capacity, zh-cn: 策略容量}
-  port.cointegration: {en: Cointegration, zh-cn: 协整分析}
-  port.run_card: {en: Run summary, zh-cn: 运行摘要}
-  port.audit_findings: {en: Audit findings, zh-cn: 审核发现}
-  port.review_verdict: {en: Review verdict, zh-cn: 复核结论}
-  port.factor_weights: {en: Factor weights, zh-cn: 因子权重}
-  port.metrics_json: {en: Research results, zh-cn: 研究结果}
-  port.compute_script: {en: Calculation script, zh-cn: 计算脚本}
-  port.greeks_table: {en: Option Greeks, zh-cn: 期权希腊值}
-  port.option_stress: {en: Option stress scenarios, zh-cn: 期权压力情景}
-  port.leg_specs: {en: Option legs, zh-cn: 期权组合明细}
-  port.payoff: {en: Payoff, zh-cn: 到期损益}
-  port.scenario_exposures: {en: Scenario exposures, zh-cn: 情景敞口}
-  port.earnings_quality: {en: Earnings quality, zh-cn: 盈利质量}
-  port.valuation_range: {en: Valuation range, zh-cn: 估值区间}
-  port.moat_ratings: {en: Competitive advantages, zh-cn: 竞争优势}
-  port.source_coverage: {en: Source coverage, zh-cn: 来源覆盖}
-  port.sentiment_percentiles: {en: Sentiment percentiles, zh-cn: 情绪分位数}
-  port.signal_conflicts: {en: Conflicting signals, zh-cn: 信号冲突}
-  port.sensitivity: {en: Sensitivity analysis, zh-cn: 敏感性分析}
-  port.balance_sheet: {en: Supply and demand balance, zh-cn: 供需平衡}
-  port.seasonality: {en: Seasonality, zh-cn: 季节性}
-  port.price_inflation_scenarios: {en: Price and inflation scenarios, zh-cn: 价格与通胀情景}
 
 # Market OHLC units where the feed's quote currency is instrument metadata.
 market_price_units:
   "^TNX": percent
 
-# The request ceiling is UTF-8 input bytes plus output tokens (including reasoning).
-actual_token_limits: {live: 400000, frozen: 600000}
-
-# The node funds this ceiling for every allowed request. A tool-round cap leaves
-# one request for a final answer, and role/review/chair allow a correction as well.
 default_model_budgets:
-  collect: {input_bytes: 41930, output_tokens: 8000, tool_rounds: 19}
-  role: {input_bytes: 41930, output_tokens: 8000, tool_rounds: 3}
-  review: {input_bytes: 43554, output_tokens: 26000, tool_rounds: 3}
-  chair: {input_bytes: 41930, output_tokens: 17876, tool_rounds: 3}
-  report: {input_bytes: 41930, output_tokens: 16000, tool_rounds: 0}
+  role: {output_tokens: 8000}
+  report: {output_tokens: 16000}
 
-# The reasoning model uses the full collection input envelope for both debate
-# shapes so a follow-up can carry the necessary context. Seconds are per speech.
 model_budgets:
   custom:
     deepseek-v4-1-flash-261017:
-      collect: {output_tokens: 4000}
       role: {output_tokens: 15842}
-      debate_opening: {input_bytes: 41930, output_tokens: 15842, speech_requests: 3, tool_rounds: 1, seconds: 120}
-      debate_rebuttal: {input_bytes: 41930, output_tokens: 15842, speech_requests: 3, tool_rounds: 1, seconds: 120}
-      chair: {seconds: 192}

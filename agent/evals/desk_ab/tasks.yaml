@@ -5,7 +5,7 @@
 # SPY and OKX coverage must pass the live read-only snapshot preflight.
 budget:
   wave_limits: {1: 45000000, 2: 55000000}
-  run_reservations: {swarm: 12000000, desk: 3000000, judge: 1000000}
+  run_reservations: {S: 12000000, D1: 600000, D2: 600000, A: 600000, judge: 1000000}
 dates:
   - {day: "2026-10-06", previous: "2026-10-05", cutoff: "2026-10-07T00:00:00Z", wave: 1}
   - {day: "2026-10-13", previous: "2026-10-12", cutoff: "2026-10-14T00:00:00Z", wave: 2}

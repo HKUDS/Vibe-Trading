@@ -1040,7 +1040,7 @@ export const api = {
       return request<DeskPlan>(`/api/desk/plan?${params}`);
     },
     launch: (body: { definition_id: string; revision: number; as_of?: string; language?: string; user_vars: Record<string, string> }) =>
-      request<{ id: string; status: string }>("/swarm/runs", {
+      request<{ id: string; status: string }>("/api/desk/runs", {
         method: "POST", body: JSON.stringify(body),
       }),
     runs: (sessionId?: string) => request<DeskRunSummary[]>(

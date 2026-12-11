@@ -314,6 +314,57 @@ def _plan(definition_id: str, as_of: str | None = None):
     }
 
 
+@router.post("/runs")
+def _launch(payload: dict[str, Any]):
+    return launch_from_payload(payload)
+
+
+def launch_from_payload(payload: dict[str, Any], *, compatibility: bool = False) -> dict:
+    """Start a lead run using a Desk definition or a legacy preset name.
+
+    Args:
+        payload: Requested definition, inputs, revision and optional cutoff.
+        compatibility: Also accept the legacy preset_name field.
+
+    Returns:
+        The pending run acknowledgment.
+
+    Raises:
+        HTTPException: If the definition, inputs or provider cannot be used.
+    """
+    from src.desk.entry import DeskModelConfigurationError, DeskRevisionConflict, DeskVariableError, start_desk_run
+
+    definition_id = payload.get("definition_id")
+    if definition_id is not None or not compatibility:
+        if not isinstance(definition_id, str):
+            raise HTTPException(400, "Expected a builtin/<id> or user/<id> definition.")
+        _definition_path(definition_id)
+        preset = definition_id
+    else:
+        preset = payload.get("preset_name", "")
+
+    try:
+        run_id = start_desk_run(
+            preset, payload.get("user_vars", {}), revision=payload.get("revision"),
+            as_of=payload.get("as_of"), language=payload.get("language"),
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "Desk definition not found") from exc
+    except DeskRevisionConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except definitions.InvalidDeskDefinition:
+        raise HTTPException(422, INVALID_DEFINITION_DETAIL) from None
+    except DeskModelConfigurationError as exc:
+        raise HTTPException(
+            422, {"code": exc.code, "message": str(exc), "settings_path": "/settings"},
+        ) from None
+    except DeskVariableError as exc:
+        raise HTTPException(422, {"code": exc.code, "message": str(exc), "fields": exc.fields}) from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {"id": run_id, "status": "pending", "preset_name": preset}
+
+
 def _load_desk_run(run_id: str) -> tuple[SwarmStore, SwarmRun]:
     _validate_path_param(run_id, "run_id")
     store = SwarmStore(swarm_runs_root())
@@ -500,6 +551,8 @@ def _evidence_projection(ledger: FileEvidenceLedger, node_id: str, snapshot_id: 
 @router.get("/runs/{run_id}/debates")
 def _debates(run_id: str):
     store, run = _load_desk_run(run_id)
+    if read_lead_view(run_id) is not None:
+        return []
     run_dir = store.run_dir(run_id)
     definition = _run_definition(run_dir)
     debates = []

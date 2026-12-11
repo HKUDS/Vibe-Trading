@@ -3119,11 +3119,17 @@ def cancel_swarm(run_id: str) -> str:
     Returns:
         JSON acknowledgement or an error with the terminal status, if known.
     """
+    from src.desk.entry import cancel_desk_run_in_store
     from src.swarm.models import RunStatus
 
     store = _get_swarm_store()
     try:
-        if store.request_cancel(run_id):
+        run = store.load_run(run_id) if not store.run_dir(run_id).is_symlink() else None
+        accepted = (
+            cancel_desk_run_in_store(store, run_id)
+            if run is not None and run.kind == "desk" else store.request_cancel(run_id)
+        )
+        if accepted:
             return json.dumps({"status": "cancel_requested", "run_id": run_id})
         if not store.run_dir(run_id).is_symlink():
             run = store.load_run(run_id)
@@ -3243,7 +3249,7 @@ def list_runs(limit: int = 20) -> str:
 
 @mcp.tool
 def reap_stale_runs() -> str:
-    """Mark every ``running`` run whose host process died as ``failed``.
+    """Mark stale active runs while preserving historical Desk DAG archives.
 
     Walks the swarm store, applies the per-run stale threshold, and
     finalizes any run that has gone silent past it (writes ``run.json`` +
@@ -3253,8 +3259,18 @@ def reap_stale_runs() -> str:
     Returns:
         JSON list of reaped run IDs (empty when nothing was stale).
     """
+    from src.swarm.models import RunStatus
+
     store = _get_swarm_store()
-    reaped = store.reap_stale_running_runs()
+    reaped = []
+    for run in store.list_runs(limit=sys.maxsize):
+        if run.status != RunStatus.running:
+            continue
+        directory = store.run_dir(run.id)
+        if directory.is_symlink() or (run.kind == "desk" and not (directory / "lead.json").is_file()):
+            continue
+        if store.reconcile_run(run, write=True).status != RunStatus.running:
+            reaped.append(run.id)
     return json.dumps({"reaped": reaped}, ensure_ascii=False, indent=2)
 
 

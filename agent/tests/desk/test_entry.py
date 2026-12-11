@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
-from functools import partial
 from threading import Event
 from time import monotonic, sleep
 from types import SimpleNamespace
@@ -17,23 +16,20 @@ from fastapi.testclient import TestClient
 import api_server
 import cli.commands.swarm as cli_swarm
 import src.api.swarm_routes as swarm_routes
-import src.desk.entry as entry
 import src.tools.swarm_tool as swarm_tool
+from src.config.accessor import get_env_config
+from src.product.tool_policy import ToolPolicy
 from src.swarm import store as store_module
-from src.desk.runner import run_desk
-from src.providers.session_context import current_llm_session_id
 from src.swarm.models import RunStatus, SwarmRun, SwarmTask, TaskStatus
 from src.swarm.runtime import SwarmRuntime
 from src.swarm.task_store import TaskStore
 
-from .test_e2e import AS_OF, COMMITTEE, EQUITY, _setup
-from .test_e2e import isolated as isolated
-from .test_e2e import registry as registry
 
 
 EQUITY_VARIABLES = {"market": "DEMO-MARKET", "goal": "Find candidates"}
 COMMITTEE_VARIABLES = {"market": "DEMO-MARKET", "target": "DEMO"}
-VARIABLES = {**EQUITY_VARIABLES, **COMMITTEE_VARIABLES}
+EQUITY = "equity_research_team"
+COMMITTEE = "investment_committee"
 
 
 @pytest.fixture(autouse=True)
@@ -48,40 +44,8 @@ def offline_startup(isolated, monkeypatch):
 
 
 @pytest.fixture
-def toggles(tmp_path, monkeypatch):
-    """Use T's live schema without editing its packaged family index."""
-    config = tmp_path / "desk.yaml"
-    families = tmp_path / "families.yaml"
-    families.write_text(f"{EQUITY}: 权益与事件\n", encoding="utf-8")
-    monkeypatch.setattr(entry, "_CONFIG_PATH", config)
-    monkeypatch.setattr(entry, "_FAMILIES_PATH", families)
-    monkeypatch.delenv("VIBE_TRADING_DESK_FAMILIES", raising=False)
-    return config, families
-
-
-@pytest.mark.parametrize(("configured", "override", "rollback", "mapped", "is_desk"), [
-    ("classic", None, False, True, False),
-    ("desk", None, False, True, True),
-    ("classic", "desk", False, True, True),
-    ("desk", "classic", False, True, False),
-    ("desk", "desk", True, True, False),
-    ("desk", "desk", False, False, False),
-])
-def test_dispatch_modes(toggles, monkeypatch, configured, override, rollback, mapped, is_desk):
-    """Engine choice honors the file, environment, rollback and unknown family behavior."""
-    config, families = toggles
-    config.write_text(
-        f"families: {{权益与事件: {configured}}}\npreview: true\nrollback_to_classic: {str(rollback).lower()}\n",
-        encoding="utf-8",
-    )
-    if not mapped:
-        families.unlink()
-        config.unlink()
-    if override is not None:
-        monkeypatch.setenv("VIBE_TRADING_DESK_FAMILIES", json.dumps({"权益与事件": override}))
-    runtime = SimpleNamespace(start_run=lambda *args, **kw: "classic", _store=None, policy=None)
-    monkeypatch.setattr(entry, "start_desk_run", lambda *args, **kw: "desk")
-    assert entry.start_swarm_run(runtime, EQUITY, VARIABLES) == ("desk" if is_desk else "classic")
+def registry():
+    return SimpleNamespace(policy=ToolPolicy.from_config(get_env_config()))
 
 
 def _wait_for_terminal(store, run_id):
@@ -92,28 +56,6 @@ def _wait_for_terminal(store, run_id):
             return run
         sleep(0.01)
     pytest.fail(f"Desk run {run_id} did not reach a terminal state")
-
-
-@pytest.fixture
-def offline_entry(toggles, isolated, registry, monkeypatch):
-    """Host the real built-in graph with the e2e test's frozen data and scripted client."""
-    config, _ = toggles
-    config.write_text("families: {权益与事件: desk}\npreview: true\nrollback_to_classic: false\n", encoding="utf-8")
-    definition, scripts = _setup(EQUITY, isolated)
-    monkeypatch.setattr(entry, "load_definition", lambda reference: definition)
-    monkeypatch.setattr(mcp_server, "_get_registry", lambda: registry)
-    monkeypatch.setattr(swarm_routes, "_swarm_runtime", SwarmRuntime(store=isolated, policy=registry.policy))
-    monkeypatch.setattr("cli.commands.swarm_runtime.common.SWARM_DIR", isolated.base_dir)
-
-    def classic_unexpected(*args, **kwargs):
-        pytest.fail("Enabled family reached the classic runtime")
-
-    monkeypatch.setattr(SwarmRuntime, "start_run", classic_unexpected)
-    monkeypatch.setattr(entry, "start_desk_run", partial(
-        entry.start_desk_run, registry=registry, model_client=scripts, initial_fetch=scripts.initial,
-        refetch_fetch=scripts.late,
-    ))
-    return scripts
 
 
 def test_agent_alias_and_canonical_tool_launch_the_same_playbook(monkeypatch, registry):
@@ -157,148 +99,6 @@ def test_swarm_tool_scrubs_the_request_before_lead_launch(monkeypatch, caplog):
     assert all(text not in repr(playbook) + caplog.text + json.dumps(result) for text in (token, secret))
 
 
-def test_legacy_dag_status_and_result_remain_readable(offline_entry, isolated):
-    """MCP legacy readers still expose results from the compatibility REST launcher."""
-    run = entry.start_swarm_run(swarm_routes._swarm_runtime, EQUITY, EQUITY_VARIABLES)
-    run = _wait_for_terminal(isolated, run.id)
-    status = json.loads(mcp_server.get_swarm_status(run.id))
-    result = json.loads(mcp_server.get_run_result(run.id))
-    assert run.kind == "desk" and status["status"] == "completed"
-    assert result["ready"] is True and result["final_report"] == run.final_report
-
-
-def test_rest_start_and_read_card(offline_entry, isolated, toggles):
-    """REST keeps its launch envelope and adds preview metadata on Desk run cards."""
-    with TestClient(api_server.app) as client:
-        response = client.post("/swarm/runs", json={
-            "preset_name": EQUITY, "user_vars": EQUITY_VARIABLES, "revision": {"ignored": True}, "as_of": "unused",
-        })
-        assert response.status_code == 200
-        started = response.json()
-        assert set(started) == {"id", "status", "preset_name"}
-        assert started["status"] == "pending" and started["preset_name"] == EQUITY
-        run = _wait_for_terminal(isolated, started["id"])
-        config, _ = toggles
-        config.write_text("families: {}\npreview: false\nrollback_to_classic: true\n", encoding="utf-8")
-        detail = client.get(f"/swarm/runs/{run.id}").json()
-        summary = next(row for row in client.get("/swarm/runs").json() if row["id"] == run.id)
-        assert detail["final_report"] == run.final_report and detail["status"] == "completed"
-        for card in (detail, summary):
-            assert card["kind"] == "desk" and card["preview"] is True
-
-
-@pytest.mark.parametrize("copy", [False, True], ids=["builtin", "user"])
-def test_rest_explicit_start_uses_desk_and_streams_run(copy, toggles, isolated, registry, monkeypatch):
-    """Load real Desk definitions and run them offline with classic selected for compatibility calls."""
-    config, _ = toggles
-    config.write_text("families: {}\npreview: false\nrollback_to_classic: false\n", encoding="utf-8")
-    monkeypatch.setenv("VIBE_TRADING_DESK_FAMILIES", "unused by explicit launches")
-    definition, scripts = _setup(COMMITTEE, isolated)
-    runtime = SwarmRuntime(store=isolated, policy=registry.policy)
-    monkeypatch.setattr(swarm_routes, "_swarm_runtime", runtime)
-    monkeypatch.setattr(runtime, "start_run", lambda *args, **kwargs: pytest.fail("Reached the classic runtime"))
-
-    def initial(need, variables, cutoff, tools):
-        assert cutoff > AS_OF
-        return scripts.initial(need, variables, AS_OF, tools)
-
-    monkeypatch.setattr(entry, "start_desk_run", partial(
-        entry.start_desk_run, registry=registry, model_client=scripts, initial_fetch=initial,
-    ))
-    with TestClient(api_server.app, client=("127.0.0.1", 50000)) as client:
-        definition_id = definition.definition_id
-        if copy:
-            response = client.post("/api/desk/definitions/copy", params={
-                "source_id": definition_id, "definition_id": "user/launch",
-            })
-            assert response.status_code == 201, response.text
-            response = client.put(
-                "/api/desk/definitions/user/launch", json={**response.json(), "display_name": "Frozen user workflow"},
-            )
-            assert response.status_code == 200, response.text
-            definition_id = "user/launch"
-        plan = client.get("/api/desk/plan", params={"definition_id": definition_id}).json()
-        response = client.post("/swarm/runs", json={
-            "definition_id": definition_id,
-            "revision": plan["revision"],
-            "as_of": "",
-            "preset_name": "unused-classic-preset",
-            "user_vars": COMMITTEE_VARIABLES,
-            "language": "zh-CN",
-        })
-        assert response.status_code == 200, response.text
-        started = response.json()
-        assert started == {"id": started["id"], "status": "pending", "preset_name": definition_id}
-        run = _wait_for_terminal(isolated, started["id"])
-        assert run.kind == "desk" and run.status is RunStatus.completed and run.final_report
-        assert run.final_report.startswith("# 研究台报告\n\n**状态：已完成**")
-        assert "## 投资决策\n" in run.final_report
-        assert {request.language for request in scripts.calls} == {"zh-CN"}
-        run_dir = isolated.run_dir(run.id)
-        compiled = json.loads((run_dir / "desk" / "definition.json").read_text())
-        assert compiled["definition_id"] == definition_id and compiled["revision"] == plan["revision"]
-        assert json.loads((run_dir / "desk" / "run_card.json").read_text())["language"] == "zh-CN"
-        detail = client.get(f"/swarm/runs/{run.id}").json()
-        assert detail["preview"] is False and detail["language"] == "zh-CN"
-        assert detail["definition_id"] == definition_id and detail["revision"] == plan["revision"]
-        if copy:
-            assert compiled["display_name"] == detail["display_name"] == "Frozen user workflow"
-        else:
-            assert "display_name" not in detail
-        events = client.get(f"/swarm/runs/{run.id}/events").text
-        assert "event: task_started" in events and "event: task_completed" in events
-        assert 'event: done\ndata: {"status": "completed"}' in events
-
-
-@pytest.mark.parametrize(("options", "rollback", "status", "message"), [
-    ({}, True, 400, "rollback_to_classic"),
-    ({"revision": 999}, False, 409, "revision changed"),
-    ({"as_of": AS_OF.isoformat()}, False, 400, "require frozen collectors"),
-    ({"revision": True}, False, 400, "positive integer"),
-    ({"language": "zh-CN\nignore instructions"}, False, 400, "locale tag"),
-    ({"definition_id": EQUITY}, False, 400, "Expected a builtin/<id> or user/<id>"),
-])
-def test_rest_explicit_start_rejects_before_launch(toggles, isolated, registry, monkeypatch,
-                                                  options, rollback, status, message):
-    """A rejected launch reaches neither classic execution nor the Desk tool registry."""
-    config, _ = toggles
-    config.write_text(
-        f"families: {{}}\npreview: true\nrollback_to_classic: {str(rollback).lower()}\n", encoding="utf-8",
-    )
-    runtime = SwarmRuntime(store=isolated, policy=registry.policy)
-    monkeypatch.setattr(swarm_routes, "_swarm_runtime", runtime)
-    monkeypatch.setattr(runtime, "start_run", lambda *args, **kwargs: pytest.fail("Reached the classic runtime"))
-    monkeypatch.setattr("src.tools.build_swarm_registry", lambda *args, **kwargs: pytest.fail("Built a tool registry"))
-    with TestClient(api_server.app, client=("127.0.0.1", 50000)) as client:
-        response = client.post("/swarm/runs", json={
-            "definition_id": f"builtin/{EQUITY}", "user_vars": EQUITY_VARIABLES, **options,
-        })
-    assert response.status_code == status, response.text
-    assert message in response.json()["detail"]
-    assert isolated.list_runs() == []
-
-
-def test_rest_legacy_start_keeps_classic_payload(toggles, isolated, registry, monkeypatch):
-    """Requests from existing clients still send the original arguments to classic Swarm."""
-    config, _ = toggles
-    config.write_text("families: {权益与事件: classic}\npreview: true\nrollback_to_classic: false\n", encoding="utf-8")
-    runtime = SwarmRuntime(store=isolated, policy=registry.policy)
-    monkeypatch.setattr(swarm_routes, "_swarm_runtime", runtime)
-
-    def classic(preset, user_vars, *, include_shell_tools):
-        assert preset == EQUITY and user_vars == VARIABLES and include_shell_tools is False
-        return SimpleNamespace(id="classic-run", status=RunStatus.pending, preset_name=preset)
-
-    monkeypatch.setattr(runtime, "start_run", classic)
-    with TestClient(api_server.app, client=("127.0.0.1", 50000)) as client:
-        response = client.post("/swarm/runs", json={
-            "preset_name": EQUITY, "user_vars": VARIABLES, "revision": {"ignored": True}, "as_of": "unused",
-            "language": "zh-CN",
-        })
-    assert response.status_code == 200
-    assert response.json() == {"id": "classic-run", "status": "pending", "preset_name": EQUITY}
-
-
 def test_cli_slash_run_returns_the_lead_link(monkeypatch, capsys):
     def start(playbook, **kwargs):
         assert playbook.definition_id == f"builtin/{EQUITY}"
@@ -309,108 +109,7 @@ def test_cli_slash_run_returns_the_lead_link(monkeypatch, capsys):
     assert "cli-desk  /desk/runs/cli-desk" in capsys.readouterr().out
 
 
-def test_cancel_running_desk_through_shared_store(offline_entry, isolated, monkeypatch):
-    """A foreign compatibility caller cancels even while the node model is blocked."""
-    started, release, returned = Event(), Event(), Event()
-    complete = offline_entry.complete
-
-    def blocked(request):
-        if request.node.node_id == "macro":
-            started.set()
-            release.wait(5)
-            returned.set()
-        return complete(request)
-
-    monkeypatch.setattr(offline_entry, "complete", blocked)
-    started_run = entry.start_swarm_run(swarm_routes._swarm_runtime, EQUITY, EQUITY_VARIABLES)
-    try:
-        assert started.wait(4)
-        assert json.loads(mcp_server.cancel_swarm(started_run.id))["status"] == "cancel_requested"
-        run = _wait_for_terminal(isolated, started_run.id)
-        assert run.status is RunStatus.cancelled
-        assert isolated.cancel_requested(run.id)
-        assert json.loads(mcp_server.get_run_result(run.id))["ready"] is True
-    finally:
-        release.set()
-        assert returned.wait(4)
-
-
-def test_migration_failure_leaves_selected_start_available(monkeypatch, caplog, toggles):
-    """Startup calls the optional migration, warning if it fails."""
-    config, _ = toggles
-    config.write_text("families: {}\npreview: true\nrollback_to_classic: true\n", encoding="utf-8")
-
-    def failing_migration():
-        raise ValueError("migration failed")
-
-    monkeypatch.setattr(entry, "import_module", lambda name: SimpleNamespace(
-        ensure_user_presets_migrated=failing_migration,
-    ))
-    assert entry.start_swarm_run(SimpleNamespace(start_run=lambda *args: "classic"), EQUITY, VARIABLES) == "classic"
-    assert "Desk user-preset migration failed" in caplog.text
-
-
-def test_enabled_historical_desk_requires_frozen_collectors(toggles, isolated, registry, monkeypatch):
-    """The selected Desk arm refuses to dispatch live fetches for a historical cutoff."""
-    config, _ = toggles
-    config.write_text("families: {权益与事件: desk}\npreview: true\nrollback_to_classic: false\n", encoding="utf-8")
-    definition, scripts = _setup(EQUITY, isolated)
-    monkeypatch.setattr(entry, "load_definition", lambda _reference: definition)
-    monkeypatch.setattr(entry, "start_desk_run", partial(entry.start_desk_run, registry=registry, model_client=scripts))
-    runtime = SwarmRuntime(store=isolated, policy=registry.policy)
-    with pytest.raises(ValueError, match="Historical Desk runs require frozen collectors"):
-        entry.start_swarm_run(runtime, EQUITY, VARIABLES)
-    assert isolated.list_runs() == []
-
-
-def test_session_context_survives_parallel_debate(isolated, registry, monkeypatch):
-    """Both independent debate workers inherit the owning LLM session."""
-    definition, scripts = _setup(COMMITTEE, isolated)
-    scripted_completion = scripts.complete
-
-    def complete(request):
-        assert current_llm_session_id() == "desk-debate"
-        return scripted_completion(request)
-
-    monkeypatch.setattr(scripts, "complete", complete)
-    pending = run_desk(
-        definition, variables=COMMITTEE_VARIABLES, store=isolated, registry=registry, session_id="desk-debate",
-        initial_fetch=scripts.initial, refetch_fetch=scripts.late, model_client=scripts, background=True,
-    )
-    assert _wait_for_terminal(isolated, pending.id).status is RunStatus.completed
-    assert len([call for call in scripts.calls if call.side is not None]) == 4
-
-
-@pytest.mark.parametrize("bad_config", [None, "families: [", "families: []\npreview: true\nrollback_to_classic: false"])
-def test_invalid_desk_config_uses_classic_and_explicit_launch_returns_422(
-    toggles, isolated, registry, monkeypatch, caplog, bad_config,
-):
-    config, _ = toggles
-    if bad_config is not None:
-        config.write_text(bad_config, encoding="utf-8")
-    runtime = SwarmRuntime(store=isolated, policy=registry.policy)
-    monkeypatch.setattr(swarm_routes, "_swarm_runtime", runtime)
-    monkeypatch.setattr(runtime, "start_run", lambda *args, **kwargs: SimpleNamespace(
-        id="classic", status=RunStatus.pending, preset_name=EQUITY,
-    ))
-    monkeypatch.setattr(entry, "start_desk_run", lambda *args, **kwargs: pytest.fail("Desk launch was reached"))
-    client = TestClient(api_server.app, client=("127.0.0.1", 50000))
-    assert client.post("/swarm/runs", json={"preset_name": EQUITY, "user_vars": COMMITTEE_VARIABLES}).status_code == 200
-    explicit = client.post("/swarm/runs", json={"definition_id": f"builtin/{EQUITY}", "user_vars": COMMITTEE_VARIABLES})
-    assert explicit.status_code == 422
-    assert explicit.json()["detail"]["code"] == "desk_launch_configuration_invalid"
-    assert str(config) not in explicit.text and "falling back to classic" in caplog.text
-
-
-def test_unknown_family_keys_warn_in_file_and_environment(toggles, monkeypatch, caplog):
-    config, _ = toggles
-    config.write_text("families: {权益与事件: desk, typo_file: desk}\npreview: true\nrollback_to_classic: false\n")
-    monkeypatch.setenv("VIBE_TRADING_DESK_FAMILIES", '{"typo_env":"desk"}')
-    assert entry.select_swarm_engine(EQUITY) == (True, True)
-    assert "typo_file" in caplog.text and "typo_env" in caplog.text
-
-
-def test_cli_inspect_shows_the_definition_used_by_run(offline_entry, monkeypatch, capsys):
+def test_cli_inspect_shows_the_definition_used_by_run(monkeypatch, capsys):
     starts = []
     monkeypatch.setattr("src.desk.lead.start_desk_run", lambda playbook, **kwargs: starts.append(playbook) or "inspect")
     assert cli_swarm.dispatch(f"inspect {EQUITY}") == 0
@@ -463,6 +162,7 @@ def test_rest_cancel_reports_state_lock_failure(isolated, registry, monkeypatch,
         created_at=datetime.now(timezone.utc).isoformat(),
     )
     run_dir = isolated.create_run(run)
+    (run_dir / "lead.json").write_text("{}")
     client = TestClient(api_server.app, client=("127.0.0.1", 50000))
     url = f"/swarm/runs/{run.id}/cancel"
     if failure == "contention":
@@ -527,3 +227,33 @@ def test_classic_projected_terminal_cannot_be_cancelled(isolated, registry, monk
     }
     assert not isolated.cancel_requested(run.id)
     assert {path: path.read_bytes() for path in run_dir.rglob("*") if path.is_file()} == before
+
+
+def test_legacy_dag_archive_downloads_without_permitting_cancel(isolated, monkeypatch, capsys):
+    from cli.commands import swarm_runtime
+
+    run = SwarmRun(
+        id="archived-desk", kind="desk", preset_name=COMMITTEE, status=RunStatus.running,
+        created_at=(datetime.now(timezone.utc) - timedelta(days=1)).isoformat(),
+    )
+    directory = isolated.create_run(run)
+    monkeypatch.setattr(swarm_routes, "_swarm_runtime", SwarmRuntime(store=isolated, policy=ToolPolicy.from_config(get_env_config())))
+    monkeypatch.setattr(swarm_runtime.common, "SWARM_DIR", isolated.base_dir)
+    client = TestClient(api_server.app, client=("127.0.0.1", 50000))
+    assert client.get(f"/swarm/runs/{run.id}").status_code == 200
+    assert client.post(f"/swarm/runs/{run.id}/cancel").status_code == 404
+    assert json.loads(mcp_server.cancel_swarm(run.id))["status"] == "error"
+    assert swarm_runtime.cmd_swarm_cancel(run.id) == 1
+    assert json.loads(mcp_server.reap_stale_runs()) == {"reaped": []}
+    assert isolated.load_run(run.id).status is RunStatus.running
+    assert not isolated.cancel_requested(run.id)
+    assert not (directory / "lead.json").exists()
+
+    run.final_report = "Archived Markdown"
+    run.status = RunStatus.completed
+    isolated.update_run(run)
+    response = client.get(f"/api/desk/runs/{run.id}/report")
+    assert response.status_code == 200
+    assert response.text == "Archived Markdown"
+    assert "attachment" in response.headers["content-disposition"]
+    assert "not found or already finished" in capsys.readouterr().out

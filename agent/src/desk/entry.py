@@ -1,41 +1,35 @@
-"""Route compatibility starts and launch Desk through the shared Swarm store."""
+"""Compile user-facing Desk requests for the lead runtime."""
 
 from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable, Mapping
 from dataclasses import replace
-from datetime import datetime
 from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import yaml
-
-from src.config.accessor import get_env_value
-from src.product.tool_policy import ToolPolicy
+from src.config.paths import get_runtime_root
 from src.providers.registry import get_provider_capabilities, provider_requires_key
 from src.providers.request_guards import _validate_authorization_credential
 from src.providers.selection import LLM_API_KEY_PLACEHOLDERS, is_configured_secret
 from src.providers.settings import CONFIG_LOCK, current_settings, resolve_config
-from src.swarm.models import RunStatus, SwarmEvent, SwarmRun
+from src.swarm.models import RunStatus, SwarmRun
 from src.swarm.runtime import cancel_indexed_run
 from src.swarm.store import SwarmStore, _RunStateLockError
 
-from .contracts import DeskDefinition
-from .definitions import load_definition
-from .model_client import ProviderModelClient
-from .nodes import COMPUTE_TOOLS, ModelClient
-from .runner import DeskInputError, InitialFetcher, RefetchFetcher, _frozen_admission, _report_language, run_desk
+from .contracts import DEFAULT_BUDGET_PROFILE, DeskDefinition
+from .definitions import InvalidDeskDefinition, _compile_document, list_definition_ids, load_definition_document
+from .model_client import _report_language
+from .playbook import Playbook, compile_playbook
+from .runner import _overlay
 
 if TYPE_CHECKING:
-    from src.agent.tools import ToolRegistry
     from src.swarm.runtime import SwarmRuntime
 
+    from .migrate import MigrationReport
+
 _LOG = logging.getLogger(__name__)
-_CONFIG_PATH = Path(__file__).with_name("desk.yaml")
-_FAMILIES_PATH = Path(__file__).with_name("families.yaml")
 _CARD_PATH = Path("desk") / "run_card.json"
 _MIGRATION_MODULE = "src.desk.migrate"
 DESK_RETRY_ERROR = "Desk checkpoints cannot be retried through Swarm. Start a new run explicitly."
@@ -45,11 +39,7 @@ class DeskRevisionConflict(ValueError):
     """Signal that the requested revision differs from the loaded definition."""
 
 
-class DeskLaunchConfigurationError(ValueError):
-    """Desk launch settings could not be loaded."""
-
-
-class DeskVariableError(DeskInputError):
+class DeskVariableError(ValueError):
     """A definition-level input error with field names for the launch client.
 
     Args:
@@ -77,80 +67,12 @@ class DeskModelConfigurationError(ValueError):
         self.code = code
 
 
-def _mapping(value: object, source: str) -> dict:
-    if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
-        raise ValueError(f"{source} must contain a mapping with string keys")
-    return value
-
-
-def _yaml(path: Path) -> dict:
-    try:
-        return _mapping(yaml.safe_load(path.read_text(encoding="utf-8")), path.name)
-    except (OSError, UnicodeError, yaml.YAMLError, RecursionError) as exc:
-        raise ValueError(f"Cannot load {path.name}") from exc
-
-
-def _modes(value: object, source: str) -> dict:
-    modes = _mapping(value, source)
-    if any(mode not in ("classic", "desk") for mode in modes.values()):
-        raise ValueError(f"{source} modes must be classic or desk")
-    return modes
-
-
-def _desk_config() -> tuple[dict, bool, bool]:
-    config = _yaml(_CONFIG_PATH)
-    rollback, preview = config.get("rollback_to_classic"), config.get("preview")
-    if type(rollback) is not bool or type(preview) is not bool:
-        raise ValueError("desk.yaml requires boolean preview and rollback_to_classic")
-    _modes(config.get("families"), "desk.yaml families")
-    return config, rollback, preview
-
-
-def select_swarm_engine(preset_id: str) -> tuple[bool, bool]:
-    """Choose the compatibility engine and Desk preview setting.
-
-    Args:
-        preset_id: Classic preset name as used by both launch and inspect.
+def migrate_presets_best_effort() -> MigrationReport | None:
+    """Try user preset migration and log any failures.
 
     Returns:
-        Whether to use Desk, followed by its preview setting.
+        The migration outcomes, if the migration could run.
     """
-    if not isinstance(preset_id, str):
-        return False, True
-    preset_id = preset_id.strip()
-    try:
-        config, rollback, preview = _desk_config()
-        index = _yaml(_FAMILIES_PATH)
-        if any(not isinstance(family, str) for family in index.values()):
-            raise ValueError("families.yaml requires string family names")
-        modes = config["families"]
-        overrides = {}
-        raw = get_env_value("VIBE_TRADING_DESK_FAMILIES")
-        if raw and not rollback:
-            overrides = _modes(json.loads(raw), "VIBE_TRADING_DESK_FAMILIES")
-    except (ValueError, RecursionError):
-        _LOG.warning("Invalid Desk family configuration; falling back to classic")
-        return False, True
-    for source, configured in (("desk.yaml", modes), ("VIBE_TRADING_DESK_FAMILIES", overrides)):
-        unknown = configured.keys() - set(index.values())
-        if unknown:
-            _LOG.warning("Unknown Desk family keys in %s: %r", source, sorted(unknown))
-    family = index.get(preset_id)
-    if rollback or family is None:
-        return False, preview
-
-    # A classic user YAML can shadow a built-in with the same name.
-    from src.swarm.presets import USER_PRESETS_DIR, resolve_preset_path
-
-    path = resolve_preset_path(preset_id)
-    if path is not None and path.parent == USER_PRESETS_DIR:
-        return False, preview
-    modes = {**modes, **overrides}
-    return modes.get(family) == "desk", preview
-
-
-def migrate_presets_best_effort() -> None:
-    """Try user preset migration and log any failure without blocking the caller."""
     try:
         module = import_module(_MIGRATION_MODULE)
         report = module.ensure_user_presets_migrated()
@@ -160,9 +82,11 @@ def migrate_presets_best_effort() -> None:
         failures = sum(preset.status == "failed" for preset in report.presets)
         if failures:
             _LOG.warning("Desk migration failed for %d user presets; see the migration report", failures)
+        return report
+    return None
 
 
-def _provider_model_client(registry: ToolRegistry) -> ProviderModelClient:
+def _validate_model_configuration() -> None:
     settings: dict[str, str] = {}
     try:
         with CONFIG_LOCK:
@@ -180,12 +104,12 @@ def _provider_model_client(registry: ToolRegistry) -> ProviderModelClient:
             "desk_model_configuration_invalid", "Check the model provider configuration in Settings.",
         ) from exc
 
-    try:
-        client = ProviderModelClient(registry, snapshot=snapshot)
-    except ValueError as exc:
+    from .lead_budget import _BOUNDED_BACKENDS, _UNBOUNDED_PROVIDERS
+
+    if snapshot.backend not in _BOUNDED_BACKENDS or snapshot.provider in _UNBOUNDED_PROVIDERS:
         raise DeskModelConfigurationError(
             "desk_model_provider_unsupported", "Select a provider that supports Desk's output-token limits in Settings.",
-        ) from exc
+        )
     if not snapshot.model.strip():
         raise DeskModelConfigurationError("desk_model_missing", "Select a model in Settings.")
 
@@ -199,15 +123,18 @@ def _provider_model_client(registry: ToolRegistry) -> ProviderModelClient:
         raise DeskModelConfigurationError(
             "desk_model_configuration_invalid", "Check the model provider configuration in Settings.",
         ) from exc
-    return client
 
 
-def _validate_launch_variables(definition: DeskDefinition, user_vars: Mapping[str, str]) -> None:
-    """Apply the runner's input rules before assembling launch dependencies."""
+def _validate_launch_variables(definition: DeskDefinition, user_vars: dict[str, str]) -> None:
+    """Report definition input errors with their field names."""
+    if not isinstance(user_vars, dict) or not all(
+        isinstance(key, str) and isinstance(value, str) for key, value in user_vars.items()
+    ):
+        raise ValueError("Desk user_vars must map input names to strings.")
     declared = {spec.name for spec in definition.variables}
     undeclared = sorted(user_vars.keys() - declared)
     if undeclared:
-        raise DeskVariableError(DeskInputError.code, "Desk user_vars contains undeclared inputs", undeclared)
+        raise DeskVariableError("desk_undeclared_user_vars", "Desk user_vars contains undeclared inputs", undeclared)
 
     missing = []
     for spec in definition.variables:
@@ -219,61 +146,67 @@ def _validate_launch_variables(definition: DeskDefinition, user_vars: Mapping[st
         raise DeskVariableError("desk_missing_user_vars", "Desk user_vars is missing required inputs", missing)
 
 
-def start_desk_run(
-    preset_id: str,
-    user_vars: Mapping[str, str],
-    *,
-    store: SwarmStore,
-    policy: ToolPolicy,
-    preview: bool = True,
-    session_id: str | None = None,
-    live_callback: Callable[[SwarmEvent], None] | None = None,
-    record_usage: Callable[[dict], None] | None = None,
-    registry: ToolRegistry | None = None,
-    model_client: ModelClient | None = None,
-    initial_fetch: InitialFetcher | None = None,
-    refetch_fetch: RefetchFetcher | None = None,
-    revision: int | None = None,
-    as_of: str | None = None,
-    language: str | None = None,
-    actual_token_limit: int | None = None,
-) -> SwarmRun:
-    """Start a Desk run and return its persisted pending snapshot.
+def resolve_desk_definition(preset_id: str) -> str:
+    """Resolve a Desk reference, including names from the old preset inventory.
 
     Args:
-        preset_id: A compatibility preset name or a namespaced Desk definition ID.
-        user_vars: Template input values.
-        store: Shared run and event storage used by the calling surface.
-        policy: Caller policy used to construct a local-only registry.
-        preview: Whether this run is marked as a preview.
-        session_id: Optional session that owns the run.
-        live_callback: Optional callback for events already persisted to disk.
-        record_usage: Optional usage sink for the calling turn.
-        registry: Optional registry supplied by a trusted host or offline harness.
-        model_client: Optional model client for offline or host-controlled execution.
-        initial_fetch: Optional frozen or host-controlled initial collector.
-        refetch_fetch: Optional frozen or host-controlled collector for late selectors.
-        revision: Optional expected revision of the definition shown to the caller.
-        as_of: Optional ISO 8601 historical cutoff requiring frozen collection and refetch.
-        language: Optional UI locale recorded at launch.
-        actual_token_limit: Optional cap on actual provider input and output tokens.
+        preset_id: A preset name or a namespaced Desk definition ID.
 
     Returns:
-        The run with its ID, tasks, agents and pending status.
+        The namespaced definition ID.
 
     Raises:
-        FileNotFoundError: If the requested definition does not exist.
-        DeskModelConfigurationError: If the configured model cannot launch a Desk run.
-        DeskRevisionConflict: If the expected revision differs from the loaded definition.
-        DeskVariableError: If the inputs include undeclared fields or omit required fields.
-        ValueError: If the definition, inputs, language or point-in-time collectors cannot be used.
+        ValueError: If the reference is missing or the old preset could not be migrated.
     """
-    language = _report_language(language)
-    migrate_presets_best_effort()
-    definition_id = preset_id.strip()
-    if "/" not in definition_id:
-        definition_id = f"builtin/{definition_id}"
-    definition = load_definition(definition_id)
+    if not isinstance(preset_id, str) or not preset_id.strip():
+        raise ValueError("Provide a Desk preset or definition ID.")
+    preset_id = preset_id.strip()
+    if "/" in preset_id:
+        return preset_id
+
+    from src.swarm.presets import USER_PRESETS_DIR, resolve_preset_path
+
+    migration = migrate_presets_best_effort()
+    source = resolve_preset_path(preset_id)
+    runtime_source = get_runtime_root() / "swarm" / "presets" / f"{preset_id}.yaml"
+    if (source is not None and source.parent == USER_PRESETS_DIR) or runtime_source.is_file():
+        source = source if source is not None and source.parent == USER_PRESETS_DIR else runtime_source
+        for item in migration.presets if migration is not None else ():
+            if item.source == source.name and item.definition_id and item.status in {"migrated", "skipped", "backup_missing"}:
+                return item.definition_id
+        raise ValueError("The user preset could not be migrated. Check the Desk migration report.")
+    saved_id = f"user/{preset_id}"
+    return saved_id if saved_id in list_definition_ids() else f"builtin/{preset_id}"
+
+
+def prepare_desk_playbook(
+    preset_id: str, user_vars: dict[str, str], *, revision: int | None = None,
+    language: str | None = None,
+) -> tuple[Playbook, DeskDefinition]:
+    """Load and compile exactly one revision of a saved Desk definition.
+
+    Args:
+        preset_id: Preset name or definition ID.
+        user_vars: Values for the definition inputs.
+        revision: Optional revision last viewed by the caller.
+        language: Report locale.
+
+    Returns:
+        The compiled playbook and its validated definition.
+
+    Raises:
+        FileNotFoundError: If the definition does not exist.
+        DeskRevisionConflict: If the requested revision is stale.
+        ValueError: If the reference, definition, variables or locale is invalid.
+    """
+    reference = resolve_desk_definition(preset_id)
+    try:
+        document = load_definition_document(reference)
+        definition, _ = _compile_document(document)
+    except FileNotFoundError:
+        raise
+    except (OSError, ValueError, OverflowError, RecursionError) as exc:
+        raise InvalidDeskDefinition(f"Invalid stored Desk definition: {reference}") from exc
     if revision is not None:
         if type(revision) is not int or revision < 1:
             raise ValueError("Desk revision must be a positive integer.")
@@ -281,87 +214,57 @@ def start_desk_run(
             raise DeskRevisionConflict(
                 f"Desk definition revision changed from {revision} to {definition.revision}. Refresh the plan and try again."
             )
-    if as_of is not None and not isinstance(as_of, str):
-        raise ValueError("Desk as_of must be an ISO 8601 string.")
-    if as_of:
-        definition = replace(definition, as_of=datetime.fromisoformat(as_of))
-    # Fail before constructing a default provider. The runner applies the same
-    # check to callers that bypass this entry point.
-    _frozen_admission(definition.as_of, model_client, initial_fetch, refetch_fetch)
     _validate_launch_variables(definition, user_vars)
-    if registry is None:
-        from src.tools import build_swarm_registry
-
-        names = {need.tool_name for node in definition.nodes for need in node.data_requirements if need.tool_name}
-        registry = build_swarm_registry(sorted(names | COMPUTE_TOOLS.keys()), policy=policy)
-    return run_desk(
-        definition, variables=user_vars, store=store, registry=registry, initial_fetch=initial_fetch,
-        refetch_fetch=refetch_fetch, model_client=model_client or _provider_model_client(registry),
-        session_id=session_id, preset_name=preset_id, preview=preview, background=True,
-        live_callback=live_callback, record_usage=record_usage, language=language,
-        actual_token_limit=actual_token_limit,
-    )
+    return compile_playbook(document, user_vars, _report_language(language)), definition
 
 
-def start_swarm_run(
-    runtime: SwarmRuntime,
-    preset_id: str,
-    user_vars: dict[str, str],
-    *,
-    definition_id: str | None = None,
-    revision: int | None = None,
-    as_of: str | None = None,
-    language: str | None = None,
-    **kwargs,
-) -> SwarmRun:
-    """Dispatch an explicit Desk start or a compatibility start.
+def start_desk_run(
+    preset_id: str, user_vars: dict[str, str], *, revision: int | None = None,
+    as_of: str | None = None, language: str | None = None, session_id: str | None = None,
+) -> str:
+    """Start research from a saved definition on the shared lead runtime.
 
     Args:
-        runtime: Calling surface's classic Swarm runtime.
-        preset_id: Legacy preset name.
-        user_vars: Legacy template input values.
-        definition_id: Explicit built-in or user Desk definition, independent of the family toggle.
-        revision: Expected revision for an explicit Desk launch.
-        as_of: Optional historical cutoff for an explicit Desk launch.
-        language: Optional UI locale for a Desk launch.
-        **kwargs: Existing runtime launch options.
+        preset_id: Preset name or definition ID.
+        user_vars: Values for the definition inputs.
+        revision: Optional revision last viewed by the caller.
+        as_of: Optional historical cutoff. Historical launch requires trusted replay.
+        language: Report locale.
+        session_id: Hosting chat session, if any.
 
     Returns:
-        Pending snapshot from the selected engine.
+        The durable run ID.
 
     Raises:
-        FileNotFoundError: If the preset selected by the dispatcher is missing.
-        ValueError: If the config, preset, or launch parameters are invalid.
+        ValueError: If the inputs, revision, cutoff or provider cannot be used.
+        OSError: If the definition or run storage cannot be accessed.
     """
-    prior = kwargs.get("resume_from")
-    if prior is not None and getattr(prior, "kind", None) == "desk":
-        raise ValueError(DESK_RETRY_ERROR)
-    desk_options = {key: kwargs[key] for key in ("session_id", "live_callback", "record_usage") if key in kwargs}
-    if definition_id is not None:
-        if prior is not None:
-            raise ValueError(DESK_RETRY_ERROR)
-        try:
-            _, rollback, preview = _desk_config()
-        except ValueError as exc:
-            raise DeskLaunchConfigurationError("Desk launch configuration is invalid.") from exc
-        if rollback:
-            raise ValueError("Desk launches are disabled while rollback_to_classic is enabled.")
-        if not isinstance(definition_id, str) or not definition_id.startswith(("builtin/", "user/")):
-            raise ValueError("Expected a builtin/<id> or user/<id> definition.")
-        if not isinstance(user_vars, dict) or not all(isinstance(value, str) for value in user_vars.values()):
-            raise ValueError("Desk user_vars must map input names to strings.")
-        return start_desk_run(
-            definition_id, user_vars, store=runtime._store, policy=runtime.policy, preview=preview,
-            revision=revision, as_of=as_of, language=language, **desk_options,
-        )
-    use_desk, preview = select_swarm_engine(preset_id) if prior is None else (False, False)
-    if not use_desk:
-        migrate_presets_best_effort()
-        return runtime.start_run(preset_id, user_vars, **kwargs)
-    return start_desk_run(
-        preset_id, user_vars, store=runtime._store, policy=runtime.policy, preview=preview,
-        language=language, **desk_options,
-    )
+    from .lead import RunBudget, start_desk_run as launch
+
+    playbook, definition = prepare_desk_playbook(preset_id, user_vars, revision=revision, language=language)
+    if as_of is not None or definition.as_of is not None:
+        raise ValueError("Historical Desk runs require a cutoff and matching frozen replay")
+    _validate_model_configuration()
+    profile = DEFAULT_BUDGET_PROFILE
+    budget = RunBudget(replace(profile, run=_overlay(profile.run, definition.budget_override)))
+    return launch(playbook, as_of=None, budget=budget, origin_session=session_id)
+
+
+def cancel_desk_run_in_store(store: SwarmStore, run_id: str) -> bool:
+    """Request cancellation only for the lead Desk implementation.
+
+    Args:
+        store: Shared storage for the target Desk run.
+        run_id: ID of the run to cancel.
+
+    Returns:
+        Whether the cancellation request was recorded.
+
+    Raises:
+        ValueError: If the shared store rejects the run ID or state lock.
+    """
+    directory = store.run_dir(run_id)
+    return not directory.is_symlink() and (directory / "lead.json").is_file() and store.request_cancel(run_id)
 
 
 def cancel_swarm_run(
@@ -385,7 +288,9 @@ def cancel_swarm_run(
         run = store.load_run(run_id)
         status = store.reconcile_run(run, write=False).status if run is not None else None
         active = status in (RunStatus.pending, RunStatus.running)
-        if run is not None and run.kind != "desk" and not active:
+        if run is not None and run.kind == "desk":
+            return cancel_desk_run_in_store(store, run_id)
+        if not active:
             return False
         return runtime.cancel_run(run_id) or cancel_indexed_run(run_id) or (active and store.request_cancel(run_id))
     except _RunStateLockError:

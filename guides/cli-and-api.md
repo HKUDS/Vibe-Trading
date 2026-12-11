@@ -84,6 +84,9 @@ vibe-trading run -p "Re-test the idea on 2025 data" --project <project_id>   # w
 vibe-trading --upload report.pdf
 ```
 
+`--swarm-run` starts a Desk lead from a preset and prints its report when the run ends.
+In chat, `/desk run` returns a run ID immediately. MCP clients can use `run_desk` to start and `desk_runs` to list, inspect, read, or cancel runs.
+
 In classic Desk runs, a layer timeout fails overdue tasks without cancelling the whole run. Later runnable layers can use the work that finished. Workers stop starting new work at their next cancellation check; a call already in progress may still finish.
 
 ```bash
@@ -211,7 +214,9 @@ vibe-trading serve --port 8899
 | `GET` | `/sessions/{id}/events` | SSE event stream |
 | `POST` | `/upload` | Upload a document, data file, or image |
 | `GET` | `/swarm/presets` | List Desk presets |
-| `POST` | `/swarm/runs` | Start a Desk run |
+| `POST` | `/api/desk/runs` | Start Desk research from a saved definition and its revision |
+| `POST` | `/swarm/runs` | Start Desk research using the compatibility endpoint |
+| `GET` | `/api/desk/runs/{id}/report` | Download a committed Markdown report, including historical Desk runs |
 | `GET` | `/swarm/runs/{id}/events` | Desk SSE stream |
 | `GET` | `/alpha/list` | List alphas (filter by zoo/theme/universe) |
 | `GET` | `/alpha/{alpha_id}` | Alpha metadata + source code |

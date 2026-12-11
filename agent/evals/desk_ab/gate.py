@@ -57,7 +57,7 @@ def evaluate(root, cases, state, key=None, scores=None):
     days = {}
     for case in cases:
         pair = {}
-        for arm in ARMS:
+        for arm in state.get("arms", ARMS):
             job_id = f"{case['id']}/{arm}"
             job = state["jobs"].get(job_id, {})
             receipts = usage.get(job_id, [])
@@ -69,9 +69,13 @@ def evaluate(root, cases, state, key=None, scores=None):
                 "tokens": sum(receipt["tokens"] for receipt in receipts) if settled else None,
                 "paid": str(sum(_decimal(receipt["paid"]) for receipt in receipts)) if settled else None,
                 "elapsed_seconds": job.get("elapsed_seconds"),
+                "outcome": job.get("outcome"),
+                "unverified_count": job.get("unverified_count"),
+                "subagents": job.get("subagents"),
+                "calls": sum(receipt["llm_usage"].get("calls", 0) for receipt in receipts) if settled else None,
                 "audit": None,
             }
-            if details["status"] == "complete":
+            if details["status"] == "complete" and job.get("report"):
                 snapshot = read_snapshot(root, case)
                 if job["snapshot"] != snapshot["sha256"]:
                     raise ValueError(f"Report and evidence differ for {job_id}")
@@ -81,15 +85,15 @@ def evaluate(root, cases, state, key=None, scores=None):
 
     for family in families:
         pairs = [days[case["id"]] for case in cases if case["family"] == family]
-        complete = all(
+        complete = {"S", "D2"}.issubset(state.get("arms", ARMS)) and all(
             row[arm]["status"] == "complete" and row[arm]["paid"] is not None
             and row[arm]["score"] is not None and row[arm]["audit"] is not None
-            for row in pairs for arm in ARMS
+            for row in pairs for arm in ("S", "D2")
         )
         row = {"passed": False, "complete": complete, "cases": len(pairs)}
         if complete:
-            desk = [pair["desk"] for pair in pairs]
-            swarm = [pair["swarm"] for pair in pairs]
+            desk = [pair["D2"] for pair in pairs]
+            swarm = [pair["S"] for pair in pairs]
             desk_score = sum(_decimal(day["score"]) for day in desk) / len(pairs)
             swarm_score = sum(_decimal(day["score"]) for day in swarm) / len(pairs)
             desk_paid = sum(_decimal(day["paid"]) for day in desk)

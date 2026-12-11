@@ -5,8 +5,6 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import replace
-from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 from shutil import copyfile, copytree
@@ -19,22 +17,13 @@ from cli import main
 from cli.commands import common
 from src.config.paths import get_runtime_root
 from src.desk import migrate
-from src.desk.contracts import Allocation, EvidenceKind, EvidenceRecord, NodeKind
+from src.desk.contracts import NodeKind
 from src.desk.definitions import load_definition, load_definition_document, load_role_card
-from src.desk.ledger import evidence_content_hash
-from src.desk.nodes import CitedText, ModelResponse
 from src.desk.playbook import compile_playbook
-from src.desk.runner import run_desk
 from src.swarm import presets
-from src.swarm.models import RunStatus, TaskStatus
 from src.swarm.presets import PRESETS_DIR
-from src.swarm.store import SwarmStore
-from src.tools.etf_holdings_tool import EtfHoldingsTool
-from src.tools.options_chain_tool import OptionsChainTool
-from src.tools.stock_news_tool import StockNewsTool
 
 from .test_templates import desk_home as desk_home
-from .test_templates import offline_registry as offline_registry
 
 
 @pytest.fixture
@@ -74,48 +63,8 @@ def _write(directory, name, preset):
     return path
 
 
-class _MigrationScript:
-    def __init__(self, definition):
-        self.calls = []
-        self.visibility = frozenset(node.node_id for node in definition.nodes)
-        self.report_ports = {port.name for node in definition.nodes if node.kind is NodeKind.REPORT for port in node.inputs}
-
-    def fetch(self, need, variables, cutoff, tools):
-        record = EvidenceRecord(
-            evidence_id=f"fixture:{need.tool_name}:{need.data_surface}", kind=EvidenceKind.OBSERVATION,
-            source="migration-fixture", locator=f"fixtures/{need.data_surface}", subject=need.data_surface,
-            value="Frozen migration test observation", retrieved_at=cutoff, observed_at=cutoff,
-            available_at=cutoff, visibility=self.visibility, content_hash="",
-        )
-        return (replace(record, content_hash=evidence_content_hash(record)),)
-
-    def estimate(self, request):
-        return Allocation(tokens=10, requests=1)
-
-    def complete(self, request):
-        node = request.node
-        self.calls.append(node.node_id)
-        if node.kind is NodeKind.REPORT:
-            assert request.inputs.keys() == self.report_ports
-            assert all(values[0].text == name for name, values in request.inputs.items())
-            assert not request.tools
-            outputs = {"report_md": CitedText(text="Scripted migration report")}
-        else:
-            outputs = {port.name: CitedText(text=f"{node.node_id}.{port.name}") for port in node.outputs}
-        return ModelResponse(used=Allocation(tokens=7, requests=1), outputs=outputs)
-
-
-def _unexpected_tool(*args, **kwargs):
-    pytest.fail("Migration execution must use only the script and frozen observations")
-
-
-def test_all_31_shipped_swarm_presets_compile_and_run(runtime, offline_registry, monkeypatch):
-    """Run all 31 live bundled files through the migration and Desk entry points."""
-    for tool in (EtfHoldingsTool(), OptionsChainTool(), StockNewsTool()):
-        monkeypatch.setattr(type(tool), "execute", _unexpected_tool)
-        offline_registry.register(tool)
+def test_all_31_shipped_swarm_presets_compile_to_playbooks(runtime):
     source = runtime / "swarm" / "presets"
-    store = SwarmStore(runtime / "swarm" / "runs")
     originals = sorted(PRESETS_DIR.glob("*.yaml"))
     assert len(originals) == 31
     for path in originals:
@@ -166,19 +115,6 @@ def test_all_31_shipped_swarm_presets_compile_and_run(runtime, offline_registry,
                 assert original in node.custom_instructions
             if "tools" in task:
                 assert {need.tool_name for need in node.data_requirements if need.tool_name} <= set(task["tools"])
-        script = _MigrationScript(definition)
-        run = run_desk(
-            replace(definition, as_of=datetime(2026, 12, 10, tzinfo=timezone.utc)),
-            variables={var.name: "Fixture value" for var in definition.variables},
-            store=store, registry=offline_registry, initial_fetch=script.fetch,
-            refetch_fetch=_unexpected_tool, model_client=script,
-        )
-        assert run.status is RunStatus.completed, (path.name, [(task.id, task.error) for task in run.tasks])
-        assert all(task.status is TaskStatus.completed for task in run.tasks), path.name
-        assert sorted(script.calls) == sorted(nodes.keys() - {"collect"})
-        rendered = (store.run_dir(run.id) / "report.md").read_text(encoding="utf-8")
-        assert rendered == run.final_report == store.load_run(run.id).final_report
-        assert "**Status: complete**" in rendered and "Scripted migration report" in rendered
         published.append(result.definition_id)
     assert len(set(published)) == 31
     assert {path.stem for path in (runtime / "desk" / "definitions").glob("*.yaml")} == {path.stem for path in originals}

@@ -4,13 +4,9 @@ from __future__ import annotations
 
 import csv
 import json
-import re
-import subprocess
-import sys
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -18,20 +14,15 @@ import pytest
 from src.agent.tools import ToolRegistry
 from src.config.accessor import get_env_config
 from src.desk.compute import _execute, _freeze_observations
-from src.desk.contracts import Allocation, ArtifactRef, EvidenceKind, EvidenceProjection, EvidenceRecord
-from src.desk.definitions import load_definition
-from src.desk.ledger import FileEvidenceLedger, evidence_content_hash
-from src.desk.nodes import CitedSegment, CitedText, ModelResponse
-from src.desk.runner import _checked, run_desk
+from src.desk.contracts import ArtifactRef, EvidenceKind, EvidenceRecord
+from src.desk.ledger import evidence_content_hash
+from src.desk.markdown import verify_markdown
 from src.product.tool_policy import ToolPolicy
-from src.swarm.models import RunStatus
 from src.tools.backtest_tool import BacktestTool
 from src.tools.market_data_tool import MarketDataTool
 from src.tools.quantlib_tool import QuantlibCallTool
 from src.tools.write_file_tool import WriteFileTool
 
-from .test_e2e import _fill_ports
-from .test_e2e import isolated as isolated
 
 AS_OF = datetime(2026, 3, 1, tzinfo=timezone.utc)
 SYMBOL = "1000PEPE-USDT-PERP"
@@ -99,120 +90,6 @@ def _page_record(record, page, evidence_id):
     return replace(row, content_hash=evidence_content_hash(row))
 
 
-def _frozen_paged(need, *_):
-    records = _frozen(need)
-    if need.need_id != "quant.price_panel":
-        return records
-    record, = records
-    # Evidence IDs sort in the opposite order from offsets.
-    return (
-        _page_record(record, _price_page(record, 20), "earlier-id"),
-        _page_record(record, _price_page(record, 0), record.evidence_id),
-    )
-
-
-class _ResearchScript:
-    def __init__(self, *, backtest=True, forged=False, parents=("quant.price_panel",)):
-        self.backtest = backtest
-        self.forged = forged
-        self.parents = parents
-        self.evidence_id = None
-
-    def estimate(self, request):
-        return Allocation(tokens=20, requests=1)
-
-    def complete(self, request):
-        if request.node.node_id == "analyst":
-            assert {"backtest", "write_file"} <= request.tools
-            assert "bash" not in request.tools
-            outputs = {}
-            if self.backtest:
-                for path, content in (("config.json", json.dumps(CONFIG)), ("code/signal_engine.py", STRATEGY)):
-                    result = json.loads(request.execute_tool("write_file", {"path": path, "content": content}))
-                    assert result["status"] == "ok", result
-                result = json.loads(request.execute_tool("backtest", {"evidence_ids": list(self.parents)}))
-                assert result["status"] == "ok", result
-                assert result["metrics"]["trade_count"] > 0
-                self.evidence_id = result["evidence_id"]
-                outputs["computation_spec"] = CitedText(
-                    text=f"Backtest trade count: {result['metrics']['trade_count']:.0f}.\n"
-                         f"ref: {self.evidence_id}::trade_count",
-                    evidence_ids=(self.evidence_id,),
-                )
-            return ModelResponse(
-                used=self.estimate(request), outputs=_fill_ports(request, outputs, generated=("metrics_json", "compute_script")),
-            )
-
-        assert not request.tools
-        if self.forged:
-            text = CitedText(text="已回测，年化收益97.3%。", evidence_ids=(self.evidence_id or "quant.pit_universe",))
-        else:
-            assert request.inputs["results"][0].evidence_ids == (self.evidence_id,)
-            assert request.inputs["compute_script"][0].text == STRATEGY
-            computation = next(row for row in request.projection.records if row.evidence_id == self.evidence_id)
-            text = CitedText(
-                text=f"Backtest trade count: {computation.value['trade_count']:.0f}.\n"
-                     f"ref: {self.evidence_id}::trade_count",
-                evidence_ids=(self.evidence_id,),
-            )
-        return ModelResponse(used=self.estimate(request), outputs={"report_md": text})
-
-
-def _run_research(isolated, registry, script, initial_fetch=_frozen):
-    definition = replace(load_definition("builtin/research"), as_of=AS_OF)
-    return run_desk(
-        definition, variables=VARIABLES, store=isolated, registry=registry,
-        initial_fetch=initial_fetch, refetch_fetch=lambda *_: (), model_client=script,
-    )
-
-
-@pytest.mark.parametrize(("fetch", "parents", "used_parents"), [
-    (_frozen, ("quant.price_panel",), {"quant.price_panel"}),
-    (_frozen_paged, ("quant.price_panel",), {"earlier-id", "quant.price_panel"}),
-    (_frozen_paged, (), {"earlier-id", "quant.price_panel"}),
-], ids=["legacy", "query-anchor", "implicit-pages"])
-def test_research_replay_produces_real_backtest_receipt_and_named_files(
-    isolated, compute_registry, fetch, parents, used_parents,
-):
-    """Run the existing process and frozen-data loader through a real Desk node."""
-    script = _ResearchScript(parents=parents)
-    run = _run_research(isolated, compute_registry, script, fetch)
-    assert run.status is RunStatus.completed, run.final_report
-    body, footer = run.final_report.split("\n## Evidence\n")
-    note = re.search(rf"(?m)^- (\[\d+]) .+ · `{re.escape(script.evidence_id)}`$", footer)
-    assert note and any(line.endswith(note[1]) and "Backtest trade count" in line for line in body.splitlines())
-    assert "**Unverified**" not in body
-    root = isolated.run_dir(run.id)
-    assert (root / "report.md").read_text() == run.final_report
-    compute = root / "nodes" / "analyst" / "compute"
-    assert (compute / "compute.py").read_text() == STRATEGY
-    metrics = json.loads((compute / "metrics.json").read_text())
-    assert metrics["trade_count"] > 0
-    ledger = FileEvidenceLedger(root / "desk", as_of=AS_OF, node_grants={"editor": True})
-    projection = ledger.project(ledger.get_snapshot().snapshot_id, node_id="editor")
-    record = next(row for row in projection.records if row.evidence_id == script.evidence_id)
-    assert record.kind is EvidenceKind.COMPUTATION and record.value == metrics
-    assert record.parent_evidence_ids == used_parents and record.available_at == record.retrieved_at
-    assert record.retrieved_at <= AS_OF
-    receipt_path = root / record.execution_receipt.locator
-    assert sha256(receipt_path.read_bytes()).hexdigest() == record.execution_receipt.content_hash
-    receipt = json.loads(receipt_path.read_text())
-    assert receipt["tool"] == "backtest"
-    assert receipt["evidence"]["parents"] == sorted(used_parents)
-    assert receipt["status"] == "ok" and receipt["exit_code"] == 0
-    assert datetime.fromisoformat(receipt["finished_at"]) >= datetime.fromisoformat(receipt["started_at"]) > AS_OF
-    arguments = json.dumps({"run_dir": str(compute)}, separators=(",", ":")).encode()
-    assert receipt["arguments_hash"] == sha256(arguments).hexdigest()
-    assert receipt["outputs"]["metrics.json"] == sha256((compute / "metrics.json").read_bytes()).hexdigest()
-    frame, = (name for name in receipt["inputs"] if name.endswith("frame-0.csv"))
-    with (receipt_path.parent / frame).open() as handle:
-        assert [row["trade_date"] for row in csv.DictReader(handle)] == [
-            (date(2026, 1, 1) + timedelta(days=i)).isoformat() for i in range(40)
-        ]
-    for name, digest in (receipt["inputs"] | receipt["outputs"]).items():
-        assert sha256((receipt_path.parent / name).read_bytes()).hexdigest() == digest
-
-
 @pytest.mark.parametrize(("defect", "message"), [
     ("gap", "Incomplete frozen market page coverage"),
     ("different query", "Incomplete frozen market page coverage"),
@@ -276,15 +153,6 @@ def test_frozen_compute_accepts_identical_overlap_in_a_multi_symbol_query(tmp_pa
             assert [row["trade_date"] for row in csv.DictReader(handle)] == expected
 
 
-def test_report_rejects_backtest_with_only_observation_citation(isolated, compute_registry):
-    """The same number in a revenue observation cannot ground a claimed backtest."""
-    run = _run_research(isolated, compute_registry, _ResearchScript(backtest=False, forged=True))
-    assert run.status is RunStatus.failed
-    assert "已回测" not in run.final_report
-    assert "Report synthesis was unavailable" in run.final_report
-    assert "Requested calculation did not produce an execution receipt" in run.final_report
-
-
 @pytest.mark.parametrize(("kind", "has_receipt"), [
     pytest.param(EvidenceKind.OBSERVATION, True, id="observation-with-receipt"),
     pytest.param(EvidenceKind.COMPUTATION, False, id="computation-without-receipt"),
@@ -298,56 +166,12 @@ def test_report_rejects_matching_backtest_metrics_without_executed_computation(k
             schema="compute_receipt/v1", revision=1, content_hash="fixture-receipt",
         )
     record = EvidenceRecord(
-        evidence_id="backtest-metrics", kind=kind, subject=SYMBOL, source="backtest",
+        evidence_id="E1", kind=kind, subject=SYMBOL, source="backtest",
         locator="fixture:metrics", value={"trade_count": 17}, retrieved_at=AS_OF,
         visibility={"editor"}, content_hash="", execution_receipt=receipt,
     )
-    # Exercise the report check directly because the ledger filters receiptless computations.
-    projection = EvidenceProjection(
-        snapshot_id="fixture", version=1, as_of=AS_OF, projection_hash="", records=(record,),
-    )
-    report = CitedText(segments=(
-        CitedSegment(text="## Backtest"),
-        CitedSegment(text="Trade count: 17.", evidence_ids=(record.evidence_id,)),
-    ))
-
-    with pytest.raises(ValueError, match="Backtest numbers must match cited, executed computation metrics"):
-        _checked(report, projection)
-
-
-def test_live_research_reports_unroutable_needs_and_replays_quantlib(isolated, compute_registry, monkeypatch):
-    """A node may compute in a live run even when required feeds have no tool."""
-    compute_registry.policy = replace(compute_registry.policy, prefixes=("get_market_data",))
-
-    class Script:
-        def estimate(self, _request):
-            return Allocation(tokens=20, requests=1)
-
-        def complete(self, request):
-            if request.node.node_id == "analyst":
-                result = json.loads(request.execute_tool("quantlib_call", {
-                    "action": "call", "module": "risk", "function": "historical_var",
-                    "kwargs": {"returns": [-0.02, 0.01, 0.03]},
-                }))
-                assert result["ok"] is True and result["result"] == 0.02
-                return ModelResponse(used=self.estimate(request))
-            assert request.node.node_id == "editor"
-            assert request.inputs["results"][0].text == "0.02"
-            return ModelResponse(used=self.estimate(request), outputs={"report_md": CitedText(text="Computed risk.")})
-
-    run = run_desk(
-        load_definition("builtin/research"), variables=VARIABLES, store=isolated,
-        registry=compute_registry, model_client=Script(),
-    )
-    assert "Computed risk." in run.final_report
-    assert "## Data gaps" in run.final_report
-    assert "No collection tool declared for quant.pit_universe" in run.final_report
-    compute = isolated.run_dir(run.id) / "nodes" / "analyst" / "compute"
-    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[2]))
-    replay = subprocess.run(
-        [sys.executable, str(compute / "compute.py")], check=True, capture_output=True, text=True,
-    )
-    assert json.loads(replay.stdout) == json.loads((compute / "metrics.json").read_text()) == 0.02
+    checked = verify_markdown("## Backtest\n\nTrade count: 17 [E1].", {"E1": record})
+    assert checked.unverified_count == 1
 
 
 def test_compute_receipt_hashes_redacted_output_and_rejects_credential_input(tmp_path, compute_registry, monkeypatch):

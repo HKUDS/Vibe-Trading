@@ -1,0 +1,17 @@
+# Fleet r4 cost gate: Desk must spend no more than 30% of the Classic run.
+# Trial Classic committee 3,525,034 tokens, frozen equity 1,347,418, crypto 684,056.
+actual_token_limits:
+  live: 1000000
+  frozen:
+    default: 600000
+    builtin/investment_committee: 1000000
+    builtin/equity_research_team: 400000
+    builtin/crypto_research_lab: 200000
+
+# r3: max report receipt 34,431 × 1.5, rounded up.
+report_reserve_tokens: 51647
+lead_research_fraction: 0.15
+# Leave capacity for settlement variance across parallel requests.
+step_share_factor: 0.95
+# Opening receipts in r3 ranged up to about 22K, including prompted context.
+min_step_tokens: 20000

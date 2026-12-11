@@ -70,7 +70,8 @@ class TestSlashRouter:
         assert _dispatch_slash(f"{name} inspect investment_committee", InteractiveContext()) == 0
         output = capsys.readouterr().out
         assert "investment_committee" in output
-        assert "DAG Execution Plan" in output
+        assert "Desk Playbook" in output
+        assert "Variables: target, market" in output
 
     def test_find_exact_unknown_returns_none(self) -> None:
         from cli.commands.slash_router import find_exact

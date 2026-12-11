@@ -33,7 +33,7 @@ from src.tools.load_skill_tool import LoadSkillTool
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_text
 from src.tools.spawn_agent_tool import child_exclusion
 
-from .contracts import Allocation, EvidenceKind, EvidenceRecord, RoleCard, RoleMode
+from .contracts import DEFAULT_BUDGET_PROFILE, Allocation, EvidenceKind, EvidenceRecord, RoleCard, RoleMode
 from .definitions import _effective, _find_mode, load_role_card
 from .evidence_capture import (
     EvidenceCapture, FrozenReplay, _CaptureTool, _ReadEvidenceTool, capture_registry, evidence_catalog,
@@ -50,6 +50,7 @@ if TYPE_CHECKING:
 __all__ = ["DeskRunView", "FrozenReplay", "RunBudget", "cancel_desk_run", "read_desk_run", "start_desk_run"]
 _LOG = logging.getLogger(__name__)
 _CONFIG = Path(__file__).with_name("desk.yaml")
+_LEAD_CONFIG = Path(__file__).with_name("lead.yaml")
 _METADATA = "lead.json"
 _RESULT = "lead-result.json"
 _USAGE = "lead-usage.json"
@@ -177,14 +178,30 @@ def start_desk_run(
     if len(steps) != len(playbook.steps) or any(not key or not isinstance(key, str) for key in steps):
         raise ValueError("Playbook step IDs must be non-empty and unique")
     config = yaml.safe_load(_CONFIG.read_text(encoding="utf-8"))
-    ceiling = config["actual_token_limits"]["frozen" if frozen is not None else "live"]
+    lead_config = yaml.safe_load(_LEAD_CONFIG.read_text(encoding="utf-8"))
+    limits = lead_config["actual_token_limits"]
     if frozen is None:
-        ceiling = _configured_tokens("VIBE_TRADING_DESK_LIVE_TOKEN_LIMIT", ceiling)
+        configured = _configured_tokens("VIBE_TRADING_DESK_LIVE_TOKEN_LIMIT", limits["live"])
+        ceiling = min(configured, limits["live"])
+    else:
+        frozen_limits = limits["frozen"]
+        ceiling = frozen_limits.get(playbook.definition_id, frozen_limits["default"])
     if type(ceiling) is not int or ceiling <= 0:
         raise ValueError("Invalid Desk actual token ceiling")
-    child_tokens = _configured_tokens("VIBE_TRADING_DESK_CHILD_REQUEST_TOKENS", None)
+    report_default = (lead_config["report_reserve_tokens"]
+                      if budget.profile.report_reserve == DEFAULT_BUDGET_PROFILE.report_reserve
+                      else budget.profile.report_reserve.tokens)
     report_tokens = _configured_tokens("VIBE_TRADING_DESK_REPORT_RESERVE_TOKENS", None)
-    account = RunAccounting(budget, ceiling, child_request_tokens=child_tokens, report_tokens=report_tokens)
+    if report_tokens is None:
+        report_tokens = report_default
+    lead_fraction = lead_config["lead_research_fraction"]
+    share_factor = lead_config["step_share_factor"]
+    if not all(type(value) in (float, int) and 0 < value <= 1 for value in (lead_fraction, share_factor)):
+        raise ValueError("Invalid Desk budget allocation fraction")
+    actual_ceiling = min(value for value in (ceiling, budget.actual_token_limit, budget.profile.run.tokens)
+                         if value is not None)
+    account = RunAccounting(budget, ceiling, report_tokens=report_tokens,
+                            lead_tokens=int(actual_ceiling * lead_fraction))
     store = _store()
     run = SwarmRun(
         id=uuid4().hex, created_at=_now(), preset_name=playbook.definition_id,
@@ -199,7 +216,7 @@ def start_desk_run(
     try:
         _atomic_write_json(directory / _METADATA, meta)
         _atomic_write_json(directory / _USAGE, account.usage())
-        worker = _LeadRun(store, run, directory, playbook, steps, cutoff, frozen, budget, account, config)
+        worker = _LeadRun(store, run, directory, playbook, steps, cutoff, frozen, budget, account, config, lead_config)
         worker.emit("desk.started", {"title": meta["title"], "status": "pending", "as_of": meta["as_of"]})
     except (OSError, ValueError):
         run.status = RunStatus.failed
@@ -305,7 +322,7 @@ def _limit(base: Allocation, override: Allocation | None) -> Allocation:
 
 class _LeadRun:
     def __init__(
-        self, store, run, directory, playbook, steps, cutoff, frozen, budget, account, config,
+        self, store, run, directory, playbook, steps, cutoff, frozen, budget, account, config, lead_config,
     ) -> None:
         self.store = store
         self.run = run
@@ -317,6 +334,7 @@ class _LeadRun:
         self.budget = budget
         self.account = account
         self.config = config
+        self.lead_config = lead_config
         grants = {"lead": True}
         self.capture = EvidenceCapture(_ledger(directory, cutoff, grants), grants)
         self.stop = Event()
@@ -382,10 +400,7 @@ class _LeadRun:
             if self.frozen is not None:
                 names &= self.frozen.handlers.keys() | {"read_file"}
             self.registry = build_swarm_registry(sorted(names | extra_tools), policy=policy, include_shell_tools=False)
-            limit = _limit(
-                Allocation(tokens=self.account.research_tokens, requests=self.budget.profile.run.requests),
-                Allocation(tokens=self.budget.profile.report.tokens),
-            )
+            limit = Allocation(tokens=self.account.lead_tokens, requests=self.budget.profile.run.requests)
             stop = NodeStop(self.stop, max(0, self.account.deadline - monotonic()))
             work = self.directory / _WORKSPACES / "lead"
             work.mkdir(parents=True)
@@ -408,7 +423,7 @@ class _LeadRun:
     def _lead_instructions(self) -> str:
         handoff = {"objective": self.playbook.goal, "language": self.playbook.language, "steps": [
             {
-                "step_id": step.step_id, "role_id": step.role_id, "instruction": step.instruction,
+                "step_id": step.step_id, "role_id": step.role_id,
                 "required": step.required, "mode": step.mode, "after": step.after, "parallel_group": step.parallel_group,
                 "blind_group": step.blind_group,
             } for step in self.steps.values()
@@ -419,19 +434,20 @@ class _LeadRun:
             "Use delegate to complete all required steps; work you do yourself is limited to synthesis "
             "and filling gaps after receiving child results. An empty shared_evidence list is valid: "
             "delegate the opening assignments immediately so each child can retrieve its own evidence. "
-            "Run compatible steps in one batch. Follow the required checklist "
-            "and use the recommended order when useful. Steps with the same blind_group must be "
+            "Run compatible steps in one batch and follow the prerequisite order. "
+            "Do not request optional steps until required steps are complete. Steps with the same blind_group must be "
             "submitted together with blind=true. Follow the returned task statuses. "
+            "If there are no required steps, delegate relevant optional steps before doing your own research. "
             "Use the catalogs to dispatch the next required steps before collecting more data yourself, "
             "even when earlier answers are partial. Forward only relevant E IDs. "
-            "Read long answers one ID per read_evidence call, batching independent calls in the same turn. "
+            "Once required steps finish, read the chair's answer and selected sources in as few rounds as possible. "
             "Avoid excessive repeated lookups. Put missing evidence in an Evidence gaps (zh-CN: 证据缺口) section. "
             f"Read delegate answers and selected evidence via their catalog IDs. {_READ_GUIDE}\n\n"
             f"As of: {self.cutoff.isoformat() if self.cutoff else 'live'}.\n{_EVIDENCE_GUIDE}\n\n"
             f"Playbook:\n{json.dumps(handoff, ensure_ascii=False)}"
         )
 
-    def _agent(self, owner, work, names, stop, limit, instructions, prompt, *, card=None, mode=None):
+    def _agent(self, owner, work, names, stop, limit, instructions, prompt, *, card=None, mode=None, step_tokens=None):
         is_lead = owner == "lead"
         kind = "report" if is_lead else "role"
         output = self.config["default_model_budgets"][kind]["output_tokens"]
@@ -448,6 +464,7 @@ class _LeadRun:
                 f"{', '.join(self.playbook.report_sections)}. {_EVIDENCE_GUIDE} "
                 "Use only the available research below, and explicitly state evidence gaps and incomplete work."
             ) if is_lead else None,
+            step_tokens=step_tokens,
         )
         registry = capture_registry(
             self.registry, work, names, owner=owner, capture=self.capture, frozen=self.frozen,
@@ -472,9 +489,12 @@ class _LeadRun:
                         stopped=stop.is_set, tools_blocked=model.tools_blocked,
                     ))
         if is_lead:
+            # A paid Lead turn may cross its soft allowance while returning a
+            # delegation. That handoff spends the child's separately admitted
+            # share. Keep the global gate in place without reopening Lead tools.
             registry.register(_CaptureTool(
                 _DelegateTool(self), work, owner=owner, capture=self.capture, frozen=None, observation=False,
-                stopped=stop.is_set, tools_blocked=model.tools_blocked,
+                stopped=stop.is_set, tools_blocked=lambda: self.account.phase() != "research",
             ))
         tuning = get_env_config().agent_tuning
         iterations = tuning.vibe_trading_agent_max_iterations if is_lead else tuning.subagent_max_iter
@@ -506,6 +526,11 @@ class _LeadRun:
                 raise ValueError("Submit the complete blind group together with blind=true")
         with self.lock:
             previous = dict(self.attempts)
+        required = {
+            key for key, step in self.steps.items() if step.required and previous.get(key, {}).get("status") != "complete"
+        }
+        if required and any(not step.required for step in steps):
+            raise ValueError("Complete the required steps before using the remaining budget on optional steps")
         evidence = self.capture.records()
         permitted = {
             key for key in self.capture.ids("lead") if key in evidence and evidence[key].kind is EvidenceKind.OBSERVATION
@@ -516,19 +541,33 @@ class _LeadRun:
         # Both the previous results and the shared evidence are snapshotted
         # before any child starts, so a fast peer cannot leak into an opening.
         attempts = tuple(uuid4().hex for _ in steps)
-        if not self.account.reserve_batch(attempts):
-            raise ValueError("Desk research budget cannot reserve this batch; continue with a smaller batch or report the gap")
+        remaining = len(required | set(ids)) if required else sum(
+            key in ids or previous.get(key, {}).get("status") != "complete" for key in self.steps
+        )
+        shares = self.account.reserve_steps(
+            attempts, remaining=remaining, factor=self.lead_config["step_share_factor"],
+            minimum=min(self.lead_config["min_step_tokens"], self.account.report_tokens // 2),
+            report_on_shortfall=bool(required),
+        )
+        if not shares:
+            action = "use the protected report reserve" if self.account.phase() == "report" else "continue with available work"
+            raise ValueError(f"Desk research budget cannot fund this batch; {action}")
         max_workers = max(1, get_env_config().swarm.swarm_max_workers)
         try:
             with ThreadPoolExecutor(max_workers=min(len(steps), max_workers), thread_name_prefix="desk-delegate") as workers:
-                futures = [workers.submit(self._child, attempt, step, blind, shared, previous, budgets[step.step_id])
+                futures = [workers.submit(self._child, attempt, step, blind, shared, previous, budgets[step.step_id],
+                                          shares[attempt])
                            for step, attempt in zip(steps, attempts)]
                 return [future.result() for future in futures]
         finally:
             self.account.release_batch(attempts)
 
-    def _child(self, attempt: str, step: PlaybookStep, blind: bool, shared: Mapping, previous: Mapping, budget: Allocation) -> dict:
-        details = {"step_id": step.step_id, "role_id": step.role_id, "attempt_id": attempt, "blind": blind}
+    def _child(
+        self, attempt: str, step: PlaybookStep, blind: bool, shared: Mapping, previous: Mapping, budget: Allocation,
+        step_tokens: int,
+    ) -> dict:
+        details = {"step_id": step.step_id, "role_id": step.role_id, "attempt_id": attempt, "blind": blind,
+                   "token_budget": step_tokens}
         self.emit("desk.step.started", {**details, "status": "running"}, task_id=step.step_id)
         content = ""
         status = "failed"
@@ -540,7 +579,6 @@ class _LeadRun:
             default = self.budget.profile.review if step.role_id == "builtin/independent_review" else self.budget.profile.role
             preferred = _limit(default, card.default_budget)
             limit = _limit(preferred, budget)
-            limit = _limit(limit, Allocation(tokens=self.account.child_soft_tokens))
             seconds = min(
                 limit.seconds if limit.seconds is not None else inf,
                 max(0, self.account.research_deadline - monotonic()),
@@ -566,11 +604,13 @@ class _LeadRun:
             }
             system = (
                 f"You are {card.name_en}. Write a concise self-contained answer in {self.playbook.language}. "
-                f"{_EVIDENCE_GUIDE} {_READ_GUIDE}\n\n" + "\n".join(card.methods)
+                "Prioritize the decisive evidence for this assignment and leave time to answer. "
+                f"{_EVIDENCE_GUIDE} {_READ_GUIDE}"
             )
             result, model = self._agent(
                 attempt, work, _role_tools(card, mode) | {"read_file", "search_symbol"}, stop, limit,
                 system, json.dumps(inputs, ensure_ascii=False, default=_json_value), card=card, mode=mode,
+                step_tokens=step_tokens,
             )
             content = str(result.get("content") or model.last_content or "").strip()
             if stop.is_set() or model.reason is not None or result.get("degraded"):

@@ -132,6 +132,7 @@ include = ["src*", "backtest*", "cli*", "evals*", "vibe_trading*"]
     "swarm/presets/*.yaml",
     "desk/desk.yaml",
     "desk/families.yaml",
+    "desk/lead.yaml",
     "desk/roles/*.yaml",
     "desk/templates/*.yaml",
     "shadow_account/templates/*.j2",

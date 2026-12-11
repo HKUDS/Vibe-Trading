@@ -3,23 +3,18 @@
 from __future__ import annotations
 
 import json
-import os
 import random
 import re
-import socket
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta
 from decimal import Decimal
-from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 from evals.desk_ab.gate import evaluate
 from evals.desk_ab.judge_pack import JUDGES, RUBRIC, build_packets
 from evals.desk_ab.recompute import audit
-from evals.desk_ab.run_arms import GLOBAL_TOKEN_LIMIT, run_wave
+from evals.desk_ab.run_arms import ARMS, GLOBAL_TOKEN_LIMIT, run_wave as _run_wave
 from evals.desk_ab.snapshot import freeze, load_plan, read_snapshot, run_path, tool_result
 
 
@@ -61,9 +56,14 @@ def experiment(tmp_path, monkeypatch):
     return root, cases
 
 
+def run_wave(*args, arms=("S", "D2"), **kwargs):
+    # Retain the registered S/D2 gate comparisons and budget-boundary cases.
+    return _run_wave(*args, arms=arms, **kwargs)
+
+
 def _report(arm, snapshot):
-    name = "D**e**sk" if arm == "desk" else "classic Swarm"
-    reasoning = "Counterargument limited." if arm == "desk" else "Counterargument included."
+    name = "D**e**sk" if arm == "D2" else "classic Swarm"
+    reasoning = "Counterargument limited." if arm == "D2" else "Counterargument included."
     lines = [
         f"# {name} report", f"**Arm**: {arm}", "<!-- internal: Swarm fallback -->",
         "[Report file](file:///Users/private/raw-report.md)", reasoning, "", "```figures",
@@ -93,7 +93,7 @@ def _charge(meter, *, reserve=8, used=6, paid="1"):
 def _runner(calls, *, desk_paid="0.30", reserve=8, used=6):
     def run(arm, snapshot, prompt, meter):
         case = snapshot["case"]
-        _charge(meter, reserve=reserve, used=used, paid=desk_paid if arm == "desk" else "1.00")
+        _charge(meter, reserve=reserve, used=used, paid=desk_paid if arm == "D2" else "1.00")
         calls.append((case["id"], arm, snapshot["sha256"], prompt))
         payload = tool_result(snapshot, "get_market_data", {"end": case["day"], "symbols": case["symbols"]})
         assert payload["rows"] and case["cutoff"] in prompt
@@ -129,7 +129,7 @@ def test_dry_run_six_pairs_and_two_blind_judges(experiment):
     state = run_wave(root, cases, {1: 100, 2: 100}, _runner(calls), wave=2, **IDENTITY)
     assert state["status"] == "complete"
     assert len(calls) == 12
-    assert [arm for _, arm, _, _ in calls[:4]] == ["swarm", "desk", "desk", "swarm"]
+    assert [arm for _, arm, _, _ in calls[:4]] == ["S", "D2", "D2", "S"]
     assert all(calls[index][2:] == calls[index + 1][2:] for index in range(0, len(calls), 2))
     assert all(row["llm_usage"]["provider"] == IDENTITY["provider"] for row in state["usage"])
     packets, key, scores = _blind_scores(root, cases, state)
@@ -168,7 +168,7 @@ def test_gate_requires_clean_desk_audits_and_two_complete_judges(experiment):
     root, cases = experiment
     state = run_wave(root, cases, {1: 100, 2: 100}, _runner([]), **IDENTITY)
     family = cases[0]["family"]
-    job = state["jobs"][f"{cases[0]['id']}/desk"]
+    job = state["jobs"][f"{cases[0]['id']}/D2"]
     job["report"] = job["report"].replace("110 USD", "109 USD") + "\n<tool_calls>"
     _, key, scores = _blind_scores(root, cases, state)
     result = evaluate(root, cases, state, key, scores)
@@ -305,7 +305,7 @@ def test_freeze_rejects_missing_fact_and_future_availability(experiment):
 def test_audit_detects_bad_number_and_tool_call_even_if_wrapped(experiment, leak):
     root, cases = experiment
     snapshot = read_snapshot(root, cases[0])
-    report = _report("desk", snapshot).replace("110 USD", "109 USD")
+    report = _report("D2", snapshot).replace("110 USD", "109 USD")
     result = audit(f"{report}\nA separate claim says 29.3%.\n`{leak}`", snapshot)
     assert {issue["code"] for issue in result["major_errors"]} == {"metric_mismatch", "undeclared_prose_figure"}
     assert result["tool_leaks"] == ["unparsed_tool_call"]
@@ -319,12 +319,13 @@ def test_cli_defaults_to_full_plan_and_requires_online_coverage(experiment, monk
     main()
     plan = json.loads(capsys.readouterr().out)
     assert plan["mode"] == "dry-run"
-    assert plan["reservation_per_run"] == {"swarm": 12_000_000, "desk": 3_000_000, "judge": 1_000_000}
+    assert plan["arms"] == list(ARMS)
+    assert plan["reservation_per_run"] == {"S": 12_000_000, "D1": 600_000, "D2": 600_000, "A": 600_000, "judge": 1_000_000}
     assert [(row["runs"], row["reserved_tokens"]) for row in plan["waves"]] == [
-        ({"swarm": 3, "desk": 3, "judge": 0}, 45_000_000),
-        ({"swarm": 3, "desk": 3, "judge": 2}, 47_000_000),
+        ({"S": 3, "D1": 3, "D2": 3, "A": 3, "judge": 0}, 41_400_000),
+        ({"S": 3, "D1": 3, "D2": 3, "A": 3, "judge": 2}, 43_400_000),
     ]
-    assert plan["total_planned_tokens"] == 92_000_000 <= plan["global_token_limit"]
+    assert plan["total_planned_tokens"] == 84_800_000 <= plan["global_token_limit"]
     assert not (root / "state.json").exists()
     monkeypatch.setattr("sys.argv", ["run_arms", "offline", "--confirmed", "--wave", "1"])
     with pytest.raises(SystemExit) as error:
@@ -411,7 +412,7 @@ def test_run_level_accounting_charges_cached_input_and_counts_overrun(experiment
 
     state = run_wave(root, cases, {1: 100, 2: 100}, runner, **IDENTITY)
     assert state["status"] == "budget_breached"
-    assert cancelled == issued == ["swarm"]
+    assert cancelled == issued == ["S"]
     assert state["usage"][0]["tokens"] == 11
     assert Decimal(state["usage"][0]["paid"]) == Decimal("0.000024")
 
@@ -428,397 +429,6 @@ def test_verified_tariff_required_and_cache_read_rate_loaded(tmp_path):
         encoding="utf-8",
     )
     assert _prices(prices, "provider", "model") == ("USD", {"input": "2", "cache_read": "0.25", "output": "4"})
-
-
-def test_real_entrypoints_send_the_same_first_question_bytes(tmp_path, monkeypatch, expanded_equity):
-    from evals.desk_ab import live
-    from evals.desk_ab.recompute import report_instruction
-    from evals.desk_ab.run_arms import _run
-    from src.config.accessor import reset_env_config
-    from src.desk import model_client
-    from src.kernel.contracts import LLMResponse, ToolCallRequest
-    from src.providers.settings import resolve_config
-    from src.swarm import node, runtime
-
-    settings = {
-        "LANGCHAIN_PROVIDER": "openai", "LANGCHAIN_MODEL_NAME": "desk-ab-test",
-        "OPENAI_API_KEY": "sk-fixture-only", "OPENAI_BASE_URL": "https://invalid.invalid/v1",
-    }
-    for key, value in settings.items():
-        monkeypatch.setenv(key, value)
-    reset_env_config()
-    monkeypatch.setattr(runtime, "_ensure_dotenv", lambda: None)
-    monkeypatch.setattr(live, "resolve_config", lambda: resolve_config(environment=settings))
-    monkeypatch.setattr(live, "_prices", lambda *args: ("USD", {"input": "1", "cache_read": "0.5", "output": "2"}))
-    case, collect = expanded_equity
-    envelope = freeze(tmp_path, case, lambda _: collect(_sample_filing))
-    prompt = report_instruction(case)
-    observed = {"swarm": [], "desk": []}
-    classic_schemas = []
-    desk_filings = []
-    judged = []
-    usage = {"input_tokens": 31, "output_tokens": 19, "total_tokens": 50}
-
-    def user(messages, arm):
-        content = next(message["content"] for message in messages if message["role"] == "user")
-        observed[arm].append(content.split("\n\n", 1)[0].encode("utf-8"))
-        return content
-
-    class ClassicTransport:
-        def stream_chat(self, messages, *, tools=None, **kwargs):
-            user(messages, "swarm")
-            classic_schemas.append(tuple(schema["function"]["name"] for schema in tools))
-            return LLMResponse(content=_report("swarm", envelope), usage_metadata=usage, finish_reason="stop")
-
-        def close(self):
-            pass
-
-    class DeskTransport:
-        def chat(self, messages, *, tools):
-            content = user(messages, "desk")
-            assert "in the launch language (en)" in messages[0]["content"]
-            if "Plan and execute research" in messages[0]["content"]:
-                if len(messages) > 2:
-                    return LLMResponse(content="{}", usage_metadata=usage)
-                return LLMResponse(tool_calls=[
-                    ToolCallRequest("collect-close", "get_market_data", {
-                        "need_id": "security.price_history", "codes": ["AAPL.US"],
-                        "start_date": case["day"], "end_date": case["day"],
-                    }),
-                ], usage_metadata=usage)
-            if any(entry["function"]["name"] == "get_sec_filings" for entry in tools):
-                if len(messages) == 2:
-                    return LLMResponse(tool_calls=[
-                        ToolCallRequest("frozen-filing", "get_sec_filings", {"ticker": "AAPL", "form": "10-K"}),
-                    ], usage_metadata=usage)
-                if messages[-1]["role"] == "tool":
-                    desk_filings.append(json.loads(messages[-1]["content"]))
-            ports = re.findall(r"(\w+) \(", content.split("## Output ports\n", 1)[1].split("\n", 1)[0])
-            projection = json.loads(content.split("## Evidence\n", 1)[1].split("\n\n", 1)[0])
-            price_ids = [row["evidence_id"] for row in projection["records"] if row["source"] == "get_market_data"]
-            outputs = {
-                key: {"text": _report("desk", envelope), "evidence_ids": price_ids} if key == "report_md"
-                else {"text": "Frozen inputs reviewed.", "evidence_ids": []}
-                for key in ports
-            }
-            return LLMResponse(content=json.dumps({"outputs": outputs}), usage_metadata=usage)
-
-        def close(self):
-            pass
-
-    class JudgeTransport:
-        def chat(self, messages, **kwargs):
-            prompt = json.loads(messages[0]["content"])
-            judged.append(prompt)
-            result = _judge(prompt, baseline=8, penalty=0)
-            return LLMResponse(content=json.dumps(result), usage_metadata=usage)
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(node, "ChatLLM", lambda **kwargs: ClassicTransport())
-    monkeypatch.setattr(model_client, "ChatLLM", lambda **kwargs: DeskTransport())
-    monkeypatch.setattr(live, "ChatLLM", lambda **kwargs: JudgeTransport())
-    try:
-        experiment = live.LiveExperiment(tmp_path, {"swarm": 12_000_000, "desk": 3_000_000, "judge": 1_000_000})
-        state = _run(
-            tmp_path, [case], {"1": 17_000_000}, experiment.run_arm, experiment.identity, 1,
-            live_binding=experiment.binding,
-        )
-        experiment.judge([case], state, 1)
-        experiment.judge([case], state, 1)
-    finally:
-        reset_env_config()
-    assert state["status"] == "complete"
-    assert observed["swarm"] and observed["desk"]
-    assert set(observed["swarm"] + observed["desk"]) == {prompt.encode("utf-8")}
-    assert case["question"].encode("utf-8") in observed["swarm"][0]
-    filing, = desk_filings
-    assert filing == tool_result(envelope, "get_sec_filings", {"ticker": "AAPL", "form": "10-K"})
-    recorded = {
-        event.task_id: tuple(event.data["tools"])
-        for run in experiment.store.list_runs() for event in experiment.store.read_events(run.id)
-        if event.type == "worker_frozen_tools"
-    }
-    assert set(recorded) == {"task-macro", "task-sector", "task-stock", "task-aggregate"}
-    assert Counter(recorded.values()) == Counter(classic_schemas)
-    assert {task for task, tools in recorded.items() if "get_sec_filings" in tools} == {"task-stock"}
-    assert all("get_stock_news" not in tools for tools in recorded.values())
-    assert all(row["tokens"] > 0 and Decimal(row["paid"]) > 0 for row in state["usage"])
-    assert len(judged) == 2
-    assert [row["job"] for row in state["usage"][-2:]] == list(JUDGES)
-    assert [row["tokens"] for row in state["usage"][-2:]] == [50, 50]
-    assert (tmp_path / "judge_scores.json").is_file()
-
-
-@pytest.mark.parametrize("case", load_plan()[0], ids=lambda case: case["id"])
-@pytest.mark.parametrize("coverage_mode", ["all", "one_row"])
-def test_recorded_pack_desk_role_replay(case, coverage_mode, tmp_path, monkeypatch):
-    """Run the Desk arm with a mock provider and read every page from its frozen role capability."""
-    from evals.desk_ab import live
-    from evals.desk_ab.recompute import report_instruction
-    from evals.desk_ab.run_arms import UsageMeter
-    from src.config.accessor import reset_env_config
-    from src.desk import model_client, runner
-    from src.kernel.contracts import LLMResponse, ToolCallRequest
-    from src.tools.get_fundamentals_tool import GetFundamentalsTool
-    from src.tools.redaction import RESULT_SINK, redact_payload
-    from src.providers.settings import ModelOptions, ProviderConfig
-
-    archive = os.environ.get("DESK_AB_REPLAY_PACK")
-    if not archive:
-        pytest.skip("Set DESK_AB_REPLAY_PACK to the recorded experiment directory")
-    monkeypatch.delenv("VIBE_TRADING_HOME", raising=False)
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("USERPROFILE", str(tmp_path))
-
-    def forbid_network(*args, **kwargs):
-        pytest.fail("The offline Desk arm attempted network I/O")
-
-    monkeypatch.setattr(socket, "getaddrinfo", forbid_network)
-    for method in ("connect", "connect_ex", "sendto"):
-        monkeypatch.setattr(socket.socket, method, forbid_network)
-
-    snapshot = read_snapshot(Path(archive), case)
-    book = snapshot["evidence"]
-    committee_acceptance = case["id"] == "investment_committee__2026-10-06"
-    usage = {"input_tokens": 31, "output_tokens": 19, "total_tokens": 50}
-    prompt = report_instruction(case)
-    config = ProviderConfig(
-        provider="custom", model="deepseek-v4-1-flash-261017", backend="openai_compatible",
-        base_url="https://desk.invalid/v1", options=ModelOptions(),
-    )
-    monkeypatch.setenv("LANGCHAIN_PROVIDER", config.provider)
-    monkeypatch.setenv("LANGCHAIN_MODEL_NAME", config.model)
-    monkeypatch.setattr(live, "resolve_config", lambda: config)
-    reset_env_config()
-    observed_outputs = []
-    unchecked = []
-    monkeypatch.setattr(runner, "_execute_desk_tool", lambda *args: unchecked.append(args) or "{}")
-    collection_rounds = []
-    documents = set()
-    seen_feedback = []
-
-    def collect(messages, tools):
-        specs = []
-        market = "get_market_data"
-        sec = "get_sec_filings"
-        price_need = "crypto.price_history" if case["family"] == "crypto_research" else "security.price_history"
-        if len(messages) == 2:
-            for symbol, intervals in book["prices"].items():
-                for interval, entry in intervals.items():
-                    need = price_need
-                    if symbol == "SPY.US":
-                        need = "market.benchmark_history"
-                    start_date = entry["end_date"] if coverage_mode == "one_row" else entry["start_date"]
-                    specs.append((market, need, {
-                        "codes": [symbol], "interval": interval, "max_rows": 0,
-                        "start_date": start_date, "end_date": entry["end_date"],
-                    }))
-                    if coverage_mode == "one_row":
-                        break
-                if coverage_mode == "one_row":
-                    break
-            for symbol in book["filings"]:
-                specs.append((sec, "issuer.sec_filings", {"ticker": symbol}))
-            # A model may return a name outside the supplied schema. Even a
-            # declared need and a place in the built-in registry cannot grant it.
-            forbidden_need = price_need if case["family"] == "crypto_research" else "security.valuation"
-            specs.append(("get_fundamentals", forbidden_need, {"symbol": case["symbols"][0]}))
-        else:
-            state = json.loads(messages[-1]["content"])
-            if coverage_mode == "one_row":
-                assert state["missing_coverage"]
-                assert not state["pending_pages"]
-                seen_feedback.extend(state["feedback"])
-                collection_rounds.append([])
-                return LLMResponse(content="{}", usage_metadata=usage)
-            for query in state["pending_pages"]:
-                assert query["received"] > 0 and query["remaining"] > 0
-                specs.append((query["tool"], query["need_id"], {
-                    **query["arguments"], "offset": query["next_offset"],
-                }))
-            for row in state["evidence"]:
-                for item in row.get("filings", ()):
-                    accession = item["accession_number"]
-                    if accession not in documents:
-                        documents.add(accession)
-                        specs.append((sec, row["need_id"], {
-                            "ticker": row["arguments"]["ticker"].removesuffix(".US"), "accession_number": accession,
-                        }))
-            seen_feedback.extend(state["feedback"])
-        names = {entry["function"]["name"] for entry in tools}
-        assert market in names and "get_fundamentals" not in names
-        assert "offset" in next(
-            entry["function"]["parameters"]["properties"] for entry in tools if entry["function"]["name"] == market
-        )
-        collection_rounds.append(specs)
-        if not specs:
-            return LLMResponse(content="{}", usage_metadata=usage)
-        return LLMResponse(usage_metadata=usage, tool_calls=[
-            ToolCallRequest(f"collect-{len(collection_rounds)}-{index}", name, {"need_id": need, **args})
-            for index, (name, need, args) in enumerate(specs)
-        ])
-
-    class DeskTransport:
-        def __init__(self, *, snapshot, policy):
-            self.max_output = snapshot.options.langchain_max_tokens
-
-        def chat(self, messages, *, tools):
-            system, first, *_ = messages
-            assert "in the launch language (en)" in system["content"]
-            assert first["content"].startswith(prompt + "\n\n")
-            observed_outputs.append(self.max_output)
-            body = first["content"]
-            if "Plan and execute research" in system["content"]:
-                return collect(messages, tools)
-            if committee_acceptance and coverage_mode == "all":
-                assert "Prefer answering on the first turn from the supplied evidence" in body
-                if "Independent Risk Reviewer\n" in body:
-                    assert "Give no proxy or hypothetical numbers for unmeasured metrics" in body
-            if "## Debate\n" in body:
-                if committee_acceptance and ", round 1" in body:
-                    side = body.split("## Debate\n", 1)[1].partition(",")[0]
-                    evidence, _ = json.JSONDecoder().raw_decode(body.split("## Evidence\n", 1)[1])
-                    key = next(row["evidence_id"] for row in evidence["records"] if row["kind"] == "observation")
-                    response = {"claims": [{
-                        "claim_id": side, "text": "Reviewed a frozen observation.", "evidence_ids": [key],
-                        "reversal_condition": "Reassess when evidence changes.",
-                    }]}
-                elif committee_acceptance:
-                    sealed, _ = json.JSONDecoder().raw_decode(body.split("## Sealed opponent claims\n", 1)[1])
-                    response = {"rebuttals": [{
-                        "target_claim_id": item["claim_id"], "stance": "challenge",
-                        "text": "Further evidence would strengthen the claim.", "evidence_ids": item["evidence_ids"],
-                    } for item in sealed]}
-                else:
-                    response = {"claims": []} if ", round 1" in body else {"rebuttals": []}
-            else:
-                port_list = body.split("## Output ports\n", 1)[1].split("\n", 1)[0]
-                response = {"outputs": {
-                    name: {"text": "The frozen evidence was reviewed.", "evidence_ids": []}
-                    for name in re.findall(r"(\w+) \(", port_list)
-                }}
-            return LLMResponse(content=json.dumps(response), usage_metadata=usage)
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(model_client, "ChatLLM", DeskTransport)
-    run_desk = live.run_desk
-    clients = []
-
-    def observe_launch(*args, **kwargs):
-        clients.append(kwargs["model_client"])
-        kwargs["registry"].register(GetFundamentalsTool())
-        return run_desk(*args, **kwargs)
-
-    monkeypatch.setattr(live, "run_desk", observe_launch)
-    experiment = live.LiveExperiment(tmp_path, {"desk": 3_000_000})
-    state = {
-        "status": "running", "usage": [], "identity": experiment.identity,
-        "wave_limits": {str(case["wave"]): 3_000_000},
-    }
-    meter = UsageMeter(tmp_path / "state.json", state, f"{case['id']}/desk", case["wave"])
-    markdown = experiment.run_arm(
-        "desk", snapshot, prompt, meter, actual_token_limit=600_000 if committee_acceptance else None,
-    )
-    assert "The frozen evidence was reviewed." in markdown
-    assert state["usage"][0]["tokens"] == len(observed_outputs) * usage["total_tokens"]
-    client, = clients
-    report_limit = client._call_budgets["report"].output_tokens
-    assert client._output_limit(report_limit) in observed_outputs
-    cutoff = datetime.fromisoformat(case["cutoff"])
-
-    def pages(name, args, paging_key):
-        offset = 0
-        while offset is not None:
-            page = json.loads(client._execute_replay(cutoff, name, {**args, "offset": offset}))
-            yield page
-            next_offset = page[paging_key]["next_offset"]
-            assert next_offset is None or next_offset > offset
-            offset = next_offset
-
-    assert not unchecked
-    (run,) = experiment.store.list_runs()
-    run_dir = experiment.store.run_dir(run.id)
-    budget = json.loads((run_dir / "desk/budget.summary.json").read_text())
-    assert budget["actual_token_limit"] == 600_000
-    ledger = json.loads((run_dir / "desk/ledger.json").read_text())
-    collect_result = json.loads((run_dir / "desk/nodes/collect.json").read_text())["result"]
-    excluded = {item.need_id for item in client.frozen_replay.exclusions}
-    assert {gap["need_id"] for gap in collect_result["gaps"] if gap["declared"]} == excluded
-    for need in excluded:
-        assert f"Unavailable in the frozen pack as of {cutoff.isoformat()} for {need}" in markdown
-    if coverage_mode == "all" and not book["filings"]:
-        assert len(collection_rounds) == 1
-        assert any(row["source"] == "get_fundamentals" and row["kind"] == "failure"
-                   and "not authorized" in row["value"]["error"] for row in ledger["snapshots"][0]["records"])
-    else:
-        assert len(collection_rounds) > 1
-        assert any(row["tool"] == "get_fundamentals" and "not authorized" in row["error"] for row in seen_feedback)
-    if coverage_mode == "one_row":
-        assert run.status.value == "failed" and run.report_is_partial
-        assert "Frozen coverage missing for" in markdown
-        assert "Status: incomplete**" in markdown
-        assert collect_result["status"] == "partial"
-        assert any(not gap["declared"] and gap["need_id"] == (
-            "crypto.price_history" if case["family"] == "crypto_research" else "security.price_history"
-        ) for gap in collect_result["gaps"])
-        (price_page,) = [row["value"] for row in ledger["snapshots"][0]["records"]
-                        if row["kind"] == "observation" and row["source"] == "get_market_data"]
-        assert price_page["_paging"]["returned"] == price_page["_paging"]["total"] == 1
-        return
-    assert collect_result["status"] == "complete"
-    if committee_acceptance:
-        assert run.status.value == "completed" and not run.report_is_partial
-        assert "Status: complete**" in markdown
-    collected = [row for row in ledger["snapshots"][0]["records"] if row["kind"] == "observation"]
-    price_pages = sorted(
-        (row for row in collected if row["source"] == "get_market_data"),
-        key=lambda row: row["value"]["_paging"]["offset"],
-    )
-    sec_pages = sorted(
-        (row["value"] for row in collected if row["source"] == "get_sec_filings"),
-        key=lambda value: value["paging"]["offset"],
-    )
-    for row in collected:
-        payload = row["value"]
-        if row["source"] == "get_market_data":
-            availability = [bar["available_at"] for symbol in book["prices"] for bar in payload.get(symbol, ())]
-        else:
-            data = payload["data"]
-            availability = [entry["available_at"] for entry in data.get("filings", [data.get("filing")])]
-        assert datetime.fromisoformat(row["available_at"]) == max(map(datetime.fromisoformat, availability))
-        assert datetime.fromisoformat(row["available_at"]) <= cutoff < datetime.fromisoformat(row["retrieved_at"])
-    for symbol, intervals in book["prices"].items():
-        assert {interval: len(entry["rows"]) for interval, entry in intervals.items()} == (
-            {"1D": 365, "1H": 720} if case["family"] == "crypto_research" else {"1D": 251}
-        )
-        for interval, entry in intervals.items():
-            assert [
-                bar for page in price_pages
-                if parse_qs(urlsplit(page["locator"]).query)["interval"] == [interval]
-                for bar in page["value"].get(symbol, ())
-            ] == entry["rows"]
-            args = {"codes": [symbol], "interval": interval, "max_rows": 0,
-                    "start_date": entry["start_date"], "end_date": entry["end_date"]}
-            assert [row for page in pages("get_market_data", args, "_paging") for row in page[symbol]] == entry["rows"]
-    for symbol, forms in book["filings"].items():
-        assert sum(len(entry["documents"]) for entry in forms.values()) == 5
-        for entry in forms.values():
-            index = [filing for page in sec_pages for filing in page["data"].get("filings", ())]
-            assert [row for row in index if row["form"] == entry["rows"][0]["form"]] == entry["rows"]
-            for accession, document in entry["documents"].items():
-                assert [
-                    excerpt for page in sec_pages if page["data"].get("filing", {}).get("accession_number") == accession
-                    for excerpt in page["data"]["excerpts"]
-                ] == redact_payload([row for key in sorted(document["sections"])
-                                     for row in document["sections"][key]], sink=RESULT_SINK)
-                for item, excerpts in document["sections"].items():
-                    args = {"ticker": symbol, "accession_number": accession, **({"item": item} if item else {})}
-                    assert [excerpt for page in pages("get_sec_filings", args, "paging")
-                            for excerpt in page["data"]["excerpts"]] == excerpts
 
 
 @pytest.fixture
@@ -856,7 +466,7 @@ def expanded_crypto(tmp_path):
 
 
 def test_full_price_pack_clips_and_pages_same_bytes_in_both_arm_registries(expanded_crypto, monkeypatch):
-    from evals.desk_ab.live import _desk_registries, _replay_tools
+    from evals.desk_ab.live import _frozen_replay, _replay_tools
     from src.config.accessor import get_env_config
     from src.product.tool_policy import ToolPolicy
     from src.swarm.node import FrozenTools, _frozen_registry
@@ -865,7 +475,10 @@ def test_full_price_pack_clips_and_pages_same_bytes_in_both_arm_registries(expan
     case, envelope = expanded_crypto
     policy = ToolPolicy.from_config(get_env_config())
     replay = _replay_tools(envelope, policy)
-    capabilities, desk = _desk_registries(replay, policy)
+    from src.tools import build_swarm_registry
+
+    capabilities = build_swarm_registry(list(replay), policy=policy, include_shell_tools=False)
+    frozen = _frozen_replay(envelope, replay)
     classic = _frozen_registry(capabilities, FrozenTools(replay, {}, "common input"), "task-onchain")
     assert {"get_sec_filings", "get_stock_news"}.isdisjoint(classic.tool_names)
     monkeypatch.setattr(MarketDataTool, "execute", lambda *a, **kw: pytest.fail("live bars must never execute"))
@@ -875,7 +488,7 @@ def test_full_price_pack_clips_and_pages_same_bytes_in_both_arm_registries(expan
     args = {"codes": ["BTC-USDT"], "start_date": case["day"], "end_date": "2027-01-01",
             "interval": "1h", "adjustment": "raw", "max_rows": 5}
     frozen_bytes = classic.execute("get_market_data", args).encode("utf-8")
-    assert frozen_bytes == desk.execute("get_market_data", args).encode("utf-8")
+    assert frozen_bytes == frozen.handlers["get_market_data"](args).encode("utf-8")
     page = json.loads(frozen_bytes)
     assert page["_coverage"]["BTC-USDT"]["end_date"] == case["day"]
     assert page["_paging"]["total"] == 24
@@ -1033,11 +646,11 @@ def test_equity_documents_and_news_replay_same_bytes_without_live_tools(
     expanded_equity, tmp_path, monkeypatch, family, task_id, desk_id, seat_mode,
 ):
     """Replay the same scoped passages and news denial from both registries."""
-    from evals.desk_ab.live import _classic_replay_grants, _desk_registries, _replay_tools
+    from evals.desk_ab.live import _classic_replay_grants, _frozen_replay, _replay_tools
     from src.config.accessor import get_env_config
     from src.config.limits import TOOL_RESULT_LIMIT
     from src.desk.definitions import load_definition, load_role_card
-    from src.desk.nodes import model_tools
+    from src.desk.lead import _role_tools
     from src.product.tool_policy import ToolPolicy
     from src.swarm.node import FrozenTools, _frozen_registry
     from src.swarm.presets import build_run_from_preset
@@ -1057,7 +670,10 @@ def test_equity_documents_and_news_replay_same_bytes_without_live_tools(
 
     policy = ToolPolicy.from_config(get_env_config())
     replay = _replay_tools(envelope, policy)
-    capabilities, desk = _desk_registries(replay, policy)
+    from src.tools import build_swarm_registry
+
+    capabilities = build_swarm_registry(list(replay), policy=policy, include_shell_tools=False)
+    frozen = _frozen_replay(envelope, replay)
     preset = build_run_from_preset(case["preset"], case["variables"], validate_variables=True)
     grants = _classic_replay_grants(case, preset, replay)
     classic = _frozen_registry(capabilities, FrozenTools(replay, {}, "same question", replay_grants=grants), task_id)
@@ -1065,7 +681,9 @@ def test_equity_documents_and_news_replay_same_bytes_without_live_tools(
     role = load_role_card(desk_node.role_ref.role_id)
     mode = next(mode for mode in role.modes if mode.name == (seat_mode or desk_node.mode))
     matched_tools = {"get_sec_filings", "get_stock_news"}
-    assert set(classic.tool_names) & matched_tools == model_tools(desk_node, role, mode, capabilities) & matched_tools
+    role_tools = _role_tools(role, mode)
+    assert {"get_financial_statements", "get_sec_filings"} <= role_tools
+    assert set(classic.tool_names) & matched_tools == role_tools & matched_tools
 
     def forbidden(*args, **kwargs):
         pytest.fail("A live research tool reached execution")
@@ -1075,7 +693,7 @@ def test_equity_documents_and_news_replay_same_bytes_without_live_tools(
 
     def both(name, args):
         result = classic.execute(name, args)
-        assert result.encode() == desk.execute(name, args).encode()
+        assert result.encode() == frozen.handlers[name](args).encode()
         assert len(result) <= TOOL_RESULT_LIMIT
         return json.loads(result)
 
@@ -1141,3 +759,111 @@ def test_failed_replacement_keeps_original_then_verified_pack_backs_it_up(expand
     _publish_pack(thin, [case], {case["id"]: expanded["evidence"]})
     assert read_snapshot(backup, case) == original
     assert read_snapshot(thin, case) == expanded
+
+
+def test_selected_arms_are_written_and_cannot_change_on_resume(experiment, monkeypatch, capsys):
+    from evals.desk_ab.run_arms import main
+
+    root, cases = experiment
+    monkeypatch.setattr("sys.argv", ["run_arms", "offline", "--arms", "A,D1", "--wave", "2"])
+    main()
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["arms"] == ["A", "D1"] and len(plan["cases"]) == 3
+    assert plan["waves"][1]["runs"] == {"A": 3, "D1": 3, "judge": 2}
+    calls = []
+    state = _run_wave(root, cases, {1: 100, 2: 100}, _runner(calls), **IDENTITY)
+    assert state["status"] == "complete"
+    assert state["arms"] == list(ARMS) and len(calls) == 24
+    assert [call[1] for call in calls[:8]] == [*ARMS, *reversed(ARMS)]
+    packets, key, scores = _blind_scores(root, cases, state)
+    assert all(len(pair["reports"]) == 4 for packet in packets.values() for pair in packet["pairs"])
+    assert evaluate(root, cases, state, key, scores)["passed"]
+    with pytest.raises(ValueError, match="same experiment"):
+        _run_wave(root, cases, {1: 100, 2: 100}, _runner(calls), arms=("S",), **IDENTITY)
+
+
+def test_d2_and_solo_use_real_frozen_runtime_with_common_prompt(tmp_path, monkeypatch, expanded_equity):
+    from functools import partial
+
+    from evals.desk_ab import live, single
+    from evals.desk_ab.recompute import report_instruction
+    from src.config.accessor import reset_env_config
+    from src.desk import lead
+    from src.desk.lead_budget import DeskModel
+    from src.kernel.contracts import LLMResponse, ToolCallRequest
+    from src.providers.settings import resolve_config
+    from src.tools.sec_filings_tool import SecFilingsTool
+
+    settings = {
+        "LANGCHAIN_PROVIDER": "openai", "LANGCHAIN_MODEL_NAME": "desk-ab-test",
+        "OPENAI_API_KEY": "sk-fixture-only", "OPENAI_BASE_URL": "https://invalid.invalid/v1",
+    }
+    for key, value in settings.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    reset_env_config()
+    config = resolve_config(environment=settings)
+    monkeypatch.setattr(live, "resolve_config", lambda: config)
+    monkeypatch.setattr(lead, "resolve_config", lambda: config)
+    monkeypatch.setattr(live, "_prices", lambda *args: ("USD", {"input": "1", "cache_read": "0.5", "output": "2"}))
+    case, collect = expanded_equity
+    envelope = freeze(tmp_path, case, lambda _: collect(_sample_filing))
+    prompt = report_instruction(case)
+    observed = {}
+    receipts = {"input_tokens": 31, "output_tokens": 19, "total_tokens": 50}
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Frozen Desk accessed the live SEC adapter")
+
+    monkeypatch.setattr(SecFilingsTool, "execute", forbidden)
+
+    class Transport:
+        def __init__(self, **kwargs):
+            pass
+
+        def chat(self, messages, *, tools=None, timeout=None):
+            system = messages[0]["content"]
+            arm = "D2" if system.startswith("You are the lead") else "A"
+            assert any(message["content"].startswith(prompt + "\n\n") for message in messages if message["role"] == "user")
+            schemas = {row["function"]["name"]: row["function"]["parameters"] for row in tools or []}
+            assert "get_sec_filings" in schemas
+            assert "offset" in schemas["get_market_data"]["properties"]
+            assert ("delegate" in schemas) is (arm == "D2")
+            results = {item["tool_call_id"]: item["content"] for item in messages if item["role"] == "tool"}
+            if "search" not in results:
+                return LLMResponse(
+                    tool_calls=[ToolCallRequest("search", "search_symbol", {"query": "AAPL.US"})],
+                    usage_metadata=receipts,
+                )
+            if "filing" not in results:
+                return LLMResponse(
+                    tool_calls=[ToolCallRequest("filing", "get_sec_filings", {"ticker": "AAPL", "form": "10-K"})],
+                    usage_metadata=receipts,
+                )
+            assert results["filing"].startswith("[E2]\n"), results
+            observed[arm] = json.loads(results["filing"].split("\n", 1)[1])
+            return LLMResponse(content="The archived filing was reviewed [E2].", usage_metadata=receipts)
+
+        def close(self):
+            pass
+
+    for module in (lead, single):
+        monkeypatch.setattr(module, "DeskModel", partial(DeskModel, provider=Transport))
+    try:
+        runner = live.LiveExperiment(tmp_path, {"D2": 600_000, "A": 600_000})
+        state = run_wave(
+            tmp_path, [case], {case["wave"]: 1_300_000}, runner.run_arm,
+            arms=("D2", "A"), provider=config.provider, model=config.model, currency="USD",
+        )
+    finally:
+        reset_env_config()
+
+    expected = tool_result(envelope, "get_sec_filings", {"ticker": "AAPL", "form": "10-K"})
+    assert observed["D2"] == observed["A"] == expected
+    assert state["status"] == "complete"
+    assert state["jobs"][f"{case['id']}/D2"]["outcome"] == "complete"  # The equity template has no mandatory delegated steps.
+    assert state["jobs"][f"{case['id']}/A"]["subagents"] == 0
+    assert [row["tokens"] for row in state["usage"]] == [150, 150]
+    assert [row["llm_usage"]["calls"] for row in state["usage"]] == [3, 3]
+    assert all(row["run_id"] and Decimal(row["paid"]) > 0 for row in state["usage"])

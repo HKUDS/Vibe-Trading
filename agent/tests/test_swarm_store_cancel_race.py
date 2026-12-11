@@ -216,6 +216,7 @@ def test_contended_state_lock_times_out_then_allows_retry(tmp_path, monkeypatch,
     other = SwarmStore(tmp_path)
     running = _running()
     run_dir = owner.create_run(running)
+    (run_dir / "lead.json").write_text("{}")
     terminal = running.model_copy(update={"status": RunStatus.completed})
     monkeypatch.setattr(store_mod, "_RUN_STATE_LOCK_TIMEOUT_SECONDS", 0.1)
     monkeypatch.setattr(mcp_server, "_get_swarm_store", lambda: other)

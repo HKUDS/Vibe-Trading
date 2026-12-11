@@ -15,9 +15,10 @@ from src.agent.tools import BaseTool, ToolRegistry
 from src.api import state
 from src.desk import lead
 from src.desk.contracts import DEFAULT_BUDGET_PROFILE, Allocation
+from src.desk.definitions import load_definition_document
 from src.desk.frozen import _at
 from src.desk.lead_budget import DeskModel, RunAccounting
-from src.desk.playbook import Playbook, PlaybookStep
+from src.desk.playbook import Playbook, PlaybookStep, compile_playbook
 from src.kernel.contracts import LLMResponse, ToolCallRequest
 from src.providers.settings import ModelOptions, ProviderConfig
 from src.swarm.store import SwarmStore
@@ -276,7 +277,8 @@ def test_delegation_budget_exhaustion_returns_partial_child_after_one_text_only_
 
 
 def test_run_guard_charges_all_settlements_and_fails_closed_on_unknown_usage():
-    account = RunAccounting(lead.RunBudget(actual_token_limit=10_000), ceiling=20_000)
+    profile = replace(DEFAULT_BUDGET_PROFILE, report_reserve=Allocation(tokens=5_000))
+    account = RunAccounting(lead.RunBudget(profile, actual_token_limit=10_000), ceiling=20_000)
     assert account.begin_request(report=False)
     assert account.begin_request(report=False)
     account.settle("lead", _reply_usage(_answer(""), 6_000).usage_metadata)
@@ -297,26 +299,40 @@ def test_run_guard_charges_all_settlements_and_fails_closed_on_unknown_usage():
 
 def test_child_reservations_admit_batch_atomically_and_hold_inflight_capacity():
     profile = replace(DEFAULT_BUDGET_PROFILE, report_reserve=Allocation(tokens=50))
-    account = RunAccounting(lead.RunBudget(profile), ceiling=250, child_request_tokens=80)
-    assert not account.reserve_batch(("a", "b", "c"))
-    assert account.reserve_batch(("a", "b"))
-    assert not account.reserve_batch(("c",))
+    account = RunAccounting(lead.RunBudget(profile), ceiling=250, lead_tokens=25)
+
+    def reserve(*owners, remaining=2, minimum=80):
+        return account.reserve_steps(owners, remaining=remaining, factor=1, minimum=minimum)
+
+    assert not reserve("a", "b", "c")
+    assert reserve("a", "b") == {"a": 87, "b": 87}
+    assert not reserve("c")
     assert account.begin_request(owner="a", report=False)
     assert account.begin_request(owner="b", report=False)
     assert not account.begin_request(owner="b", report=False)
+    assert not reserve("c", remaining=1, minimum=2)
     account.settle("a", _reply_usage(_answer(""), 70).usage_metadata)
     account.end_request()
-    # The first receipt left 130 research tokens. The still-running peer
-    # holds 80, so another request can't start with the remaining 50.
-    assert not account.begin_request(owner="a", report=False)
+    # Unspent tokens stay with that owner until the batch releases them.
+    assert not reserve("c", remaining=1, minimum=2)
+    assert account.begin_request(owner="a", report=False)
     account.settle("b", _reply_usage(_answer(""), 25).usage_metadata)
     account.end_request()
-    assert account.begin_request(owner="a", report=False)
-    account.settle("a", _reply_usage(_answer(""), 80).usage_metadata)
+    account.settle("a", _reply_usage(_answer(""), 17).usage_metadata)
     account.end_request()
+    assert not account.begin_request(owner="a", report=False)
     account.release_batch(("a", "b"))
-    assert account.spent() == (175, 3)
-    assert not account.reserve_batch(("c",))
+    assert account.spent() == (112, 3)
+    assert reserve("c", remaining=1, minimum=1) == {"c": 63}
+    assert account.begin_request(owner="c", report=False)
+    # A timed-out summary can settle after its worker returns. Keep the
+    # reservation until that receipt and prevent any further submissions.
+    account.release_batch(("c",))
+    assert not reserve("d", remaining=1, minimum=1)
+    account.settle("c", _reply_usage(_answer(""), 10).usage_metadata)
+    account.end_request()
+    assert not account.begin_request(owner="c", report=False)
+    assert reserve("d", remaining=1, minimum=1) == {"d": 53}
     assert account.begin_request(report=True)
     account.end_request()
     account.close()
@@ -408,8 +424,8 @@ def test_actual_run_guard_stops_new_model_and_tool_calls(sandbox, monkeypatch, d
 
 def test_first_turn_can_research_and_report_reserve_uses_actual_remaining(sandbox, monkeypatch):
     profile = replace(
-        DEFAULT_BUDGET_PROFILE, run=Allocation(tokens=55_000, requests=4, seconds=160),
-        report_reserve=Allocation(tokens=32_000, requests=1, seconds=30),
+        DEFAULT_BUDGET_PROFILE, run=Allocation(tokens=160_000, requests=4, seconds=160),
+        report_reserve=Allocation(tokens=137_000, requests=1, seconds=30),
     )
     requests = []
 
@@ -441,7 +457,7 @@ def test_first_turn_can_research_and_report_reserve_uses_actual_remaining(sandbo
     assert not view.subtasks
 
 
-def test_delegation_result_is_delivered_when_child_uses_remaining_research_budget(sandbox, monkeypatch):
+def test_delegation_result_is_delivered_when_child_overruns_its_share(sandbox, monkeypatch):
     profile = replace(
         DEFAULT_BUDGET_PROFILE, run=Allocation(tokens=200, seconds=160),
         report_reserve=Allocation(tokens=80, seconds=30),
@@ -461,10 +477,97 @@ def test_delegation_result_is_delivered_when_child_uses_remaining_research_budge
     run_id = lead.start_desk_run(_playbook(_step("review")), as_of=None, budget=lead.RunBudget(profile))
     view = _await_finish(sandbox, run_id)
     assert view.report_markdown
-    assert not view.missing_steps
-    assert view.subtasks[0]["status"] == "complete"
+    assert view.status == "partial"
+    assert view.missing_steps == ("review",)
+    assert view.subtasks[0]["status"] == "partial"
+    assert view.subtasks[0]["reason"] == "Desk step exceeded its allocated tokens"
     assert view.usage["total_tokens"] == 150
     assert view.error == "Research budget reached; delivered with the protected report reserve"
+
+
+@pytest.mark.parametrize("ceiling", [1_000_000, 90_000], ids=["complete", "protected_report"])
+def test_committee_budget_funds_required_steps_before_optional_work(sandbox, monkeypatch, ceiling):
+    playbook = compile_playbook(
+        load_definition_document("builtin/investment_committee"),
+        {"target": "NVDA.US", "market": "US equities"}, "zh-CN",
+    )
+    required = tuple(step.step_id for step in playbook.steps if step.required)
+    assert len(required) == 6
+    playbook = replace(playbook, steps=(*playbook.steps, _step("optional", required=False)))
+    batches = (required[:2], required[2:4], required[4:5], required[5:])
+    lead_calls = 0
+
+    def script(messages, tools):
+        nonlocal lead_calls
+        if not messages[0]["content"].startswith("You are the lead"):
+            if _tool_message(messages) is None:
+                assert tools
+                return _reply_usage(_call("get_stock_news"), 71_000)
+            if "opening independently" in next(message["content"] for message in messages if message["role"] == "user"):
+                assert not tools
+                assert "Write your final answer" in messages[-1]["content"]
+            return _reply_usage(_answer("The role considered the available evidence."), 30_000)
+        lead_calls += 1
+        if lead_calls == 1:
+            return _reply_usage(_call("delegate", steps=["optional"]), 4_000)
+        if lead_calls == 2:
+            assert "Complete the required steps" in _tool_message(messages)
+        if 2 <= lead_calls <= 5 and tools:
+            return _reply_usage(_call("delegate", steps=list(batches[lead_calls - 2]), blind=lead_calls == 2), 4_000)
+        if ceiling == 90_000:
+            assert not tools
+            assert "protected report reserve" in _tool_message(messages)
+            return _reply_usage(_answer("## Findings\n\nThe committee could not convene."), 12_000)
+        assert lead_calls == 6
+        return _reply_usage(_answer("## Findings\n\nThe committee considered the evidence."), 12_000)
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(playbook, as_of=None, budget=lead.RunBudget(actual_token_limit=ceiling))
+    view = _await_finish(sandbox, run_id)
+    assert view.report_markdown
+    assert view.usage["actual_token_limit"] == ceiling
+    assert view.usage["unavailable_requests"] == 0
+    if ceiling == 90_000:
+        assert view.status == "partial"
+        assert set(view.missing_steps) == set(required)
+        assert view.error == "Research budget reached; delivered with the protected report reserve"
+        assert not view.subtasks
+        assert view.usage["total_tokens"] == 20_000
+    else:
+        assert view.status == "complete", view
+        assert not view.missing_steps
+        assert {child["step_id"] for child in view.subtasks} == set(required)
+        assert [child["status"] for child in view.subtasks] == ["complete"] * 6
+        shares = {child["step_id"]: child["token_budget"] for child in view.subtasks}
+        assert shares[required[4]] > shares[required[0]]
+        assert view.usage["total_tokens"] == 638_000
+
+
+def test_last_admitted_lead_turn_can_delegate_without_reopening_lead_research(sandbox, monkeypatch):
+    profile = replace(DEFAULT_BUDGET_PROFILE, report_reserve=Allocation(tokens=10_000))
+
+    def script(messages, tools):
+        if not messages[0]["content"].startswith("You are the lead"):
+            return _answer("The chair made a decision.")
+        if _tool_message(messages) is None:
+            return _reply_usage(LLMResponse(tool_calls=[
+                ToolCallRequest("chair_at_boundary", "delegate", {"steps": ["chair"]}),
+                ToolCallRequest("news_at_boundary", "get_stock_news", {}),
+            ]), 16_000)
+        assert not tools
+        return _answer("## Findings\n\nThe chair delivered a decision.")
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(
+        _playbook(replace(_step("chair"), role_id="builtin/chair_decision")),
+        as_of=None, budget=lead.RunBudget(profile, actual_token_limit=100_000),
+    )
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "complete", view
+    assert not view.missing_steps
+    assert view.subtasks[0]["status"] == "complete"
+    assert not any(record.source == "get_stock_news" for record in view.evidence)
+    assert view.usage["total_tokens"] == 16_040
 
 
 def test_mode_limits_child_tools_skills_and_compute(sandbox, monkeypatch):
