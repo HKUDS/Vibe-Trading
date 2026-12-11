@@ -1,11 +1,13 @@
-# Fill with the operator-verified tariff for the exact configured provider/model
-# before releasing a confirmed wave. Values are in USD per million tokens.
-# providers:
-#   provider-id:
-#     model-id:
-#       input: "..."
-#       cache_read: "..."
-#       cache_write: "..."  # required when provider usage includes cache creation
-#       output: "..."
-currency: USD
-providers: {}
+# Tariff for the provider/model the comparison runs on, per million tokens.
+# Source: Volcengine Ark model page for deepseek-v4-1-flash (peak hours,
+# retrieved 2026-12-11): input 2, cache hit 0.04, output 8 CNY. The page names
+# model id deepseek-v4-1-flash-260910; the configured endpoint is -261017, so the
+# exact version's tariff is unverified. Both arms run the same model at the same
+# rates, so the gate's cost ratio does not depend on the absolute figures.
+currency: CNY
+providers:
+  custom:
+    deepseek-v4-1-flash-261017:
+      input: "2"
+      cache_read: "0.04"
+      output: "8"

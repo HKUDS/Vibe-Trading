@@ -15,11 +15,11 @@ import pytest
 from src.agent.tools import ToolRegistry
 from src.config.accessor import get_env_config
 from src.desk.compute import _execute
-from src.desk.contracts import Allocation, EvidenceKind, EvidenceRecord
+from src.desk.contracts import Allocation, ArtifactRef, EvidenceKind, EvidenceProjection, EvidenceRecord
 from src.desk.definitions import load_definition
 from src.desk.ledger import FileEvidenceLedger, evidence_content_hash
 from src.desk.nodes import CitedText, ModelResponse
-from src.desk.runner import run_desk
+from src.desk.runner import _checked, run_desk
 from src.product.tool_policy import ToolPolicy
 from src.swarm.models import RunStatus
 from src.tools.backtest_tool import BacktestTool
@@ -162,6 +162,33 @@ def test_report_rejects_backtest_with_only_observation_citation(isolated, comput
     assert "已回测" not in run.final_report
     assert "Report synthesis was unavailable" in run.final_report
     assert "Requested calculation did not produce an execution receipt" in run.final_report
+
+
+@pytest.mark.parametrize(("kind", "has_receipt"), [
+    pytest.param(EvidenceKind.OBSERVATION, True, id="observation-with-receipt"),
+    pytest.param(EvidenceKind.COMPUTATION, False, id="computation-without-receipt"),
+])
+def test_report_rejects_matching_backtest_metrics_without_executed_computation(kind, has_receipt):
+    """Require both a computation record and a receipt to ground a backtest number."""
+    receipt = None
+    if has_receipt:
+        receipt = ArtifactRef(
+            node_id="analyst", port="execution_receipt", locator="receipt.json",
+            schema="compute_receipt/v1", revision=1, content_hash="fixture-receipt",
+        )
+    record = EvidenceRecord(
+        evidence_id="backtest-metrics", kind=kind, subject=SYMBOL, source="backtest",
+        locator="fixture:metrics", value={"trade_count": 17}, retrieved_at=AS_OF,
+        visibility={"editor"}, content_hash="", execution_receipt=receipt,
+    )
+    # Exercise the report check directly because the ledger filters receiptless computations.
+    projection = EvidenceProjection(
+        snapshot_id="fixture", version=1, as_of=AS_OF, projection_hash="", records=(record,),
+    )
+    report = CitedText(text="Backtest trade count: 17.", evidence_ids=(record.evidence_id,))
+
+    with pytest.raises(ValueError, match="Backtest numbers must match cited, executed computation metrics"):
+        _checked(report, projection)
 
 
 def test_live_research_reports_unroutable_needs_and_replays_quantlib(isolated, compute_registry, monkeypatch):
