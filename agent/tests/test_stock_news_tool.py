@@ -189,6 +189,17 @@ class TestExecuteSuccess:
         assert out["source"] == "yahoo"
         assert out["data"]["articles"][0]["title"] == "Apple unveils new products"
 
+    def test_dotted_us_share_classes_keep_their_class_on_yahoo(self) -> None:
+        """#2560: BRK.A.US and BRK.B.US are two listings, never one ``BRK`` query."""
+        cases = {"BRK.A.US": "BRK-A", "BRK.B.US": "BRK-B", "BRK-B.US": "BRK-B", "BF.B.US": "BF-B"}
+        for code, ticker in cases.items():
+            with patch.object(yahoo_client, "search_news", return_value=[]) as srch:
+                out = json.loads(StockNewsTool().execute(code=code))
+            srch.assert_called_once_with(ticker, 20)
+            assert out["ok"] is True
+            assert out["market"] == "us"
+            assert out["data"]["code"] == code
+
     def test_yahoo_empty_news_returns_empty_articles(self) -> None:
         with patch.object(yahoo_client, "search_news", return_value=[]):
             out = json.loads(StockNewsTool().execute(code="AAPL.US"))
