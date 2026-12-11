@@ -438,3 +438,69 @@ def test_only_dates_nobody_traded_are_dropped():
     ]
     stale = prepared["GGAL.BA"].loc["2024-06-24"]
     assert not engine.can_execute("GGAL.BA", 1, stale)  # zero volume: not executable
+
+
+def _ratio_change_run(frame, run_dir):
+    """Hold AAPL.BA across the declared 10->20 change; return the run's artifacts."""
+    instrument = {
+        **CEDEAR,
+        "ratio_history": [
+            RATIO[0], {**RATIO[1], "price_series": "unadjusted"},
+        ],
+    }
+    engine = _engine({"AAPL.BA": instrument}, initial_cash=1_000_000)
+
+    class Loader:
+        def fetch(self, *args, **kwargs):
+            return {"AAPL.BA": frame.copy()}
+
+    class Signal:
+        def generate(self, data_map):
+            return {"AAPL.BA": pd.Series(0.95, index=data_map["AAPL.BA"].index)}
+
+    run_dir.mkdir()
+    engine.run_backtest(
+        {
+            "codes": ["AAPL.BA"],
+            "start_date": str(frame.index[0].date()),
+            "end_date": str(frame.index[-1].date()),
+            "initial_cash": 1_000_000,
+            "position_adjustment": "hold",
+            "source": "local",
+        },
+        Loader(),
+        Signal(),
+        run_dir,
+    )
+    artifacts = run_dir / "artifacts"
+    exported = pd.read_csv(artifacts / "ohlcv_AAPL.BA.csv", index_col=0, parse_dates=True)
+    exported.attrs["quote_currency"] = "ARS"
+    return (
+        exported,
+        pd.read_csv(artifacts / "equity.csv"),
+        pd.read_csv(artifacts / "cash_ledger.csv"),
+    )
+
+
+def test_exported_cedear_prices_replay_like_the_source_quotes(tmp_path):
+    """#2538: the exported bars are the quotes a replay prepares again.
+
+    Exporting the restated bars made a full replay fail the ratio check and
+    let a trial ending before the change size trades on the later basis.
+    """
+    days = pd.bdate_range("2024-01-19", "2024-01-30")
+    quotes = _bars(days, [25_000.0] * 3 + [12_500.0] * (len(days) - 3))
+
+    exported, equity, ledger = _ratio_change_run(quotes, tmp_path / "baseline")
+    pd.testing.assert_frame_equal(exported, quotes, check_freq=False, check_names=False)
+
+    _, replay_equity, replay_ledger = _ratio_change_run(exported, tmp_path / "replay")
+    pd.testing.assert_frame_equal(replay_equity, equity)
+    pd.testing.assert_frame_equal(replay_ledger, ledger)
+
+    before_change = days < pd.Timestamp("2024-01-24")
+    _, fresh_equity, fresh_ledger = _ratio_change_run(quotes[before_change], tmp_path / "fresh")
+    _, trial_equity, trial_ledger = _ratio_change_run(exported[before_change], tmp_path / "trial")
+    pd.testing.assert_frame_equal(trial_equity, fresh_equity)
+    pd.testing.assert_frame_equal(trial_ledger, fresh_ledger)
+    assert fresh_ledger["qty"].iloc[0] == 38  # nominal certificates at ARS 25,000

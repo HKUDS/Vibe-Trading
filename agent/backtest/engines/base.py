@@ -1027,6 +1027,11 @@ class BaseEngine(ABC):
         if not config.get("frozen_data_manifest"):
             data_map = _maybe_enrich_fundamentals(data_map, config)
             data_map = _maybe_enrich_events(data_map, config)
+        # The run exports what it was given, not its market's restatement of
+        # it: Research Lab freezes the export as a replay's input and the
+        # replay prepares it again, so a restated export (a CEDEAR ratio
+        # change) was restated twice or sized on a later unit basis (#2538).
+        source_map = data_map
         data_map = self.prepare_market_data(data_map)
 
         # 2. Generate signals
@@ -1279,7 +1284,7 @@ class BaseEngine(ABC):
 
         # 8. Artifacts
         self._write_artifacts(
-            run_dir, data_map, dates, equity_series, bench_equity, bench_ret,
+            run_dir, source_map, dates, equity_series, bench_equity, bench_ret,
             target_pos, m, valid_codes,
         )
 
@@ -1297,7 +1302,7 @@ class BaseEngine(ABC):
         from backtest.frozen import serialize_calendar_timezone
         zones = {
             f"artifacts/ohlcv_{code}.csv": frame.index.tz
-            for code, frame in data_map.items() if frame.index.tz is not None
+            for code, frame in source_map.items() if frame.index.tz is not None
         }
         if dates.tz is not None:
             zones["artifacts/equity.csv"] = dates.tz
@@ -2461,7 +2466,20 @@ class BaseEngine(ABC):
         metrics: dict,
         codes: List[str],
     ) -> None:
-        """Write CSV artifacts compatible with daily_portfolio format."""
+        """Write CSV artifacts compatible with daily_portfolio format.
+
+        Args:
+            run_dir: Run directory; files go under ``artifacts/``.
+            data_map: Bars as loaded, before ``prepare_market_data``; each is
+                written as ``ohlcv_<code>.csv``, the input a frozen replay reads.
+            dates: Evaluated bar index.
+            equity_series: Account equity on ``dates``.
+            bench_equity: Benchmark equity on ``dates``.
+            bench_ret: Benchmark per-bar returns.
+            target_pos: Target weights per bar and symbol.
+            metrics: Run metrics.
+            codes: Traded symbols.
+        """
         out = run_dir / "artifacts"
         out.mkdir(parents=True, exist_ok=True)
 
