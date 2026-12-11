@@ -304,6 +304,45 @@ class TestContextCollapse:
 
         assert messages[1]["content"] == handoff
 
+    def test_preserves_the_handoff_layer_three_writes(self, tmp_path: Path) -> None:
+        """Layer 2 must recognise the heading layer 3 actually emits (#2558)."""
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        from src.agent.runtime import AgentRuntime
+        from src.agent.tools import ToolRegistry
+        from src.kernel.contracts import LLMResponse
+        from tests.recording_helpers import recorder_at
+
+        fields = "ARTIFACT runs/r7/metrics.csv | units: USD thousands | period FY2025Q3"
+        summary = "a" * 3000 + fields + "b" * 3000
+        llm = SimpleNamespace(
+            model_name="offline-test",
+            chat=Mock(return_value=LLMResponse(content=summary)),
+            stream_chat=Mock(),
+        )
+        agent = AgentRuntime(
+            registry=ToolRegistry(policy=ToolPolicy.from_config(get_env_config())), llm=llm,
+        )
+        agent.memory.run_dir = str(tmp_path)
+        messages = [{"role": "system", "content": "sys"}]
+        messages.extend({"role": "user", "content": f"turn {i} " + "x" * 30_000} for i in range(4))
+        trace = recorder_at(tmp_path)
+        try:
+            agent._context_compactor.auto_compact(messages, tmp_path, trace, iteration=1)
+        finally:
+            trace.close()
+        handoff = next(m["content"] for m in messages if fields in str(m.get("content")))
+        messages.extend(
+            {"role": "user", "content": f"later {i} " + ("z" * (COLLAPSE_TEXT_MIN + 500))}
+            for i in range(COLLAPSE_PRESERVE_RECENT + 2)
+        )
+
+        _context_collapse(messages)
+
+        assert any(m.get("content") == handoff for m in messages)
+        assert "collapsed" in messages[-COLLAPSE_PRESERVE_RECENT - 1]["content"]
+
 
 # ---------------------------------------------------------------------------
 # _fix_tool_pairs

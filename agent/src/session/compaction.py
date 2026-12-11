@@ -15,8 +15,8 @@ from src.session.context_budget import (
     estimate_tokens, parse_context_limit, resolve_window,
 )
 from src.session.compaction_ops import (
-    _context_collapse, _fix_tool_pairs, _microcompact, _summary_chunks,
-    _tail_cut_index, _FOCUS_SECTION,
+    HANDOFF_SUMMARY_HEADING, _context_collapse, _fix_tool_pairs, _microcompact,
+    _summary_chunks, _tail_cut_index, _FOCUS_SECTION,
     _ITERATIVE_UPDATE_PROMPT, _STRUCTURED_SUMMARY_PROMPT,
 )
 from src.session.request import SummaryUnavailable, request_summary
@@ -398,7 +398,7 @@ class ContextCompactor:
         self.emit(vocabulary.ITEM_DELTA, {"kind": vocabulary.CONTEXT_COMPACTED, "tokens_before": tokens_before, "summary": summary[:200]})
 
         state_summary = self.state_summary()
-        compressed = f"[Conversation compressed — handoff summary]\n\n{summary}"
+        compressed = f"{HANDOFF_SUMMARY_HEADING}\n\n{summary}"
         if verification_ledger:
             compressed += (
                 "\n\n[Verified tool results from the compressed turns - do NOT "
