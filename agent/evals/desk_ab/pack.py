@@ -6,8 +6,9 @@ from datetime import date, datetime, time, timedelta, timezone
 from hashlib import sha256
 from zoneinfo import ZoneInfo
 
-from src.tools._sec_filing_text import _MAX_EXCERPTS, extract_excerpts, item_number
+from src.config.limits import TOOL_RESULT_LIMIT
 from src.tools._result_paging import fit_records
+from src.tools._sec_filing_text import _MAX_EXCERPTS, extract_excerpts, item_number
 
 from .snapshot import _decimal, _digest, _time
 
@@ -16,6 +17,8 @@ _HOUR = timedelta(hours=1)
 _DAY = timedelta(days=1)
 _EASTERN = ZoneInfo("America/New_York")
 _CITATION_FIELDS = ("form", "filing_date", "available_at", "accession_number", "document_url")
+# Reserve space for tool delivery metadata such as the Desk evidence marker.
+_PRICE_PAGE_LIMIT = TOOL_RESULT_LIMIT - 128
 
 
 def _midnight(day):
@@ -214,11 +217,8 @@ def _price_slice(book, args):
         raise ValueError("invalid market date window")
     cap = _nonnegative_int(args.get("max_rows", DEFAULT_MAX_ROWS))
     offset = _nonnegative_int(args.get("offset", 0))
-    query = {
-        "sha256": _digest({key: value for key, value in args.items() if key != "offset"}),
-        "symbols": codes, "interval": interval,
-    }
-    provenance, windows, selected = {}, {}, []
+    query_args = {key: value for key, value in args.items() if key != "offset"}
+    provenance, windows, recent, history = {}, {}, [], []
     for code in codes:
         entry = book.get(code, {}).get(interval)
         if entry is None:
@@ -234,7 +234,23 @@ def _price_slice(book, args):
             raise ValueError(f"{code} {interval}: source or adjustment outside frozen pack")
         provenance[code] = meta
         windows[code] = {"start_date": start_in_pack, "end_date": end_in_pack}
-        selected.extend((code, row) for row in entry["rows"] if start_in_pack <= row["trade_date"][:10] <= end_in_pack)
+        rows = [(code, row) for row in entry["rows"] if start_in_pack <= row["trade_date"][:10] <= end_in_pack]
+        if len(codes) > 1:
+            # Deliver the latest pair for each listing before the older history.
+            recent.extend(rows[-2:])
+            rows = rows[:-2]
+        history.extend(rows)
+
+    if len(codes) > 1:
+        # Distinguish these offsets from the original symbol-major stream.
+        query_args["order"] = "recent_then_history"
+    query = {"sha256": _digest(query_args), "symbols": codes, "interval": interval}
+    page_cap = cap or None
+    if offset < len(recent):
+        # Each page must flatten in query symbol order for Desk compute to map
+        # rows to stable offsets, including when callers request overlapping pages.
+        remaining = len(recent) - offset
+        page_cap = min(cap, remaining) if cap else remaining
 
     def build(page, paging):
         result = {code: [] for code in codes}
@@ -242,7 +258,7 @@ def _price_slice(book, args):
             result[code].append(row)
         return {**result, "_provenance": provenance, "_coverage": windows, "_paging": paging, "_query": query}
 
-    return json.loads(fit_records(selected, offset, build, max_records=cap or None))
+    return json.loads(fit_records(recent + history, offset, build, limit=_PRICE_PAGE_LIMIT, max_records=page_cap))
 
 
 def _nonnegative_int(value):

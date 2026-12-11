@@ -201,15 +201,17 @@ class _ReplayTool(BaseTool):
                 properties = {key: value for key, value in original.parameters["properties"].items()
                               if key not in {"run_dir", "export_csv", "max_rows"}}
                 properties["max_rows"] = {
-                    "type": "integer", "description": "Page row cap. Zero uses the full tool message budget.",
+                    "type": "integer", "description": "Page row cap. Use zero for the largest available page.",
                 }
                 properties["offset"] = {
-                    "type": "integer", "description": "Pass _paging.next_offset to continue the same frozen query.",
+                    "type": "integer", "description": "Repeat the query with only offset changed to _paging.next_offset.",
                 }
                 self.parameters = {**original.parameters, "properties": properties}
                 self.description = (
-                    "Slice frozen OHLCV. Use max_rows=0 for the largest replay pages. Windows by symbol and interval: " + _json(windows)
-                    + ". Read _paging.next_offset to continue. Results are returned inline."
+                    "Slice frozen OHLCV. A multi-symbol query returns each symbol's latest pair of bars before older "
+                    "history. Use 1D for daily closes and max_rows=0 for the largest pages. When _paging.complete is "
+                    "false, repeat the query with _paging.next_offset to read the remaining rows. "
+                    "Windows by symbol and interval: " + _json(windows)
                 )
             elif self.name == "get_sec_filings":
                 self.description = (
