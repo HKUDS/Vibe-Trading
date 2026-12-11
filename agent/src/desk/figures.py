@@ -80,6 +80,7 @@ _PATH_KEY = r"[^.\[\]\s]+"
 _PATH_INDEX = r'\[(?:\d+|"(?:[^"\\\]]|\\.)*")\]'
 _FIELD_PATH = re.compile(rf"(?:{_PATH_KEY}|{_PATH_INDEX})(?:{_PATH_INDEX})*(?:\.{_PATH_KEY}(?:{_PATH_INDEX})*)*")
 _PATH_TOKEN = re.compile(rf"({_PATH_INDEX})|({_PATH_KEY})")
+_MISSING = object()
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +163,37 @@ def _exact_path(path: str) -> tuple[str | int, ...]:
         return tuple(json.loads(index[1:-1]) if index else key for index, key in _PATH_TOKEN.findall(path))
     except ValueError:
         return ()
+
+
+def _path_candidates(value: object, parts: tuple) -> Iterator[tuple]:
+    if not parts:
+        yield ()
+        return
+    first = parts[0]
+    if isinstance(value, (list, tuple)) and isinstance(first, int) and 0 <= first < len(value):
+        for tail in _path_candidates(value[first], parts[1:]):
+            yield first, *tail
+    if not isinstance(value, Mapping):
+        return
+    keys = []
+    for index, part in enumerate(parts, 1):
+        if not isinstance(part, str) or part.startswith("_"):
+            break
+        keys.append(part)
+        key = ".".join(keys)
+        if key in value:
+            for tail in _path_candidates(value[key], parts[index:]):
+                yield key, *tail
+
+
+def _record_path(value: object, text: str) -> tuple:
+    """Resolve a field path, accepting dotted keys only when unambiguous."""
+    path = _exact_path(text)
+    if not path or _value_at(value, path, missing=_MISSING) is not _MISSING:
+        return path
+    alternatives = _path_candidates(value, path)
+    first = next(alternatives, None)
+    return first if first is not None and next(alternatives, None) is None else path
 
 
 def _unit(value: str | None) -> str | None:
@@ -276,6 +308,9 @@ def _evidence_figure(
                 subject = _subject_name(key) or subject
             elif key in _EXCLUDED_METADATA:
                 return None
+            units = value.get("_units")
+            if isinstance(units, Mapping) and isinstance(field_unit := units.get(key), str):
+                unit = field_unit
             entry = provenance.get(key) if isinstance(provenance, Mapping) else None
             if isinstance(entry, Mapping):
                 unit = entry.get("quote_currency") or unit
@@ -305,7 +340,10 @@ def _matching_evidence(text: str, figure: _Figure, evidence: _EvidenceFigure) ->
     symbols = list(_CANONICAL_SYMBOL_RE.finditer(preceding))
     before = list(_ISO_DATE.finditer(preceding))
     after = _ISO_DATE.search(following) if re.match(r"\s+(?:on|at|as of)\b", following, re.I) else None
-    observed_on = _observed_date(after[0] if after else before[-1][0] if before else None)
+    # A price described as the starting point of a move can precede the
+    # date attached to the destination price earlier in the clause.
+    prior_date = before[-1][0] if before and not re.search(r"\bfrom\s+$", preceding, re.I) else None
+    observed_on = _observed_date(after[0] if after else prior_date)
     return (
         (not symbols or evidence.subject == symbols[-1][0].upper())
         and (observed_on is None or evidence.observed_on == observed_on)
@@ -314,14 +352,14 @@ def _matching_evidence(text: str, figure: _Figure, evidence: _EvidenceFigure) ->
     )
 
 
-def _value_at(value: object, path: tuple[str | int, ...]) -> object:
+def _value_at(value: object, path: tuple[str | int, ...], *, missing: object = None) -> object:
     for key in path:
         if isinstance(value, Mapping) and isinstance(key, str) and not key.startswith("_"):
-            value = value.get(key)
+            value = value.get(key, missing)
         elif isinstance(value, (tuple, list)) and isinstance(key, int) and 0 <= key < len(value):
             value = value[key]
         else:
-            return None
+            return missing
     return value
 
 

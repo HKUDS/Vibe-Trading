@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import date, timedelta
+
 from functools import partial
 from threading import Barrier, Event
 from time import monotonic, sleep
@@ -21,8 +21,11 @@ from src.desk.lead_budget import DeskModel, RunAccounting
 from src.desk.playbook import Playbook, PlaybookStep, compile_playbook
 from src.kernel.contracts import LLMResponse, ToolCallRequest
 from src.providers.settings import ModelOptions, ProviderConfig
+from src.swarm.models import RunStatus
 from src.swarm.store import SwarmStore
 from src.tools.read_file_tool import ReadFileTool
+
+_BUILD_DESK_REGISTRY = lead._build_desk_registry
 
 _USAGE = {"input_tokens": 13, "output_tokens": 7, "total_tokens": 20}
 _AS_OF = "2026-10-06T20:00:00+00:00"
@@ -70,7 +73,7 @@ def sandbox(tmp_path, monkeypatch):
         registry.register(ReadFileTool(roots=policy.file_roots))
         return registry
 
-    monkeypatch.setattr(lead, "build_swarm_registry", registry)
+    monkeypatch.setattr(lead, "_build_desk_registry", registry)
     return store
 
 
@@ -93,7 +96,8 @@ def _await_finish(store, run_id):
     deadline = monotonic() + 12
     while monotonic() < deadline:
         events = store.read_events(run_id)
-        if events and events[-1].type == "desk.finished":
+        if (events and events[-1].type == "desk.finished"
+                and store.load_run(run_id).status not in {RunStatus.pending, RunStatus.running}):
             return lead.read_desk_run(run_id)
         sleep(0.02)
     pytest.fail(f"Desk run {run_id} did not finish")
@@ -276,25 +280,30 @@ def test_delegation_budget_exhaustion_returns_partial_child_after_one_text_only_
     assert not any(entry.source == "read_file" for entry in view.evidence)
 
 
-def test_run_guard_charges_all_settlements_and_fails_closed_on_unknown_usage():
+def _admit(account, owner="lead", *, input_tokens=1, output_tokens=100_000, report=False):
+    return account.begin_request(
+        owner=owner, input_tokens=input_tokens, output_tokens=output_tokens, report=report,
+    )
+
+
+def test_run_guard_charges_each_receipt_once_and_fails_closed_on_unknown_usage():
     profile = replace(DEFAULT_BUDGET_PROFILE, report_reserve=Allocation(tokens=5_000))
     account = RunAccounting(lead.RunBudget(profile, actual_token_limit=10_000), ceiling=20_000)
-    assert account.begin_request(report=False)
-    assert account.begin_request(report=False)
-    account.settle("lead", _reply_usage(_answer(""), 6_000).usage_metadata)
-    account.end_request()
+    regular = _admit(account)
+    assert regular.output_tokens == 4_999
+    assert not _admit(account)
+    actual = _reply_usage(_answer(""), 5_000).usage_metadata
+    assert account.settle(regular, actual)["charged_tokens"] == 5_000
+    assert account.settle(regular, actual) == {}
     assert account.phase() == "report"
-    assert not account.begin_request(report=False)
-    account.settle("child", None, no_response=True)
-    assert account.phase() == "report"
-    account.settle("lead", None)
+    assert not _admit(account)
+    report = _admit(account, report=True)
+    assert report.output_tokens == 4_999
+    account.settle(report, None)
     assert account.usage()["unavailable_requests"] == 1
     assert account.phase() == "stopped"
-    assert not account.begin_request(report=True)
-    account.settle("another-child", _reply_usage(_answer(""), 500).usage_metadata)
-    account.end_request()
-    account.close()
-    assert account.usage()["total_tokens"] == 6_500
+    assert not _admit(account, report=True)
+    assert account.spent() == (5_000, 2)
 
 
 def test_child_reservations_admit_batch_atomically_and_hold_inflight_capacity():
@@ -307,34 +316,29 @@ def test_child_reservations_admit_batch_atomically_and_hold_inflight_capacity():
     assert not reserve("a", "b", "c")
     assert reserve("a", "b") == {"a": 87, "b": 87}
     assert not reserve("c")
-    assert account.begin_request(owner="a", report=False)
-    assert account.begin_request(owner="b", report=False)
-    assert not account.begin_request(owner="b", report=False)
+    first = _admit(account, "a")
+    second = _admit(account, "b")
+    assert first.output_tokens == second.output_tokens == 86
+    assert not _admit(account, "b")
     assert not reserve("c", remaining=1, minimum=2)
-    account.settle("a", _reply_usage(_answer(""), 70).usage_metadata)
-    account.end_request()
-    # Unspent tokens stay with that owner until the batch releases them.
+    account.settle(first, _reply_usage(_answer(""), 70).usage_metadata)
     assert not reserve("c", remaining=1, minimum=2)
-    assert account.begin_request(owner="a", report=False)
-    account.settle("b", _reply_usage(_answer(""), 25).usage_metadata)
-    account.end_request()
-    account.settle("a", _reply_usage(_answer(""), 17).usage_metadata)
-    account.end_request()
-    assert not account.begin_request(owner="a", report=False)
+    third = _admit(account, "a")
+    assert third.output_tokens == 16
+    account.settle(second, _reply_usage(_answer(""), 25).usage_metadata)
+    account.settle(third, _reply_usage(_answer(""), 17).usage_metadata)
+    assert not _admit(account, "a")
     account.release_batch(("a", "b"))
     assert account.spent() == (112, 3)
     assert reserve("c", remaining=1, minimum=1) == {"c": 63}
-    assert account.begin_request(owner="c", report=False)
-    # A timed-out summary can settle after its worker returns. Keep the
-    # reservation until that receipt and prevent any further submissions.
+    fourth = _admit(account, "c")
     account.release_batch(("c",))
     assert not reserve("d", remaining=1, minimum=1)
-    account.settle("c", _reply_usage(_answer(""), 10).usage_metadata)
-    account.end_request()
-    assert not account.begin_request(owner="c", report=False)
+    account.settle(fourth, _reply_usage(_answer(""), 10).usage_metadata)
+    assert not _admit(account, "c")
     assert reserve("d", remaining=1, minimum=1) == {"d": 53}
-    assert account.begin_request(report=True)
-    account.end_request()
+    report = _admit(account, report=True)
+    account.settle(report, None, no_response=True)
     account.close()
 
 
@@ -360,9 +364,10 @@ def test_read_evidence_shares_only_granted_references_and_records_delivered_fiel
     result = read.execute(ids=[public], fields=["series[1]", "missing"])
     assert json.loads(result)["evidence"] == {public: {"series[1]": 22}}
     assert not capture.presentations
-    capture.record_presentation("child", [{"role": "tool", "content": '{"_result_file":"ref"}'}])
-    assert capture.presentations["child"] == {}
-    capture.record_presentation("child", [{"role": "tool", "content": result}])
+    assert capture.request_presentation("child", [{"role": "tool", "content": '{"_result_file":"ref"}'}]) == {}
+    snapshot = capture.request_presentation("child", [{"role": "tool", "content": result}])
+    assert not capture.presentations
+    capture.record_presentation("child", snapshot)
     assert capture.presentations["child"] == {public: {("series", 1)}}
 
     lead_read = _ReadEvidenceTool("lead", capture, lambda: False)
@@ -373,9 +378,10 @@ def test_read_evidence_shares_only_granted_references_and_records_delivered_fiel
     assert page["evidence"][sealed] + tail["evidence"][sealed] == "sealed " * 2_000
 
 
-def test_long_input_reaches_provider_under_actual_budget(sandbox, monkeypatch):
+@pytest.mark.parametrize("run_tokens", [1_000, 50_000])
+def test_long_input_is_submitted_only_when_the_estimate_fits(sandbox, monkeypatch, run_tokens):
     profile = replace(
-        DEFAULT_BUDGET_PROFILE, run=Allocation(tokens=1_000, seconds=160),
+        DEFAULT_BUDGET_PROFILE, run=Allocation(tokens=run_tokens, seconds=160),
         report_reserve=Allocation(tokens=100, seconds=30),
     )
     requests = []
@@ -391,23 +397,28 @@ def test_long_input_reaches_provider_under_actual_budget(sandbox, monkeypatch):
     playbook = replace(_playbook(), goal="long topic " * 1_000)
     run_id = lead.start_desk_run(playbook, as_of=None, budget=lead.RunBudget(profile))
     view = _await_finish(sandbox, run_id)
-    assert view.status == "complete", view
-    assert view.usage["stop_reason"] is None
-    assert view.usage["total_tokens"] == 20
+    if run_tokens == 1_000:
+        assert view.status == "failed", view
+        assert not requests and view.usage["requests"] == 0
+        assert "input or slot does not fit" in view.error
+    else:
+        assert view.status == "complete", view
+        assert view.usage["stop_reason"] is None
+        assert view.usage["total_tokens"] == 20
 
 
-@pytest.mark.parametrize("defined,cap", [(100, 500), (500, 100)])
-def test_actual_run_guard_stops_new_model_and_tool_calls(sandbox, monkeypatch, defined, cap):
+@pytest.mark.parametrize("defined,cap", [(20_000, 50_000), (50_000, 20_000)])
+def test_bad_provider_receipt_stops_new_model_and_tool_calls(sandbox, monkeypatch, defined, cap):
     profile = replace(
         DEFAULT_BUDGET_PROFILE, run=Allocation(tokens=defined, seconds=160),
-        report_reserve=Allocation(tokens=20, seconds=30),
+        report_reserve=Allocation(tokens=3_000, seconds=30),
     )
     requests = []
 
     def script(messages, tools):
         requests.append(tools)
         assert len(requests) == 1 and tools
-        return _reply_usage(_call("delegate", steps=["review"]), 101)
+        return _reply_usage(_call("delegate", steps=["review"]), 20_001)
 
     _provider(monkeypatch, script)
     run_id = lead.start_desk_run(
@@ -417,71 +428,61 @@ def test_actual_run_guard_stops_new_model_and_tool_calls(sandbox, monkeypatch, d
     assert view.status == "failed", view
     assert len(requests) == 1
     assert not view.subtasks
-    assert view.usage["total_tokens"] == 101
-    assert view.usage["actual_token_limit"] == 100
+    assert view.usage["total_tokens"] == 20_001
+    assert view.usage["actual_token_limit"] == 20_000
     assert view.usage["stop_reason"] == "Desk run reached the actual token limit"
 
 
-def test_first_turn_can_research_and_report_reserve_uses_actual_remaining(sandbox, monkeypatch):
+@pytest.mark.parametrize("requests", [1, 2])
+def test_whole_run_request_limit_preserves_a_single_report_slot(sandbox, monkeypatch, requests):
     profile = replace(
-        DEFAULT_BUDGET_PROFILE, run=Allocation(tokens=160_000, requests=4, seconds=160),
-        report_reserve=Allocation(tokens=137_000, requests=1, seconds=30),
+        DEFAULT_BUDGET_PROFILE, run=Allocation(tokens=160_000, requests=requests, seconds=160),
+        report_reserve=Allocation(tokens=20_000, requests=1, seconds=30),
     )
-    requests = []
+    schemas = []
 
     def script(messages, tools):
-        requests.append(tools)
-        if len(requests) == 1:
-            assert {"delegate", "get_stock_news"} <= {schema["function"]["name"] for schema in tools}
-            assert "Use delegate to complete all required steps" in messages[0]["content"]
-            return _reply_usage(_call("get_stock_news"), 22_999)
-        if len(requests) == 2:
-            # The first receipt leaves the run just above the report reserve.
-            assert tools
-            assert "Wrap up outstanding work" in messages[-1]["content"]
-            assert "[E1]" in _tool_message(messages)
-            return _reply_usage(_call("delegate", steps=["review"]), 2)
-        assert len(requests) == 3 and not tools
+        schemas.append(tools)
+        if tools:
+            assert requests == 2 and len(schemas) == 1
+            return _call("delegate", steps=["review"])
         assert "Write the final Markdown report" in messages[-1]["content"]
-        assert any("[E1]" in message["content"] for message in messages if message.get("role") == "tool")
+        assert "Use plain prose with no tool calls" in messages[0]["content"]
+        assert "Start by assigning" not in messages[0]["content"]
+        assert any(message["content"] == "Research an observation." for message in messages[1:])
         return _answer("## Evidence gaps\n\nThe required review could not run.")
 
     _provider(monkeypatch, script)
     run_id = lead.start_desk_run(_playbook(_step("review")), as_of=None, budget=lead.RunBudget(profile))
     view = _await_finish(sandbox, run_id)
     assert view.status == "partial", view
-    assert view.report_markdown and "required review could not run" in view.report_markdown
-    assert view.usage["total_tokens"] == 23_021
-    assert view.error == "Research budget reached; delivered with the protected report reserve"
+    assert "required review could not run" in view.report_markdown
+    assert view.usage["total_tokens"] == requests * 20
+    assert view.usage["requests"] == requests
+    assert schemas[-1] == []
     assert view.missing_steps == ("review",)
     assert not view.subtasks
 
 
-def test_delegation_result_is_delivered_when_child_overruns_its_share(sandbox, monkeypatch):
+def test_lead_input_not_fitting_research_switches_to_report_without_submitting_research(sandbox, monkeypatch):
     profile = replace(
-        DEFAULT_BUDGET_PROFILE, run=Allocation(tokens=200, seconds=160),
-        report_reserve=Allocation(tokens=80, seconds=30),
+        DEFAULT_BUDGET_PROFILE, run=Allocation(tokens=11_000, seconds=160),
+        report_reserve=Allocation(tokens=10_000, seconds=30),
     )
 
     def script(messages, tools):
-        if not messages[0]["content"].startswith("You are the lead"):
-            return _reply_usage(_answer("The delegated finding."), 110)
-        if result := _tool_message(messages):
-            assert "The delegated finding." in result
-            assert not tools
-            return _answer("## Findings\n\nThe step delivered its finding.")
-        assert tools
-        return _call("delegate", steps=["review"])
+        assert not tools
+        assert "long topic" in messages[-2]["content"]
+        assert "Write the final Markdown report" in messages[-1]["content"]
+        return _answer("## Findings\n\nThe desk could prepare a report.")
 
     _provider(monkeypatch, script)
-    run_id = lead.start_desk_run(_playbook(_step("review")), as_of=None, budget=lead.RunBudget(profile))
+    playbook = replace(_playbook(), goal="long topic " * 1_000)
+    run_id = lead.start_desk_run(playbook, as_of=None, budget=lead.RunBudget(profile))
     view = _await_finish(sandbox, run_id)
-    assert view.report_markdown
-    assert view.status == "partial"
-    assert view.missing_steps == ("review",)
-    assert view.subtasks[0]["status"] == "partial"
-    assert view.subtasks[0]["reason"] == "Desk step exceeded its allocated tokens"
-    assert view.usage["total_tokens"] == 150
+    assert view.status == "partial", view
+    assert view.usage["requests"] == 1
+    assert next(iter(view.usage["request_ledger"].values()))["phase"] == "report"
     assert view.error == "Research budget reached; delivered with the protected report reserve"
 
 
@@ -502,11 +503,8 @@ def test_committee_budget_funds_required_steps_before_optional_work(sandbox, mon
         if not messages[0]["content"].startswith("You are the lead"):
             if _tool_message(messages) is None:
                 assert tools
-                return _reply_usage(_call("get_stock_news"), 71_000)
-            if "opening independently" in next(message["content"] for message in messages if message["role"] == "user"):
-                assert not tools
-                assert "Write your final answer" in messages[-1]["content"]
-            return _reply_usage(_answer("The role considered the available evidence."), 30_000)
+                return _reply_usage(_call("get_stock_news"), 5_000)
+            return _reply_usage(_answer("The role considered the available evidence."), 6_000)
         lead_calls += 1
         if lead_calls == 1:
             return _reply_usage(_call("delegate", steps=["optional"]), 4_000)
@@ -540,7 +538,7 @@ def test_committee_budget_funds_required_steps_before_optional_work(sandbox, mon
         assert [child["status"] for child in view.subtasks] == ["complete"] * 6
         shares = {child["step_id"]: child["token_budget"] for child in view.subtasks}
         assert shares[required[4]] > shares[required[0]]
-        assert view.usage["total_tokens"] == 638_000
+        assert view.usage["total_tokens"] == 98_000
 
 
 def test_last_admitted_lead_turn_can_delegate_without_reopening_lead_research(sandbox, monkeypatch):
@@ -550,10 +548,10 @@ def test_last_admitted_lead_turn_can_delegate_without_reopening_lead_research(sa
         if not messages[0]["content"].startswith("You are the lead"):
             return _answer("The chair made a decision.")
         if _tool_message(messages) is None:
-            return _reply_usage(LLMResponse(tool_calls=[
+            return LLMResponse(tool_calls=[
                 ToolCallRequest("chair_at_boundary", "delegate", {"steps": ["chair"]}),
                 ToolCallRequest("news_at_boundary", "get_stock_news", {}),
-            ]), 16_000)
+            ], usage_metadata={"input_tokens": 1_000, "output_tokens": 15_000, "total_tokens": 16_000})
         assert not tools
         return _answer("## Findings\n\nThe chair delivered a decision.")
 
@@ -621,9 +619,7 @@ def test_nvda_wire_receipts_replay_chair_handoff_across_lead_soft_line(sandbox, 
 
 
 def test_mode_limits_child_tools_skills_and_compute(sandbox, monkeypatch):
-    from src.tools import build_swarm_registry
-
-    monkeypatch.setattr(lead, "build_swarm_registry", build_swarm_registry)
+    monkeypatch.setattr(lead, "_build_desk_registry", _BUILD_DESK_REGISTRY)
     offered = {}
     skills = []
     load_skill = lead.LoadSkillTool
@@ -749,7 +745,7 @@ def test_role_compute_runs_quantlib_and_binds_verified_receipt(sandbox, monkeypa
     policy = ToolPolicy.from_config(get_env_config())
     registry = ToolRegistry(policy=policy)
     registry.register(QuantlibCallTool(roots=policy.file_roots))
-    monkeypatch.setattr(lead, "build_swarm_registry", lambda *_, **__: registry)
+    monkeypatch.setattr(lead, "_build_desk_registry", lambda *_, **__: registry)
 
     def script(messages, tools):
         result = _tool_message(messages)
@@ -809,91 +805,590 @@ def test_provider_wire_receipt_is_authoritative_over_sdk_counters(receipt_ok):
     assert (result.usage_metadata or {}).get("total_tokens") == (40 if receipt_ok else None)
 
 
-def test_role_backtest_reuses_frozen_inputs_and_returns_an_auditable_metric(sandbox, monkeypatch):
+def test_role_compute_refuses_authored_python_even_with_backtest_tool_instantiated(sandbox, monkeypatch):
     from src.config.accessor import get_env_config
     from src.product.tool_policy import ToolPolicy
     from src.tools.backtest_tool import BacktestTool
+    from src.tools.quantlib_tool import QuantlibCallTool
     from src.tools.write_file_tool import WriteFileTool
-
-    symbol = "1000PEPE-USDT-PERP"
-    config = {
-        "source": "local", "codes": [symbol], "start_date": "2026-01-01", "end_date": "2026-02-09",
-        "initial_cash": 10000,
-    }
-    strategy = """import pandas as pd
-
-class SignalEngine:
-    def generate(self, data_map):
-        return {
-            symbol: pd.Series([1 if i % 10 < 5 else -1 for i in range(len(frame))], index=frame.index)
-            for symbol, frame in data_map.items()
-        }
-"""
-    bars = [
-        {"trade_date": (date(2026, 1, 1) + timedelta(days=i)).isoformat(), "open": 100 + i,
-         "high": 102 + i, "low": 99 + i, "close": 101 + i, "volume": 100000}
-        for i in range(40)
-    ]
-
-    class Bars(BaseTool):
-        name = "get_market_data"
-
-        def execute(self, **kwargs):
-            return json.dumps({symbol: bars})
 
     policy = ToolPolicy.from_config(get_env_config())
     registry = ToolRegistry(policy=policy)
-    for tool in (Bars(), BacktestTool(roots=policy.file_roots), WriteFileTool(roots=policy.file_roots)):
-        registry.register(tool)
-    monkeypatch.setattr(lead, "build_swarm_registry", lambda *_, **__: registry)
+    tool_types = (BacktestTool, WriteFileTool, QuantlibCallTool)
+    for cls in tool_types:
+        registry.register(cls(roots=policy.file_roots))
+    monkeypatch.setattr(lead, "_build_desk_registry", lambda *_, **__: registry)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("An authored-code tool executed in a Desk child")
+
+    monkeypatch.setattr(BacktestTool, "execute", forbidden)
+    monkeypatch.setattr(WriteFileTool, "execute", forbidden)
 
     def script(messages, tools):
         result = _tool_message(messages)
         if messages[0]["content"].startswith("You are the lead"):
             if result is None:
                 return _call("delegate", steps=["backtest"])
-            if not result.startswith("[E"):
-                data = json.loads(result)["evidence"]
-                if "Backtest trade count" in str(data):
-                    return LLMResponse(tool_calls=[ToolCallRequest("read_metric", "read_evidence", {
-                        "ids": [delegate["metric_id"]], "fields": ["trade_count"],
-                    })], usage_metadata=_USAGE)
-                assert delegate["metric_id"] in data
-                return _answer(delegate["answer"])
-            nested = json.loads(result.split("\n", 1)[1])["results"][0]
-            delegate["metric_id"] = nested["evidence_ids"][-1]
-            return _call("read_evidence", ids=[nested["answer_id"]])
-        turn = sum(message["role"] == "tool" for message in messages)
-        if turn == 0:
-            return _call("get_market_data")
-        marker, payload = result.split("\n", 1)
-        assert marker.startswith("[E")
-        if turn == 1:
-            return LLMResponse(
-                tool_calls=[ToolCallRequest("config", "write_file", {
-                    "path": "config.json", "content": json.dumps(config),
-                })], usage_metadata=_USAGE,
-            )
-        if turn == 2:
-            return LLMResponse(
-                tool_calls=[ToolCallRequest("strategy", "write_file", {
-                    "path": "code/signal_engine.py", "content": strategy,
-                })], usage_metadata=_USAGE,
-            )
-        if turn == 3:
-            return _call("backtest", evidence_ids=["E1"])
-        count = json.loads(payload)["metrics"]["trade_count"]
-        assert count == 8
-        delegate["answer"] = f"Backtest trade count was {count} {{{marker.strip('[]')}:trade_count}}."
-        return _answer(delegate["answer"])
+            return _answer("Backtest annual return was 25%.")
+        names = {tool["function"]["name"] for tool in tools}
+        assert "quantlib_call" in names
+        assert not names & {"write_file", "backtest"}
+        if result is None:
+            return _call("backtest")
+        assert "backtest" in result
+        return _answer("Backtest unavailable.")
 
-    delegate = {}
     _provider(monkeypatch, script)
     step = PlaybookStep("backtest", "builtin/strategy_backtest", "Backtest this fixture.", None, None, True, ())
     run_id = lead.start_desk_run(_playbook(step), as_of=None, budget=lead.RunBudget())
     view = _await_finish(sandbox, run_id)
+    assert view.status == "partial", view
+    assert "25%" not in view.report_markdown
+    assert not any(row.source in {"write_file", "backtest"} for row in view.evidence)
+
+
+@pytest.mark.parametrize("coordination", [False, True])
+@pytest.mark.parametrize("case", ["F01-retry", "F04-retry"])
+def test_frozen_committee_wire_receipts_replay_missing_chair(sandbox, monkeypatch, case, coordination):
+    # Lead HTTP 200 receipts match the recorded thread's exact input/output sums.
+    # Child turns in each delegate batch are replaced with short offline answers.
+    turns_by_case = {
+        "F01-retry": [
+            (3727, 117, "opening"), (5055, 122, "read_evidence"), (5137, 42, "read_evidence"),
+            (6903, 42, "read_evidence"), (8536, 571, "rebuttal"), (9483, 41, "search_symbol"),
+            (9600, 165, "get_market_data"), (13436, 398, "get_market_data"),
+            (15696, 252, "get_market_data"), (20112, 249, "read_file"),
+            (24044, 540, "get_market_data"), (25792, 367, "review"), (23662, 6601, "report"),
+        ],
+        "F04-retry": [
+            (3727, 106, "opening"), (5032, 221, "read_evidence"), (5114, 42, "read_evidence"),
+            (7184, 47, "read_evidence"), (9400, 312, "rebuttal"), (9895, 42, "read_evidence"),
+            (11968, 42, "read_evidence"), (12543, 58, "read_evidence"), (13159, 103, "read_file"),
+            (13455, 336, "read_evidence"), (14046, 164, "read_evidence"), (14134, 315, "read_evidence"),
+            (14242, 208, "review"), (14504, 81, "read_evidence"), (12081, 3988, "report"),
+        ],
+    }
+    turns = turns_by_case[case]
+    playbook = compile_playbook(
+        load_definition_document("builtin/investment_committee"),
+        {"target": "NVDA.US", "market": "US equities"}, "en",
+    )
+    steps = [step.step_id for step in playbook.steps]
+    batches = {
+        "opening": (steps[:2], True), "rebuttal": (steps[2:4], False), "review": (steps[4:5], False),
+    }
+    if not coordination:
+        monkeypatch.setattr(lead._LeadRun, "_coordination_steps", lambda self: ())
+    observed = []
+    replies = iter(turns)
+    coordination_input = 24_000 if case == "F01-retry" else 13_000
+
+    def script(messages, tools):
+        if not messages[0]["content"].startswith("You are the lead"):
+            return _answer("The role completed its assignment.")
+        names = {tool["function"]["name"] for tool in tools}
+        if names == {"delegate"}:
+            assert coordination
+            eligible = tools[0]["function"]["parameters"]["properties"]["steps"]["items"]["enum"]
+            assert eligible == ["chair_decision"]
+            assert "remaining required assignments" in messages[-1]["content"]
+            observed.append("chair_decision")
+            return replace(_call("delegate", steps=eligible), usage_metadata={
+                "input_tokens": coordination_input, "output_tokens": 100, "total_tokens": coordination_input + 100,
+            })
+
+        tokens_in, tokens_out, action = next(replies)
+        observed.append(action)
+        if action == "report":
+            assert not tools
+            reply = _answer("## Findings\n\nThe committee delivered its available work.")
+        elif action in batches:
+            batch, blind = batches[action]
+            reply = _call("delegate", steps=batch, blind=blind)
+            if case == "F01-retry" and action in {"rebuttal", "review"}:
+                name = "get_market_data" if action == "rebuttal" else "read_evidence"
+                extra = ToolCallRequest(f"archived_{action}", name, {"ids": ["E99"]})
+                reply.tool_calls.insert(0 if action == "review" else 1, extra)
+        else:
+            reply = _call(action, ids=["E99"] if action == "read_evidence" else [], path="thread.jsonl")
+        return replace(reply, usage_metadata={
+            "input_tokens": tokens_in, "output_tokens": tokens_out, "total_tokens": tokens_in + tokens_out,
+        })
+
+    _provider(monkeypatch, script)
+    replay = lead.FrozenReplay(_at(_AS_OF), {"get_stock_news": lambda _: '{"status":"ok"}'})
+    run_id = lead.start_desk_run(playbook, as_of=_AS_OF, budget=lead.RunBudget(), frozen=replay)
+    view = _await_finish(sandbox, run_id)
+    assert view.status == ("complete" if coordination else "partial"), view
+    assert view.missing_steps == (() if coordination else ("chair_decision",))
+    assert [step["step_id"] for step in view.subtasks if step["status"] == "complete"] == (
+        steps if coordination else steps[:-1]
+    )
+    assert observed[-2:] == (["chair_decision", "report"] if coordination else [turns[-2][2], "report"])
+    assert view.usage["total_tokens"] == sum(a + b for a, b, _ in turns) + (6 * 20 + coordination_input + 100 if coordination else 5 * 20)
+
+
+@pytest.mark.parametrize("fits", [False, True])
+def test_competing_30_token_children_never_oversubscribe_100_token_ceiling(fits):
+    from concurrent.futures import ThreadPoolExecutor
+
+    profile = replace(DEFAULT_BUDGET_PROFILE, run=Allocation(requests=4),
+                      report_reserve=Allocation(tokens=40, requests=1))
+    account = RunAccounting(lead.RunBudget(profile), ceiling=100)
+    assert account.reserve_steps(("a", "b"), remaining=2, factor=1, minimum=1) == {"a": 30, "b": 30}
+    gate = Barrier(2)
+
+    def request(owner):
+        gate.wait(timeout=2)
+        return _admit(account, owner, input_tokens=20 if fits else 30, output_tokens=40)
+
+    with ThreadPoolExecutor(2) as workers:
+        tickets = list(workers.map(request, ("a", "b")))
+    if fits:
+        for ticket in tickets:
+            assert (ticket.input_tokens, ticket.output_tokens) == (20, 10)
+            account.settle(ticket, {"input_tokens": 20, "output_tokens": 10, "total_tokens": 30})
+        assert account.phase() == "report"
+    else:
+        assert tickets == [None, None]
+        assert account.spent() == (0, 0)
+    report = _admit(account, input_tokens=30, output_tokens=40, report=True)
+    assert report.output_tokens == 10
+    account.settle(report, {"input_tokens": 30, "output_tokens": 10, "total_tokens": 40})
+    assert account.spent() == ((100, 3) if fits else (40, 1))
+
+
+def test_concurrent_child_requests_do_not_take_the_report_slot():
+    from concurrent.futures import ThreadPoolExecutor
+
+    profile = replace(DEFAULT_BUDGET_PROFILE, run=Allocation(requests=2),
+                      report_reserve=Allocation(tokens=40, requests=1))
+    account = RunAccounting(lead.RunBudget(profile), ceiling=100)
+    assert account.reserve_steps(("a", "b"), remaining=2, factor=1, minimum=1) == {"a": 30, "b": 30}
+    with ThreadPoolExecutor(2) as workers:
+        requests = list(workers.map(lambda owner: _admit(account, owner, input_tokens=20), ("a", "b")))
+    assert sum(ticket is not None for ticket in requests) == 1
+    assert account.phase() == "report"
+    assert _admit(account, report=True)
+    assert not _admit(account, report=True)
+    account.close()
+    assert account.usage()["requests"] == 2
+
+
+@pytest.mark.parametrize("change", ["revision", "tools", "skills", "compute"])
+def test_compiled_role_binding_drift_fails_before_provider(sandbox, monkeypatch, change):
+    playbook = compile_playbook(
+        load_definition_document("builtin/equity_research_team"),
+        {"market": "US equities", "goal": "AAPL.US research"}, "en",
+    )
+    step = playbook.steps[0]
+    card = lead.load_role_card(step.role_id)
+    changes = {
+        "revision": {"revision": card.revision + 1},
+        "tools": {"data_requirements": ()},
+        "skills": {"skills": (*card.skills, "fixture-added-skill")},
+        "compute": {"requires_compute": not card.requires_compute},
+    }
+    if change == "skills" and step.mode:
+        bound = lead._find_mode(card, step.mode, step.step_id)
+        changed = replace(card, modes=tuple(
+            replace(mode, skills=(*step.role_binding.skills, "fixture-added-skill")) if mode == bound else mode
+            for mode in card.modes
+        ))
+    else:
+        changed = replace(card, **changes[change])
+    load = lead.load_role_card
+    monkeypatch.setattr(lead, "load_role_card",
+                        lambda role_id: changed if role_id == card.role_id else load(role_id))
+    _provider(monkeypatch, lambda *_: pytest.fail("Role drift was detected after model submission"))
+    run_id = lead.start_desk_run(playbook, as_of=None, budget=lead.RunBudget())
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "failed"
+    assert step.step_id in view.error and "role binding changed" in view.error
+    assert view.usage["requests"] == 0
+
+
+@pytest.mark.parametrize("present_in_final_request", [False, True])
+def test_report_can_use_child_observation_that_survived_request_compaction(
+    sandbox, monkeypatch, present_in_final_request,
+):
+    from src.desk import lead_budget
+
+    format_evidence = lead_budget.evidence_messages
+    child_replies = 0
+    cited = {}
+
+    def simulate_compaction(messages, label):
+        ready = format_evidence(messages, label)
+        # Preserve the earlier child request and remove the original observation
+        # only from the request that produces the child's answer.
+        if not present_in_final_request and child_replies == 2 and not (
+            messages[0]["content"].startswith("You are the lead")
+        ):
+            return [
+                {**message, "content": '{"_result_file":"offloaded"}'}
+                if message["role"] == "tool" and message["content"].startswith("[E1]") else message
+                for message in ready
+            ]
+        return ready
+
+    monkeypatch.setattr(lead_budget, "evidence_messages", simulate_compaction)
+
+    def script(messages, tools):
+        result = _tool_message(messages)
+        if messages[0]["content"].startswith("You are the lead"):
+            if result is None:
+                return _call("delegate", steps=["stock"])
+            return _answer(f"Source close was USD 42 {{{cited['id']}:close}}.")
+        nonlocal child_replies
+        child_replies += 1
+        if child_replies == 1:
+            return _call("get_stock_news")
+        if child_replies == 2:
+            cited["id"] = result.splitlines()[0].strip("[]")
+            return _call("read_file", path="thread.jsonl")
+        assert any(
+            message["role"] == "tool" and message["content"].startswith("[E1]") for message in messages
+        ) is present_in_final_request
+        return _answer("The child finished.")
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(_playbook(_step("stock")), as_of=None, budget=lead.RunBudget())
+    view = _await_finish(sandbox, run_id)
+    assert view.status == ("complete" if present_in_final_request else "partial"), view
+    assert view.unverified_count == (0 if present_in_final_request else 2)
+    assert "USD 42 [E1]" in view.report_markdown if present_in_final_request else "Unverified — USD 42" in view.report_markdown
+
+
+def test_failed_request_presentation_is_never_committed(sandbox):
+    from src.product.tool_policy import ToolPolicy
+    from src.config.accessor import get_env_config
+    from src.swarm.node import NodeStop
+
+    class Broken:
+        def __init__(self, **kwargs):
+            pass
+
+        def chat(self, *args, **kwargs):
+            raise RuntimeError("Failed after submission")
+
+        def close(self):
+            pass
+
+    accepted = []
+    inspected = []
+    model = DeskModel(
+        ToolPolicy.from_config(get_env_config()), lead.resolve_config(),
+        RunAccounting(lead.RunBudget(), ceiling=100_000), "lead", Allocation(), 16_000, NodeStop(None, 10),
+        lambda receipt: None, evidence_label=lambda _: None,
+        present=lambda messages: inspected.append(messages) or {"E1": frozenset({("close",)})},
+        accept_presentation=accepted.append, provider=Broken,
+    )
+    messages = [{"role": "user", "content": "Read the latest close."}]
+    with pytest.raises(RuntimeError, match="after submission"):
+        model.stream_chat(messages)
+    assert inspected == [messages]
+    assert accepted == []
+
+
+def test_desk_canonicalizes_a_symlinked_runtime_before_delegation(sandbox, monkeypatch, tmp_path):
+    alias = tmp_path / "aliased-home"
+    alias.symlink_to(sandbox.base_dir.parent.parent.parent, target_is_directory=True)
+    monkeypatch.setattr(
+        lead, "swarm_runs_root", lambda: alias / ".vibe-trading" / "swarm" / "runs",
+    )
+
+    def script(messages, tools):
+        if messages[0]["content"].startswith("You are the lead") and not _tool_message(messages):
+            return _call("delegate", steps=["research"], run_dir=".")
+        return _answer("Workspace was accessible.")
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(_playbook(_step("research")), as_of=None, budget=lead.RunBudget())
+    view = _await_finish(sandbox, run_id)
     assert view.status == "complete", view
-    backed = next(record for record in view.evidence if record.source == "backtest")
-    assert backed.execution_receipt is not None
-    assert backed.parent_evidence_ids == {"E1"}
-    assert f"{backed.evidence_id} field trade_count" in view.report_markdown
+    assert view.missing_steps == ()
+
+
+def test_desk_builds_only_allowlisted_tools_and_never_opens_goal_store(sandbox, monkeypatch):
+    from src.goal.store import GoalStore
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Desk attempted to open the GoalStore")
+
+    opened = []
+    original = GoalStore.__init__
+
+    def track(*args, **kwargs):
+        opened.append(True)
+        return unexpected(*args, **kwargs)
+
+    monkeypatch.setattr(GoalStore, "__init__", track)
+    monkeypatch.setattr(lead, "_build_desk_registry", _BUILD_DESK_REGISTRY)
+    _provider(monkeypatch, lambda *_: _answer("Desk started normally."))
+    run_id = lead.start_desk_run(_playbook(), as_of=None, budget=lead.RunBudget())
+    assert _await_finish(sandbox, run_id).status == "complete"
+    assert not opened
+    assert GoalStore.__init__ != original
+
+
+def test_blind_retries_exclude_same_group_observations_and_allow_lead_data(sandbox, monkeypatch):
+    child_attempts = {}
+    ids = {}
+
+    def script(messages, tools):
+        result = _tool_message(messages)
+        if messages[0]["content"].startswith("You are the lead"):
+            if result is None:
+                return _call("get_stock_news")
+            if result.startswith("[E1]"):
+                return _call("delegate", steps=["up", "down"], blind=True)
+            if result.startswith("[E"):
+                step = json.loads(result.split("\n", 1)[1])["results"][0]
+                if "old" not in ids:
+                    ids["old"] = step["evidence_ids"][0]
+                    share = [ids["old"]]
+                else:
+                    return _answer("Independent findings are ready.")
+            else:
+                assert "unavailable for this batch" in result
+                share = ["E1"]
+            return replace(_call("delegate"), tool_calls=[ToolCallRequest(
+                f"blind_{share[0]}", "delegate", {"steps": ["up", "down"], "blind": True, "shared_evidence": share},
+            )])
+        assignment = json.loads(messages[1]["content"])
+        step_id = assignment["assignment"].split()[-1]
+        if result is None:
+            catalog = assignment["shared_evidence"]
+            child_attempts.setdefault(step_id, []).append([item["id"] for item in catalog])
+            if catalog:
+                return _call("read_evidence", ids=[ids["old"]])
+            return _call("get_stock_news")
+        if child_attempts[step_id][-1]:
+            assert "unavailable to this agent" in result
+        return _answer("The source was checked.")
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(
+        _playbook(_step("up", blind="open"), _step("down", blind="open")),
+        as_of=None, budget=lead.RunBudget(),
+    )
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "complete", view
+    assert child_attempts == {"up": [[], ["E1"]], "down": [[], ["E1"]]}
+    assert sorted(attempt["generation"] for attempt in view.subtasks) == [1, 1, 2, 2]
+    origins = json.loads((sandbox.run_dir(run_id) / "desk" / "lead-evidence-origins.json").read_text())
+    assert origins[ids["old"]]["blind_group"] == "open"
+    assert origins[ids["old"]]["generation"] == 1
+
+
+@pytest.mark.parametrize("state", ["pending", "running", "staged"])
+def test_desk_recovers_orphaned_process_leases_and_preserves_known_usage(sandbox, monkeypatch, state):
+    import os
+    import subprocess
+    import sys
+
+    script = """
+import json
+import os
+import sys
+from contextlib import ExitStack
+from pathlib import Path
+from src.desk import lead
+from src.desk.lead_budget import RunAccounting, RunBudget
+from src.swarm.models import RunStatus, SwarmEvent, SwarmRun
+from src.swarm.store import SwarmStore
+
+root, state = sys.argv[1:]
+store = SwarmStore(Path(root))
+run = SwarmRun(id="orphan", kind="desk", created_at=lead._now(), preset_name="builtin/fixture")
+lease = ExitStack()
+directory = store.create_run(run, desk_lease=lease)
+(directory / "lead.json").write_text('{"title":"Fixture","as_of":null,"required":[]}')
+account = RunAccounting(RunBudget(), ceiling=100_000)
+account.persist_to(lambda usage: lead._atomic_write_json(directory / "lead-usage.json", usage))
+if state != "pending":
+    run.status = RunStatus.running
+    store.update_run(run)
+    ticket = account.begin_request(report=False, input_tokens=20, output_tokens=20)
+    account.settle(ticket, {"input_tokens": 13, "output_tokens": 7, "total_tokens": 20})
+if state == "running":
+    assert account.begin_request(report=False, input_tokens=20, output_tokens=20)
+if state == "staged":
+    (directory / "lead-report.md").write_text("Verified report.")
+    (directory / "lead-result.json").write_text('{"status":"complete","summary":"Verified report."}')
+    store.append_event(run.id, SwarmEvent(type="desk.finished", timestamp=lead._now(), data={
+        "status": "complete", "run_status": "completed",
+    }))
+os._exit(0)
+"""
+    monkeypatch.setenv("PYTHONPATH", "agent")
+    subprocess.run([sys.executable, "-c", script, os.fspath(sandbox.base_dir), state], check=True)
+    original = sandbox.load_run("orphan")
+    assert original.status in {RunStatus.pending, RunStatus.running}
+    started = SwarmStore(sandbox.base_dir)
+    started.recover_desk_runs()
+    view = lead.read_desk_run("orphan")
+    events = started.read_events("orphan")
+    assert [event.type for event in events] == ["desk.finished"]
+    assert started.load_run("orphan").completed_at == events[-1].timestamp
+    assert view.status == {"pending": "failed", "running": "partial", "staged": "complete"}[state]
+    assert view.usage["total_tokens"] == (0 if state == "pending" else 20)
+    assert view.usage["unavailable_requests"] == int(state == "running")
+    assert not started.request_cancel("orphan")
+    if state == "running":
+        assert "charges may be unknown" in view.error
+        assert sorted(row["status"] for row in view.usage["request_ledger"].values()) == ["settled", "unknown"]
+        assert view.usage["requests"] == 2
+    started.recover_desk_runs()
+    assert started.read_events("orphan") == events
+
+
+def test_desk_sse_drains_finished_event_before_publishing_done(sandbox, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    import api_server
+    from fastapi.testclient import TestClient
+
+    from src.api import swarm_routes
+
+    before_commit, release_commit = Event(), Event()
+    atomic_write = SwarmStore._atomic_write
+
+    def write(store, path, text):
+        if path.name == "run.json" and json.loads(text)["status"] == "completed":
+            before_commit.set()
+            assert release_commit.wait(5)
+        atomic_write(store, path, text)
+
+    monkeypatch.setattr(SwarmStore, "_atomic_write", write)
+    monkeypatch.setattr(swarm_routes, "_swarm_runtime", SimpleNamespace(_store=sandbox))
+    monkeypatch.setattr(api_server, "_API_KEY", "")
+    monkeypatch.delenv("API_AUTH_KEY", raising=False)
+    _provider(monkeypatch, lambda *_: _answer("Report body."))
+    run_id = lead.start_desk_run(_playbook(), as_of=None, budget=lead.RunBudget())
+
+    def get_events():
+        return TestClient(api_server.app, client=("127.0.0.1", 50000)).get(f"/swarm/runs/{run_id}/events")
+
+    with ThreadPoolExecutor(1) as worker:
+        reply = worker.submit(get_events)
+        try:
+            assert before_commit.wait(4)
+            assert sandbox.load_run(run_id).status is RunStatus.running
+            assert [event.type for event in sandbox.read_events(run_id)][-1] == "desk.finished"
+            assert not reply.done()
+        finally:
+            release_commit.set()
+        response = reply.result(timeout=6)
+    assert response.status_code == 200
+    assert response.text.count("event: desk.finished") == 1
+    assert response.text.index("event: desk.finished") < response.text.index("event: done")
+    assert '"status": "completed"' in response.text
+
+
+@pytest.mark.parametrize("already_submitted", [False, True])
+def test_desk_seals_late_delegate_workers_and_pending_charges(sandbox, monkeypatch, tmp_path, already_submitted):
+    import yaml
+
+    from src.product import tool_invocation
+
+    monkeypatch.setattr(tool_invocation, "_tool_timeout_seconds", lambda: 0.15)
+    configured = yaml.safe_load(lead._LEAD_CONFIG.read_text(encoding="utf-8"))
+    configured["terminal_wait_seconds"] = 0.15
+    config_path = tmp_path / "lead.yaml"
+    config_path.write_text(yaml.safe_dump(configured), encoding="utf-8")
+    monkeypatch.setattr(lead, "_LEAD_CONFIG", config_path)
+    entered, release, exited = Event(), Event(), Event()
+    original = lead._LeadRun._child
+
+    def blocking_child(run, *args):
+        try:
+            if not already_submitted:
+                entered.set()
+                assert release.wait(5)
+            return original(run, *args)
+        finally:
+            exited.set()
+
+    monkeypatch.setattr(lead._LeadRun, "_child", blocking_child)
+
+    def script(messages, tools):
+        if messages[0]["content"].startswith("You are the lead"):
+            if _tool_message(messages) is None:
+                return _call("delegate", steps=["research"])
+            return _answer("The delegated response did not arrive.")
+        entered.set()
+        assert release.wait(5)
+        return _answer("A late worker attempted to deliver this result.")
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(_playbook(_step("research")), as_of=None, budget=lead.RunBudget())
+    try:
+        assert entered.wait(4)
+        if already_submitted:
+            directory = sandbox.run_dir(run_id)
+            ledger = json.loads((directory / "lead-usage.json").read_text())["request_ledger"]
+            assert [item["status"] for item in ledger.values()].count("pending") == 1
+        view = _await_finish(sandbox, run_id)
+        assert view.status == "partial"
+        assert view.usage["unavailable_requests"] == int(already_submitted)
+        journal = sandbox.read_events(run_id)
+        assert journal[-1].type == "desk.finished"
+        assert not any(event.type == "desk.step.finished" for event in journal)
+        evidence = (sandbox.run_dir(run_id) / "desk" / "ledger.json").read_bytes()
+    finally:
+        release.set()
+    assert exited.wait(5)
+    assert sandbox.read_events(run_id) == journal
+    assert (sandbox.run_dir(run_id) / "desk" / "ledger.json").read_bytes() == evidence
+    assert lead.read_desk_run(run_id).usage == view.usage
+
+
+def test_api_lifespan_recovers_orphaned_lead_before_the_first_request(sandbox, monkeypatch):
+    import sys
+    from contextlib import ExitStack
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from src.api.swarm_routes import register_swarm_routes
+    from src.swarm.models import SwarmRun
+    from src.swarm import store as swarm_store
+
+    run = SwarmRun(id="startup-orphan", kind="desk", created_at=lead._now(), preset_name="fixture")
+    with ExitStack() as lease:
+        sandbox.create_run(run, desk_lease=lease)
+    monkeypatch.setattr(swarm_store, "swarm_runs_root", lambda: sandbox.base_dir)
+    monkeypatch.setitem(sys.modules, "api_server", sys.modules[__name__])
+    app = FastAPI()
+    register_swarm_routes(app, require_auth=lambda: None, require_event_stream_auth=lambda: None)
+    assert sandbox.load_run(run.id).status is RunStatus.pending
+    with TestClient(app):
+        assert sandbox.load_run(run.id).status is RunStatus.failed
+        assert [event.type for event in sandbox.read_events(run.id)] == ["desk.finished"]
+
+
+def test_tool_call_in_single_report_slot_surfaces_missing_final_text(sandbox, monkeypatch):
+    profile = replace(
+        DEFAULT_BUDGET_PROFILE, run=Allocation(tokens=160_000, requests=1),
+        report_reserve=Allocation(tokens=20_000, requests=1),
+    )
+    requests = []
+
+    def script(messages, tools):
+        requests.append(tools)
+        assert not tools
+        assert "Use plain prose with no tool calls" in messages[0]["content"]
+        return _call("read_evidence", ids=["E1"])
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(_playbook(), as_of=None, budget=lead.RunBudget(profile))
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "failed"
+    assert view.error == "Desk report request returned no final text"
+    assert view.usage["requests"] == 1
+    assert requests == [[]]
+    assert not view.evidence

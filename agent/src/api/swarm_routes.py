@@ -9,7 +9,9 @@ from src.config.accessor import get_env_config
 
 from src.product.tool_policy import ToolPolicy
 
+import asyncio
 import json
+from contextlib import asynccontextmanager
 from typing import Any, Awaitable, Callable
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
@@ -20,6 +22,12 @@ from fastapi.responses import StreamingResponse
 # ---------------------------------------------------------------------------
 
 _swarm_runtime = None
+
+
+def _recover_lead_archives() -> None:
+    from src.swarm.store import SwarmStore, swarm_runs_root
+
+    SwarmStore(swarm_runs_root()).recover_desk_runs()
 
 
 def _get_swarm_runtime():
@@ -69,6 +77,16 @@ def register_swarm_routes(
         require_auth = host.require_auth
     if require_event_stream_auth is None:
         require_event_stream_auth = host.require_event_stream_auth
+
+    host_lifespan = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def lifespan_with_desk_recovery(application):
+        async with host_lifespan(application) as state:
+            await asyncio.to_thread(_recover_lead_archives)
+            yield state
+
+    app.router.lifespan_context = lifespan_with_desk_recovery
 
     def _host_validate_path_param(value: str, kind: str) -> None:
         h = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
@@ -135,6 +153,8 @@ def register_swarm_routes(
         if not loaded:
             raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
 
+        if loaded.kind == "desk":
+            loaded = runtime._store.recover_desk_run(run_id) or loaded
         run = runtime._store.reconcile_run(loaded, write=False)
 
         from src.api.desk_routes import _read_run_definition_snapshot, _run_definition_metadata, _run_step_labels
@@ -199,8 +219,6 @@ def register_swarm_routes(
         last_event_id: int | None = Header(None, alias="Last-Event-ID", ge=0),
     ):
         """SSE stream for a swarm run."""
-        import asyncio
-
         _host_validate_path_param(run_id, "run_id")
         runtime = _get_swarm_runtime()
         if not runtime._store.load_run(run_id):
@@ -217,6 +235,8 @@ def register_swarm_routes(
                 if not run:
                     yield 'event: done\ndata: {"status": "missing"}\n\n'
                     break
+                if run.kind == "desk":
+                    run = runtime._store.recover_desk_run(run_id) or run
                 reconciled, recovery = runtime._store.project_run(run)
                 if recovery is not None:
                     journal = runtime._store.read_events(run_id)

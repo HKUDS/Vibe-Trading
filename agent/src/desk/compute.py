@@ -22,7 +22,7 @@ from src.tools.write_file_tool import WriteFileTool
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_text, redact_tool_result
 
 from .contracts import EvidenceKind, EvidenceRecord
-from .figures import _RATE_SCALES, _displayed_figures, _matches_display, _observed_figure
+from .figures import _RATE_SCALES, _displayed_figures, _matches_display, _observed_figure, _window
 from .ledger import _atomic_write_json, _digest
 
 _CONFIG = Path("config.json")
@@ -33,6 +33,7 @@ _BACKTEST_CLAIM = re.compile(
     r"back[ -]?test|simulated returns?|historical simulation|\bCAGR\b|\bsharpe\b|\bcalmar\b|"
     r"max(?:imum)?[ _-]+drawdown|回[测測]|年化收益|最大回撤|夏普|卡玛", re.I,
 )
+_BACKTEST_EXPLICIT = re.compile(r"back[ -]?test|simulated returns?|historical simulation|回[测測]", re.I)
 _DRAWDOWN_ALIAS = re.compile(r"\bdrawdowns?\b|回撤", re.I)
 _METRIC_FIELDS = (
     (re.compile(r"\bCAGR\b|annual(?:ized|ised)?[ _-]+returns?|年化收益", re.I), "annual_return"),
@@ -460,20 +461,41 @@ def _unmatched_backtest_figures(
         and record.kind is EvidenceKind.COMPUTATION and record.execution_receipt is not None
         and record.source == "backtest" and isinstance(record.value, Mapping)
     ]
+    unmatched = []
+    for start, end, field, figure in _backtest_figures(text):
+        observations = (_observed_figure(record.get(field), None) for record in metrics)
+        valid_unit = figure.unit not in _RATE_SCALES or field in _RATE_METRICS
+        if not valid_unit or field is None or not any(
+            observed is not None and _matches_display(figure, *observed) for observed in observations
+        ):
+            unmatched.append((start, end))
+    return unmatched
+
+
+def _backtest_figures(text: str, *, report: bool = False):
+    """Locate backtest numbers and the metric each one purports to represent."""
     backtest_section = False
     table_fields = ()
-    unmatched = []
     offset = 0
     for line in text.split("\n"):
         line_start = offset
         offset += len(line) + 1
         if line.lstrip().startswith("#"):
-            backtest_section = bool(_BACKTEST_CLAIM.search(line) or _DRAWDOWN_ALIAS.search(line))
+            backtest_section = bool(_BACKTEST_EXPLICIT.search(line) if report else
+                                    _BACKTEST_CLAIM.search(line) or _DRAWDOWN_ALIAS.search(line))
             table_fields = ()
+            continue
         is_table = line.lstrip().startswith("|")
+        explicit = bool(_BACKTEST_EXPLICIT.search(line))
+        if report and not (backtest_section or explicit or is_table and table_fields):
+            if not is_table and line.strip():
+                table_fields = ()
+            continue
         if not (backtest_section or _BACKTEST_CLAIM.search(line) or _DRAWDOWN_ALIAS.search(line)
                 or any(label.search(line) for label, _ in _METRIC_FIELDS) or is_table and table_fields):
             continue
+        if not is_table and line.strip():
+            table_fields = ()
         if is_table:
             line_start += len(line) - len(line.lstrip()) + 1
         cells = line.strip()[1:].removesuffix("|").split("|") if is_table else [line]
@@ -481,8 +503,8 @@ def _unmatched_backtest_figures(
             header = tuple(
                 next((field for label, field in _METRIC_FIELDS if label.search(cell)), None) for cell in cells
             )
-            if any(header):
-                table_fields = header
+            if any(header) or any(char.isalpha() for char in line):
+                table_fields = header if any(header) else ()
             continue
         previous_field = None
         for column, cell in enumerate(cells):
@@ -493,18 +515,22 @@ def _unmatched_backtest_figures(
                 labels.extend((match.start(), "max_drawdown") for match in _DRAWDOWN_ALIAS.finditer(cell))
                 labels.sort()
             for figure in _displayed_figures(cell):
-                preceding = [field for location, field in labels if location < figure.start]
+                local_labels = labels
+                local_explicit = explicit
+                if report and not is_table:
+                    before, after = _window(cell, figure)
+                    local_labels = [
+                        (location, field) for location, field in labels
+                        if figure.start - len(before) <= location <= figure.end + len(after)
+                    ]
+                    local_explicit = bool(_BACKTEST_EXPLICIT.search(before) or _BACKTEST_EXPLICIT.search(after))
+                preceding = [field for location, field in local_labels if location < figure.start]
                 field = preceding[-1] if preceding else (
-                    labels[0][1] if len(labels) == 1 else
+                    local_labels[0][1] if len(local_labels) == 1 else
                     table_fields[column] if is_table and column < len(table_fields) else previous_field
                 )
-                observations = (_observed_figure(record.get(field), None) for record in metrics)
-                valid_unit = figure.unit not in _RATE_SCALES or field in _RATE_METRICS
-                if not valid_unit or field is None or not any(
-                    observed is not None and _matches_display(figure, *observed) for observed in observations
-                ):
-                    unmatched.append((line_start + figure.start, line_start + figure.end))
+                if not report or local_explicit or field is not None and (backtest_section or is_table):
+                    yield line_start + figure.start, line_start + figure.end, field, figure
             line_start += len(cell) + 1
             if is_table:
                 previous_field = labels[0][1] if len(labels) == 1 else None
-    return unmatched

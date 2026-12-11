@@ -9,13 +9,22 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal, DecimalException
 
-from .compute import _RATE_METRICS, _unmatched_backtest_figures
+from src.product.identity.normalize import _CANONICAL_SYMBOL_RE
+
+from .compute import _RATE_METRICS, _backtest_figures
 from .contracts import EvidenceKind, EvidenceRecord, ProposedKind
 from .figures import (
-    _ISO, _displayed_figures, _exact_path, _paragraph_figure_matches, _value_at, _window,
+    _ISO, _MISSING, _PRICE_FIELDS, _YEAR, _displayed_figures, _evidence_figure, _paragraph_figure_matches,
+    _record_path, _value_at, _window,
 )
 
-_CITATION = re.compile(r"\[(E[0-9]+(?:,\s*E[0-9]+)*)\]")
+_CITATION_IDS = r"E[0-9]+(?:,\s*E[0-9]+)*"
+_CITATION = re.compile(rf"\[({_CITATION_IDS})\]|\{{({_CITATION_IDS})\}}")
+_FIELD_ATTACHMENT = re.compile(
+    r"(?:[ \t]+(?:on|at|as of)[ \t]+(?:\d{4}-\d{2}-\d{2}|the same date))?[ \t]*", re.I,
+)
+_RANGE_SEPARATOR = re.compile(r"[ \t]*[–—~][ \t]*")
+_FIELD_PAIR_SEPARATOR = re.compile(r"[ \t]*[–—~/][ \t]*")
 _FIELD = re.compile(r"\{(E[0-9]+):([^{}\r\n]+)\}")
 _HEADING = re.compile(r" {0,3}#{1,6}[ \t]+(.+?)\s*#*\s*$")
 _PROPOSAL_HEADINGS = {"suggested values", "proposed values", "proposed_values", "建议值"}
@@ -61,7 +70,7 @@ class MarkdownParagraph:
     """Verified prose with references and a separate result for every figure.
 
     Attributes:
-        text: Markdown with citation markers and unsupported backtest numbers removed.
+        text: Markdown with available citations and supported figures.
         citations: Short IDs available for this paragraph's footnotes.
         figures: Verification results in display order.
         unavailable_citations: Short IDs that were not available in this turn.
@@ -190,19 +199,29 @@ def _eligible(record: EvidenceRecord) -> bool:
     )
 
 
-def _bindings(text, figure, candidates, marker, *, backtest, presented):
+def _delivered(short_id: str, path: tuple, presented) -> bool:
+    return presented is None or any(
+        path[:len(prefix)] == prefix for prefix in presented.get(short_id, ())
+    )
+
+
+def _bindings(text, figure, candidates, marker, *, metric, is_backtest, presented):
     before, after = _window(text, figure)
     count = bool(_COUNT.search(before) or _COUNT.search(after))
     claims_total = count and bool(_COUNT_TOTAL.search(before + after))
     for short_id, record in candidates.items():
-        if not _eligible(record) or (backtest and record.source != "backtest"):
+        if not _eligible(record):
+            continue
+        if is_backtest and (
+            record.source != "backtest" or metric is None or record.kind is not EvidenceKind.COMPUTATION
+        ):
             continue
         root = _record_value(record)
         if marker:
             if short_id != marker[0]:
                 continue
             path_text = marker[1].strip()
-            path = _exact_path(path_text)
+            path = _record_path(root, path_text)
             if not path:
                 continue
             if isinstance(root, tuple) and path == ("value",):
@@ -212,9 +231,9 @@ def _bindings(text, figure, candidates, marker, *, backtest, presented):
         else:
             paths = _paths(root)
         for path, raw in paths:
-            if presented is not None and not any(
-                path[:len(prefix)] == prefix for prefix in presented.get(short_id, ())
-            ):
+            if is_backtest and path != (metric,):
+                continue
+            if not _delivered(short_id, path, presented):
                 continue
             if _paragraph_figure_matches(
                 text, figure, record, root, path, count=count or (marker is not None and isinstance(raw, (list, tuple))),
@@ -224,66 +243,149 @@ def _bindings(text, figure, candidates, marker, *, backtest, presented):
                 yield f"{short_id}:{'len(' + field + ')' if isinstance(raw, (list, tuple)) else field}"
 
 
-def _paragraph(markdown: str, evidence: Mapping[str, EvidenceRecord], *, port: str, presented) -> MarkdownParagraph:
+def _citation_ids(match: re.Match[str]) -> list[str]:
+    return re.split(r",\s*", match[1] or match[2])
+
+
+def _mask_references(markdown: str) -> str:
+    for pattern in (_FIELD, _CITATION):
+        markdown = pattern.sub(lambda match: " " * len(match[0]), markdown)
+    return markdown
+
+
+def _price_ranges(evidence):
+    prices = {}
+    for record in evidence.values():
+        if record.source != "get_market_data" or record.kind is not EvidenceKind.OBSERVATION:
+            continue
+        root = _record_value(record)
+        for path, _ in _paths(root):
+            if path and path[-1] in _PRICE_FIELDS:
+                price = _evidence_figure(root, None, path, subject=record.subject or None)
+                if price and price.subject and price.number > 0:
+                    prices.setdefault(price.subject, []).append(price.number)
+    return {key: (min(values), max(values)) for key, values in prices.items()}
+
+
+def _measurement(text, figure, ranges, candidates):
+    raw = text[figure.start:figure.end]
+    if figure.unit is not None or "." in raw:
+        return True
+    line_start = text.rfind("\n", 0, figure.start) + 1
+    line_end = text.find("\n", figure.end)
+    line_end = len(text) if line_end < 0 else line_end
+    line = text[line_start:line_end]
+    if line.lstrip().startswith("|"):
+        cell_start = text.rfind("|", line_start, figure.start)
+        cell_end = text.find("|", figure.end, line_end)
+        cell_end = line_end if cell_end < 0 else cell_end
+        if cell_start >= 0 and not (
+            text[cell_start + 1:figure.start].strip(" *`_") or text[figure.end:cell_end].strip(" *`_")
+        ):
+            return not _YEAR.fullmatch(raw)
+    clause, _ = _window(text, figure)
+    symbols = _CANONICAL_SYMBOL_RE.findall(clause)
+    subjects = set(symbols[-1:]) or {record.subject for record in candidates.values() if record.subject}
+    if len(subjects) != 1:
+        return False
+    low, high = ranges.get(next(iter(subjects)), (0, 0))
+    return low >= 1000 and low * Decimal("0.5") <= abs(figure.number) <= high * 2
+
+
+def _attached_fields(markdown, figures, fields):
+    attached = {
+        figure.start: marker
+        for figure in figures
+        if (marker := next((field for field in fields if field.start() >= figure.end
+                            and _FIELD_ATTACHMENT.fullmatch(markdown[figure.end:field.start()])), None))
+    }
+    paired = set()
+    for left, right in zip(figures, figures[1:]):
+        if left.start in attached or not _RANGE_SEPARATOR.fullmatch(markdown[left.end:right.start]):
+            continue
+        first = attached.get(right.start)
+        if first is None:
+            continue
+        second = next((field for field in fields if field.start() > first.end()
+                       and _FIELD_PAIR_SEPARATOR.fullmatch(markdown[first.end():field.start()])), None)
+        if second is not None:
+            attached[left.start], attached[right.start] = first, second
+            paired.add((first.end(), second.start()))
+    return attached, paired
+
+
+def _paragraph(markdown: str, evidence: Mapping[str, EvidenceRecord], *, backtest, presented, price_ranges) -> MarkdownParagraph:
     inline = tuple(_FIELD.finditer(markdown))
-    ids = tuple(dict.fromkeys(
-        key for marker in _CITATION.finditer(markdown) for key in re.split(r",\s*", marker[1])
-    ))
+    citations = tuple(_CITATION.finditer(markdown))
+    ids = tuple(dict.fromkeys(key for marker in citations for key in _citation_ids(marker)))
     visible = {key: evidence[key] for key in ids if key in evidence}
     missing = set(ids) - visible.keys()
-    masked = _FIELD.sub(lambda match: " " * len(match[0]), markdown)
-    masked = _CITATION.sub(lambda match: " " * len(match[0]), masked)
-    backtest_input = f"## {port}\n{masked}"
-    prefix_size = len(backtest_input) - len(masked)
-    backtest = {
-        start - prefix_size for start, _ in _unmatched_backtest_figures(backtest_input, (), ())
-        if start >= prefix_size
-    }
-    edits = [(match.start(), match.end()) for match in (*inline, *_CITATION.finditer(markdown))]
+    masked = _mask_references(markdown)
+    edits = [(match.start(), match.end(), "") for match in inline]
+    for match in citations:
+        keys = [key for key in _citation_ids(match) if key in visible]
+        if match[2] or len(keys) != len(_citation_ids(match)):
+            edits.append((match.start(), match.end(), " ".join(f"[{key}]" for key in keys)))
     figures = []
     used_fields = set()
-    for figure in _displayed_figures(masked):
-        marker = next((
-            match for match in inline if match.start() >= figure.end
-            and re.fullmatch(r"[ \t]*", markdown[figure.end:match.start()])
-        ), None)
-        candidates = visible
+    detected = tuple(_displayed_figures(masked))
+    attached, paired = _attached_fields(markdown, detected, inline)
+    edits.extend((start, end, " ") for start, end in paired)
+    for figure in detected:
+        marker = attached.get(figure.start)
+        row_start = markdown.rfind("\n", 0, figure.start) + 1
+        row_end = markdown.find("\n", figure.end)
+        row_ids = [
+            key for match in citations if row_start <= match.start() and (row_end < 0 or match.end() <= row_end)
+            for key in _citation_ids(match)
+        ]
+        candidates = {key: visible[key] for key in row_ids if key in visible} if row_ids else visible
         field_ref = None
         if marker:
             used_fields.add(marker.start())
             field_ref = marker[1], marker[2]
             candidates = {marker[1]: evidence[marker[1]]} if marker[1] in evidence else {}
-            visible.update(candidates)
             if not candidates:
                 missing.add(marker[1])
         is_backtest = figure.start in backtest
-        has_receipt = any(
-            record.source == "backtest" and record.kind is EvidenceKind.COMPUTATION
-            and record.execution_receipt is not None for record in candidates.values()
-        )
-        if is_backtest:
-            candidates = {
-                key: record for key, record in candidates.items()
-                if not _unmatched_backtest_figures(backtest_input, (record.evidence_id,), (record,))
-                or figure.start + prefix_size not in {
-                    start for start, _ in _unmatched_backtest_figures(backtest_input, (record.evidence_id,), (record,))
-                }
-            }
+        if not is_backtest and not _measurement(masked, figure, price_ranges, candidates):
+            continue
         try:
-            matches = iter(_bindings(masked, figure, candidates, field_ref, backtest=is_backtest, presented=presented))
+            matches = iter(_bindings(
+                masked, figure, candidates, field_ref, metric=backtest.get(figure.start),
+                is_backtest=is_backtest, presented=presented,
+            ))
             reference = next(matches, None)
             if next(matches, None) is not None:
                 reference = None
         except (DecimalException, ValueError, RecursionError):
             reference = None
-        removed = is_backtest and not has_receipt
+        removed = is_backtest and reference is None
         if removed:
-            edits.append((figure.start, figure.end))
-        figures.append(FigureCheck("" if removed else markdown[figure.start:figure.end], reference, removed))
+            edits.append((figure.start, figure.end, ""))
+        if reference and marker:
+            key = marker[1]
+            visible[key] = evidence[key]
+            replacement = "" if key in row_ids else f"[{key}]"
+            edits.append((marker.start(), marker.end(), replacement))
+        figures.append(FigureCheck(markdown[figure.start:figure.end], reference, removed))
 
-    missing.update(match[1] for match in inline if match.start() not in used_fields)
-    for start, end in sorted(edits, reverse=True):
-        markdown = markdown[:start] + markdown[end:]
+    for marker in inline:
+        if marker.start() in used_fields:
+            continue
+        key = marker[1]
+        if key not in evidence:
+            missing.add(key)
+            continue
+        root = _record_value(evidence[key])
+        path = _record_path(root, marker[2].strip())
+        if not path or _value_at(root, path, missing=_MISSING) is _MISSING or not _delivered(key, path, presented):
+            missing.add(key)
+            continue
+        visible[key] = evidence[key]
+        edits.append((marker.start(), marker.end(), f"[{key}]"))
+    for (start, end), replacement in sorted({(start, end): value for start, end, value in edits}.items(), reverse=True):
+        markdown = markdown[:start] + replacement + markdown[end:]
     return MarkdownParagraph(markdown.strip(), tuple(visible), tuple(figures), tuple(sorted(missing)))
 
 
@@ -321,7 +423,7 @@ def verify_markdown(
     Args:
         text: Markdown returned by the lead.
         evidence: Evidence available to the lead by short ID.
-        presented: Field paths delivered to the lead. An empty path denotes
+        presented: Field paths present in the final context of the run’s agents. An empty path denotes
             the entire evidence value. Defaults to treating inputs as delivered.
 
     Returns:
@@ -329,23 +431,29 @@ def verify_markdown(
     """
     paragraphs = []
     proposal_lines = []
-    heading = ""
     in_gaps = has_gaps = False
     if presented is not None:
         evidence = {key: record for key, record in evidence.items() if presented.get(key)}
-    for block, proposed in _blocks(text):
+    blocks = tuple(_blocks(text))
+    masked = "\n\n".join(_mask_references(block) for block, _ in blocks)
+    backtest = {start: metric for start, _, metric, _ in _backtest_figures(masked, report=True)}
+    price_ranges = _price_ranges(evidence)
+    offset = 0
+    for block, proposed in blocks:
+        start = offset
+        offset += len(block) + 2
         if proposed:
             proposal_lines.extend(block.splitlines())
             continue
         if match := _HEADING.fullmatch(block):
-            heading = block
             in_gaps = match[1].casefold() in _GAP_HEADINGS
         elif in_gaps:
             has_gaps |= any(
                 line.strip(" -*.。").casefold() not in _NO_GAPS
                 for line in block.splitlines() if line.strip()
             )
-        paragraphs.append(_paragraph(block, evidence, port=heading, presented=presented))
+        local = {position - start: field for position, field in backtest.items() if start <= position < offset}
+        paragraphs.append(_paragraph(block, evidence, backtest=local, presented=presented, price_ranges=price_ranges))
     proposals, invalid = _proposals(proposal_lines, evidence)
     return MarkdownOutput(tuple(paragraphs), proposals, invalid, has_gaps)
 

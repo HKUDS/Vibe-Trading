@@ -13,6 +13,7 @@ from src.agent.tools import BaseTool, ToolRegistry
 
 from .compute import _execute
 from .evidence_capture import EvidenceCapture, _CaptureTool, _error, _MARKER
+from .nodes import COMPUTE_TOOL_NAME
 
 
 class ComputeTool(_CaptureTool):
@@ -48,17 +49,16 @@ class ComputeTool(_CaptureTool):
         params = function["parameters"]
         params["properties"].pop("run_dir", None)
         params["required"] = [key for key in params.get("required", []) if key != "run_dir"]
-        if self.name != "write_file":
-            params["properties"]["evidence_ids"] = {
-                "type": "array", "items": {"type": "string"},
-                "description": "Visible evidence IDs used by the computation.",
-            }
-        if self.name == "write_file":
-            function["description"] = "Write backtest input config.json or code/signal_engine.py in this agent's compute directory."
+        params["properties"]["evidence_ids"] = {
+            "type": "array", "items": {"type": "string"},
+            "description": "Visible evidence IDs used by the computation.",
+        }
         return schema
 
     def execute(self, **kwargs: Any) -> str:
         """Dispatch the protected compute path and capture its verified receipt."""
+        if self.name != COMPUTE_TOOL_NAME:
+            return _error("Desk role compute requires a declarative tool")
         if self._cannot_start():
             return _error("Desk agent stopped before the computation started")
         _, refusal = self.workspace_arguments(kwargs)
@@ -77,6 +77,8 @@ class ComputeTool(_CaptureTool):
         if computation is None:
             return self._record(args, result)
         short_id = self._capture.computation(self._owner, self.name, computation, snapshot_id)
+        if short_id is None:
+            return _error("Desk evidence is sealed")
         data = json.loads(result)
         payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
         with self._capture.lock:

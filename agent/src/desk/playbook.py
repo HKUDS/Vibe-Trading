@@ -9,7 +9,10 @@ from dataclasses import dataclass
 from src.desk.contracts import (
     DebateSeat, DebateSide, DeskDefinition, DeskNode, NodeKind, RoleCard, RoleMode, validate_definition,
 )
-from src.desk.definitions import _compile_document, _control_predecessors, _control_stages, _find_mode, load_role_card
+from src.desk.definitions import (
+    _compile_document, _control_predecessors, _control_stages, _effective, _find_mode, load_role_card,
+)
+from src.desk.nodes import _RESEARCH_MODULES
 from src.tools.redaction import redact_payload
 
 _ROLE_FOR_KIND = {
@@ -19,6 +22,22 @@ _ROLE_FOR_KIND = {
 }
 _REQUIRED_ROLES = frozenset((_ROLE_FOR_KIND[NodeKind.REVIEW], _ROLE_FOR_KIND[NodeKind.CHAIR]))
 _VARIABLE = re.compile(r"(?<!\{)\{([^{}\n]+)\}(?!\})")
+
+
+@dataclass(frozen=True, slots=True)
+class _RoleBinding:
+    revision: int
+    tools: tuple[str, ...]
+    skills: tuple[str, ...]
+    requires_compute: bool
+
+
+def _role_binding(card: RoleCard, mode: RoleMode | None) -> _RoleBinding:
+    tools = {need.tool_name for need in _effective(card, mode, "data_requirements")}
+    return _RoleBinding(
+        card.revision, tuple(sorted(tools & _RESEARCH_MODULES.keys())),
+        _effective(card, mode, "skills"), _effective(card, mode, "requires_compute"),
+    )
 
 
 @dataclass(frozen=True)
@@ -34,6 +53,7 @@ class PlaybookStep:
         required: Whether the lead needs this step for a complete report.
         after: Step IDs whose results are expected to inform this step.
         mode: Selected role-card mode, including the seat of a native debate.
+        role_binding: Effective role capabilities captured at compile or submission time.
     """
 
     step_id: str
@@ -44,6 +64,7 @@ class PlaybookStep:
     required: bool
     after: tuple[str, ...]
     mode: str | None = None
+    role_binding: _RoleBinding | None = None
 
 
 @dataclass(frozen=True)
@@ -229,6 +250,7 @@ def compile_playbook(
         return PlaybookStep(
             step_id, role_id, "\n\n".join(part for part in (instructions, context) if part), group,
             group if blind else None, required.get(node_id, must_do), dependencies, mode=mode.name if mode else None,
+            role_binding=_role_binding(card, mode),
         )
 
     for stage_index, stage in enumerate(stages):

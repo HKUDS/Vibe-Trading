@@ -11,6 +11,9 @@ actual_token_limits:
 # r3: max report receipt 34,431 × 1.5, rounded up.
 report_reserve_tokens: 51647
 lead_research_fraction: 0.15
+# A final delegate-only context and tool response are funded from research.
+coordination_reserve_tokens: 51647
+terminal_wait_seconds: 2
 # Leave capacity for settlement variance across parallel requests.
 step_share_factor: 0.95
 # Opening receipts in r3 ranged up to about 22K, including prompted context.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import json
+import logging
 import os
 import re
 import stat
@@ -21,6 +22,9 @@ from pydantic import ValidationError
 from src.config.accessor import get_env_config
 from src.swarm.models import RunStatus, SwarmEvent, SwarmRun, SwarmTask
 from src.tools.redaction import redact_internal_paths
+
+
+_LOG = logging.getLogger(__name__)
 
 
 def _parse_iso(value: str | None) -> datetime | None:
@@ -87,6 +91,7 @@ _RUN_STATE_LOCK_CONTENTION = {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK}
 _RUN_STATE_LOCK_OWNER = threading.local()
 _ACTIVE_RUN_STATUSES = (RunStatus.pending, RunStatus.running)
 _USAGE_TOTALS = ("total_input_tokens", "total_output_tokens", "cache_read_tokens", "cache_creation_tokens")
+_DESK_LEASE = "lead-lease.lock"
 _DESK_REPORT_ARTIFACT = "report.md"
 _DESK_REPORT_VERSIONS = "desk/report-versions"
 
@@ -125,7 +130,7 @@ def _check_windows_lock_attributes(attributes: int, *, directory: bool) -> None:
 
 
 @contextmanager
-def _open_windows_run_lock(run_dir: Path) -> Iterator[int]:
+def _open_windows_run_lock(run_dir: Path, filename: str = _RUN_STATE_LOCK_FILENAME) -> Iterator[int]:
     import ctypes
     import msvcrt
     from ctypes import wintypes
@@ -165,7 +170,7 @@ def _open_windows_run_lock(run_dir: Path) -> Iterator[int]:
 
     with ExitStack() as directory_cleanup, ExitStack() as file_cleanup:
         open_checked(run_dir, directory_cleanup, directory=True)
-        handle = open_checked(run_dir / _RUN_STATE_LOCK_FILENAME, file_cleanup, directory=False)
+        handle = open_checked(run_dir / filename, file_cleanup, directory=False)
         fd = msvcrt.open_osfhandle(handle, os.O_RDWR | os.O_BINARY)
         file_cleanup.pop_all()  # The CRT descriptor now owns the file handle.
         try:
@@ -175,19 +180,19 @@ def _open_windows_run_lock(run_dir: Path) -> Iterator[int]:
 
 
 @contextmanager
-def _open_posix_run_lock(run_dir: Path) -> Iterator[int]:
+def _open_posix_run_lock(run_dir: Path, filename: str = _RUN_STATE_LOCK_FILENAME) -> Iterator[int]:
     dir_fd = os.open(run_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
         try:
-            fd = os.open(_RUN_STATE_LOCK_FILENAME, flags, dir_fd=dir_fd)
+            fd = os.open(filename, flags, dir_fd=dir_fd)
         except FileNotFoundError:
             # With concurrent first opens, macOS can return ENOENT for a
             # nonexclusive O_CREAT | O_NOFOLLOW. Elect one creator explicitly.
             try:
-                fd = os.open(_RUN_STATE_LOCK_FILENAME, flags | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=dir_fd)
+                fd = os.open(filename, flags | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=dir_fd)
             except FileExistsError:
-                fd = os.open(_RUN_STATE_LOCK_FILENAME, flags, dir_fd=dir_fd)
+                fd = os.open(filename, flags, dir_fd=dir_fd)
         try:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise OSError("Invalid run state lock file")
@@ -224,6 +229,34 @@ def _lock_run_state(run_dir: Path) -> Iterator[None]:
             yield
         finally:
             _RUN_STATE_LOCK_OWNER.held = False
+
+
+@contextmanager
+def _desk_lease(run_dir: Path) -> Iterator[bool]:
+    """Hold a process-lifetime Desk lease without waiting on a live owner."""
+    if os.name == "nt":
+        import msvcrt
+
+        opener = _open_windows_run_lock
+
+        def acquire(fd: int) -> None:
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        opener = _open_posix_run_lock
+
+        def acquire(fd: int) -> None:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with opener(run_dir, _DESK_LEASE) as fd:
+        try:
+            acquire(fd)
+        except OSError as exc:
+            if exc.errno not in _RUN_STATE_LOCK_CONTENTION:
+                raise
+            yield False
+        else:
+            yield True
 
 
 def _read_matching_report_node(payload: str, node_id: str, markdown: str) -> dict | None:
@@ -294,11 +327,12 @@ class SwarmStore:
             raise ValueError(f"run_id {run_id!r} must be a bare run directory name")
         return self.base_dir / candidate.name
 
-    def create_run(self, run: SwarmRun) -> Path:
+    def create_run(self, run: SwarmRun, *, desk_lease: ExitStack | None = None) -> Path:
         """Create the directory structure for a new run and write initial state.
 
         Args:
             run: Initial run state to persist.
+            desk_lease: Optional lease owner retained by the Desk worker until terminal commit.
 
         Returns:
             Path to the created run directory.
@@ -311,6 +345,8 @@ class SwarmStore:
         (rd / "tasks").mkdir()
         (rd / "inboxes").mkdir()
         (rd / "artifacts").mkdir()
+        if desk_lease is not None and not desk_lease.enter_context(_desk_lease(rd)):
+            raise RuntimeError("Could not acquire new Desk run lease")
         self._atomic_write(rd / "run.json", run.model_dump_json(indent=2))
         return rd
 
@@ -388,7 +424,11 @@ class SwarmStore:
         run = self.load_run(run_id)
         if run is None or run.status not in _ACTIVE_RUN_STATUSES:
             return False
-        return run.kind == "desk" or self.reconcile_run(run, write=False).status in _ACTIVE_RUN_STATUSES
+        if run.kind == "desk":
+            if (self.run_dir(run_id) / _DESK_LEASE).is_file():
+                return not any(event.type == "desk.finished" for event in self.read_events(run_id))
+            return True
+        return self.reconcile_run(run, write=False).status in _ACTIVE_RUN_STATUSES
 
     def update_run(
         self, run: SwarmRun, *, finalize: Callable[[SwarmRun], None] | None = None,
@@ -735,6 +775,100 @@ class SwarmStore:
         now = now or datetime.now(timezone.utc)
         return (now - last_activity).total_seconds() > self.compute_stale_threshold(run)
 
+    def recover_desk_runs(self) -> None:
+        """Recover orphaned Lead runs from a previous host process."""
+        if self.base_dir.exists():
+            for entry in self.base_dir.iterdir():
+                if (entry / _DESK_LEASE).is_file() or (entry / "lead.json").is_file():
+                    try:
+                        self.recover_desk_run(entry.name)
+                    except (OSError, ValueError, TypeError, KeyError):
+                        _LOG.warning("Could not recover archived Desk run %s", entry.name, exc_info=True)
+
+    def recover_desk_run(self, run_id: str) -> SwarmRun | None:
+        """Persist an orphaned Lead run's terminal result under its state lock.
+
+        Args:
+            run_id: Run to recover if its process lease is free.
+
+        Returns:
+            Latest stored run, if it exists.
+        """
+        rd = self.run_dir(run_id)
+        if rd.is_symlink():
+            return None
+        run = self.load_run(run_id)
+        if run is None or run.kind != "desk" or run.status not in _ACTIVE_RUN_STATUSES:
+            return run
+        leased = (rd / _DESK_LEASE).is_file()
+        if not leased and (not (rd / "lead.json").is_file() or (
+            run.status is RunStatus.running and not self.is_run_stale(run)
+        )):
+            return run
+        with _desk_lease(rd) as acquired:
+            if not acquired:
+                return run
+            with _lock_run_state(rd):
+                run = self.load_run(run_id)
+                if run is not None and run.status in _ACTIVE_RUN_STATUSES:
+                    self._recover_desk_locked(run, rd)
+                return run
+
+    def _recover_desk_locked(self, run: SwarmRun, rd: Path) -> None:
+        usage_file = rd / "lead-usage.json"
+        usage = json.loads(usage_file.read_text(encoding="utf-8")) if usage_file.is_file() else {}
+        journal = usage.get("request_ledger", {})
+        unknown = [entry for entry in journal.values() if entry["status"] == "pending"]
+        for entry in unknown:
+            entry.update(status="unknown", token_source="unavailable", charged_tokens=0)
+        usage["requests"] = usage.get("requests", 0) + len(unknown)
+        usage["unavailable_requests"] = usage.get("unavailable_requests", 0) + len(unknown)
+        run.total_input_tokens = usage.get("input_tokens", 0)
+        run.total_output_tokens = usage.get("output_tokens", 0)
+        run.cache_read_tokens = usage.get("cache_read_tokens", 0)
+        run.cache_creation_tokens = usage.get("cache_creation_tokens", 0)
+        uncertain = bool(usage["unavailable_requests"])
+        run.token_source = "unavailable" if uncertain else "provider" if usage["requests"] else None
+        finished = next((evt for evt in self.read_events(run.id) if evt.type == "desk.finished"), None)
+        report = rd / "lead-report.md"
+        if finished:
+            status = finished.data["status"]
+            run.status = RunStatus(finished.data.get(
+                "run_status", "completed" if status in {"complete", "partial"} else "failed",
+            ))
+            run.completed_at = finished.timestamp
+            run.report_is_partial = status != "complete"
+        else:
+            reason = "Desk host exited before finishing"
+            if uncertain:
+                reason += "; provider charges may be unknown"
+                usage["stop_reason"] = reason
+            result_path = rd / "lead-result.json"
+            meta_path = rd / "lead.json"
+            meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+            staged = json.loads(result_path.read_text(encoding="utf-8")) if result_path.is_file() else {}
+            resumable_report = report.is_file() and staged.get("status") in {"complete", "partial"}
+            partial = uncertain or resumable_report
+            status = "partial" if partial else "failed"
+            run.status = RunStatus.completed if partial else RunStatus.failed
+            run.completed_at = datetime.now(timezone.utc).isoformat()
+            run.report_is_partial = True
+            if partial and not resumable_report:
+                self._atomic_write(report, reason)
+            result = {
+                "status": status, "summary": staged.get("summary", "") if resumable_report else "",
+                "error": reason, "unverified_count": staged.get("unverified_count", 0) if resumable_report else 0,
+                "missing_steps": staged.get("missing_steps", meta.get("required", [])),
+            }
+            self._atomic_write(usage_file, json.dumps(usage))
+            self._atomic_write(result_path, json.dumps(result))
+            self.append_event(run.id, SwarmEvent(
+                type="desk.finished", timestamp=run.completed_at,
+                data={"run_id": run.id, "title": meta.get("title", ""), "run_status": run.status.value, **result},
+            ))
+        # The journal entry is the recovery boundary if a host exits before this write.
+        self._atomic_write(rd / "run.json", run.model_dump_json(indent=2))
+
     def reconcile_run(self, run: SwarmRun, *, write: bool = True) -> SwarmRun:
         """Hydrate a run and recover its terminal status when possible.
 
@@ -771,7 +905,9 @@ class SwarmStore:
         terminal_run = {RunStatus.completed, RunStatus.failed, RunStatus.cancelled}
         terminal_task = {TaskStatus.completed, TaskStatus.failed, TaskStatus.cancelled}
 
-        if hydrated.status in terminal_run:
+        if hydrated.status in terminal_run or (
+            hydrated.kind == "desk" and (self.run_dir(run.id) / _DESK_LEASE).is_file()
+        ):
             return hydrated, None
 
         last_event = _last_event_timestamp(self.run_dir(run.id) / "events.jsonl")
@@ -923,8 +1059,11 @@ class SwarmStore:
                 continue
             if run.kind == "desk" and not (entry / "lead.json").is_file():
                 continue
-            reconciled = self.reconcile_run(run, write=True)
-            if reconciled.status != RunStatus.running:
+            if run.kind == "desk" and (entry / _DESK_LEASE).is_file():
+                reconciled = self.recover_desk_run(run.id)
+            else:
+                reconciled = self.reconcile_run(run, write=True)
+            if reconciled is not None and reconciled.status != RunStatus.running:
                 reaped.append(run.id)
         return reaped
 

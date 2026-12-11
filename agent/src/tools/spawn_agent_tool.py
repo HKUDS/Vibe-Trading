@@ -243,6 +243,7 @@ class _WorkspaceTool(BaseTool):
             pin_undeclared: Force workspace for tools without a run_dir schema.
             writes: Optional node workspace write recorder.
         """
+        workspace = workspace.resolve()
         if isinstance(tool, FileBoundTool):
             tool = copy(tool)
             tool.roots = replace(tool.roots, confined_writes=workspace)

@@ -27,7 +27,7 @@ from .ledger import (
     FileEvidenceLedger, _atomic_write_json, _computation_binding, _digest, _json_value, _row_at_cutoff,
     evidence_content_hash,
 )
-from .figures import _exact_path
+from .figures import _exact_path, _record_path
 from .markdown import _record_value, _show_path
 
 _MARKER = "_desk_evidence"
@@ -137,12 +137,51 @@ class EvidenceCapture:
         self.by_owner: dict[str, list[str]] = {}
         self.calls: dict[tuple[str, str], str] = {}
         self.deliveries: dict[tuple[str, str], dict[str, set[tuple]]] = {}
-        self.presentations: dict[str, dict[str, set[tuple]]] = {}
+        self.presentations: dict[str, dict[str, frozenset[tuple]]] = {}
+        self.origins: dict[str, tuple[str | None, int]] = {_LEAD: (None, 0)}
+        self.provenance: dict[str, dict] = {}
+        self.closed = False
+
+    def close(self) -> None:
+        """Seal the run's evidence and model presentation state."""
+        with self.lock:
+            self.closed = True
+
+    def register_attempt(self, owner: str, group: str | None, generation: int) -> bool:
+        """Record an attempt's origin before it can publish evidence.
+
+        Args:
+            owner: Unique attempt ID.
+            group: Blind group from the playbook, if applicable.
+            generation: Increasing dispatch number within the step.
+
+        Returns:
+            Whether evidence admission is still open.
+        """
+        with self.lock:
+            if self.closed:
+                return False
+            self.origins[owner] = group, generation
+            return True
+
+    def blind_observations(self, records: Mapping[str, EvidenceRecord]) -> set[str]:
+        """Find observations a blind batch can receive through the run ledger.
+
+        Args:
+            records: Reportable run observations and other evidence.
+
+        Returns:
+            IDs independently acquired by the lead. Frozen common data
+            remains available through the separate replay bindings.
+        """
+        with self.lock:
+            return {key for key, record in records.items() if record.kind is EvidenceKind.OBSERVATION
+                    and self.provenance.get(key, {}).get("owner") == _LEAD}
 
     def capture(
         self, owner: str, source: str, arguments: dict, result: str, *, observation: bool,
         available_at: datetime | None,
-    ) -> str:
+    ) -> str | None:
         """Publish the redacted payload and return its short identifier.
 
         Args:
@@ -154,7 +193,7 @@ class EvidenceCapture:
             available_at: Latest verified availability of a frozen page.
 
         Returns:
-            The allocated short ID.
+            The allocated short ID, or None once evidence admission closes.
         """
         payload = parse_tool_payload(result)
         value = payload if payload is not None else result
@@ -167,6 +206,8 @@ class EvidenceCapture:
             )
         subject = str(redact_payload(subject, sink=RESULT_SINK))
         with self.lock:
+            if self.closed:
+                return None
             short_id = f"E{self.count + 1}"
             record = EvidenceRecord(
                 evidence_id=short_id,
@@ -186,6 +227,9 @@ class EvidenceCapture:
     def _record_id(self, owner: str, short_id: str) -> str:
         self.count += 1
         self.by_owner.setdefault(owner, []).append(short_id)
+        group, generation = self.origins.get(owner, (None, 0))
+        self.provenance[short_id] = {"owner": owner, "blind_group": group, "generation": generation}
+        _atomic_write_json(self.ledger.run_dir / "lead-evidence-origins.json", self.provenance)
         if call_id := workspace_call_id.get():
             self.calls[owner, call_id] = short_id
         return short_id
@@ -199,6 +243,8 @@ class EvidenceCapture:
             shared: Catalog entries indexed by short evidence ID.
         """
         with self.lock:
+            if self.closed:
+                raise ValueError("Desk evidence is sealed")
             self.grants[owner] = True
             if shared:
                 ref = ArtifactRef(
@@ -209,28 +255,59 @@ class EvidenceCapture:
                 self.head = self.ledger._grant_citations(ref, tuple(shared), node_id=owner).snapshot_id
 
     def _deliver(self, owner: str, content: str, fields: dict[str, set[tuple]]) -> None:
-        self.deliveries[owner, _delivery_key(content)] = fields
+        if not self.closed:
+            self.deliveries[owner, _delivery_key(content)] = fields
 
-    def record_presentation(self, owner: str, messages: list[dict]) -> None:
-        """Track the original fields in tool results submitted to the model.
+    def request_presentation(self, owner: str, messages: list[dict]) -> dict[str, frozenset[tuple]]:
+        """Freeze the exact delivered fields in a single model request.
 
         Args:
-            owner: Agent receiving the results.
-            messages: Model-facing messages after tool delivery.
+            owner: Agent receiving the tool results.
+            messages: Model-facing messages after tool delivery and compaction.
+
+        Returns:
+            Immutable field sets keyed by short evidence ID.
         """
+        presented: dict[str, set[tuple]] = {}
         with self.lock:
-            presented = self.presentations.setdefault(owner, {})
             for message in messages:
                 content = message.get("content")
                 if message.get("role") != "tool" or not isinstance(content, str):
                     continue
                 for key, fields in self.deliveries.get((owner, _delivery_key(content)), {}).items():
                     presented.setdefault(key, set()).update(fields)
+        return {key: frozenset(fields) for key, fields in presented.items()}
 
-    def computation(self, owner: str, name: str, data, snapshot_id: str) -> str:
+    def record_presentation(self, owner: str, presented: dict[str, frozenset[tuple]]) -> None:
+        """Replace an agent's presentation with its successful response context.
+
+        Args:
+            owner: Agent receiving the response.
+            presented: Frozen field sets for that request.
+        """
+        with self.lock:
+            if not self.closed:
+                self.presentations[owner] = presented
+
+    def report_presentation(self) -> dict[str, set[tuple]]:
+        """Return the fields in each agent's latest successful turn.
+
+        Returns:
+            Union of actual presentations within the run.
+        """
+        presented: dict[str, set[tuple]] = {}
+        with self.lock:
+            for request in self.presentations.values():
+                for key, fields in request.items():
+                    presented.setdefault(key, set()).update(fields)
+        return presented
+
+    def computation(self, owner: str, name: str, data, snapshot_id: str) -> str | None:
         """Bind a real computation receipt to its input snapshot and publish it."""
         receipt_path = data.directory / "receipt.json"
         with self.lock:
+            if self.closed:
+                return None
             short_id = f"E{self.count + 1}"
             ref = ArtifactRef(
                 node_id=owner, port="execution_receipt", schema="compute_receipt/v1", revision=1,
@@ -348,12 +425,16 @@ class _ReadEvidenceTool(BaseTool):
                 presented[key] = {()}
                 continue
             selected = {}
-            for name, path in paths.items():
-                found = _selected_field(_record_value(record), path)
+            selected_paths = set()
+            root = _record_value(record)
+            for name in paths:
+                path = _record_path(root, name)
+                found = _selected_field(root, path)
                 if found is not _ABSENT:
                     selected[name] = found
+                    selected_paths.add(path)
             entries[key] = selected
-            presented[key] = {paths[field] for field in selected}
+            presented[key] = selected_paths
         result = _encode_read(entries)
         if offset or len(result) > TOOL_RESULT_LIMIT:
             if len(entries) != 1 or paths or not isinstance(entries[ids[0]], str):
@@ -465,6 +546,8 @@ class _CaptureTool(_WorkspaceTool):
         short_id = self._capture.capture(
             self._owner, self.name, args, safe, observation=self._observation, available_at=available,
         )
+        if short_id is None:
+            return _error("Desk evidence is sealed")
         if payload is None:
             return f"[{short_id}]\n{safe}"
         return json.dumps({_MARKER: short_id, **payload}, ensure_ascii=False, separators=(",", ":"))
@@ -507,7 +590,7 @@ def capture_registry(
         # Product delivery must see the original JSON shape for identity and
         # file handling. The provider adapter translates the reserved ID.
         wrapped = _CaptureTool(
-            copy(tool), workspace.resolve(), owner=owner, capture=capture, frozen=frozen,
+            copy(tool), workspace, owner=owner, capture=capture, frozen=frozen,
             observation=name in observations, stopped=stopped, read_root=read_root, tools_blocked=tools_blocked,
         )
         registry.register(wrapped)

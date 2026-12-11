@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from math import ceil, inf
 from threading import Condition
 from time import monotonic
+from uuid import uuid4
 
 from src.kernel.contracts import LLMResponse, LLMRuntimeSnapshot
 from src.product.tool_policy import ToolPolicy
@@ -48,6 +50,19 @@ class RunBudget:
             raise ValueError("Desk actual_token_limit must be a positive integer")
 
 
+@dataclass(frozen=True, slots=True)
+class _Reservation:
+    request_id: str
+    owner: str
+    input_tokens: int
+    output_tokens: int
+    phase: str
+
+    @property
+    def tokens(self) -> int:
+        return self.input_tokens + self.output_tokens
+
+
 class RunAccounting:
     """Track settled usage across the lead and its parallel children.
 
@@ -56,11 +71,12 @@ class RunAccounting:
         ceiling: Configured actual-token maximum for this research mode.
         report_tokens: Configured report reserve. Defaults to the profile's reserve.
         lead_tokens: Lead research allowance, protected from child spending.
+        coordination_tokens: Additional research reserve for required dispatches.
     """
 
     def __init__(
         self, budget: RunBudget, ceiling: int, *,
-        report_tokens: int | None = None, lead_tokens: int = 0,
+        report_tokens: int | None = None, lead_tokens: int = 0, coordination_tokens: int = 0,
     ) -> None:
         profile = budget.profile
         limits = (ceiling, budget.actual_token_limit, profile.run.tokens)
@@ -69,11 +85,18 @@ class RunAccounting:
                                  self.ceiling)
         self.research_tokens = self.ceiling - self.report_tokens
         self.lead_tokens = min(lead_tokens, self.research_tokens)
+        self.coordination_tokens = min(coordination_tokens, self.research_tokens - self.lead_tokens)
+        self.request_limit = profile.run.requests
+        self.report_requests = profile.report_reserve.requests or 0
         seconds = profile.run.seconds if profile.run.seconds is not None else inf
         self.deadline = monotonic() + seconds
         self.research_deadline = self.deadline - (profile.report_reserve.seconds or 0)
         self._lock = Condition()
-        self._pending = 0
+        self._pending: dict[str, _Reservation] = {}
+        self._receipts: dict[str, dict] = {}
+        self._persist: Callable[[dict], None] | None = None
+        self._coordination_spent = 0
+        self._report_count = 0
         self._child_reserves: dict[str, int] = {}
         self._active_children: set[str] = set()
         self._closing_children: set[str] = set()
@@ -119,7 +142,13 @@ class RunAccounting:
         spent = self._totals["total_tokens"]
         if self._closed or self._reason is not None or spent >= self.ceiling:
             return "stopped"
-        return "report" if self._report_only or spent >= self.research_tokens else "research"
+        used_slots = self._totals["requests"] + len(self._pending)
+        if self.request_limit is not None and used_slots >= self.request_limit:
+            return "stopped"
+        needs_report = self.request_limit is not None and used_slots - self._report_count >= max(
+            0, self.request_limit - self.report_requests,
+        )
+        return "report" if self._report_only or spent >= self.research_tokens or needs_report else "research"
 
     def reserve_steps(
         self, owners: tuple[str, ...], *, remaining: int, factor: float, minimum: int,
@@ -142,7 +171,7 @@ class RunAccounting:
             if self._phase() != "research":
                 return {}
             lead_remaining = max(0, self.lead_tokens - self._owners["lead"]["total_tokens"])
-            available = self._available_research() - lead_remaining
+            available = self._available_research() - lead_remaining - self._coordination_remaining()
             share = int(max(0, available) * factor / max(remaining, len(owners), 1))
             if share < max(1, minimum):
                 if report_on_shortfall and not self._child_reserves:
@@ -165,60 +194,121 @@ class RunAccounting:
                 else:
                     self._child_reserves.pop(owner, None)
 
-    def _available_research(self) -> int:
-        return self.research_tokens - self._totals["total_tokens"] - sum(self._child_reserves.values())
+    def _coordination_remaining(self) -> int:
+        return max(0, self.coordination_tokens - self._coordination_spent)
 
-    def begin_request(self, *, report: bool, owner: str = "lead") -> bool:
-        """Start tracking a submission within its existing reservation.
+    def _available_research(self) -> int:
+        pending = sum(request.tokens for request in self._pending.values() if request.owner == "lead")
+        return self.research_tokens - self._totals["total_tokens"] - sum(self._child_reserves.values()) - pending
+
+    def persist_to(self, write: Callable[[dict], None]) -> None:
+        """Install the synchronous request journal writer before starting agents.
 
         Args:
-            report: Whether the request can use the lead's report reserve.
+            write: Atomically persist each snapshot under the accounting lock.
+        """
+        with self._lock:
+            self._persist = write
+            self._save()
+
+    def _save(self) -> None:
+        if self._persist is not None:
+            self._persist(self.usage())
+
+    def begin_request(
+        self, *, report: bool, input_tokens: int, output_tokens: int, owner: str = "lead",
+        coordinate: bool = False,
+    ) -> _Reservation | None:
+        """Reserve estimated input, capped output and a request slot atomically.
+
+        Args:
+            report: Whether the lead can draw on the protected report reserve.
+            input_tokens: Estimated size of the exact outgoing messages and tools.
+            output_tokens: Requested maximum output before applying the remaining ceiling.
             owner: Lead or child attempt charged for this request.
+            coordinate: Whether this turn spends the lead's required dispatch reserve.
 
         Returns:
-            True when the submission has research or report capacity.
+            Durable request reservation, or None when input and one output token cannot fit.
         """
         with self._lock:
             phase = self._phase()
-            if phase == "stopped" or (phase == "report" and not report):
-                return False
+            if phase == "stopped" or (phase == "report" and not report) or (
+                report and (owner != "lead" or self._report_count >= max(1, self.report_requests))
+            ):
+                return None
+            pending = sum(request.tokens for request in self._pending.values())
+            available = self.ceiling - self._totals["total_tokens"] - pending
+            if report:
+                available = min(available, self.report_tokens)
+                phase = "report"
+            elif owner != "lead":
+                if owner in self._active_children or owner not in self._child_reserves:
+                    return None
+                available = min(available, self._child_reserves[owner])
+            elif coordinate:
+                available = min(available, self._available_research(), self._coordination_remaining())
+                phase = "coordination"
+            else:
+                available = min(available, self._available_research() - self._coordination_remaining())
+            maximum = min(output_tokens, available - input_tokens)
+            if maximum < 1:
+                return None
+            request = _Reservation(uuid4().hex, owner, input_tokens, maximum, phase)
+            self._pending[request.request_id] = request
             if owner != "lead":
-                if owner in self._active_children or self._child_reserves.get(owner, 0) <= 0:
-                    return False
                 self._active_children.add(owner)
-            self._pending += 1
-            return True
+            if report:
+                self._report_count += 1
+            try:
+                self._save()
+            except Exception:
+                del self._pending[request.request_id]
+                self._active_children.discard(owner)
+                self._report_count -= int(report)
+                raise
+            return request
 
-    def end_request(self) -> None:
-        """Signal that a submission and its usage recording have finished."""
-        with self._lock:
-            self._pending -= 1
-            if self._pending == 0:
-                self._lock.notify_all()
-
-    def close(self) -> None:
-        """Close submissions and wait for any in-flight summary receipts before publishing."""
+    def close_admission(self) -> None:
+        """Refuse new requests while in-flight requests drain."""
         with self._lock:
             self._closed = True
-            self._lock.wait_for(lambda: self._pending == 0)
 
-    def settle(self, owner: str, raw: dict | None, *, no_response: bool = False) -> dict:
-        """Charge measured usage and stop new submissions if the total is untrustworthy or exhausted.
+    def close(self, timeout: float = 0) -> None:
+        """Close admission and persist in-flight requests as unknown after a bounded wait.
 
         Args:
-            owner: Lead or child attempt charged for the request.
+            timeout: Maximum seconds allowed for outstanding receipts to arrive.
+        """
+        with self._lock:
+            self._closed = True
+            self._lock.wait_for(lambda: not self._pending, timeout=timeout)
+            for request in list(self._pending.values()):
+                self.settle(request, None)
+
+    def settle(self, request: _Reservation, raw: dict | None, *, no_response: bool = False) -> dict:
+        """Apply a receipt once and release its reservation in the same transaction.
+
+        Args:
+            request: Reservation returned by admission.
             raw: Provider receipt, when available.
             no_response: Transport confirmed the request was never sent.
 
         Returns:
-            Usage and its source for the run's event journal.
+            Recorded charge for a new settlement, or an empty mapping on repeated delivery.
         """
         measured = _measured_usage(raw)
         source = "provider" if measured is not None else "no_response" if no_response else "unavailable"
         tokens = measured["total_tokens"] if measured is not None else 0
         with self._lock:
+            if self._pending.get(request.request_id) != request:
+                return {}
+            del self._pending[request.request_id]
+            owner = request.owner
             self._totals["requests"] += 1
             self._owners[owner].update(requests=1, total_tokens=tokens)
+            if request.phase == "coordination":
+                self._coordination_spent += tokens
             if owner in self._child_reserves:
                 self._active_children.discard(owner)
                 if owner in self._closing_children:
@@ -230,14 +320,29 @@ class RunAccounting:
                 self._totals.update({name: measured.get(name, 0) for name in (
                     "input_tokens", "output_tokens", "total_tokens", "cache_read_tokens", "cache_creation_tokens",
                 )})
+                if tokens > request.tokens or measured["output_tokens"] > request.output_tokens:
+                    self._reason = "Provider usage exceeded the Desk request reservation"
             elif not no_response:
                 self._totals["unavailable_requests"] += 1
                 self._reason = "Provider usage unavailable"
             if self._totals["total_tokens"] >= self.ceiling:
                 self._reason = "Desk run reached the actual token limit"
-        return {"token_source": source, "charged_tokens": tokens, **(measured or {})}
+            receipt = {"token_source": source, "charged_tokens": tokens, **(measured or {})}
+            self._receipts[request.request_id] = self._journal_entry(
+                request, "unknown" if source == "unavailable" else "settled", **receipt,
+            )
+            self._save()
+            self._lock.notify_all()
+            return receipt
 
-    def usage(self) -> dict[str, int | str | None]:
+    @staticmethod
+    def _journal_entry(request: _Reservation, state: str, **receipt) -> dict:
+        return {
+            "owner": request.owner, "status": state, "phase": request.phase,
+            "estimated_input": request.input_tokens, "max_tokens": request.output_tokens, **receipt,
+        }
+
+    def usage(self) -> dict:
         """Return an atomic snapshot of usage and its verification status."""
         with self._lock:
             return {
@@ -245,6 +350,9 @@ class RunAccounting:
                     "requests", "input_tokens", "output_tokens", "total_tokens", "cache_read_tokens",
                     "cache_creation_tokens", "unavailable_requests",
                 )},
+                "request_ledger": self._receipts | {
+                    key: self._journal_entry(request, "pending") for key, request in self._pending.items()
+                },
                 "actual_token_limit": self.ceiling,
                 "stop_reason": self._reason,
             }
@@ -263,9 +371,11 @@ class DeskModel:
         stop: Local cancellation and wall-clock signal.
         usage_event: Observer of settled attempts.
         evidence_label: Resolve a capture marker after tool result offload.
-        present: Record the exact evidence payloads submitted to the provider.
+        present: Freeze evidence in a single request.
+        accept_presentation: Commit that evidence for a successful turn response.
         final_instructions: Lead report instructions for a text-only request, or None for a child.
         step_tokens: Allocated child share, including the closing answer.
+        required_steps: Ready, incomplete steps that can use the lead's coordination reserve.
         provider: Bound provider factory, injectable in offline tests.
     """
 
@@ -273,8 +383,10 @@ class DeskModel:
         self, policy: ToolPolicy, snapshot: ProviderConfig, account: RunAccounting, owner: str,
         budget: Allocation, output_tokens: int, stop: NodeStop, usage_event: Callable[[dict], None],
         *, evidence_label: Callable[[str], str | None],
-        present: Callable[[list[dict]], None] | None = None,
+        present: Callable[[list[dict]], dict] | None = None,
+        accept_presentation: Callable[[dict], None] | None = None,
         final_instructions: str | None = None, step_tokens: int | None = None,
+        required_steps: Callable[[], tuple[str, ...]] | None = None,
         provider: Callable[..., ChatLLM] = ChatLLM,
     ) -> None:
         if snapshot.backend not in _BOUNDED_BACKENDS or snapshot.provider in _UNBOUNDED_PROVIDERS:
@@ -292,8 +404,11 @@ class DeskModel:
         self._usage = usage_event
         self._evidence_label = evidence_label
         self._present = present
+        self._accept_presentation = accept_presentation
         self._final_instructions = final_instructions
         self._step_tokens = step_tokens
+        self._required_steps = required_steps
+        self._coordination_attempts: set[tuple[str, ...]] = set()
         self._last_input: tuple[int, int] | None = None
         self._final_attempted = False
         self.used_report_reserve = False
@@ -343,86 +458,128 @@ class DeskModel:
         messages = evidence_messages(messages, self._evidence_label)
         output = self._output
         close_step = False
-        estimated_input = 0
         if self._step_tokens is not None:
             spent, requests = self._account.spent(self._owner)
             available = self._step_tokens - spent
-            message_size = estimate_tokens(messages)
-            # Project context growth from the previous actual prompt receipt.
-            # The estimate guides pacing; measured receipts still determine cost.
-            estimated_input = message_size
-            if self._last_input is not None:
-                prior_size, prior_input = self._last_input
-                estimated_input = max(0, prior_input + message_size - prior_size)
+            estimated_input = self._estimate(messages, tools)[1]
             close_step = (spent > 0 and available <= 2 * (estimated_input + output)) or (
                 self._budget.requests is not None and requests + 1 >= self._budget.requests
             )
             if close_step and not turn:
                 raise SummaryUnavailable("Desk is preserving the step's closing answer")
-        final = turn and (exhausted or report_only or close_step)
-        if final:
-            self._final_attempted = True
-            self.used_report_reserve = report_only
-            self.reason = "Desk agent soft budget exhausted" if exhausted and not report_only else None
-            tools = None
-            instructions = self._final_instructions or "Write your final answer using the evidence already available."
-            directive = f"<system>Research is closing. {instructions} Use plain prose with no tool calls.</system>"
-            messages = [*messages, {"role": "user", "content": directive}]
-        elif turn and (
+        original_messages = messages
+        coordinate = False
+        if turn and exhausted and not report_only and self._required_steps is not None:
+            ready = self._required_steps()
+            if ready and ready not in self._coordination_attempts:
+                selected = [schema for schema in tools or [] if schema["function"]["name"] == "delegate"]
+                if selected:
+                    coordinate = True
+                    self._coordination_attempts.add(ready)
+                    tools = deepcopy(selected)
+                    tools[0]["function"]["parameters"]["properties"]["steps"]["items"]["enum"] = list(ready)
+                    messages = [*messages, {"role": "user", "content": (
+                        "<system>Use only delegate now. Submit the remaining required assignments "
+                        f"that are ready: {', '.join(ready)}. Follow the playbook's blind-group rule.</system>"
+                    )}]
+        final = turn and (exhausted or report_only or close_step) and not coordinate
+        if not final and not coordinate and turn and (
             warning or (self._owner == "lead" and self._account.spent()[0] * 5 >= self._account.research_tokens * 4)
         ):
             messages = [*messages, {
                 "role": "user",
                 "content": "<system>Research budget is running low. Wrap up outstanding work and prepare your answer now.</system>",
             }]
+        if final:
+            messages = self._closing_messages(original_messages)
+            tools = None
 
+        size, estimated = self._estimate(messages, tools)
+        request = None if self._stop.is_set() else self._account.begin_request(
+            report=self._owner == "lead" and final, owner=self._owner, input_tokens=estimated,
+            output_tokens=output, coordinate=coordinate,
+        )
+        if request is None and turn and self._owner == "lead" and not final and not self._stop.is_set():
+            final = True
+            tools = None
+            messages = self._closing_messages(original_messages)
+            size, estimated = self._estimate(messages, tools)
+            request = self._account.begin_request(report=True, input_tokens=estimated, output_tokens=output)
+        if request is None:
+            if not turn:
+                raise SummaryUnavailable("Desk stopped before context compaction")
+            self.reason = self._account.reason or "Desk request input or slot does not fit within the remaining budget"
+            self._stop.set()
+            return LLMResponse()
+        if final:
+            self._final_attempted = True
+            self.used_report_reserve = report_only or not exhausted and self._owner == "lead"
+            self.reason = "Desk agent soft budget exhausted" if exhausted and self._owner != "lead" else None
         configured = self._snapshot.options.timeout_seconds
         seconds = ceil(min(configured, remaining, timeout or configured))
-        if self._step_tokens is not None:
-            output = min(output, max(1, available - estimated_input))
         options = self._snapshot.options.model_copy(update={
             "max_retries": 0, "timeout_seconds": seconds,
-            "langchain_max_tokens": output, "anthropic_max_tokens": output,
+            "langchain_max_tokens": request.output_tokens, "anthropic_max_tokens": request.output_tokens,
         })
-        client = self._provider(policy=self._policy, snapshot=replace(self._snapshot, options=options))
+        client = None
         try:
             raw = None
-            no_response = False
-            if self._stop.is_set() or not self._account.begin_request(
-                report=self._owner == "lead" and final, owner=self._owner,
-            ):
-                # A parallel receipt may close research while a client is being constructed.
-                if not turn:
-                    raise SummaryUnavailable("Desk stopped before context compaction")
-                self.reason = self._account.reason or "Desk research request reservation unavailable"
-                self._stop.set()
-                return LLMResponse()
+            no_response = True
             try:
-                if self._present is not None:
-                    self._present(messages)
+                client = self._provider(policy=self._policy, snapshot=replace(self._snapshot, options=options))
+                presentation = self._present(messages) if turn and self._present is not None else None
+                if self._stop.is_set():
+                    return LLMResponse()
+                no_response = False
                 response = _chat_with_usage(client, messages, tools=tools, timeout=seconds)
                 raw = response.usage_metadata
+                if (presentation is not None and self._accept_presentation is not None
+                        and not self._stop.is_set() and response.content and response.content.strip()
+                        and not response.has_tool_calls):
+                    self._accept_presentation(presentation)
             except Exception as exc:
                 raw = getattr(exc, "usage_metadata", None)
-                no_response = getattr(exc, "desk_no_response", False)
+                no_response = no_response or getattr(exc, "desk_no_response", False)
                 raise
             finally:
-                try:
-                    receipt = self._account.settle(self._owner, raw, no_response=no_response)
-                    if self._step_tokens is not None and turn and receipt.get("input_tokens") is not None:
-                        self._last_input = message_size, receipt["input_tokens"]
+                receipt = self._account.settle(request, raw, no_response=no_response)
+                if receipt:
+                    if turn and receipt.get("input_tokens") is not None:
+                        self._last_input = size, receipt["input_tokens"]
                     self._usage(receipt)
-                finally:
-                    self._account.end_request()
+            if coordinate and response.has_tool_calls:
+                response = replace(response, tool_calls=[call for call in response.tool_calls if call.name == "delegate"],
+                                   provider_items=[])
             if response.content and response.content.strip():
                 self.last_content = response.content
             if self._step_tokens is not None and self._account.spent(self._owner)[0] > self._step_tokens:
                 self.reason = "Desk step exceeded its allocated tokens"
-            if final and response.has_tool_calls:
-                return replace(response, tool_calls=[], provider_items=[])
+            if final:
+                if not (response.content or "").strip():
+                    self.reason = self.reason or "Desk report request returned no final text"
+                if response.has_tool_calls:
+                    return replace(response, tool_calls=[], provider_items=[])
             return response
         finally:
-            client.close()
+            if client is not None:
+                client.close()
+
+    def _estimate(self, messages, tools) -> tuple[int, int]:
+        size = estimate_tokens({"messages": messages, "tools": tools})
+        if self._last_input is None:
+            return size, size
+        prior_size, prior_input = self._last_input
+        return size, max(size, prior_input + size - prior_size)
+
+    def _closing_messages(self, messages) -> list[dict]:
+        instructions = self._final_instructions or "Write your final answer using the evidence already available."
+        directive = f"Research is closing. {instructions} Use plain prose with no tool calls."
+        if self._final_instructions and messages and messages[0]["role"] == "system":
+            # Replace the lead's earlier instruction to dispatch work. A final
+            # user message alone cannot override that system instruction.
+            system = f"You are the lead of an isolated research desk. {directive}"
+            messages = [{"role": "system", "content": system}, *messages[1:]]
+        return [*messages, {"role": "user", "content": f"<system>{directive}</system>"}]
 
     def stream_chat(
         self, messages, *, tools=None, on_text_chunk=None, on_reasoning_chunk=None,

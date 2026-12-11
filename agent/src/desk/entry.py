@@ -264,7 +264,10 @@ def cancel_desk_run_in_store(store: SwarmStore, run_id: str) -> bool:
         ValueError: If the shared store rejects the run ID or state lock.
     """
     directory = store.run_dir(run_id)
-    return not directory.is_symlink() and (directory / "lead.json").is_file() and store.request_cancel(run_id)
+    if directory.is_symlink() or not (directory / "lead.json").is_file():
+        return False
+    store.recover_desk_run(run_id)
+    return store.request_cancel(run_id)
 
 
 def cancel_swarm_run(
