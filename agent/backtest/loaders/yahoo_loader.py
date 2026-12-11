@@ -28,6 +28,7 @@ from backtest.loaders import yahoo_client
 from backtest.loaders.base import (
     cached_loader_fetch,
     acquisition_error_kind,
+    is_intraday_interval,
     normalize_declared_quote_currency,
     validate_date_range,
 )
@@ -96,38 +97,6 @@ def _to_yahoo_interval(interval: str) -> str:
     return _INTERVAL_MAP.get(normalized.upper(), normalized.lower())
 
 
-def _is_intraday_interval(interval: str) -> bool:
-    """Return whether *interval* is finer than one day (minute/hour bars).
-
-    Daily-and-coarser intervals (``1D``/``1W``/``1M``) carry no meaningful
-    intraday time and must be midnight-indexed to align with every other
-    loader's daily bars; minute/hour intervals keep their real timestamp.
-
-    Project convention follows the interval map: a bare trailing ``M`` is a
-    month (e.g. ``1M``) while a bare trailing lowercase ``m`` is a minute (e.g.
-    ``5m``), so case is significant for that one suffix and is NOT folded.
-
-    Args:
-        interval: Backtest interval such as ``1D``, ``1H``, ``5m`` or ``30min``.
-
-    Returns:
-        ``True`` for minute/hour granularities, ``False`` for day/week/month.
-    """
-    raw = str(interval or "1D").strip()
-    if not raw:
-        return False
-    lowered = raw.lower()
-    # Multi-letter month forms ('mo'/'mth'/'mon') are daily-coarser.
-    if lowered.endswith(("mo", "mth", "mon")):
-        return False
-    # Explicit minute spellings and hours are intraday.
-    if lowered.endswith(("min", "h")):
-        return True
-    # Bare trailing letter: lowercase 'm' = minute (intraday), uppercase
-    # 'M' = month (coarser), 'd'/'w' = day/week (coarser).
-    return raw.endswith("m")
-
-
 def _epoch_seconds(date_str: str) -> int:
     """Convert a ``YYYY-MM-DD`` date to UTC midnight epoch seconds.
 
@@ -173,7 +142,7 @@ def _rows_to_frame(
 
     frame = pd.DataFrame(rows)
     index = pd.to_datetime(frame["trade_date"], unit="s", utc=True).dt.tz_convert(None)
-    if not _is_intraday_interval(interval):
+    if not is_intraday_interval(interval):
         index = index.dt.normalize()
     frame = frame.drop(columns=["trade_date"])
     frame.index = pd.DatetimeIndex(index)
@@ -191,7 +160,7 @@ def _rows_to_frame(
     upper = pd.Timestamp(end_date).normalize() + pd.Timedelta(days=1)
     frame = frame[(frame.index >= lower) & (frame.index < upper)]
     frame = frame.astype(float).sort_index()
-    frame.attrs.update(timezone="UTC", timestamp_basis="bar_open" if _is_intraday_interval(interval) else "session_date")
+    frame.attrs.update(timezone="UTC", timestamp_basis="bar_open" if is_intraday_interval(interval) else "session_date")
     return frame
 
 

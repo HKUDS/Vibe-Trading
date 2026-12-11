@@ -20,7 +20,7 @@ def test_daily_and_hour_unchanged() -> None:
     assert _to_yfinance_interval("4H") == "1h"
 
 
-def test_normalization_keeps_observed_timezone_after_removing_index_zone() -> None:
+def test_normalization_labels_intraday_bars_in_utc_and_names_the_clock() -> None:
     import pandas as pd
     from backtest.loaders.yfinance_loader import _normalize_frame
 
@@ -30,9 +30,11 @@ def test_normalization_keeps_observed_timezone_after_removing_index_zone() -> No
     )
     minute = _normalize_frame(frame, "1m")
     assert minute.index.tz is None
-    assert minute.attrs["timezone"] == "America/New_York"
+    assert minute.index[0] == pd.Timestamp("2026-11-12 14:30")
+    assert minute.attrs["timezone"] == "UTC"
     assert minute.attrs["timestamp_basis"] == "bar_open"
     month = _normalize_frame(frame, "1M")
+    assert month.attrs["timezone"] == "America/New_York"
     assert month.attrs["timestamp_basis"] == "session_date"
     unknown = _normalize_frame(frame.tz_localize(None), "1m")
     assert "timezone" not in unknown.attrs

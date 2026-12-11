@@ -12,6 +12,7 @@ import yfinance as yf
 
 from backtest.loaders.base import (
     declared_currency_required,
+    is_intraday_interval,
     loader_cache_get,
     loader_cache_put,
     normalize_declared_quote_currency,
@@ -201,7 +202,9 @@ def _normalize_frame(frame: pd.DataFrame, requested_interval: str) -> pd.DataFra
         requested_interval: Original backtest interval.
 
     Returns:
-        Normalized OHLCV dataframe indexed by ``trade_date``.
+        Normalized OHLCV dataframe indexed by a tz-naive ``trade_date``: UTC
+        bar opens for intraday intervals, exchange session dates otherwise.
+        ``attrs["timezone"]`` names that clock when the source declared one.
     """
     if frame.empty:
         return pd.DataFrame(columns=_OHLCV_COLUMNS)
@@ -220,8 +223,17 @@ def _normalize_frame(frame: pd.DataFrame, requested_interval: str) -> pd.DataFra
     normalized = normalized.apply(pd.to_numeric, errors="coerce")
 
     index = pd.DatetimeIndex(pd.to_datetime(normalized.index))
+    intraday = is_intraday_interval(requested_interval)
     source_timezone = str(index.tz) if index.tz is not None else None
-    if getattr(index, "tz", None) is not None:
+    if index.tz is not None:
+        if intraday:
+            # Intraday labels are naive UTC bar opens, the clock of the Yahoo
+            # chart loader ahead of this one in every chain. Keeping New York
+            # wall time here put the same physical bar on two labels whenever
+            # one run mixed the two sources (#2539, #2551, #2552).
+            index = index.tz_convert("UTC")
+            source_timezone = "UTC"
+        # A daily bar keeps its exchange session date.
         index = index.tz_localize(None)
     normalized.index = index
     normalized.index.name = "trade_date"
@@ -250,9 +262,7 @@ def _normalize_frame(frame: pd.DataFrame, requested_interval: str) -> pd.DataFra
 
     if source_timezone:
         normalized.attrs["timezone"] = source_timezone
-    normalized.attrs["timestamp_basis"] = (
-        "bar_open" if requested_interval in {"1m", "5m", "15m", "30m", "1H", "1h", "4H", "4h"} else "session_date"
-    )
+    normalized.attrs["timestamp_basis"] = "bar_open" if intraday else "session_date"
     return normalized
 
 

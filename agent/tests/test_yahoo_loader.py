@@ -14,11 +14,11 @@ import pytest
 from backtest.loaders.yahoo_loader import (
     DataLoader,
     _epoch_seconds,
-    _is_intraday_interval,
     _is_supported,
     _rows_to_frame,
     _to_yahoo_interval,
 )
+from backtest.loaders.base import is_intraday_interval
 from tests.loader_contract import assert_loader_contract
 
 
@@ -109,24 +109,24 @@ class TestIntervalMap:
 
 
 class TestIsIntradayInterval:
-    """_is_intraday_interval splits minute/hour from day/week/month."""
+    """is_intraday_interval splits minute/hour from day/week/month."""
 
     def test_daily_is_not_intraday(self):
-        assert _is_intraday_interval("1D") is False
-        assert _is_intraday_interval("1d") is False
+        assert is_intraday_interval("1D") is False
+        assert is_intraday_interval("1d") is False
 
     def test_weekly_monthly_not_intraday(self):
-        assert _is_intraday_interval("1W") is False
-        assert _is_intraday_interval("1M") is False
-        assert _is_intraday_interval("1mo") is False
+        assert is_intraday_interval("1W") is False
+        assert is_intraday_interval("1M") is False
+        assert is_intraday_interval("1mo") is False
 
     def test_minute_and_hour_are_intraday(self):
-        assert _is_intraday_interval("1H") is True
-        assert _is_intraday_interval("5m") is True
-        assert _is_intraday_interval("15min") is True
+        assert is_intraday_interval("1H") is True
+        assert is_intraday_interval("5m") is True
+        assert is_intraday_interval("15min") is True
 
     def test_empty_defaults_daily(self):
-        assert _is_intraday_interval("") is False
+        assert is_intraday_interval("") is False
 
 
 class TestDailyIndexNormalization:
