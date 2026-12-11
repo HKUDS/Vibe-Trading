@@ -445,15 +445,17 @@ def start_desk_from_request(
     variables: dict[str, str] | None = None,
     language: str | None = None,
     origin_session: str | None = None,
+    user_authored: bool = True,
 ) -> dict:
     """Compile a Desk authoring document and launch it in the current process.
 
     Args:
-        prompt: Original research request used for routing and extracting inputs.
+        prompt: Research request used for routing and extracting inputs.
         preset_name: Explicit preset name or namespaced definition ID.
         variables: Values that override inferred definition inputs.
         language: Report locale, inferred from the prompt when omitted.
         origin_session: Trusted hosting conversation ID, never a tool argument.
+        user_authored: Whether the caller supplies direct user input that can seed identity.
 
     Returns:
         A launch acknowledgment with the durable run ID and panel URL, or an error.
@@ -491,7 +493,7 @@ def start_desk_from_request(
         if error:
             raise ValueError(error)
         locale = _report_language(language or ("zh-CN" if re.search(r"[\u3400-\u9fff]", prompt) else "en"))
-        playbook = compile_playbook(document, values, locale)
+        playbook = compile_playbook(document, values, locale, user_request=prompt if user_authored else None)
         request = redact_text(prompt.strip())
         if request and request not in playbook.goal:
             playbook = replace(playbook, goal=f"{playbook.goal}\n\n{request}")
@@ -576,6 +578,7 @@ class SwarmTool(BaseTool):
         return json.dumps(start_desk_from_request(
             kwargs.get("prompt", ""), preset_name=kwargs.get("preset_name"),
             variables=kwargs.get("variables"), language=kwargs.get("language"), origin_session=self.origin_session(),
+            user_authored=False,
         ), ensure_ascii=False)
 
 

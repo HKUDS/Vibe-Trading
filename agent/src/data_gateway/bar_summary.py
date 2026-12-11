@@ -13,7 +13,8 @@ def summarize_bars(payload, interval):
 
     Returns:
         Counts, endpoints, sequence checks and existing provenance per symbol.
-        Sampled series are explicitly identified; spacing is not calendar coverage.
+        The ending bars include the last two for a full series and the pinned
+        final bar for a sampled series.
     """
     summaries = {}
     seconds = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800, "1H": 3600, "4H": 14400}.get(interval)
@@ -31,6 +32,7 @@ def summarize_bars(payload, interval):
             "returned_rows": len(rows), "source_rows": value.get("rows") if sampled else len(rows),
             "sampled": sampled, "first_time": stamp(first), "last_time": stamp(last),
             "first_close": first.get("close"), "last_close": last.get("close"),
+            "last_row": last, "last_rows": rows[-1:] if sampled else rows[-2:],
             "provenance": payload.get("_provenance", {}).get(symbol, {}),
             "coverage": payload.get("_coverage", {}).get(symbol, {"coverage_verified": False, "reason": "calendar_not_checked_on_this_path"}),
         }
@@ -51,7 +53,6 @@ def summarize_bars(payload, interval):
             change = ((closing / opening - 1) * 100
                       if numeric(opening) and numeric(closing) and opening > 0 else None)
             summary["first_row"] = first
-            summary["last_row"] = last
             summary["statistics"] = {
                 "high": aggregate("high", max), "low": aggregate("low", min),
                 "volume_sum": aggregate("volume", math.fsum),
