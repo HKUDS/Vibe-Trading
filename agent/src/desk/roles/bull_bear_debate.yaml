@@ -8,10 +8,14 @@ methods:
   Ground the case in technical levels and price–volume action, relative valuation, and evidence about earnings quality and positioning. Assess the case independently.
 - |-
   State 3–5 strongest points with their confidence or severity, a scenario-based price range, and evidence that would invalidate the case.
+- |-
+  For financial figures, prefer citing the original SEC filing available by the research cutoff,
+  since `get_financial_statements` may include later revisions.
 skills: [technical-basic, fundamental-filter, valuation-model, risk-analysis, investor-lenses]
 data_requirements:
 - {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, port: snapshot}
 - {need_id: issuer.statements, data_surface: issuer.statements, tool_name: get_financial_statements, port: snapshot}
+- {need_id: issuer.sec_filings, data_surface: issuer.sec_filings, tool_name: get_sec_filings, required: false, port: snapshot}
 - {need_id: security.valuation, data_surface: security.valuation, tool_name: get_fundamentals, port: snapshot}
 - {need_id: issuer.events, data_surface: issuer.events, tool_name: get_stock_news, port: snapshot}
 - {need_id: issuer.market_flows, data_surface: issuer.market_flows, tool_name: get_fund_flow, required: false, port: snapshot}
@@ -125,6 +129,7 @@ modes:
   data_requirements:
   - {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, port: snapshot}
   - {need_id: issuer.statements, data_surface: issuer.statements, tool_name: get_financial_statements, port: snapshot}
+  - {need_id: issuer.sec_filings, data_surface: issuer.sec_filings, tool_name: get_sec_filings, required: false, port: snapshot}
   - {need_id: security.valuation, data_surface: security.valuation, tool_name: get_fundamentals, port: snapshot}
   - {need_id: issuer.events, data_surface: issuer.events, tool_name: get_stock_news, port: snapshot}
   - {need_id: issuer.market_flows, data_surface: issuer.market_flows, tool_name: get_fund_flow, required: false,

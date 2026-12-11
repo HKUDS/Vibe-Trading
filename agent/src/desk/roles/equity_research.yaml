@@ -6,12 +6,16 @@ group: 行业与公司
 methods:
 - 'Screen or rank candidates in the requested universe using observed fundamentals.'
 - 'Report the selected names with evidence and a rationale for inclusion.'
+- |-
+  For financial figures, prefer citing the original SEC filing available by the research cutoff,
+  since `get_financial_statements` may include later revisions.
 skills: [fundamental-filter, technical-basic]
 data_requirements:
 - {need_id: security.identity, data_surface: security.identity, tool_name: get_stock_profile, port: snapshot}
 - {need_id: stock.sector_constituents, data_surface: stock.sector_constituents, port: snapshot}
 - {need_id: stock.candidate_statements, data_surface: stock.candidate_statements, tool_name: get_financial_statements,
   port: snapshot}
+- {need_id: issuer.sec_filings, data_surface: issuer.sec_filings, tool_name: get_sec_filings, required: false, port: snapshot}
 - {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, port: snapshot}
 - {need_id: security.valuation, data_surface: security.valuation, tool_name: get_fundamentals, port: snapshot}
 - {need_id: issuer.market_flows, data_surface: issuer.market_flows, tool_name: get_fund_flow, required: false, port: snapshot}
