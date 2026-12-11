@@ -7,8 +7,8 @@ import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { DeskCanvas, ROLE_DRAG_TYPE, type DeskCanvasHandle } from "./DeskCanvas";
 import { DeskConnections } from "./DeskConnections";
 import { disconnectedNodes, isEndpoint, newDeskNode, portsFor } from "./graph";
-import { deskButton, deskErrorKey, deskField, deskPage, deskPrimary, type DeskErrorKey } from "./ui";
-import { deskModeName, deskRoleName } from "./labels";
+import { deskButton, deskDefinitionIdClass, deskErrorKey, deskField, deskPage, deskPrimary, type DeskErrorKey } from "./ui";
+import { deskDisplayName, deskModeName, deskRoleName } from "./labels";
 import { useDeskOperation } from "./useDeskOperation";
 import type { DeskCard, DeskDefinition, DeskEdge, DeskNode, DeskPosition, DeskRoleLibrary } from "./types";
 
@@ -26,6 +26,7 @@ export function DeskEditor({ initial, library }: Props) {
   const { key: locationKey } = useLocation();
   const startOperation = useDeskOperation(initial.definition_id);
   const [saved, setSaved] = useState(initial);
+  const displayName = deskDisplayName(saved);
   const [document, setDocument] = useState(initial);
   const [selected, setSelected] = useState("");
   const [selectedEdge, setSelectedEdge] = useState<DeskEdge>();
@@ -268,7 +269,10 @@ export function DeskEditor({ initial, library }: Props) {
       <div className="min-w-0 space-y-2">
         {dirty ? <span className="text-sm text-muted-foreground">{t("desk.unsaved")}</span> :
           <Link to={`/desk?${new URLSearchParams({ definition: saved.definition_id })}`} className="text-sm text-primary underline underline-offset-4">{t("desk.back")}</Link>}
-        <h1 className="break-all text-2xl font-semibold tracking-tight"><bdi>{saved.definition_id}</bdi></h1>
+        <h1 className={`${displayName ? "break-words" : "break-all"} text-2xl font-semibold tracking-tight`}>
+          <bdi>{displayName ?? saved.definition_id}</bdi>
+        </h1>
+        {displayName && <bdi className={deskDefinitionIdClass}>{saved.definition_id}</bdi>}
         <p className="text-sm text-muted-foreground">{t("desk.version", { revision: saved.revision, schema: saved.schema_version })}</p>
       </div>
       <div className="flex flex-wrap gap-2">

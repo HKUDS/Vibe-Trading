@@ -6,7 +6,7 @@ import { Desk } from "../Desk";
 import { DeskRun } from "../DeskRun";
 
 const { desk, getSwarmRun, swarmSseUrl } = vi.hoisted(() => ({
-  desk: { catalog: vi.fn(), runs: vi.fn(), plan: vi.fn(), copy: vi.fn(), launch: vi.fn(), debates: vi.fn() },
+  desk: { catalog: vi.fn(), definition: vi.fn(), runs: vi.fn(), plan: vi.fn(), copy: vi.fn(), launch: vi.fn(), debates: vi.fn() },
   getSwarmRun: vi.fn(),
   swarmSseUrl: vi.fn(),
 }));
@@ -15,6 +15,7 @@ vi.mock("@/lib/api", async (original) => ({ ...await original<typeof import("@/l
 beforeEach(async () => {
   await i18n.changeLanguage("en");
   desk.catalog.mockReset().mockResolvedValue({ templates: ["builtin/investment_committee"], definitions: [] });
+  desk.definition.mockReset().mockImplementation(async (id: string) => ({ definition_id: id }));
   desk.runs.mockReset().mockResolvedValue([{ id: "prior", definition_id: "builtin/investment_committee", status: "completed" }]);
   desk.plan.mockReset().mockImplementation(async (id: string) => ({
     definition_id: id, revision: 1, schema_version: 1, as_of: null,
@@ -104,6 +105,58 @@ it("shows migration results and manual confirmations from the Desk catalog", asy
   fireEvent.click(await screen.findByText("Desk migration report"));
   expect(screen.getByRole("heading", { name: "local.yaml" })).toBeVisible();
   expect(screen.getByText("Manual confirmation: Review this role.")).toBeVisible();
+});
+
+it("shows the original name and secondary ID in the catalog, plan and recent runs", async () => {
+  const id = "user/credit-research";
+  const originalName = "Credit: 収益 & FX";
+  desk.catalog.mockResolvedValue({ templates: [], definitions: [id, "user/plain-workflow"] });
+  desk.runs.mockResolvedValue([
+    { id: "named-run", definition_id: id, status: "completed" },
+    { id: "old-run", definition_id: "user/removed-workflow", status: "completed" },
+  ]);
+  desk.definition.mockImplementation(async (definitionId: string) => {
+    if (definitionId === "user/removed-workflow") throw new ApiError("Definition not found", 404);
+    return { definition_id: definitionId, display_name: definitionId === id ? originalName : null };
+  });
+  render(<Desk />, { wrapper: MemoryRouter });
+
+  const button = await screen.findByRole("button", { name: originalName });
+  expect(button).toHaveAttribute("aria-description", id);
+  expect(within(button).getByText(id)).toHaveClass("font-mono", "text-xs");
+  expect(within(screen.getByRole("button", { name: "plain workflow" })).queryByText("user/plain-workflow")).toBeNull();
+
+  const link = screen.getByRole("link", { name: new RegExp(originalName) });
+  expect(link).toHaveAttribute("href", "/desk/runs/named-run");
+  expect(within(link).getByText(id)).toHaveClass("font-mono", "text-xs");
+  const oldRun = screen.getByRole("link", { name: /removed workflow/ });
+  expect(within(oldRun).queryByText("user/removed-workflow")).toBeNull();
+
+  fireEvent.click(button);
+  const heading = await screen.findByRole("heading", { name: originalName, level: 3 });
+  expect(heading.nextElementSibling).toHaveTextContent(id);
+  expect(heading.nextElementSibling).toHaveClass("font-mono", "text-xs");
+  expect(desk.plan).toHaveBeenCalledExactlyOnceWith(id);
+});
+
+it.each([
+  ["Credit: 収益 & FX", "Credit: 収益 & FX"],
+  [undefined, "Desk run"],
+])("sets the run heading from optional definition display_name %s", async (displayName, heading) => {
+  const id = "user/credit-research";
+  getSwarmRun.mockResolvedValue({ id: "prior", kind: "desk", preset_name: id, status: "completed" });
+  desk.definition.mockResolvedValue({ definition_id: id, display_name: displayName });
+  render(<MemoryRouter initialEntries={["/desk/runs/prior"]}>
+    <Routes><Route path="/desk/runs/:runId" element={<DeskRun />} /></Routes>
+  </MemoryRouter>);
+
+  expect(await screen.findByRole("heading", { name: heading, level: 1 })).toBeVisible();
+  const identifier = await screen.findByText(id);
+  if (displayName) {
+    expect(identifier).toHaveClass("font-mono", "text-xs");
+  } else {
+    expect(identifier).not.toHaveClass("font-mono");
+  }
 });
 
 it("uses the language of the run page for primary step labels and retains the identifiers", async () => {

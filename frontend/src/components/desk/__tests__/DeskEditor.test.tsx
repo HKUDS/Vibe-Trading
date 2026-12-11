@@ -48,6 +48,24 @@ beforeEach(async () => {
   desk.save.mockReset().mockImplementation(async (document: DeskDefinition) => ({ ...document, revision: 2 }));
 });
 
+it.each([
+  ["Credit: 収益 & FX", "Credit: 収益 & FX"],
+  [undefined, "user/example"],
+  ["  ", "user/example"],
+])("sets the editor heading from optional definition display_name %s", (displayName, heading) => {
+  renderEditor({ ...definition, display_name: displayName });
+
+  const title = screen.getByRole("heading", { name: heading, level: 1 });
+  expect(title).toBeVisible();
+  const identifier = screen.getByText(definition.definition_id);
+  if (displayName?.trim()) {
+    expect(title.nextElementSibling).toBe(identifier);
+    expect(identifier).toHaveClass("font-mono", "text-xs");
+  } else {
+    expect(title).toContainElement(identifier);
+  }
+});
+
 it("adds a role by keyboard and requires a complete dependency path before saving", async () => {
   const user = userEvent.setup();
   renderEditor();

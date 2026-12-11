@@ -1020,7 +1020,8 @@ export const api = {
   desk: {
     catalog: () => request<DeskCatalog>("/api/desk/catalog"),
     roles: () => request<DeskRoleLibrary>("/api/desk/roles"),
-    definition: (id: string) => request<DeskDefinition>(`/api/desk/definitions/${encodeURIComponent(id)}`),
+    definition: (id: string, signal?: AbortSignal) =>
+      request<DeskDefinition>(`/api/desk/definitions/${encodeURIComponent(id)}`, { signal }),
     copy: (source: string, id: string) =>
       request<DeskDefinition>(`/api/desk/definitions/copy?${new URLSearchParams({ source_id: source, definition_id: id })}`, {
         method: "POST",

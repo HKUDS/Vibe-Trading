@@ -93,6 +93,7 @@ export interface DeskEdge {
 
 export interface DeskDefinition {
   definition_id: string;
+  display_name?: string | null;
   revision: number;
   schema_version: number;
   nodes: DeskNode[];

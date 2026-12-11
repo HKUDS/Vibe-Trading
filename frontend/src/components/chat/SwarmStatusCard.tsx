@@ -7,7 +7,8 @@ import { api } from "@/lib/api";
 import { buildSwarmStatusFromRunDetail, mergeSwarmRunUsage } from "@/lib/swarmStatus";
 import { Clock, Users } from "lucide-react";
 import { SwarmDashboard } from "@/components/chat/SwarmDashboard";
-import { deskTemplateCopy } from "@/components/desk/ui";
+import { deskDefinitionIdClass, deskTemplateCopy } from "@/components/desk/ui";
+import { deskDefinitionRef, useDeskDisplayName } from "@/components/desk/useDeskDisplayNames";
 import { DeskMarkdown } from "@/components/desk/DeskMarkdown";
 import { abbreviateNum } from "@/lib/formatters";
 import {
@@ -228,6 +229,7 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
   const { t: typedT } = useTranslation();
   const t = typedT as unknown as ManifestTranslation;
   const template = status.kind === "desk" ? deskTemplateCopy(status.preset, typedT) : undefined;
+  const displayName = useDeskDisplayName(status.kind === "desk" ? status.preset : undefined);
   const done = status.agents.filter((agent) =>
     ["done", "failed", "blocked", "cancelled"].includes(agent.status),
   ).length;
@@ -243,8 +245,8 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
       <div className="min-w-0 flex-1 rounded-lg border bg-background p-3 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-sm font-semibold text-foreground">
-              {template?.title ?? localizePreset(status.preset, t)}
+            <span className={`${displayName ? "min-w-0 break-words" : "truncate"} text-sm font-semibold text-foreground`}>
+              {displayName ? <bdi>{displayName}</bdi> : template?.title ?? localizePreset(status.preset, t)}
             </span>
             <span
               className={[
@@ -273,6 +275,7 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
           )}
         </div>
 
+        {displayName && <bdi className={deskDefinitionIdClass}>{deskDefinitionRef(status.preset)}</bdi>}
         {status.kind === "desk" && <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
           <span className="rounded bg-primary/10 px-1.5 py-0.5 font-medium text-primary">
             {typedT(status.preview ? "desk.previewRun" : "desk.title")}

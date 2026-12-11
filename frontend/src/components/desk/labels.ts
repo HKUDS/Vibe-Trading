@@ -1,6 +1,10 @@
 import type { TFunction } from "i18next";
 import type en from "@/i18n/locales/en.json";
-import type { DeskStepLabel } from "./types";
+import type { DeskDefinition, DeskStepLabel } from "./types";
+
+export function deskDisplayName({ display_name: name }: Pick<DeskDefinition, "display_name">) {
+  return typeof name === "string" && name.trim() ? name : undefined;
+}
 
 type Role = keyof typeof en.desk.roles;
 type Mode = keyof typeof en.desk.modes;
