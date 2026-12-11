@@ -1276,3 +1276,110 @@ def test_actual_token_limit_is_independent_of_definition_budget(
         assert data["total"]["pending"]["requests"] == 1
         assert "Synthetic provider failure. Bearer [redacted]" in caplog.text
         assert "desk-accounting-secret" not in caplog.text
+
+
+@pytest.mark.parametrize(("scenario", "status", "source", "tokens"), [
+    ("invalid_tool", "provider_error", "provider", 50),
+    ("invalid_sdk_response", "provider_error", "provider", 50),
+    ("explicit_zero_usage", "provider_error", "provider", 0),
+    ("connection", "no_response", "no_response", 0),
+    ("timeout", "no_response", "no_response", 0),
+    ("missing_usage", "usage_unknown", None, None),
+    ("missing_usage_counters", "usage_unknown", None, None),
+    ("timeout_after_headers", "usage_unknown", None, None),
+])
+def test_failed_provider_submission_accounts_for_receipt_on_both_sides(
+    isolated, registry, mocked_transport, tmp_path, caplog, scenario, status, source, tokens,
+):
+    """Run both ledgers through one provider wire failure and its terminal accounting."""
+    from evals.desk_ab.live import _DeskClient, _RunAccount
+    from evals.desk_ab.run_arms import UsageMeter
+
+    install, executed = mocked_transport
+    requests = []
+
+    class BrokenBody(httpx.SyncByteStream):
+        def __iter__(self):
+            raise httpx.ReadTimeout("timed out reading the response body")
+
+    def handler(req):
+        requests.append(req)
+        if len(requests) > 1:
+            return _completion(output="report_md")
+        if scenario == "connection":
+            raise httpx.ConnectError("fixture connection failed", request=req)
+        if scenario == "timeout":
+            raise httpx.ReadTimeout("timed out waiting for response headers", request=req)
+        if scenario == "timeout_after_headers":
+            return httpx.Response(200, headers={"content-type": "application/json"}, stream=BrokenBody())
+        if scenario == "invalid_tool":
+            tool = _tool("bad-tool", "get_market_data")
+            tool["function"]["arguments"] = '{"codes":'
+            body = _completion(tools=[tool]).json()
+            body["usage"]["prompt_tokens_details"] = {"cached_tokens": 7}
+            return httpx.Response(200, json=body)
+        body = _completion(output="market_transmission").json()
+        if scenario in {"invalid_sdk_response", "explicit_zero_usage"}:
+            body["choices"] = None
+            if scenario == "explicit_zero_usage":
+                body["usage"] = dict.fromkeys(body["usage"], 0)
+        elif scenario == "missing_usage_counters":
+            body["usage"] = {"unrelated": 1}
+        else:
+            del body["usage"]
+        return httpx.Response(200, json=body)
+
+    config = install(handler).snapshot
+    identity = [config.provider, config.model, "USD"]
+    state = {"status": "running", "identity": identity, "wave_limits": {"1": 20_000}, "usage": []}
+    meter_path = tmp_path / "ab-state.json"
+    account = _RunAccount(
+        UsageMeter(meter_path, state, "probe/desk", 1), 20_000, identity,
+        {"input": "1", "cache_read": "0.5", "output": "2"},
+    )
+    client = _DeskClient(registry, config, "Frozen question", account, frozen_replay=FrozenReplayTools(
+        as_of=AS_OF, handlers={},
+    ))
+    run = run_desk(
+        _definition(None), variables={}, store=isolated, registry=registry, initial_fetch=_initial,
+        refetch_fetch=lambda *_: (), model_client=client, actual_token_limit=20_000,
+    )
+    budget = json.loads((isolated.run_dir(run.id) / "desk/budget.summary.json").read_text())
+    first = budget["model_submissions"][0]
+    assert first["status"] == status
+    assert not executed
+    settled = {row["reservation_id"]: row for row in budget["settlements"]}
+    if scenario == "invalid_tool":
+        assert "Provider returned invalid tool-call arguments" in caplog.text
+    if tokens is None:
+        assert run.status == RunStatus.cancelled
+        assert budget["actual_token_stop"] == "Provider usage unavailable; actual token ceiling cannot be verified"
+        assert first["reservation_id"] not in settled
+        assert budget["total"]["pending"]["requests"] == 1
+        with pytest.raises(ValueError, match="Provider submission returned no usage receipt"):
+            account.finish()
+        assert "tokens" not in json.loads(meter_path.read_text())["usage"][0]
+    else:
+        assert budget["actual_token_stop"] is None
+        assert budget["total"]["pending"]["requests"] is None
+        assert budget["pending_reservations"] == []
+        first_settlement = settled[first["reservation_id"]]
+        assert first_settlement["used"]["tokens"] == tokens
+        assert first_settlement["used"]["requests"] == 1
+        assert first_settlement["token_source"] == source
+        expected = sum(row["used"]["tokens"] for row in settled.values())
+        account.finish(expected=expected)
+        receipt = json.loads(meter_path.read_text())["usage"][0]
+        assert receipt["tokens"] == expected
+        if source == "no_response":
+            assert "failed before usage settlement" in caplog.text
+            assert receipt["llm_usage"]["no_response_calls"] == 1
+            if expected == 0:
+                assert receipt["llm_usage"]["token_source"] == "no_response"
+                assert receipt["paid"] == "0"
+        else:
+            charged_calls = sum(row["token_source"] == "provider" and row["used"]["tokens"] > 0
+                                for row in settled.values())
+            assert receipt["llm_usage"]["input_tokens"] == 31 * charged_calls
+            assert receipt["llm_usage"]["output_tokens"] == 19 * charged_calls
+            assert receipt["llm_usage"]["cache_read_tokens"] == (7 if scenario == "invalid_tool" else 0)

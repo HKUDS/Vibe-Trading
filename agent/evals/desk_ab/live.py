@@ -16,7 +16,7 @@ from src.agent.tools import BaseTool, ToolRegistry
 from src.config.accessor import get_env_config
 from src.desk.contracts import DEFAULT_BUDGET_PROFILE, Allocation
 from src.desk.definitions import load_definition
-from src.desk.model_client import FrozenReplayTools, ProviderModelClient
+from src.desk.model_client import FrozenReplayTools, ProviderModelClient, _chat_with_usage
 from src.desk.runner import run_desk
 from src.product.tool_policy import ToolPolicy
 from src.providers.chat import ChatLLM
@@ -79,15 +79,21 @@ class _RunAccount:
         self.rates = rates
         self.totals = dict.fromkeys(_COUNTS, 0)
         self.requests = 0
+        self.no_response_calls = 0
         self.error = None
         self.cancel = None
         self.lock = Lock()
 
     def _usage(self):
-        return {
+        usage = {
             **self.totals, "total_tokens": self.totals["input_tokens"] + self.totals["output_tokens"],
             "provider": self.provider, "model": self.model, "calls": self.requests,
         }
+        if self.no_response_calls:
+            usage["no_response_calls"] = self.no_response_calls
+            if not self.requests:
+                usage["token_source"] = "no_response"
+        return usage
 
     def bind_cancel(self, cancel):
         with self.lock:
@@ -96,28 +102,19 @@ class _RunAccount:
         if stop:
             cancel()
 
-    def record(self, raw):
+    def record(self, raw, *, no_response: bool = False):
+        """Observe a provider receipt or a transport failure with no HTTP response.
+
+        Args:
+            raw: Provider usage metadata, if available.
+            no_response: Whether a transport error occurred before any response.
+        """
         with self.lock:
             try:
-                if raw is None:
-                    raise ValueError("Provider submission returned no usage receipt")
-                base = [raw.get(key) for key in ("input_tokens", "output_tokens", "total_tokens")]
-                if any(type(value) is not int or value < 0 for value in base) or base[2] != sum(base[:2]):
-                    raise ValueError("Missing or inconsistent provider-reported usage")
-                details = raw.get("input_token_details") or {}
-                read = details.get("cache_read", 0) or 0
-                writes = [details.get(key, 0) or 0 for key in (
-                    "cache_creation", "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens",
-                )]
-                written = sum(writes)
-                calls = raw.get("calls", 1)
-                if (type(read) is not int or read < 0 or any(type(n) is not int or n < 0 for n in writes)
-                        or read + written > base[0]
-                        or type(calls) is not int or calls < 1):
-                    raise ValueError("Invalid provider cache or request counters")
-                for key, amount in zip(_COUNTS, (*base[:2], read, written), strict=True):
-                    self.totals[key] += amount
-                self.requests += calls
+                if no_response:
+                    self.no_response_calls += 1
+                else:
+                    self._add_provider_usage(raw)
                 usage = self._usage()
                 paid = None
                 try:
@@ -131,10 +128,32 @@ class _RunAccount:
         if stop and cancel is not None:
             cancel()
 
+    def _add_provider_usage(self, raw):
+        if raw is None:
+            raise ValueError("Provider submission returned no usage receipt")
+        base = [raw.get(key) for key in ("input_tokens", "output_tokens", "total_tokens")]
+        if any(type(value) is not int or value < 0 for value in base) or base[2] != sum(base[:2]):
+            raise ValueError("Missing or inconsistent provider-reported usage")
+        details = raw.get("input_token_details") or {}
+        read = details.get("cache_read", 0) or 0
+        writes = [details.get(key, 0) or 0 for key in (
+            "cache_creation", "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens",
+        )]
+        written = sum(writes)
+        calls = raw.get("calls", 1)
+        if (type(read) is not int or read < 0 or any(type(n) is not int or n < 0 for n in writes)
+                or read + written > base[0]
+                or type(calls) is not int or calls < 1):
+            raise ValueError("Invalid provider cache or request counters")
+        for key, amount in zip(_COUNTS, (*base[:2], read, written), strict=True):
+            self.totals[key] += amount
+        self.requests += calls
+
     def finish(self, *, expected=None, incomplete=False):
         with self.lock:
             usage = self._usage()
-            if self.error or incomplete or not self.requests or (expected is not None and expected != usage["total_tokens"]):
+            if (self.error or incomplete or not (self.requests or self.no_response_calls)
+                    or (expected is not None and expected != usage["total_tokens"])):
                 raise ValueError(self.error or "Run usage is incomplete or differs from persisted accounting")
             self.meter.settle(
                 self.reservation, usage, paid=str(_charge(usage, self.rates)), currency=self.currency,
@@ -289,23 +308,24 @@ class _DeskClient(ProviderModelClient):
             The real Desk provider adapter's structured response.
         """
         def measured_submit(allocation, call, output_tokens):
-            raw_usage = []
+            receipt = []
 
             def measured_call():
                 try:
                     response = call()
                 except Exception as exc:
-                    raw_usage.append(getattr(exc, "usage_metadata", None))
+                    receipt.append((getattr(exc, "usage_metadata", None), getattr(exc, "desk_no_response", False)))
                     raise
-                raw_usage.append(response.usage_metadata)
+                receipt.append((response.usage_metadata, False))
                 return response
 
             try:
                 return submit(allocation, measured_call, output_tokens)
             finally:
                 # Let Desk settle and persist its reservation before signalling cancellation.
-                if raw_usage:
-                    self.account.record(raw_usage[0])
+                if receipt:
+                    raw, no_response = receipt[0]
+                    self.account.record(raw, no_response=no_response)
 
         return super().complete(
             request, deadline=deadline, max_output=max_output, submit=measured_submit, check_cancel=check_cancel,
@@ -468,7 +488,13 @@ class LiveExperiment:
                 account = _RunAccount(meter, self.reservations["judge"], self.identity, self.rates)
                 model = ChatLLM(policy=self.policy, snapshot=self.config)
                 try:
-                    response = model.chat([{"role": "user", "content": _json(material["packets"][judge])}])
+                    response = _chat_with_usage(model, [{"role": "user", "content": _json(material["packets"][judge])}])
+                except Exception as exc:
+                    account.record(getattr(exc, "usage_metadata", None), no_response=getattr(exc, "desk_no_response", False))
+                    if account.error is None:
+                        account.finish()
+                    raise
+                else:
                     account.record(response.usage_metadata)
                 finally:
                     model.close()

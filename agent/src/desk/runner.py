@@ -26,7 +26,6 @@ from jsonschema import Draft7Validator
 
 from src.config.accessor import get_env_config
 from src.kernel.contracts import LLMResponse
-from src.product.usage import _normalize_llm_usage
 from src.providers.llm import uses_responses_api
 from src.providers.session_context import bind_llm_session_id, reset_llm_session_id
 from src.swarm.models import (
@@ -81,7 +80,7 @@ from .figures import (
 )
 from .ledger import FileEvidenceLedger, _atomic_write_json, _computation_binding, _digest, _json_value, _trim_record, evidence_content_hash
 from .model_client import (
-    _RESEARCH_WORKSPACE_ARGS, _correction_allowance, _error_detail, _execute_desk_tool, _report_language,
+    _RESEARCH_WORKSPACE_ARGS, _correction_allowance, _error_detail, _execute_desk_tool, _measured_usage, _report_language,
     ProviderModelClient,
 )
 from .nodes import (
@@ -1715,7 +1714,8 @@ class _Execution:
 
         def settle(
             key: str, used: Allocation, raw: dict | None = None, usage: dict | None = None,
-            sample: dict | None = None, finish_reason: str | None = None, provider_error: bool = False,
+            sample: dict | None = None, finish_reason: str | None = None, status: str = "settled",
+            token_source: str | None = None,
         ) -> None:
             nonlocal turn_tokens, turn_requests
             turn_tokens += used.tokens or 0
@@ -1723,14 +1723,14 @@ class _Execution:
             with self.admission:
                 self.pool.settle(UsageRecord(
                     reservation_id=key, node_id=node.node_id, used=used,
-                    token_source="provider" if usage is not None else None,
+                    token_source=token_source,
                 ))
                 if sample is not None:
-                    sample.update(
-                        status="provider_error" if provider_error else "settled",
-                        provider_input_tokens=usage["input_tokens"],
-                        provider_output_tokens=usage["output_tokens"], finish_reason=finish_reason,
-                    )
+                    sample.update(status=status, finish_reason=finish_reason, token_source=token_source)
+                    if usage is not None:
+                        sample.update(
+                            provider_input_tokens=usage["input_tokens"], provider_output_tokens=usage["output_tokens"],
+                        )
                 if self.actual_token_limit is not None and (
                     self.pool.summary().total.actual.tokens or 0
                 ) > self.actual_token_limit:
@@ -1767,14 +1767,17 @@ class _Execution:
                 response = call()
             except Exception as exc:
                 raw_usage = getattr(exc, "usage_metadata", None)
-                if self.actual_token_limit is not None and _normalize_llm_usage(raw_usage) is None:
+                no_response = getattr(exc, "desk_no_response", False)
+                if self.actual_token_limit is not None or no_response:
                     snapshot = self.client.snapshot
                     _LOG.warning(
-                        "Desk %s %s failed before usage settlement: %s (%s)",
+                        "Desk %s %s failed before usage settlement: %s (%s) [%s]",
                         node.node_id, shape, type(exc).__name__,
                         _error_detail(exc, snapshot.api_key, snapshot.auth_token),
+                        "provider" if _measured_usage(raw_usage) is not None else
+                        "no_response" if no_response else "usage_unknown",
                     )
-                account(key, started, raw_usage, sample, provider_error=True)
+                account(key, started, raw_usage, sample, status="provider_error", no_response=no_response)
                 raise
             finish = response.finish_reason
             finish = finish if finish in {"stop", "tool_calls", "length", "end_turn", "tool_use", "max_tokens"} else None
@@ -1783,9 +1786,16 @@ class _Execution:
 
         def account(
             key: str, started: float, raw: dict | None, sample: dict, *,
-            finish_reason: str | None = None, provider_error: bool = False,
+            finish_reason: str | None = None, status: str = "settled", no_response: bool = False,
         ) -> None:
-            usage = _normalize_llm_usage(raw)
+            elapsed = monotonic() - started
+            if no_response:
+                settle(
+                    key, Allocation(tokens=0, requests=1, seconds=elapsed), sample=sample,
+                    status="no_response", token_source="no_response",
+                )
+                return
+            usage = _measured_usage(raw)
             if usage is None:
                 with self.admission:
                     sample["status"] = "usage_unknown"
@@ -1795,8 +1805,8 @@ class _Execution:
                     self._persist_late_accounting()
                 return  # Unknown outcome remains charged at the reservation.
             settle(key, Allocation(
-                tokens=usage["total_tokens"], requests=1, seconds=monotonic() - started,
-            ), raw, usage, sample, finish_reason, provider_error)
+                tokens=usage["total_tokens"], requests=1, seconds=elapsed,
+            ), raw, usage, sample, finish_reason, status, token_source="provider")
 
         try:
             if isinstance(self.client, ProviderModelClient):

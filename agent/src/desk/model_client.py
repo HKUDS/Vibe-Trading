@@ -6,14 +6,17 @@ import json
 import logging
 import re
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import lru_cache
 from math import ceil
 from pathlib import Path
+from threading import Lock
 from time import monotonic
 from types import MappingProxyType
 
+import httpx
 import yaml
 
 from src.agent.tools import ToolRegistry
@@ -22,6 +25,7 @@ from src.kernel.contracts import LLMResponse
 from src.product.usage import _normalize_llm_usage
 from src.providers.chat import ChatLLM
 from src.providers.messages import assistant_message, attach_tool_call_thought_signatures
+from src.providers.response import usage_metadata
 from src.providers.settings import ProviderConfig, resolve_config
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_text, redact_tool_result
 
@@ -189,6 +193,129 @@ def _error_detail(exc: Exception, *secrets: str | None) -> str:
         if secret:
             detail = detail.replace(secret, "[redacted]")
     return " ".join(redact_text(detail).split())[:_ERROR_DETAIL_LIMIT]
+
+
+@dataclass(slots=True)
+class _WireReceipt:
+    anthropic: bool
+    received: bool = False
+    usage: dict | None = None
+
+
+_WIRE_RECEIPT: ContextVar[_WireReceipt | None] = ContextVar("desk_wire_receipt", default=None)
+_WIRE_HOOK_LOCK = Lock()
+
+
+def _wire_usage(body: dict, *, anthropic: bool) -> dict | None:
+    raw = body.get("usage")
+    if not isinstance(raw, dict):
+        return None
+    chat = "prompt_tokens" in raw
+    tokens_in = raw.get("prompt_tokens" if chat else "input_tokens")
+    tokens_out = raw.get("completion_tokens" if chat else "output_tokens")
+    if any(type(count) is not int or count < 0 for count in (tokens_in, tokens_out)):
+        return None
+    if anthropic:
+        read = raw.get("cache_read_input_tokens") or 0
+        written = raw.get("cache_creation_input_tokens")
+        if written is None:
+            cache = raw.get("cache_creation") or {}
+            written = sum(cache.get(key) or 0 for key in ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens"))
+        tokens_in += read + written
+        reasoning = (raw.get("output_tokens_details") or {}).get("thinking_tokens")
+    else:
+        input_details = raw.get("prompt_tokens_details" if chat else "input_tokens_details") or {}
+        output_details = raw.get("completion_tokens_details" if chat else "output_tokens_details") or {}
+        read = input_details.get("cached_tokens")
+        written = input_details.get("cache_write_tokens")
+        reasoning = output_details.get("reasoning_tokens")
+    if any(count is not None and (type(count) is not int or count < 0) for count in (read, written, reasoning)):
+        return None
+    total = raw.get("total_tokens")
+    if total is not None and (type(total) is not int or total != tokens_in + tokens_out):
+        return None
+    return usage_metadata(
+        tokens_in, tokens_out,
+        input_details={key: count for key, count in (("cache_read", read), ("cache_creation", written)) if count},
+        output_details={"reasoning": reasoning} if reasoning is not None else None,
+    )
+
+
+def _capture_wire_receipt(response) -> None:
+    receipt = _WIRE_RECEIPT.get()
+    if receipt is None:
+        return
+    receipt.received = True
+    if response.headers.get("content-type", "").startswith("text/event-stream"):
+        return
+    # A body read failure must reach the SDK's transport handling. Headers
+    # have already established that this was a response with unknown usage.
+    response.read()
+    try:
+        usage = _wire_usage(response.json(), anthropic=receipt.anthropic)
+    except (AttributeError, TypeError, ValueError):
+        return
+    if usage is not None:
+        receipt.usage = usage
+
+
+def _transport_failure(exc: Exception, *, anthropic: bool) -> bool:
+    transport_errors = (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError, httpx.ProxyError)
+    if anthropic:
+        try:
+            import httpx2
+        except ImportError:
+            pass
+        else:
+            transport_errors += (
+                httpx2.NetworkError, httpx2.TimeoutException, httpx2.RemoteProtocolError, httpx2.ProxyError,
+            )
+    cause: BaseException | None = exc
+    while cause is not None:
+        if getattr(cause, "response", None) is not None:
+            return False
+        if isinstance(cause, transport_errors):
+            return True
+        cause = cause.__cause__
+    return False
+
+
+def _chat_with_usage(model: ChatLLM, messages: list[dict], *, tools: list[dict] | None = None) -> LLMResponse:
+    # The SDK transports can be shared across clients. Keep the hook stateless
+    # outside this call and isolate its receipt in the submitting thread.
+    llm = getattr(model, "_llm", None)
+    sdk = getattr(llm, "root_client", None) or getattr(llm, "_client", None)
+    hooks = getattr(getattr(sdk, "_client", None), "event_hooks", None)
+    if hooks is None:
+        return model.chat(messages) if tools is None else model.chat(messages, tools=tools)
+    with _WIRE_HOOK_LOCK:
+        if _capture_wire_receipt not in hooks["response"]:
+            hooks["response"].append(_capture_wire_receipt)
+    receipt = _WireReceipt(anthropic=model.config.backend == "anthropic")
+    token = _WIRE_RECEIPT.set(receipt)
+    try:
+        response = model.chat(messages, tools=tools)
+    except Exception as exc:
+        if receipt.usage is not None:
+            exc.usage_metadata = receipt.usage
+        elif (getattr(exc, "usage_metadata", None) is None and not receipt.received
+              and _transport_failure(exc, anthropic=receipt.anthropic)):
+            exc.desk_no_response = True
+        raise
+    finally:
+        _WIRE_RECEIPT.reset(token)
+    # The SDK can synthesize all-zero counters from an incomplete usage object.
+    # Accept zero only when the response contained explicit counts.
+    if _normalize_llm_usage(response.usage_metadata) is None:
+        response.usage_metadata = receipt.usage
+    return response
+
+
+def _measured_usage(raw: dict | None) -> dict | None:
+    keys = ("input_tokens", "output_tokens", "total_tokens")
+    if isinstance(raw, dict) and all(type(raw.get(key)) is int and raw[key] == 0 for key in keys):
+        return dict.fromkeys(keys, 0)
+    return _normalize_llm_usage(raw)
 
 
 def _correction_message(detail: str, debate: bool) -> dict[str, str]:
@@ -454,11 +581,11 @@ class ProviderModelClient:
             model = ChatLLM(policy=self.registry.policy, snapshot=replace(self.snapshot, options=options))
             try:
                 response = submit(
-                    _estimate(messages, tools, max_output), lambda: model.chat(messages, tools=tools), max_output,
+                    _estimate(messages, tools, max_output), lambda: _chat_with_usage(model, messages, tools=tools), max_output,
                 )
             finally:
                 model.close()
-            usage = _normalize_llm_usage(response.usage_metadata)
+            usage = _measured_usage(response.usage_metadata)
             if usage is None:
                 raise ValueError("Desk model response has no provider usage")
             tokens += usage["total_tokens"]
