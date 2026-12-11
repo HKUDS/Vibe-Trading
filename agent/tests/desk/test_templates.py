@@ -403,7 +403,7 @@ def test_template_runs_offline(template, output_script, include_options, desk_ho
         assert ("Published options indicator unavailable." in markdown) == (not include_options)
     else:
         assert (
-            "Fixture return after costs: 4.90%. **Unverified** "
+            "Fixture return after costs: 4.90%.\n\n<!-- desk-verification -->\n\n**Unverified** "
             f"{footnotes['quant.price_panel']} {footnotes['market.execution_costs']}"
         ) in body
         assert "Audit of example." in markdown

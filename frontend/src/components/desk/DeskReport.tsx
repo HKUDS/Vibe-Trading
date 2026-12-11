@@ -14,8 +14,12 @@ function remarkDeskCitations() {
     const numbers = new Map<string, string>();
     let evidenceList: RootContent | undefined;
     root.children.forEach((node, index) => {
-      if (node.type !== "heading" || node.depth !== 2) return;
       const previous = root.children[index - 1];
+      if (previous?.type === "html" && previous.value.trim() === "<!-- desk-verification -->" &&
+        node.type === "paragraph" && node.children[0]?.type === "strong") {
+        node.children[0].data = { hProperties: { "data-desk-verification": "unverified" } };
+      }
+      if (node.type !== "heading" || node.depth !== 2) return;
       const marked = previous?.type === "html" && previous.value.trim() === "<!-- desk-evidence -->";
       const legacy = node.children.length === 1 &&
         node.children[0].type === "text" && node.children[0].value === "证据";
@@ -59,6 +63,10 @@ function remarkDeskCitations() {
     }
     rewrite(root);
   };
+}
+
+function DeskVerificationStatus({ children }: { children: React.ReactNode }) {
+  return <strong data-desk-verification="unverified">{children}</strong>;
 }
 
 interface EvidenceSelection { id: string; nodeId?: string; snapshotId?: string }
@@ -117,7 +125,11 @@ export function DeskReport({ runId, markdown, debates }: Props) {
       </div>
       {downloadError && <p role="alert" className="text-sm text-destructive">{t(downloadError)}</p>}
       <div className="prose prose-sm max-w-none overflow-x-auto break-words dark:prose-invert" dir="auto">
-        <DeskMarkdown remarkPlugins={[remarkDeskCitations]} link={({ href, children }) => {
+        <DeskMarkdown remarkPlugins={[remarkDeskCitations]} strong={({ node, children }) =>
+          node?.properties["data-desk-verification"] === "unverified"
+            ? <DeskVerificationStatus>{children}</DeskVerificationStatus>
+            : <strong>{children}</strong>
+        } link={({ href, children }) => {
           if (href?.startsWith(evidenceAnchor)) {
             try {
               return cite(decodeURIComponent(href.slice(evidenceAnchor.length)), undefined, undefined, children);

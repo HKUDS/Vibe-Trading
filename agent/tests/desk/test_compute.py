@@ -135,7 +135,8 @@ class _ResearchScript:
                 assert result["metrics"]["trade_count"] > 0
                 self.evidence_id = result["evidence_id"]
                 outputs["computation_spec"] = CitedText(
-                    text=f"Backtest trade count: {result['metrics']['trade_count']:.0f}.",
+                    text=f"Backtest trade count: {result['metrics']['trade_count']:.0f}.\n"
+                         f"ref: {self.evidence_id}::trade_count",
                     evidence_ids=(self.evidence_id,),
                 )
             return ModelResponse(
@@ -150,7 +151,8 @@ class _ResearchScript:
             assert request.inputs["compute_script"][0].text == STRATEGY
             computation = next(row for row in request.projection.records if row.evidence_id == self.evidence_id)
             text = CitedText(
-                text=f"Backtest trade count: {computation.value['trade_count']:.0f}.",
+                text=f"Backtest trade count: {computation.value['trade_count']:.0f}.\n"
+                     f"ref: {self.evidence_id}::trade_count",
                 evidence_ids=(self.evidence_id,),
             )
         return ModelResponse(used=self.estimate(request), outputs={"report_md": text})
@@ -179,6 +181,7 @@ def test_research_replay_produces_real_backtest_receipt_and_named_files(
     body, footer = run.final_report.split("\n## Evidence\n")
     note = re.search(rf"(?m)^- (\[\d+]) .+ · `{re.escape(script.evidence_id)}`$", footer)
     assert note and any(line.endswith(note[1]) and "Backtest trade count" in line for line in body.splitlines())
+    assert "**Unverified**" not in body
     root = isolated.run_dir(run.id)
     assert (root / "report.md").read_text() == run.final_report
     compute = root / "nodes" / "analyst" / "compute"

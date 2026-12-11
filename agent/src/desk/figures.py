@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
@@ -19,7 +20,7 @@ _CURRENCIES = {
     "€": "eur", "£": "gbp", "¥": "yen_yuan", "￥": "yen_yuan", "₩": "krw", "₹": "inr",
     "元": "cny", "円": "jpy", "원": "krw", "美元": "usd", "港元": "hkd", "人民币": "cny",
 }
-_ISO = "USD|HKD|CAD|AUD|SGD|NZD|EUR|GBP|CNY|JPY|KRW|INR|CHF|BRL|TWD|CNH|MXN|ZAR|SEK|NOK|DKK|IDR|TRY"
+_ISO = "USDT|USDC|USD|HKD|CAD|AUD|SGD|NZD|EUR|GBP|CNY|JPY|KRW|INR|CHF|BRL|TWD|CNH|MXN|ZAR|SEK|NOK|DKK|IDR|TRY"
 _MARK = "|".join(
     re.escape(mark) for mark in sorted(_CURRENCIES, key=len, reverse=True) if not mark.endswith(("元", "円", "원", "币"))
 )
@@ -72,6 +73,11 @@ _EXCLUDED_METADATA = frozenset({
     "row_count", "rows", "total_rows", "returned", "returned_rows", "page", "pages",
     "limit", "offset", "sample_size", "requested_rows", "rank", "revision",
 })
+_FIELD_REF = re.compile(r"(?m)^ref:[ \t]+([^\s]+?)::([^\r\n]+)\r?$")
+_PATH_KEY = r"[^.\[\]\s]+"
+_PATH_INDEX = r'\[(?:\d+|"(?:[^"\\\]]|\\.)*")\]'
+_FIELD_PATH = re.compile(rf"(?:{_PATH_KEY}|{_PATH_INDEX})(?:{_PATH_INDEX})*(?:\.{_PATH_KEY}(?:{_PATH_INDEX})*)*")
+_PATH_TOKEN = re.compile(rf"({_PATH_INDEX})|({_PATH_KEY})")
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,7 +91,6 @@ class _Figure:
 
 @dataclass(frozen=True, slots=True)
 class _EvidenceFigure:
-    path: tuple[str, ...]
     number: Decimal
     unit: str | None
     subject: str | None
@@ -144,6 +149,19 @@ def _displayed_figures(text: str) -> Iterator[_Figure]:
             continue
 
 
+def _field_refs(text: str) -> tuple[str, tuple[tuple[str, str], ...]]:
+    return _FIELD_REF.sub("", text).rstrip(), tuple((m[1], m[2].strip()) for m in _FIELD_REF.finditer(text))
+
+
+def _exact_path(path: str) -> tuple[str | int, ...]:
+    if not _FIELD_PATH.fullmatch(path):
+        return ()
+    try:
+        return tuple(json.loads(index[1:-1]) if index else key for index, key in _PATH_TOKEN.findall(path))
+    except ValueError:
+        return ()
+
+
 def _unit(value: str | None) -> str | None:
     if not value:
         return None
@@ -182,11 +200,6 @@ def _observed_figure(value: object, unit: str | None) -> tuple[Decimal, str | No
         except DecimalException:
             pass
     return None
-
-
-@lru_cache(maxsize=512)
-def _field_label(field: str) -> re.Pattern[str]:
-    return re.compile(r"(?<![A-Za-z0-9])" + r"[ _-]+".join(map(re.escape, re.split(r"[ _-]+", field))) + r"(?![A-Za-z0-9])", re.I)
 
 
 def _count_scope(text: str, value: object, path: tuple[str, ...] | None) -> tuple[int, bool] | None:
@@ -237,47 +250,46 @@ def _market_price_units() -> Mapping[str, str]:
     return yaml.safe_load(Path(__file__).with_name("desk.yaml").read_text(encoding="utf-8"))["market_price_units"]
 
 
-def _evidence_figures(
-    value: object, unit: str | None, path: tuple[str, ...] = (),
-    *, subject: str | None = None, observed_on: date | None = None,
-    provenance: Mapping | None = None, price_units: Mapping[str, str] | None = None,
-    field_units: Mapping[str, str] | None = None,
-) -> Iterator[_EvidenceFigure]:
-    if isinstance(value, Mapping):
-        unit = next((
-            item for key in ("quote_currency", "currency", "unit")
-            if isinstance((item := value.get(key)), str) and item.strip()
-        ), unit)
-        subject = next((
-            named for key in ("symbol", "ticker", "code") if (named := _subject_name(value.get(key)))
-        ), subject)
-        observed_on = next((
-            day for key in _OBSERVATION_DATES if (day := _observed_date(value.get(key)))
-        ), observed_on)
-        instruments = value.get("_provenance", provenance)
-        for key, item in value.items():
-            if key.startswith("_") or (key in _EXCLUDED_METADATA and not isinstance(item, (Mapping, tuple, list))):
-                continue
-            entry = instruments.get(key) if isinstance(instruments, Mapping) else None
-            currency = entry.get("quote_currency") if isinstance(entry, Mapping) else None
-            named = _subject_name(key) if isinstance(item, (Mapping, list, tuple)) else None
-            yield from _evidence_figures(
-                item, currency or unit, (*path, key), subject=named or subject, observed_on=observed_on,
-                provenance=instruments, price_units=price_units, field_units=field_units,
-            )
-    elif isinstance(value, (tuple, list)):
-        for item in value:
-            yield from _evidence_figures(
-                item, unit, path, subject=subject, observed_on=observed_on,
-                price_units=price_units, field_units=field_units,
-            )
-    else:
-        if price_units and path and path[-1] in _PRICE_FIELDS:
-            unit = price_units.get(subject, unit)
-        if field_units and path:
-            unit = field_units.get(path[-1], unit)
-        if (observed := _observed_figure(value, unit)) is not None:
-            yield _EvidenceFigure(path, *observed, subject, observed_on)
+def _evidence_figure(
+    value: object, unit: str | None, path: tuple[str | int, ...], *,
+    subject: str | None = None, observed_on: date | None = None,
+    price_units: Mapping[str, str] | None = None, field_units: Mapping[str, str] | None = None,
+) -> _EvidenceFigure | None:
+    provenance = None
+    for key in path:
+        if isinstance(value, Mapping) and isinstance(key, str) and key in value and not key.startswith("_"):
+            unit = next((
+                item for name in ("quote_currency", "currency", "unit")
+                if isinstance((item := value.get(name)), str) and item.strip()
+            ), unit)
+            subject = next((
+                named for name in ("symbol", "ticker", "code") if (named := _subject_name(value.get(name)))
+            ), subject)
+            observed_on = next((
+                day for name in _OBSERVATION_DATES if (day := _observed_date(value.get(name)))
+            ), observed_on)
+            provenance = value.get("_provenance", provenance)
+            item = value[key]
+            if isinstance(item, (Mapping, list, tuple)):
+                subject = _subject_name(key) or subject
+            elif key in _EXCLUDED_METADATA:
+                return None
+            entry = provenance.get(key) if isinstance(provenance, Mapping) else None
+            if isinstance(entry, Mapping):
+                unit = entry.get("quote_currency") or unit
+            value = item
+        elif isinstance(value, (tuple, list)) and isinstance(key, int) and 0 <= key < len(value):
+            value = value[key]
+        else:
+            return None
+    field = path[-1]
+    if price_units and field in _PRICE_FIELDS:
+        unit = price_units.get(subject, unit)
+    if field_units and isinstance(field, str):
+        unit = field_units.get(field, unit)
+    if (observed := _observed_figure(value, unit)) is not None:
+        return _EvidenceFigure(*observed, subject, observed_on)
+    return None
 
 
 def _window(text: str, figure: _Figure) -> tuple[str, str]:
@@ -286,35 +298,15 @@ def _window(text: str, figure: _Figure) -> tuple[str, str]:
     return re.split(boundary, text[:figure.start])[-1], re.split(boundary, text[figure.end:], maxsplit=1)[0]
 
 
-def _matching_evidence(text: str, figure: _Figure, candidates: list[_EvidenceFigure]) -> bool:
+def _matching_evidence(text: str, figure: _Figure, evidence: _EvidenceFigure) -> bool:
     preceding, following = _window(text, figure)
-    fields = {item.path[-1] for item in candidates if item.path}
-    named = {
-        field for field in fields
-        if any(re.fullmatch(r"[\s:=：]*(?:(?:is|was|were)\s+)?", preceding[label.end():], re.I)
-               for label in _field_label(field).finditer(preceding))
-    }
-    scoped_subjects = set()
-    if symbols := list(_CANONICAL_SYMBOL_RE.finditer(preceding)):
-        scoped_subjects.add(symbols[-1][0].upper())
-    else:
-        scopes = []
-        for subject in {item.subject for item in candidates if item.subject}:
-            alias = subject.removeprefix("^").partition(".")[0]
-            scopes.extend((match.end(), subject) for match in re.finditer(
-                rf"(?<![A-Za-z0-9]){re.escape(alias)}(?![A-Za-z0-9])", preceding,
-            ))
-        if scopes:
-            nearest = max(position for position, _subject in scopes)
-            scoped_subjects = {subject for position, subject in scopes if position == nearest}
+    symbols = list(_CANONICAL_SYMBOL_RE.finditer(preceding))
     before = list(_ISO_DATE.finditer(preceding))
     after = _ISO_DATE.search(following) if re.match(r"\s+(?:on|at|as of)\b", following, re.I) else None
     observed_on = _observed_date(after[0] if after else before[-1][0] if before else None)
-    return any(
-        (not named or item.path and item.path[-1] in named)
-        and (not scoped_subjects or item.subject in scoped_subjects)
-        and (observed_on is None or item.observed_on == observed_on)
-        and (figure.unit not in _RATE_SCALES or _unit(item.unit) in _RATE_SCALES)
-        and _matches_display(figure, item.number, item.unit)
-        for item in candidates
+    return (
+        (not symbols or evidence.subject == symbols[-1][0].upper())
+        and (observed_on is None or evidence.observed_on == observed_on)
+        and (figure.unit not in _RATE_SCALES or _unit(evidence.unit) in _RATE_SCALES)
+        and _matches_display(figure, evidence.number, evidence.unit)
     )

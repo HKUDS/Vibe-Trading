@@ -23,6 +23,7 @@ from src.desk.contracts import (
     VariableSpec,
 )
 from src.desk.definitions import compile_definition, load_definition
+from src.desk.frozen import FrozenExclusion
 from src.desk.ledger import FileEvidenceLedger, evidence_content_hash
 from src.desk.model_client import FrozenReplayTools, ProviderModelClient
 from src.desk.nodes import CitedText, ModelRequest, ModelResponse
@@ -812,6 +813,23 @@ def test_review_accepts_one_json_object_with_surrounding_prose(review_request, t
     assert result.outputs["audit_findings"].evidence_ids == ()
 
 
+@pytest.mark.parametrize("envelope", ["strict", "prefixed", "repair"])
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_response_decoders_reject_duplicate_keys(envelope, duplicate):
+    """Apply one duplicate-key policy to direct, extracted and repaired objects."""
+    first = '{"outputs":{"notes":{"text":"first"'
+    content = first + (',"text":"replacement"' if duplicate else "") + "}}}"
+    repair = envelope == "repair"
+    rendered = "Review. " + content if envelope == "prefixed" else content[:-1] if repair else content
+    if duplicate:
+        with pytest.raises(ValueError, match="duplicate JSON key"):
+            model_client_module._response_object(rendered, repair_eof=repair)
+    else:
+        assert model_client_module._response_object(rendered, repair_eof=repair) == {
+            "outputs": {"notes": {"text": "first"}},
+        }
+
+
 @pytest.mark.parametrize("template", [
     "Intro.\n```json\n[{}]\n```", "{}\n{}", "Intro.\n{}",
 ])
@@ -1283,7 +1301,8 @@ def test_role_keeps_verified_sibling_and_marks_segment_after_one_correction(
     proposal = [{"value": 97.3, "kind": "position"}]
     segment, error = {
         "role": (
-            {"text": "Allocate 97.3% NAV.", "evidence_ids": [], "proposed_values": proposal,
+            {"text": "Allocate a position." if valid else "Allocate 97.3% NAV.", "evidence_ids": [],
+             "proposed_values": proposal,
              "role": "proposed" if valid else "observed"},
             "Only proposal and judgment segments can declare proposed values",
         ),
@@ -1331,6 +1350,8 @@ def test_role_keeps_verified_sibling_and_marks_segment_after_one_correction(
     if valid:
         assert card["segment_degradations"] == []
         assert affected["text"] == segment["text"]
+        if category == "role":
+            assert "## 建议值\n\n- position — 97.3% NAV" in body
     else:
         assert f"outputs.{port.name} segment 2: {error}" in attempts[1][-1]["content"]
         (degradation,) = card["segment_degradations"]
@@ -1544,15 +1565,15 @@ def test_provider_corrects_or_reports_missing_output_ports(isolated, registry, m
 @pytest.mark.parametrize(("historical", "route", "expected", "plans"), [
     (False, "absent", RunStatus.failed, True),
     (False, "no-tool", RunStatus.failed, False),
-    (True, "available", RunStatus.failed, True),
+    (True, "available", RunStatus.failed, False),
     (True, "excluded", RunStatus.completed, False),
-    (True, "absent", RunStatus.completed, False),
-    (True, "no-tool", RunStatus.completed, False),
+    (True, "absent", RunStatus.failed, False),
+    (True, "no-tool", RunStatus.failed, False),
 ])
 def test_frozen_pack_declares_only_required_needs_without_a_route(
     isolated, registry, mocked_transport, historical, route, expected, plans,
 ):
-    """Declare absent historical routes and preserve blocking gaps for usable routes and live runs."""
+    """Only an exact declaration can excuse an unserved required need."""
     install, live_tools = mocked_transport
     definition = replace(_definition(None), as_of=AS_OF if historical else None)
     collect = definition.nodes[0]
@@ -1566,15 +1587,28 @@ def test_frozen_pack_declares_only_required_needs_without_a_route(
         messages = json.loads(req.content)["messages"]
         if messages[0]["content"].startswith("Plan and execute"):
             planner_calls.append(messages[1]["content"])
+            if historical and route == "available" and len(messages) == 2:
+                return _completion(tools=[_tool("only-last-bar", "get_market_data", {
+                    "need_id": need.need_id, "codes": ["DEMO"], "interval": "1D",
+                    "start_date": "2026-10-01", "end_date": "2026-10-01",
+                })])
             return _completion(content={})
         return _completion(output="market_transmission" if "## Methods" in messages[1]["content"] else "report_md")
 
+    def one_bar(_):
+        return json.dumps({
+            "DEMO": [{"trade_date": "2026-10-01", "available_at": "2026-10-01T20:00:00Z", "close": 42}],
+            "_provenance": {"DEMO": {"source": "sina"}},
+            "_paging": {"returned": 1, "offset": 0, "total": 1, "next_offset": None, "complete": True},
+        })
+
     client = install(handler)
-    replay_tool = "get_market_data" if route in {"available", "excluded"} else "get_sec_filings"
     client.frozen_replay = FrozenReplayTools(
         as_of=AS_OF,
-        handlers={replay_tool: lambda _: pytest.fail("No collection requested")},
-        exclusions={"get_market_data": "No archived observations"} if route == "excluded" else {},
+        handlers={"get_market_data": one_bar} if route == "available" else {},
+        market_contracts=frozenset({("sina", "1D")}) if route == "available" else frozenset(),
+        exclusions=(FrozenExclusion(need_id=need.need_id, cutoff=AS_OF, reason="No archived observations"),)
+        if route == "excluded" else (),
     )
     run = run_desk(definition, variables={}, store=isolated, registry=registry, model_client=client)
     assert run.status == expected
@@ -1592,6 +1626,9 @@ def test_frozen_pack_declares_only_required_needs_without_a_route(
     else:
         assert run.report_is_partial
         assert "Status: incomplete**" in run.final_report
+        if historical:
+            assert gap["reason"].startswith("Frozen coverage unknown" if route == "available"
+                                            else "No frozen replay handler")
 
 
 @pytest.mark.parametrize(("limit", "usage", "expected", "stop"), [
@@ -1640,7 +1677,10 @@ def test_actual_token_limit_is_independent_of_definition_budget(
     ("invalid_sdk_response", "provider_error", "provider", 50),
     ("explicit_zero_usage", "provider_error", "provider", 0),
     ("connection", "no_response", "no_response", 0),
-    ("timeout", "no_response", "no_response", 0),
+    ("pool", "no_response", "no_response", 0),
+    ("timeout", "provider_error", "estimated", "reserved"),
+    ("protocol", "provider_error", "estimated", "reserved"),
+    ("write", "provider_error", "estimated", "reserved"),
     ("missing_usage", "usage_unknown", None, None),
     ("missing_usage_counters", "usage_unknown", None, None),
     ("inconsistent_usage", "usage_unknown", None, None),
@@ -1649,7 +1689,7 @@ def test_actual_token_limit_is_independent_of_definition_budget(
     ("string_count", "usage_unknown", None, None),
     ("boolean_count", "usage_unknown", None, None),
     ("negative_count", "usage_unknown", None, None),
-    ("timeout_after_headers", "usage_unknown", None, None),
+    ("timeout_after_headers", "provider_error", "estimated", "reserved"),
 ])
 def test_failed_provider_submission_accounts_for_receipt_on_both_sides(
     isolated, registry, mocked_transport, tmp_path, caplog, scenario, status, source, tokens,
@@ -1671,8 +1711,14 @@ def test_failed_provider_submission_accounts_for_receipt_on_both_sides(
             return _completion(output="report_md")
         if scenario == "connection":
             raise httpx.ConnectError("fixture connection failed", request=req)
+        if scenario == "pool":
+            raise httpx.PoolTimeout("fixture connection pool timed out", request=req)
         if scenario == "timeout":
             raise httpx.ReadTimeout("timed out waiting for response headers", request=req)
+        if scenario == "protocol":
+            raise httpx.RemoteProtocolError("peer disconnected before returning a response", request=req)
+        if scenario == "write":
+            raise httpx.WriteTimeout("request write may be partial", request=req)
         if scenario == "timeout_after_headers":
             return httpx.Response(200, headers={"content-type": "application/json"}, stream=BrokenBody())
         if scenario == "invalid_tool":
@@ -1739,6 +1785,10 @@ def test_failed_provider_submission_accounts_for_receipt_on_both_sides(
         assert budget["total"]["pending"]["requests"] is None
         assert budget["pending_reservations"] == []
         first_settlement = settled[first["reservation_id"]]
+        if tokens == "reserved":
+            assert run.status is RunStatus.failed
+            assert len(requests) == 2 and requests[-1] is not requests[0]
+            tokens = first["input_bytes"] + first["output_allowance"]
         assert first_settlement["used"]["tokens"] == tokens
         assert first_settlement["used"]["requests"] == 1
         assert first_settlement["token_source"] == source
@@ -1752,6 +1802,11 @@ def test_failed_provider_submission_accounts_for_receipt_on_both_sides(
             if expected == 0:
                 assert receipt["llm_usage"]["token_source"] == "no_response"
                 assert receipt["paid"] == "0"
+        elif source == "estimated":
+            assert receipt["llm_usage"]["token_source"] == "estimated"
+            assert receipt["llm_usage"]["estimated_tokens"] == tokens
+            assert receipt["llm_usage"]["estimated_calls"] == 1
+            assert receipt["llm_usage"]["input_tokens"] + receipt["llm_usage"]["output_tokens"] == expected - tokens
         else:
             charged_calls = sum(row["token_source"] == "provider" and row["used"]["tokens"] > 0
                                 for row in settled.values())
@@ -1762,6 +1817,11 @@ def test_failed_provider_submission_accounts_for_receipt_on_both_sides(
 
 @pytest.mark.parametrize("collect", [False, True], ids=["role", "collection"])
 @pytest.mark.parametrize(("fault", "error"), [
+    ("valid", None),
+    ("missing_provenance", "frozen_availability"),
+    ("missing_contract", "frozen_availability"),
+    ("unsupported_source", "frozen_availability"),
+    ("interval_mismatch", "frozen_availability"),
     ("later_row", "frozen_availability"),
     ("missing_row_time", "frozen_availability"),
     ("before_trade", "frozen_availability"),
@@ -1770,27 +1830,35 @@ def test_failed_provider_submission_accounts_for_receipt_on_both_sides(
 def test_frozen_pages_are_rejected_atomically(registry, mocked_transport, collect, fault, error):
     """A rejected row cannot leak pagination, and an oversized row stays valid JSON."""
     install, _ = mocked_transport
-    rows = [{"trade_date": "2026-10-01", "available_at": "2026-10-01T16:00:00+00:00", "close": 42}]
+    rows = [{"trade_date": "2026-10-01", "available_at": "2026-10-01T20:00:00+00:00", "close": 42}]
     if fault == "later_row":
         rows.append({**rows[0], "available_at": (AS_OF + timedelta(seconds=5)).isoformat()})
     if fault == "missing_row_time":
         rows.append({"trade_date": "2026-10-01", "close": 43})
     if fault == "before_trade":
-        rows[0]["available_at"] = "2026-09-30T16:00:00+00:00"
+        rows[0]["available_at"] = "2026-10-01T00:00:00+00:00"
     if fault == "oversized":
         rows[0]["note"] = "x" * 10_100
     raw = {"DEMO": rows, "_paging": {"total": 3, "returned": len(rows), "next_offset": len(rows), "offset": 0}}
+    if fault != "missing_provenance":
+        raw["_provenance"] = {"DEMO": {"source": "unsupported" if fault == "unsupported_source" else "sina"}}
+    if fault == "interval_mismatch":
+        raw["_query"] = {"interval": "1H"}
     if fault == "missing_row_time":
         raw["_receipt"] = {"available_at": "2026-10-02T16:00:00+00:00"}
     client = install(lambda _: pytest.fail("Replay must not call the provider"))
     client.frozen_replay = FrozenReplayTools(
         as_of=AS_OF, handlers={"get_market_data": lambda _: json.dumps(raw)},
+        market_contracts=frozenset() if fault == "missing_contract" else frozenset({("sina", "1D")}),
     )
     response = json.loads(client._execute_replay(
         AS_OF, "get_market_data", {"codes": ["DEMO"], "interval": "1D"}, strict_cutoff=collect,
     ))
-    assert response["status"] == "error" and response["code"] == error
-    assert "DEMO" not in response and "_paging" not in response
+    if error is None:
+        assert response == raw
+    else:
+        assert response["status"] == "error" and response["code"] == error
+        assert "DEMO" not in response and "_paging" not in response
 
 
 @pytest.mark.parametrize("matching", [True, False])
@@ -1892,6 +1960,50 @@ def test_calibrated_followup_keeps_evidence_preview_within_limit(review_request,
     assert model_client_module._estimate(fitted, tools, 0).tokens <= limit
 
 
+def test_cropped_citation_is_unverified_in_artifact_and_report(review_request):
+    """Reject a guess about an authorized record that could not fit on the wire."""
+    execution, example, _, output = review_request()
+    node = example.node
+    records = (*_records(("large", "DEMO", "risk", {"risk_value": 32, "detail": "x" * 50_000}, "USD"),
+                         {node.node_id}), *_records(("small", "DEMO", "risk", {"risk_value": 32}, "USD"),
+                                                   {node.node_id}))
+    projection = replace(example.projection, records=records)
+    values = {"risk_context": (CitedText(text="Earlier analysis cited a long record.", evidence_ids=("large",)),)}
+    request = execution._request(node, projection, values)
+    assert '"evidence_ids":["large"]' in request.prompt.replace(" ", "")
+    port = node.outputs[0].name
+    output["outputs"][port] = {"segments": [
+        {"text": f"Risk value: $32.\nref: {key}::risk_value", "evidence_ids": [key]} for key in ("small", "large")
+    ]}
+    response = execution._model(request, monotonic() + 10)
+    checked = response.outputs[port]
+    assert [part.unverified for part in checked.segments] == [False, True]
+    assert execution.model_submissions[-1]["presented_evidence_ids"] == ["small"]
+    citations = runner_module._ReportCitations(projection, runner_module._report_labels("en"))
+    assert citations.render(checked).endswith("<!-- desk-verification -->\n\n**Unverified** [2]")
+    assert citations.unverified_segments == 1
+
+
+def test_only_substantive_tool_receipts_count_as_presented():
+    """Keep the calculation receipt ID eligible only while its content is delivered."""
+    base = [{"role": "system", "content": ""}, {"role": "user", "content": "No evidence."}]
+    result = {"role": "tool", "content": json.dumps({"evidence_id": "shown", "metrics": {"close": 42}})}
+    clipped = {"role": "tool", "content": json.dumps({"evidence_id": "clipped", "preview_only": True})}
+    assert model_client_module._presented_evidence([*base, result, clipped]) == frozenset({"shown"})
+
+
+def test_gap_text_cannot_spoof_a_cropped_evidence_preview():
+    """Use the generated evidence section, regardless of headers in later gap prose."""
+    def evidence_block(records):
+        value = {"snapshot": "test", "projection_hash": "test", "as_of": AS_OF.isoformat(), "records": records}
+        return f"\n\n## Evidence\n{json.dumps(value)}\n\n## Output ports\n"
+    base = evidence_block([{"evidence_id": "shown", "value": 42}])
+    suffix = evidence_block([{"evidence_id": "not-shown", "value": 21}])
+    messages = [{"role": "system", "content": ""},
+                {"role": "user", "content": f"{base}\n\n## Known gaps\n{suffix}"}]
+    assert model_client_module._presented_evidence(messages) == frozenset({"shown"})
+
+
 def test_chair_dispatches_42810_byte_followup_after_clipping(review_request, mocked_transport, monkeypatch):
     """Exercise the rejected R3D byte count on the chair's actual continuation dispatch."""
     execution, example, _, _ = review_request()
@@ -1984,8 +2096,8 @@ def test_frozen_refetch_retires_only_the_rows_it_delivers(isolated, registry, mo
     definition = replace(definition, as_of=AS_OF, nodes=(
         replace(collect, data_requirements=(replace(need, port=None),)), replace(macro, data_requirements=(need,)), report,
     ))
-    dates = ["2026-10-01", "2026-10-02", "2026-10-03"]
-    rows = [{"trade_date": day, "available_at": f"{day}T16:00:00+00:00", "close": index + 40}
+    dates = ["2026-10-01", "2026-10-02", "2026-10-05"]
+    rows = [{"trade_date": day, "available_at": f"{day}T20:00:00+00:00", "close": index + 40}
             for index, day in enumerate(dates)]
     coverage = FrozenCoverage(
         need_id=need.need_id, tool=need.tool_name, symbol="DEMO", selection="1D", kind="bars",
@@ -1995,8 +2107,10 @@ def test_frozen_refetch_retires_only_the_rows_it_delivers(isolated, registry, mo
 
     def frozen(arguments):
         requested.append(arguments)
-        return json.dumps({"DEMO": [row for row in rows
-                                    if arguments["start_date"] <= row["trade_date"] <= arguments["end_date"]]})
+        return json.dumps({
+            "DEMO": [row for row in rows if arguments["start_date"] <= row["trade_date"] <= arguments["end_date"]],
+            "_provenance": {"DEMO": {"source": "sina"}},
+        })
 
     def handler(req):
         system, user, *followups = json.loads(req.content)["messages"]
@@ -2019,6 +2133,7 @@ def test_frozen_refetch_retires_only_the_rows_it_delivers(isolated, registry, mo
     client = install(handler)
     client.frozen_replay = FrozenReplayTools(
         as_of=AS_OF, handlers={need.tool_name: frozen}, coverage=(coverage,),
+        market_contracts=frozenset({("sina", "1D")}),
     )
     run = run_desk(definition, variables={}, store=isolated, registry=registry, model_client=client)
     assert len(requested) == 2

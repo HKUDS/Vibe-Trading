@@ -1,0 +1,31 @@
+# Desk collector declarations only. Archived coverage metadata remains part of
+# the signed snapshot format and is verified independently.
+exclusions:
+  - preset: equity_research_team
+    need: stock.candidate_statements
+    cutoffs: &registered_cutoffs ["2026-10-07T00:00:00Z", "2026-10-14T00:00:00Z"]
+    reason: SEC tool merges later comparative values and has no as-of input.
+  - preset: equity_research_team
+    need: security.valuation
+    cutoffs: *registered_cutoffs
+    reason: Current snapshot without filing-level availability.
+  - preset: equity_research_team
+    need: security.identity
+    cutoffs: *registered_cutoffs
+    reason: Current stock profile without historical versions.
+  - preset: investment_committee
+    need: issuer.statements
+    cutoffs: *registered_cutoffs
+    reason: SEC tool merges later comparative values and has no as-of input.
+  - preset: investment_committee
+    need: security.valuation
+    cutoffs: *registered_cutoffs
+    reason: Current snapshot without filing-level availability.
+  - preset: investment_committee
+    need: issuer.events
+    cutoffs: *registered_cutoffs
+    reason: This experiment has no verifiable historical news window.
+  - preset: crypto_research_lab
+    need: crypto.funding_oi
+    cutoffs: *registered_cutoffs
+    reason: The frozen OKX spot tools supply neither timestamped funding nor historical open interest.

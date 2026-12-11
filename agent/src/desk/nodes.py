@@ -25,7 +25,6 @@ from .contracts import (
     RoleMode,
     _freeze_numeric_fields,
 )
-from .figures import _displayed_figures
 from .ledger import _json_value, _record_payload
 
 if TYPE_CHECKING:
@@ -144,6 +143,8 @@ class _SegmentValidation:
     degrade: bool = False
     backtest_label: str = ""
     issues: dict[str, list[str]] = field(default_factory=dict)
+    presented_evidence_ids: frozenset[str] | None = None
+    require_observation_citations: bool = True
 
     def reject(self, location: str, reason: str) -> None:
         if not self.degrade:
@@ -295,11 +296,6 @@ class CitedText:
                 raise ValueError("count segment requires exactly one evidence citation")
             if segment.role is NumericRole.COUNT and segment.list_path is None:
                 raise ValueError("count segment requires an explicit list_path")
-            if (
-                segment.role is NumericRole.OBSERVED and not segment.evidence_ids
-                and next(_displayed_figures(segment.text), None) is not None
-            ):
-                raise ValueError("numeric output segment requires its own evidence citation")
         return self
 
 
@@ -330,6 +326,7 @@ class ModelRequest:
     remaining_input: Callable[[int], int] | None = field(default=None, repr=False, compare=False)
     execute_tool: Callable[[str, dict], str | None] | None = field(default=None, repr=False, compare=False)
     collection_context: Callable[[], str | None] | None = field(default=None, repr=False, compare=False)
+    record_presentation: Callable[[frozenset[str]], None] | None = field(default=None, repr=False, compare=False)
     validate_speech: Callable[[ModelResponse, _SegmentValidation], ModelResponse] | None = field(
         default=None, repr=False, compare=False,
     )
@@ -371,6 +368,7 @@ class ModelResponse:
     refetch: RefetchRequest | None = None
     speech: DebateSpeech | None = None
     segment_degradations: tuple[tuple[str, str], ...] = ()
+    presented_evidence_ids: frozenset[str] | None = None
 
 
 class ModelClient(Protocol):

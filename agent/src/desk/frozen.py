@@ -13,6 +13,7 @@ from .ledger import _digest
 
 _UTC = timezone.utc
 _EASTERN = ZoneInfo("America/New_York")
+_MARKET_CONTRACTS = {("sina", "1D"), ("okx", "1D"), ("okx", "1H")}
 
 
 def _at(value: str) -> datetime:
@@ -32,7 +33,7 @@ def _us_close(day: str) -> datetime:
     return sessions.iloc[0]["close"].to_pydatetime()
 
 
-def _bar_time(row: Mapping, source: str | None, interval: str | None) -> datetime:
+def _bar_time(row: Mapping, source: str, interval: str) -> datetime:
     available = _at(row["available_at"])
     trade_date = row["trade_date"]
     start = datetime.fromisoformat(trade_date)
@@ -44,10 +45,8 @@ def _bar_time(row: Mapping, source: str | None, interval: str | None) -> datetim
             raise ValueError("Frozen OKX bar start is off its UTC interval grid")
         expected = start + (timedelta(hours=1) if interval == "1H" else timedelta(days=1))
     else:
-        if start > available:
-            raise ValueError("Frozen availability precedes the bar")
-        return available
-    if available != expected:
+        raise ValueError("Unsupported frozen market availability contract")
+    if available != expected or start > expected:
         raise ValueError("Frozen bar availability differs from its close")
     return available
 
@@ -64,15 +63,27 @@ def _filing_time(row: Mapping) -> datetime:
     return available
 
 
-def _availability(tool: str, payload: Mapping, arguments: Mapping) -> datetime | None:
+def _availability(
+    tool: str, payload: Mapping, arguments: Mapping, *, market_contracts: frozenset[tuple[str, str]] = frozenset(),
+) -> datetime | None:
     if tool == "get_market_data":
         provenance = payload.get("_provenance", {})
         interval = _canonicalize_interval(arguments.get("interval", "1D"))
-        stamps = [
-            _bar_time(row, provenance.get(symbol, {}).get("source"), interval)
-            for symbol, rows in payload.items() if not symbol.startswith("_") and symbol != "available_at"
-            for row in (rows["data"] if isinstance(rows, Mapping) else rows)
-        ]
+        query = payload.get("_query")
+        if query is not None and query["interval"] != interval:
+            raise ValueError("Frozen market page interval differs from the request")
+        symbols = {key for key in payload if not key.startswith("_") and key != "available_at"}
+        if not symbols or not isinstance(provenance, Mapping) or provenance.keys() != symbols:
+            raise ValueError("Frozen market pages require provenance for each returned symbol")
+        stamps = []
+        for symbol in symbols:
+            source = provenance[symbol]["source"]
+            if (source, interval) not in market_contracts or arguments.get("source", "auto") not in ("auto", source):
+                raise ValueError("Frozen market source or interval differs from the handler contract")
+            rows = payload[symbol]
+            stamps.extend(_bar_time(row, source, interval) for row in (
+                rows["data"] if isinstance(rows, Mapping) else rows
+            ))
     elif tool == "get_sec_filings":
         data = payload["data"]
         # Passages are from a single filed document and inherit its availability.
@@ -96,6 +107,30 @@ def _availability(tool: str, payload: Mapping, arguments: Mapping) -> datetime |
 
         stamps = [_at(row["available_at"]) for row in rows(payload)] or [_at(payload["available_at"])]
     return max(stamps, default=None)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FrozenExclusion:
+    """Declare an unavailable collector need at a specific archive cutoff.
+
+    Args:
+        need_id: Collector requirement covered by the declaration.
+        cutoff: Exact timezone-aware archive cutoff.
+        reason: Why the pack cannot supply the requirement.
+
+    Raises:
+        ValueError: If the need, cutoff, or reason is invalid.
+    """
+
+    need_id: str
+    cutoff: datetime
+    reason: str
+
+    def __post_init__(self) -> None:
+        if (not isinstance(self.need_id, str) or not self.need_id.strip()
+                or not isinstance(self.cutoff, datetime) or self.cutoff.utcoffset() is None
+                or not isinstance(self.reason, str) or not self.reason.strip()):
+            raise ValueError("Frozen exclusions require a need, cutoff, and reason")
 
 
 def _coverage_row_key(row, *, kind: str) -> str:

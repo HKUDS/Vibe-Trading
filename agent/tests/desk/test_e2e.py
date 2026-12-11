@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime
 from hashlib import sha256
+from io import StringIO
 from pathlib import Path
 from threading import Event, Lock
 from time import monotonic, sleep
@@ -18,9 +19,11 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from rich.console import Console
 
 import api_server
 import src.api.swarm_routes as swarm_routes
+import src.swarm.store as store_mod
 from src.agent.tools import BaseTool, ToolRegistry
 from src.config.accessor import get_env_config
 from src.desk.contracts import (
@@ -43,7 +46,7 @@ from src.desk.definitions import compile_definition, load_definition, load_role_
 from src.desk.ledger import FileEvidenceLedger, evidence_content_hash
 from src.desk.nodes import CitedText, ModelResponse, build_prompt, model_tools, research_tools
 from src.desk.refetch import InjectedRefetchBatch
-from src.desk.runner import _ReportCitations, _report_labels, run_desk
+from src.desk.runner import _ReportCitations, _checked, _report_labels, run_desk
 from src.product.tool_policy import ToolPolicy
 from src.swarm.models import RunStatus, TaskStatus
 from src.swarm.runtime import cancel_indexed_run
@@ -95,6 +98,10 @@ def isolated(tmp_path, monkeypatch):
 @pytest.fixture
 def registry(monkeypatch):
     """Register real read/compute tool classes with execution disabled."""
+    return _offline_registry(monkeypatch)
+
+
+def _offline_registry(monkeypatch):
     policy = ToolPolicy.from_config(get_env_config())
     registry = ToolRegistry(policy=policy)
 
@@ -127,7 +134,8 @@ def _records(row, visibility):
 def _value(request, key, *, prefix=""):
     record = next(record for record in request.projection.records if record.evidence_id == key)
     unit = f" {record.unit}" if record.unit else ""
-    return CitedText(text=f"{prefix}{record.field}: {record.value}{unit}.", evidence_ids=(key,))
+    return CitedText(text=f"{prefix}{record.field}: {record.value}{unit}.\nref: {key}::{record.field}",
+                     evidence_ids=(key,))
 
 
 def _response(outputs=None, **kwargs):
@@ -272,14 +280,20 @@ def test_report_keeps_segment_citations_and_records_unverified_segments(isolated
     definition, scripts = _setup(EQUITY, isolated)
     complete = scripts.complete
     segments = [
-        {"text": "Inflation rounded to 2.70%.", "evidence_ids": ["fixture-inflation"], "role": "observed"},
-        {"text": "Sector sales growth is 8.40%.", "evidence_ids": ["fixture-sector-sales"], "role": "observed"},
-        {"text": "Inflation was 8.40%.", "evidence_ids": ["fixture-inflation"], "role": "observed"},
-        {"text": "Allocate 0.30% NAV.", "evidence_ids": [], "role": "proposed",
+        {"text": "Inflation rounded to 2.70%.\nref: fixture-inflation::inflation",
+         "evidence_ids": ["fixture-inflation"], "role": "observed"},
+        {"text": "Sector sales growth is 8.40%.\nref: fixture-sector-sales::sales growth",
+         "evidence_ids": ["fixture-sector-sales"], "role": "observed"},
+        {"text": "Inflation was 8.40%.\nref: fixture-inflation::inflation",
+         "evidence_ids": ["fixture-inflation"], "role": "observed"},
+        {"text": "Allocate a position.", "evidence_ids": [], "role": "proposed",
          "proposed_values": [{"value": 0.30, "kind": "position"}]},
-        {"text": "Confidence is 73.0%.", "evidence_ids": [], "role": "judgment",
+        {"text": "Confidence is high.", "evidence_ids": [], "role": "judgment",
          "proposed_values": [{"value": 73, "kind": "probability"}]},
     ]
+    expected = CitedText.from_payload({"segments": [
+        {**segment, "unverified": index == 2} for index, segment in enumerate(segments)
+    ]}, stored=True)
 
     def segment_outputs(request):
         if request.node.node_id == "macro":
@@ -287,7 +301,7 @@ def test_report_keeps_segment_citations_and_records_unverified_segments(isolated
         if request.node.node_id == "report":
             return _response({"report_md": CitedText.from_payload({"segments": segments})})
         if request.node.node_id == "sector":
-            assert request.inputs["macro_context"][0] == CitedText.from_payload({"segments": segments})
+            assert request.inputs["macro_context"][0] == expected
         return complete(request)
 
     scripts.complete = segment_outputs
@@ -297,19 +311,20 @@ def test_report_keeps_segment_citations_and_records_unverified_segments(isolated
     assert "[evidence:" not in body
     assert "Inflation rounded to 2.70%. [1]\n" in body
     assert "Sector sales growth is 8.40%. [2]\n" in body
-    assert "Inflation was 8.40%. **未核实** [1]\n" in body
-    assert body.count("Allocate 0.30% NAV. **建议**") == 2
-    assert body.count("Confidence is 73.0%. **判断**") == 2
-    assert "**未核实**" not in body.replace("Inflation was 8.40%. **未核实**", "")
+    assert body.count("Inflation was 8.40%.\n\n<!-- desk-verification -->\n\n**未核实** [1]") == 2
+    assert body.count("Allocate a position. **建议**") == 2
+    assert body.count("Confidence is high. **判断**") == 2
+    assert body.count("**未核实**") == 2
+    assert body.count("0.3% NAV") == body.count("73%") == 1
+    assert "## 建议值\n\n- position — 0.3% NAV\n- probability — 73%" in body
+    assert "ref:" not in body
     assert body.startswith("# 研究台报告\n\n**状态：已完成**")
     assert "## 宏观展望" in body
     assert re.search(r"(?m)^- \[1] .*fixture-inflation`$", footer)
     assert re.search(r"(?m)^- \[2] .*fixture-sector-sales`$", footer)
     desk = isolated.run_dir(run.id) / "desk"
     artifact = json.loads((desk / "nodes" / "macro.json").read_text())
-    assert CitedText.from_payload(artifact["outputs"]["market_transmission"], stored=True) == (
-        CitedText.from_payload({"segments": segments})
-    )
+    assert CitedText.from_payload(artifact["outputs"]["market_transmission"], stored=True) == expected
     assert json.loads((desk / "run_card.json").read_text())["unverified_segments"] == body.count("**未核实**")
 
 
@@ -356,10 +371,20 @@ def test_report_numeric_check_uses_displayed_units_and_precision(text, value, un
         snapshot_id="fixture", version=1, as_of=AS_OF, projection_hash="", records=records,
     )
     citations = _ReportCitations(projection, _report_labels("ja"))
-    result = citations.render(CitedText(text=text, evidence_ids=("metric",)))
-    assert result == text + (" **Unverified**" if unverified else "") + " [1]"
+    fields = ("close", "open") if isinstance(value, dict) and "close" in value else (
+        ("rows[0]",) if isinstance(value, dict) else ("value", "value") if ", target:" in text else ("value",)
+    )
+    refs = "\n".join(f"ref: metric::{field}" for field in fields)
+    checked = _checked(CitedText(text=f"{text}\n{refs}", evidence_ids=("metric",)), projection)
+    assert checked.segments[0].unverified is unverified
+    result = citations.render(checked)
+    assert result == text + (_verification_marker("Unverified") if unverified else "") + " [1]"
     assert citations.unverified_segments == int(unverified)
     assert "\n## Evidence\n" in citations.footer()
+
+
+def _verification_marker(label):
+    return f"\n\n<!-- desk-verification -->\n\n**{label}**"
 
 
 def test_report_roles_are_declared_not_inferred():
@@ -369,26 +394,25 @@ def test_report_roles_are_declared_not_inferred():
         snapshot_id="fixture", version=1, as_of=AS_OF, projection_hash="", records=records,
     )
     citations = _ReportCitations(projection, _report_labels("en"))
+    def render(payload):
+        return citations.render(_checked(CitedText.from_payload(payload), projection))
+
+    marker = _verification_marker("Unverified")
     proposal = {"text": "Target: +13,057.8.", "evidence_ids": ["flow"], "role": "proposed"}
-    assert citations.render(CitedText.from_payload(proposal).checked({"flow"})) == (
-        "Target: +13,057.8. **Proposal** **Unverified** [1]"
-    )
+    assert render(proposal) == f"Target: +13,057.8.{marker} **Proposal** [1]"
     declared = {**proposal, "proposed_values": [{"value": 13057.8, "kind": "target"}]}
-    assert citations.render(CitedText.from_payload(declared)) == "Target: +13,057.8. **Proposal** [1]"
+    assert render(declared) == f"Target: +13,057.8.{marker} **Proposal** [1]"
+    assert citations.suggested_values() == ""
     for observed in (
         {**proposal, "role": "observed"},
         {"text": "Flow: -130,578.0.", "evidence_ids": ["flow"], "role": "observed"},
         {"text": "Flow: +13,057.8.", "evidence_ids": ["flow"]},
     ):
-        assert citations.render(CitedText.from_payload(observed)).endswith("**Unverified** [1]")
-    assert citations.render(CitedText.from_payload({
-        "text": "Flow: -13,057.8.", "evidence_ids": ["flow"],
-    })) == "Flow: -13,057.8. [1]"
+        assert render(observed).endswith("**Unverified** [1]")
+    assert render({"text": "Flow: -13,057.8.\nref: flow::flow", "evidence_ids": ["flow"]}) == "Flow: -13,057.8. [1]"
     judgment = {"text": "Confidence: 73.0%.", "evidence_ids": [], "role": "judgment"}
-    assert citations.render(CitedText.from_payload(judgment).checked({"flow"})) == (
-        "Confidence: 73.0%. **Judgment** **Unverified**"
-    )
-    assert citations.unverified_segments == 5
+    assert render(judgment) == f"Confidence: 73.0%.{marker} **Judgment**"
+    assert citations.unverified_segments == 6
     for paragraph in (proposal, judgment):
         with pytest.raises(ValueError, match="outside its projection"):
             CitedText.from_payload({**paragraph, "evidence_ids": ["hidden"]}).checked({"flow"})
@@ -411,13 +435,16 @@ def test_tnx_archive_percent_is_verified(quoted_currency):
     )
     citations = _ReportCitations(projection, _report_labels("zh-CN"))
     for shown, marker in (
-        ("+4.929%", ""), ("+49.29%", " **未核实**"), ("-4.929%", " **未核实**"),
+        ("+4.929%", ""), ("+49.29%", _verification_marker("未核实")), ("-4.929%", _verification_marker("未核实")),
     ):
         text = f"^TNX close: {shown}."
-        assert citations.render(CitedText(text=text, evidence_ids=("rates",))) == f"{text}{marker} [1]"
+        output = CitedText(text=f"{text}\nref: rates::^TNX[0].close", evidence_ids=("rates",))
+        assert citations.render(_checked(output, projection)) == f"{text}{marker} [1]"
     if quoted_currency:
         archived = "宏观：VIX 26.92、10Y 4.929%、HYG 75.95；风险偏好与估值端偏逆风，但信用端尚未显示急跌式压力。"
-        assert citations.render(CitedText(text=archived, evidence_ids=("rates",))) == f"{archived} [1]"
+        refs = '\nref: rates::^VIX[0].close\nref: rates::^TNX[0].close\nref: rates::["HYG.US"][0].close'
+        output = CitedText(text=archived + refs, evidence_ids=("rates",))
+        assert citations.render(_checked(output, projection)) == f"{archived} [1]"
 
 
 @pytest.mark.parametrize(("text", "unverified"), [
@@ -457,8 +484,13 @@ def test_msft_report_citation_regression(text, unverified):
         snapshot_id="fixture", version=1, as_of=AS_OF, projection_hash="", records=records,
     )
     citations = _ReportCitations(projection, _report_labels("zh-CN"))
-    assert citations.render(CitedText(text=text, evidence_ids=(flow_id,))) == (
-        text + (" **未核实**" if unverified else "") + " [1]"
+    refs = "\n".join(
+        f'ref: {flow_id}::data["MSFT.US"].rows[0].{field}'
+        for field in ("main", "super_large")[:text.count("$")]
+    )
+    output = CitedText(text=f"{text}\n{refs}", evidence_ids=(flow_id,))
+    assert citations.render(_checked(output, projection)) == (
+        text + (_verification_marker("未核实") if unverified else "") + " [1]"
     )
     assert citations.unverified_segments == int(unverified)
 
@@ -488,8 +520,12 @@ def test_count_checks_the_cited_list_length(text, role, field, valid):
     segment = CitedText(segments=(CitedSegment(
         text=text, evidence_ids=("result",), role=role, list_path=("data", field) if field else None,
     ),))
-    shown = f"This page has {text} entries (data.{field})." if valid else f"{text} **Unverified**"
-    assert citations.render(segment.checked({"result"})) == f"{shown} [1]"
+    if text == "Backtest used 25 articles":
+        with pytest.raises(ValueError, match="Backtest numbers must match"):
+            _checked(segment, projection)
+        return
+    shown = f"This page has {text} entries (data.{field})." if valid else text + _verification_marker("Unverified")
+    assert citations.render(_checked(segment, projection)) == f"{shown} [1]"
     assert citations.unverified_segments == int(not valid)
 
 
@@ -837,6 +873,146 @@ def test_terminal_report_matches_store_verdict_after_cross_process_cancel(
     assert events[0].data["final_report"] == markdown
 
 
+def test_committed_report_reads_ignore_mutable_copies(isolated, registry, monkeypatch):
+    import mcp_server
+    from cli.commands import swarm_runtime
+
+    definition, scripts = _setup(EQUITY, isolated)
+    run = _run(definition, scripts, registry)
+    root = isolated.run_dir(run.id)
+    node_path = root / "desk/nodes/report.json"
+    node = json.loads(node_path.read_text(encoding="utf-8"))
+    snapshot_id = node["result"]["artifacts"][0]["snapshot_id"]
+    # Replace only node metadata while keeping exactly the same Markdown.
+    node["result"]["artifacts"][0]["snapshot_id"] = "other-snapshot"
+    node_path.write_text(json.dumps(node), encoding="utf-8")
+    (root / "report.md").write_text("Uncommitted report copy", encoding="utf-8")
+
+    # Late usage writes must retain the version selected by the first terminal commit.
+    isolated.update_run(run.model_copy(update={"total_input_tokens": run.total_input_tokens + 1}))
+    with TestClient(api_server.app, client=("127.0.0.1", 50000)) as client:
+        assert client.get(f"/api/desk/runs/{run.id}/report").text == run.final_report
+        evidence = client.get(f"/api/desk/runs/{run.id}/evidence")
+        assert evidence.status_code == 200
+        assert evidence.json()["snapshot"]["snapshot_id"] == snapshot_id
+        # Corrupt the selected version while leaving the compatibility copy available.
+        version = next(path for path in run.tasks[-1].artifacts if path.startswith("desk/report-versions/"))
+        (root / version).write_text(json.dumps(node), encoding="utf-8")
+        assert client.get(f"/api/desk/runs/{run.id}/evidence").status_code == 404
+
+    payload = json.loads(mcp_server.get_run_result(run.id))
+    assert payload["ready"]
+    assert payload["final_report"] == payload["tasks"][-1]["summary"] == run.final_report
+    output = StringIO()
+    monkeypatch.setattr(swarm_runtime.common, "SWARM_DIR", isolated.base_dir)
+    monkeypatch.setattr(swarm_runtime.common, "console", Console(file=output, width=120))
+    swarm_runtime.cmd_swarm_show(run.id)
+    assert "Final Report:" in output.getvalue()
+    assert "Status: complete" in output.getvalue()
+    assert "Uncommitted report copy" not in output.getvalue()
+
+
+@pytest.mark.parametrize("persistent", [False, True], ids=["retry-succeeds", "persistent"])
+def test_failed_terminal_replace_does_not_publish_a_report(isolated, registry, monkeypatch, persistent):
+    import mcp_server
+    from cli.commands import swarm_runtime
+
+    definition, scripts = _setup(EQUITY, isolated)
+    replace_file = store_mod._replace_with_retry
+    attempted = []
+    output = StringIO()
+    monkeypatch.setattr(swarm_runtime.common, "SWARM_DIR", isolated.base_dir)
+    monkeypatch.setattr(swarm_runtime.common, "console", Console(file=output, width=120))
+
+    def fail_terminal_replace(source, target):
+        if target.name != "run.json" or json.loads(source.read_text())["final_report"] is None:
+            return replace_file(source, target)
+        attempted.append(target)
+        run_id = target.parent.name
+        assert (target.parent / "report.md").is_file()
+        assert (target.parent / "desk/nodes/report.json").is_file()
+        assert isolated.load_run(run_id).status is RunStatus.running
+        with TestClient(api_server.app, client=("127.0.0.1", 50000)) as client:
+            assert client.get(f"/api/desk/runs/{run_id}/report").status_code == 404
+            assert client.get(f"/api/desk/runs/{run_id}/evidence").status_code == 404
+            assert client.get(f"/swarm/runs/{run_id}").json()["final_report"] is None
+        payload = json.loads(mcp_server.get_run_result(run_id))
+        assert payload["ready"] is False
+        assert payload["final_report"] is None
+        assert payload["tasks"][-1]["summary"] is None
+        swarm_runtime.cmd_swarm_show(run_id)
+        assert "Final Report:" not in output.getvalue()
+        assert "Status: complete" not in output.getvalue()
+        if not persistent and len(attempted) == 2:
+            return replace_file(source, target)
+        raise OSError("terminal replacement refused")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store_mod, "_replace_with_retry", fail_terminal_replace)
+        if persistent:
+            with pytest.raises(OSError, match="terminal replacement refused"):
+                _run(definition, scripts, registry)
+        else:
+            recovered = _run(definition, scripts, registry)
+    assert len(attempted) == 2
+    (record,) = isolated.list_runs()
+    if persistent:
+        assert record.status is RunStatus.running and record.final_report is None
+    else:
+        assert record == recovered and record.status is RunStatus.failed
+        assert record.report_is_partial and "**Status: incomplete**" in record.final_report
+        node = isolated.read_desk_report_node(record, "report")
+        assert CitedText.from_payload(node["outputs"]["report_md"], stored=True).text == record.final_report
+
+
+def test_recover_after_report_writer_exits_before_terminal_replace(isolated, monkeypatch):
+    child = subprocess.run(
+        [sys.executable, "-c", """
+import json
+import os
+import sys
+from pathlib import Path
+import pytest
+from tests.desk import test_e2e as fixture
+
+store = fixture.SwarmStore(Path(sys.argv[1]))
+replace_file = fixture.store_mod._replace_with_retry
+
+def exit_before_replace(source, target):
+    if target.name == "run.json" and json.loads(source.read_text())["final_report"] is not None:
+        os._exit(23)
+    replace_file(source, target)
+
+with pytest.MonkeyPatch.context() as patch:
+    patch.setattr(fixture.store_mod, "_replace_with_retry", exit_before_replace)
+    definition, scripts = fixture._setup(fixture.EQUITY, store)
+    fixture._run(definition, scripts, fixture._offline_registry(patch))
+""", str(isolated.base_dir)],
+        capture_output=True, text=True, timeout=30,
+        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2])},
+    )
+    assert child.returncode == 23, child.stderr
+    (stale,) = isolated.list_runs()
+    path = isolated.run_dir(stale.id)
+    assert stale.status is RunStatus.running and stale.final_report is None
+    assert (path / "report.md").is_file()
+    assert (path / "desk/nodes/report.json").is_file()
+
+    restarted = SwarmStore(isolated.base_dir)
+    monkeypatch.setattr(restarted, "compute_stale_threshold", lambda _run: 0)
+    assert restarted.reap_stale_running_runs() == [stale.id]
+    recovered = restarted.load_run(stale.id)
+    assert recovered.status is RunStatus.failed and recovered.report_is_partial
+    assert recovered.final_report is None
+    assert recovered.tasks[-1].summary is None
+    assert restarted.read_desk_report_node(recovered, "report") is None
+    assert restarted.reap_stale_running_runs() == []
+    with TestClient(api_server.app, client=("127.0.0.1", 50000)) as client:
+        assert client.get(f"/api/desk/runs/{stale.id}/report").status_code == 404
+        assert client.get(f"/api/desk/runs/{stale.id}/evidence").status_code == 404
+    assert restarted.read_events(stale.id)[-1].type == "run_reaped"
+
+
 def test_disk_handoff_rejects_changed_output(isolated, registry, monkeypatch):
     """Verify downstream reads validate the content hash of published outputs."""
     definition, scripts = _setup(EQUITY, isolated)
@@ -1022,13 +1198,11 @@ def test_number_evidence_is_checked_on_every_output_path(isolated, registry, cha
         segments = debate["outputs"]["blind_openings"]["segments"]
         marked = [segment for segment in segments if text in segment["text"]]
         assert len(marked) == 2
-        assert all(segment["unverified"] is (scenario == "undeclared") for segment in marked)
+        assert all(segment["unverified"] is True for segment in marked)
     else:
         assert run.status is RunStatus.completed
         label = "Proposal" if role == "proposed" else "Judgment"
-        expected = f"{text} **{label}**"
-        assert expected in run.final_report
-        assert (expected + " **Unverified**" in run.final_report) is (scenario == "undeclared")
+        assert text + _verification_marker("Unverified") + f" **{label}**" in run.final_report
 
 
 @pytest.mark.parametrize(("offset", "total", "complete", "label"), [
@@ -1047,4 +1221,4 @@ def test_count_rendering_reads_page_scope(offset, total, complete, label):
         "text": "2", "role": "count", "list_path": ["data", "filings"], "evidence_ids": ["page"],
     })
     citations = _ReportCitations(projection, _report_labels("zh-CN"))
-    assert citations.render(segment.checked({"page"})) == f"{label}（data.filings）。 [1]"
+    assert citations.render(_checked(segment, projection)) == f"{label}（data.filings）。 [1]"

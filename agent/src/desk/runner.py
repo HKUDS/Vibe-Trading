@@ -6,12 +6,11 @@ import json
 import logging
 import re
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, wait
 from contextvars import Context, copy_context
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
 from hashlib import sha256
 from math import ceil, inf
 from pathlib import Path
@@ -67,6 +66,7 @@ from .contracts import (
     NodeResult,
     NodeStatus,
     NumericRole,
+    ProposedKind,
     RefetchRequest,
     RefetchSelector,
     RoleCard,
@@ -77,13 +77,13 @@ from .contracts import (
 from .debate import run_debate
 from .definitions import load_role_card
 from .figures import (
-    _EvidenceFigure, _Figure, _count_scope, _displayed_figures, _evidence_figures, _market_price_units, _matching_evidence,
+    _count_scope, _displayed_figures, _evidence_figure, _exact_path, _field_refs, _market_price_units, _matching_evidence,
     _observed_date, _subject_name,
 )
 from .ledger import FileEvidenceLedger, _atomic_write_json, _computation_binding, _digest, _json_value, _trim_record, evidence_content_hash
 from .model_client import (
     _RESEARCH_WORKSPACE_ARGS, _actual_token_ceiling, _correction_allowance, _error_detail, _execute_desk_tool,
-    _measured_usage, _report_language,
+    _measured_usage, _presented_evidence, _report_language,
     ProviderModelClient,
 )
 from .nodes import (
@@ -290,21 +290,77 @@ def _has_named_calculation(node: DeskNode) -> bool:
     return node.mode == "requested_calculation" and _CALCULATION_FILES.keys() <= {port.name for port in node.outputs}
 
 
+def _figures_verified(segment: CitedSegment, records: Mapping[str, EvidenceRecord]) -> bool:
+    text, refs = _field_refs(segment.text)
+    figures = tuple(_displayed_figures(text))
+    if len(refs) != len(figures):
+        return False
+    for figure, (key, field_ref) in zip(figures, refs):
+        record = records.get(key) if key in segment.evidence_ids else None
+        if record is None or record.kind is EvidenceKind.FAILURE:
+            return False
+        scalar = not isinstance(record.value, (Mapping, tuple, list))
+        root = (record.field or "value",) if scalar else ()
+        path = root if scalar and field_ref == root[0] else _exact_path(field_ref)
+        if not path:
+            return False
+        evidence = _evidence_figure(
+            {root[0]: record.value} if scalar else record.value, record.unit or record.currency, path,
+            subject=_subject_name(record.subject), observed_on=_observed_date(record.observed_at),
+            price_units=_market_price_units() if record.source == "get_market_data" else None,
+            field_units=_BACKTEST_UNITS if record.kind is EvidenceKind.COMPUTATION and record.source == "backtest" else None,
+        )
+        if evidence is None or not _matching_evidence(text, figure, evidence):
+            return False
+    return True
+
+
+def _proposal_instrument(records: Sequence[EvidenceRecord]) -> tuple[str, str] | None:
+    instruments = set()
+    for record in records:
+        if record.kind is not EvidenceKind.OBSERVATION:
+            continue
+        provenance = record.value.get("_provenance", {}) if isinstance(record.value, Mapping) else {}
+        if isinstance(provenance, Mapping) and provenance:
+            instruments.update((symbol, item.get("quote_currency")) for symbol, item in provenance.items()
+                               if isinstance(item, Mapping) and isinstance(item.get("quote_currency"), str))
+        elif record.currency and _subject_name(record.subject):
+            instruments.add((record.subject, record.currency))
+    if len(instruments) == 1:
+        symbol, currency = next(iter(instruments))
+        if re.fullmatch(r"[A-Z]{3,5}", currency):
+            return symbol, currency
+    return None
+
+
+def _accepted_proposals(segment: CitedSegment, currency: str | None) -> tuple:
+    bounds = {ProposedKind.POSITION: 100, ProposedKind.SCORE: 10, ProposedKind.PROBABILITY: 100}
+    return tuple(proposal for proposal in segment.proposed_values if (
+        0 <= proposal.value <= bounds[proposal.kind] if proposal.kind in bounds
+        else currency is not None and proposal.value > 0
+    ))
+
+
 def _checked(
     text: CitedText, projection: EvidenceProjection, *, checks: _SegmentValidation | None = None,
     location: str = "",
 ) -> CitedText:
-    visible = {record.evidence_id for record in projection.records}
+    records = {record.evidence_id: record for record in projection.records}
+    visible = set(records)
+    presented = checks.presented_evidence_ids if checks and checks.presented_evidence_ids is not None else visible
     heading = ""
     table_header = ""
     segments = []
-    citations = _ReportCitations(projection, {})
     for index, segment in enumerate(text.segments, 1):
         name = location if location and not location.startswith("outputs.") else f"{location} segment {index}"
         if not isinstance(segment.text, str) or not segment.text.strip():
             raise ValueError(f"{name.strip()} requires non-empty text")
         try:
             CitedText(segments=(segment,)).checked(visible)
+            if (checks is not None and checks.require_observation_citations
+                    and segment.role is NumericRole.OBSERVED and not segment.evidence_ids
+                    and next(_displayed_figures(_field_refs(segment.text)[0]), None) is not None):
+                raise ValueError("numeric output segment requires its own evidence citation")
         except ValueError as exc:
             if checks is None:
                 raise
@@ -318,6 +374,9 @@ def _checked(
         lines = []
         removed = False
         for line in segment.text.split("\n"):
+            if line.startswith("ref:"):
+                lines.append(line)
+                continue
             if line.lstrip().startswith("#"):
                 heading = "# Backtest\n" if _BACKTEST_CLAIM.search(line) or _DRAWDOWN_ALIAS.search(line) else ""
                 table_header = ""
@@ -350,10 +409,22 @@ def _checked(
             )
         if not segment.text.strip():
             raise ValueError(f"{name.strip()} requires non-empty text after stripping inline citations")
-        unverified = segment.unverified or bool(checks and name in checks.issues)
-        if segment.role in {NumericRole.PROPOSED, NumericRole.JUDGMENT}:
-            unverified |= not citations._figures_verified(segment, segment.evidence_ids)
-        segments.append(replace(segment, unverified=unverified))
+        unverified = (segment.unverified or bool(checks and name in checks.issues)
+                      or not presented.issuperset(segment.evidence_ids))
+        evidence = {key: records[key] for key in segment.evidence_ids if key in presented}
+        if segment.role is NumericRole.COUNT:
+            record = evidence.get(segment.evidence_ids[0])
+            unverified |= (record is None or record.kind is EvidenceKind.FAILURE
+                           or _count_scope(segment.text, record.value, segment.list_path) is None)
+        else:
+            unverified |= not _figures_verified(segment, evidence)
+        instrument = (
+            _proposal_instrument(tuple(evidence.values()))
+            if segment.proposed_values and presented.issuperset(segment.evidence_ids) else None
+        )
+        proposals = _accepted_proposals(segment, instrument[1] if instrument else None)
+        segments.append(replace(segment, proposed_values=proposals,
+                                unverified=unverified or proposals != segment.proposed_values))
     return CitedText(segments=tuple(segments))
 
 
@@ -398,35 +469,65 @@ def _markdown_text(value: str) -> str:
     return re.sub(r"([\\`*_{}\[\]<>])", r"\\\1", " ".join(value.split()))
 
 
+def _model_markdown(text: str) -> str:
+    # A reader can drop HTML after the parser has already consumed the block.
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    opener = None
+    html_opener = re.compile(r"<(?=[!?/]|[A-Za-z][A-Za-z0-9-]*(?:[\s/>]|$))")
+
+    def escape_blocks(line: str) -> str:
+        # Numeric link definitions could rebind the report's citation labels.
+        return re.sub(r"(?<!\\)\[(\d+)](?=:)", r"\\[\1]", html_opener.sub("&lt;", line))
+
+    for index, line in enumerate(lines):
+        fence = re.match(r"^(\x60{3,}|~{3,})(.*)$", line)
+        if opener is not None:
+            delimiter = opener[1]
+            if fence and fence[1].startswith(delimiter) and not fence[2].strip():
+                opener = None
+            continue
+        if fence and (fence[1][0] != '`' or '`' not in fence[2]):
+            opener = index, fence[1]
+            continue
+        lines[index] = re.sub(r"^( {1,3})(?=[`~]{3})", r"\1\\", line)
+        lines[index] = escape_blocks(lines[index])
+    if opener is not None:
+        for index in range(opener[0], len(lines)):
+            lines[index] = re.sub(r"^( {0,3})(?=[`~]{3})", r"\1\\", lines[index])
+            lines[index] = escape_blocks(lines[index])
+    return "\n".join(lines)
+
+
 def _report_labels(language: str) -> dict[str, str]:
     path = Path(__file__).with_name("desk.yaml")
     labels = yaml.safe_load(path.read_text(encoding="utf-8"))["report_labels"]
     language = language.casefold()
-    return {key: choices.get(language, choices["en"]) for key, choices in labels.items()}
+    return {
+        **{key: choices.get(language, choices["en"]) for key, choices in labels.items()},
+        "suggested_values": "建议值" if language == "zh-cn" else "Suggested values",
+    }
 
 
 class _ReportCitations:
     def __init__(self, projection: EvidenceProjection, labels: Mapping[str, str]) -> None:
-        self.projection = projection
         self.records = {record.evidence_id: record for record in projection.records}
         self.labels = labels
         self.numbers: dict[str, int] = {}
-        self.values: dict[str, tuple[_EvidenceFigure, ...]] = {}
+        self.proposals: list[str] = []
         self.unverified_segments = 0
 
     def render(self, value: CitedText, *, verbatim: bool = False) -> str:
         return "\n\n".join(self._render_segment(segment, verbatim=verbatim) for segment in value.segments)
 
     def _render_segment(self, segment: CitedSegment, *, verbatim: bool) -> str:
-        keys = tuple(dict.fromkeys(segment.evidence_ids))
+        keys = tuple(dict.fromkeys(key for key in segment.evidence_ids if key in self.records))
         suffix = []
-        unverified = segment.unverified
-        text = segment.text.rstrip()
+        unverified = segment.unverified or len(keys) != len(set(segment.evidence_ids))
+        text = segment.text.rstrip() if verbatim else _model_markdown(_field_refs(segment.text)[0])
         if segment.role is NumericRole.COUNT:
-            record = self.records.get(keys[0]) if len(segment.evidence_ids) == 1 else None
+            record = self.records[keys[0]] if len(keys) == 1 else None
             scope = _count_scope(segment.text, record.value, segment.list_path) if record and record.kind is not EvidenceKind.FAILURE else None
-            unverified |= scope is None
-            if scope is not None:
+            if not unverified and scope is not None:
                 count, complete = scope
                 path = ".".join(segment.list_path) or record.field or record.subject
                 text = self.labels["count_total" if complete else "count_page"].format(
@@ -434,52 +535,39 @@ class _ReportCitations:
                 )
         elif segment.role is not NumericRole.OBSERVED:
             suffix.append(f"**{self.labels[segment.role]}**")
-        if not verbatim:
-            try:
-                _checked(CitedText(segments=(segment,)), self.projection)
-            except ValueError:
-                unverified = True
-        if not verbatim and segment.role is not NumericRole.COUNT:
-            unverified |= not self._figures_verified(segment, keys)
+        if segment.proposed_values:
+            instrument = _proposal_instrument(tuple(self.records[key] for key in keys))
+            for proposal in segment.proposed_values:
+                kind = proposal.kind
+                value = proposal.value
+                if kind is ProposedKind.POSITION:
+                    shown = f"{value}% NAV"
+                elif kind is ProposedKind.SCORE:
+                    shown = f"{value}/10"
+                elif kind is ProposedKind.PROBABILITY:
+                    shown = f"{value}%" if value > 1 else str(value)
+                elif instrument is not None:
+                    symbol, currency = instrument
+                    shown = f"{_markdown_text(symbol)} · {value} {currency}"
+                else:
+                    continue
+                self.proposals.append(f"- {kind.value} — {shown}")
         if unverified:
             self.unverified_segments += 1
-            suffix.append(f"**{self.labels['unverified']}**")
+            suffix.insert(0, f"**{self.labels['unverified']}**")
         suffix.extend(f"[{self.numbers.setdefault(key, len(self.numbers) + 1)}]" for key in keys)
         last_line = text.split("\n")[-1].lstrip()
-        separator = "\n\n" if last_line.startswith(("```", "~~~", "|")) else " "
+        separator = (
+            "\n\n<!-- desk-verification -->\n\n" if unverified else
+            "\n\n" if last_line.startswith(('`' * 3, "~~~", "|")) else " "
+        )
         return text + (separator + " ".join(suffix) if suffix else "")
 
-    def _figures_verified(self, segment: CitedSegment, keys: tuple[str, ...]) -> bool:
-        declared = [Decimal(str(item.value)) for item in segment.proposed_values]
-        for figure in _displayed_figures(segment.text):
-            if self._matches(segment.text, figure, keys):
-                continue
-            proposal = next((
-                index for index, value in enumerate(declared)
-                if value == figure.number and value.is_signed() == figure.number.is_signed()
-            ), None)
-            if proposal is None:
-                return False
-            declared.pop(proposal)
-        return True
-
-    def _matches(self, text: str, figure: _Figure, keys: tuple[str, ...]) -> bool:
-        candidates = []
-        for key in keys:
-            record = self.records[key]
-            if record.kind is EvidenceKind.FAILURE:
-                continue
-            if key not in self.values:
-                root = (record.field,) if record.field else ()
-                self.values[key] = tuple(_evidence_figures(
-                    record.value, record.unit or record.currency, root, subject=_subject_name(record.subject),
-                    observed_on=_observed_date(record.observed_at),
-                    price_units=_market_price_units() if record.source == "get_market_data" else None,
-                    field_units=_BACKTEST_UNITS if record.kind is EvidenceKind.COMPUTATION
-                    and record.source == "backtest" else None,
-                ))
-            candidates.extend(self.values[key])
-        return _matching_evidence(text, figure, candidates)
+    def suggested_values(self) -> str:
+        """Render the decision fields collected while rendering the report."""
+        if not self.proposals:
+            return ""
+        return f"## {self.labels['suggested_values']}\n\n" + "\n".join(dict.fromkeys(self.proposals))
 
     def footer(self) -> str:
         rows = []
@@ -594,9 +682,8 @@ def _validate_speech(
 def _frozen_admission(as_of, model_client, initial_fetch, refetch_fetch) -> tuple[bool, bool]:
     collect = as_of is not None and initial_fetch is None
     refetch = as_of is not None and refetch_fetch is None
-    if (collect or refetch) and (
-        not isinstance(model_client, ProviderModelClient) or not model_client._replay_names(as_of)
-    ):
+    replay = model_client.frozen_replay if isinstance(model_client, ProviderModelClient) else None
+    if (collect or refetch) and (replay is None or replay.as_of != as_of):
         raise ValueError("Historical Desk runs require frozen collectors or cutoff-matched replay. Live research tools are disabled.")
     return collect, refetch
 
@@ -729,7 +816,8 @@ class _Execution:
         run_cutoff = datetime.max.replace(tzinfo=timezone.utc) if seconds is None else started_at + timedelta(seconds=seconds)
         self.as_of = definition.as_of or run_cutoff
         self.frozen_exclusions = (
-            model_client.frozen_replay.exclusions if self.frozen_collection else {}
+            {item.need_id: item.reason for item in model_client.frozen_replay.exclusions}
+            if self.frozen_collection else {}
         )
         self.admission = Lock()
         self.accounting_finalized = False
@@ -745,6 +833,8 @@ class _Execution:
         self.frozen_rows = {
             spec: set() for spec in model_client.frozen_replay.coverage
         } if self.frozen_collection else {}
+        if self.frozen_exclusions.keys() - {need.need_id for need in self.collect.data_requirements}:
+            raise ValueError("Frozen exclusion is not bound to a declared collector need")
         if any(
             not any(need.need_id == spec.need_id and need.tool_name == spec.tool for need in self.collect.data_requirements)
             for spec in self.frozen_rows
@@ -1344,30 +1434,38 @@ class _Execution:
         ]
 
     def _plan_collection(self, node: DeskNode, deadline: float) -> _Step:
-        offered = self._research_domain(node.node_id) - self.frozen_exclusions.keys()
+        offered = self._research_domain(node.node_id)
         frozen = self.frozen_collection
         frozen_needs = {spec.need_id for spec in self.frozen_rows}
         unavailable = {}
         needs = defaultdict(list)
         rows = []
         for need in node.data_requirements:
-            if frozen and (
-                need.tool_name in self.frozen_exclusions
-                or need.tool_name not in self.client._replay_names(self.as_of)
-            ):
+            declared = False
+            if frozen:
+                declared = need.need_id in self.frozen_exclusions
+                if declared:
+                    reason = (f"Unavailable in the frozen pack as of {self.as_of.isoformat()} for "
+                              f"{need.need_id} ({need.data_surface}): {self.frozen_exclusions[need.need_id]}")
+                elif need.tool_name not in self.client._replay_names(self.as_of):
+                    reason = f"No frozen replay handler for {need.need_id} ({need.data_surface})"
+                elif need.required and need.need_id not in frozen_needs:
+                    reason = f"Frozen coverage unknown for {need.need_id} ({need.data_surface})"
+                else:
+                    reason = None
+            else:
+                reason = None
+            if reason is not None:
                 if need.required:
-                    reason = self.frozen_exclusions.get(need.tool_name)
-                    unavailable[need] = NodeGap(
-                        reason=f"Unavailable in the frozen pack as of {self.as_of.isoformat()} for "
-                               f"{need.need_id} ({need.data_surface})" + (f": {reason}" if reason else ""),
-                        need_id=need.need_id, declared=True,
-                    )
+                    unavailable[need] = NodeGap(reason=reason, need_id=need.need_id, declared=declared)
                 continue
             needs[need.need_id].append(need)
             rows.append({
                 "need_id": need.need_id, "data_surface": need.data_surface, "tool_name": need.tool_name,
                 "required": need.required, "nodes": sorted(self._need_readers(need) - {node.node_id, self.report.node_id}),
             })
+        if frozen:
+            offered &= {need.tool_name for matches in needs.values() for need in matches}
         records = []
         fulfilled = set()
         budget_exhausted = False
@@ -1968,10 +2066,21 @@ class _Execution:
                 return replace(response, outputs=outputs, claims=claims)
 
             request = replace(request, validate_result=validate_result)
+        presented = frozenset()
+
+        def record_presentation(ids: frozenset[str]) -> None:
+            nonlocal presented
+            presented = ids
+
         if request.tools & COMPUTE_TOOLS.keys():
-            request = replace(
-                request, execute_tool=lambda name, args: self._compute_tool(request, deadline, name, args, issued),
-            )
+            def execute_computation(name: str, args: dict) -> str | None:
+                result = self._compute_tool(request, deadline, name, args, issued)
+                if result is not None and not isinstance(self.client, ProviderModelClient):
+                    record_presentation(presented | _presented_evidence([{"role": "tool", "content": result}]))
+                return result
+
+            request = replace(request, execute_tool=execute_computation)
+        request = replace(request, record_presentation=record_presentation)
 
         def reserve(estimate: Allocation, sample: dict | None = None) -> str:
             if estimate.tokens is None or estimate.requests != 1:
@@ -2073,10 +2182,12 @@ class _Execution:
                     self._persist_late_accounting()
                 raise
             try:
+                sample["presented_evidence_ids"] = sorted(presented)
                 response = call()
             except Exception as exc:
                 raw_usage = getattr(exc, "usage_metadata", None)
                 no_response = getattr(exc, "desk_no_response", False)
+                estimated = getattr(exc, "desk_estimate_usage", False)
                 if self.actual_token_limit is not None or no_response:
                     snapshot = self.client.snapshot
                     _LOG.warning(
@@ -2084,9 +2195,10 @@ class _Execution:
                         node.node_id, shape, type(exc).__name__,
                         _error_detail(exc, snapshot.api_key, snapshot.auth_token),
                         "provider" if _measured_usage(raw_usage) is not None else
-                        "no_response" if no_response else "usage_unknown",
+                        "no_response" if no_response else "estimated" if estimated else "usage_unknown",
                     )
-                account(key, started, raw_usage, sample, status="provider_error", no_response=no_response)
+                account(key, started, raw_usage, sample, status="provider_error", no_response=no_response,
+                        estimate=estimate if estimated else None)
                 raise
             finish = response.finish_reason
             finish = finish if finish in {"stop", "tool_calls", "length", "end_turn", "tool_use", "max_tokens"} else None
@@ -2096,6 +2208,7 @@ class _Execution:
         def account(
             key: str, started: float, raw: dict | None, sample: dict, *,
             finish_reason: str | None = None, status: str = "settled", no_response: bool = False,
+            estimate: Allocation | None = None,
         ) -> None:
             elapsed = monotonic() - started
             if no_response:
@@ -2105,6 +2218,10 @@ class _Execution:
                 )
                 return
             usage = _measured_usage(raw)
+            if usage is None and estimate is not None:
+                settle(key, replace(estimate, seconds=elapsed), sample=sample,
+                       status="provider_error", token_source="estimated")
+                return
             if usage is None:
                 with self.admission:
                     sample["status"] = "usage_unknown"
@@ -2141,13 +2258,17 @@ class _Execution:
                         } for location, reason in response.segment_degradations)
                 return response
 
-            key = reserve(self.client.estimate(request))
+            presented = _presented_evidence([{"role": "system"}, {"role": "user", "content": request.prompt}])
+            sample = {"shape": shape, "node_id": node.node_id}
+            key = reserve(self.client.estimate(request), sample)
 
             def complete() -> ModelResponse:
                 started = monotonic()
+                sample["presented_evidence_ids"] = sorted(presented)
                 response = self.client.complete(request)
-                settle(key, replace(response.used, seconds=monotonic() - started))
-                return response
+                sample["presented_evidence_ids"] = sorted(presented)
+                settle(key, replace(response.used, seconds=monotonic() - started), sample=sample)
+                return replace(response, presented_evidence_ids=presented)
 
             return self._bounded(complete, deadline, undispatched=lambda: self._release(key))
         except (_Cancelled, _BudgetExhausted, TimeoutError):
@@ -2267,7 +2388,10 @@ class _Execution:
                     return step
         step.snapshot_id = projection.snapshot_id
         managed = isinstance(self.client, ProviderModelClient)
-        outputs = dict(response.outputs) if managed else _checked_outputs(node, response, projection)
+        offline_checks = _SegmentValidation(
+            presented_evidence_ids=response.presented_evidence_ids, require_observation_citations=False,
+        )
+        outputs = dict(response.outputs) if managed else _checked_outputs(node, response, projection, offline_checks)
         if _has_named_calculation(node):
             computed = self.latest_computation.get(node.node_id)
             if computed is None:
@@ -2290,7 +2414,7 @@ class _Execution:
             for port in node.outputs if port.name not in outputs
         )
         step.outputs = outputs
-        step.claims = response.claims if managed else _claims(response.claims, projection)
+        step.claims = response.claims if managed else _claims(response.claims, projection, offline_checks)
         return step
 
     def _debate(self, node: DeskNode, projection: EvidenceProjection, inputs: dict, deadline: float) -> _Step:
@@ -2311,13 +2435,16 @@ class _Execution:
                 node, projection, inputs, side=side, round_number=round_number, opponent_claims=opponent_claims,
                 refusals=refusals if round_number > 1 else (),
             )
-            speech = self._model(request, deadline).speech
+            response = self._model(request, deadline)
+            speech = response.speech
             if speech is None:
                 raise _ModelAdapterError("Missing speech")
             if isinstance(self.client, ProviderModelClient):
                 return speech
             try:
-                return _checked_speech(speech, projection)
+                return _checked_speech(speech, projection, _SegmentValidation(
+                    presented_evidence_ids=response.presented_evidence_ids, require_observation_citations=False,
+                ))
             except ValueError as exc:
                 detail = _error_detail(exc)
                 _LOG.info("Desk %s %s round %s validation failed: %s", node.node_id, side, round_number, detail)
@@ -2347,13 +2474,10 @@ class _Execution:
         for claim in claims:
             text = f"{claim.side}: {claim.text}"
             reversal = f"Reversal: {claim.reversal_condition}"
-            if claim.role is NumericRole.OBSERVED:
-                openings.append(replace(_speech_segment(claim), text=f"{text} {reversal}"))
-            else:
-                openings.extend((
-                    _speech_segment(claim) if claim.role is NumericRole.COUNT else replace(_speech_segment(claim), text=text),
-                    CitedSegment(text=reversal, evidence_ids=claim.evidence_ids, unverified=claim.unverified),
-                ))
+            openings.extend((
+                _speech_segment(claim) if claim.role is NumericRole.COUNT else replace(_speech_segment(claim), text=text),
+                CitedSegment(text=reversal, evidence_ids=claim.evidence_ids, unverified=claim.unverified),
+            ))
         responses = tuple(_speech_segment(reply) if reply.role is NumericRole.COUNT else replace(
             _speech_segment(reply), text=f"{reply.side} ({reply.stance}): {reply.text}",
         ) for reply in rebuttals)
@@ -2412,7 +2536,11 @@ class _Execution:
                 self._request(node, projection, inputs, gaps=[gap for _, gap in gaps]), deadline,
             )
             raw = response.outputs["report_md"]
-            synthesis = raw if isinstance(self.client, ProviderModelClient) else _checked(raw, projection)
+            synthesis = raw if isinstance(self.client, ProviderModelClient) else _checked(
+                raw, projection, checks=_SegmentValidation(
+                    presented_evidence_ids=response.presented_evidence_ids, require_observation_citations=False,
+                ),
+            )
         except (_BudgetExhausted, TimeoutError):
             gaps.append((node.node_id, NodeGap(reason="Report synthesis budget exhausted")))
         except _ModelAdapterError as exc:
@@ -2429,6 +2557,10 @@ class _Execution:
             rendered = []
             for value in values:
                 executed_code = schemas[port] == "compute_script" and self._is_executed_code(value, projection)
+                if executed_code:
+                    delimiter = '`' * max(3, 1 + max(map(len, re.findall(r"`+", value.text)), default=0))
+                    value = CitedText(text=f"{delimiter}python\n{value.text.rstrip()}\n{delimiter}",
+                                      evidence_ids=value.evidence_ids)
                 rendered.append(citations.render(value, verbatim=executed_code))
             sections.append(f"## {title}\n\n" + "\n\n".join(rendered))
         if synthesis is None or not inputs:
@@ -2446,14 +2578,19 @@ class _Execution:
                 sections.append(f"## {labels['available_evidence']}\n\n" + "\n".join(f"- {fact}" for fact in facts))
         if gaps:
             for title, is_data in ((labels["data_gaps"], True), (labels["gaps"], False)):
-                lines = [f"- {name}: {gap.reason}" for name, gap in gaps if (gap.need_id is not None) == is_data]
+                lines = [
+                    f"- {name}: {_model_markdown(' '.join(gap.reason.split()))}"
+                    for name, gap in gaps if (gap.need_id is not None) == is_data
+                ]
                 if lines:
                     sections.append(f"## {title}\n\n" + "\n".join(lines))
         blocking = [(name, gap) for name, gap in gaps if not gap.declared]
         if self.collection_notes:
             sections.append(f"## {labels['optional_data_gaps']}\n\n" + "\n".join(
-                f"- {need}: {reason}" for need, reason in self.collection_notes.items()
+                f"- {need}: {_model_markdown(' '.join(reason.split()))}" for need, reason in self.collection_notes.items()
             ))
+        if proposals := citations.suggested_values():
+            sections.append(proposals)
         if footer := citations.footer():
             sections.append(footer)
         markdown = redact_text("\n\n".join(sections) + "\n")

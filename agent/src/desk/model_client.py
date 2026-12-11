@@ -35,7 +35,7 @@ from .collection import _result_summary
 from .contracts import (
     DEFAULT_BUDGET_PROFILE, Allocation, Claim, DebateSpeech, NodeKind, Rebuttal, RefetchRequest, RefetchSelector,
 )
-from .frozen import FrozenCoverage, _availability
+from .frozen import FrozenCoverage, FrozenExclusion, _availability, _MARKET_CONTRACTS
 from .ledger import _digest, _row_at_cutoff
 from .nodes import (
     COMPUTE_TOOLS, CitedText, ModelRequest, ModelResponse, ToolRefetchRequest, _OutputPortsError, _SegmentValidation,
@@ -360,25 +360,27 @@ def _capture_wire_receipt(response) -> None:
         receipt.usage = usage
 
 
-def _transport_failure(exc: Exception, *, anthropic: bool) -> bool:
-    transport_errors = (httpx.NetworkError, httpx.TimeoutException, httpx.RemoteProtocolError, httpx.ProxyError)
+def _transport_failure(exc: Exception, *, anthropic: bool) -> str | None:
+    unsent = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+    uncertain = (httpx.TransportError,)
     if anthropic:
         try:
             import httpx2
         except ImportError:
             pass
         else:
-            transport_errors += (
-                httpx2.NetworkError, httpx2.TimeoutException, httpx2.RemoteProtocolError, httpx2.ProxyError,
-            )
+            unsent += (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout)
+            uncertain += (httpx2.TransportError,)
     cause: BaseException | None = exc
     while cause is not None:
         if getattr(cause, "response", None) is not None:
-            return False
-        if isinstance(cause, transport_errors):
-            return True
+            return None
+        if isinstance(cause, unsent):
+            return "unsent"
+        if isinstance(cause, uncertain):
+            return "uncertain"
         cause = cause.__cause__
-    return False
+    return None
 
 
 def _chat_with_usage(model: ChatLLM, messages: list[dict], *, tools: list[dict] | None = None) -> LLMResponse:
@@ -387,21 +389,24 @@ def _chat_with_usage(model: ChatLLM, messages: list[dict], *, tools: list[dict] 
     llm = getattr(model, "_llm", None)
     sdk = getattr(llm, "root_client", None) or getattr(llm, "_client", None)
     hooks = getattr(getattr(sdk, "_client", None), "event_hooks", None)
-    if hooks is None:
-        return model.chat(messages) if tools is None else model.chat(messages, tools=tools)
-    with _WIRE_HOOK_LOCK:
-        if _capture_wire_receipt not in hooks["response"]:
-            hooks["response"].append(_capture_wire_receipt)
-    receipt = _WireReceipt(anthropic=model.config.backend == "anthropic")
+    if hooks is not None:
+        with _WIRE_HOOK_LOCK:
+            if _capture_wire_receipt not in hooks["response"]:
+                hooks["response"].append(_capture_wire_receipt)
+    config = getattr(model, "config", None)
+    receipt = _WireReceipt(anthropic=getattr(config, "backend", None) == "anthropic")
     token = _WIRE_RECEIPT.set(receipt)
     try:
-        response = model.chat(messages, tools=tools)
+        response = model.chat(messages) if tools is None else model.chat(messages, tools=tools)
     except Exception as exc:
         if receipt.usage is not None:
             exc.usage_metadata = receipt.usage
-        elif (getattr(exc, "usage_metadata", None) is None and not receipt.received
-              and _transport_failure(exc, anthropic=receipt.anthropic)):
-            exc.desk_no_response = True
+        elif getattr(exc, "usage_metadata", None) is None:
+            failure = _transport_failure(exc, anthropic=receipt.anthropic)
+            if failure is not None:
+                retries = getattr(getattr(config, "options", None), "max_retries", None)
+                exc.desk_no_response = failure == "unsent" and not receipt.received and retries == 0
+                exc.desk_estimate_usage = not exc.desk_no_response
         raise
     finally:
         _WIRE_RECEIPT.reset(token)
@@ -477,7 +482,16 @@ def _refetch(raw: dict | None, request: ModelRequest) -> RefetchRequest | None:
     return ToolRefetchRequest(**fields, arguments=MappingProxyType(arguments))
 
 
-def _close_json_containers(text: str, error: json.JSONDecodeError) -> dict:
+def _unique_json_object(pairs: list[tuple[str, object]]) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Desk response contains a duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def _close_json_containers(text: str, error: json.JSONDecodeError, decoder: json.JSONDecoder) -> dict:
     # Only complete value tokens may precede the missing closers. In particular,
     # never finish a string, extend a number, or erase an unparseable suffix.
     if error.pos != len(text) or error.msg != "Expecting ',' delimiter" or text[-1] not in '"}]':
@@ -489,23 +503,24 @@ def _close_json_containers(text: str, error: json.JSONDecodeError) -> dict:
             pending.append("}" if token == "{" else "]")
         elif token in ("}", "]") and (not pending or pending.pop() != token):
             raise error
-    return json.loads(text + "".join(reversed(pending)))
+    return decoder.decode(text + "".join(reversed(pending)))
 
 
 def _response_object(content: str | None, *, repair_eof: bool = False) -> dict:
     text = (content or "").strip()
+    decoder = json.JSONDecoder(object_pairs_hook=_unique_json_object)
     try:
-        raw = json.loads(text)
+        raw = decoder.decode(text)
     except json.JSONDecodeError:
         start = re.search(r"[\[{]", text)
         if start is None:
             raise
         try:
-            raw, end = json.JSONDecoder().raw_decode(text, start.start())
+            raw, end = decoder.raw_decode(text, start.start())
         except json.JSONDecodeError as exc:
             if not repair_eof or start.start() != 0:
                 raise
-            raw = _close_json_containers(text, exc)
+            raw = _close_json_containers(text, exc, decoder)
         else:
             if "{" in text[end:]:
                 raise ValueError("Desk response contains ambiguous JSON objects")
@@ -557,6 +572,41 @@ def _response(
         raise ValueError("Desk model returned an invalid response object") from exc
 
 
+def _presented_evidence(messages: list[dict]) -> frozenset[str]:
+    # Read only the generated envelope and delivered tool payloads from the
+    # fitted messages. Upstream prose and bare IDs are not evidence previews.
+    records = []
+    for index, message in enumerate(messages):
+        if message["role"] not in {"user", "tool"}:
+            continue
+        content = message["content"]
+        if index == 1:
+            for section in re.finditer(r"\n\n## Evidence\n(\{[^\n]*\})\n\n## Output ports\n", content):
+                try:
+                    value = json.loads(section[1])
+                except ValueError:
+                    continue
+                if {"snapshot", "projection_hash", "as_of", "records"} <= value.keys() and isinstance(value["records"], list):
+                    records.extend(row for row in value["records"] if isinstance(row, dict) and "value" in row)
+                    break
+            continue
+        try:
+            value = json.loads(content)
+        except ValueError:
+            continue
+        if not isinstance(value, dict):
+            continue
+        if message["role"] == "user" and isinstance(value.get("evidence"), list):
+            records.extend(value["evidence"])
+        elif message["role"] == "tool" and not value.get("preview_only") and not (
+            value.get("error") or value.get("status") == "error"
+        ):
+            if value.keys() - {"evidence_id", "status", "ok", "code", "retry_after_seconds"}:
+                records.append(value)
+    return frozenset(row["evidence_id"] for row in records
+                     if isinstance(row, dict) and isinstance(row.get("evidence_id"), str))
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class FrozenReplayTools:
     """Declare trusted query handlers for one validated point-in-time snapshot.
@@ -566,15 +616,18 @@ class FrozenReplayTools:
         handlers: Tool name to callable accepting policy-checked arguments.
             Handlers may only query the frozen snapshot and return JSON.
         collection_handlers: Optional frozen variants for ledger collection.
-        exclusions: Tool names explicitly excluded by the frozen pack, with reasons.
+        exclusions: Collector needs explicitly excluded at this pack's cutoff.
         coverage: Required replay selections derived from a validated pack.
+        market_contracts: Source and interval pairs declared by the market handler.
+            Each pair selects the built-in exchange close or UTC bar-close rule.
     """
 
     as_of: datetime
     handlers: Mapping[str, Callable[[dict], str]]
     collection_handlers: Mapping[str, Callable[[dict], str]] = field(default_factory=dict)
-    exclusions: Mapping[str, str] = field(default_factory=dict)
+    exclusions: tuple[FrozenExclusion, ...] = ()
     coverage: tuple[FrozenCoverage, ...] = ()
+    market_contracts: frozenset[tuple[str, str]] = frozenset()
 
     def __post_init__(self) -> None:
         if self.as_of.utcoffset() is None:
@@ -587,15 +640,22 @@ class FrozenReplayTools:
             raise ValueError("Desk collection handlers require a matching replay tool")
         object.__setattr__(self, "handlers", MappingProxyType(dict(self.handlers)))
         object.__setattr__(self, "collection_handlers", MappingProxyType(dict(self.collection_handlers)))
-        if not all(isinstance(name, str) and isinstance(reason, str) and reason.strip()
-                   for name, reason in self.exclusions.items()):
-            raise ValueError("Desk replay exclusions require named reasons")
-        object.__setattr__(self, "exclusions", MappingProxyType(dict(self.exclusions)))
+        exclusions = tuple(self.exclusions)
+        if any(not isinstance(item, FrozenExclusion) or item.cutoff != self.as_of for item in exclusions):
+            raise ValueError("Desk replay exclusions require the exact pack cutoff")
+        excluded_needs = {item.need_id for item in exclusions}
+        if len(excluded_needs) != len(exclusions):
+            raise ValueError("Desk replay exclusions contain duplicate needs")
+        object.__setattr__(self, "exclusions", exclusions)
         coverage = tuple(self.coverage)
         if any(not isinstance(item, FrozenCoverage) or not item.rows or item.tool not in self.handlers
-               or item.tool in self.exclusions for item in coverage):
+               or item.need_id in excluded_needs for item in coverage):
             raise ValueError("Frozen coverage requires rows and a matching replay handler")
         object.__setattr__(self, "coverage", coverage)
+        contracts = frozenset(self.market_contracts)
+        if not contracts <= _MARKET_CONTRACTS or (contracts and "get_market_data" not in self.handlers):
+            raise ValueError("Unsupported frozen market availability contract")
+        object.__setattr__(self, "market_contracts", contracts)
 
 
 class ProviderModelClient:
@@ -651,7 +711,7 @@ class ProviderModelClient:
             return json.dumps({"status": "error", "error": "Frozen replay requires a structured envelope"})
         if not (raw.get("error") or raw.get("ok") is False or raw.get("status") == "error"):
             try:
-                available = _availability(name, raw, arguments)
+                available = _availability(name, raw, arguments, market_contracts=replay.market_contracts)
                 # Reject the whole page: pruning rows would invalidate its cursor
                 # and reveal the contribution of rows outside the cutoff.
                 if (available is not None and available > cutoff) or _row_at_cutoff(raw, cutoff) is not raw:
@@ -772,6 +832,9 @@ class ProviderModelClient:
                 messages = self._fit_continuation(
                     request, messages, offered, request.remaining_input(max_output), response_format=response_format,
                 )
+            presented = _presented_evidence(messages)
+            if request.record_presentation is not None:
+                request.record_presentation(presented)
             model = ChatLLM(policy=self.registry.policy, snapshot=replace(self.snapshot, options=options))
             try:
                 if response_format is not None:
@@ -818,7 +881,7 @@ class ProviderModelClient:
                                 raw = {**previous, "outputs": {**previous["outputs"], **outputs}}
                         except (TypeError, ValueError) as exc:
                             raise ValueError("Desk model returned an invalid response object") from exc
-                    checks = _SegmentValidation(degrade=corrected)
+                    checks = _SegmentValidation(degrade=corrected, presented_evidence_ids=presented)
                     result = _response(
                         response.content, Allocation(tokens=tokens, requests=requests), request, checks, raw=raw,
                     )

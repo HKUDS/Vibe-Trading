@@ -38,7 +38,14 @@ def test_report_rejects_unsupported_figures(text, value, unit):
     records = _records(("metric", "DEMO", "value", value, unit), {"report"})
     projection = EvidenceProjection(snapshot_id="fixture", version=1, as_of=AS_OF, projection_hash="", records=records)
     citations = runner._ReportCitations(projection, runner._report_labels("en"))
-    assert "**Unverified**" in citations.render(CitedText(text=text, evidence_ids=("metric",)))
+    if isinstance(value, dict):
+        refs = ("close",) if "close" in value else ("revenue",)
+    else:
+        refs = ("value", "value") if "target:" in text else ("value",)
+    suffix = "\n".join(f"ref: metric::{field}" for field in refs)
+    output = runner._checked(CitedText(text=f"{text}\n{suffix}", evidence_ids=("metric",)), projection)
+    assert output.segments[0].unverified
+    assert "**Unverified**" in citations.render(output)
 
 
 @pytest.mark.parametrize("text", [
@@ -48,9 +55,9 @@ def test_report_rejects_unsupported_figures(text, value, unit):
     "2026-12-11 10:21:34:999", "2026-12-11 10:21:34.5 bps", "2026-12-11 10:21:34.5 USD",
 ])
 def test_structure_cannot_hide_measurement(text):
-    """Require citations for figures that resemble dates or appear in prose fences."""
-    with pytest.raises(ValueError, match="numeric"):
-        CitedText(text=text).checked(set())
+    """Mark figures that resemble dates or appear in prose fences."""
+    projection = EvidenceProjection(snapshot_id="", version=0, as_of=AS_OF, projection_hash="", records=())
+    assert runner._checked(CitedText(text=text), projection).segments[0].unverified
 
 
 def test_report_verifies_scientific_notation_with_a_timestamp():
@@ -61,9 +68,14 @@ def test_report_verifies_scientific_notation_with_a_timestamp():
     projection = EvidenceProjection(snapshot_id="fixture", version=1, as_of=AS_OF, projection_hash="", records=records)
     citations = runner._ReportCitations(projection, runner._report_labels("en"))
     assert CitedText(text="发布时间 2026-12-11 10:21:34。").checked(set())
-    assert "Unverified" not in citations.render(CitedText(text=text, evidence_ids=("option",)))
+    ref = "\nref: option::data[0].implied_volatility"
+    assert "Unverified" not in citations.render(runner._checked(
+        CitedText(text=text + ref, evidence_ids=("option",)), projection,
+    ))
     changed = text.replace("e-05", "e-04")
-    assert "**Unverified**" in citations.render(CitedText(text=changed, evidence_ids=("option",)))
+    assert "**Unverified**" in citations.render(runner._checked(
+        CitedText(text=changed + ref, evidence_ids=("option",)), projection,
+    ))
 
 
 def test_backtest_metrics_cannot_be_swapped():
@@ -76,7 +88,9 @@ def test_backtest_metrics_cannot_be_swapped():
     projection = EvidenceProjection(
         snapshot_id="fixture", version=1, as_of=AS_OF, projection_hash="", records=(record,),
     )
-    runner._checked(CitedText(text="Backtest CAGR was 5% and max drawdown was 20%.", evidence_ids=("test",)), projection)
+    refs = "\nref: test::annual_return\nref: test::max_drawdown"
+    correct = CitedText(text="Backtest CAGR was 5% and max drawdown was 20%." + refs, evidence_ids=("test",))
+    assert not runner._checked(correct, projection).segments[0].unverified
     with pytest.raises(ValueError, match="Backtest numbers"):
         runner._checked(CitedText(text="Backtest CAGR was 20% and max drawdown was 5%.", evidence_ids=("test",)), projection)
 
@@ -92,7 +106,9 @@ def test_backtest_metrics_cannot_be_swapped():
     assert mixed.evidence_ids == ("test",)
 
     heading = "## Backtest\n\n| CAGR | max drawdown | Sharpe |\n| --- | --- | --- |\n"
-    runner._checked(CitedText(text=heading + "| 5% | 20% | 2.05 |", evidence_ids=("test",)), projection)
+    correct_table = CitedText(text=heading + "| 5% | 20% | 2.05 |" + refs + "\nref: test::sharpe",
+                              evidence_ids=("test",))
+    assert not runner._checked(correct_table, projection).segments[0].unverified
     with pytest.raises(ValueError, match="Backtest numbers"):
         runner._checked(CitedText(text=heading + "| 20% | 5% | 2.05 |", evidence_ids=("test",)), projection)
     with pytest.raises(ValueError, match="Backtest numbers"):
@@ -315,15 +331,15 @@ def test_report_measurements_follow_observation_subject_and_date():
     }, "USD"), {"report"})
     projection = EvidenceProjection(snapshot_id="fixture", version=1, as_of=AS_OF, projection_hash="", records=records)
     citations = runner._ReportCitations(projection, runner._report_labels("en"))
-    assert "**Unverified**" not in citations.render(CitedText(
-        text="DEMO.US on 2026-12-09 closed at $42.50.", evidence_ids=("metric",),
-    ))
-    assert "**Unverified**" in citations.render(CitedText(
-        text="DEMO.US on 2026-12-10 closed at $42.50.", evidence_ids=("metric",),
-    ))
-    assert "**Unverified**" not in citations.render(CitedText(
-        text="OTHER.US closed at $42.50 on 2026-12-10.", evidence_ids=("metric",),
-    ))
+    for text, field, verified in (
+        ("DEMO.US on 2026-12-09 closed at $42.50.", '["DEMO.US"][0].close', True),
+        ("DEMO.US on 2026-12-10 closed at $42.50.", '["DEMO.US"][0].close', False),
+        ("DEMO.US closed at $42.50 on 2026-12-10.", '["OTHER.US"][0].close', False),
+        ("OTHER.US closed at $42.50 on 2026-12-10.", '["OTHER.US"][0].close', True),
+    ):
+        checked = runner._checked(CitedText(text=f"{text}\nref: metric::{field}", evidence_ids=("metric",)), projection)
+        assert checked.segments[0].unverified is not verified
+        assert ("**Unverified**" in citations.render(checked)) is not verified
 
 
 def test_model_overrun_ends_role_with_gap_and_runs_report(isolated, registry):

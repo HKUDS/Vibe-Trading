@@ -89,7 +89,7 @@ class UsageMeter:
             return len(usage) - 1
 
     def settle(self, reservation: int, llm_usage: dict, *, paid: str, currency: str) -> None:
-        """Settle a reservation with provider-reported usage and attributed charge.
+        """Settle a reservation with reported usage and any estimated charge.
 
         Args:
             reservation: ID returned by reserve.
@@ -112,7 +112,10 @@ class UsageMeter:
             ):
                 raise ValueError("Usage identity differs from the pinned experiment")
             counts = [llm_usage.get(key) for key in ("input_tokens", "output_tokens", "total_tokens")]
-            if any(type(count) is not int or count < 0 for count in counts) or counts[2] != sum(counts[:2]):
+            estimated = llm_usage.get("estimated_tokens", 0)
+            if (any(type(count) is not int or count < 0 for count in (*counts, estimated))
+                    or counts[2] != sum(counts[:2]) + estimated
+                    or (estimated and llm_usage.get("token_source") != "estimated")):
                 raise ValueError("Missing or inconsistent provider usage")
             charge = _decimal(paid)
             if charge < 0:

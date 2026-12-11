@@ -16,7 +16,7 @@ from src.agent.tools import BaseTool, ToolRegistry
 from src.config.accessor import get_env_config
 from src.desk.contracts import DEFAULT_BUDGET_PROFILE, Allocation
 from src.desk.definitions import load_definition
-from src.desk.frozen import FrozenCoverage, _coverage_row_key
+from src.desk.frozen import FrozenCoverage, FrozenExclusion, _coverage_row_key
 from src.desk.model_client import (
     FrozenReplayTools, ProviderModelClient, _actual_token_ceiling, _chat_with_usage, _measured_usage,
 )
@@ -36,7 +36,7 @@ from src.tools.symbol_search_tool import SymbolSearchTool
 
 from .judge_pack import JUDGES, _judge_values, _report_binding, build_packets, score_reports
 from .run_arms import BudgetStop, UsageMeter
-from .snapshot import PACK_ACQUISITION, _decimal, _json, _read, _time, _write, tool_result
+from .snapshot import PACK_ACQUISITION, _decimal, _json, _pack_settings, _read, _time, _write, tool_result
 
 
 PRICES_PATH = Path(__file__).with_name("prices.yaml")
@@ -67,7 +67,9 @@ def _charge(usage, rates):
     uncached = usage["input_tokens"] - read - written
     return (
         uncached * _decimal(rates["input"]) + read * _decimal(rates["cache_read"])
-        + written * _decimal(rates.get("cache_write", 0)) + usage["output_tokens"] * _decimal(rates["output"])
+        + written * _decimal(rates.get("cache_write", 0))
+        + usage["output_tokens"] * _decimal(rates["output"])
+        + usage.get("estimated_tokens", 0) * max(map(_decimal, rates.values()))
     ) / Decimal(1_000_000)
 
 
@@ -83,6 +85,8 @@ class _RunAccount:
         self.totals = dict.fromkeys(_COUNTS, 0)
         self.requests = 0
         self.no_response_calls = 0
+        self.estimated_tokens = 0
+        self.estimated_calls = 0
         self.error = None
         self.cancel = None
         self.lock = Lock()
@@ -96,6 +100,10 @@ class _RunAccount:
             usage["no_response_calls"] = self.no_response_calls
             if not self.requests:
                 usage["token_source"] = "no_response"
+        if self.estimated_calls:
+            usage.update(estimated_tokens=self.estimated_tokens, estimated_calls=self.estimated_calls,
+                         token_source="estimated", calls=self.requests + self.estimated_calls)
+            usage["total_tokens"] += self.estimated_tokens
         return usage
 
     def bind_cancel(self, cancel):
@@ -105,17 +113,23 @@ class _RunAccount:
         if stop:
             cancel()
 
-    def record(self, raw, *, no_response: bool = False):
+    def record(self, raw, *, no_response: bool = False, estimated_tokens: int | None = None):
         """Observe a provider receipt or a transport failure with no HTTP response.
 
         Args:
             raw: Provider usage metadata, if available.
-            no_response: Whether a transport error occurred before any response.
+            no_response: Whether the request was known to be unsent.
+            estimated_tokens: Reserved tokens charged after an ambiguous transport failure.
         """
         with self.lock:
             try:
                 if no_response:
                     self.no_response_calls += 1
+                elif estimated_tokens is not None and raw is None:
+                    if type(estimated_tokens) is not int or estimated_tokens <= 0:
+                        raise ValueError("Estimated usage must be a positive reservation")
+                    self.estimated_calls += 1
+                    self.estimated_tokens += estimated_tokens
                 else:
                     self._add_provider_usage(raw)
                 usage = self._usage()
@@ -144,7 +158,7 @@ class _RunAccount:
     def finish(self, *, expected=None, incomplete=False):
         with self.lock:
             usage = self._usage()
-            if (self.error or incomplete or not (self.requests or self.no_response_calls)
+            if (self.error or incomplete or not (self.requests or self.no_response_calls or self.estimated_calls)
                     or (expected is not None and expected != usage["total_tokens"])):
                 raise ValueError(self.error or "Run usage is incomplete or differs from persisted accounting")
             self.meter.settle(
@@ -272,6 +286,7 @@ def _desk_coverage(definition, case, evidence):
         return ()
     declared = {(need.need_id, need.tool_name) for node in definition.nodes for need in node.data_requirements}
     coverage = []
+    benchmark = _pack_settings()["benchmarks"]["us_equity"]
 
     def add(need_id, tool, symbol, selection, kind, rows, **details):
         if (need_id, tool) not in declared:
@@ -284,7 +299,7 @@ def _desk_coverage(definition, case, evidence):
     for symbol, intervals in evidence["prices"].items():
         if case["market_source"] == "okx":
             need_id = "crypto.price_history"
-        elif symbol not in case["symbols"]:
+        elif symbol == benchmark or symbol not in case["symbols"]:
             need_id = "market.benchmark_history"
         else:
             need_id = "security.price_history"
@@ -302,6 +317,18 @@ def _desk_coverage(definition, case, evidence):
                     rows.extend(passages)
                 add(*route, accession, "document", rows, sections=tuple(sections))
     return tuple(coverage)
+
+
+def _desk_exclusions(case, evidence):
+    if evidence.get("acquisition") != PACK_ACQUISITION:
+        return ()
+    config = yaml.safe_load(Path(__file__).with_name("exclusions.yaml").read_text(encoding="utf-8"))
+    cutoff = _time(case["cutoff"])
+    return tuple(
+        FrozenExclusion(need_id=row["need"], cutoff=cutoff, reason=row["reason"])
+        for row in config["exclusions"] if row["preset"] == case["preset"]
+        and any(_time(value) == cutoff for value in row["cutoffs"])
+    )
 
 
 def _classic_replay_grants(case, preset, replay):
@@ -357,9 +384,10 @@ class _DeskClient(ProviderModelClient):
                 try:
                     response = call()
                 except Exception as exc:
-                    receipt.append((getattr(exc, "usage_metadata", None), getattr(exc, "desk_no_response", False)))
+                    receipt.append((getattr(exc, "usage_metadata", None), getattr(exc, "desk_no_response", False),
+                                    allocation.tokens if getattr(exc, "desk_estimate_usage", False) else None))
                     raise
-                receipt.append((response.usage_metadata, False))
+                receipt.append((response.usage_metadata, False, None))
                 return response
 
             try:
@@ -367,8 +395,8 @@ class _DeskClient(ProviderModelClient):
             finally:
                 # Let Desk settle and persist its reservation before signalling cancellation.
                 if receipt:
-                    raw, no_response = receipt[0]
-                    self.account.record(raw, no_response=no_response)
+                    raw, no_response, estimated = receipt[0]
+                    self.account.record(raw, no_response=no_response, estimated_tokens=estimated)
 
         return super().complete(
             request, deadline=deadline, max_output=max_output, submit=measured_submit, check_cancel=check_cancel,
@@ -453,19 +481,19 @@ class LiveExperiment:
             if bound is None or bound > self.reservations[arm]:
                 raise ValueError("Desk token ceiling is greater than its experiment reservation")
             capabilities, registry = _desk_registries(replay, self.policy)
-            coverage = snapshot["evidence"].get("coverage", {})
-            covered_tools = {row["tool"] for row in coverage.get("included", ())}
+            evidence = snapshot["evidence"]
             frozen_replay = FrozenReplayTools(
                 as_of=cutoff, handlers={name: tool.replay for name, tool in replay.items()},
                 collection_handlers={
                     name: partial(tool.replay, collection=True)
                     for name, tool in replay.items() if name == "get_sec_filings"
                 },
-                exclusions={
-                    row["tool"]: row["reason"] for row in coverage.get("excluded", ())
-                    if row["tool"] not in covered_tools
-                },
-                coverage=_desk_coverage(definition, case, snapshot["evidence"]),
+                exclusions=_desk_exclusions(case, evidence),
+                coverage=_desk_coverage(definition, case, evidence),
+                market_contracts=frozenset(
+                    (entry["provenance"]["source"], interval)
+                    for intervals in evidence.get("prices", {}).values() for interval, entry in intervals.items()
+                ),
             )
             account = _RunAccount(meter, self.reservations[arm], self.identity, self.rates)
             run = run_desk(
@@ -485,7 +513,8 @@ class LiveExperiment:
         if arm == "desk":
             budget = _read(self.store.run_dir(run.id) / "desk" / "budget.summary.json")
             expected = sum(
-                entry["used"]["tokens"] or 0 for entry in budget["settlements"] if entry["token_source"] == "provider"
+                entry["used"]["tokens"] or 0 for entry in budget["settlements"]
+                if entry["token_source"] in {"provider", "estimated"}
             )
             incomplete = bool(budget["total"]["pending"]["requests"])
         else:
@@ -536,7 +565,10 @@ class LiveExperiment:
                 try:
                     response = _chat_with_usage(model, [{"role": "user", "content": _json(material["packets"][judge])}])
                 except Exception as exc:
-                    account.record(getattr(exc, "usage_metadata", None), no_response=getattr(exc, "desk_no_response", False))
+                    account.record(
+                        getattr(exc, "usage_metadata", None), no_response=getattr(exc, "desk_no_response", False),
+                        estimated_tokens=account.maximum if getattr(exc, "desk_estimate_usage", False) else None,
+                    )
                     if account.error is None:
                         account.finish()
                     raise

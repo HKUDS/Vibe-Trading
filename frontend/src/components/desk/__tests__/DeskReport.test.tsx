@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -61,3 +63,42 @@ it.each(["## 证据", "<!-- desk-evidence -->\n\n## Evidence", "<!-- desk-eviden
     expect(desk.evidence).toHaveBeenLastCalledWith("demo", undefined, undefined);
   },
 );
+const verificationMarker = "<!-- desk-verification -->";
+const reportFixtures = process.env.DESK_R4A_REPORT_FIXTURE
+  ? JSON.parse(readFileSync(process.env.DESK_R4A_REPORT_FIXTURE, "utf8")) as Record<string, string>
+  : Object.fromEntries([
+    ["comment", "&lt;!--"],
+    ["html", "&lt;script>"],
+    ["fence", "\\```python\n\\~~~\n&lt;!--"],
+    ["closed", "```text\n<!--\n```"],
+    ["reference", "\\[1]: https://example.invalid/borrowed"],
+  ].map(([name, modelBlock]) => [name, [
+    "Recorded revenue was $900M.",
+    modelBlock,
+    verificationMarker,
+    "**Unverified** [1]",
+    "The close was $42. [1]",
+    "<!-- desk-evidence -->",
+    "## Evidence",
+    "- [1] frozen-e2e-fixture · DEMO.US · 2026-12-10T00:00:00+00:00 · `price`",
+  ].join("\n\n")]));
+
+it.each(Object.entries(reportFixtures))("renders trusted report verification and evidence after %s", (name, markdown) => {
+  const host = document.createElement("div");
+  host.innerHTML = renderToStaticMarkup(
+    <MemoryRouter><DeskReport runId="fixture" markdown={markdown} debates={[]} /></MemoryRouter>,
+  );
+  const report = within(host.querySelector('[aria-labelledby="desk-report"]') as HTMLElement);
+  expect(report.getByText("Unverified")).toHaveAttribute("data-desk-verification", "unverified");
+  expect(report.getByRole("heading", { name: "Evidence" })).toHaveTextContent("Evidence");
+  expect(report.getAllByRole("button", { name: "View evidence price" })).toHaveLength(name === "reference" ? 4 : 3);
+  expect(report.getByText("The close was $42.")).toHaveTextContent("The close was $42.");
+});
+
+it("renders ordinary model emphasis without a verification status", () => {
+  const html = renderToStaticMarkup(
+    <MemoryRouter><DeskReport runId="fixture" markdown="A model wrote **Unverified**." debates={[]} /></MemoryRouter>,
+  );
+  expect(html).toContain("<strong>Unverified</strong>");
+  expect(html).not.toContain("data-desk-verification");
+});

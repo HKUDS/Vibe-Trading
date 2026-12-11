@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 
-from evals.desk_ab.live import _desk_registries, _replay_tools
+from evals.desk_ab.live import _desk_exclusions, _desk_registries, _replay_tools
 from evals.desk_ab.snapshot import _time, freeze
 from src.config.accessor import get_env_config
 from src.desk import model_client
@@ -147,6 +147,8 @@ def test_frozen_desk_stock_model_reads_aapl_10k_item_7(expanded_equity, tmp_path
                 as_of=definition.as_of, handlers={
                     name: replay.get(name).replay for name in (_FILINGS, "get_market_data")
                 },
+                exclusions=_desk_exclusions(case, snapshot["evidence"]),
+                market_contracts=frozenset({("sina", "1D")}),
             ),
         ),
     )
