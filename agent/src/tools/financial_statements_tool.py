@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import date, timedelta
 from typing import Any
 
 from backtest.loaders import sec_frames
@@ -584,7 +585,8 @@ def _synthesize_fiscal_q4(
     derived as ``FY - (Q1 + Q2 + Q3)``, the same way
     :mod:`backtest.loaders.fundamentals_loader` derives it for the PIT panel,
     and marked ``DERIVED`` so a computed figure is never mistaken for a filed
-    one.
+    one. The quarter starts the day after Q3 ends, and ``LAST_FILED`` is the
+    newest filing among the operand values actually used.
 
     Args:
         frames: True-quarter period records; synthesized rows are added here.
@@ -618,9 +620,20 @@ def _synthesize_fiscal_q4(
         }
         if not values:
             continue
-        q4_start = max(quarter["REPORT_DATE"] for quarter in inside)
+        # Q4 starts the day after Q3 ends; starting on Q3's last day would
+        # count that day in both quarters.
+        q3_end = max(quarter["REPORT_DATE"] for quarter in inside)
+        q4_start = (date.fromisoformat(str(q3_end)[:10]) + timedelta(days=1)).isoformat()
         filed = max(
             [annual["FILED"] or ""] + [quarter["FILED"] or "" for quarter in inside]
+        )
+        # The value is computed from each operand's selected (latest) vintage,
+        # so the row is dated by the newest of those, not by their originating
+        # filings.
+        last_filed = max(
+            record["_filed"].get(concept, "")
+            for concept in values
+            for record in [annual, *inside]
         )
         record = {
             "REPORT_DATE": end,
@@ -632,7 +645,7 @@ def _synthesize_fiscal_q4(
             "FORM": annual["FORM"],
             "ACCESSION": annual["ACCESSION"],
             "FILED": filed or None,
-            "LAST_FILED": filed or None,
+            "LAST_FILED": max(filed, last_filed) or None,
             "DERIVED": "FY - (Q1 + Q2 + Q3)",
             "_units": {concept: annual["_units"][concept] for concept in values},
             "_filed": {},

@@ -159,6 +159,28 @@ class TestFiscalQ4Synthesis:
         q4 = next(p for p in periods if p["REPORT_DATE"] == "2024-09-28")
         assert q4["DERIVED"] == "FY - (Q1 + Q2 + Q3)"
 
+    def test_a_derived_q4_starts_the_day_after_q3_and_is_dated_by_its_inputs(self):
+        # #2556: Q4 must not share Q3's last day, and a comparative revision
+        # of the full year (filed 2025-10-31) is an input to the derived value.
+        revised = _row("2023-10-01", "2024-09-28", 420, fy=2025, fp="FY", form="10-K",
+                       accn="k25", filed="2025-10-31")
+        facts = {"facts": {"us-gaap": {
+            "Revenues": {"units": {"USD": self._NO_Q4_FILED + [revised]}},
+            # An annual-only concept is not emitted on Q4, so its newer
+            # filing must not date the derived row.
+            "NetIncomeLoss": {"units": {"USD": [
+                _row("2023-10-01", "2024-09-28", 9, fy=2026, fp="FY", form="10-K",
+                     accn="k26", filed="2026-10-30"),
+            ]}},
+        }}}
+        periods = _fetch(facts, period="quarter")
+        q4 = next(p for p in periods if p["REPORT_DATE"] == "2024-09-28")
+        assert q4["Revenues"] == 420 - (120 + 90 + 85)
+        assert q4["PERIOD_START"] == "2024-06-30"
+        assert q4["PERIOD_DAYS"] == 90
+        assert q4["LAST_FILED"] == "2025-10-31"
+        assert q4["FILED"] == "2024-11-01"
+
     def test_a_filed_q4_is_not_overwritten_by_a_derived_one(self):
         periods = _fetch(_facts(_TENK_COLLISION), period="quarter")
         q4 = next(p for p in periods if p["REPORT_DATE"] == "2020-09-26")
