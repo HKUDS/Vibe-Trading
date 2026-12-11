@@ -81,7 +81,8 @@ from .figures import (
 )
 from .ledger import FileEvidenceLedger, _atomic_write_json, _computation_binding, _digest, _json_value, _trim_record, evidence_content_hash
 from .model_client import (
-    _RESEARCH_WORKSPACE_ARGS, _correction_allowance, _error_detail, _execute_desk_tool, _measured_usage, _report_language,
+    _RESEARCH_WORKSPACE_ARGS, _actual_token_ceiling, _correction_allowance, _error_detail, _execute_desk_tool,
+    _measured_usage, _report_language,
     ProviderModelClient,
 )
 from .nodes import (
@@ -564,7 +565,7 @@ def run_desk(
         background: Return a pending snapshot after starting the coordinator thread.
         live_callback: Optional receiver for events after persistence.
         record_usage: Optional sink for provider usage charged to the parent turn.
-        actual_token_limit: Optional independent ceiling on input plus output tokens,
+        actual_token_limit: Optional tighter provider ceiling on input plus output tokens,
             enforced against settled usage and in-flight provider estimates.
 
     Returns:
@@ -635,6 +636,9 @@ class _Execution:
         self.client = model_client
         if actual_token_limit is not None and not isinstance(model_client, ProviderModelClient):
             raise ValueError("Desk actual token limit requires provider accounting")
+        if isinstance(model_client, ProviderModelClient):
+            ceiling = _actual_token_ceiling(frozen=definition.as_of is not None)
+            actual_token_limit = ceiling if actual_token_limit is None else min(ceiling, actual_token_limit)
         self.actual_token_limit = actual_token_limit
         self.actual_token_stop: str | None = None
         self.model_submissions: list[dict] = []
@@ -1037,7 +1041,7 @@ class _Execution:
         limit = _overlay(base, overrides)
         if not self.call_budgets:
             return limit
-        if node.kind is NodeKind.DEBATE:
+        if node.kind is NodeKind.DEBATE and "debate_opening" in self.call_budgets:
             rounds = [self.call_budgets["debate_opening"]]
             if (node.parameters.rounds or DEFAULT_DEBATE_ROUNDS) == 2:
                 rounds.append(self.call_budgets["debate_rebuttal"])
@@ -1603,13 +1607,31 @@ class _Execution:
         mode = _mode(card, seat.mode if seat and seat.mode is not None else node.mode)
         tools = model_tools(node, card, mode, self.registry)
         # The calibrated request gate covers the complete preview plus sealed claims.
-        token_limit = self.profile.debate_turn.tokens if side is not None and not self.call_budgets else None
+        shape = "debate_opening" if round_number == 1 else "debate_rebuttal"
+        token_limit = self.profile.debate_turn.tokens if side is not None and shape not in self.call_budgets else None
         live_bytes = None
         if token_limit is not None:
             opponent_bytes = len(json.dumps([asdict(claim) for claim in opponent_claims]).encode())
             live_bytes = max(0, token_limit // 4 - opponent_bytes)
         suffix = ""
         if isinstance(self.client, ProviderModelClient):
+            collected = self.results.get(self.collect.node_id)
+            frozen_evidence_ready = (
+                self.frozen_collection and not refetch_continuation and projection.records
+                and collected is not None and not self._result_incomplete(collected)
+            )
+            if frozen_evidence_ready:
+                suffix += (
+                    "\n\nThe frozen collector has already retrieved the available evidence for this task. "
+                    "Prefer answering on the first turn from the supplied evidence and prior outputs. "
+                    "Follow this instruction when a role method asks for fresh data. "
+                    "Use tools only for a specific essential missing input and do not repeat collector queries. "
+                    "State declared data gaps as limitations."
+                )
+                if node.kind is NodeKind.ROLE:
+                    suffix += (
+                        " Keep reasoning brief. Answer each listed output port with one concise finding or limitation."
+                    )
             if node.kind in {NodeKind.REVIEW, NodeKind.CHAIR}:
                 suffix += (
                     "\n\nUse one short paragraph or up to four short bullets per output port. "
@@ -1624,6 +1646,13 @@ class _Execution:
                     "Put any note about missing backtests, Sharpe, or drawdown on its own line with no numbers. "
                     "For observed business growth, use the specific underlying metric, such as annual revenue growth."
                 )
+                if frozen_evidence_ready and node.kind is NodeKind.REVIEW:
+                    suffix += (
+                        " Give a concise qualitative risk review using the cited frozen observations. "
+                        "Use qualitative scenarios, risk ratings, and limits when supporting calculations are absent. "
+                        "Give no proxy or hypothetical numbers for unmeasured metrics. "
+                        "If mentioning the missing backtest, use its own segment with no figures or metric names."
+                    )
         if self.refetch_fetch is None and not refetch_continuation and (side is None or round_number == 1):
             domain = self._research_domain(node.node_id)
             scoped_tools = _FROZEN_SCOPED_TOOLS if self.frozen_refetch else _SCOPED_TOOLS
@@ -1811,7 +1840,10 @@ class _Execution:
                     caps.append(limit.tokens - spent - output_tokens)
                 return max(0, min(caps, default=inf))
 
-            request = replace(request, remaining_input=remaining_input)
+            request = replace(
+                request, remaining_input=remaining_input,
+                tool_round_limit=call_budget.tool_rounds if call_budget is not None else None,
+            )
         if request.side is not None and isinstance(self.client, ProviderModelClient) and (turn.requests or 0) > 1:
             pinned = request
             request = replace(request, validate_speech=lambda speech: _validate_speech(speech, pinned))

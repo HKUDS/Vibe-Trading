@@ -17,7 +17,9 @@ from src.config.accessor import get_env_config
 from src.desk.contracts import DEFAULT_BUDGET_PROFILE, Allocation
 from src.desk.definitions import load_definition
 from src.desk.frozen import FrozenCoverage, _coverage_row_key
-from src.desk.model_client import FrozenReplayTools, ProviderModelClient, _chat_with_usage, _measured_usage
+from src.desk.model_client import (
+    FrozenReplayTools, ProviderModelClient, _actual_token_ceiling, _chat_with_usage, _measured_usage,
+)
 from src.desk.runner import run_desk
 from src.product.tool_policy import ToolPolicy
 from src.providers.chat import ChatLLM
@@ -412,7 +414,7 @@ class LiveExperiment:
             prompt: Common first user input, including the registered question.
             meter: Persistent usage ledger scoped to this paired job.
             desk_token_cap: Optional tighter definition cap for an isolated Desk run.
-            actual_token_limit: Optional independent Desk provider usage ceiling.
+            actual_token_limit: Optional tighter ceiling on real Desk provider usage.
         Returns:
             Markdown delivered through the selected runner's normal path.
         """
@@ -445,7 +447,9 @@ class LiveExperiment:
                 desk_cap = desk_token_cap
             if actual_token_limit is not None and (type(actual_token_limit) is not int or actual_token_limit <= 0):
                 raise ValueError("Desk actual token limit must be a positive integer")
-            bound = desk_cap if actual_token_limit is None else actual_token_limit
+            ceiling = _actual_token_ceiling(frozen=True)
+            actual_token_limit = ceiling if actual_token_limit is None else min(ceiling, actual_token_limit)
+            bound = min(desk_cap, actual_token_limit) if desk_cap is not None else actual_token_limit
             if bound is None or bound > self.reservations[arm]:
                 raise ValueError("Desk token ceiling is greater than its experiment reservation")
             capabilities, registry = _desk_registries(replay, self.policy)

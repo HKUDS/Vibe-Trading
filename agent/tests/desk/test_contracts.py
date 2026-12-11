@@ -350,12 +350,12 @@ def test_refetch_selector_rejects_unbounded_or_invalid_values(changes):
 def test_configurable_pilot_budgets_and_node_result():
     """The trial profile is tunable and results distinguish allocation, settlement and gaps."""
     profile = DEFAULT_BUDGET_PROFILE
-    assert profile.collect_branch == Allocation(tokens=650_000, requests=20, seconds=180)
-    assert profile.role == Allocation(tokens=32_000, requests=2, seconds=60)
+    assert profile.collect_branch == Allocation(tokens=998_600, requests=20, seconds=180)
+    assert profile.role == Allocation(tokens=299_030, requests=5, seconds=180)
     assert profile.debate_turn == Allocation(tokens=18_000, requests=1, seconds=60)
-    assert profile.debate == Allocation(tokens=72_000, requests=4, seconds=150)
-    assert profile.review == Allocation(tokens=40_000, requests=2, seconds=90)
-    assert profile.report == Allocation(tokens=64_000, requests=2, seconds=120)
+    assert profile.debate == Allocation(tokens=693_264, requests=12, seconds=240)
+    assert profile.review == Allocation(tokens=347_770, requests=5, seconds=216)
+    assert profile.report == Allocation(tokens=115_860, requests=2, seconds=120)
     assert profile.report_reserve == Allocation(tokens=32_000, requests=1, seconds=120)
     assert profile.run == Allocation(tokens=3_000_000, seconds=1_200)
     assert replace(profile, run=replace(profile.run, requests=20)).run.requests == 20

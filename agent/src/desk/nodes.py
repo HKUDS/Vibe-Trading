@@ -186,16 +186,19 @@ class CitedText:
             entries = [raw]
         segments = []
         optional = {"role", "proposed_values", "list_path"} | ({"unverified"} if stored else set())
-        for entry in entries:
+        for index, entry in enumerate(entries, start=1):
+            if isinstance(entry, dict):
+                missing = {"text", "evidence_ids"} - entry.keys()
+                if missing:
+                    raise ValueError(f"segment {index} is missing required fields: {', '.join(sorted(missing))}")
             if (
                 not isinstance(entry, dict)
-                or not {"text", "evidence_ids"} <= entry.keys()
                 or entry.keys() - {"text", "evidence_ids"} - optional
                 or not isinstance(entry["text"], str) or not isinstance(entry["evidence_ids"], list)
                 or not all(isinstance(key, str) for key in entry["evidence_ids"])
                 or type(entry.get("unverified", False)) is not bool
             ):
-                raise ValueError("each output segment requires text and a list of evidence IDs")
+                raise ValueError(f"segment {index} requires string text, a list of string evidence_ids, and valid fields")
             segments.append(CitedSegment(
                 text=entry["text"], evidence_ids=tuple(entry["evidence_ids"]),
                 role=entry.get("role", NumericRole.OBSERVED),
@@ -256,6 +259,7 @@ class ModelRequest:
         refetch_continuation: Whether the node has already asked for more evidence.
         preview_prompt: Rebuild the prompt with a bounded evidence preview.
         remaining_input: Return the currently affordable input bytes for a continuation.
+        tool_round_limit: Maximum number of responses that may dispatch a tool batch.
     """
 
     node: DeskNode
@@ -269,6 +273,7 @@ class ModelRequest:
     round_number: int | None = None
     opponent_claims: tuple[Claim, ...] = ()
     refetch_continuation: bool = False
+    tool_round_limit: int | None = None
     preview_prompt: Callable[[int], str] | None = field(default=None, repr=False, compare=False)
     remaining_input: Callable[[int], int] | None = field(default=None, repr=False, compare=False)
     execute_tool: Callable[[str, dict], str | None] | None = field(default=None, repr=False, compare=False)

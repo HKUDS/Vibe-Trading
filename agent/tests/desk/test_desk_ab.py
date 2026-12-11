@@ -672,6 +672,10 @@ def test_recorded_pack_desk_role_replay(case, coverage_mode, tmp_path, monkeypat
             body = first["content"]
             if "Plan and execute research" in system["content"]:
                 return collect(messages, tools)
+            if committee_acceptance and coverage_mode == "all":
+                assert "Prefer answering on the first turn from the supplied evidence" in body
+                if "Independent Risk Reviewer\n" in body:
+                    assert "Give no proxy or hypothetical numbers for unmeasured metrics" in body
             if "## Debate\n" in body:
                 if committee_acceptance and ", round 1" in body:
                     side = body.split("## Debate\n", 1)[1].partition(",")[0]
@@ -738,6 +742,8 @@ def test_recorded_pack_desk_role_replay(case, coverage_mode, tmp_path, monkeypat
     assert not unchecked
     (run,) = experiment.store.list_runs()
     run_dir = experiment.store.run_dir(run.id)
+    budget = json.loads((run_dir / "desk/budget.summary.json").read_text())
+    assert budget["actual_token_limit"] == 600_000
     ledger = json.loads((run_dir / "desk/ledger.json").read_text())
     if coverage_mode == "all" and not book["filings"]:
         assert len(collection_rounds) == 1

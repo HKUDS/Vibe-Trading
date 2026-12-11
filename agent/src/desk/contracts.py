@@ -127,12 +127,13 @@ class BudgetProfile:
 
 
 DEFAULT_BUDGET_PROFILE = BudgetProfile(
-    collect_branch=Allocation(tokens=650_000, requests=20, seconds=180),
-    role=Allocation(tokens=32_000, requests=2, seconds=60),
+    # Fund all configured submissions at their per-call ceiling (desk.yaml).
+    collect_branch=Allocation(tokens=998_600, requests=20, seconds=180),
+    role=Allocation(tokens=299_030, requests=5, seconds=180),
     debate_turn=Allocation(tokens=18_000, requests=1, seconds=60),
-    debate=Allocation(tokens=72_000, requests=4, seconds=150),
-    review=Allocation(tokens=40_000, requests=2, seconds=90),
-    report=Allocation(tokens=64_000, requests=2, seconds=120),
+    debate=Allocation(tokens=693_264, requests=12, seconds=240),
+    review=Allocation(tokens=347_770, requests=5, seconds=216),
+    report=Allocation(tokens=115_860, requests=2, seconds=120),
     report_reserve=Allocation(tokens=32_000, requests=1, seconds=120),
     run=Allocation(tokens=3_000_000, seconds=20 * 60),
 )

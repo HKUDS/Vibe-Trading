@@ -79,19 +79,25 @@ report_labels:
 market_price_units:
   "^TNX": percent
 
-# Per shape, keep the larger of d7166f200 and the subsequent single-run calibration,
-# including later output fixes. The older limits have three completed runs
-# (92d2ddf5, 0fae791c, 2e02c170). Output allowances include reasoning.
-# Keep the per-submission ledger to calibrate against more completed runs.
-# Seconds apply to one debate speech or to the entire non-debate node.
+# The request ceiling is UTF-8 input bytes plus output tokens (including reasoning).
+actual_token_limits: {live: 400000, frozen: 600000}
+
+# The node funds this ceiling for every allowed request. A tool-round cap leaves
+# one request for a final answer, and role/review/chair allow a correction as well.
+default_model_budgets:
+  collect: {input_bytes: 41930, output_tokens: 8000, tool_rounds: 19}
+  role: {input_bytes: 41930, output_tokens: 8000, tool_rounds: 3}
+  review: {input_bytes: 43554, output_tokens: 26000, tool_rounds: 3}
+  chair: {input_bytes: 41930, output_tokens: 17876, tool_rounds: 3}
+  report: {input_bytes: 41930, output_tokens: 16000, tool_rounds: 0}
+
+# The reasoning model uses the full collection input envelope for both debate
+# shapes so a follow-up can carry the necessary context. Seconds are per speech.
 model_budgets:
   custom:
     deepseek-v4-1-flash-261017:
-      collect: {input_bytes: 41930, output_tokens: 4000}
-      debate_opening: {input_bytes: 25236, output_tokens: 15842, speech_requests: 2, seconds: 120}
-      # r3 AAPL.US reached 3963 tokens with incomplete or empty JSON.
-      debate_rebuttal: {input_bytes: 30981, output_tokens: 7926, speech_requests: 2, seconds: 120}
-      # r3 review reached 19614 tokens before closing the JSON.
-      review: {input_bytes: 43554, output_tokens: 26000, seconds: 216}
-      chair: {input_bytes: 41930, output_tokens: 17876, seconds: 192}
-      report: {input_bytes: 41930, output_tokens: 16000}
+      collect: {output_tokens: 4000}
+      role: {output_tokens: 15842}
+      debate_opening: {input_bytes: 41930, output_tokens: 15842, speech_requests: 3, tool_rounds: 1, seconds: 120}
+      debate_rebuttal: {input_bytes: 41930, output_tokens: 15842, speech_requests: 3, tool_rounds: 1, seconds: 120}
+      chair: {seconds: 192}

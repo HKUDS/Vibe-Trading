@@ -77,7 +77,7 @@ def _tool(id_, name, arguments=None):
     }
 
 
-def _completion(*, output=None, content=None, tools=(), used=(31, 19)):
+def _completion(*, output=None, content=None, tools=(), used=(31, 19), finish=None):
     body = {"role": "assistant", "content": None}
     if tools:
         body["tool_calls"] = list(tools)
@@ -85,10 +85,10 @@ def _completion(*, output=None, content=None, tools=(), used=(31, 19)):
         if content is None:
             ports = ("macro_regime", "liquidity_drivers", output) if output == "market_transmission" else (output,)
             content = {"outputs": {port: {"text": "Evidence reviewed.", "evidence_ids": []} for port in ports}}
-        body["content"] = json.dumps(content)
+        body["content"] = content if finish is not None and isinstance(content, str) else json.dumps(content)
     return httpx.Response(200, json={
         "id": "desk-mock", "object": "chat.completion", "created": 1, "model": "desk-mock",
-        "choices": [{"index": 0, "message": body, "finish_reason": "tool_calls" if tools else "stop"}],
+        "choices": [{"index": 0, "message": body, "finish_reason": finish or ("tool_calls" if tools else "stop")}],
         "usage": {"prompt_tokens": used[0], "completion_tokens": used[1], "total_tokens": sum(used)},
     })
 
@@ -300,7 +300,7 @@ def test_production_committee_plans_and_refetches_over_provider(
         prompt = user["content"]
         if system["content"].startswith("Plan and execute"):
             planner_calls.append(body)
-            assert body.get("max_completion_tokens", body.get("max_tokens")) == DEFAULT_BUDGET_PROFILE.role.tokens // 4
+            assert body.get("max_completion_tokens", body.get("max_tokens")) == client._call_budgets["collect"].output_tokens
             plan = json.loads(prompt)
             needs = {need["need_id"]: need for need in plan["needs"]}
             assert plan["variables"] == COMMITTEE_VARIABLES
@@ -543,7 +543,10 @@ def test_model_failure_diagnostic_survives_redaction(isolated, registry, mocked_
     def handler(req):
         prompt = json.loads(req.content)["messages"][1]["content"]
         if "market_transmission (" in prompt:
-            raise ValueError(f"Malformed provider reply. Bearer {credential} / {client.snapshot.api_key} {'x' * 230} {tail}")
+            raise httpx.ReadError(
+                f"Malformed provider reply. Bearer {credential} / {client.snapshot.api_key} {'x' * 230} {tail}",
+                request=req,
+            )
         return _completion(output="report_md")
 
     client = install(handler)
@@ -959,6 +962,134 @@ def test_calibrated_debate_repairs_invalid_citation_before_sealing(isolated, reg
     assert "Treat role methods as ways to select evidence for this speech." in attempts[0][0]["content"]
     assert attempts[1][:-1] == attempts[0]
     assert "invalid" in attempts[1][-1]["content"]
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_rebuttal_retries_truncation_once_with_same_output_limit(review_request, mocked_transport, again):
+    """Account for the empty response and allow just one short-reasoning correction."""
+    install, _ = mocked_transport
+    execution, example, _, _ = review_request()
+    request = replace(
+        example, node=execution.nodes["bull_bear_debate"], side=DebateSide.BULL, round_number=2,
+    )
+    attempts = []
+
+    def handler(req):
+        attempts.append(json.loads(req.content))
+        if len(attempts) == 1 or again:
+            return _completion(content="", finish="length", used=(30, 15_842))
+        return _completion(content={"rebuttals": []})
+
+    client = install(handler, max_tokens=None)
+    execution.client = client
+    if again:
+        with pytest.raises(runner_module._ModelAdapterError, match="truncated or had no JSON body"):
+            execution._model(request, monotonic() + 10)
+    else:
+        assert execution._model(request, monotonic() + 10).speech.rebuttals == ()
+    assert len(attempts) == len(execution.pool.summary().settlements) == 2
+    assert {body.get("max_completion_tokens", body.get("max_tokens")) for body in attempts} == {15_842}
+    assert "keep your reasoning short" in attempts[-1]["messages"][-1]["content"]
+
+
+@pytest.mark.parametrize(("host", "kind"), [
+    ("api.openai.com", "json_schema"), ("api.deepseek.com", "json_object"), ("desk.invalid", None),
+])
+def test_chair_format_and_specific_correction_on_wire(review_request, mocked_transport, host, kind):
+    """Require a segment's evidence_ids field across both native formats and the plain JSON path."""
+    install, _ = mocked_transport
+    execution, example, _, _ = review_request()
+    node = execution.nodes["chair_decision"]
+    attempts = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        attempts.append(body)
+        response_format = body.get("response_format")
+        assert (response_format or {}).get("type") == kind
+        if kind == "json_schema":
+            outputs = response_format["json_schema"]["schema"]["properties"]["outputs"]
+            assert set(outputs["required"]) == {port.name for port in node.outputs}
+            for schema in outputs["properties"].values():
+                assert "evidence_ids" in schema["properties"]["segments"]["items"]["required"]
+        segments = [{"text": "The available evidence is limited.", "role": "judgment", "evidence_ids": []}]
+        outputs = {port.name: {"segments": [segments[0].copy()]} for port in node.outputs}
+        if len(attempts) == 1:
+            del outputs[node.outputs[0].name]["segments"][0]["evidence_ids"]
+        return _completion(content={"outputs": outputs})
+
+    client = install(handler)
+    client.snapshot = replace(client.snapshot, base_url=f"https://{host}/v1")
+    execution.client = client
+    result = execution._model(replace(example, node=node), monotonic() + 10)
+    assert len(attempts) == result.used.requests == 2
+    assert all(output.evidence_ids == () for output in result.outputs.values())
+    detail = f"outputs.{node.outputs[0].name}: segment 1 is missing required fields: evidence_ids"
+    assert detail in attempts[-1]["messages"][-1]["content"]
+
+
+def test_role_can_dispatch_three_tool_rounds_then_answer(isolated, registry, mocked_transport):
+    """Reserve the fourth request for the answer after three charged tool batches."""
+    install, tools = mocked_transport
+    attempts = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        if "## Methods" not in body["messages"][1]["content"]:
+            return _completion(output="report_md")
+        attempts.append(body)
+        if len(attempts) <= 3:
+            assert body["tools"]
+            return _completion(tools=[_tool(f"call-{len(attempts)}", "get_market_data")])
+        assert "tools" not in body
+        return _completion(output="market_transmission")
+
+    run = run_desk(
+        _definition(None), variables={}, store=isolated, registry=registry,
+        initial_fetch=_initial, refetch_fetch=lambda *_: (), model_client=install(handler),
+    )
+    assert run.status is RunStatus.completed
+    assert run.tasks[1].worker_iterations == len(attempts) == 4
+    assert len(tools) == 3
+
+
+@pytest.mark.parametrize("calibrated", [False, True])
+def test_default_node_allocations_fund_all_allowed_submissions(review_request, calibrated):
+    """Every stock graph node funds the full request envelope and a final answer."""
+    execution, _, _, _ = review_request()
+    if not calibrated:
+        execution.call_budgets = model_client_module._call_budgets(execution.client.snapshot)
+    profile = DEFAULT_BUDGET_PROFILE
+    limits = {
+        "collect": profile.collect_branch, "role": profile.role, "review": profile.review,
+        "chair": profile.role, "report": profile.report,
+    }
+    for shape, base in limits.items():
+        call = execution.call_budgets[shape]
+        assert base.tokens >= base.requests * (call.input_bytes + call.output_tokens)
+        assert base.requests >= call.tool_rounds + 1
+        for node in execution.nodes.values():
+            if node.kind.value == shape:
+                limit = execution._limit(node)
+                assert limit.tokens >= limit.requests * (call.input_bytes + call.output_tokens)
+                assert limit.requests >= call.tool_rounds + 1
+    assert execution.call_budgets["role"].tool_rounds >= 3
+    debate = execution.nodes["bull_bear_debate"]
+    if calibrated:
+        budgets = [execution.call_budgets[f"debate_{round_}"] for round_ in ("opening", "rebuttal")]
+        opening, rebuttal = budgets
+        assert opening.output_tokens == rebuttal.output_tokens == 15_842
+        assert all(call.speech_requests >= call.tool_rounds + 2 for call in budgets)
+        per_call = max(call.input_bytes + call.output_tokens for call in budgets)
+        requests = len(DebateSide) * sum(call.speech_requests for call in budgets)
+    else:
+        per_call = profile.debate_turn.tokens
+        requests = len(DebateSide) * 2 * profile.debate_turn.requests
+    limit = execution._limit(debate)
+    assert limit.requests >= requests
+    assert limit.tokens >= limit.requests * per_call
+    assert profile.debate.tokens >= profile.debate.requests * per_call
+    assert profile.run.tokens == 3_000_000
 
 
 @pytest.mark.parametrize("node_id", ["independent_review", "chair_decision", "report"])

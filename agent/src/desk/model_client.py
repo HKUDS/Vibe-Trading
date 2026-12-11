@@ -15,16 +15,18 @@ from pathlib import Path
 from threading import Lock
 from time import monotonic
 from types import MappingProxyType
+from urllib.parse import urlsplit
 
 import httpx
 import yaml
 
 from src.agent.tools import ToolRegistry
 from src.config.limits import TOOL_RESULT_LIMIT, truncate_tool_result
-from src.kernel.contracts import LLMResponse
+from src.kernel.contracts import PARTIAL_FINISH_REASONS, LLMResponse
 from src.product.usage import _normalize_llm_usage
 from src.providers.chat import ChatLLM
 from src.providers.messages import assistant_message, attach_tool_call_thought_signatures
+from src.providers.registry import _catalog
 from src.providers.response import usage_metadata
 from src.providers.settings import ProviderConfig, resolve_config
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_text, redact_tool_result
@@ -55,6 +57,8 @@ cannot be supported, state the limitation. In proposed and judgment segments cit
 factual numbers, and declare every other number individually in proposed_values, an array of
 {"value": 5, "kind": "position"} objects. Use the displayed magnitude including its sign
 (5 for 5%, 1000000 for 1M), and one of target, position, stop, score, probability.
+Use proposed_values exclusively with role "proposed" or "judgment"; omit it from "observed"
+and "count" segments. Write qualitative conclusions when numerical detail is unnecessary.
 Use an empty evidence_ids list when no evidence informs the segment. Numeric backtest metrics
 always require a cited execution receipt."""
 _SYSTEM = """Your entire final answer must be one valid JSON object.
@@ -84,6 +88,7 @@ Give your own seat's analysis. Treat role methods as ways to select evidence for
 Return only the requested claims or rebuttals. Choose the strongest supported points and
 keep each item to one short sentence. If a calculation or source is unavailable, state the
 limitation briefly and finish the JSON.
+Keep your reasoning brief so you can finish the JSON within the output budget.
 """ + _NUMERIC_ROLES
 _OPENING_FORMAT = """
 Use {"claims": [{"claim_id": "side-unique-id", "text": "claim",
@@ -148,6 +153,7 @@ def _execute_desk_tool(registry: ToolRegistry, name: str, arguments: dict) -> st
 class _CallBudget:
     input_bytes: int
     output_tokens: int
+    tool_rounds: int
     speech_requests: int = 1
     seconds: int | None = None
 
@@ -157,6 +163,8 @@ class _CallBudget:
             values += (self.seconds,)
         if any(type(value) is not int or value <= 0 for value in values):
             raise ValueError("Desk model budget values must be positive integers")
+        if type(self.tool_rounds) is not int or self.tool_rounds < 0:
+            raise ValueError("Desk tool rounds must be a non-negative integer")
 
     @property
     def tokens(self) -> int:
@@ -167,28 +175,95 @@ class _CallBudget:
         return self.tokens * self.speech_requests
 
 
-def _call_budgets(snapshot: ProviderConfig) -> dict[str, _CallBudget]:
+@lru_cache(maxsize=1)
+def _budget_config() -> dict:
     path = Path(__file__).with_name("desk.yaml")
     try:
-        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+        return yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise ValueError("Cannot load Desk model limits from desk.yaml") from exc
-    budgets = config.get("model_budgets", {}).get(snapshot.provider, {}).get(snapshot.model)
-    if budgets is None:
-        return {}
-    expected = {"collect", "debate_opening", "debate_rebuttal", "review", "chair", "report"}
-    if not isinstance(budgets, dict) or budgets.keys() != expected:
-        raise ValueError("Desk model budget must define every calibrated request shape")
+
+
+def _call_budgets(snapshot: ProviderConfig) -> dict[str, _CallBudget]:
+    config = _budget_config()
+    defaults = config["default_model_budgets"]
+    overrides = config.get("model_budgets", {}).get(snapshot.provider, {}).get(snapshot.model, {})
+    debate = {"debate_opening", "debate_rebuttal"}
+    if overrides.keys() - defaults.keys() - debate or (overrides.keys() & debate) not in (set(), debate):
+        raise ValueError("Desk model budget contains unknown shapes or an incomplete debate budget")
     try:
-        return {shape: _CallBudget(**values) for shape, values in budgets.items()}
+        return {
+            shape: _CallBudget(**{**defaults.get(shape, {}), **overrides.get(shape, {})})
+            for shape in defaults.keys() | overrides.keys()
+        }
     except TypeError as exc:
         raise ValueError("Invalid fields in Desk model budget") from exc
 
 
-def _estimate(messages: list[dict], tools: list[dict], max_output: int) -> Allocation:
+def _actual_token_ceiling(*, frozen: bool) -> int:
+    limit = _budget_config()["actual_token_limits"]["frozen" if frozen else "live"]
+    if type(limit) is not int or limit <= 0:
+        raise ValueError("Desk actual token ceiling must be a positive integer")
+    return limit
+
+
+def _estimate(
+    messages: list[dict], tools: list[dict], max_output: int, response_format: dict | None = None,
+) -> Allocation:
     # Count UTF-8 bytes rather than assume a token/character ratio for an unknown tokenizer.
-    size = len(json.dumps([messages, tools], ensure_ascii=False).encode())
+    fields = [messages, tools] if response_format is None else [messages, tools, {"response_format": response_format}]
+    size = len(json.dumps(fields, ensure_ascii=False).encode())
     return Allocation(tokens=size + max_output, requests=1)
+
+
+def _chair_format(snapshot: ProviderConfig, request: ModelRequest) -> dict | None:
+    if request.node.kind is not NodeKind.CHAIR or snapshot.backend not in {"openai_compatible", "deepseek"}:
+        return None
+    endpoint = urlsplit(snapshot.base_url or "")
+    capability = next((
+        declared for row in _catalog()
+        if (declared := row.get("structured_output")) and declared["host"] == endpoint.hostname
+    ), None)
+    if endpoint.scheme != "https" or capability is None:
+        return None
+    if capability["type"] == "json_object":
+        return {"type": "json_object"}
+    if capability["type"] != "json_schema":
+        raise ValueError("Unknown Desk structured output capability")
+    strings = {"type": "array", "items": {"type": "string"}}
+    segment = {
+        "type": "object", "required": ["text", "evidence_ids", "role"], "additionalProperties": False,
+        "properties": {
+            "text": {"type": "string"},
+            "evidence_ids": strings,
+            "role": {"enum": ["observed", "count", "proposed", "judgment"]},
+            "list_path": strings,
+            "proposed_values": {
+                "type": "array", "items": {
+                    "type": "object", "required": ["value", "kind"], "additionalProperties": False,
+                    "properties": {
+                        "value": {"type": "number"},
+                        "kind": {"enum": ["target", "position", "stop", "score", "probability"]},
+                    },
+                },
+            },
+        },
+    }
+    port = {
+        "type": "object", "required": ["segments"], "additionalProperties": False,
+        "properties": {"segments": {"type": "array", "minItems": 1, "items": segment}},
+    }
+    names = [spec.name for spec in request.node.outputs]
+    schema = {
+        "type": "object",
+        "properties": {"outputs": {
+            "type": "object", "required": names, "additionalProperties": False,
+            "properties": dict.fromkeys(names, port),
+        }},
+    }
+    if request.refetch_continuation or not any(need.port for need in request.node.data_requirements):
+        schema["required"] = ["outputs"]
+    return {"type": "json_schema", "json_schema": {"name": "desk_chair", "strict": False, "schema": schema}}
 
 
 def _error_detail(exc: Exception, *secrets: str | None) -> str:
@@ -352,8 +427,10 @@ def _measured_usage(raw: dict | None) -> dict | None:
 def _correction_message(detail: str, debate: bool) -> dict[str, str]:
     correction = (
         "Return only the JSON object for this round. Use exactly the specified fields, "
-        "copy evidence IDs exactly, and address only sealed opponent claims."
-        if debate else "Return only the required JSON object, with an output for each listed port."
+        "copy evidence IDs exactly, and keep your reasoning short so the JSON closes."
+        if debate else "Return the complete JSON object with each listed output port. Every segment must include "
+        "evidence_ids as an array of strings. Use [] for a segment with no supporting evidence. "
+        "Keep the reasoning brief and omit optional numerical details."
     )
     return {"role": "user", "content": f"The response was invalid. {detail}. {correction} Be concise."}
 
@@ -418,7 +495,16 @@ def _response(content: str | None, used: Allocation, request: ModelRequest) -> M
         if request.side is not None:
             rebuttals = tuple(Rebuttal(side=request.side, **entry) for entry in raw.get("rebuttals", ()))
             return ModelResponse(used=used, speech=DebateSpeech(claims=claims, rebuttals=rebuttals, refetch=refetch))
-        outputs = {name: CitedText.from_payload(value) for name, value in raw.get("outputs", {}).items()}
+        outputs = {}
+        for name, value in raw.get("outputs", {}).items():
+            try:
+                outputs[name] = CitedText.from_payload(value)
+            except ValueError as exc:
+                # Use only declared port names in the correction. An arbitrary key
+                # from model output does not belong in a subsequent prompt.
+                port = next((port.name for port in request.node.outputs if port.name == name), None)
+                label = f"outputs.{port}" if port else "output at an undeclared port"
+                raise ValueError(f"{label}: {exc}") from exc
         if not outputs and not claims and refetch is None and request.node.mode != "requested_calculation":
             raise ValueError("Desk model response has no output, claim or refetch")
         return ModelResponse(used=used, outputs=outputs, claims=claims, refetch=refetch)
@@ -584,10 +670,10 @@ class ProviderModelClient:
         """
         # The managed runner supplies the tighter node or seat budget on actual submission.
         max_output = self.max_output or DEFAULT_BUDGET_PROFILE.role.tokens
-        return _estimate(self._messages(request), self._tools(request), max_output)
+        return _estimate(self._messages(request), self._tools(request), max_output, _chair_format(self.snapshot, request))
 
     def _input_estimate(self, request: ModelRequest) -> int:
-        return _estimate(self._messages(request), self._tools(request), 0).tokens or 0
+        return _estimate(self._messages(request), self._tools(request), 0, _chair_format(self.snapshot, request)).tokens or 0
 
     def complete(
         self, request: ModelRequest, *, deadline: float | None = None, max_output: int | None = None,
@@ -615,8 +701,9 @@ class ProviderModelClient:
         max_output = self._output_limit(max_output)
         messages = self._messages(request)
         tools = self._tools(request)
-        allowed = {schema["function"]["name"] for schema in tools}
+        response_format = _chair_format(self.snapshot, request)
         tokens = requests = 0
+        tool_rounds = 0
         seen_ids: set[str] = set()
         corrected = False
         while True:
@@ -630,14 +717,27 @@ class ProviderModelClient:
                 "langchain_max_tokens": max_output,
                 "anthropic_max_tokens": max_output,
             })
+            offered = tools if request.tool_round_limit is None or tool_rounds < request.tool_round_limit else []
             if requests and request.remaining_input is not None:
                 messages = self._fit_continuation(
-                    request, messages, tools, request.remaining_input(max_output),
+                    request, messages, offered, request.remaining_input(max_output), response_format=response_format,
                 )
             model = ChatLLM(policy=self.registry.policy, snapshot=replace(self.snapshot, options=options))
             try:
+                if response_format is not None:
+                    # Add a wire option without using the SDK's parse wrapper. All
+                    # responses still pass through Desk's parser and usage accounting.
+                    llm = model._llm
+                    if llm.use_responses_api:
+                        wire_format = {"text": {"format": {
+                            "type": response_format["type"], **response_format.get("json_schema", {}),
+                        }}}
+                    else:
+                        wire_format = {"response_format": response_format}
+                    llm.extra_body = {**(llm.extra_body or {}), **wire_format}
                 response = submit(
-                    _estimate(messages, tools, max_output), lambda: _chat_with_usage(model, messages, tools=tools), max_output,
+                    _estimate(messages, offered, max_output, response_format),
+                    lambda: _chat_with_usage(model, messages, tools=offered), max_output,
                 )
             finally:
                 model.close()
@@ -651,6 +751,10 @@ class ProviderModelClient:
                 raise TimeoutError("Desk model deadline reached")
             if not response.tool_calls:
                 try:
+                    if request.side is not None and (
+                        response.finish_reason in PARTIAL_FINISH_REASONS or not (response.content or "").strip()
+                    ):
+                        raise ValueError("Debate output was truncated or had no JSON body")
                     result = _response(response.content, Allocation(tokens=tokens, requests=requests), request)
                     if request.validate_speech is not None:
                         request.validate_speech(result.speech)
@@ -675,6 +779,10 @@ class ProviderModelClient:
                     corrected = True
                     messages.append(_correction_message(detail, request.side is not None))
                     continue
+            if not offered:
+                raise PermissionError("Desk model requested a tool when no tool round was offered")
+            tool_rounds += 1
+            allowed = {schema["function"]["name"] for schema in offered}
             if request.collection_context is not None:
                 if request.execute_tool is None:
                     raise ValueError("Desk collection has no tool dispatcher")
@@ -736,9 +844,9 @@ class ProviderModelClient:
                     "content": truncate_tool_result(redact_tool_result(content, preserve_format=True)),
                 })
 
-    def _fit_continuation(self, request, messages, tools, limit):
+    def _fit_continuation(self, request, messages, tools, limit, *, response_format=None):
         def input_size(items):
-            return _estimate(items, tools, 0).tokens
+            return _estimate(items, tools, 0, response_format).tokens
 
         if input_size(messages) <= limit:
             return messages
@@ -799,6 +907,17 @@ class ProviderModelClient:
             system = _DEBATE_SYSTEM + (_OPENING_FORMAT if request.round_number == 1 else _REBUTTAL_FORMAT)
         elif request.node.kind is not NodeKind.COLLECT:
             system += _REFETCH_CONTINUATION if request.refetch_continuation else _REFETCH_FORMAT
+            if request.node.kind is NodeKind.CHAIR:
+                ports = {
+                    port.name: {"segments": [{"text": "<finding>", "evidence_ids": [], "role": "judgment"}]}
+                    for port in request.node.outputs
+                }
+                system += (
+                    "\nUse these exact output keys and segment fields when delivering the decision: "
+                    + json.dumps({"outputs": ports}, ensure_ascii=False)
+                    + "\nEach segment must have its own evidence_ids array. Add the supporting IDs to that array; "
+                    "keep [] when there is no supporting evidence."
+                )
         system += (
             f"\nWrite all human-readable analysis and headings in the launch language ({_report_language(request.language)}). "
             "Preserve IDs, tool names, code, instrument symbols and JSON keys exactly."
