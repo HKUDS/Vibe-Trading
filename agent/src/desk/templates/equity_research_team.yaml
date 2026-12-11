@@ -1,6 +1,9 @@
 definition_id: builtin/equity_research_team
 revision: 1
 schema_version: 1
+playbook:
+  required:
+    stock: true
 variables:
   - {name: market, value_type: string, required: true}
   - {name: goal, value_type: string, required: true}

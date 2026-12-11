@@ -570,6 +570,56 @@ def test_last_admitted_lead_turn_can_delegate_without_reopening_lead_research(sa
     assert view.usage["total_tokens"] == 16_040
 
 
+def test_nvda_wire_receipts_replay_chair_handoff_across_lead_soft_line(sandbox, monkeypatch):
+    # Lead HTTP receipts from L1-r4 run 54858b9c593746d9b016275646ffcd67.
+    # The original ninth response requested the chair after the independent review.
+    turns = [
+        (6225, 91, _call("delegate", steps=["bull_bear_debate_bull", "bull_bear_debate_bear"], blind=True)),
+        (8213, 89, _call("read_evidence", ids=["E19"])),
+        (13990, 243, _call("delegate", steps=[
+            "bull_bear_debate_bull_rebuttal", "bull_bear_debate_bear_rebuttal",
+        ])),
+        (14831, 46, _call("read_evidence", ids=["E25", "E26"])),
+        (14913, 42, _call("read_evidence", ids=["E25"])),
+        (18834, 42, _call("read_evidence", ids=["E26"])),
+        (23142, 193, _call("delegate", steps=["independent_review"])),
+        (23521, 42, _call("read_evidence", ids=["E28"])),
+        (28927, 151, _call("delegate", steps=["chair_decision"])),
+        (23993, 5805, _answer("## Findings\n\nThe chair delivered a decision.")),
+    ]
+    playbook = compile_playbook(
+        load_definition_document("builtin/investment_committee"),
+        {"target": "NVDA.US", "market": "US equities"}, "zh-CN",
+    )
+    replies = iter(turns)
+    schemas = []
+
+    def script(messages, tools):
+        if not messages[0]["content"].startswith("You are the lead"):
+            return _answer("The role considered the available evidence.")
+        schemas.append({tool["function"]["name"] for tool in tools})
+        input_tokens, output_tokens, reply = next(replies)
+        return replace(reply, usage_metadata={
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "total_tokens": input_tokens + output_tokens,
+        })
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(playbook, as_of=None, budget=lead.RunBudget())
+    view = _await_finish(sandbox, run_id)
+
+    assert view.status == "complete", view
+    assert view.missing_steps == ()
+    assert [(child["step_id"], child["status"]) for child in view.subtasks][-2:] == [
+        ("independent_review", "complete"), ("chair_decision", "complete"),
+    ]
+    assert len(schemas) == 10
+    assert all("delegate" in tools for tools in schemas[:-1])
+    assert schemas[-1] == set()
+    assert view.usage["total_tokens"] == 183_333 + 6 * _USAGE["total_tokens"]
+
+
 def test_mode_limits_child_tools_skills_and_compute(sandbox, monkeypatch):
     from src.tools import build_swarm_registry
 

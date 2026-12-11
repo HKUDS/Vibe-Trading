@@ -824,6 +824,11 @@ def test_d2_and_solo_use_real_frozen_runtime_with_common_prompt(tmp_path, monkey
 
         def chat(self, messages, *, tools=None, timeout=None):
             system = messages[0]["content"]
+            if system.startswith("You are Equity Research"):
+                inputs = json.loads(next(message["content"] for message in messages if message["role"] == "user"))
+                assert inputs["objective"].startswith(prompt + "\n\n")
+                assert [item["id"] for item in inputs["shared_evidence"]] == ["E2"]
+                return LLMResponse(content="The stock review considered the shared filing.", usage_metadata=receipts)
             arm = "D2" if system.startswith("You are the lead") else "A"
             assert any(message["content"].startswith(prompt + "\n\n") for message in messages if message["role"] == "user")
             schemas = {row["function"]["name"]: row["function"]["parameters"] for row in tools or []}
@@ -843,6 +848,11 @@ def test_d2_and_solo_use_real_frozen_runtime_with_common_prompt(tmp_path, monkey
                 )
             assert results["filing"].startswith("[E2]\n"), results
             observed[arm] = json.loads(results["filing"].split("\n", 1)[1])
+            if arm == "D2" and "stock" not in results:
+                return LLMResponse(
+                    tool_calls=[ToolCallRequest("stock", "delegate", {"steps": ["stock"], "shared_evidence": ["E2"]})],
+                    usage_metadata=receipts,
+                )
             return LLMResponse(content="The archived filing was reviewed [E2].", usage_metadata=receipts)
 
         def close(self):
@@ -862,8 +872,9 @@ def test_d2_and_solo_use_real_frozen_runtime_with_common_prompt(tmp_path, monkey
     expected = tool_result(envelope, "get_sec_filings", {"ticker": "AAPL", "form": "10-K"})
     assert observed["D2"] == observed["A"] == expected
     assert state["status"] == "complete"
-    assert state["jobs"][f"{case['id']}/D2"]["outcome"] == "complete"  # The equity template has no mandatory delegated steps.
+    assert state["jobs"][f"{case['id']}/D2"]["outcome"] == "complete"
+    assert state["jobs"][f"{case['id']}/D2"]["subagents"] == 1
     assert state["jobs"][f"{case['id']}/A"]["subagents"] == 0
-    assert [row["tokens"] for row in state["usage"]] == [150, 150]
-    assert [row["llm_usage"]["calls"] for row in state["usage"]] == [3, 3]
+    assert [row["tokens"] for row in state["usage"]] == [250, 150]
+    assert [row["llm_usage"]["calls"] for row in state["usage"]] == [5, 3]
     assert all(row["run_id"] and Decimal(row["paid"]) > 0 for row in state["usage"])

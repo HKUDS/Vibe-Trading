@@ -901,6 +901,8 @@ class SwarmStore:
     def reap_stale_running_runs(self, *, exclude_run_id: str | None = None) -> list[str]:
         """Sweep stored running swarms and reconcile their status.
 
+        Historical Desk DAG runs are read-only archives.
+
         Args:
             exclude_run_id: Optional source archive left untouched while a retry starts.
 
@@ -918,6 +920,8 @@ class SwarmStore:
                 continue
             run = self.load_run(entry.name)
             if run is None or run.status != RunStatus.running:
+                continue
+            if run.kind == "desk" and not (entry / "lead.json").is_file():
                 continue
             reconciled = self.reconcile_run(run, write=True)
             if reconciled.status != RunStatus.running:

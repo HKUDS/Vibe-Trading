@@ -358,11 +358,20 @@ def test_reaper_threshold_lifts_when_heartbeat_disabled(tmp_path, monkeypatch):
     assert store.load_run(long_run.id).status == RunStatus.running
 
 
-def test_reaper_reaps_silent_run_and_writes_task_errors(tmp_path):
+@pytest.mark.parametrize(
+    ("kind", "has_lead", "should_reap"),
+    [(None, False, True), ("desk", False, False), ("desk", True, True)],
+    ids=["classic-swarm", "archived-desk", "lead-desk"],
+)
+def test_reaper_reaps_silent_run_and_writes_task_errors(tmp_path, kind, has_lead, should_reap):
     store = SwarmStore(base_dir=tmp_path)
     run = _base_run("r-orphan", timeout=60, retries=0)
+    run.kind = kind
     run.status = RunStatus.running
     store.create_run(run)
+    run_dir = store.run_dir(run.id)
+    if has_lead:
+        (run_dir / "lead.json").write_text('{"required":[]}', encoding="utf-8")
     TaskStore(store.run_dir(run.id)).save_task(
         run.tasks[0].model_copy(update={"status": TaskStatus.in_progress})
     )
@@ -374,8 +383,15 @@ def test_reaper_reaps_silent_run_and_writes_task_errors(tmp_path):
             timestamp=_iso(datetime.now(timezone.utc) - timedelta(hours=1)),
         ),
     )
+    before = {path.relative_to(run_dir): path.read_bytes() for path in run_dir.rglob("*") if path.is_file()}
 
     reaped = store.reap_stale_running_runs()
+
+    if not should_reap:
+        assert reaped == []
+        assert store.load_run(run.id).status == RunStatus.running
+        assert {path.relative_to(run_dir): path.read_bytes() for path in run_dir.rglob("*") if path.is_file()} == before
+        return
 
     assert reaped == ["r-orphan"]
     reloaded = store.load_run(run.id)

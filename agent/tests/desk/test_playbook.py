@@ -21,7 +21,7 @@ TEMPLATE_STEPS = {
     "crypto_trading_desk": ("desk_risk_manager", ("funding_basis_analyst liquidation_analyst flow_analyst",)),
     "derivatives_strategy_desk": ("strategy_designer greeks_manager", ()),
     "earnings_research_desk": ("earnings_strategist", ("fundamental_analyst revision_tracker event_options_analyst",)),
-    "equity_research_team": ("", ()),
+    "equity_research_team": ("stock", ()),
     "etf_allocation_desk": ("", ("etf_screener macro_allocator risk_budgeter",)),
     "event_driven_task_force": ("", ()),
     "factor_research_committee": ("backtest_reviewer", ()),
