@@ -715,8 +715,9 @@ class Runner:
             cli_args: Additional CLI arguments appended to subprocess command.
 
         Returns:
-            RunResult object with process output and discovered artifacts.
+            RunResult object with redacted process output and discovered artifacts.
         """
+        from src.tools.redaction import redact_text
 
         console.print(f"[blue]Runner: executing {entry_script}[/blue]")
         stdout_path = run_dir / "logs" / "runner_stdout.txt"
@@ -792,13 +793,15 @@ class Runner:
         elapsed = time.time() - start_time
         console.print(f"[blue]Runner: subprocess finished in {elapsed:.2f}s[/blue]")
 
-        stdout_path.write_text(process.stdout, encoding="utf-8")
-        stderr_path.write_text(process.stderr, encoding="utf-8")
+        stdout = redact_text(process.stdout)
+        stderr = redact_text(process.stderr)
+        stdout_path.write_text(stdout, encoding="utf-8")
+        stderr_path.write_text(stderr, encoding="utf-8")
 
-        if process.stdout:
-            console.print(f"[dim]Runner stdout:[/dim]\n{process.stdout}")
-        if process.stderr:
-            console.print(f"[red]Runner stderr:[/red]\n{process.stderr}")
+        if stdout:
+            console.print(f"[dim]Runner stdout:[/dim]\n{stdout}")
+        if stderr:
+            console.print(f"[red]Runner stderr:[/red]\n{stderr}")
 
         artifacts: dict[str, Path] = {}
         for name, info in self.artifact_entries.items():
@@ -813,7 +816,7 @@ class Runner:
         return RunResult(
             success=success,
             exit_code=process.returncode,
-            stdout=process.stdout,
-            stderr=process.stderr,
+            stdout=stdout,
+            stderr=stderr,
             artifacts=artifacts,
         )
