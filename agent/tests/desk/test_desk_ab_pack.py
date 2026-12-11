@@ -3,6 +3,8 @@
 import json
 from datetime import datetime
 
+import pytest
+
 from evals.desk_ab.snapshot import PACK_ACQUISITION, load_plan, tool_result
 from src.data_gateway.calendars import schedule
 from src.desk.compute import _merge_market_pages
@@ -10,9 +12,10 @@ from src.product.result_artifacts import deliver_tool_result
 from src.tools.market_data_tool import MarketDataTool
 
 
-def test_joint_price_query_delivers_both_cutoff_closes_and_all_history(tmp_path, monkeypatch):
+@pytest.mark.parametrize("single_symbol", [False, True])
+def test_price_query_delivers_both_cutoff_closes_and_all_history(tmp_path, monkeypatch, single_symbol):
     case = load_plan()[0][0]
-    codes = case["symbols"]
+    codes = case["symbols"][:1] if single_symbol else case["symbols"]
     start, end = "2025-10-07", case["day"]
     sessions = schedule("us_equity", start, end)[2]
     dates = list(sessions.index.strftime("%Y-%m-%d"))

@@ -8,18 +8,17 @@ from time import monotonic
 
 import yaml
 
-from src.agent.runtime import AgentRuntime
 from src.agent.tools import ToolRegistry
 from src.config.accessor import get_env_config
 from src.desk.contracts import Allocation
 from src.desk.evidence_capture import EvidenceCapture, _CaptureTool, _ReadEvidenceTool, capture_registry
+from src.desk.identity import _DeskRuntime, _run_identity
 from src.desk.lead import _CONFIG, _EVIDENCE_GUIDE, _READ_GUIDE, _WORKSPACES, _ledger, _limit
 from src.desk.lead_compute import ComputeTool
 from src.desk.lead_budget import DeskModel, RunAccounting
 from src.desk.markdown import render_markdown, verify_markdown
 from src.desk.nodes import COMPUTE_TOOL_NAME, _RESEARCH_MODULES
 from src.kernel.contracts import PARTIAL_FINISH_REASONS
-from src.product.identity.ledger import agent_authored_request
 from src.product.resources.memory import WorkspaceMemory
 from src.swarm.node import NodeStop
 from src.tools.background_tools import BackgroundScope, get_background_manager
@@ -118,23 +117,25 @@ def run_single(root, playbook, budget, frozen, snapshot, policy, meter, *,
         "If a result contains next_offset, follow its pagination before reporting a coverage gap."
         if paired else _READ_GUIDE
     )
+    instructions = asdict(playbook)
+    instructions.pop("identity_request")
     system = (
         "You are a solo researcher. Work through all required steps yourself and use the available evidence tools. "
         "Follow the same recommended order and cover both sides of each debate. Explain evidence gaps. "
         f"{evidence_instructions}\n\nAs of: {frozen.as_of.isoformat()}.\n{report_instructions}\n\n"
-        f"Playbook:\n{_json(asdict(playbook))}"
+        f"Playbook:\n{_json(instructions)}"
     )
-    runtime = AgentRuntime(
+    runtime = _DeskRuntime(
         registry=registry, llm=model, memory=WorkspaceMemory(run_dir=str(work)), local_thread_path=work / "thread.jsonl",
         system_prompt=system, max_iterations=get_env_config().agent_tuning.vibe_trading_agent_max_iterations,
         cancel_event=stop, background_manager=get_background_manager().for_scope(
             BackgroundScope(owner_id=f"desk-ab:{directory.name}"),
         ),
+        run_identity=_run_identity(directory, playbook.identity_request),
     )
     ready = monotonic()
     try:
-        with agent_authored_request():
-            result = runtime.run(playbook.goal)
+        result = runtime.run(playbook.goal)
     finally:
         accounting.close()
     cold_start, elapsed = ready - started, monotonic() - ready

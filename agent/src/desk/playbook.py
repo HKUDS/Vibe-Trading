@@ -81,6 +81,7 @@ class Playbook:
         language: Requested output language.
         decision_sections: Exact report section headings declared as decisions.
         final_report_instruction: Caller-supplied requirements for the final report.
+        identity_request: Original user text and explicit inputs trusted to seed the run's identity.
     """
 
     definition_id: str
@@ -92,6 +93,7 @@ class Playbook:
     language: str
     decision_sections: tuple[str, ...] = ()
     final_report_instruction: str = ""
+    identity_request: str = ""
 
 
 def _variables(definition: DeskDefinition, user_vars: dict[str, str]) -> dict[str, str]:
@@ -160,6 +162,7 @@ def _instructions(node: DeskNode, card: RoleCard, seat: DebateSeat | None, mode:
 
 def compile_playbook(
     definition: DeskDefinition | Mapping[str, object], user_vars: dict[str, str], language: str,
+    *, user_request: str | None = None,
 ) -> Playbook:
     """Build a research playbook from a template, saved definition or migration.
 
@@ -168,6 +171,8 @@ def compile_playbook(
             a compiled Desk graph. Use `load_definition_document` for saved edits.
         user_vars: Run inputs keyed by declared variable name.
         language: Requested language, passed through unchanged.
+        user_request: Original user text from a trusted caller. Pass an empty
+            string if the user supplied only variables. Omit for agent-authored inputs.
 
     Returns:
         A playbook with soft prerequisites and explicit delegation groups.
@@ -296,8 +301,13 @@ def compile_playbook(
                 completed_by[member] = rebuttals
 
     goal = _render(objective, values) if options and options.goal else objective or title
+    identity_request = ""
+    if user_request is not None:
+        trusted_inputs = (redact_payload(user_request), *(values[name] for name in user_vars))
+        identity_request = "\n".join(filter(None, trusted_inputs))
     return Playbook(
         graph.definition_id, graph.revision, title, "\n\n".join(part for part in (goal, context) if part),
         tuple(steps), tuple(_render(section, values) for section in sections), language,
         tuple(_render(section, values) for section in decisions),
+        identity_request=identity_request,
     )

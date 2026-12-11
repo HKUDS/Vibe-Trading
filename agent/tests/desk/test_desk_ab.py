@@ -503,9 +503,13 @@ def test_full_price_pack_clips_and_pages_same_bytes_in_both_arm_registries(expan
     page = json.loads(frozen_bytes)
     assert page["_coverage"]["BTC-USDT"]["end_date"] == case["day"]
     assert page["_paging"]["total"] == 24
-    assert len(page["BTC-USDT"]) == 5
+    assert [row["trade_date"] for row in page["BTC-USDT"]] == [
+        case["day"] + f"T{hour}:00:00+00:00" for hour in ("22", "23")
+    ]
     following = tool_result(envelope, "get_market_data", {**args, "offset": page["_paging"]["next_offset"]})
-    assert following["BTC-USDT"][0]["trade_date"] == case["day"] + "T05:00:00+00:00"
+    assert [row["trade_date"] for row in following["BTC-USDT"]] == [
+        case["day"] + f"T{hour:02}:00:00+00:00" for hour in range(5)
+    ]
 
     daily = tool_result(envelope, "get_market_data", {**args, "interval": "1D"})
     bar, = daily["BTC-USDT"]
@@ -839,7 +843,7 @@ def test_d2_and_solo_use_real_frozen_runtime_with_common_prompt(tmp_path, monkey
             if system.startswith("You are Equity Research"):
                 inputs = json.loads(next(message["content"] for message in messages if message["role"] == "user"))
                 assert inputs["objective"].startswith(prompt + "\n\n")
-                assert [item["id"] for item in inputs["shared_evidence"]] == ["E2"]
+                assert [item["id"] for item in inputs["shared_evidence"]] == ["E1"]
                 return LLMResponse(content="The stock review considered the shared filing.", usage_metadata=receipts)
             arm = "D2" if system.startswith("You are the lead") else "A"
             assert any(message["content"].startswith(prompt + "\n\n") for message in messages if message["role"] == "user")
@@ -848,24 +852,19 @@ def test_d2_and_solo_use_real_frozen_runtime_with_common_prompt(tmp_path, monkey
             assert "offset" in schemas["get_market_data"]["properties"]
             assert ("delegate" in schemas) is (arm == "D2")
             results = {item["tool_call_id"]: item["content"] for item in messages if item["role"] == "tool"}
-            if "search" not in results:
-                return LLMResponse(
-                    tool_calls=[ToolCallRequest("search", "search_symbol", {"query": "AAPL.US"})],
-                    usage_metadata=receipts,
-                )
             if "filing" not in results:
                 return LLMResponse(
                     tool_calls=[ToolCallRequest("filing", "get_sec_filings", {"ticker": "AAPL", "form": "10-K"})],
                     usage_metadata=receipts,
                 )
-            assert results["filing"].startswith("[E2]\n"), results
+            assert results["filing"].startswith("[E1]\n"), results
             observed[arm] = json.loads(results["filing"].split("\n", 1)[1])
             if arm == "D2" and "stock" not in results:
                 return LLMResponse(
-                    tool_calls=[ToolCallRequest("stock", "delegate", {"steps": ["stock"], "shared_evidence": ["E2"]})],
+                    tool_calls=[ToolCallRequest("stock", "delegate", {"steps": ["stock"], "shared_evidence": ["E1"]})],
                     usage_metadata=receipts,
                 )
-            return LLMResponse(content="The archived filing was reviewed [E2].", usage_metadata=receipts)
+            return LLMResponse(content="The archived filing was reviewed [E1].", usage_metadata=receipts)
 
         def close(self):
             pass
@@ -891,6 +890,6 @@ def test_d2_and_solo_use_real_frozen_runtime_with_common_prompt(tmp_path, monkey
     assert state["jobs"][f"{case['id']}/D2"]["outcome"] == "complete"
     assert state["jobs"][f"{case['id']}/D2"]["subagents"] == 1
     assert state["jobs"][f"{case['id']}/A"]["subagents"] == 0
-    assert [row["tokens"] for row in state["usage"]] == [250, 150]
-    assert [row["llm_usage"]["calls"] for row in state["usage"]] == [5, 3]
+    assert [row["tokens"] for row in state["usage"]] == [200, 100]
+    assert [row["llm_usage"]["calls"] for row in state["usage"]] == [4, 2]
     assert all(row["run_id"] and Decimal(row["paid"]) > 0 for row in state["usage"])

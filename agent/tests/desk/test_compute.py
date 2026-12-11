@@ -102,15 +102,19 @@ def _page_record(record, page, evidence_id):
 ])
 def test_frozen_compute_refuses_incompatible_pages(tmp_path, defect, message):
     record, = _frozen(SimpleNamespace(need_id="quant.price_panel"))
-    pages = [_price_page(record, 0), _price_page(record, 20)]
+    window = {"end_date": "2026-02-08"} if defect == "short window" else {}
+    pages = [_price_page(record, 0, **window)]
+    while (offset := pages[-1]["_paging"]["next_offset"]) is not None:
+        pages.append(_price_page(record, offset, **window))
+    history_offset = pages[1]["_paging"]["offset"]
     if defect == "gap":
-        pages[1] = _price_page(record, 21)
+        pages.pop(1)
     elif defect == "different query":
-        pages[1] = _price_page(record, 20, source="fixture")
+        pages[1] = _price_page(record, history_offset, source="fixture")
     elif defect == "overlap":
-        pages[1] = _price_page(record, 19)
-        pages[1][SYMBOL][0]["close"] += 1
-        pages.append(_price_page(record, 39))
+        overlap = _price_page(record, history_offset - 1)
+        overlap[SYMBOL][0]["close"] += 1
+        pages.insert(1, overlap)
     elif defect == "duplicate time":
         pages[1][SYMBOL][0]["trade_date"] = pages[0][SYMBOL][-1]["trade_date"]
     elif defect == "unbound":
@@ -119,9 +123,7 @@ def test_frozen_compute_refuses_incompatible_pages(tmp_path, defect, message):
         for page in pages:
             page["_query"]["interval"] = "1H"
     elif defect == "future":
-        pages[1][SYMBOL][-1]["available_at"] = (AS_OF + timedelta(seconds=1)).isoformat()
-    elif defect == "short window":
-        pages = [_price_page(record, offset, end_date="2026-02-08") for offset in (0, 20)]
+        pages[-1][SYMBOL][-1]["available_at"] = (AS_OF + timedelta(seconds=1)).isoformat()
     records = tuple(_page_record(record, page, f"page:{i}") for i, page in enumerate(pages))
     with pytest.raises(ValueError, match=message):
         _freeze_observations(tmp_path, CONFIG, records, AS_OF, {}, frozenset({"page:0"}))

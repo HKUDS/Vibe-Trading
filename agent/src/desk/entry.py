@@ -215,7 +215,7 @@ def prepare_desk_playbook(
                 f"Desk definition revision changed from {revision} to {definition.revision}. Refresh the plan and try again."
             )
     _validate_launch_variables(definition, user_vars)
-    return compile_playbook(document, user_vars, _report_language(language)), definition
+    return compile_playbook(document, user_vars, _report_language(language), user_request=""), definition
 
 
 def start_desk_run(

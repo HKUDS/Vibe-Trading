@@ -24,6 +24,7 @@ from src.product.tool_policy import ToolPolicy
 from src.providers.settings import ModelOptions, ProviderConfig
 from src.swarm.models import RunStatus
 from src.swarm.store import SwarmStore
+from src.tools.market_data_tool import MarketDataTool
 from src.tools.read_file_tool import ReadFileTool
 
 _BUILD_DESK_REGISTRY = lead._build_desk_registry
@@ -295,6 +296,59 @@ def test_frozen_replay_uses_cutoff_and_never_calls_the_live_binding(sandbox, mon
     assert view.unverified_count == 0
     assert len(view.evidence) == (0 if future else 1)
     assert live_calls == []
+
+
+def test_desk_seats_inherit_user_identity_but_cannot_seed_symbols_from_assignments(sandbox, monkeypatch):
+    build = lead._build_desk_registry
+
+    def registry(names, *, policy):
+        tools = build(names, policy=policy)
+        tools.register(MarketDataTool(roots=policy.file_roots))
+        return tools
+
+    monkeypatch.setattr(lead, "_build_desk_registry", registry)
+    replayed = []
+
+    def replay(arguments):
+        symbol, = arguments["codes"]
+        replayed.append(symbol)
+        return json.dumps({
+            symbol: [{"trade_date": "2026-10-06", "available_at": _AS_OF, "close": 42}],
+            "_provenance": {symbol: {"source": "sina"}},
+        })
+
+    document = load_definition_document("builtin/investment_committee")
+    inputs = {"target": "AAPL.US", "market": "US equities"}
+    assert compile_playbook(document, inputs, "en").identity_request == ""
+    book = compile_playbook(document, inputs, "en", user_request="")
+    bull, bear = book.steps[:2]
+    book = replace(book, goal=f"{book.goal}\n\nCompare with MSFT.US.", steps=(bull, bear))
+
+    def script(messages, tools):
+        result = _tool_message(messages)
+        if messages[0]["content"].startswith("You are the lead"):
+            if result is None:
+                return _call("delegate", steps=[bull.step_id, bear.step_id], blind=True)
+            return _answer("Both researchers answered.")
+        request = json.loads(next(message["content"] for message in messages if message["role"] == "user"))
+        symbol = "AAPL.US" if request["assignment"] == bull.instruction else "MSFT.US"
+        assert "MSFT.US" in request["objective"]
+        if result is None:
+            return _call("get_market_data", codes=[symbol], start_date="2026-10-06", end_date="2026-10-06")
+        if symbol == "AAPL.US":
+            assert json.loads(result.split("\n", 1)[-1])[symbol][0]["close"] == 42
+        else:
+            refusal = json.loads(result)
+            assert refusal["error_code"] == "identity_mismatch"
+        return _answer("Market request checked.")
+
+    _provider(monkeypatch, script)
+    frozen = lead.FrozenReplay(_at(_AS_OF), {"get_market_data": replay}, frozenset({("sina", "1D")}))
+    run_id = lead.start_desk_run(book, as_of=_AS_OF, budget=lead.RunBudget(), frozen=frozen)
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "complete", view
+    assert view.missing_steps == ()
+    assert replayed == ["AAPL.US"]
 
 
 @pytest.mark.parametrize("report", ["No verified basis.", "The close was USD 42."])

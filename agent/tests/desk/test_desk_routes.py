@@ -127,12 +127,15 @@ def test_launch_accepts_configured_model(client, monkeypatch):
 
     def run_offline(playbook, *, as_of, budget, origin_session):
         assert playbook.definition_id == TEMPLATE
+        assert "AAPL.US" in playbook.identity_request.splitlines()
         assert as_of is None and origin_session is None
         assert budget.profile.run.tokens > 0
         return "offline"
 
     monkeypatch.setattr("src.desk.lead.start_desk_run", run_offline)
-    response = client.post(f"{BASE}/runs", json={"definition_id": TEMPLATE, "user_vars": COMMITTEE_INPUTS})
+    response = client.post(f"{BASE}/runs", json={
+        "definition_id": TEMPLATE, "user_vars": {**COMMITTEE_INPUTS, "target": "AAPL.US"},
+    })
     assert response.status_code == 200, response.text
     assert response.json()["id"] == "offline"
 

@@ -221,7 +221,7 @@ class _ReplayTool(BaseTool):
                 }
                 self.parameters = {**original.parameters, "properties": properties}
                 self.description = (
-                    "Slice frozen OHLCV. A multi-symbol query returns each symbol's latest pair of bars before older "
+                    "Slice frozen OHLCV. A query returns each symbol's latest pair of bars before older "
                     "history. Use 1D for daily closes and max_rows=0 for the largest pages. When _paging.complete is "
                     "false, repeat the query with _paging.next_offset to read the remaining rows. "
                     "Windows by symbol and interval: " + _json(windows)
@@ -374,7 +374,7 @@ def _case_playbook(case):
     document = load_definition_document(f"builtin/{case['preset']}")
     definition, _ = _compile_document(document)
     allocation = _overlay(DEFAULT_BUDGET_PROFILE.run, definition.budget_override)
-    return compile_playbook(document, case["variables"], "en"), allocation
+    return compile_playbook(document, case["variables"], "en", user_request=case["question"]), allocation
 
 
 def _desk_tool_surface(playbook, replay, policy):

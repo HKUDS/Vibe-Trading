@@ -19,11 +19,9 @@ from uuid import uuid4
 
 import yaml
 
-from src.agent.runtime import AgentRuntime
 from src.agent.tools import BaseTool, FileBoundTool, ToolRegistry
 from src.config.accessor import get_env_config, get_env_value
 from src.kernel.contracts import PARTIAL_FINISH_REASONS
-from src.product.identity.ledger import agent_authored_request
 from src.product.resources.memory import WorkspaceMemory
 from src.product.tool_policy import ToolPolicy
 from src.providers.settings import ProviderConfig, resolve_config
@@ -42,6 +40,7 @@ from .evidence_capture import (
 )
 from .lead_attempts import latest_attempts
 from .lead_budget import DeskModel, RunAccounting, RunBudget
+from .identity import _DeskRuntime, _run_identity
 from .lead_compute import ComputeTool
 from .ledger import FileEvidenceLedger, _atomic_write_json, _json_value
 from .markdown import _literal, render_markdown, verify_markdown
@@ -409,6 +408,7 @@ class _LeadRun:
         self.config = config
         self.lead_config = lead_config
         self.snapshot = provider
+        self.run_identity = _run_identity(directory, playbook.identity_request)
         grants = {"lead": True}
         self.capture = EvidenceCapture(_ledger(directory, cutoff, grants), grants)
         self.stop = Event()
@@ -616,15 +616,14 @@ class _LeadRun:
             ))
         tuning = get_env_config().agent_tuning
         iterations = tuning.vibe_trading_agent_max_iterations if is_lead else tuning.subagent_max_iter
-        runtime = AgentRuntime(
+        runtime = _DeskRuntime(
             registry=registry, llm=model, memory=WorkspaceMemory(run_dir=str(work)),
             local_thread_path=work / "thread.jsonl", system_prompt=instructions,
             max_iterations=iterations, cancel_event=stop,
             background_manager=get_background_manager().for_scope(BackgroundScope(owner_id=f"desk:{self.run.id}:{owner}")),
+            run_identity=self.run_identity,
         )
-        with agent_authored_request():
-            result = runtime.run(prompt)
-        return result, model
+        return runtime.run(prompt), model
 
     def _record_usage(self, owner: str, usage: dict) -> None:
         if owner != "lead":

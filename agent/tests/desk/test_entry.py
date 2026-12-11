@@ -66,7 +66,7 @@ def test_agent_alias_and_canonical_tool_launch_the_same_playbook(monkeypatch, re
         return "lead-run"
 
     monkeypatch.setattr("src.desk.lead.start_desk_run", start)
-    args = {"prompt": "Review the equity market", "preset_name": EQUITY, "variables": EQUITY_VARIABLES}
+    args = {"prompt": "Review MSFT.US", "preset_name": EQUITY, "variables": EQUITY_VARIABLES}
     alias = json.loads(swarm_tool.SwarmTool(policy=registry.policy, session_id="desk-agent").execute(**args))
     canonical = json.loads(swarm_tool.RunDeskTool(policy=registry.policy, session_id="desk-agent").execute(**args))
     assert alias == canonical
@@ -75,6 +75,7 @@ def test_agent_alias_and_canonical_tool_launch_the_same_playbook(monkeypatch, re
     assert alias["panel_url"] == "/desk/runs/lead-run"
     assert len(starts) == 2 and starts[0] == starts[1]
     assert starts[0][1] == "desk-agent"
+    assert "MSFT.US" in starts[0][0].goal and starts[0][0].identity_request == ""
 
 
 def test_swarm_tool_scrubs_the_request_before_lead_launch(monkeypatch, caplog):

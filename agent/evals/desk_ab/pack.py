@@ -235,15 +235,12 @@ def _price_slice(book, args):
         provenance[code] = meta
         windows[code] = {"start_date": start_in_pack, "end_date": end_in_pack}
         rows = [(code, row) for row in entry["rows"] if start_in_pack <= row["trade_date"][:10] <= end_in_pack]
-        if len(codes) > 1:
-            # Deliver the latest pair for each listing before the older history.
-            recent.extend(rows[-2:])
-            rows = rows[:-2]
-        history.extend(rows)
+        # Deliver the latest pair for each listing before the older history.
+        recent.extend(rows[-2:])
+        history.extend(rows[:-2])
 
-    if len(codes) > 1:
-        # Distinguish these offsets from the original symbol-major stream.
-        query_args["order"] = "recent_then_history"
+    # Distinguish these offsets from the original symbol-major stream.
+    query_args["order"] = "recent_then_history"
     query = {"sha256": _digest(query_args), "symbols": codes, "interval": interval}
     page_cap = cap or None
     if offset < len(recent):
