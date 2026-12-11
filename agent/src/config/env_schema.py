@@ -526,6 +526,9 @@ class AgentTuningConfig(_EnvBase):
     vibe_trading_context_max_tokens: int = Field(
         alias="VIBE_TRADING_CONTEXT_MAX_TOKENS", default=200_000, gt=0,
     )
+    # IANA zone the agent writes times in for the user; empty means this
+    # machine's zone (the user's for the CLI and a same-machine Web UI).
+    vibe_trading_user_timezone: str = Field(alias="VIBE_TRADING_USER_TIMEZONE", default="")
     # Byte cap per user instruction file (AGENTS.md) injected into the system
     # prompt; a larger file is truncated with a visible marker.
     vibe_trading_instructions_max_bytes: int = Field(

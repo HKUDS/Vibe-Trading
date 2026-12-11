@@ -128,3 +128,29 @@ class TestSystemPromptCacheStability:
         closing = user.index("</user-message>")
         opening = user.index("<user-message>")
         assert "<agent-state>" not in user[opening:closing]
+
+
+class TestUserTimezone:
+    """The model is told which zone the user reads times in, outside the cached prompt."""
+
+    def test_configured_zone_reaches_the_envelope_not_the_system_prompt(self, monkeypatch) -> None:
+        from src.config.accessor import reset_env_config
+
+        monkeypatch.setenv("VIBE_TRADING_USER_TIMEZONE", "Asia/Shanghai")
+        reset_env_config()
+        messages = _builder(WorkspaceMemory()).build_messages("when does 600519.SH open?")
+
+        assert "- user-timezone: Asia/Shanghai (UTC+08:00)" in messages[-1]["content"]
+        assert "user-timezone: Asia" not in messages[0]["content"]
+        assert "convert it to the `user-timezone`" in messages[0]["content"]
+
+    def test_invalid_zone_falls_back_to_the_machine_zone(self, monkeypatch) -> None:
+        from src.config.accessor import reset_env_config
+        from src.product.context import user_timezone_label
+
+        monkeypatch.setenv("VIBE_TRADING_USER_TIMEZONE", "Mars/Olympus")
+        reset_env_config()
+        label = user_timezone_label()
+
+        assert "Mars" not in label
+        assert label.endswith(")") and "(UTC" in label

@@ -140,7 +140,36 @@ Decide which workflow to use based on the request:
 ## Current Date & Time
 
 Use the minute-resolution date and time in the `<current-date-time>` envelope in the user message.
+Intraday bar times from tools carry their exchange's UTC offset (`09:30:00+08:00`). When you tell the user a time, convert it to the `user-timezone` in that envelope and name the zone; add the exchange's own time when session hours matter (the open, the close, a lunch break). Daily bars are session dates: never convert them.
 """
+
+def user_timezone_label() -> str:
+    """Name the timezone the user reads times in.
+
+    ``VIBE_TRADING_USER_TIMEZONE`` (an IANA name) wins when it is valid;
+    otherwise the machine's own zone, which is the user's for the CLI and for
+    a Web UI served on the same machine.
+
+    Returns:
+        The zone and its current UTC offset, e.g. ``"Asia/Shanghai (UTC+08:00)"``.
+    """
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    from src.config.accessor import get_env_config
+
+    instant = datetime.now(timezone.utc)
+    configured = get_env_config().agent_tuning.vibe_trading_user_timezone.strip()
+    now = instant.astimezone()
+    name = now.tzname() or "local"
+    if configured:
+        try:
+            now = instant.astimezone(ZoneInfo(configured))
+            name = configured
+        except (ZoneInfoNotFoundError, ValueError):
+            logger.warning("Ignoring invalid VIBE_TRADING_USER_TIMEZONE=%r", configured)
+    offset = now.strftime("%z")
+    return f"{name} (UTC{offset[:3]}:{offset[3:]})"
+
 
 def prompt_window_tokens() -> int:
     """Resolve the window the static prompt catalogs are sized against.
@@ -290,7 +319,8 @@ class ContextBuilder:
         # Keep volatile date and workspace state out of the cached system prompt.
         state_summary = self.memory.to_summary()
         volatile_lines = [
-            f"- current-date-time: {datetime.now(timezone.utc).strftime('%A, %B %d, %Y %H:%M UTC')}"
+            f"- current-date-time: {datetime.now(timezone.utc).strftime('%A, %B %d, %Y %H:%M UTC')}",
+            f"- user-timezone: {user_timezone_label()}",
         ]
         if state_summary and state_summary != "(empty state)":
             volatile_lines.append(state_summary)
