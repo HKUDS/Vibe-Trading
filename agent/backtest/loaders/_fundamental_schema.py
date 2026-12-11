@@ -178,6 +178,10 @@ SEC_CONCEPT_MAP: dict[str, list[str]] = {
 }
 
 
+# The loader blanks a derived value (and a raw field's fallback) whenever its
+# operands were filed in different currencies. Operands are compared on the
+# dates the formula samples them: the row's own date, plus the date ``unit_lag``
+# maps it to when the formula looks back (it must be the lag ``compute`` uses).
 DERIVED_FIELDS: dict[str, DerivedFieldSpec] = {
     "roe": {
         "dependencies": ["net_income", "total_equity"],
@@ -196,6 +200,7 @@ DERIVED_FIELDS: dict[str, DerivedFieldSpec] = {
     # panel, not one row per annual period_end.
     "asset_growth": {
         "dependencies": ["total_assets"],
+        "unit_lag": _lag_365d,
         "compute": lambda data: _safe_divide(
             data["total_assets"].astype("float64"),
             _lag_365d(data["total_assets"].astype("float64")),
@@ -208,6 +213,7 @@ DERIVED_FIELDS: dict[str, DerivedFieldSpec] = {
     # period_end.
     "revenue_growth": {
         "dependencies": ["revenue"],
+        "unit_lag": _lag_365d,
         "compute": lambda data: _safe_divide(
             data["revenue"].astype("float64"),
             _lag_365d(data["revenue"].astype("float64")),
@@ -221,6 +227,7 @@ DERIVED_FIELDS: dict[str, DerivedFieldSpec] = {
     # lag for the same daily-densified-panel reason as asset_growth above.
     "earnings_growth": {
         "dependencies": ["net_income"],
+        "unit_lag": _lag_365d,
         "compute": lambda data: _safe_divide(
             data["net_income"].astype("float64")
             - _lag_365d(data["net_income"].astype("float64")),

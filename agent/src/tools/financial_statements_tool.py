@@ -570,8 +570,7 @@ def _is_additive_unit(unit: Any) -> bool:
         Whether the unit has the currency-code shape, excluding dimensionless,
         share-count, per-share and unknown compound units.
     """
-    return (isinstance(unit, str) and len(unit) == 3
-            and unit.isascii() and unit.isalpha() and unit.isupper())
+    return sec_frames.is_currency_unit(unit)
 
 
 def _synthesize_fiscal_q4(

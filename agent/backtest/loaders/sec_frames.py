@@ -90,6 +90,23 @@ def classify_span(days: int | None) -> str:
     return YTD
 
 
+def is_currency_unit(unit: Any) -> bool:
+    """Return whether a ``companyfacts`` unit key names a currency.
+
+    Currency units are three-letter ISO codes (``USD``, ``EUR``); share counts
+    (``shares``), ratios (``pure``) and per-share figures (``USD/shares``) are
+    not.
+
+    Args:
+        unit: SEC XBRL unit bucket key.
+
+    Returns:
+        Whether the key has the currency-code shape.
+    """
+    return (isinstance(unit, str) and len(unit) == 3
+            and unit.isascii() and unit.isalpha() and unit.isupper())
+
+
 def frame_key(row: dict[str, Any]) -> tuple[Any, Any]:
     """Return the identity of the reporting period a fact row belongs to.
 
