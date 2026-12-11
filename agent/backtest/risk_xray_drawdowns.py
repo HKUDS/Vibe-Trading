@@ -7,6 +7,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from backtest.loaders.base import bar_label
 from src.quantlib.risk import drawdown_distribution_analysis
 
 _EPISODE_LIMIT = 5
@@ -14,7 +15,7 @@ _RECOVERY_RTOL = 1e-12
 
 
 def _label(value: object) -> str | None:
-    return None if value is None else str(value)
+    return None if value is None else bar_label(value)
 
 
 def describe_drawdown_episodes(

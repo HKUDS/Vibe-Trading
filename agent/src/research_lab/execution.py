@@ -143,8 +143,10 @@ def freeze_run(
             calendar = frame.index
         else:
             # Match the engine's union policy: shared zones stay local; mixed
-            # zones are represented as naive UTC instants.
+            # zones are instants on UTC; naive beside aware has no union.
             left, right = calendar.as_unit("ns"), frame.index.as_unit("ns")
+            if (left.tz is None) != (right.tz is None):
+                raise ValueError("source run mixes price snapshots with and without a timezone")
             instants = sorted(set(left.asi8) | set(right.asi8))
             same_zone = (
                 all(groups[code] == groups[wanted[0]] for code in wanted[:index + 1])
@@ -153,6 +155,8 @@ def freeze_run(
             )
             if left.tz is not None and same_zone:
                 calendar = pd.DatetimeIndex(pd.to_datetime(instants, utc=True).tz_convert(left.tz))
+            elif left.tz is not None:
+                calendar = pd.DatetimeIndex(pd.to_datetime(instants, utc=True))
             else:
                 calendar = pd.DatetimeIndex(instants)
         filename = f"frame-{index}.csv"

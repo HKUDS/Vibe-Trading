@@ -35,6 +35,29 @@ _MAX_SYMBOLS = 50
 _DATE_KEYS = ("date", "datetime", "trade_date", "time", "timestamp")
 
 
+def _bar_times(times: list[Any]) -> Any:
+    """Index bar labels so series from different sources join on the instant.
+
+    Intraday labels arrive as ISO strings carrying their exchange's offset;
+    as text, two spellings of one instant would never meet. They become
+    instants on UTC; labels without an offset (session dates) stay as given.
+
+    Args:
+        times: One symbol's bar labels in loader order.
+
+    Returns:
+        A ``DatetimeIndex`` on UTC when every label carries an offset,
+        otherwise ``times`` unchanged.
+    """
+    try:
+        stamps = [pd.Timestamp(value) for value in times]
+    except (TypeError, ValueError):
+        return times
+    if stamps and all(stamp.tzinfo is not None for stamp in stamps):
+        return pd.DatetimeIndex(pd.to_datetime(stamps, utc=True))
+    return times
+
+
 class PortfolioRiskXrayTool(BaseTool):
     """Compute concentration, volatility, drawdown, tail risk, and
     co-movement for a weighted basket of symbols."""
@@ -292,11 +315,20 @@ class PortfolioRiskXrayTool(BaseTool):
             if any(when is None for when in times):
                 series[sym] = pd.Series(prices, name=sym)
             else:
-                series[sym] = pd.Series(prices, index=times, name=sym).sort_index()
+                series[sym] = pd.Series(prices, index=_bar_times(times), name=sym).sort_index()
         if not series:
             raise ValueError("no close prices returned for any requested symbol")
         closes = pd.DataFrame(series)
         observed = pd.DataFrame(
             {sym: pd.Series(1.0, index=values.index) for sym, values in series.items()}
         ).reindex(closes.index)
+        provenance = raw.get("_provenance") if isinstance(raw, Mapping) else None
+        zones = {
+            (provenance or {}).get(sym, {}).get("timezone") for sym in series
+        } if isinstance(provenance, Mapping) else {None}
+        if getattr(closes.index, "tz", None) is not None and len(zones) == 1 and None not in zones:
+            # One exchange clock: report its local labels, not UTC.
+            zone = zones.pop()
+            closes.index = closes.index.tz_convert(zone)
+            observed.index = observed.index.tz_convert(zone)
         return closes, observed.notna()

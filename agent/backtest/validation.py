@@ -24,6 +24,7 @@ from typing import Any, Dict, List
 import numpy as np
 import pandas as pd
 
+from backtest.loaders.base import bar_label
 from backtest.metrics import _DEGENERATE_DISPERSION_ATOL, effective_bars_per_year, period_returns
 from backtest.models import TradeRecord
 
@@ -328,8 +329,8 @@ def walk_forward_analysis(
         windows.append(
             {
                 "window": i + 1,
-                "start": str(win_start.date()) if hasattr(win_start, "date") else str(win_start),
-                "end": str(win_end.date()) if hasattr(win_end, "date") else str(win_end),
+                "start": bar_label(win_start) if getattr(win_start, "tzinfo", None) is not None else str(win_start.date()) if hasattr(win_start, "date") else str(win_start),
+                "end": bar_label(win_end) if getattr(win_end, "tzinfo", None) is not None else str(win_end.date()) if hasattr(win_end, "date") else str(win_end),
                 "return": round(ret, 6),
                 "sharpe": round(sharpe, 4),
                 "max_dd": round(max_dd, 6),

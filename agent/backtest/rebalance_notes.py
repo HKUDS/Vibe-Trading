@@ -26,6 +26,7 @@ from typing import Any, Dict, List
 import numpy as np
 import pandas as pd
 
+from backtest.loaders.base import bar_label
 from backtest.metrics import calc_fill_turnover_series
 from backtest.models import FillRecord
 from backtest.validation import _json_safe
@@ -99,7 +100,8 @@ def compute_rebalance_notes(
             )[:top_n]
             rebalances.append(
                 {
-                    "date": str(date.date()) if hasattr(date, "date") else str(date),
+                    "date": bar_label(date) if getattr(date, "tzinfo", None) is not None
+                    else str(date.date()) if hasattr(date, "date") else str(date),
                     "turnover": turnover,
                     "entries": entries,
                     "exits": exits,

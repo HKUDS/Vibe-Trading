@@ -130,7 +130,26 @@ def test_calendar_reader_legacy_and_metadata_validation():
     assert fixed.index[1].nanosecond == 789
 
 
-@pytest.mark.parametrize("zones", [(None, None), ("America/New_York", "America/New_York"), ("America/New_York", "Asia/Hong_Kong"), (None, "America/New_York")])
+def test_engine_refuses_bars_with_and_without_a_clock(tmp_path):
+    """A naive intraday frame beside an exchange-labelled one has no common clock."""
+    config = {"codes": ["AAPL.US", "MSFT.US"], "source": "local", "interval": "1h", "start_date": "2026-03-07", "end_date": "2026-03-10", "initial_cash": 10000}
+    frames = {
+        code: pd.DataFrame(
+            {"open": 100., "high": 101., "low": 99., "close": 100., "volume": 10000.},
+            index=pd.date_range("2026-03-08 01:00", periods=5, freq="h", tz=zone),
+        )
+        for code, zone in zip(config["codes"], (None, "America/New_York"))
+    }
+
+    class Zero:
+        def generate(self, data_map):
+            return {code: frame["close"] * 0 for code, frame in data_map.items()}
+
+    with pytest.raises(ValueError, match="with and without a timezone"):
+        GlobalEquityEngine(config).run_backtest(config, _AutoLoader(frames, name="local"), Zero(), tmp_path)
+
+
+@pytest.mark.parametrize("zones", [(None, None), ("America/New_York", "America/New_York"), ("America/New_York", "Asia/Hong_Kong")])
 def test_freeze_evaluation_calendar_matches_engine_union(tmp_path, zones):
     root = tmp_path / "baseline"
     (root / "code").mkdir(parents=True)
@@ -254,7 +273,9 @@ def test_equal_offsets_with_distinct_zone_objects_replay_engine_calendar(tmp_pat
     exec(source, namespace)
     GlobalEquityEngine(config).run_backtest(config, _AutoLoader(frames, name="local"), namespace["SignalEngine"](), root)
     original = read_calendar_csv((root / "artifacts/equity.csv").read_bytes())
-    assert original.index.tz is None
+    # Two zone objects that do not compare equal share no wall clock: the
+    # union is the instants on UTC, written with their offset.
+    assert str(original.index.tz) == "UTC"
     _, manifest, calendar, _ = freeze_run(root, tmp_path / "study", use_evaluation_calendar=True)
     assert calendar.equals(original.index)
     replay = trial(tmp_path / "study", "replay", config, manifest)

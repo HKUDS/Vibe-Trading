@@ -245,6 +245,28 @@ def evaluation_start_index(config: Dict[str, Any], dates: pd.DatetimeIndex) -> i
     return start
 
 
+def _with_offset_labels(frame: pd.DataFrame) -> pd.DataFrame:
+    """Return ``frame`` with a tz-aware index written as ISO-8601 with offset.
+
+    An intraday artifact must name the instant each row stands for, so its
+    labels read ``2026-12-10T09:30:00+08:00``: the exchange's wall time and
+    the offset a reader needs to place it in any other zone. Naive (daily)
+    indexes are returned unchanged.
+
+    Args:
+        frame: Frame about to be written as CSV.
+
+    Returns:
+        ``frame`` itself, or a copy whose index holds the ISO strings.
+    """
+    index = frame.index
+    if not isinstance(index, pd.DatetimeIndex) or index.tz is None:
+        return frame
+    labelled = frame.copy()
+    labelled.index = pd.Index([stamp.isoformat() for stamp in index], name=index.name)
+    return labelled
+
+
 def _align(
     data_map: Dict[str, pd.DataFrame],
     signal_map: Dict[str, pd.Series],
@@ -287,8 +309,18 @@ def _align(
         if calendar_groups is not None
         else all(index.tz == common_tz for index in indexes)
     )
+    aware = [index.tz is not None for index in indexes]
+    if any(aware) and not all(aware):
+        raise ValueError(
+            "cannot align bars with and without a timezone: "
+            f"{sorted(c for c, a in zip(codes, aware) if not a)} carry no clock"
+        )
     if same_zone and common_tz is not None:
         dates = pd.DatetimeIndex(pd.to_datetime(merged, utc=True).tz_convert(common_tz))
+    elif common_tz is not None:
+        # Exchanges in different zones share no wall clock; the union is
+        # kept as instants on UTC, offset and all, never as naive labels.
+        dates = pd.DatetimeIndex(pd.to_datetime(merged, utc=True))
     else:
         dates = pd.DatetimeIndex(merged)
 
@@ -2494,7 +2526,7 @@ class BaseEngine(ABC):
 
         # OHLCV per symbol
         for code, df in data_map.items():
-            df.to_csv(out / f"ohlcv_{code}.csv")
+            _with_offset_labels(df).to_csv(out / f"ohlcv_{code}.csv")
 
         # Equity curve. Same cash-seeded returns as calc_metrics, so the ret
         # column compounds back to total_return and agrees with drawdown.
@@ -2511,15 +2543,15 @@ class BaseEngine(ABC):
             "active_ret": port_ret - bench_ret.reindex(dates).fillna(0.0),
         }, index=dates)
         eq_df.index.name = "timestamp"
-        eq_df.to_csv(out / "equity.csv")
+        _with_offset_labels(eq_df).to_csv(out / "equity.csv")
 
         # ``positions.csv`` is execution truth.  Keep optimiser requests in a
         # separate artifact so blocked/rounded/scaled fills remain auditable.
         actual_pos = self._actual_positions_frame(codes)
-        actual_pos.to_csv(out / "positions.csv")
+        _with_offset_labels(actual_pos).to_csv(out / "positions.csv")
         target_out = target_pos.copy()
         target_out.index.name = "timestamp"
-        target_out.to_csv(out / "target_positions.csv")
+        _with_offset_labels(target_out).to_csv(out / "target_positions.csv")
 
         # Trades (compatible format): two rows per round trip, entry then exit.
         # The entry row is the opening fill as executed. A TradeRecord's
