@@ -607,6 +607,97 @@ def test_a_write_lets_a_nonrepeatable_readonly_call_run_again_without_compaction
     assert json.loads(messages[-1]["content"])["version"] == "v2"
 
 
+def _write_then_read_in_one_batch(loop, read: dict, call_id: str) -> list:
+    """Send one provider batch: the bash rewrite, then the identical read."""
+    messages = []
+    loop.tools.process(
+        [SimpleNamespace(name="bash", arguments={"command": "python make_factor.py"}, id="w1"),
+         SimpleNamespace(name="factor_analysis", arguments=read, id=call_id)],
+        _Context(), messages, _Trace(), 9,
+    )
+    return messages
+
+
+def test_a_read_after_a_write_in_the_same_batch_is_not_skipped_as_a_duplicate() -> None:
+    """Planning the read before the write ran skipped it as already done (#2529)."""
+    registry = _ReadAndWriteRegistry()
+    loop = _loop(registry)
+    read = {"factor_csv": "factor.csv"}
+    loop.tools.process([SimpleNamespace(name="factor_analysis", arguments=read, id="f1")], _Context(), [], _Trace(), 1)
+
+    messages = _write_then_read_in_one_batch(loop, read, "f2")
+
+    assert [m["tool_call_id"] for m in messages] == ["w1", "f2"]
+    assert json.loads(messages[-1]["content"]) == {"status": "ok", "version": "v2"}
+    assert registry.execute_calls == 3
+
+
+def test_a_read_after_a_write_in_the_same_batch_is_not_replayed_from_before_it() -> None:
+    """A replay-ready read in the batch must not restore the pre-write result (#2529)."""
+    registry = _ReadAndWriteRegistry()
+    loop = _loop(registry)
+    read = {"factor_csv": "factor.csv"}
+    loop.tools.process([SimpleNamespace(name="factor_analysis", arguments=read, id="f1")], _Context(), [], _Trace(), 1)
+    loop.replay._unblock_lost_readonly_results([], {loop.replay._identical_call_key("factor_analysis", read)})
+
+    messages = _write_then_read_in_one_batch(loop, read, "f2")
+
+    assert [m["tool_call_id"] for m in messages] == ["w1", "f2"]
+    assert json.loads(messages[-1]["content"]) == {"status": "ok", "version": "v2"}
+
+
+class _MissingUntilWrittenRegistry(_ReadAndWriteRegistry):
+    """factor_analysis fails until bash creates its input."""
+
+    def __init__(self, *, write_succeeds=True):
+        super().__init__()
+        self.write_succeeds = write_succeeds
+
+    def execute(self, name, args):
+        self.execute_calls += 1
+        if name == "bash":
+            if not self.write_succeeds:
+                return '{"status":"error","error":"exit 1"}'
+            self.version = "v2"
+            return '{"status":"ok"}'
+        if self.version == "v1":
+            return '{"status":"error","error":"factor.csv not found"}'
+        return '{"status":"ok","version":"v2"}'
+
+
+def test_a_blocked_read_runs_after_a_write_in_the_same_batch_creates_its_input() -> None:
+    """The failure block lifted by a successful write applies to the rest of its batch (#2529)."""
+    registry = _MissingUntilWrittenRegistry()
+    loop = _loop(registry)
+    read = {"factor_csv": "factor.csv"}
+    for index in range(2):
+        loop.tools.process(
+            [SimpleNamespace(name="factor_analysis", arguments=read, id=f"e{index}")], _Context(), [], _Trace(), 1 + index,
+        )
+
+    messages = _write_then_read_in_one_batch(loop, read, "f3")
+
+    assert [m["tool_call_id"] for m in messages] == ["w1", "f3"]
+    assert json.loads(messages[-1]["content"]) == {"status": "ok", "version": "v2"}
+
+
+def test_a_failed_write_in_the_batch_keeps_the_failure_block_and_call_order() -> None:
+    """Control: a write that failed changed nothing, so the block stays (#2529)."""
+    registry = _MissingUntilWrittenRegistry(write_succeeds=False)
+    loop = _loop(registry)
+    read = {"factor_csv": "factor.csv"}
+    for index in range(2):
+        loop.tools.process(
+            [SimpleNamespace(name="factor_analysis", arguments=read, id=f"e{index}")], _Context(), [], _Trace(), 1 + index,
+        )
+
+    messages = _write_then_read_in_one_batch(loop, read, "f3")
+
+    assert [m["tool_call_id"] for m in messages] == ["w1", "f3"]
+    assert json.loads(messages[-1]["content"])["skipped"] is True
+    assert registry.execute_calls == 3
+
+
 def test_compaction_restores_the_latest_read_when_an_older_result_survives() -> None:
     """A small pre-write result must not hide loss of the larger post-write read."""
     registry = _ReadAndWriteRegistry()

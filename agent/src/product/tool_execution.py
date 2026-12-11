@@ -166,16 +166,16 @@ class ToolExecution:
                     focus_topic = focus or focus_topic
             return compact_requested, focus_topic
 
-        # Do not pull an implicit prerequisite ahead of a prior mutation.
-        for index, tc in enumerate(tool_calls):
-            if self._identity_dependency_query(tc) is not None and any(
-                not self.replay._is_tool_readonly(previous.name) for previous in tool_calls[:index]
-            ):
+        # A mutation can change what any later call would read, so the calls after
+        # it are planned (replay, duplicate and failure checks, identity
+        # prerequisites) only once it has run. Reads before it still run together.
+        for index, tc in enumerate(tool_calls[:-1]):
+            if not self.replay._is_tool_readonly(tc.name):
                 compact_a, focus_a = self.process(
-                    tool_calls[:index], context, messages, trace, iteration,
+                    tool_calls[:index + 1], context, messages, trace, iteration,
                 )
                 compact_b, focus_b = self.process(
-                    tool_calls[index:], context, messages, trace, iteration,
+                    tool_calls[index + 1:], context, messages, trace, iteration,
                 )
                 return compact_a or compact_b, focus_b or focus_a
 
@@ -244,14 +244,8 @@ class ToolExecution:
                         "reason": "This exact call already failed repeatedly in this run. Change strategy or ask the user for help.",
                     }
                 )
-                self.delivery.deliver_blocked_call(
-                    tc,
-                    failed_result,
-                    context,
-                    messages,
-                    trace,
-                    iteration,
-                )
+                # Delivered in call order with the rest of the plan.
+                execution_plan.append((tc, failed_result))
                 continue
             if (
                 self.env.identity is not None and tc.name == "search_symbol"
