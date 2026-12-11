@@ -123,16 +123,18 @@ def _microcompact(
         return []
     newly_cleared = []
     for msg in tool_msgs[:-KEEP_RECENT]:
-        if target_tokens is not None and measure is not None and measure(messages) <= target_tokens:
-            break
         if preserve_tool_call_ids and msg.get("tool_call_id") in preserve_tool_call_ids:
             continue
         content = msg.get("content", "")
         # Re-clearing would replace the original payload size with the marker size.
-        if isinstance(content, str) and len(content) > 100 and not _is_cleared(content):
-            msg["content"] = _cleared_text(len(content))
-            if msg.get("name"):
-                newly_cleared.append(msg["name"])
+        if not isinstance(content, str) or len(content) <= 100 or _is_cleared(content):
+            continue
+        # Only a replacement changes the size, so measure right before one.
+        if target_tokens is not None and measure is not None and measure(messages) <= target_tokens:
+            break
+        msg["content"] = _cleared_text(len(content))
+        if msg.get("name"):
+            newly_cleared.append(msg["name"])
     surviving = {m.get("name") for m in tool_msgs if not _is_cleared(m.get("content"))}
     return sorted(set(newly_cleared) - surviving)
 

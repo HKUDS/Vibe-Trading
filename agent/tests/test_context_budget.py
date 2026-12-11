@@ -407,6 +407,32 @@ def test_layer_one_clears_oldest_results_only_until_the_prompt_fits() -> None:
     assert sum(_is_cleared(m["content"]) for m in messages[1:]) == 10 - KEEP_RECENT
 
 
+def test_layer_one_measures_only_before_a_replacement() -> None:
+    """Already-cleared, short and leased results cannot shrink, so they cost no estimate (#2559)."""
+    from src.session.compaction_ops import _cleared_text, _is_cleared, _microcompact
+
+    messages = [{"role": "system", "content": "s"}]
+    for i in range(40):
+        messages.append({"role": "tool", "name": f"old{i}", "tool_call_id": f"o{i}", "content": _cleared_text(9_000)})
+    messages.append({"role": "tool", "name": "short", "tool_call_id": "s0", "content": "tiny"})
+    messages.append({"role": "tool", "name": "leased", "tool_call_id": "keep", "content": "k" * 4_000})
+    for i in range(8):
+        messages.append({"role": "tool", "name": f"t{i}", "tool_call_id": f"c{i}", "content": "x" * 4_000})
+    target = estimate_tokens(messages) - 2_500
+    calls = []
+
+    def measure(msgs: list) -> int:
+        calls.append(1)
+        return estimate_tokens(msgs)
+
+    _microcompact(messages, target_tokens=target, measure=measure, preserve_tool_call_ids={"keep"})
+
+    newly = [m["name"] for m in messages[41:] if _is_cleared(m["content"])]
+    assert newly == ["t0", "t1", "t2"]
+    assert len(calls) == len(newly) + 1  # one per replacement plus the check that stopped
+    assert messages[41]["content"] == "tiny" and messages[42]["content"] == "k" * 4_000
+
+
 def test_a_window_too_small_for_the_summary_tail_does_not_resummarise_every_turn(tmp_path, monkeypatch) -> None:
     """80K window: static ~48K + the ~20K tail a summary keeps is over the 64K
     line, so without the regrowth rule every iteration paid for a summary."""
