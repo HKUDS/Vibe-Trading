@@ -4,16 +4,24 @@
 - AAPL coverage uses the primary documents for four cutoff-eligible 10-Qs and one 10-K. For long filings, the pack retains the financial statements and MD&A, covering Part I Items 1 and 2 for 10-Qs and Items 7 and 8 for 10-Ks. SEC date-only records become available at the following midnight in New York. The pack excludes consolidated financial statement series, current fundamentals and current profiles because those interfaces do not provide point-in-time values.
 - SPY is a benchmark ETF with price coverage. BTC-USDT and ETH-USDT have UTC daily and hourly spot bars in their registered windows. The pack excludes funding and open interest because the frozen spot tools lack the corresponding timestamped histories. Historical vendor revision logs for the bars were unavailable.
 
-## SEC and news tool alignment
+## Tool alignment
 
-| Experiment | Frozen Classic task | Desk node or seat | `get_sec_filings` | `get_stock_news` |
+These are the direct model tools for the built-in templates and full evidence pack, subject to the caller's deny policy. Classic uses its effective preset whitelist plus the explicit SEC and news grants in `tasks.yaml`. Desk uses the role or seat's declared needs and the handlers bound to the case cutoff.
+
+| Experiment | Frozen Classic task | Direct Classic tools | Desk node or seat | Direct Desk tools |
 | --- | --- | --- | --- | --- |
-| Equity research | `task-stock` | `stock` | Frozen index and primary text | Unavailable |
-| Investment committee | `task-bull` | `bull_bear_debate` / `bull` | Frozen index and primary text | Offline refusal |
-| Investment committee | `task-bear` | `bull_bear_debate` / `bear` | Frozen index and primary text | Offline refusal |
-| Equity research and investment committee | Other tasks | Other nodes | Unavailable as a direct tool | Unavailable |
-| Crypto research | All tasks | All nodes | Unavailable | Unavailable |
+| Equity research | `task-macro`, `task-sector` | `write_file`, `get_market_data`, `search_symbol` | `macro`, `sector` | `get_market_data` |
+| Equity research | `task-stock` | `write_file`, `get_market_data`, `search_symbol`, `get_sec_filings` | `stock` | `get_market_data`, `get_sec_filings` |
+| Equity research | `task-aggregate` | `write_file` | `report` | None |
+| Investment committee | `task-bull`, `task-bear` | `write_file`, `get_market_data`, `search_symbol`, `get_sec_filings`, `get_stock_news` | `bull_bear_debate` (both seats) | `get_market_data`, `get_sec_filings`, `get_stock_news` |
+| Investment committee | `task-risk`, `task-decision` | `write_file`, `get_market_data`, `search_symbol` | `independent_review`, `chair_decision` | `get_market_data` |
+| Crypto research | `task-onchain` | `write_file`, `get_market_data`, `search_symbol` | `onchain_analyst` | `get_market_data` |
+| Crypto research | `task-defi` | `write_file` | `defi_analyst` | None |
+| Crypto research | `task-sentiment` | `write_file`, `get_market_data`, `search_symbol` | `crypto_sentiment_analyst` | None |
+| Crypto research | `task-alpha` | `write_file` | `alpha_synthesizer` | `get_market_data` |
 
-The table covers direct SEC and news tool calls. Both arms use the same evidence pack. Desk controls other research tools through each role's data requirements, and Classic uses each task's effective preset whitelist for other replay tools. Classic records the complete tool list for each worker attempt in `worker_frozen_tools` events in the run's `events.jsonl`.
+Classic's `write_file` writes to its local workspace and its `search_symbol` replays recorded responses. The effective tools for each Classic worker attempt appear in the run's `worker_frozen_tools` events.
+
+Historical Desk collect currently uses injected callbacks. It publishes the frozen close and prior-close facts and eligible SEC index entries. Roles can page through full bars and SEC text with the direct tools above. Those tool replies carry no new Desk ledger citation IDs. Publishing and citing the full coverage through collect requires historical planner support in the Desk runtime.
 
 The Classic replay grants in `tasks.yaml` form part of the case binding. Experiment records created with an earlier task plan require a new run ID and snapshots bound to the updated plan.

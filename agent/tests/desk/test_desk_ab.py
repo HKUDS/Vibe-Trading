@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
 import random
 import re
+import socket
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -432,7 +435,7 @@ def test_real_entrypoints_send_the_same_first_question_bytes(tmp_path, monkeypat
     from evals.desk_ab.run_arms import _run
     from src.config.accessor import reset_env_config
     from src.desk import model_client
-    from src.kernel.contracts import LLMResponse
+    from src.kernel.contracts import LLMResponse, ToolCallRequest
     from src.providers.settings import resolve_config
     from src.swarm import node, runtime
 
@@ -451,6 +454,7 @@ def test_real_entrypoints_send_the_same_first_question_bytes(tmp_path, monkeypat
     prompt = report_instruction(case)
     observed = {"swarm": [], "desk": []}
     classic_schemas = []
+    desk_filings = []
     judged = []
     usage = {"input_tokens": 31, "output_tokens": 19, "total_tokens": 50}
 
@@ -469,8 +473,16 @@ def test_real_entrypoints_send_the_same_first_question_bytes(tmp_path, monkeypat
             pass
 
     class DeskTransport:
-        def chat(self, messages, **kwargs):
+        def chat(self, messages, *, tools):
             content = user(messages, "desk")
+            assert "in the launch language (en)" in messages[0]["content"]
+            if any(entry["function"]["name"] == "get_sec_filings" for entry in tools):
+                if len(messages) == 2:
+                    return LLMResponse(tool_calls=[
+                        ToolCallRequest("frozen-filing", "get_sec_filings", {"ticker": "AAPL", "form": "10-K"}),
+                    ], usage_metadata=usage)
+                if messages[-1]["role"] == "tool":
+                    desk_filings.append(json.loads(messages[-1]["content"]))
             ports = re.findall(r"(\w+) \(", content.split("## Output ports\n", 1)[1].split("\n", 1)[0])
             outputs = {key: {"text": _report("desk", envelope), "evidence_ids": ["AAPL.US.close"]} for key in ports}
             return LLMResponse(content=json.dumps({"outputs": outputs}), usage_metadata=usage)
@@ -505,6 +517,8 @@ def test_real_entrypoints_send_the_same_first_question_bytes(tmp_path, monkeypat
     assert observed["swarm"] and observed["desk"]
     assert set(observed["swarm"] + observed["desk"]) == {prompt.encode("utf-8")}
     assert case["question"].encode("utf-8") in observed["swarm"][0]
+    filing, = desk_filings
+    assert filing == tool_result(envelope, "get_sec_filings", {"ticker": "AAPL", "form": "10-K"})
     recorded = {
         event.task_id: tuple(event.data["tools"])
         for run in experiment.store.list_runs() for event in experiment.store.read_events(run.id)
@@ -519,6 +533,117 @@ def test_real_entrypoints_send_the_same_first_question_bytes(tmp_path, monkeypat
     assert [row["job"] for row in state["usage"][-2:]] == list(JUDGES)
     assert [row["tokens"] for row in state["usage"][-2:]] == [50, 50]
     assert (tmp_path / "judge_scores.json").is_file()
+
+
+@pytest.mark.parametrize("case", load_plan()[0], ids=lambda case: case["id"])
+def test_recorded_pack_desk_role_replay(case, tmp_path, monkeypatch):
+    """Run the Desk arm with a mock provider and read every page from its frozen role capability."""
+    from evals.desk_ab import live
+    from evals.desk_ab.recompute import report_instruction
+    from evals.desk_ab.run_arms import UsageMeter
+    from src.config.accessor import reset_env_config
+    from src.desk import model_client
+    from src.kernel.contracts import LLMResponse
+    from src.providers.settings import ModelOptions, ProviderConfig
+
+    archive = os.environ.get("DESK_AB_REPLAY_PACK")
+    if not archive:
+        pytest.skip("Set DESK_AB_REPLAY_PACK to the recorded experiment directory")
+    monkeypatch.delenv("VIBE_TRADING_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+
+    def forbid_network(*args, **kwargs):
+        pytest.fail("The offline Desk arm attempted network I/O")
+
+    monkeypatch.setattr(socket, "getaddrinfo", forbid_network)
+    for method in ("connect", "connect_ex", "sendto"):
+        monkeypatch.setattr(socket.socket, method, forbid_network)
+
+    snapshot = read_snapshot(Path(archive), case)
+    usage = {"input_tokens": 31, "output_tokens": 19, "total_tokens": 50}
+    prompt = report_instruction(case)
+    config = ProviderConfig(
+        provider="custom", model="deepseek-v4-1-flash-261017", backend="openai_compatible",
+        base_url="https://desk.invalid/v1", options=ModelOptions(),
+    )
+    monkeypatch.setenv("LANGCHAIN_PROVIDER", config.provider)
+    monkeypatch.setenv("LANGCHAIN_MODEL_NAME", config.model)
+    monkeypatch.setattr(live, "resolve_config", lambda: config)
+    reset_env_config()
+    observed_outputs = []
+
+    class DeskTransport:
+        def __init__(self, *, snapshot, policy):
+            self.max_output = snapshot.options.langchain_max_tokens
+
+        def chat(self, messages, *, tools):
+            system, first, *_ = messages
+            assert "in the launch language (en)" in system["content"]
+            assert first["content"].startswith(prompt + "\n\n")
+            observed_outputs.append(self.max_output)
+            body = first["content"]
+            if "## Debate\n" in body:
+                response = {"claims": []} if ", round 1" in body else {"rebuttals": []}
+            else:
+                port_list = body.split("## Output ports\n", 1)[1].split("\n", 1)[0]
+                response = {"outputs": {
+                    name: {"text": "The frozen evidence was reviewed.", "evidence_ids": []}
+                    for name in re.findall(r"(\w+) \(", port_list)
+                }}
+            return LLMResponse(content=json.dumps(response), usage_metadata=usage)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(model_client, "ChatLLM", DeskTransport)
+    run_desk = live.run_desk
+    clients = []
+
+    def observe_launch(*args, **kwargs):
+        clients.append(kwargs["model_client"])
+        return run_desk(*args, **kwargs)
+
+    monkeypatch.setattr(live, "run_desk", observe_launch)
+    experiment = live.LiveExperiment(tmp_path, {"desk": 3_000_000})
+    state = {
+        "status": "running", "usage": [], "identity": experiment.identity,
+        "wave_limits": {str(case["wave"]): 3_000_000},
+    }
+    meter = UsageMeter(tmp_path / "state.json", state, f"{case['id']}/desk", case["wave"])
+    assert "The frozen evidence was reviewed." in experiment.run_arm("desk", snapshot, prompt, meter)
+    assert state["usage"][0]["tokens"] == len(observed_outputs) * usage["total_tokens"]
+    client, = clients
+    report_limit = client._call_budgets["report"].output_tokens
+    assert client._output_limit(report_limit) in observed_outputs
+    cutoff = datetime.fromisoformat(case["cutoff"])
+
+    def pages(name, args, paging_key):
+        offset = 0
+        while offset is not None:
+            page = json.loads(client._execute_replay(cutoff, name, {**args, "offset": offset}))
+            yield page
+            next_offset = page[paging_key]["next_offset"]
+            assert next_offset is None or next_offset > offset
+            offset = next_offset
+
+    book = snapshot["evidence"]
+    for symbol, intervals in book["prices"].items():
+        assert {interval: len(entry["rows"]) for interval, entry in intervals.items()} == (
+            {"1D": 365, "1H": 720} if case["family"] == "crypto_research" else {"1D": 251}
+        )
+        for interval, entry in intervals.items():
+            args = {"codes": [symbol], "interval": interval, "max_rows": 0,
+                    "start_date": entry["start_date"], "end_date": entry["end_date"]}
+            assert [row for page in pages("get_market_data", args, "_paging") for row in page[symbol]] == entry["rows"]
+    for symbol, forms in book["filings"].items():
+        assert sum(len(entry["documents"]) for entry in forms.values()) == 5
+        for entry in forms.values():
+            for accession, document in entry["documents"].items():
+                for item, excerpts in document["sections"].items():
+                    args = {"ticker": symbol, "accession_number": accession, **({"item": item} if item else {})}
+                    assert [excerpt for page in pages("get_sec_filings", args, "paging")
+                            for excerpt in page["data"]["excerpts"]] == excerpts
 
 
 @pytest.fixture

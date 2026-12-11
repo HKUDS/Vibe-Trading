@@ -16,7 +16,7 @@ from src.config.accessor import get_env_config
 from src.desk.contracts import DEFAULT_BUDGET_PROFILE, EvidenceKind, EvidenceRecord, NodeKind
 from src.desk.definitions import load_definition
 from src.desk.ledger import evidence_content_hash
-from src.desk.model_client import ProviderModelClient
+from src.desk.model_client import FrozenReplayTools, ProviderModelClient
 from src.desk.runner import run_desk
 from src.product.tool_policy import ToolPolicy
 from src.providers.chat import ChatLLM
@@ -184,10 +184,28 @@ class _ReplayTool(BaseTool):
                 self.description = tool_result(snapshot, self.name, {})["error"]
 
     def execute(self, **kwargs):
-        # The worker kernel injects its workspace run_dir for all tool requests.
+        """Run a Classic replay call through the shared snapshot handler.
+
+        Args:
+            **kwargs: Tool arguments, optionally with the Classic workspace.
+
+        Returns:
+            JSON containing frozen results or a replay error.
+        """
         kwargs.pop("run_dir", None)
+        return self.replay(kwargs)
+
+    def replay(self, arguments: dict) -> str:
+        """Query only the bound evidence pack.
+
+        Args:
+            arguments: Policy-checked arguments for this tool.
+
+        Returns:
+            JSON containing frozen results or a replay error.
+        """
         try:
-            return _json(tool_result(self.snapshot, self.name, kwargs))
+            return _json(tool_result(self.snapshot, self.name, arguments))
         except KeyError as exc:
             return _json({"status": "error", "error": str(exc)})
 
@@ -213,8 +231,8 @@ def _replay_tools(snapshot, policy):
 
 
 def _desk_registries(replay, policy):
-    # Desk admits research by exact built-in class. Only the separate model
-    # registry is used for tool execution in this experiment.
+    # The runner admits needs by built-in class. The model registry supplies
+    # the frozen schemas, including the pack's pagination parameters.
     capabilities, registry = ToolRegistry(policy=policy), ToolRegistry(policy=policy)
     for original in _research_tools(policy):
         if original.name in replay:
@@ -248,13 +266,17 @@ def _grounding(snapshot):
 
 
 class _DeskClient(ProviderModelClient):
-    def __init__(self, registry, config, prompt, account):
-        super().__init__(registry, snapshot=config)
+    def __init__(self, registry, config, prompt, account, *, frozen_replay: FrozenReplayTools):
+        super().__init__(registry, snapshot=config, frozen_replay=frozen_replay)
         self.prompt = prompt
         self.account = account
 
+    def _messages(self, request):
+        # Count the same shared first input in admission estimates and on the wire.
+        return super()._messages(replace(request, prompt=f"{self.prompt}\n\n{request.prompt}"))
+
     def complete(self, request, *, deadline=None, max_output=None, submit=None, check_cancel=None):
-        """Add the shared first input and observe each completed provider response.
+        """Observe each completed provider response after Desk settles it.
 
         Args:
             request: Desk model invocation with graph inputs.
@@ -285,8 +307,7 @@ class _DeskClient(ProviderModelClient):
                     self.account.record(raw_usage[0])
 
         return super().complete(
-            replace(request, prompt=f"{self.prompt}\n\n{request.prompt}"),
-            deadline=deadline, max_output=max_output, submit=measured_submit, check_cancel=check_cancel,
+            request, deadline=deadline, max_output=max_output, submit=measured_submit, check_cancel=check_cancel,
         )
 
 
@@ -392,18 +413,23 @@ class LiveExperiment:
             def cancel():
                 self.classic.cancel_run(run.id)
         else:
-            definition = replace(load_definition(f"builtin/{case['preset']}"), as_of=_time(case["cutoff"]))
+            cutoff = _time(case["cutoff"])
+            definition = replace(load_definition(f"builtin/{case['preset']}"), as_of=cutoff)
             override = definition.budget_override
             desk_cap = override.tokens if override and override.tokens is not None else DEFAULT_BUDGET_PROFILE.run.tokens
             if desk_cap is None or desk_cap > self.reservations[arm]:
                 raise ValueError("Desk definition token budget is greater than its experiment reservation")
             capabilities, registry = _desk_registries(replay, self.policy)
+            frozen_replay = FrozenReplayTools(
+                as_of=cutoff, handlers={name: tool.replay for name, tool in replay.items()},
+            )
             account = _RunAccount(meter, self.reservations[arm], self.identity, self.rates)
             run = run_desk(
                 definition, variables=case["variables"], store=self.store, registry=capabilities,
+                # The current historical runner requires both injected collectors.
                 initial_fetch=_desk_fetch(snapshot, definition), refetch_fetch=lambda request, tools: (),
-                model_client=_DeskClient(registry, self.config, prompt, account),
-                preset_name=case["preset"], preview=False, background=True,
+                model_client=_DeskClient(registry, self.config, prompt, account, frozen_replay=frozen_replay),
+                preset_name=case["preset"], language="en", preview=False, background=True,
             )
             def cancel():
                 cancel_indexed_run(run.id)
