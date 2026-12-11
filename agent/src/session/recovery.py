@@ -6,7 +6,7 @@ import logging
 from collections.abc import Callable
 from typing import Optional
 
-from src.session.models import AttemptStatus, Message
+from src.session.models import Attempt, AttemptStatus, Message
 from src.session.pending_inputs import PENDING_INPUTS_FILENAME, PendingInputQueue
 from src.session.runtime import SessionRuntime
 from src.session.search import SessionSearchIndex
@@ -76,24 +76,23 @@ def recover_pending_inputs(store: SessionStore, pending_inputs: PendingInputQueu
     for path in sorted(store.base_dir.glob(f"*/{PENDING_INPUTS_FILENAME}")):
         session_id = path.parent.name
 
-        def turn_prompt(turn_id: str, session_id: str = session_id) -> Optional[str]:
-            """Look up the prompt of a persisted attempt.
+        def turn_attempt(turn_id: str, session_id: str = session_id) -> Optional[Attempt]:
+            """Look up a persisted attempt.
 
             Args:
                 turn_id: Turn ID used as the attempt ID.
                 session_id: Session owning the attempt, bound to the current queue by default.
 
             Returns:
-                The stored prompt, or None if the attempt is unavailable.
+                The stored attempt, or None if it is unavailable.
             """
-            attempt = store.get_attempt(session_id, turn_id)
-            return attempt.prompt if attempt is not None else None
+            return store.get_attempt(session_id, turn_id)
 
         try:
             pending_inputs.reconcile(
                 session_id,
                 store.thread_log(session_id).read(),
-                turn_prompt=turn_prompt,
+                turn_attempt=turn_attempt,
             )
         except OSError as exc:
             logger.warning("Could not reconcile pending inputs of %s: %s", session_id, exc)

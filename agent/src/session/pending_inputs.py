@@ -267,15 +267,15 @@ class PendingInputQueue:
         session_id: str,
         thread_items: Iterable[Any],
         *,
-        turn_prompt: Callable[[str], Optional[str]],
+        turn_attempt: Callable[[str], Optional[Any]],
     ) -> List[PendingInput]:
         """Settle claims a previous process left behind.
 
         Args:
             session_id: Session ID.
             thread_items: The session's thread items used as evidence of delivery.
-            turn_prompt: Callable mapping a turn ID to its attempt's prompt, or None if no attempt
-                exists.
+            turn_attempt: Callable mapping a turn ID to its persisted attempt (with ``prompt`` and
+                ``queued_input_id``), or None if no attempt exists.
 
         Returns:
             The inputs found delivered and removed. Undelivered claims are released.
@@ -290,7 +290,7 @@ class PendingInputQueue:
             for item in items:
                 if item.claimed_by is None:
                     kept.append(item)
-                elif _was_delivered(item, thread_items, turn_prompt):
+                elif _was_delivered(item, thread_items, turn_attempt):
                     delivered.append(item)
                 else:
                     kept.append(item.unclaimed())
@@ -335,18 +335,45 @@ class PendingInputQueue:
 def _was_delivered(
     item: PendingInput,
     thread_items: List[Any],
-    turn_prompt: Callable[[str], Optional[str]],
+    turn_attempt: Callable[[str], Optional[Any]],
 ) -> bool:
+    """Decide from persisted receipts whether a claimed input reached the conversation.
+
+    A receipt that names a queue ID proves delivery only of that ID. Text is
+    compared only for receipts written before IDs were recorded.
+
+    Args:
+        item: The claimed input.
+        thread_items: The session's committed thread items.
+        turn_attempt: Callable mapping a turn ID to its persisted attempt, or None.
+
+    Returns:
+        True when a receipt shows the input was written into its claiming turn.
+    """
     after = item.claimed_after_seq if item.claimed_after_seq is not None else 0
     for thread_item in thread_items:
         if (
-            thread_item.type == "user"
-            and thread_item.turn_id == item.claimed_by
-            and thread_item.seq > after
-            and thread_item.get("content") == item.content
+            thread_item.type != "user"
+            or thread_item.turn_id != item.claimed_by
+            or thread_item.seq <= after
         ):
+            continue
+        input_id = thread_item.get("input_id")
+        if isinstance(input_id, str) and input_id:
+            if input_id == item.input_id:
+                return True
+        elif thread_item.get("content") == item.content:
             return True
-    return turn_prompt(item.claimed_by) == item.content
+    # A mid-turn claim (after_seq > 0) belongs to a turn started by another
+    # prompt, so that turn's attempt is no receipt for it.
+    if after > 0:
+        return False
+    attempt = turn_attempt(item.claimed_by)
+    if attempt is None:
+        return False
+    if attempt.queued_input_id:
+        return attempt.queued_input_id == item.input_id
+    return attempt.prompt == item.content
 
 
 class QueuedInputDelivery:

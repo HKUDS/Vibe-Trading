@@ -461,6 +461,76 @@ def test_restart_keeps_a_waiting_input_and_settles_an_interrupted_delivery(tmp_p
     assert last.count({"role": "user", "content": "delivered before the crash"}) == 1
 
 
+def test_restart_keeps_a_claimed_input_that_repeats_the_turn_prompt(tmp_path, monkeypatch):
+    """The turn's own prompt is no receipt for a follow-up with the same text (#2536)."""
+    def during(kwargs):
+        if kwargs["key"] == "us":
+            harness.send_from_turn("Check US")
+            harness.send_from_turn("Check US")
+
+    def policy(llm, messages, on_text):
+        del on_text
+        if len(llm.requests) == 1:
+            return _response(calls=(_call("c-us", "lookup", key="us"),))
+        return _response(content="done")
+
+    harness = _Harness(tmp_path, monkeypatch, policy, during=during)
+    from src.session.runtime import TurnRecorder
+
+    def die_before_the_write(self, message, *, content, input_id=None):
+        raise _ProcessDied()
+
+    # The head is claimed by the running turn; the process dies before its
+    # user item is written.
+    monkeypatch.setattr(TurnRecorder, "user", die_before_the_write)
+
+    async def doomed() -> None:
+        harness.loop = asyncio.get_running_loop()
+        await harness.service.send_message(harness.sid, "Check US")
+        with pytest.raises(_ProcessDied):
+            await harness.service._active_tasks[harness.sid]
+
+    asyncio.run(doomed())
+    before = harness.service.list_pending_inputs(harness.sid)
+    assert [p["status"] for p in before] == ["delivering", "queued"]
+
+    restarted = harness.restart()
+    assert [(p["input_id"], p["status"]) for p in restarted.list_pending_inputs(harness.sid)] == [
+        (p["input_id"], "queued") for p in before
+    ]
+    assert [content for _, content in harness.users()] == ["Check US"]
+
+
+def test_reconcile_trusts_a_receipt_only_for_the_id_it_names(tmp_path):
+    """An explicit receipt ID must match; text is the fallback only for ID-less receipts."""
+    from src.session.models import Attempt
+    from src.session.thread_schema import ThreadItem
+
+    queue = PendingInputQueue(lambda sid: tmp_path / f"{sid}.json")
+    mid_turn = queue.add("s", "same text", queued_during="t1", include_shell_tools=False)
+    queue.claim_next("s", "t1", after_seq=2)
+    other_receipt = [ThreadItem(seq=3, ts=0.0, turn_id="t1", type="user",
+                                data={"content": "same text", "input_id": "someoneelse"})]
+    assert queue.reconcile("s", other_receipt, turn_attempt=lambda _turn: None) == []
+    assert [item.claimed_by for item in queue.list("s")] == [None]
+
+    queue.claim_next("s", "t1", after_seq=2)
+    legacy_receipt = [ThreadItem(seq=3, ts=0.0, turn_id="t1", type="user", data={"content": "same text"})]
+    assert [item.input_id for item in queue.reconcile("s", legacy_receipt, turn_attempt=lambda _turn: None)] == [
+        mid_turn.input_id
+    ]
+
+    standalone = queue.add("s", "same text", queued_during=None, include_shell_tools=False)
+    queue.claim_next("s", "t2", after_seq=0)
+    foreign = Attempt(session_id="s", prompt="same text", queued_input_id="someoneelse")
+    assert queue.reconcile("s", [], turn_attempt=lambda _turn: foreign) == []
+    queue.claim_next("s", "t2", after_seq=0)
+    own = Attempt(session_id="s", prompt="same text", queued_input_id=standalone.input_id)
+    assert [item.input_id for item in queue.reconcile("s", [], turn_attempt=lambda _turn: own)] == [
+        standalone.input_id
+    ]
+
+
 # ---------------------------------------------------------------------------
 # HTTP
 # ---------------------------------------------------------------------------
