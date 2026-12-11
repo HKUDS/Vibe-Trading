@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import Future, wait
 from contextvars import Context, copy_context
 from dataclasses import asdict, dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from math import inf
 from threading import Event, Lock, Thread
@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, TypeVar
 from uuid import uuid4
 
 from src.config.accessor import get_env_config
+from src.config.limits import TOOL_RESULT_LIMIT, truncate_tool_result
 from src.kernel.contracts import LLMResponse
 from src.product.usage import _normalize_llm_usage
 from src.providers.llm import uses_responses_api
@@ -34,6 +35,7 @@ from src.swarm.store import SwarmStore
 from src.swarm.task_store import topological_layers
 
 from .budget import BudgetPool
+from .compute import _Computation, _check_backtest_claims, _execute as _execute_compute, _local as _compute_path
 from .contracts import (
     DEFAULT_BUDGET_PROFILE,
     DEFAULT_DEBATE_ROUNDS,
@@ -43,6 +45,7 @@ from .contracts import (
     Claim,
     DataRequirement,
     DebateOutcome,
+    DebateSide,
     DebateSpeech,
     DeskDefinition,
     DeskNode,
@@ -62,8 +65,11 @@ from .contracts import (
 from .debate import run_debate
 from .definitions import load_role_card
 from .ledger import FileEvidenceLedger, _atomic_write_json, _digest, _json_value, evidence_content_hash
-from .model_client import ProviderModelClient
-from .nodes import CitedText, ModelClient, ModelRequest, ModelResponse, build_prompt, model_tools, research_tools
+from .model_client import _RESEARCH_WORKSPACE_ARGS, ProviderModelClient
+from .nodes import (
+    COMPUTE_TOOLS, CitedText, ModelClient, ModelRequest, ModelResponse, ToolRefetchRequest, build_prompt, model_tools,
+    research_tools,
+)
 from .refetch import DEFAULT_REFETCH_LIMITS, RefetchController, RefetchLimits
 
 if TYPE_CHECKING:
@@ -76,6 +82,7 @@ RefetchFetcher = Callable[[RefetchRequest, frozenset[str]], tuple[EvidenceRecord
 _T = TypeVar("_T")
 _LOG = logging.getLogger(__name__)
 _POLL_SECONDS = 0.1
+_CALCULATION_FILES = {"metrics_json": "metrics.json", "compute_script": "compute.py"}
 
 
 class _Cancelled(Exception):
@@ -86,6 +93,35 @@ class _BudgetExhausted(Exception):
     pass
 
 
+class _ToolRefetchController(RefetchController):
+    """Retain selector admission and deduplicate the actual production requests."""
+
+    def _admit(self, request: RefetchRequest):
+        if not isinstance(request, ToolRefetchRequest):
+            raise ValueError("Production refetch requires concrete tool arguments")
+        request, fetch = super()._admit(request)
+        return request, replace(fetch, fetch_id=_digest([fetch.fetch_id, request.arguments]))
+
+
+def _observed_at(payload: object) -> datetime | None:
+    if not isinstance(payload, dict):
+        return None
+    for key in ("observed_at", "trade_date", "date", "timestamp", "as_of"):
+        value = payload.get(key)
+        if not isinstance(value, str):
+            continue
+        try:
+            stamp = datetime.fromisoformat(value)
+        except ValueError:
+            continue
+        if stamp.utcoffset() is not None:
+            return stamp
+        if len(value) == 10:
+            return stamp.replace(tzinfo=timezone.utc)
+    items = payload.get("data")
+    return _observed_at(items) if isinstance(items, dict) else None
+
+
 @dataclass(slots=True)
 class _Step:
     outputs: dict[str, CitedText] = field(default_factory=dict)
@@ -94,6 +130,7 @@ class _Step:
     snapshot_id: str | None = None
     debate: DebateOutcome | None = None
     budget_exhausted: bool = False
+    files: tuple[ArtifactRef, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,14 +161,24 @@ def _overlay(base: Allocation, override: Allocation | None) -> Allocation:
     return replace(base, **{name: value for name, value in asdict(override).items() if value is not None})
 
 
-def _claims(claims: tuple[Claim, ...], visible: set[str]) -> tuple[Claim, ...]:
+def _has_named_calculation(node: DeskNode) -> bool:
+    return node.mode == "requested_calculation" and _CALCULATION_FILES.keys() <= {port.name for port in node.outputs}
+
+
+def _checked(text: CitedText, projection: EvidenceProjection) -> CitedText:
+    text.checked({record.evidence_id for record in projection.records})
+    _check_backtest_claims(text.text, text.evidence_ids, projection.records)
+    return text
+
+
+def _claims(claims: tuple[Claim, ...], projection: EvidenceProjection) -> tuple[Claim, ...]:
     if len({claim.claim_id for claim in claims}) != len(claims):
         raise ValueError("duplicate claim ID")
     for claim in claims:
         if not claim.evidence_ids:
             raise ValueError("claim requires evidence")
-        CitedText(text=claim.text, evidence_ids=claim.evidence_ids).checked(visible)
-        CitedText(text=claim.reversal_condition, evidence_ids=claim.evidence_ids).checked(visible)
+        _checked(CitedText(text=claim.text, evidence_ids=claim.evidence_ids), projection)
+        _checked(CitedText(text=claim.reversal_condition, evidence_ids=claim.evidence_ids), projection)
     return claims
 
 
@@ -141,8 +188,8 @@ def run_desk(
     variables: Mapping[str, str],
     store: SwarmStore,
     registry: ToolRegistry,
-    initial_fetch: InitialFetcher,
-    refetch_fetch: RefetchFetcher,
+    initial_fetch: InitialFetcher | None = None,
+    refetch_fetch: RefetchFetcher | None = None,
     model_client: ModelClient,
     profile: BudgetProfile = DEFAULT_BUDGET_PROFILE,
     refetch_limits: RefetchLimits = DEFAULT_REFETCH_LIMITS,
@@ -160,9 +207,9 @@ def run_desk(
         variables: Resolved string inputs for the template.
         store: Shared Swarm run storage.
         registry: Currently authorized local tools and deny policy.
-        initial_fetch: Collect one union need from run inputs. None indicates
-            that selecting the evidence requires a subsequent node result.
-        refetch_fetch: Fetch evidence for an admitted late selector.
+        initial_fetch: Optional injected collector. A callback result of None
+            defers the need until a downstream node has more information.
+        refetch_fetch: Optional injected collector for admitted late selectors.
         model_client: Adapter that estimates and executes model submissions.
         profile: Run and node-class budget limits.
         refetch_limits: Limits on late collection requests and results.
@@ -191,7 +238,7 @@ def run_desk(
 class _Execution:
     def __init__(
         self, definition: DeskDefinition, variables: Mapping[str, str], store: SwarmStore,
-        registry: ToolRegistry, initial_fetch: InitialFetcher, refetch_fetch: RefetchFetcher,
+        registry: ToolRegistry, initial_fetch: InitialFetcher | None, refetch_fetch: RefetchFetcher | None,
         model_client: ModelClient, profile: BudgetProfile, refetch_limits: RefetchLimits, session_id: str | None,
         preset_name: str | None, preview: bool, live_callback: Callable[[SwarmEvent], None] | None,
         record_usage: Callable[[dict], None] | None,
@@ -222,13 +269,18 @@ class _Execution:
             if spec.required and not resolved.get(spec.name, "").strip():
                 raise ValueError(f"Missing Desk input {spec.name!r}")
         self.variables = MappingProxyType(resolved)
-        self.as_of = definition.as_of or datetime.now(timezone.utc)
+        if definition.as_of is not None and (initial_fetch is None or refetch_fetch is None):
+            raise ValueError("Historical Desk runs require frozen collectors. Live research tools are disabled.")
         self.store = store
         self.registry = registry
         self.initial_fetch = initial_fetch
         self.refetch_fetch = refetch_fetch
         self.client = model_client
         self.profile = replace(profile, run=_overlay(profile.run, definition.budget_override))
+        started_at = datetime.now(timezone.utc)
+        seconds = self.profile.run.seconds
+        run_cutoff = datetime.max.replace(tzinfo=timezone.utc) if seconds is None else started_at + timedelta(seconds=seconds)
+        self.as_of = definition.as_of or run_cutoff
         self.pool = BudgetPool(self.profile, node_kinds={key: node.kind for key, node in self.nodes.items()})
         self.admission = Lock()
         self.accounting_finalized = False
@@ -238,10 +290,15 @@ class _Execution:
         self.collect = next(node for node in definition.nodes if node.kind is NodeKind.COLLECT)
         self.report = next(node for node in definition.nodes if node.kind is NodeKind.REPORT)
         self.results: dict[str, NodeResult] = {}
+        self.latest_computation: dict[str, tuple[EvidenceRecord, _Computation]] = {}
+        self.market_inputs: dict[str, tuple[str, Mapping]] = {}
         self.deferred: dict[tuple[str, str | None], DataRequirement] = {}
+        self.recovered_needs: set[str] = set()
         self.bindings = defaultdict(list)
         predecessors = defaultdict(list)
+        self.successors = defaultdict(set)
         for edge in definition.edges:
+            self.successors[edge.source].add(edge.target)
             if edge.binding is None:
                 predecessors[edge.target].append(edge.source)
             else:
@@ -264,7 +321,8 @@ class _Execution:
                 depends_on=predecessors[node.node_id], tools=tools,
             ))
         self.state = SwarmRun(
-            id=uuid4().hex, preset_name=preset_name or definition.definition_id, kind="desk", created_at=_now(),
+            id=uuid4().hex, preset_name=preset_name or definition.definition_id,
+            kind="desk", created_at=started_at.isoformat(),
             user_vars=resolved, tasks=tasks, agents=agents, session_id=session_id, prefetch_grounding=False,
         )
         if isinstance(self.client, ProviderModelClient):
@@ -282,7 +340,8 @@ class _Execution:
         self.desk_dir = self.run_dir / "desk"
         self.node_dir = self.desk_dir / "nodes"
         self.ledger = FileEvidenceLedger(self.desk_dir, as_of=self.as_of, node_grants=dict.fromkeys(self.nodes, True))
-        self.refetch = RefetchController(
+        controller = _ToolRefetchController if refetch_fetch is None else RefetchController
+        self.refetch = controller(
             self.ledger, self._fetch_late, as_of=self.as_of, limits=refetch_limits, nodes=self.nodes,
             tool_domain=self._research_domain, report_node_id=self.report.node_id,
         )
@@ -317,7 +376,7 @@ class _Execution:
         try:
             self.node_dir.mkdir(parents=True)
             _atomic_write_json(self.desk_dir / "definition.json", asdict(replace(self.definition, as_of=self.as_of)))
-            _atomic_write_json(self.desk_dir / "run_card.json", {"preview": self.preview})
+            _atomic_write_json(self.desk_dir / "run_card.json", {"preview": self.preview, "as_of": self.as_of})
             register_active_run(self.state.id, self.state.session_id or "", self._cancel)
             if background:
                 pending = self.state.model_copy(deep=True)
@@ -500,6 +559,8 @@ class _Execution:
                 undispatched()
 
     def _collect(self, node: DeskNode, deadline: float) -> _Step:
+        if self.initial_fetch is None:
+            return self._plan_collection(node, deadline)
         step = _Step()
         records: dict[str, EvidenceRecord] = {}
         for need in node.data_requirements:
@@ -553,6 +614,123 @@ class _Execution:
         step.outputs["snapshot"] = CitedText(text="See the evidence projection pinned to this invocation.")
         return step
 
+    def _need_readers(self, need: DataRequirement) -> frozenset[str]:
+        return frozenset(
+            node.node_id for node in self.nodes.values() if any(
+                (item.data_surface, item.tool_name) == (need.data_surface, need.tool_name)
+                for item in node.data_requirements
+            )
+        ) | {self.report.node_id}
+
+    def _fetch_tool(
+        self, name: str, arguments: dict, *, need: DataRequirement | None, allowed: frozenset[str],
+    ) -> tuple[EvidenceRecord, str]:
+        arguments_hash = _digest(arguments)
+        tool = self.registry.get(name) if name in allowed and not self.registry.policy.denies(name) else None
+        if need is None or need.tool_name != name or tool is None:
+            result = json.dumps({"status": "error", "error": "Tool is not authorized for this need"})
+        elif (arguments.keys() - tool.parameters.get("properties", {}).keys()
+              or arguments.keys() & _RESEARCH_WORKSPACE_ARGS):
+            result = json.dumps({"status": "error", "error": "Tool arguments are outside the declared schema"})
+        else:
+            result = self.registry.execute(name, arguments)
+        retrieved = datetime.now(timezone.utc)
+        try:
+            payload = json.loads(result)
+            _digest(payload)
+        except (TypeError, ValueError):
+            payload = result
+        failed = isinstance(payload, dict) and (
+            payload.get("status") in ("error", "failed", "failure")
+            or payload.get("ok") is False or payload.get("success") is False or bool(payload.get("error"))
+            or (bool(payload.get("_unresolved")) and all(key.startswith("_") for key in payload))
+        )
+        result_hash = sha256(result.encode("utf-8")).hexdigest()
+        delivered = truncate_tool_result(result)
+        value = {"result": delivered, "truncated": True} if len(result) > TOOL_RESULT_LIMIT else payload
+        record = EvidenceRecord(
+            evidence_id=f"fetch:{uuid4().hex}", kind=EvidenceKind.FAILURE if failed else EvidenceKind.OBSERVATION,
+            subject=need.data_surface if need else "unrecognized data need", source=name,
+            locator=f"tool:{name}?args_sha256={arguments_hash}&result_sha256={result_hash}",
+            field=need.need_id if need else None, value=value, retrieved_at=retrieved, available_at=retrieved,
+            observed_at=None if failed else _observed_at(payload),
+            visibility=self._need_readers(need) if need else frozenset({self.report.node_id}), content_hash="",
+        )
+        if not failed and name == "get_market_data" and isinstance(payload, dict):
+            from src.tools.market_data_tool import _canonicalize_interval
+
+            interval = _canonicalize_interval(str(arguments.get("interval", "1D")))
+            if interval is not None:
+                self.market_inputs[record.evidence_id] = (interval, payload)
+        return replace(record, content_hash=evidence_content_hash(record)), delivered
+
+    def _plan_collection(self, node: DeskNode, deadline: float) -> _Step:
+        offered = self._research_domain(node.node_id)
+        needs = defaultdict(list)
+        rows = []
+        for need in node.data_requirements:
+            needs[need.need_id].append(need)
+            rows.append({
+                "need_id": need.need_id, "data_surface": need.data_surface, "tool_name": need.tool_name,
+                "required": need.required, "nodes": sorted(self._need_readers(need) - {node.node_id, self.report.node_id}),
+            })
+        records = []
+        fulfilled = set()
+        budget_exhausted = False
+
+        def execute_tool(name: str, arguments: dict) -> str:
+            args = dict(arguments)
+            need_id = args.pop("need_id", None)
+            routes = needs.get(need_id, ()) if isinstance(need_id, str) else ()
+            matching = [need for need in routes if need.tool_name == name]
+            need = matching[0] if len(matching) == 1 else routes[0] if len(routes) == 1 else None
+            record, delivered = self._fetch(node, lambda: self._fetch_tool(name, args, need=need, allowed=offered))
+            self._check_cancel()
+            if monotonic() >= deadline:
+                raise TimeoutError
+            records.append(record)
+            if (
+                need is not None and record.kind is EvidenceKind.OBSERVATION and record.available_at <= self.as_of
+                and (record.observed_at is None or record.observed_at <= self.as_of)
+            ):
+                fulfilled.add(need)
+            return delivered
+
+        if offered:
+            prompt = json.dumps({
+                "variables": dict(self.variables), "as_of": self.as_of, "needs": rows,
+            }, default=_json_value, ensure_ascii=False)
+            projection = EvidenceProjection(
+                snapshot_id="", version=0, as_of=self.as_of, projection_hash=_digest([]), records=(),
+            )
+            try:
+                self._model(ModelRequest(
+                    node=node, prompt=prompt, tools=offered, projection=projection, inputs={},
+                    execute_tool=execute_tool,
+                ), deadline)
+            except (_BudgetExhausted, TimeoutError):
+                budget_exhausted = True
+            except ValueError:
+                _LOG.warning("Desk collection planner did not complete for run %s", self.state.id)
+
+        self._check_cancel()
+        snapshot = self.ledger.publish(tuple(records), parent_snapshot_id=None)
+        gaps = []
+        for need in node.data_requirements:
+            if not need.required or need in fulfilled:
+                continue
+            if need.tool_name is None:
+                reason = "No collection tool declared"
+            elif need.tool_name not in offered:
+                reason = "Collection tool disabled"
+            else:
+                reason = "Evidence missing"
+            gaps.append(NodeGap(reason=f"{reason} for {need.need_id} ({need.data_surface})", need_id=need.need_id))
+        return _Step(
+            outputs={"snapshot": CitedText(text="See the evidence projection pinned to this invocation.")},
+            gaps=gaps, snapshot_id=snapshot.snapshot_id, budget_exhausted=budget_exhausted,
+        )
+
     def _fetch(self, node: DeskNode, call: Callable[[], _T]) -> _T:
         self._check_cancel()
         started = monotonic()
@@ -576,6 +754,19 @@ class _Execution:
     def _fetch_late(self, request: RefetchRequest, tools: frozenset[str]) -> tuple[EvidenceRecord, ...]:
         if not tools.issubset(self._research_domain(request.node_id)):
             raise PermissionError("Refetch tool domain was revoked")
+        if self.refetch_fetch is None:
+            if not isinstance(request, ToolRefetchRequest):
+                raise ValueError("Production refetch requires concrete tool arguments")
+            need = next(
+                need for need in self.nodes[request.node_id].data_requirements
+                if need.need_id == request.need_id and need.port == request.port
+            )
+            if need.tool_name is None:
+                raise ValueError("No research tool is declared for this need")
+            record, _ = self._fetch(self.collect, lambda: self._fetch_tool(
+                need.tool_name, dict(request.arguments), need=need, allowed=tools,
+            ))
+            return (record,)
         return self._fetch(self.collect, lambda: self.refetch_fetch(request, tools))
 
     def _inputs(
@@ -622,15 +813,90 @@ class _Execution:
         card = self.cards[node.node_id]
         seat = next((seat for seat in node.parameters.seats if seat.side is side), None)
         mode = _mode(card, seat.mode if seat and seat.mode is not None else node.mode)
+        tools = model_tools(node, card, mode, self.registry)
+        prompt = build_prompt(
+            node, card, mode, variables=self.variables, projection=projection, inputs=inputs, side=side,
+            round_number=round_number, opponent_claims=opponent_claims, gaps=tuple(gaps),
+        )
+        if self.refetch_fetch is None:
+            domain = self._research_domain(node.node_id)
+            needs = [
+                {"need_id": need.need_id, "port": need.port, "tool": need.tool_name}
+                for need in node.data_requirements if need.port is not None and need.tool_name in domain
+            ]
+            if needs:
+                schemas = {}
+                for name in sorted({need["tool"] for need in needs}):
+                    params = self.registry.get(name).parameters
+                    schemas[name] = {
+                        "required": params.get("required", []),
+                        "properties": {
+                            key: {field: schema[field] for field in ("type", "enum", "items") if field in schema}
+                            for key, schema in params["properties"].items() if key not in _RESEARCH_WORKSPACE_ARGS
+                        },
+                    }
+                prompt += "\n\n## Refetch routes\n" + json.dumps({"needs": needs, "tools": schemas}, ensure_ascii=False)
+        if (
+            self.initial_fetch is None or self.refetch_fetch is None
+            or (self.definition.as_of is not None and isinstance(self.client, ProviderModelClient)
+                and self.client.registry is self.registry)
+        ):
+            tools -= self._research_domain(node.node_id)
         return ModelRequest(
             node=node, projection=projection, inputs=MappingProxyType(inputs.copy()),
-            tools=model_tools(node, card, mode, self.registry), side=side, round_number=round_number,
-            opponent_claims=opponent_claims,
-            prompt=build_prompt(
-                node, card, mode, variables=self.variables, projection=projection, inputs=inputs, side=side,
-                round_number=round_number, opponent_claims=opponent_claims, gaps=tuple(gaps),
-            ),
+            tools=tools, side=side, round_number=round_number, opponent_claims=opponent_claims, prompt=prompt,
         )
+
+    def _compute_tool(self, request: ModelRequest, deadline: float, name: str, args: dict) -> str | None:
+        if name not in COMPUTE_TOOLS:
+            return None
+        if name not in request.tools or self.registry.policy.denies(name):
+            return json.dumps({"status": "error", "error": "Compute tool is not authorized for this node"})
+        self._check_cancel()
+        if monotonic() >= deadline:
+            raise TimeoutError
+        node = request.node
+        projection = self._projection(node)
+        raw, result = self._fetch(node, lambda: _execute_compute(
+            self.run_dir, node.node_id, self.registry, name, args, projection.records, self.as_of,
+            market_inputs=self.market_inputs,
+        ))
+        if result is None:
+            return raw
+        with self.admission:
+            self._check_cancel()
+            if monotonic() >= deadline:
+                raise TimeoutError
+            receipt_path = result.directory / "receipt.json"
+            receipt = ArtifactRef(
+                node_id=node.node_id, port="execution_receipt", schema="compute_receipt/v1", revision=1,
+                locator=str(receipt_path.relative_to(self.run_dir.resolve())),
+                snapshot_id=projection.snapshot_id, content_hash=sha256(receipt_path.read_bytes()).hexdigest(),
+            )
+            recipients = {node.node_id}
+            work = [node.node_id]
+            while work:
+                new = self.successors[work.pop()] - recipients
+                recipients.update(new)
+                work.extend(new)
+            input_at = max((
+                parent.available_at or parent.retrieved_at for parent in projection.records
+                if parent.evidence_id in result.parent_ids
+            ), default=self.as_of)
+            record = EvidenceRecord(
+                evidence_id=f"compute:{result.directory.name}", kind=EvidenceKind.COMPUTATION,
+                subject=node.node_id, source=name, field=name, locator=receipt.locator,
+                value=result.metrics, visibility=frozenset(recipients), parent_evidence_ids=result.parent_ids,
+                retrieved_at=input_at, execution_receipt=receipt, content_hash="",
+            )
+            record = replace(record, content_hash=evidence_content_hash(record))
+            if _has_named_calculation(node):
+                for filename in _CALCULATION_FILES.values():
+                    path = _compute_path(result.directory.parent.parent, filename)
+                    path.write_bytes((result.directory / filename).read_bytes())
+            self.ledger.publish((record,), parent_snapshot_id=projection.snapshot_id)
+            self.latest_computation[node.node_id] = (record, result)
+        return json.dumps({"evidence_id": record.evidence_id, **json.loads(raw)}, ensure_ascii=False)
 
     def _model(self, request: ModelRequest, deadline: float) -> ModelResponse:
         node = request.node
@@ -639,6 +905,10 @@ class _Execution:
         if turn.seconds is not None and request.side is not None:
             deadline = min(deadline, monotonic() + turn.seconds)
         turn_tokens = turn_requests = 0
+        if request.tools & COMPUTE_TOOLS.keys():
+            request = replace(
+                request, execute_tool=lambda name, args: self._compute_tool(request, deadline, name, args),
+            )
 
         def reserve(estimate: Allocation) -> str:
             if estimate.tokens is None or estimate.requests != 1:
@@ -714,6 +984,9 @@ class _Execution:
             if isinstance(self.client, ProviderModelClient):
                 # Keep room for prompt growth and the next call when a tool is used.
                 cap = turn.tokens if turn.tokens is not None else DEFAULT_BUDGET_PROFILE.role.tokens
+                if node.kind is NodeKind.COLLECT and self.client.max_output is None:
+                    # The collect branch is a budget for the full planning conversation.
+                    cap = min(cap, DEFAULT_BUDGET_PROFILE.role.tokens)
                 max_output = max(1, cap // 4)
                 return self._bounded(lambda: self.client.complete(
                     request, deadline=deadline, max_output=max_output, submit=submit, check_cancel=self._check_cancel,
@@ -767,6 +1040,10 @@ class _Execution:
         for need in node.data_requirements:
             if need.need_id == request.need_id and need.port == request.port:
                 self.deferred.pop((need.data_surface, need.tool_name), None)
+                self.recovered_needs.update(
+                    item.need_id for item in self.collect.data_requirements
+                    if (item.data_surface, item.tool_name) == (need.data_surface, need.tool_name)
+                )
         return updated, None
 
     def _research(self, node: DeskNode, deadline: float) -> _Step:
@@ -779,6 +1056,7 @@ class _Execution:
             return self._debate(node, projection, inputs, deadline)
 
         response = self._model(self._request(node, projection, inputs), deadline)
+        projection = self._projection(node)
         if response.refetch is not None:
             projection, gap = self._refetch(node, response.refetch, projection, deadline)
             if gap is not None:
@@ -789,14 +1067,47 @@ class _Execution:
                 if response.refetch is not None:
                     step.gaps.append(NodeGap(reason="Refetch continuation already used", need_id=response.refetch.need_id))
                     return step
-        visible = {record.evidence_id for record in projection.records}
+        projection = self._projection(node)
+        step.snapshot_id = projection.snapshot_id
         if set(response.outputs) - {port.name for port in node.outputs}:
             raise ValueError("Model returned an undeclared output port")
-        step.outputs = {name: text.checked(visible) for name, text in response.outputs.items()}
-        step.claims = _claims(response.claims, visible)
+        outputs = dict(response.outputs)
+        if _has_named_calculation(node):
+            for port in _CALCULATION_FILES:
+                outputs.pop(port, None)
+            computed = self.latest_computation.get(node.node_id)
+            if computed is None:
+                step.gaps.append(NodeGap(reason="Requested calculation did not produce an execution receipt"))
+            else:
+                record, result = computed
+                files = []
+                for port, filename in _CALCULATION_FILES.items():
+                    path = _compute_path(result.directory.parent.parent, filename)
+                    content = path.read_bytes()
+                    outputs[port] = CitedText(text=content.decode("utf-8"), evidence_ids=(record.evidence_id,))
+                    files.append(ArtifactRef(
+                        node_id=node.node_id, port=filename, schema="compute_output/v1", revision=1,
+                        locator=str(path.relative_to(self.run_dir.resolve())), snapshot_id=projection.snapshot_id,
+                        content_hash=sha256(content).hexdigest(),
+                    ))
+                step.files = tuple(files)
+        step.outputs = {
+            name: text if name in _CALCULATION_FILES and step.files else _checked(text, projection)
+            for name, text in outputs.items()
+        }
+        step.claims = _claims(response.claims, projection)
         return step
 
     def _debate(self, node: DeskNode, projection: EvidenceProjection, inputs: dict, deadline: float) -> _Step:
+        card = self.cards[node.node_id]
+        modes = {seat.side: seat.mode for seat in node.parameters.seats}
+        if any(
+            model_tools(node, card, _mode(card, modes.get(side) or node.mode), self.registry) & COMPUTE_TOOLS.keys()
+            for side in DebateSide
+        ):
+            return _Step(snapshot_id=projection.snapshot_id, gaps=[
+                NodeGap(reason="Computation during a sealed debate round is unavailable"),
+            ])
         gaps = []
 
         def speak(*, topic, side, round_number, projection, opponent_claims) -> DebateSpeech:
@@ -806,10 +1117,9 @@ class _Execution:
             speech = self._model(request, deadline).speech
             if speech is None:
                 raise ValueError("Missing speech")
-            visible = {record.evidence_id for record in projection.records}
-            _claims(speech.claims, visible)
+            _claims(speech.claims, projection)
             for rebuttal in speech.rebuttals:
-                CitedText(text=rebuttal.text, evidence_ids=rebuttal.evidence_ids).checked(visible)
+                _checked(CitedText(text=rebuttal.text, evidence_ids=rebuttal.evidence_ids), projection)
             return speech
 
         def refetch(requests, pinned):
@@ -863,6 +1173,7 @@ class _Execution:
         inputs, missing = self._inputs(node, projection)
         gaps = [
             (result.node_id, gap) for result in self.results.values() for gap in result.gaps
+            if result.node_id != self.collect.node_id or gap.need_id not in self.recovered_needs
         ] + [(node.node_id, gap) for gap in missing]
         gaps.extend(
             (self.collect.node_id, NodeGap(reason=f"Deferred evidence missing for {need.need_id}", need_id=need.need_id))
@@ -874,7 +1185,7 @@ class _Execution:
             response = self._model(
                 self._request(node, projection, inputs, gaps=[gap for _, gap in gaps]), deadline,
             )
-            synthesis = response.outputs["report_md"].checked({record.evidence_id for record in projection.records})
+            synthesis = _checked(response.outputs["report_md"], projection)
         except (_BudgetExhausted, TimeoutError):
             gaps.append((node.node_id, NodeGap(reason="Report synthesis budget exhausted")))
         except (KeyError, ValueError):
@@ -898,7 +1209,10 @@ class _Execution:
                 sections.append("## Available evidence\n\n" + "\n".join(f"- {fact}" for fact in facts))
         if gaps:
             sections.insert(1, "**Status: incomplete**")
-            sections.append("## Gaps\n\n" + "\n".join(f"- {name}: {gap.reason}" for name, gap in gaps))
+            for title, is_data in (("Data gaps", True), ("Gaps", False)):
+                lines = [f"- {name}: {gap.reason}" for name, gap in gaps if (gap.need_id is not None) == is_data]
+                if lines:
+                    sections.append(f"## {title}\n\n" + "\n".join(lines))
         else:
             sections.insert(1, "**Status: complete**")
         markdown = "\n\n".join(sections) + "\n"
@@ -937,7 +1251,8 @@ class _Execution:
         else:
             status = NodeStatus.COMPLETE
         result = NodeResult(
-            node_id=node.node_id, status=status, claims=step.claims, artifacts=tuple(refs), gaps=tuple(step.gaps),
+            node_id=node.node_id, status=status, claims=step.claims, artifacts=tuple(refs) + step.files,
+            gaps=tuple(step.gaps),
             usage=tuple(item for item in self.pool.summary().settlements if item.node_id == node.node_id),
         )
         _atomic_write_json(self.run_dir / locator, {

@@ -9,8 +9,10 @@ from shutil import copyfile
 
 import pytest
 import yaml
+from rich.console import Console
 
 from cli import main
+from cli.commands import common
 from src.config.paths import get_runtime_root
 from src.desk import migrate
 from src.desk.definitions import load_definition, load_role_card
@@ -301,7 +303,11 @@ def test_corrupt_receipt_has_a_cli_error_and_does_not_overwrite_state(runtime, v
     assert not (desk / "definitions" / preset.name).exists()
 
 
-def test_cli_import_migrate_and_list_use_the_public_dispatch(runtime, valuation_preset, capsys):
+def test_cli_import_migrate_and_list_use_the_public_dispatch(runtime, valuation_preset, capsys, monkeypatch):
+    # The xdist worker component lengthens the temporary report path. Give the
+    # public dispatch its own console wide enough to capture the path intact.
+    report_width = len(str(runtime / "desk" / "migration_report.md")) + len("Report: ")
+    monkeypatch.setattr(common, "console", Console(width=max(80, report_width)))
     external = runtime / "imports"
     external.mkdir()
     preset = _write(external, "my_valuation", valuation_preset)

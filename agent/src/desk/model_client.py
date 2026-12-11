@@ -8,8 +8,10 @@ from dataclasses import replace
 from datetime import datetime
 from math import ceil
 from time import monotonic
+from types import MappingProxyType
 
 from src.agent.tools import ToolRegistry
+from src.config.limits import truncate_tool_result
 from src.kernel.contracts import LLMResponse
 from src.product.usage import _normalize_llm_usage
 from src.providers.chat import ChatLLM
@@ -17,21 +19,29 @@ from src.providers.messages import assistant_message, attach_tool_call_thought_s
 from src.providers.settings import ProviderConfig, resolve_config
 
 from .contracts import (
-    DEFAULT_BUDGET_PROFILE, Allocation, Claim, DebateSpeech, Rebuttal, RefetchRequest, RefetchSelector,
+    DEFAULT_BUDGET_PROFILE, Allocation, Claim, DebateSpeech, NodeKind, Rebuttal, RefetchRequest, RefetchSelector,
 )
-from .nodes import CitedText, ModelRequest, ModelResponse
+from .ledger import _digest
+from .nodes import COMPUTE_TOOLS, CitedText, ModelRequest, ModelResponse, ToolRefetchRequest
 
 _Submit = Callable[[Allocation, Callable[[], LLMResponse]], LLMResponse]
 _BOUNDED_BACKENDS = frozenset({"openai_compatible", "anthropic", "deepseek"})
+_UNSUPPORTED_PROVIDERS = frozenset({"openai_codex", "copilot", "claude_cli"})
 _SYSTEM = """Return one JSON object without Markdown fences when you finish.
 Use outputs: {port_name: {text: string, evidence_ids: [string]}} for the requested output ports.
 Optional claims: [{claim_id, text, evidence_ids, reversal_condition}].
 For debate use claims for your own seat, and optionally rebuttals:
 [{target_claim_id, stance: support|challenge|concede|insufficient, text, evidence_ids}].
 To ask for more evidence, optionally include refetch: {need_id, port, reason,
+arguments: {concrete arguments for the declared need's tool},
 selector: {subjects: [string], fields: [string], limit: integer}}. Include a timezone
 offset in ISO timestamps when specifying selector as_of, start or end.
-Use only evidence in the supplied projection for citations. Tool results do not create evidence IDs."""
+Use only evidence in the supplied projection and evidence IDs returned by the coordinator for citations."""
+_COLLECT_SYSTEM = """Plan and execute research for the listed needs using the offered tools.
+In each call include the exact need_id and choose the concrete tool arguments from the task.
+Only call the tool assigned to that need. Prioritize required needs and data published by as_of.
+When done, return the JSON object {}."""
+_RESEARCH_WORKSPACE_ARGS = frozenset({"run_dir", "export_csv"})
 
 
 def _estimate(messages: list[dict], tools: list[dict], max_output: int) -> Allocation:
@@ -50,15 +60,24 @@ def _refetch(raw: dict | None, request: ModelRequest) -> RefetchRequest | None:
     for key in ("as_of", "start", "end"):
         if selector.get(key) is not None:
             selector[key] = datetime.fromisoformat(selector[key])
-    return RefetchRequest(
+    fields = dict(
         node_id=request.node.node_id, need_id=need_id, port=port, reason=reason,
         selector=RefetchSelector(**selector),
     )
+    if "arguments" not in raw:
+        return RefetchRequest(**fields)
+    arguments = raw["arguments"]
+    if not isinstance(arguments, dict):
+        raise ValueError("Refetch tool arguments must be an object")
+    _digest(arguments)
+    return ToolRefetchRequest(**fields, arguments=MappingProxyType(arguments))
 
 
 def _response(content: str | None, used: Allocation, request: ModelRequest) -> ModelResponse:
     try:
         raw = json.loads(content or "")
+        if request.node.kind is NodeKind.COLLECT and isinstance(raw, dict):
+            return ModelResponse(used=used)
         refetch = _refetch(raw.get("refetch"), request)
         claims = tuple(Claim(side=request.side, **entry) for entry in raw.get("claims", ()))
         if request.side is not None:
@@ -70,7 +89,7 @@ def _response(content: str | None, used: Allocation, request: ModelRequest) -> M
             if not isinstance(evidence_ids, list) or not all(isinstance(item, str) for item in evidence_ids):
                 raise ValueError("Desk citations must be a list of evidence IDs")
             outputs[name] = CitedText(text=value["text"], evidence_ids=tuple(evidence_ids))
-        if not outputs and not claims and refetch is None:
+        if not outputs and not claims and refetch is None and request.node.mode != "requested_calculation":
             raise ValueError("Desk model response has no output, claim or refetch")
         return ModelResponse(used=used, outputs=outputs, claims=claims, refetch=refetch)
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
@@ -88,6 +107,8 @@ class ProviderModelClient:
     def __init__(self, registry: ToolRegistry, *, snapshot: ProviderConfig | None = None) -> None:
         self.registry = registry
         self.snapshot = snapshot or resolve_config()
+        if self.snapshot.provider in _UNSUPPORTED_PROVIDERS:
+            raise ValueError(f"Desk does not support the {self.snapshot.provider} provider. Select a bounded provider.")
         if self.snapshot.backend not in _BOUNDED_BACKENDS:
             raise ValueError("This provider has no supported Desk output-token limit")
         options = self.snapshot.options
@@ -96,10 +117,39 @@ class ProviderModelClient:
         )
 
     def _tools(self, request: ModelRequest) -> list[dict]:
-        return [
+        schemas = [
             tool.to_openai_schema() for name in sorted(request.tools)
             if (tool := self.registry.get(name)) is not None and not self.registry.policy.denies(name)
         ]
+        for schema in schemas:
+            function = schema["function"]
+            name = function["name"]
+            params = function["parameters"]
+            if request.node.kind is NodeKind.COLLECT:
+                properties = {key: value for key, value in params["properties"].items()
+                              if key not in _RESEARCH_WORKSPACE_ARGS}
+                function["parameters"] = {
+                    **params, "properties": {**properties, "need_id": {"type": "string"}},
+                    "required": [*params.get("required", ()), "need_id"],
+                }
+            elif name in COMPUTE_TOOLS:
+                properties = {key: value for key, value in params["properties"].items() if key != "run_dir"}
+                if name != "write_file":
+                    properties["evidence_ids"] = {
+                        "type": "array", "items": {"type": "string"},
+                        "description": "Visible evidence IDs used as calculation inputs.",
+                    }
+                function["parameters"] = {
+                    **params, "properties": properties,
+                    "required": [key for key in params.get("required", ()) if key != "run_dir"],
+                }
+                if name == "write_file":
+                    function["description"] = "Write UTF-8 config.json or code/signal_engine.py in your compute directory."
+                elif name == "backtest":
+                    function["description"] += (
+                        " The coordinator supplies the directory and freezes your cited market observations."
+                    )
+        return schemas
 
     def estimate(self, request: ModelRequest) -> Allocation:
         """Estimate the first provider submission.
@@ -172,7 +222,9 @@ class ProviderModelClient:
             issued = set()
             calls = []
             for call in response.tool_calls:
-                if call.name not in allowed or self.registry.policy.denies(call.name):
+                if request.node.kind is not NodeKind.COLLECT and (
+                    call.name not in allowed or self.registry.policy.denies(call.name)
+                ):
                     raise PermissionError("Desk model requested a tool outside this node's domain")
                 if not call.id or call.id in seen_ids or call.id in issued:
                     raise ValueError("Desk model returned missing or repeated tool call IDs")
@@ -192,8 +244,14 @@ class ProviderModelClient:
                 check_cancel()
                 if monotonic() >= deadline:
                     raise TimeoutError("Desk tool deadline reached")
-                content = self.registry.execute(call.name, call.arguments)
-                messages.append({"role": "tool", "tool_call_id": call.id, "content": content})
+                content = request.execute_tool(call.name, call.arguments) if request.execute_tool else None
+                if content is None:
+                    if call.name not in allowed or self.registry.policy.denies(call.name):
+                        content = json.dumps({"status": "error", "error": "Tool is not available for this need"})
+                    else:
+                        content = self.registry.execute(call.name, call.arguments)
+                messages.append({"role": "tool", "tool_call_id": call.id, "content": truncate_tool_result(content)})
 
     def _messages(self, request: ModelRequest) -> list[dict]:
-        return [{"role": "system", "content": _SYSTEM}, {"role": "user", "content": request.prompt}]
+        system = _COLLECT_SYSTEM if request.node.kind is NodeKind.COLLECT else _SYSTEM
+        return [{"role": "system", "content": system}, {"role": "user", "content": request.prompt}]

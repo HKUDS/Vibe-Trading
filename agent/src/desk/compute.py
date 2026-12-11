@@ -1,0 +1,366 @@
+"""Execute Desk calculations inside the owning role's run directory."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timezone
+from decimal import Decimal
+from hashlib import sha256
+from pathlib import Path
+from uuid import uuid4
+
+from backtest.frozen import frozen_benchmark_entry
+from src.agent.tools import ToolRegistry
+from src.tools.backtest_tool import BacktestTool
+from src.tools.quantlib_tool import QuantlibCallTool
+from src.tools.write_file_tool import WriteFileTool
+
+from .contracts import EvidenceKind, EvidenceRecord
+from .ledger import _atomic_write_json, _digest
+
+_CONFIG = Path("config.json")
+_STRATEGY = Path("code/signal_engine.py")
+_BACKTEST_OUTPUTS = (Path("run_card.json"), Path("artifacts/metrics.csv"))
+_OHLCV = ("trade_date", "open", "high", "low", "close", "volume")
+_BACKTEST_CLAIM = re.compile(
+    r"back[ -]?test|simulated returns?|historical simulation|\bCAGR\b|\bsharpe\b|\bcalmar\b|"
+    r"max(?:imum)?[ _-]+drawdown|回[测測]|年化收益|最大回撤|夏普|卡玛", re.I,
+)
+_NUMERIC = re.compile(r"(?<![A-Za-z0-9_.])[+−-]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?\s*[%％]?")
+_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+_METRIC_FIELDS = (
+    (re.compile(r"\bCAGR\b|annual(?:ized|ised)?[ _-]+returns?|年化收益", re.I), "annual_return"),
+    (re.compile(r"total[ _-]+returns?|总收益|累计收益", re.I), "total_return"),
+    (re.compile(r"max(?:imum)?[ _-]+drawdown|最大回撤", re.I), "max_drawdown"),
+    (re.compile(r"\bsharpe\b|夏普", re.I), "sharpe"),
+    (re.compile(r"\bcalmar\b|卡玛", re.I), "calmar"),
+    (re.compile(r"trade[ _-]+count|交易笔数", re.I), "trade_count"),
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ComputeReceipt:
+    """Record the executed tool, inputs, outputs, UTC timestamps and exit status.
+
+    Attributes:
+        tool: Registered tool name.
+        arguments_hash: SHA-256 of the normalized execution arguments.
+        inputs: Archived input paths and their SHA-256 digests.
+        outputs: Archived output paths and their SHA-256 digests.
+        started_at: UTC time the tool was dispatched.
+        finished_at: UTC time the tool returned.
+        status: Tool's outcome.
+        exit_code: Subprocess exit status when applicable.
+    """
+
+    tool: str
+    arguments_hash: str
+    inputs: dict[str, str]
+    outputs: dict[str, str]
+    started_at: datetime
+    finished_at: datetime
+    status: str
+    exit_code: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class _Computation:
+    directory: Path
+    metrics: object
+    parent_ids: frozenset[str]
+
+
+def _error(reason: str) -> str:
+    return json.dumps({"status": "error", "error": reason})
+
+
+def _local(root: Path, relative: str | Path) -> Path:
+    path = Path(relative)
+    if path.is_absolute() or ".." in path.parts or path.parts[:1] == ("~",):
+        raise ValueError("Compute paths must stay relative to the node directory")
+    for component in path.parts:
+        root = root / component
+        if root.is_symlink():
+            raise ValueError("Compute paths cannot use symbolic links")
+    return root
+
+
+def _check_tree(root: Path) -> None:
+    if any(path.is_symlink() for path in root.rglob("*")):
+        raise ValueError("The compute directory cannot contain symbolic links")
+
+
+def _archive(directory: Path, files: Mapping[str, bytes]) -> dict[str, str]:
+    hashes = {}
+    for name, content in files.items():
+        path = directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        hashes[name] = sha256(content).hexdigest()
+    return hashes
+
+
+def _receipt(
+    root: Path, tool: str, arguments: dict, started_at: datetime, finished_at: datetime,
+    result: dict, inputs: Mapping[str, bytes], outputs: Mapping[str, bytes],
+) -> Path:
+    directory = _local(root, f"receipts/{uuid4().hex}")
+    directory.mkdir(parents=True, exist_ok=False)
+    receipt = ComputeReceipt(
+        tool=tool, arguments_hash=_digest(arguments),
+        inputs=_archive(directory, {f"inputs/{name}": raw for name, raw in inputs.items()}),
+        outputs=_archive(directory, outputs),
+        started_at=started_at, finished_at=finished_at,
+        status=result.get("status", "ok" if result.get("ok") is True else "error"),
+        exit_code=result.get("exit_code"),
+    )
+    _atomic_write_json(directory / "receipt.json", asdict(receipt))
+    return directory
+
+
+def _frozen_input_files(root: Path, manifest_path: Path) -> dict[str, bytes]:
+    data = manifest_path.read_bytes()
+    manifest = json.loads(data)
+    benchmark = frozen_benchmark_entry(manifest)
+    entries = list(manifest["frames"].values())
+    if benchmark is not None:
+        entries.append(benchmark)
+    inputs = {str(manifest_path.relative_to(root)): data}
+    for entry in entries:
+        path = _local(manifest_path.parent, entry["path"])
+        raw = path.read_bytes()
+        if sha256(raw).hexdigest() != entry["sha256"]:
+            raise ValueError("Frozen input does not match its SHA-256 digest")
+        inputs[str(path.relative_to(root))] = raw
+    return inputs
+
+
+def _freeze_observations(
+    root: Path, config: dict, records: Sequence[EvidenceRecord], as_of: datetime,
+    market_inputs: Mapping[str, tuple[str, Mapping]],
+) -> tuple[Path, frozenset[str]]:
+    frames = {}
+    used = set()
+    directory = _local(root, f"frozen/{uuid4().hex}")
+    directory.mkdir(parents=True)
+    for raw_symbol in config["codes"]:
+        symbol = raw_symbol.removeprefix("local:")
+        bars = None
+        timezone_name = None
+        for record in records:
+            if record.kind is not EvidenceKind.OBSERVATION or record.source != "get_market_data":
+                continue
+            interval, payload = market_inputs.get(record.evidence_id, ("1D", record.value))
+            if not isinstance(payload, Mapping) or interval != config.get("interval", "1D"):
+                continue
+            panel = payload.get(symbol)
+            if isinstance(panel, Mapping) and panel.get("truncated") is False:
+                panel = panel.get("data")
+            if isinstance(panel, (list, tuple)) and panel:
+                bars = panel
+                timezone_name = payload.get("_provenance", {}).get(symbol, {}).get("timezone")
+                used.add(record.evidence_id)
+                break
+        if bars is None:
+            raise ValueError(f"No complete frozen market observation for {symbol}")
+        buffer = io.StringIO()
+        writer = csv.writer(buffer)
+        writer.writerow(_OHLCV)
+        aware = False
+        for row in bars:
+            stamp = datetime.fromisoformat(row["trade_date"])
+            aware = stamp.utcoffset() is not None
+            if (stamp if stamp.utcoffset() is not None else stamp.replace(tzinfo=timezone.utc)) > as_of:
+                raise ValueError("Frozen market observation contains bars beyond the evidence cutoff")
+            writer.writerow(row.get(field) for field in _OHLCV)
+        raw = buffer.getvalue().encode("utf-8")
+        filename = f"frame-{len(frames)}.csv"
+        (directory / filename).write_bytes(raw)
+        frames[symbol] = {"path": filename, "sha256": sha256(raw).hexdigest()}
+        if aware and timezone_name:
+            frames[symbol]["timezone"] = timezone_name
+    manifest = directory / "manifest.json"
+    _atomic_write_json(manifest, {"schema_version": 1, "interval": config.get("interval", "1D"), "frames": frames})
+    return manifest, frozenset(used)
+
+
+def _contains_file_reference(value: object) -> bool:
+    if isinstance(value, dict):
+        return "__data_ref__" in value or any(_contains_file_reference(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_contains_file_reference(item) for item in value)
+    return False
+
+
+def _run_backtest(
+    root: Path, registry: ToolRegistry, arguments: dict, records: Sequence[EvidenceRecord],
+    parent_ids: frozenset[str], as_of: datetime,
+    market_inputs: Mapping[str, tuple[str, Mapping]],
+) -> tuple[str, _Computation | None]:
+    config_path = _local(root, _CONFIG)
+    strategy_path = _local(root, _STRATEGY)
+    config = json.loads(config_path.read_bytes())
+    strategy = strategy_path.read_bytes()
+    if {"idea_id", "artifact_id"} & config.keys():
+        raise ValueError("Desk backtests cannot write to the project library")
+    # The engine's frozen branch consumes the local manifest and disables live
+    # enrichment. Freeze only the authorized market observations selected here.
+    manifest_path = config.get("frozen_data_manifest")
+    if manifest_path is None:
+        selected = tuple(record for record in records if not parent_ids or record.evidence_id in parent_ids)
+        manifest, used = _freeze_observations(root, config, selected, as_of, market_inputs)
+        parent_ids |= used
+    else:
+        path = Path(manifest_path)
+        manifest = _local(root, path.relative_to(root) if path.is_absolute() else path)
+    inputs = _frozen_input_files(root, manifest)
+    end = datetime.fromisoformat(config["end_date"])
+    if (end if end.utcoffset() is not None else end.replace(tzinfo=timezone.utc)) > as_of:
+        raise ValueError("Backtest dates exceed the evidence cutoff")
+
+    # Use a temporary effective config because the shared loader resolves its
+    # manifest against subprocess CWD. Preserve the authored config for retries.
+    authored_config = config_path.read_bytes()
+    config["frozen_data_manifest"] = str(manifest)
+    for name in _BACKTEST_OUTPUTS:
+        _local(root, name).unlink(missing_ok=True)
+    _atomic_write_json(config_path, config)
+    inputs[str(_CONFIG)] = config_path.read_bytes()
+    inputs[str(_STRATEGY)] = strategy
+    roots = replace(registry.policy.file_roots, runs=str(root), confined_writes=root)
+    started = datetime.now(timezone.utc)
+    try:
+        result = json.loads(BacktestTool(roots=roots).execute(**arguments))
+    finally:
+        finished = datetime.now(timezone.utc)
+        _local(root, _CONFIG)
+        config_path.write_bytes(authored_config)
+    _check_tree(root)
+    outputs = {}
+    metrics = None
+    if result["status"] == "ok":
+        outputs = {str(name): _local(root, name).read_bytes() for name in _BACKTEST_OUTPUTS}
+        metrics = json.loads(outputs["run_card.json"])["metrics"]
+        outputs["metrics.json"] = json.dumps(metrics, allow_nan=False, indent=2).encode("utf-8")
+        outputs["compute.py"] = strategy
+    directory = _receipt(root, "backtest", arguments, started, finished, result, inputs, outputs)
+    if metrics is None:
+        return json.dumps(result), None
+    return json.dumps({"status": "ok", "metrics": metrics}), _Computation(directory, metrics, parent_ids)
+
+
+def _run_quantlib(
+    root: Path, registry: ToolRegistry, arguments: dict, parent_ids: frozenset[str],
+) -> tuple[str, _Computation | None]:
+    if _contains_file_reference(arguments):
+        raise ValueError("Use inline values from visible evidence for Desk calculations")
+    tool = QuantlibCallTool(roots=replace(registry.policy.file_roots, confined_writes=root))
+    started = datetime.now(timezone.utc)
+    result = json.loads(tool.execute(**arguments))
+    finished = datetime.now(timezone.utc)
+    if arguments.get("action") != "call":
+        return json.dumps(result), None
+    if result.get("truncated"):
+        result = {"ok": False, "error": "Calculation exceeded the tool's result limit"}
+    metrics = result.get("result") if result.get("ok") is True else None
+    inputs = {"arguments.json": json.dumps(arguments, allow_nan=False, indent=2).encode("utf-8")}
+    outputs = {}
+    if metrics is not None:
+        script = (
+            '"""Replay the recorded Desk calculation."""\n'
+            "import json\n"
+            "from src.config.accessor import get_env_config\n"
+            "from src.tools.path_utils import FileRoots\n"
+            "from src.tools.quantlib_tool import QuantlibCallTool\n\n"
+            f"arguments = json.loads({json.dumps(arguments, allow_nan=False)!r})\n"
+            "tool = QuantlibCallTool(roots=FileRoots.from_config(get_env_config().api))\n"
+            'print(json.dumps(json.loads(tool.execute(**arguments))["result"], indent=2))\n'
+        )
+        outputs = {"metrics.json": json.dumps(metrics, allow_nan=False, indent=2).encode("utf-8"),
+                   "compute.py": script.encode("utf-8")}
+    directory = _receipt(root, "quantlib_call", arguments, started, finished, result, inputs, outputs)
+    return json.dumps(result), None if metrics is None else _Computation(directory, metrics, parent_ids)
+
+
+def _execute(
+    run_dir: Path, node_id: str, registry: ToolRegistry, name: str, arguments: dict,
+    records: Sequence[EvidenceRecord], as_of: datetime,
+    *, market_inputs: Mapping[str, tuple[str, Mapping]] | None = None,
+) -> tuple[str, _Computation | None]:
+    try:
+        root = _local(run_dir.resolve(), f"nodes/{node_id}/compute")
+        root.mkdir(parents=True, exist_ok=True)
+        _check_tree(root)
+        allowed, reason, arguments = registry.check_policy(name, dict(arguments))
+        if not allowed:
+            return _error(reason), None
+        run_arg = arguments.pop("run_dir", None)
+        if run_arg not in (None, ".", str(root)):
+            raise ValueError("run_dir must be the node's compute directory")
+        if name == "write_file":
+            path, content = arguments["path"], arguments["content"]
+            _local(root, path)
+            if Path(path) not in (_CONFIG, _STRATEGY) or not isinstance(content, str):
+                raise ValueError("Only config.json and code/signal_engine.py can be written")
+            roots = replace(registry.policy.file_roots, runs=str(root), confined_writes=root)
+            raw = WriteFileTool(roots=roots).execute(path=path, content=content, run_dir=str(root))
+            return raw, None
+        parents = arguments.pop("evidence_ids", [])
+        visible = {record.evidence_id for record in records if record.kind is not EvidenceKind.FAILURE}
+        if (
+            not isinstance(parents, list) or not all(isinstance(key, str) for key in parents)
+            or not visible.issuperset(parents)
+        ):
+            raise ValueError("Computation inputs must cite visible evidence")
+        if name == "backtest":
+            return _run_backtest(
+                root, registry, {"run_dir": str(root)}, records, frozenset(parents), as_of, market_inputs or {},
+            )
+        return _run_quantlib(root, registry, arguments, frozenset(parents))
+    except (AttributeError, KeyError, OSError, TypeError, ValueError) as exc:
+        return _error(f"Desk compute rejected the request: {exc}"), None
+
+
+def _metric_numbers(value: object):
+    if type(value) in (int, float):
+        yield Decimal(str(value))
+    elif isinstance(value, Mapping):
+        for entry in value.values():
+            yield from _metric_numbers(entry)
+    elif isinstance(value, tuple):
+        for entry in value:
+            yield from _metric_numbers(entry)
+
+
+def _check_backtest_claims(text: str, evidence_ids: tuple[str, ...], records: Sequence[EvidenceRecord]) -> None:
+    metrics = [
+        record.value for record in records if record.evidence_id in evidence_ids
+        and record.kind is EvidenceKind.COMPUTATION and record.execution_receipt is not None
+        and record.source == "backtest" and isinstance(record.value, Mapping)
+    ]
+    backtest_section = False
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            backtest_section = bool(_BACKTEST_CLAIM.search(line))
+        if not (backtest_section or _BACKTEST_CLAIM.search(line)):
+            continue
+        numbers = _NUMERIC.findall(_DATE.sub("", line))
+        if not numbers:
+            continue
+        fields = {field for label, field in _METRIC_FIELDS if label.search(line)}
+        values = tuple(
+            number for record in metrics for key, value in record.items() if not fields or key in fields
+            for number in _metric_numbers(value)
+        )
+        for match in numbers:
+            token = match.strip().replace(",", "").replace("−", "-")
+            percentage = token.endswith(("%", "％"))
+            number = Decimal(token[:-1].strip() if percentage else token)
+            tolerance = Decimal(5).scaleb(number.as_tuple().exponent - 1)
+            if not any(abs((metric * 100 if percentage else metric) - number) <= tolerance for metric in values):
+                raise ValueError("Backtest numbers must match cited, executed computation metrics")

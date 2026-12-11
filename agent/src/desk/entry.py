@@ -19,7 +19,7 @@ from src.swarm.store import SwarmStore
 
 from .definitions import load_definition
 from .model_client import ProviderModelClient
-from .nodes import ModelClient
+from .nodes import COMPUTE_TOOLS, ModelClient
 from .runner import InitialFetcher, RefetchFetcher, run_desk
 
 if TYPE_CHECKING:
@@ -128,8 +128,8 @@ def start_desk_run(
         record_usage: Optional usage sink for the calling turn.
         registry: Optional registry supplied by a trusted host or offline harness.
         model_client: Optional model client for offline or host-controlled execution.
-        initial_fetch: Trusted collector for the definition's registered data needs.
-        refetch_fetch: Trusted collector for validated late selectors.
+        initial_fetch: Optional frozen or host-controlled initial collector.
+        refetch_fetch: Optional frozen or host-controlled collector for late selectors.
 
     Returns:
         The run with its ID, tasks, agents and pending status.
@@ -139,17 +139,17 @@ def start_desk_run(
         ValueError: If the definition, inputs or point-in-time collectors cannot be used.
     """
     _migrate()
-    if initial_fetch is None or refetch_fetch is None:
-        raise ValueError("Desk research data adapters are not configured for this entry point")
     definition_id = preset_id.strip()
     if "/" not in definition_id:
         definition_id = f"builtin/{definition_id}"
     definition = load_definition(definition_id)
+    if definition.as_of is not None and (initial_fetch is None or refetch_fetch is None):
+        raise ValueError("Historical Desk runs require frozen collectors. Live research tools are disabled.")
     if registry is None:
         from src.tools import build_swarm_registry
 
         names = {need.tool_name for node in definition.nodes for need in node.data_requirements if need.tool_name}
-        registry = build_swarm_registry(sorted(names | {"quantlib_call"}), policy=policy)
+        registry = build_swarm_registry(sorted(names | COMPUTE_TOOLS.keys()), policy=policy)
     return run_desk(
         definition, variables=user_vars, store=store, registry=registry, initial_fetch=initial_fetch,
         refetch_fetch=refetch_fetch, model_client=model_client or ProviderModelClient(registry),

@@ -263,3 +263,39 @@ def test_concurrent_publishes_with_same_parent_commit_once(ledger):
     error, = [error for error in errors if error is not None]
     assert isinstance(error, ValueError)
     assert "current ledger head" in str(error)
+
+
+def test_computation_availability_follows_pinned_visible_inputs(tmp_path):
+    """An execution after the historical cutoff cannot expose future or private inputs."""
+    ledger = FileEvidenceLedger(tmp_path / "run", as_of=AS_OF, node_grants={"role": True, "editor": True})
+    first = ledger.publish((
+        _record("shared", visibility={"role", "editor"}),
+        _record("private", visibility={"role"}),
+        _record("future", visibility={"role", "editor"}, available_at=AS_OF + timedelta(seconds=1)),
+        _record("failure", kind=EvidenceKind.FAILURE, visibility={"role", "editor"}, available_at=None),
+    ), parent_snapshot_id=None)
+    receipt = ArtifactRef(
+        node_id="role", port="execution_receipt", locator="receipt.json", schema="compute_receipt/v1",
+        revision=1, content_hash="receipt-digest", snapshot_id=first.snapshot_id,
+    )
+
+    def computation(key, *parents):
+        return _record(
+            key, kind=EvidenceKind.COMPUTATION, parent_evidence_ids=set(parents), observed_at=None,
+            available_at=None, execution_receipt=receipt, visibility={"role", "editor"},
+        )
+
+    second = ledger.publish((
+        computation("valid", "shared"), computation("derived", "valid"), computation("hidden", "private"),
+        computation("too-late", "future"), computation("missing", "absent"), computation("failed-input", "failure"),
+        computation("cycle-a", "cycle-b"), computation("cycle-b", "cycle-a"),
+    ), parent_snapshot_id=first.snapshot_id)
+    assert {row.evidence_id for row in ledger.project(first.snapshot_id, node_id="editor").records} == {
+        "failure", "shared",
+    }
+    assert {row.evidence_id for row in ledger.project(second.snapshot_id, node_id="editor").records} == {
+        "failure", "shared", "valid", "derived",
+    }
+    assert {row.evidence_id for row in ledger.project(second.snapshot_id, node_id="role").records} == {
+        "failure", "shared", "private", "valid", "derived", "hidden",
+    }

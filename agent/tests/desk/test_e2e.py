@@ -428,7 +428,7 @@ def test_methods_append_in_real_prompt_with_and_without_mode(isolated, registry)
     prompt = build_prompt(
         node, card, mode, variables=VARIABLES, projection=request.projection, inputs=request.inputs,
     )
-    section = f"## 迁移的自定义说明（来自 legacy_equity.yaml）\n{instructions}"
+    section = f"## Migrated step instructions (from legacy_equity.yaml)\n{instructions}"
     assert prompt.index(card.methods[-1]) < prompt.index(section)
     assert prompt.index(mode.methods[-1]) < prompt.index(section) < prompt.index("## Evidence")
     assert prompt.replace(f"\n\n{section}", "", 1) == request.prompt

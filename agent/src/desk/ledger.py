@@ -329,11 +329,27 @@ class FileEvidenceLedger:
 
         entries, evidence = self._load()
         snapshot = self._lookup_snapshot(entries, snapshot_id)
-        records = []
-        for evidence_id in sorted(snapshot.evidence_ids):
+        visible: dict[str, bool] = {}
+
+        def can_read(evidence_id: str) -> bool:
+            if evidence_id not in snapshot.evidence_ids:
+                return False
+            if evidence_id in visible:
+                return visible[evidence_id]
             record = evidence[evidence_id]
-            if node_id in record.visibility and self._visible_at_cutoff(record):
-                records.append(record)
+            # A cyclic dependency cannot establish the availability of any input.
+            visible[evidence_id] = False
+            if node_id in record.visibility:
+                if record.kind is EvidenceKind.COMPUTATION:
+                    visible[evidence_id] = record.execution_receipt is not None and all(
+                        can_read(parent) and evidence[parent].kind is not EvidenceKind.FAILURE
+                        for parent in record.parent_evidence_ids
+                    )
+                else:
+                    visible[evidence_id] = self._visible_at_cutoff(record)
+            return visible[evidence_id]
+
+        records = [evidence[key] for key in sorted(snapshot.evidence_ids) if can_read(key)]
         return EvidenceProjection(
             snapshot_id=snapshot.snapshot_id, version=snapshot.version, as_of=self._as_of, records=tuple(records),
             projection_hash=_digest({"as_of": self._as_of, "records": [record.content_hash for record in records]}),

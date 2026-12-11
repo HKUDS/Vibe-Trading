@@ -23,7 +23,9 @@ from src.providers.session_context import current_llm_session_id
 from src.swarm.models import RunStatus
 from src.swarm.runtime import SwarmRuntime
 
-from .test_e2e import COMMITTEE, EQUITY, VARIABLES, _setup, isolated, registry
+from .test_e2e import COMMITTEE, EQUITY, VARIABLES, _setup
+from .test_e2e import isolated as isolated
+from .test_e2e import registry as registry
 
 
 @pytest.fixture
@@ -190,12 +192,15 @@ def test_migration_failure_leaves_selected_start_available(monkeypatch, caplog, 
     assert "Desk user-preset migration failed" in caplog.text
 
 
-def test_enabled_desk_missing_collectors_errors_before_start(toggles, isolated, registry):
-    """A rollout flag cannot silently run the classic engine or start with fabricated data."""
+def test_enabled_historical_desk_requires_frozen_collectors(toggles, isolated, registry, monkeypatch):
+    """The selected Desk arm refuses to dispatch live fetches for a historical cutoff."""
     config, _ = toggles
     config.write_text("families: {权益与事件: desk}\npreview: true\nrollback_to_classic: false\n", encoding="utf-8")
+    definition, scripts = _setup(EQUITY, isolated)
+    monkeypatch.setattr(entry, "load_definition", lambda _reference: definition)
+    monkeypatch.setattr(entry, "start_desk_run", partial(entry.start_desk_run, registry=registry, model_client=scripts))
     runtime = SwarmRuntime(store=isolated, policy=registry.policy)
-    with pytest.raises(ValueError, match="research data adapters are not configured"):
+    with pytest.raises(ValueError, match="Historical Desk runs require frozen collectors"):
         entry.start_swarm_run(runtime, EQUITY, VARIABLES)
     assert isolated.list_runs() == []
 

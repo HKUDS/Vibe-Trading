@@ -4,24 +4,35 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from datetime import datetime, timedelta
+from functools import partial
+from hashlib import sha256
 from threading import Event
 from time import monotonic, sleep
 
 import httpx
 import pytest
 
+import src.desk.entry as entry
 import src.desk.model_client as model_client_module
 import src.desk.runner as runner_module
-from src.desk.contracts import Allocation
+from src.config.limits import TOOL_RESULT_LIMIT
+from src.desk.contracts import DEFAULT_BUDGET_PROFILE, Allocation, EvidenceKind
 from src.desk.definitions import compile_definition
+from src.desk.ledger import FileEvidenceLedger, evidence_content_hash
 from src.desk.model_client import ProviderModelClient
 from src.desk.runner import run_desk
 from src.providers.session_context import bind_llm_session_id, current_llm_session_id, reset_llm_session_id
 from src.providers.settings import resolve_config
 from src.swarm.models import RunStatus, TaskStatus
+from src.swarm.runtime import SwarmRuntime
 from src.tools.market_data_tool import MarketDataTool
+from src.tools.stock_news_tool import StockNewsTool
 
-from .test_e2e import AS_OF, FIXTURE, _records, isolated, registry
+from .test_e2e import COMMITTEE, FIXTURE, VARIABLES, _records
+from .test_e2e import isolated as isolated
+from .test_e2e import registry as registry
+from .test_entry import _wait_for_terminal
 
 
 def _definition(role_limit):
@@ -47,7 +58,7 @@ def _definition(role_limit):
         replace(node, budget_override=role_limit) if node.node_id == "macro" else node
         for node in definition.nodes
     )
-    return replace(definition, as_of=AS_OF, nodes=nodes)
+    return replace(definition, nodes=nodes)
 
 
 def _initial(need, variables, as_of, tools):
@@ -55,18 +66,21 @@ def _initial(need, variables, as_of, tools):
     return _records(row, frozenset({"macro", "report"})) if row else ()
 
 
-def _tool(id_, name):
+def _tool(id_, name, arguments=None):
     return {
-        "id": id_, "type": "function", "function": {"name": name, "arguments": '{"codes":["DEMO"]}'},
+        "id": id_, "type": "function",
+        "function": {"name": name, "arguments": json.dumps({"codes": ["DEMO"]} if arguments is None else arguments)},
     }
 
 
-def _completion(*, output=None, tools=(), used=(31, 19)):
+def _completion(*, output=None, content=None, tools=(), used=(31, 19)):
     body = {"role": "assistant", "content": None}
     if tools:
         body["tool_calls"] = list(tools)
     else:
-        body["content"] = json.dumps({"outputs": {output: {"text": "Evidence reviewed.", "evidence_ids": []}}})
+        if content is None:
+            content = {"outputs": {output: {"text": "Evidence reviewed.", "evidence_ids": []}}}
+        body["content"] = json.dumps(content)
     return httpx.Response(200, json={
         "id": "desk-mock", "object": "chat.completion", "created": 1, "model": "desk-mock",
         "choices": [{"index": 0, "message": body, "finish_reason": "tool_calls" if tools else "stop"}],
@@ -90,13 +104,16 @@ def mocked_transport(monkeypatch, registry):
 
     monkeypatch.setattr(MarketDataTool, "execute", execute)
 
-    def install(handler):
+    def install(handler, *, max_tokens="128"):
         transport = httpx.MockTransport(handler)
         monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda _, req: transport.handle_request(req))
-        config = resolve_config(environment={
+        environment = {
             "LANGCHAIN_PROVIDER": "openai", "OPENAI_API_KEY": "sk-desk-test", "OPENAI_BASE_URL": "https://desk.invalid/v1",
-            "LANGCHAIN_MODEL_NAME": "desk-mock", "LANGCHAIN_MAX_TOKENS": "128",
-        })
+            "LANGCHAIN_MODEL_NAME": "desk-mock",
+        }
+        if max_tokens is not None:
+            environment["LANGCHAIN_MAX_TOKENS"] = max_tokens
+        config = resolve_config(environment=environment)
         return ProviderModelClient(registry, snapshot=config)
 
     return install, calls
@@ -204,3 +221,144 @@ def test_late_usage_settles_after_node_deadline(isolated, registry, mocked_trans
     assert final.status is RunStatus.failed and final.final_report == terminal.final_report
     assert sum(item["used"]["tokens"] for item in _settlements(isolated, pending.id)) == 100
     assert tool_calls == []
+
+
+def test_production_committee_plans_and_refetches_over_provider(
+    isolated, registry, mocked_transport, monkeypatch, tmp_path,
+):
+    """Use the enabled compatibility entry and fetch live-stamped evidence over fake tools."""
+    install, tool_calls = mocked_transport
+    registry.policy = replace(registry.policy, prefixes=("get_fundamentals",))
+    families = tmp_path / "families.yaml"
+    families.write_text(f"{COMMITTEE}: 机构委员会\n", encoding="utf-8")
+    config = tmp_path / "desk.yaml"
+    config.write_text("families: {机构委员会: desk}\npreview: true\nrollback_to_classic: false\n", encoding="utf-8")
+    monkeypatch.setattr(entry, "_CONFIG_PATH", config)
+    monkeypatch.setattr(entry, "_FAMILIES_PATH", families)
+    monkeypatch.delenv("VIBE_TRADING_DESK_FAMILIES", raising=False)
+    initial = {"codes": ["DEMO-A"], "start_date": "2026-10-01", "end_date": "2026-10-02"}
+    benchmark = {"codes": ["DEMO-B"], "start_date": "2026-09-01", "end_date": "2026-09-30"}
+    late = {"end_date": "2026-10-05", "start_date": "2026-10-03", "codes": ["DEMO-A"]}
+    responses = {
+        initial["end_date"]: json.dumps({"observed_at": "2026-10-02T10:00:00+00:00", "data": {"close": 40}}),
+        benchmark["end_date"]: json.dumps({"data": "x" * 10_000}),
+        late["end_date"]: json.dumps({"trade_date": "2026-10-05", "data": {"close": 42}}),
+    }
+
+    def market(_tool, **kwargs):
+        tool_calls.append(kwargs)
+        return responses[kwargs["end_date"]]
+
+    monkeypatch.setattr(MarketDataTool, "execute", market)
+    monkeypatch.setattr(StockNewsTool, "execute", lambda *_args, **_kwargs: '{"ok":false,"error":"Fixture unavailable"}')
+    planner_calls = []
+    seen_nodes = set()
+
+    def handler(req):
+        assert req.url.host == "desk.invalid"
+        body = json.loads(req.content)
+        system, user, *followups = body["messages"]
+        prompt = user["content"]
+        if system["content"].startswith("Plan and execute"):
+            planner_calls.append(body)
+            assert body.get("max_completion_tokens", body.get("max_tokens")) == DEFAULT_BUDGET_PROFILE.role.tokens // 4
+            plan = json.loads(prompt)
+            needs = {need["need_id"]: need for need in plan["needs"]}
+            assert plan["variables"] == VARIABLES
+            assert needs["security.price_history"]["tool_name"] == "get_market_data"
+            assert "bull_bear_debate" in needs["security.price_history"]["nodes"]
+            assert needs["market.execution_costs"]["tool_name"] is None
+            tools = {item["function"]["name"]: item["function"]["parameters"] for item in body["tools"]}
+            assert "get_fundamentals" not in tools
+            assert "need_id" in tools["get_market_data"]["required"]
+            assert "run_dir" not in tools["get_market_data"]["properties"]
+            if not followups:
+                return _completion(tools=[
+                    _tool("match", "get_market_data", {"need_id": "security.price_history", **initial}),
+                    _tool("benchmark", "get_market_data", {"need_id": "market.benchmark_history", **benchmark}),
+                    _tool("mismatch", "get_market_data", {"need_id": "issuer.statements", **late}),
+                    _tool("denied", "get_fundamentals", {"need_id": "security.valuation"}),
+                    _tool("failure", "get_stock_news", {"need_id": "issuer.events"}),
+                ])
+            replies = {item["tool_call_id"]: item["content"] for item in followups if item["role"] == "tool"}
+            assert "TRUNCATED" in replies["benchmark"]
+            assert all("error" in json.loads(replies[key]) for key in ("mismatch", "denied", "failure"))
+            return _completion(content={})
+
+        evidence = json.loads(prompt.split("## Evidence\n", 1)[1].split("\n\n## Output ports", 1)[0])
+        observations = [row for row in evidence["records"] if row["kind"] == "observation"]
+        ports = prompt.split("## Output ports\n", 1)[1].split("\n\n", 1)[0]
+        assert "tools" not in body
+        if "## Debate\n" in prompt:
+            turn = prompt.split("## Debate\n", 1)[1].split("\n", 1)[0]
+            seen_nodes.add(turn)
+            side, round_label = turn.split(", ")
+            claim = {
+                "claim_id": side, "text": "Price evidence assessed.",
+                "evidence_ids": [observations[0]["evidence_id"]], "reversal_condition": "Review new evidence.",
+            }
+            if round_label == "round 1":
+                content = {"claims": [claim]}
+                if side == "bull":
+                    assert "Refetch routes" in prompt
+                    content["refetch"] = {
+                        "need_id": "security.price_history", "port": "snapshot", "reason": "Confirm later prices",
+                        "selector": {"subjects": ["DEMO-A"], "fields": ["close"], "limit": 1},
+                        "arguments": late,
+                    }
+                return _completion(content=content)
+            assert len(observations) == 2
+            return _completion(content={"claims": [], "rebuttals": [{
+                "target_claim_id": "bear" if side == "bull" else "bull", "stance": "support",
+                "text": "Later prices reviewed.", "evidence_ids": [
+                    next(row["evidence_id"] for row in observations if row["value"].get("trade_date"))
+                ],
+            }]})
+        outputs = {port.split(" ", 1)[0]: {"text": "Evidence reviewed.", "evidence_ids": []}
+                   for port in ports.split(", ")}
+        seen_nodes.update(outputs)
+        return _completion(content={"outputs": outputs})
+
+    client = install(handler, max_tokens=None)
+    monkeypatch.setattr(entry, "start_desk_run", partial(entry.start_desk_run, registry=registry, model_client=client))
+    runtime = SwarmRuntime(store=isolated, policy=registry.policy)
+    pending = entry.start_swarm_run(runtime, COMMITTEE, VARIABLES)
+    run = _wait_for_terminal(isolated, pending.id)
+
+    assert tool_calls == [initial, benchmark, late]
+    assert len(planner_calls) == 2
+    assert {"bull, round 1", "bear, round 1", "bull, round 2", "bear, round 2",
+            "audit_findings", "decision", "report_md"} <= seen_nodes
+    assert "## Data gaps" in run.final_report
+    assert "security.valuation" in run.final_report and "issuer.statements" in run.final_report
+    directory = isolated.run_dir(run.id) / "desk"
+    cutoff = datetime.fromisoformat(json.loads((directory / "run_card.json").read_text())["as_of"])
+    expected = datetime.fromisoformat(run.created_at) + timedelta(seconds=DEFAULT_BUDGET_PROFILE.run.seconds)
+    assert cutoff == expected
+    ledger = FileEvidenceLedger(directory, as_of=cutoff, node_grants={"report": True})
+    projection = ledger.project(ledger.get_snapshot().snapshot_id, node_id="report")
+    observations = sorted((row for row in projection.records if row.kind is EvidenceKind.OBSERVATION),
+                          key=lambda row: row.available_at)
+    assert len(observations) == 3
+    for record, args in zip(observations, (initial, benchmark, late), strict=True):
+        encoded = json.dumps(args, sort_keys=True, separators=(",", ":")).encode()
+        expected_hash = sha256(responses[args["end_date"]].encode()).hexdigest()
+        assert record.locator == f"tool:get_market_data?args_sha256={sha256(encoded).hexdigest()}&result_sha256={expected_hash}"
+        assert record.content_hash == evidence_content_hash(record)
+        assert datetime.fromisoformat(run.created_at) < record.available_at == record.retrieved_at < cutoff
+    assert observations[0].observed_at == datetime.fromisoformat("2026-10-02T10:00:00+00:00")
+    assert observations[1].observed_at is None
+    assert observations[1].value["truncated"] is True
+    assert len(observations[1].value["result"]) <= TOOL_RESULT_LIMIT
+    assert observations[2].observed_at == datetime.fromisoformat("2026-10-05T00:00:00+00:00")
+    assert {record.source for record in projection.records if record.kind is EvidenceKind.FAILURE} == {
+        "get_market_data", "get_fundamentals", "get_stock_news",
+    }
+
+
+@pytest.mark.parametrize("provider", ["openai_codex", "copilot", "claude_cli"])
+def test_unsupported_provider_has_desk_specific_error(provider, registry):
+    """Keep unsupported adapters out of the Desk provider path."""
+    config = resolve_config(environment={"LANGCHAIN_PROVIDER": "openai", "OPENAI_API_KEY": "sk-desk-test"})
+    with pytest.raises(ValueError, match=rf"Desk does not support the {provider} provider"):
+        ProviderModelClient(registry, snapshot=replace(config, provider=provider))

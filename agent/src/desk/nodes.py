@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
@@ -45,6 +45,11 @@ _RESEARCH_MODULES = {
     "research_papers": "research_papers_tool",
 }
 COMPUTE_TOOL_NAME = "quantlib_call"
+COMPUTE_TOOLS = {
+    COMPUTE_TOOL_NAME: "quantlib_tool",
+    "backtest": "backtest_tool",
+    "write_file": "write_file_tool",
+}
 
 
 def _registered_tools(
@@ -94,7 +99,7 @@ def model_tools(
     tools = research_tools(node, registry) & declared
     compute = mode.requires_compute if mode and mode.requires_compute is not None else card.requires_compute
     if compute:
-        tools |= _registered_tools({COMPUTE_TOOL_NAME}, {COMPUTE_TOOL_NAME: "quantlib_tool"}, registry)
+        tools |= _registered_tools(set(COMPUTE_TOOLS), COMPUTE_TOOLS, registry)
     return tools
 
 
@@ -158,6 +163,18 @@ class ModelRequest:
     side: DebateSide | None = None
     round_number: int | None = None
     opponent_claims: tuple[Claim, ...] = ()
+    execute_tool: Callable[[str, dict], str | None] | None = field(default=None, repr=False, compare=False)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ToolRefetchRequest(RefetchRequest):
+    """A late selector with concrete tool arguments supplied by the requesting model.
+
+    Attributes:
+        arguments: Values for the tool associated with the declared need.
+    """
+
+    arguments: Mapping[str, object]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -244,7 +261,7 @@ def build_prompt(
     if node.custom_instructions is not None:
         if node.migration_source is None:
             raise ValueError("custom_instructions requires compiled migration provenance")
-        parts.append(f"## 迁移的自定义说明（来自 {node.migration_source}）\n{node.custom_instructions}")
+        parts.append(f"## Migrated step instructions (from {node.migration_source})\n{node.custom_instructions}")
     if card is not None:
         parts.append("## Mounted skills\n" + ", ".join(dict.fromkeys((*skills, *(lens.skill for lens in lenses)))))
         if lenses:
@@ -254,7 +271,8 @@ def build_prompt(
         if opponent_claims:
             parts.append("## Sealed opponent claims\n" + json.dumps([asdict(claim) for claim in opponent_claims]))
     parts += [
-        "Use only supplied evidence for numeric claims. Declare evidence IDs for each supported output.",
+        "Use supplied evidence and executed computation IDs for numeric claims. "
+        "Explicitly label backtest results and cite the computation that produced those values.",
         "## Research inputs\n" + json.dumps(dict(variables), ensure_ascii=False),
         "## Input values\n" + json.dumps(
             {port: [asdict(value) for value in values] for port, values in inputs.items()}, ensure_ascii=False,
