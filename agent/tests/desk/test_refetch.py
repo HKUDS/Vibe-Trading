@@ -111,6 +111,52 @@ def test_fred_normalizes_series_and_applies_bounded_observation_limit():
         refetch_module._scoped_arguments("get_macro_series", {**arguments, "limit": 5}, selector)
 
 
+def test_fred_response_scope_removes_out_of_window_rows_and_undeclared_fields():
+    """Project the real FRED adapter envelope to its requested series, times and columns."""
+    start = datetime.fromisoformat("2026-12-08T10:00:00+00:00")
+    end = datetime.fromisoformat("2026-12-09T10:00:00+00:00")
+    selector = _request(
+        subjects=("CPIAUCSL",), fields=("value",), start=start, end=end, as_of=AS_OF, limit=1,
+    ).selector
+    payload = {"ok": True, "market": "US", "source": "fred", "data": {
+        "series_id": "CPIAUCSL", "count": 3, "observations_available": 45,
+        "observations": [
+            {"date": "2026-12-08", "value": 321.0},
+            {"date": "2026-12-09", "value": 322.0, "unrequested": 10},
+            {"date": "2026-12-10", "value": 323.0},
+        ],
+    }}
+    assert refetch_module._scoped_payload("get_macro_series", payload, selector, interval=None) == {
+        "ok": True, "market": "US", "source": "fred",
+        "data": {"series_id": "CPIAUCSL", "observations": [
+            {"date": "2026-12-09T00:00:00+00:00", "value": 322.0},
+        ]},
+    }
+    assert not refetch_module._scoped_payload(
+        "get_macro_series", payload, replace(selector, fields=("missing",)), interval=None,
+    )
+
+
+def test_market_response_scope_uses_declared_timezone_and_rejects_unknown_naive_time():
+    """Interpret naive intraday values only when provenance supplies a time zone."""
+    end = datetime.fromisoformat("2026-12-09T15:00:00+00:00")
+    selector = _request(start=end - timedelta(minutes=1), end=end, as_of=AS_OF, limit=1).selector
+    payload = {
+        "DEMO": [{"trade_date": "2026-12-09T10:00:00", "close": 17, "high": 100}],
+        "_provenance": {"DEMO": {"timezone": "America/New_York"}},
+    }
+    assert refetch_module._scoped_payload("get_market_data", payload, selector, interval="1m")["DEMO"] == [
+        {"trade_date": "2026-12-09T15:00:00+00:00", "close": 17},
+    ]
+    assert not refetch_module._scoped_payload(
+        "get_market_data", {"DEMO": payload["DEMO"]}, selector, interval="1m",
+    )
+    excess = {**payload, "DEMO": [
+        *payload["DEMO"], {"timestamp": "2026-12-09T14:59:00+00:00", "date": "2026-12-09", "close": 16},
+    ]}
+    assert not refetch_module._scoped_payload("get_market_data", excess, selector, interval="1m")
+
+
 def test_default_refetch_limits():
     """Pin the fleet's default admission and dispatch limits."""
     limits = DEFAULT_REFETCH_LIMITS

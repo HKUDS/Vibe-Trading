@@ -264,7 +264,21 @@ def test_production_committee_plans_and_refetches_over_provider(
         benchmark["end_date"]: json.dumps({"data": {"close": 50, "description": "x" * 10_000}}),
         late["end_date"]: (
             '{"ok":false,"error":"Data gateway is cooling down","retry_after_seconds":15}'
-            if cooling else json.dumps({"trade_date": "2026-10-05", "data": {"close": 42}})
+            if cooling else json.dumps({
+                "DEMO-A": {
+                    "rows": 9, "returned": 5, "truncated": True, "data": [
+                        {"trade_date": "2026-10-03T14:29:59+00:00", "close": 98},
+                        {"trade_date": "2026-10-03T10:30:00-04:00", "close": 42, "volume": 987},
+                        {"trade_date": "2026-10-05T16:00:00+00:00", "close": 43},
+                        {"trade_date": "2026-10-05T16:00:01+00:00", "close": 99},
+                        {"trade_date": "2026-10-05T15:59:00+00:00", "close": 100,
+                         "available_at": "2026-10-05T17:00:01+00:00"},
+                    ],
+                },
+                "OTHER": [{"trade_date": "2026-10-05T16:00:00+00:00", "close": 101}],
+                "_provenance": {"DEMO-A": {"quote_currency": "USD"}, "OTHER": {"quote_currency": "EUR"}},
+                "_summary": {"extra": 102}, "_result_file": {"path": "outside-the-selection.json"},
+            })
         ),
     }
 
@@ -337,7 +351,8 @@ def test_production_committee_plans_and_refetches_over_provider(
                         "need_id": "security.price_history", "port": "snapshot", "reason": "Confirm later prices",
                         "selector": {
                             "subjects": ["DEMO-A"], "fields": ["close"], "limit": 3,
-                            "start": "2026-10-03T00:00:00+00:00", "end": "2026-10-05T00:00:00+00:00",
+                            "start": "2026-10-03T14:30:00+00:00", "end": "2026-10-05T16:00:00+00:00",
+                            "as_of": "2026-10-05T17:00:00+00:00",
                         },
                         "arguments": late_arguments,
                     }
@@ -355,7 +370,11 @@ def test_production_committee_plans_and_refetches_over_provider(
                 cited = observations[0]["evidence_id"]
             else:
                 assert len(observations) == 2
-                cited = next(row["evidence_id"] for row in observations if row["value"]["preview"].get("trade_date"))
+                scoped = next(row for row in observations if row["value"].get("series"))
+                (series,) = scoped["value"]["series"]
+                assert series["first"] == {"trade_date": "2026-10-03T14:30:00+00:00", "close": 42}
+                assert series["last"] == {"trade_date": "2026-10-05T16:00:00+00:00", "close": 43}
+                cited = scoped["evidence_id"]
             return _completion(content={"claims": [], "rebuttals": [{
                 "target_claim_id": "bear" if side == "bull" else "bull", "stance": "support",
                 "text": "Available prices reviewed.", "evidence_ids": [cited],
@@ -413,8 +432,15 @@ def test_production_committee_plans_and_refetches_over_provider(
     assert observations[0].observed_at == datetime.fromisoformat("2026-10-02T10:00:00+00:00")
     assert observations[1].observed_at is None
     assert observations[1].value["data"] == {"close": 50, "description": "x" * 10_000}
-    if not invalid_selector and not cooling:
-        assert observations[2].observed_at == datetime.fromisoformat("2026-10-05T00:00:00+00:00")
+    if mismatch is None:
+        assert observations[2].observed_at is None  # This panel carries its two observation times on the bars.
+        assert observations[2].value == {
+            "DEMO-A": (
+                {"trade_date": "2026-10-03T14:30:00+00:00", "close": 42},
+                {"trade_date": "2026-10-05T16:00:00+00:00", "close": 43},
+            ),
+            "_provenance": {"DEMO-A": {"quote_currency": "USD"}},
+        }
     sources = {record.source for record in projection.records if record.kind is EvidenceKind.FAILURE}
     assert sources == {"get_market_data", "get_fundamentals", "get_stock_news"}
 

@@ -70,6 +70,8 @@ def test_backtest_metrics_cannot_be_swapped():
     with pytest.raises(ValueError, match="Backtest numbers"):
         runner._checked(CitedText(text=heading + "| 20% | 5% | 2.05 |", evidence_ids=("test",)), projection)
     with pytest.raises(ValueError, match="Backtest numbers"):
+        runner._checked(CitedText(text=heading + "| 0.05% | 0.20% | 2.05 |", evidence_ids=("test",)), projection)
+    with pytest.raises(ValueError, match="Backtest numbers"):
         runner._checked(CitedText(text="Backtest Sharpe: 205%.", evidence_ids=("test",)), projection)
 
 

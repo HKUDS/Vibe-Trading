@@ -737,7 +737,7 @@ class RefetchSelector:
 
     Time and market qualifiers refine the registered data surface. The collect
     controller applies the port's own subject, time, pagination and permission
-    limits to this selection before dispatch.
+    limits to this selection. Time bounds are inclusive instants.
     """
 
     subjects: tuple[str, ...]
@@ -838,6 +838,14 @@ class EvidenceLedger(Protocol):
         ...
 
 
+class NumericRole(StrEnum):
+    """Declare how to interpret numbers in a paragraph."""
+
+    OBSERVED = "observed"
+    PROPOSED = "proposed"
+    JUDGMENT = "judgment"
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Claim:
     """Evidence-backed assertion and the condition that would reverse it.
@@ -850,10 +858,12 @@ class Claim:
     text: str
     evidence_ids: tuple[str, ...]
     reversal_condition: str
+    role: NumericRole = NumericRole.OBSERVED
 
     def __post_init__(self) -> None:
         if self.side is not None:
             object.__setattr__(self, "side", DebateSide(self.side))
+        object.__setattr__(self, "role", NumericRole(self.role))
         _freeze_tuples(self, evidence_ids=str)
 
 
@@ -875,10 +885,12 @@ class Rebuttal:
     stance: RebuttalStance
     text: str
     evidence_ids: tuple[str, ...] = ()
+    role: NumericRole = NumericRole.OBSERVED
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "side", DebateSide(self.side))
         object.__setattr__(self, "stance", RebuttalStance(self.stance))
+        object.__setattr__(self, "role", NumericRole(self.role))
         _freeze_tuples(self, evidence_ids=str)
 
 

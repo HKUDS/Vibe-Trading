@@ -264,9 +264,11 @@ def test_report_keeps_segment_citations_and_records_unverified_segments(isolated
     definition, scripts = _setup(EQUITY, isolated)
     complete = scripts.complete
     segments = [
-        {"text": "Inflation rounded to 2.70%.", "evidence_ids": ["fixture-inflation"]},
-        {"text": "Sector sales growth is 8.40%.", "evidence_ids": ["fixture-sector-sales"]},
-        {"text": "Inflation was 8.40%.", "evidence_ids": ["fixture-inflation"]},
+        {"text": "Inflation rounded to 2.70%.", "evidence_ids": ["fixture-inflation"], "role": "observed"},
+        {"text": "Sector sales growth is 8.40%.", "evidence_ids": ["fixture-sector-sales"], "role": "observed"},
+        {"text": "Inflation was 8.40%.", "evidence_ids": ["fixture-inflation"], "role": "observed"},
+        {"text": "Allocate 0.30% NAV.", "evidence_ids": [], "role": "proposed"},
+        {"text": "Confidence is 73.0%.", "evidence_ids": [], "role": "judgment"},
     ]
 
     def segment_outputs(request):
@@ -286,6 +288,8 @@ def test_report_keeps_segment_citations_and_records_unverified_segments(isolated
     assert "Inflation rounded to 2.70%. [1]\n" in body
     assert "Sector sales growth is 8.40%. [2]\n" in body
     assert "Inflation was 8.40%. **未核实** [1]\n" in body
+    assert body.count("Allocate 0.30% NAV. **建议**") == 2
+    assert body.count("Confidence is 73.0%. **判断**") == 2
     assert "**未核实**" not in body.replace("Inflation was 8.40%. **未核实**", "")
     assert body.startswith("# 研究台报告\n\n**状态：已完成**")
     assert "## 宏观展望" in body
@@ -308,7 +312,7 @@ def test_report_keeps_segment_citations_and_records_unverified_segments(isolated
     ("Flow: ($2.10m).", -2100000, "USD", False),
     ("Close: $42.50, open: $43.12.", {"close":42.499, "open":43.12}, "USD", False),
     ("The yield was 4.13%.", 0.041351, None, True),
-    ("The yield was 4.13%.", 4.13, None, True),
+    ("The yield was 4.13%.", 41.3, None, True),
     ("The yield was 4.13%.", 4.13, "%", False),
     ("The yield was 4.13%.", 0.0413, "USD", True),
     ("Close: 42.50, target: 98.70.", 42.499, "USD", True),
@@ -338,6 +342,58 @@ def test_report_numeric_check_uses_displayed_units_and_precision(text, value, un
     assert result == text + (" **Unverified**" if unverified else "") + " [1]"
     assert citations.unverified_segments == int(unverified)
     assert "\n## Evidence\n" in citations.footer()
+
+
+def test_report_roles_are_declared_not_inferred():
+    """Only a declared proposal or judgment exempts a number from matching."""
+    records = _records(("flow", "DEMO", "flow", -13_057.8, None), frozenset({"report"}))
+    projection = EvidenceProjection(
+        snapshot_id="fixture", version=1, as_of=AS_OF, projection_hash="", records=records,
+    )
+    citations = _ReportCitations(projection, _report_labels("en"))
+    proposal = {"text": "Target: +13,057.8.", "evidence_ids": ["flow"], "role": "proposed"}
+    assert citations.render(CitedText.from_payload(proposal).checked({"flow"})) == "Target: +13,057.8. **Proposal** [1]"
+    for observed in (
+        {**proposal, "role": "observed"},
+        {"text": "Flow: -130,578.0.", "evidence_ids": ["flow"], "role": "observed"},
+        {"text": "Flow: +13,057.8.", "evidence_ids": ["flow"]},
+    ):
+        assert citations.render(CitedText.from_payload(observed)).endswith("**Unverified** [1]")
+    assert citations.render(CitedText.from_payload({
+        "text": "Flow: -13,057.8.", "evidence_ids": ["flow"],
+    })) == "Flow: -13,057.8. [1]"
+    judgment = {"text": "Confidence: 73.0%.", "evidence_ids": [], "role": "judgment"}
+    assert citations.render(CitedText.from_payload(judgment).checked({"flow"})) == "Confidence: 73.0%. **Judgment**"
+    assert citations.unverified_segments == 3
+    for paragraph in (proposal, judgment):
+        with pytest.raises(ValueError, match="outside its projection"):
+            CitedText.from_payload({**paragraph, "evidence_ids": ["hidden"]}).checked({"flow"})
+    with pytest.raises(ValueError, match="NumericRole"):
+        CitedText.from_payload({**proposal, "role": "unrecognized"})
+
+
+@pytest.mark.parametrize("quoted_currency", [False, True], ids=["bare", "archived-market-shape"])
+def test_tnx_archive_percent_is_verified(quoted_currency):
+    """Verify the archived close and retain the sign and scale constraints."""
+    payload = {"^TNX": [{"trade_date": "2026-12-10T00:00:00", "close": 4.928999900817871}]}
+    if quoted_currency:
+        payload.update({"^VIX": [{"close": 26.92}], "HYG.US": [{"close": 75.95}]})
+        payload["_provenance"] = {"^TNX": {"quote_currency": "USD", "timestamp_basis": "session_date"}}
+    (record,) = _records(("rates", "market.risk_history", "market.risk_history", payload, None), frozenset({"report"}))
+    record = replace(record, source="get_market_data" if quoted_currency else record.source)
+    record = replace(record, content_hash=evidence_content_hash(record))
+    projection = EvidenceProjection(
+        snapshot_id="fixture", version=1, as_of=AS_OF, projection_hash="", records=(record,),
+    )
+    citations = _ReportCitations(projection, _report_labels("zh-CN"))
+    for shown, marker in (
+        ("+4.929%", ""), ("+49.29%", " **未核实**"), ("-4.929%", " **未核实**"),
+    ):
+        text = f"^TNX close: {shown}."
+        assert citations.render(CitedText(text=text, evidence_ids=("rates",))) == f"{text}{marker} [1]"
+    if quoted_currency:
+        archived = "宏观：VIX 26.92、10Y 4.929%、HYG 75.95；风险偏好与估值端偏逆风，但信用端尚未显示急跌式压力。"
+        assert citations.render(CitedText(text=archived, evidence_ids=("rates",))) == f"{archived} [1]"
 
 
 @pytest.mark.parametrize(("text", "unverified"), [

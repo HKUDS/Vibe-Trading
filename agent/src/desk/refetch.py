@@ -7,18 +7,19 @@ import logging
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from threading import TIMEOUT_MAX, Condition, Thread, Timer
 from time import monotonic
 from typing import Literal
 from uuid import uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from src.tools.redaction import redact_text
 
 from .collection import _failure_reason
 from .contracts import DeskNode, EvidenceKind, EvidenceRecord, NodeKind, RefetchRequest, RefetchSelector
-from .ledger import FileEvidenceLedger, _atomic_write_json, evidence_content_hash
+from .ledger import FileEvidenceLedger, _ROW_TIMES, _atomic_write_json, evidence_content_hash
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -27,6 +28,12 @@ _REFETCH_KINDS = _ROLE_KINDS | {NodeKind.DEBATE}
 _TIMEOUT_REASON = "Refetch timed out"
 _SCOPED_TOOLS = frozenset({"get_market_data", "get_macro_series"})
 _SCOPE_ERROR = "Tool arguments do not match the authorized refetch scope"
+_OBSERVATION_TIMES = ("observed_at", "timestamp", "datetime", "time", "trade_date", "date")
+_REFETCH_TIMES = _ROW_TIMES | set(_OBSERVATION_TIMES)
+_MARKET_PROVENANCE = frozenset({
+    "source", "requested_source", "detected_source", "fallback_used", "currency_conversion", "volume_unit",
+    "adjustment", "quote_currency", "quote_currency_basis", "timezone", "timestamp_basis",
+})
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -142,7 +149,12 @@ def _scoped_arguments(tool: str | None, arguments: dict, selector: RefetchSelect
     args = arguments.copy()
     for name, bound in (("start_date", selector.start), ("end_date", selector.end)):
         value = args.get(name, "").strip()
-        if not _valid_iso_date(value) or value != bound.date().isoformat():
+        if not _valid_iso_date(value):
+            raise ValueError(_SCOPE_ERROR)
+        # These two adapters accept calendar dates only. Validate the transport
+        # bucket here and enforce the actual instants on the returned rows.
+        midnight = datetime.fromisoformat(value).replace(tzinfo=timezone.utc)
+        if not midnight <= bound < midnight + timedelta(days=1):
             raise ValueError(_SCOPE_ERROR)
         args[name] = value
     if tool == "get_macro_series":
@@ -178,6 +190,83 @@ def _scoped_arguments(tool: str | None, arguments: dict, selector: RefetchSelect
     if type(max_rows) is not int or not 1 <= max_rows <= cap:
         raise ValueError(_SCOPE_ERROR)
     return {**args, "codes": sorted(codes), "interval": interval, "max_rows": max_rows}
+
+
+def _scoped_rows(rows, selector: RefetchSelector, *, zone: timezone | ZoneInfo | None) -> list[dict]:
+    if not isinstance(rows, (tuple, list)):
+        return []
+    fields = set(selector.fields) - _REFETCH_TIMES
+    retained = []
+    cutoff = selector.as_of
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        values = {
+            key: value for key, value in row.items()
+            if key in fields and (value is None or type(value) in (str, int, float, bool))
+        }
+        if not any(value is not None for value in values.values()):
+            continue
+        times = {}
+        for key in _REFETCH_TIMES & row.keys():
+            if row[key] is None:
+                continue
+            try:
+                stamp = datetime.fromisoformat(row[key])
+                if stamp.tzinfo is None:
+                    if zone is None:
+                        break
+                    stamp = stamp.replace(tzinfo=zone)
+                    if stamp.utcoffset() != stamp.replace(fold=1).utcoffset():
+                        break
+                instant = _utc(stamp)
+                if cutoff is not None and instant > cutoff:
+                    break
+                times[key] = instant
+            except (TypeError, ValueError, OverflowError):
+                break
+        else:
+            observed = next((times[key] for key in _OBSERVATION_TIMES if key in times), None)
+            if observed is not None and selector.start <= observed <= selector.end:
+                retained.append({**values, **{key: stamp.isoformat() for key, stamp in times.items()}})
+    return retained
+
+
+def _scoped_payload(tool: str, payload: object, selector: RefetchSelector, *, interval: str | None) -> dict:
+    if not isinstance(payload, Mapping):
+        return {}
+    if tool == "get_macro_series":
+        data = payload.get("data")
+        if not isinstance(data, Mapping) or str(data.get("series_id", "")).upper() not in {
+            subject.upper() for subject in selector.subjects
+        }:
+            return {}
+        rows = _scoped_rows(data.get("observations"), selector, zone=timezone.utc)
+        if not rows or len(rows) > selector.limit:
+            return {}
+        envelope = {key: payload[key] for key in ("ok", "market", "source") if key in payload}
+        return {**envelope, "data": {"series_id": data["series_id"], "observations": rows}}
+
+    provenance = payload.get("_provenance")
+    selected, sources = {}, {}
+    for symbol in selector.subjects:
+        panel = payload.get(symbol)
+        rows = panel.get("data") if isinstance(panel, Mapping) else panel
+        entry = provenance.get(symbol) if isinstance(provenance, Mapping) else None
+        entry = entry if isinstance(entry, Mapping) else {}
+        zone = timezone.utc if interval in {"1D", "1W", "1M"} else None
+        if zone is None and isinstance(entry.get("timezone"), str):
+            try:
+                zone = ZoneInfo(entry["timezone"])
+            except (ValueError, ZoneInfoNotFoundError):
+                pass
+        rows = _scoped_rows(rows, selector, zone=zone)
+        if rows:
+            selected[symbol] = rows
+            sources[symbol] = {key: entry[key] for key in _MARKET_PROVENANCE & entry.keys()}
+    if not selected or sum(map(len, selected.values())) > selector.limit:
+        return {}
+    return {**selected, "_provenance": sources}
 
 
 class RefetchController:

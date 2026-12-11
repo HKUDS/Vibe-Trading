@@ -8,6 +8,9 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, DecimalException
 from functools import lru_cache
+from pathlib import Path
+
+import yaml
 
 from src.product.identity.normalize import _CANONICAL_SYMBOL_RE
 
@@ -30,6 +33,7 @@ _RATE_SCALES = {
     "bp": -4, "bps": -4, "basis point": -4, "basis points": -4, "基点": -4,
     "ratio": 0, "fraction": 0, "decimal": 0,
 }
+_PRICE_FIELDS = frozenset({"open", "high", "low", "close"})
 _SPACE = r"[^\S\n]"
 _SCALE = "|".join(re.escape(key) for key in sorted(_MAGNITUDES, key=len, reverse=True))
 _REPORT_NUMBER = re.compile(
@@ -195,10 +199,15 @@ def _subject_name(value: object) -> str | None:
     return None
 
 
+@lru_cache(maxsize=1)
+def _market_price_units() -> Mapping[str, str]:
+    return yaml.safe_load(Path(__file__).with_name("desk.yaml").read_text(encoding="utf-8"))["market_price_units"]
+
+
 def _evidence_figures(
     value: object, unit: str | None, path: tuple[str, ...] = (),
     *, subject: str | None = None, observed_on: date | None = None,
-    provenance: Mapping | None = None,
+    provenance: Mapping | None = None, price_units: Mapping[str, str] | None = None,
 ) -> Iterator[_EvidenceFigure]:
     if isinstance(value, Mapping):
         unit = next((
@@ -220,18 +229,21 @@ def _evidence_figures(
             named = _subject_name(key) if isinstance(item, (Mapping, list, tuple)) else None
             yield from _evidence_figures(
                 item, currency or unit, (*path, key), subject=named or subject, observed_on=observed_on,
-                provenance=instruments,
+                provenance=instruments, price_units=price_units,
             )
     elif isinstance(value, (tuple, list)):
         for item in value:
-            yield from _evidence_figures(item, unit, path, subject=subject, observed_on=observed_on)
-    elif (observed := _observed_figure(value, unit)) is not None:
-        yield _EvidenceFigure(path, *observed, subject, observed_on)
+            yield from _evidence_figures(item, unit, path, subject=subject, observed_on=observed_on, price_units=price_units)
+    else:
+        if price_units and path and path[-1] in _PRICE_FIELDS:
+            unit = price_units.get(subject, unit)
+        if (observed := _observed_figure(value, unit)) is not None:
+            yield _EvidenceFigure(path, *observed, subject, observed_on)
 
 
 def _window(text: str, figure: _Figure) -> tuple[str, str]:
     # A clause is local enough for a field, symbol or date to qualify a figure.
-    boundary = r"[;；,，。\n]|\.(?=\s)"
+    boundary = r"[;；,，、。\n]|\.(?=\s)"
     return re.split(boundary, text[:figure.start])[-1], re.split(boundary, text[figure.end:], maxsplit=1)[0]
 
 
@@ -263,6 +275,11 @@ def _matching_evidence(text: str, figure: _Figure, candidates: list[_EvidenceFig
         (not named or item.path and item.path[-1] in named)
         and (not scoped_subjects or item.subject in scoped_subjects)
         and (observed_on is None or item.observed_on == observed_on)
-        and _matches_display(figure, item.number, item.unit)
+        and (
+            _matches_display(figure, item.number, item.unit)
+            # Unitless observations may already be expressed as percentages.
+            or item.unit is None and _RATE_SCALES.get(figure.unit) == -2
+            and _matches_display(figure, item.number, "percent")
+        )
         for item in candidates
     )

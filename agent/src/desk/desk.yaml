@@ -16,6 +16,8 @@ report_labels:
   complete: {en: "Status: complete", zh-cn: "状态：已完成"}
   incomplete: {en: "Status: incomplete", zh-cn: "状态：未完成"}
   unverified: {en: Unverified, zh-cn: 未核实}
+  proposed: {en: Proposal, zh-cn: 建议}
+  judgment: {en: Judgment, zh-cn: 判断}
   evidence: {en: Evidence, zh-cn: 证据}
   available_evidence: {en: Available evidence, zh-cn: 可用证据}
   data_gaps: {en: Data gaps, zh-cn: 数据缺口}
@@ -70,6 +72,10 @@ report_labels:
   port.balance_sheet: {en: Supply and demand balance, zh-cn: 供需平衡}
   port.seasonality: {en: Seasonality, zh-cn: 季节性}
   port.price_inflation_scenarios: {en: Price and inflation scenarios, zh-cn: 价格与通胀情景}
+
+# Market OHLC units where the feed's quote currency is instrument metadata.
+market_price_units:
+  "^TNX": percent
 
 # Ark calibration 2026-12-11, docs/fleet/desk/reports/P8-RUNTIME-r2_calibration.json.
 # Output includes reasoning. The r2 ceilings use 1.5 times the largest measured output, rounded up.

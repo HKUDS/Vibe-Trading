@@ -35,36 +35,43 @@ _Submit = Callable[[Allocation, Callable[[], LLMResponse]], LLMResponse]
 _LOG = logging.getLogger(__name__)
 _BOUNDED_BACKENDS = frozenset({"openai_compatible", "anthropic", "deepseek"})
 _UNSUPPORTED_PROVIDERS = frozenset({"openai_codex", "copilot", "claude_cli"})
+_NUMERIC_ROLES = """Declare role for each paragraph: observed for evidence-backed facts,
+proposed for recommendations such as position sizes, targets and stops, or judgment for
+scores and confidence. Split observations, proposals and judgments into separate paragraphs.
+For observed numbers, retain the source sign explicitly and use only currencies and units
+declared by the source. Cite evidence supporting every observed measurement. When a figure
+cannot be supported, state the limitation. For proposed and judgment paragraphs, use an empty
+evidence_ids list if no visible evidence informs them."""
 _SYSTEM = """Your entire final answer must be one valid JSON object.
-Use the form {"outputs": {"port_name": {"segments": [{"text": "one finding", "evidence_ids": ["id"]}]}}}.
+Use the form {"outputs": {"port_name": {"segments": [{"text": "one finding", "evidence_ids": ["id"], "role": "observed"}]}}}.
 Use JSON double quotes and escape line breaks in strings. Begin with { and end with }.
 Fill every listed port with a concise answer. Put each finding in its matching port.
 Make each finding or short paragraph a separate segment. Give it only the evidence IDs
 supporting that segment, with an empty list for uncited prose. Copy each ID exactly.
 Place citations only in evidence_ids; do not put citation markup in text.
 Use the role methods for analysis. This JSON contract governs the final answer format.
-Omit claims unless needed. Every claim requires claim_id, text, evidence_ids and reversal_condition.
+Omit claims unless needed. Every claim requires claim_id, text, evidence_ids, role and reversal_condition.
 To ask for more evidence, optionally include refetch: {need_id, port, reason,
 arguments: {concrete arguments for the declared need's tool},
 selector: {subjects: [string], fields: [string], limit: integer}}. Include a timezone
 offset in ISO timestamps when specifying selector as_of, start or end.
 Use only evidence in the supplied projection and evidence IDs returned by the coordinator for citations.
-Every segment containing a numeric measurement must have its own visible evidence ID that supports it.
-When a figure cannot be supported, state the limitation and proceed with the evidence at hand.
-Use refetch only when an essential conclusion is blocked by a missing, fetchable observation."""
+Use refetch only when an essential conclusion is blocked by a missing, fetchable observation.
+""" + _NUMERIC_ROLES
 _DEBATE_SYSTEM = """Return only one concise JSON object. Copy evidence IDs exactly from visible
 Evidence records. Put them only in evidence_ids, never inline in text or reversal_condition.
-Flag unsupported figures as unavailable. Give your own seat's analysis."""
+Give your own seat's analysis.
+""" + _NUMERIC_ROLES
 _OPENING_FORMAT = """
 Use {"claims": [{"claim_id": "side-unique-id", "text": "claim",
-"evidence_ids": ["id"], "reversal_condition": "condition"}]} for your three strongest short claims.
-Use exactly those four keys per claim. Put confidence or severity inside text.
+"evidence_ids": ["id"], "role": "observed", "reversal_condition": "condition"}]} for your three strongest short claims.
+Apply role to text. Keep the separate reversal condition qualitative or support its figures with the same evidence.
 Prefix claim IDs with your side, and cite evidence on every claim. Do not include rebuttals.
 Only if essential, include refetch with need_id, port, reason, arguments for the routed tool, and
 selector with subjects, fields, and limit."""
 _REBUTTAL_FORMAT = """
 Use {"rebuttals": [{"target_claim_id": "exact opponent claim ID",
-"stance": "support|challenge|concede|insufficient", "text": "response", "evidence_ids": ["id"]}]}.
+"stance": "support|challenge|concede|insufficient", "text": "response", "evidence_ids": ["id"], "role": "observed"}]}.
 Address every sealed opponent claim once. If none are supplied, return {"rebuttals": []}.
 Use exactly the listed keys per rebuttal.
 Include no new claims or refetch."""

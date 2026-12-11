@@ -18,6 +18,7 @@ from .contracts import (
     EvidenceProjection,
     EvidenceRecord,
     NodeGap,
+    NumericRole,
     RefetchRequest,
     RoleCard,
     RoleMode,
@@ -108,10 +109,23 @@ def model_tools(
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class CitedSegment:
-    """A finding with only the evidence IDs declared for that finding."""
+    """A finding with its own evidence IDs and declared numeric role.
+
+    Args:
+        text: Markdown paragraph.
+        evidence_ids: References in the paragraph's pinned projection.
+        role: Meaning of its numbers. Omission denotes an observation.
+
+    Raises:
+        ValueError: If the declared numeric role is unknown.
+    """
 
     text: str
     evidence_ids: tuple[str, ...] = ()
+    role: NumericRole = NumericRole.OBSERVED
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "role", NumericRole(self.role))
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -163,12 +177,16 @@ class CitedText:
         segments = []
         for entry in entries:
             if (
-                not isinstance(entry, dict) or entry.keys() != {"text", "evidence_ids"}
+                not isinstance(entry, dict)
+                or entry.keys() not in ({"text", "evidence_ids"}, {"text", "evidence_ids", "role"})
                 or not isinstance(entry["text"], str) or not isinstance(entry["evidence_ids"], list)
                 or not all(isinstance(key, str) for key in entry["evidence_ids"])
             ):
                 raise ValueError("each output segment requires text and a list of evidence IDs")
-            segments.append(CitedSegment(text=entry["text"], evidence_ids=tuple(entry["evidence_ids"])))
+            segments.append(CitedSegment(
+                text=entry["text"], evidence_ids=tuple(entry["evidence_ids"]),
+                role=entry.get("role", NumericRole.OBSERVED),
+            ))
         return cls(segments=tuple(segments))
 
     @property
@@ -202,7 +220,10 @@ class CitedText:
                 or not visible_ids.issuperset(segment.evidence_ids)
             ):
                 raise ValueError("output segment cites evidence outside its projection")
-            if not segment.evidence_ids and next(_displayed_figures(segment.text), None) is not None:
+            if (
+                segment.role is NumericRole.OBSERVED and not segment.evidence_ids
+                and next(_displayed_figures(segment.text), None) is not None
+            ):
                 raise ValueError("numeric output segment requires its own evidence citation")
         return self
 

@@ -65,7 +65,9 @@ from .contracts import (
     NodeKind,
     NodeResult,
     NodeStatus,
+    NumericRole,
     RefetchRequest,
+    RefetchSelector,
     RoleCard,
     RoleMode,
     UsageRecord,
@@ -73,14 +75,19 @@ from .contracts import (
 )
 from .debate import run_debate
 from .definitions import load_role_card
-from .figures import _EvidenceFigure, _Figure, _displayed_figures, _evidence_figures, _matching_evidence, _observed_date, _subject_name
+from .figures import (
+    _EvidenceFigure, _Figure, _displayed_figures, _evidence_figures, _market_price_units, _matching_evidence,
+    _observed_date, _subject_name,
+)
 from .ledger import FileEvidenceLedger, _atomic_write_json, _computation_binding, _digest, _json_value, _trim_record, evidence_content_hash
 from .model_client import _RESEARCH_WORKSPACE_ARGS, _execute_desk_tool, _report_language, ProviderModelClient
 from .nodes import (
     COMPUTE_TOOLS, CitedSegment, CitedText, ModelClient, ModelRequest, ModelResponse, ToolRefetchRequest,
     _IncompleteOutputs, _prompt_record, build_prompt, model_tools, research_tools,
 )
-from .refetch import DEFAULT_REFETCH_LIMITS, _SCOPED_TOOLS, _scoped_arguments, RefetchController, RefetchLimits
+from .refetch import (
+    DEFAULT_REFETCH_LIMITS, _SCOPED_TOOLS, _scoped_arguments, _scoped_payload, RefetchController, RefetchLimits,
+)
 
 if TYPE_CHECKING:
     from src.agent.tools import ToolRegistry
@@ -205,7 +212,8 @@ def _checked(text: CitedText, projection: EvidenceProjection) -> CitedText:
     text.checked({record.evidence_id for record in projection.records})
     heading = ""
     for segment in text.segments:
-        _check_backtest_claims(heading + segment.text, segment.evidence_ids, projection.records)
+        if segment.role is NumericRole.OBSERVED:
+            _check_backtest_claims(heading + segment.text, segment.evidence_ids, projection.records)
         headings = re.findall(r"(?m)^[^\S\r\n]*#.*", segment.text)
         if headings:
             heading = "# Backtest\n" if _BACKTEST_CLAIM.search(headings[-1]) else ""
@@ -275,7 +283,9 @@ class _ReportCitations:
         keys = tuple(dict.fromkeys(segment.evidence_ids))
         suffix = []
         unverified = False
-        if not verbatim:
+        if segment.role is not NumericRole.OBSERVED:
+            suffix.append(f"**{self.labels[segment.role]}**")
+        elif not verbatim:
             try:
                 _check_backtest_claims(segment.text, keys, tuple(self.records[key] for key in keys))
             except ValueError:
@@ -301,6 +311,7 @@ class _ReportCitations:
                 self.values[key] = tuple(_evidence_figures(
                     record.value, record.unit or record.currency, root, subject=_subject_name(record.subject),
                     observed_on=_observed_date(record.observed_at),
+                    price_units=_market_price_units() if record.source == "get_market_data" else None,
                 ))
             candidates.extend(self.values[key])
         return _matching_evidence(text, figure, candidates)
@@ -338,7 +349,9 @@ def _claims(claims: tuple[Claim, ...], projection: EvidenceProjection) -> tuple[
     for claim in claims:
         if not claim.evidence_ids:
             raise ValueError("claim requires evidence")
-        _checked(CitedText(text=claim.text, evidence_ids=claim.evidence_ids), projection)
+        _checked(CitedText(segments=(CitedSegment(
+            text=claim.text, evidence_ids=claim.evidence_ids, role=claim.role,
+        ),)), projection)
         _checked(CitedText(text=claim.reversal_condition, evidence_ids=claim.evidence_ids), projection)
     return tuple(
         replace(claim, text=redact_text(claim.text), reversal_condition=redact_text(claim.reversal_condition))
@@ -351,7 +364,9 @@ def _validate_speech(speech: DebateSpeech | None, request: ModelRequest) -> None
         raise ValueError("Missing speech")
     _claims(speech.claims, request.projection)
     for rebuttal in speech.rebuttals:
-        _checked(CitedText(text=rebuttal.text, evidence_ids=rebuttal.evidence_ids), request.projection)
+        _checked(CitedText(segments=(CitedSegment(
+            text=rebuttal.text, evidence_ids=rebuttal.evidence_ids, role=rebuttal.role,
+        ),)), request.projection)
     if request.round_number == 1:
         if not speech.claims or speech.rebuttals:
             raise ValueError("Opening must contain claims and no rebuttals")
@@ -949,15 +964,19 @@ class _Execution:
 
     def _fetch_tool(
         self, name: str, arguments: dict, *, need: DataRequirement | None, allowed: frozenset[str],
+        selector: RefetchSelector | None = None,
     ) -> EvidenceRecord:
         error = self._tool_error(name, arguments, need=need, allowed=allowed)
         result = (
             json.dumps({"status": "error", "error": error}) if error is not None
             else _execute_desk_tool(self.registry, name, arguments)
         )
-        return self._tool_record(name, arguments, need, result)
+        return self._tool_record(name, arguments, need, result, selector=selector)
 
-    def _tool_record(self, name: str, arguments: dict, need: DataRequirement | None, result: str) -> EvidenceRecord:
+    def _tool_record(
+        self, name: str, arguments: dict, need: DataRequirement | None, result: str,
+        *, selector: RefetchSelector | None = None,
+    ) -> EvidenceRecord:
         safe_arguments = redact_payload(arguments)
         arguments_hash = _digest(safe_arguments)
         result = redact_tool_result(result, preserve_format=True)
@@ -970,6 +989,11 @@ class _Execution:
         payload, usable = _collection_outcome(
             name, payload, zero_articles=name == "get_stock_news" and need is not None and need.data_surface == "issuer.events",
         )
+        if selector is not None and usable:
+            payload = _scoped_payload(name, payload, selector, interval=arguments.get("interval"))
+            usable = bool(payload)
+            if not usable:
+                payload = {"error": "Refetch returned no usable observations within the authorized scope"}
         failed = not usable
         result_hash = sha256(result.encode("utf-8")).hexdigest()
         locator = urlencode({
@@ -1177,7 +1201,7 @@ class _Execution:
             if need.tool_name is None:
                 raise ValueError("No research tool is declared for this need")
             record = self._fetch(self.collect, lambda: self._fetch_tool(
-                need.tool_name, dict(request.arguments), need=need, allowed=tools,
+                need.tool_name, dict(request.arguments), need=need, allowed=tools, selector=request.selector,
             ))
             return (record,)
         return self._fetch(self.collect, lambda: self.refetch_fetch(request, tools))
@@ -1281,7 +1305,9 @@ class _Execution:
                         "needs": needs, "tools": schemas,
                         "scope": "Use the tool's exact argument keys and types. Do not put need_id, port, or selector "
                         "inside arguments. Match selector.subjects to codes or series_id, and selector.start/end "
-                        "with UTC offsets to arguments.start_date/end_date (YYYY-MM-DD). Omit max_rows/limit in "
+                        "with UTC offsets to the matching UTC calendar days in arguments.start_date/end_date (YYYY-MM-DD). "
+                        "Name the returned data columns in selector.fields (e.g. close for market bars or value for macro). "
+                        "Omit max_rows/limit in "
                         "arguments to derive the cap. Omit refetch if the visible evidence is sufficient.",
                     }, ensure_ascii=False, separators=(",", ":"),
                 )
@@ -1673,7 +1699,9 @@ class _Execution:
                     target = rebuttal.target_claim_id
                     if isinstance(target, str) and redact_text(target) != target:
                         raise ValueError("Rebuttal target contains an unsafe reference")
-                    _checked(CitedText(text=rebuttal.text, evidence_ids=rebuttal.evidence_ids), projection)
+                    _checked(CitedText(segments=(CitedSegment(
+                        text=rebuttal.text, evidence_ids=rebuttal.evidence_ids, role=rebuttal.role,
+                    ),)), projection)
             except ValueError as exc:
                 _LOG.info(
                     "Desk %s %s round %s validation failed: %s", node.node_id, side, round_number, redact_text(exc),
@@ -1705,16 +1733,24 @@ class _Execution:
         claims = outcome.rounds[0].claims
         rebuttals = outcome.rounds[-1].rebuttals
         issues = outcome.unresolved
-        openings = tuple(CitedSegment(
-            text=f"{claim.side}: {claim.text} Reversal: {claim.reversal_condition}", evidence_ids=claim.evidence_ids,
-        ) for claim in claims)
+        openings = []
+        for claim in claims:
+            text = f"{claim.side}: {claim.text}"
+            reversal = f"Reversal: {claim.reversal_condition}"
+            if claim.role is NumericRole.OBSERVED:
+                openings.append(CitedSegment(text=f"{text} {reversal}", evidence_ids=claim.evidence_ids))
+            else:
+                openings.extend((
+                    CitedSegment(text=text, evidence_ids=claim.evidence_ids, role=claim.role),
+                    CitedSegment(text=reversal, evidence_ids=claim.evidence_ids),
+                ))
         responses = tuple(CitedSegment(
-            text=f"{reply.side} ({reply.stance}): {reply.text}", evidence_ids=reply.evidence_ids,
+            text=f"{reply.side} ({reply.stance}): {reply.text}", evidence_ids=reply.evidence_ids, role=reply.role,
         ) for reply in rebuttals)
-        concessions = tuple(CitedSegment(text=reply.text, evidence_ids=reply.evidence_ids)
+        concessions = tuple(CitedSegment(text=reply.text, evidence_ids=reply.evidence_ids, role=reply.role)
                             for reply in rebuttals if reply.stance.value == "concede")
         outputs = {
-            "blind_openings": CitedText(segments=openings) if openings else CitedText(text="No sealed openings."),
+            "blind_openings": CitedText(segments=tuple(openings)) if openings else CitedText(text="No sealed openings."),
             "claim_ids": CitedText(text=", ".join(claim.claim_id for claim in claims) or "No claim IDs."),
             "rebuttals": CitedText(segments=responses) if responses else CitedText(text="No sealed rebuttals."),
             "concessions": CitedText(segments=concessions) if concessions else CitedText(text="No concessions."),
