@@ -8,10 +8,12 @@ from src.config.accessor import get_env_config
 
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 import pytest
 
+from src.product.tool_results import _archive_backtest_result
 from src.tools import backtest_runs_tool
 from src.tools.backtest_runs_tool import BacktestRunsTool, list_backtest_runs
 from src.tools.run_artifact_tool import read_run_artifact
@@ -103,6 +105,26 @@ def test_archived_copy_at_the_turn_root_is_not_listed_twice(runs: Path) -> None:
     assert {b["name"] for b in _list(scope="all")["runs"][0]["backtests"]} == {".", "a"}
     (turn / ".archived_backtest.json").write_text("{}", encoding="utf-8")
     assert {b["name"] for b in _list(scope="all")["runs"][0]["backtests"]} == {"a"}
+
+
+@pytest.mark.parametrize("layout", ["direct", "nested", "removed"])
+def test_an_archived_backtest_is_listed_once_wherever_its_source_went(
+    runs: Path, layout: str
+) -> None:
+    """#2554: only a listed direct child that IS the archived source hides the root copy."""
+    roots = FileRoots.from_config(get_env_config().api)
+    turn = _turn(runs, "20261026_100000_aaaaaa", subs=())
+    source = turn / ("variant-a" if layout == "direct" else "experiments/variant-a")
+    _write_backtest(source)
+    assert _archive_backtest_result(json.dumps({"run_dir": str(source)}), str(turn), roots=roots)
+    if layout == "removed":
+        shutil.rmtree(turn / "experiments")
+
+    backtests = _list(scope="all", run_id=turn.name)["runs"][0]["backtests"]
+
+    expected = "variant-a" if layout == "direct" else "."
+    assert [b["name"] for b in backtests] == [expected]
+    assert json.loads(read_run_artifact(backtests[0]["run_dir"], "metrics", roots=roots))["rows"] == [[0.1, 1.25]]
 
 
 def test_session_scope_excludes_other_sessions_and_the_active_run(runs: Path) -> None:

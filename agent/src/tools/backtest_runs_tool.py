@@ -61,17 +61,45 @@ def _session_of(run_root: Path) -> str | None:
     )
 
 
+def _archive_is_a_listed_child(run_root: Path, children: list[Path]) -> bool:
+    """Whether the turn root's archived backtest is already listed as a child.
+
+    The archive copies a backtest that may sit deeper than one level, may have
+    been removed since, or may live in another allowed root. Only a direct
+    child with the same run card, and the recorded source when the manifest
+    names one, makes the root copy a duplicate.
+
+    Args:
+        run_root: Turn directory holding ``.archived_backtest.json``.
+        children: Direct sub-directories that discovery lists.
+
+    Returns:
+        True when one of ``children`` is the archived backtest itself.
+    """
+    card = _read_json(run_root / "run_card.json", run_root)
+    source = _read_json(run_root / ".archived_backtest.json", run_root).get("source_run_dir")
+    for child in children:
+        if not card or _read_json(child / "run_card.json", run_root) != card:
+            continue
+        if not isinstance(source, str) or child.resolve() == Path(source).resolve():
+            return True
+    return False
+
+
 def _backtests_of(run_root: Path) -> list[dict[str, Any]]:
     """Backtests a turn left: the run itself and its direct sub-directories.
 
-    A turn root that holds an archive manifest is a copy of one of its
-    sub-directories, so it is not listed twice.
+    A turn root that holds an archive manifest is a copy of another backtest;
+    it is listed unless that backtest is one of the listed sub-directories.
     """
-    dirs = [] if (run_root / ".archived_backtest.json").exists() else [run_root]
     try:
-        dirs += sorted(d for d in run_root.iterdir() if _is_plain_dir(d))
+        children = sorted(d for d in run_root.iterdir() if _is_plain_dir(d))
     except OSError:
-        pass
+        children = []
+    duplicate = (run_root / ".archived_backtest.json").exists() and _archive_is_a_listed_child(
+        run_root, children
+    )
+    dirs = ([] if duplicate else [run_root]) + children
     found = []
     for directory in dirs:
         card = _read_json(directory / "run_card.json", run_root)
