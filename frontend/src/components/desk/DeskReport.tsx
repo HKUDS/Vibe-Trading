@@ -9,31 +9,37 @@ import type { DeskDebate, DeskEvidence } from "./types";
 
 const evidenceAnchor = "#desk-evidence-";
 
-type CitationRange = [start: number, end: number, ids: string[]];
-
-function citationRanges(root: Root): CitationRange[] {
+function citationOccurrences(root: Root, markdown: string): Map<number, string> {
   const footer = [...root.children].reverse().find((node) =>
-    node.type === "html" && node.value.startsWith("<!-- desk-citations "));
-  if (footer?.type !== "html") return [];
-  const payload = /^<!-- desk-citations (.*) -->$/.exec(footer.value)?.[1];
-  if (!payload) return [];
+    node.type === "html" && node.value.startsWith("<!-- desk-citations-v2 "));
+  const occurrences = new Map<number, string>();
+  if (footer?.type !== "html") return occurrences;
+  const payload = /^<!-- desk-citations-v2 (.*) -->$/.exec(footer.value)?.[1];
+  if (!payload) return occurrences;
   try {
     const rows: unknown = JSON.parse(payload);
-    if (!Array.isArray(rows)) return [];
-    return rows.filter((row): row is CitationRange =>
-      Array.isArray(row) && row.length === 3 && Number.isSafeInteger(row[0]) &&
-      Number.isSafeInteger(row[1]) && row[0] >= 1 && row[1] >= row[0] &&
-      Array.isArray(row[2]) && row[2].every((id) => typeof id === "string" && /^E\d+$/.test(id)));
+    if (!Array.isArray(rows)) return occurrences;
+    for (const row of rows) {
+      if (!Array.isArray(row) || row.length !== 3) continue;
+      const [start, end, id] = row;
+      if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 &&
+        typeof id === "string" && /^E\d+$/.test(id) && end === start + id.length + 2 &&
+        end <= (footer.position?.start.offset ?? 0) && markdown.slice(start, end) === `[${id}]`) {
+        occurrences.set(start, id);
+      }
+    }
   } catch {
-    return [];
+    return occurrences;
   }
+  return occurrences;
 }
 
 function remarkDeskCitations({ leadEvidence }: { leadEvidence?: string[] }) {
-  return (root: Root) => {
+  return (root: Root, file: { value: unknown }) => {
+    const markdown = String(file.value);
     const leadIds = new Set(leadEvidence);
-    const ranges = citationRanges(root);
-    const isLead = leadEvidence !== undefined || ranges.length > 0;
+    const occurrences = citationOccurrences(root, markdown);
+    const isLead = leadEvidence !== undefined || occurrences.size > 0;
     const numbers = new Map<string, string>();
     let evidenceList: RootContent | undefined;
     root.children.forEach((node, index) => {
@@ -70,11 +76,18 @@ function remarkDeskCitations({ leadEvidence }: { leadEvidence?: string[] }) {
         }
         const parts: PhrasingContent[] = [];
         let offset = 0;
-        for (const match of child.value.matchAll(/\[(?:evidence:([^\]\r\n]+)|(\d+)|(E\d+))]/g)) {
-          const line = child.position && child.position.start.line +
-            child.value.slice(0, match.index).split("\n").length - 1;
-          const verified = line !== undefined && ranges.some(([start, end, ids]) =>
-            start <= line && line <= end && ids.includes(match[3]));
+        const matches = [...child.value.matchAll(/\[(?:evidence:([^\]\r\n]+)|(\d+)|(E\d+))]/g)];
+        const sourceStart = child.position?.start.offset;
+        const sourceEnd = child.position?.end.offset;
+        // Markdown can decode entities, escapes and list indentation inside one text node.
+        // Only pair the rendered tokens with source tokens when the full sequence agrees.
+        const source = isLead && sourceStart !== undefined && sourceEnd !== undefined
+          ? [...markdown.slice(sourceStart, sourceEnd).matchAll(/\[(?:evidence:([^\]\r\n]+)|(\d+)|(E\d+))]/g)]
+          : [];
+        const aligned = source.length === matches.length && source.every((match, index) => match[0] === matches[index][0]);
+        for (const [index, match] of matches.entries()) {
+          const verified = !!match[3] && aligned && sourceStart !== undefined &&
+            occurrences.get(sourceStart + source[index].index) === match[3];
           const id = isLead
             ? (verified && leadIds.has(match[3]) ? match[3] : undefined)
             : match[1] ?? numbers.get(match[2]);

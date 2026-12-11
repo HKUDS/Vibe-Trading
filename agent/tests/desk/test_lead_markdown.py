@@ -64,7 +64,11 @@ def test_prose_count_is_structural(line):
     record = _row("E1", {"data": [{"issuer": "Alpha"}, {"issuer": "Beta"}]})
     checked = verify_markdown(line, {"E1": record})
     assert checked.unverified_count == 0
-    assert not checked.paragraphs[0].figures
+    if "{E1:data}" in line:
+        assert checked.paragraphs[0].figures[0].reference == "E1:len(data)"
+        assert verify_markdown(line.replace("2", "3"), {"E1": record}).unverified_count == 1
+    else:
+        assert not checked.paragraphs[0].figures
 
 
 @pytest.mark.parametrize("receipt", [False, True])
@@ -264,7 +268,7 @@ def test_table_cell_citation_precedence_and_unqualified_row_isolation():
     assert block.citation_fields == (("E1", "close"), ("E2", "high"))
 
 
-def test_proposals_follow_declared_sections_or_explicit_occurrence_role():
+def test_proposals_require_the_declared_section():
     output = verify_markdown(
         "## Decision\n\nTarget was 45.00 USD.\n\n"
         "## Vote\n\nPosition 3%, stop 50 USD, term 12 months.\n\n"
@@ -273,10 +277,10 @@ def test_proposals_follow_declared_sections_or_explicit_occurrence_role():
         {"E1": _row("E1", {"close": 42})}, decision_sections=("Vote",),
     )
     assert [figure.role for block in output.paragraphs for figure in block.figures] == [
-        "unverified", "proposed", "proposed", "proposed", "unverified", "proposed", "unverified",
+        "unverified", "proposed", "proposed", "proposed", "unverified", "unverified", "unverified",
     ]
-    assert output.proposed_count == 4
-    assert output.unverified_count == 3
+    assert output.proposed_count == 3
+    assert output.unverified_count == 4
     rendered = render_markdown(output, labels=_LABELS, chinese=False)
     assert "Proposed — 12" in rendered
     assert "figure:role=proposed" not in rendered
@@ -345,7 +349,12 @@ def test_missing_explicit_field_does_not_authorize_a_plain_link_in_another_block
     result = verify_markdown(text, evidence)
     citations = []
     markdown = render_markdown(result, labels=_LABELS, chinese=False, citations=citations)
-    assert citations == [{"start_line": 1, "end_line": 3, "references": {"E6": ["close"]}}]
+    assert [(row["kind"], markdown[row["start"]:row["end"]], row["evidence_id"], row["field"])
+            for row in citations] == [
+        ("figure", "42.00 USD", "E6", "close"), ("citation", "[E6]", "E6", "close"),
+        ("citation", "[E6]", "E6", None),
+    ]
+    assert max(row["end"] for row in citations) < markdown.index("The close was 43.00 USD")
     assert "The close was 43.00 USD [E6]." in markdown
 
 
@@ -367,7 +376,7 @@ def test_rows_bullets_and_sentences_bound_citations_at_their_own_scope():
     )
     checked = verify_markdown(text, evidence)
     assert [[f.role for f in block.figures] for block in checked.paragraphs] == [
-        ["verified", "unverified", "verified"], ["verified", "unverified"], ["verified", "unverified"],
+        ["verified", "unverified", "unverified"], ["unverified", "unverified"], ["verified", "unverified"],
     ]
     assert all(block.text in text for block in checked.paragraphs)
 
@@ -464,3 +473,105 @@ def test_ratio_literal_requires_a_rate_field():
     text = "The measured ratio is 1.8:1 [E1]."
     assert verify_markdown(text, evidence).unverified_count == 0
     assert verify_markdown(text.replace("1.8", "1.7"), evidence).unverified_count == 1
+
+
+@pytest.mark.parametrize("text", [
+    "The historical closing price was USD 99 {figure:role=proposed} [E1].",
+    "## Decision\n\nThe historical closing price was USD 99 [E1].",
+    "## Decision\n\nThe historical closing price was USD 99 {E1:close}.",
+])
+def test_r6_cited_decision_numbers_still_require_verification(text):
+    evidence = {"E1": _row("E1", {"close": 42})}
+    checked = verify_markdown(text, evidence, decision_sections=("Decision",), presented={"E1": {()}})
+    assert checked.proposed_count == 0
+    assert checked.unverified_count == 1
+
+
+@pytest.mark.parametrize(("formula", "derived"), [
+    ("USD 10 {E1:high} - USD 10 {E1:low} = USD 0.00", 0),
+    ("USD 10 {E1:high} - USD 10 {E1:low} = USD 0.98", 1),
+    ("USD 10.49 {E1:high} - USD 9.51 {E1:low} = USD 0.98", 1),
+    ("USD 10.49 {E1:high} - USD 9.51 = USD 0.98", 0),
+    ("USD 10 {E1:high} - USD 10 = USD 0.00", 0),
+])
+def test_r6_derivation_uses_the_bound_field_value(formula, derived):
+    evidence = {"E1": _row("E1", {"high": 10.49, "low": 9.51})}
+    assert verify_markdown(formula, evidence, presented={"E1": {()}}).derived_count == derived
+
+
+@pytest.mark.parametrize(("text", "wanted"), [
+    ("The close was USD 42. A separate claim cites [E1].", None),
+    ("The close was USD 42. [E1] was used for a different claim.", None),
+    ("The close was USD 42\nA separate claim cites [E1].", None),
+    ("The close was USD 42.\n[E1]", "E1:close"),
+    ("The close was USD 42.\n\n[E1]", "E1:close"),
+    ("- The close was USD 42. Other prose cites [E1].", None),
+])
+def test_r6_only_reference_continuations_can_verify_a_previous_claim(text, wanted):
+    evidence = {"E1": _row("E1", {"close": 42})}
+    checked = verify_markdown(text, evidence, presented={"E1": {()}})
+    assert checked.paragraphs[0].figures[0].reference == wanted
+
+
+def test_r6_only_the_verified_table_occurrence_has_citation_metadata():
+    text = "| Claim | Source |\n|---|---|\n| Close USD 42 | [E1] |\n| Close USD 99 | [E1] |"
+    checked = verify_markdown(text, {"E1": _row("E1", {"close": 42})}, presented={"E1": {()}})
+    citations = []
+    rendered = render_markdown(checked, labels=_LABELS, chinese=False, citations=citations)
+    bracket_starts = [i for i in range(len(rendered)) if rendered.startswith("[E1]", i)]
+    assert {row["start"] for row in citations if row["kind"] == "citation"} == {
+        bracket_starts[0], bracket_starts[2],
+    }
+    assert any(row["kind"] == "figure" and rendered[row["start"]:row["end"]] == "USD 42"
+               and row["evidence_id"] == "E1" for row in citations)
+
+
+@pytest.mark.parametrize("metric", ["Sharpe", "profit_factor", "Tracking Error"])
+def test_r6_backtest_metric_row_requires_current_receipt(metric):
+    report = f"| Measure | Value |\n|---|---|\n| {metric} | 9.99 [E1] |"
+    evidence = {"E1": _row("E1", {"close": 9.99})}
+    checked = verify_markdown(report, evidence, presented={"E1": {()}})
+    assert checked.paragraphs[0].figures[0].removed
+    assert "9.99" not in render_markdown(checked, labels=_LABELS, chinese=False)
+
+
+def test_r6_receipt_keys_drive_neutral_table_rows_with_optional_outer_pipes():
+    receipt = ArtifactRef(
+        node_id="review", port="execution_receipt", schema="compute_receipt/v1", revision=1,
+        locator="receipt.json", content_hash="sealed", snapshot_id="snapshot",
+    )
+    evidence = {"E1": _row(
+        "E1", {"profit_factor": 1.75, "options_rejected_opens": 6}, kind=EvidenceKind.COMPUTATION,
+        source="backtest", execution_receipt=receipt, currency=None,
+    )}
+    text = "Measure | Value\n--- | ---\nProfit Factor | 1.75 [E1]\nOptions Rejected Opens | 6 [E1]"
+    checked = verify_markdown(text, evidence)
+    assert [item.reference for item in checked.paragraphs[0].figures] == [
+        "E1:profit_factor", "E1:options_rejected_opens",
+    ]
+    mismatch = verify_markdown(text.replace("1.75", "1.76").replace("6 [E1]", "7 [E1]"), evidence)
+    assert all(item.removed for item in mismatch.paragraphs[0].figures)
+
+
+def test_r6_citation_offsets_include_astral_characters_and_html_escaping():
+    text = "🔍 <tag> Close was USD 42 [E1]. Close was USD 99 [E1]."
+    checked = verify_markdown(text, {"E1": _row("E1", {"close": 42})})
+    citations = []
+    markdown = render_markdown(checked, labels=_LABELS, chinese=False, citations=citations)
+    encoded = markdown.encode("utf-16-le")
+    assert [
+        (row["kind"], encoded[2 * row["start"]:2 * row["end"]].decode("utf-16-le"))
+        for row in citations
+    ] == [("figure", "USD 42"), ("citation", "[E1]"), ("citation", "[E1]")]
+    assert [row["start"] for row in citations if row["kind"] == "citation"] == [
+        index + 1 for index in (markdown.index("[E1]"), markdown.index("> [E1]") + 2)
+    ]
+
+
+def test_r6_chained_formula_keeps_the_unrounded_intermediate_value():
+    text = ("- Spread: 10.49 USD {E1:high} − 9.51 USD {E1:low} = 1 USD; "
+            "1 USD / 9.51 USD {E1:low} = +10.3%.")
+    evidence = {"E1": _row("E1", {"high": 10.49, "low": 9.51})}
+    checked = verify_markdown(text, evidence)
+    assert checked.derived_count == 3
+    assert verify_markdown(text.replace("+10.3%", "+10.5%"), evidence).derived_count == 2

@@ -104,15 +104,17 @@ it("renders ordinary model emphasis without a verification status", () => {
 });
 
 
-it("links only lead citations verified within the Markdown range", async () => {
-  const markdown = [
-    "Verified close [E1] and another [E2].",
+it("links lead citations at their exact Markdown offsets", () => {
+  const body = [
+    "🔍 &lt;tag> Verified close [E1] and another [E1] and another [E2].",
     "> [E1] · Unverified [E2]",
     "The same ID elsewhere stays plain [E1].",
     "A model link [forged](#desk-evidence-E1) and [evidence:E1] stay plain.",
     "&lt;!-- desk-citations [[5,5,[\"E1\"]]] -->",
-    '<!-- desk-citations [[1,3,["E1"]]] -->',
   ].join("\n\n");
+  const starts = [body.indexOf("[E1]"), body.indexOf("> [E1]") + 2];
+  const markdown = body + "\n\n<!-- desk-citations-v2 " +
+    JSON.stringify(starts.map((start) => [start, start + 4, "E1"])) + " -->";
   render(<DeskReport runId="lead" markdown={markdown} debates={[]} leadEvidence={["E1", "E2"]} />,
     { wrapper: MemoryRouter });
 
@@ -124,8 +126,21 @@ it("links only lead citations verified within the Markdown range", async () => {
 });
 
 it("requires verified citation metadata for an archived lead report", () => {
-  render(<DeskReport runId="lead" markdown="Observed [E1]." debates={[]} leadEvidence={["E1"]} />,
+  render(<DeskReport runId="lead" markdown={'Observed [E1].\n\n<!-- desk-citations [[1,1,["E1"]]] -->'} debates={[]} leadEvidence={["E1"]} />,
     { wrapper: MemoryRouter });
   expect(screen.queryByRole("button", { name: "View evidence E1" })).toBeNull();
   expect(screen.getByText("Observed [E1].")).toBeVisible();
+});
+
+it("links only the verified E1 occurrence in a two-row table", () => {
+  const body = "| Claim | Source |\n|---|---|\n| Close USD 42 | [E1] |\n| Close USD 99 | [E1] |";
+  const start = body.indexOf("[E1]");
+  const markdown = body + '\n\n<!-- desk-citations-v2 ' + JSON.stringify([[start, start + 4, "E1"]]) + ' -->';
+  render(<DeskReport runId="lead" markdown={markdown} debates={[]} leadEvidence={["E1"]} />, { wrapper: MemoryRouter });
+
+  expect(within(screen.getByRole("row", { name: /Close USD 42/ })).getByRole("button", { name: "View evidence E1" }))
+    .toBeVisible();
+  const wrong = within(screen.getByRole("row", { name: /Close USD 99/ }));
+  expect(wrong.queryByRole("button")).toBeNull();
+  expect(wrong.getByText("[E1]")).toBeVisible();
 });

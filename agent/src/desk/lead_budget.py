@@ -310,7 +310,12 @@ class RunAccounting:
         )
         with self._lock:
             if self._pending.get(request.request_id) != request:
-                return {}
+                previous = self._receipts.get(request.request_id)
+                if measured is None or previous is None or previous["status"] != "unknown" or previous != (
+                    self._journal_entry(request, "unknown", token_source="unavailable", charged_tokens=request.tokens)
+                ):
+                    return {}
+                return self._settle_late(request, previous, measured)
             del self._pending[request.request_id]
             owner = request.owner
             self._totals["requests"] += 1
@@ -343,10 +348,49 @@ class RunAccounting:
             self._lock.notify_all()
             return receipt
 
+    def _settle_late(self, request: _Reservation, previous: dict, measured: dict) -> dict:
+        reserved = previous["charged_tokens"]
+        actual = measured["total_tokens"]
+        delta = actual - reserved
+        updates = {name: measured.get(name, 0) for name in (
+            "input_tokens", "output_tokens", "total_tokens", "cache_read_tokens", "cache_creation_tokens",
+        )}
+        updates.update(unknown_tokens=-reserved, unavailable_requests=-1)
+        old_reason = self._reason
+        old_child_reserve = self._child_reserves.get(request.owner)
+        self._totals.update(updates)
+        self._owners[request.owner]["total_tokens"] += delta
+        if request.phase == "coordination":
+            self._coordination_spent += delta
+        if old_child_reserve is not None:
+            self._child_reserves[request.owner] = max(0, old_child_reserve - delta)
+        if actual > reserved or measured["output_tokens"] > request.output_tokens:
+            self._reason = "Provider usage exceeded the Desk request reservation"
+        if self._charged_tokens() >= self.ceiling:
+            self._reason = "Desk run reached the actual token limit"
+        receipt = {"token_source": "provider", "charged_tokens": actual, **measured}
+        self._receipts[request.request_id] = self._journal_entry(
+            request, "settled", **receipt, version=previous["version"] + 1, previous=previous,
+        )
+        try:
+            self._save()
+        except Exception:
+            self._receipts[request.request_id] = previous
+            self._totals.subtract(updates)
+            self._owners[request.owner]["total_tokens"] -= delta
+            if request.phase == "coordination":
+                self._coordination_spent -= delta
+            if old_child_reserve is not None:
+                self._child_reserves[request.owner] = old_child_reserve
+            self._reason = old_reason
+            raise
+        return receipt
+
     @staticmethod
     def _journal_entry(request: _Reservation, state: str, **receipt) -> dict:
         return {
             "owner": request.owner, "status": state, "phase": request.phase,
+            "version": 1 if state == "pending" else 2,
             "estimated_input": request.input_tokens, "max_tokens": request.output_tokens, **receipt,
         }
 
@@ -359,7 +403,7 @@ class RunAccounting:
                     "cache_creation_tokens", "unavailable_requests", "unknown_tokens",
                 )},
                 "charged_tokens": self._charged_tokens(),
-                "request_ledger": self._receipts | {
+                "request_ledger": deepcopy(self._receipts) | {
                     key: self._journal_entry(request, "pending") for key, request in self._pending.items()
                 },
                 "actual_token_limit": self.ceiling,
@@ -423,6 +467,7 @@ class DeskModel:
         self.used_report_reserve = False
         self.reason: str | None = None
         self.last_content = ""
+        self.finish_reason: str | None = None
         self.model_name = snapshot.model
         self.runtime_snapshot = LLMRuntimeSnapshot(
             snapshot.provider, snapshot.model, snapshot.options.langchain_reasoning_effort,
@@ -547,6 +592,8 @@ class DeskModel:
                     return LLMResponse()
                 no_response = False
                 response = _chat_with_usage(client, messages, tools=tools, timeout=seconds)
+                if turn:
+                    self.finish_reason = response.finish_reason
                 raw = response.usage_metadata
                 if (presentation is not None and self._accept_presentation is not None
                         and not self._stop.is_set() and response.content and response.content.strip()

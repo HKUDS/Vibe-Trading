@@ -9,11 +9,13 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timezone
+from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
 from backtest.frozen import frozen_benchmark_entry
+from backtest.metrics import _empty_metrics
 from src.agent.tools import ToolRegistry
 from src.tools.backtest_tool import BacktestTool
 from src.tools.quantlib_tool import QuantlibCallTool
@@ -45,6 +47,8 @@ _METRIC_FIELDS = (
     (re.compile(r"win[ _-]+rate|胜率", re.I), "win_rate"),
     (re.compile(r"\bsortino\b", re.I), "sortino"),
 )
+# Canonical core keys are available even when there is no successful receipt.
+_BACKTEST_METRIC_KEYS = frozenset(_empty_metrics(0))
 _RATE_METRICS = frozenset({"annual_return", "total_return", "max_drawdown", "win_rate"})
 
 
@@ -462,7 +466,8 @@ def _unmatched_backtest_figures(
         and record.source == "backtest" and isinstance(record.value, Mapping)
     ]
     unmatched = []
-    for start, end, field, figure in _backtest_figures(text):
+    receipt_keys = frozenset(key for record in metrics for key in record)
+    for start, end, field, figure in _backtest_figures(text, receipt_keys=receipt_keys):
         observations = (_observed_figure(record.get(field), None) for record in metrics)
         valid_unit = figure.unit not in _RATE_SCALES or field in _RATE_METRICS
         if not valid_unit or field is None or not any(
@@ -472,8 +477,20 @@ def _unmatched_backtest_figures(
     return unmatched
 
 
-def _backtest_figures(text: str, *, report: bool = False):
+@lru_cache(maxsize=32)
+def _metric_labels(keys: frozenset[str]) -> tuple[tuple[re.Pattern, str], ...]:
+    schema_labels = []
+    for key in sorted(keys):
+        words = map(re.escape, key.split("_"))
+        expression = r"[\s_-]+".join(words)
+        schema_labels.append((re.compile(rf"(?<!\w){expression}(?!\w)", re.I), key))
+    return (*_METRIC_FIELDS, *schema_labels)
+
+
+def _backtest_figures(text: str, *, report: bool = False, receipt_keys: frozenset[str] = frozenset()):
     """Locate backtest numbers and the metric each one purports to represent."""
+    metric_keys = _BACKTEST_METRIC_KEYS | receipt_keys
+    metric_labels = _metric_labels(metric_keys)
     backtest_section = False
     table_fields = ()
     offset = 0
@@ -485,32 +502,35 @@ def _backtest_figures(text: str, *, report: bool = False):
                                     _BACKTEST_CLAIM.search(line) or _DRAWDOWN_ALIAS.search(line))
             table_fields = ()
             continue
-        is_table = line.lstrip().startswith("|")
+        is_table = "|" in line
         explicit = bool(_BACKTEST_EXPLICIT.search(line))
-        if report and not (backtest_section or explicit or is_table and table_fields):
+        cells = line.lstrip().removeprefix("|").removesuffix("|").split("|") if is_table else [line]
+        row_key = re.sub(r"[-\s]+", "_", cells[0].strip().strip("*_`").casefold()) if is_table else None
+        row_field = row_key if row_key in metric_keys else None
+        if report and not (backtest_section or explicit or is_table and (table_fields or row_field)):
             if not is_table and line.strip():
                 table_fields = ()
             continue
-        if not (backtest_section or _BACKTEST_CLAIM.search(line) or _DRAWDOWN_ALIAS.search(line)
-                or any(label.search(line) for label, _ in _METRIC_FIELDS) or is_table and table_fields):
+        if not (row_field or backtest_section or _BACKTEST_CLAIM.search(line) or _DRAWDOWN_ALIAS.search(line)
+                or any(label.search(line) for label, _ in metric_labels) or is_table and table_fields):
             continue
         if not is_table and line.strip():
             table_fields = ()
         if is_table:
-            line_start += len(line) - len(line.lstrip()) + 1
-        cells = line.strip()[1:].removesuffix("|").split("|") if is_table else [line]
+            line_start += len(line) - len(line.lstrip()) + int(line.lstrip().startswith("|"))
         if is_table and not tuple(_displayed_figures(line)):
             header = tuple(
-                next((field for label, field in _METRIC_FIELDS if label.search(cell)), None) for cell in cells
+                next((field for label, field in metric_labels if label.search(cell)), None) for cell in cells
             )
             if any(header) or any(char.isalpha() for char in line):
                 table_fields = header if any(header) else ()
             continue
         previous_field = None
         for column, cell in enumerate(cells):
-            labels = sorted(
-                (match.start(), field) for label, field in _METRIC_FIELDS for match in label.finditer(cell)
-            )
+            # A phrase can match both a display alias and its canonical key.
+            labels = sorted({
+                (match.start(), field) for label, field in metric_labels for match in label.finditer(cell)
+            })
             if not any(field == "max_drawdown" for _, field in labels):
                 labels.extend((match.start(), "max_drawdown") for match in _DRAWDOWN_ALIAS.finditer(cell))
                 labels.sort()
@@ -525,10 +545,10 @@ def _backtest_figures(text: str, *, report: bool = False):
                     ]
                     local_explicit = bool(_BACKTEST_EXPLICIT.search(before) or _BACKTEST_EXPLICIT.search(after))
                 preceding = [field for location, field in local_labels if location < figure.start]
-                field = preceding[-1] if preceding else (
+                field = (row_field if column else None) or (preceding[-1] if preceding else (
                     local_labels[0][1] if len(local_labels) == 1 else
                     table_fields[column] if is_table and column < len(table_fields) else previous_field
-                )
+                ))
                 if not report or local_explicit or field is not None and (backtest_section or is_table):
                     yield line_start + figure.start, line_start + figure.end, field, figure
             line_start += len(cell) + 1

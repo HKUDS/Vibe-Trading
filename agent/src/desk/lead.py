@@ -22,6 +22,7 @@ import yaml
 from src.agent.runtime import AgentRuntime
 from src.agent.tools import BaseTool, FileBoundTool, ToolRegistry
 from src.config.accessor import get_env_config, get_env_value
+from src.kernel.contracts import PARTIAL_FINISH_REASONS
 from src.product.identity.ledger import agent_authored_request
 from src.product.resources.memory import WorkspaceMemory
 from src.product.tool_policy import ToolPolicy
@@ -39,6 +40,7 @@ from .definitions import _effective, _find_mode, load_role_card
 from .evidence_capture import (
     EvidenceCapture, FrozenReplay, _CaptureTool, _ReadEvidenceTool, capture_registry, evidence_catalog,
 )
+from .lead_attempts import latest_attempts
 from .lead_budget import DeskModel, RunAccounting, RunBudget
 from .lead_compute import ComputeTool
 from .ledger import FileEvidenceLedger, _atomic_write_json, _json_value
@@ -59,13 +61,12 @@ _USAGE = "lead-usage.json"
 _REPORT = "lead-report.md"
 _WORKSPACES = "nodes"
 _EVIDENCE_GUIDE = (
-    "Cite independent tool results using their [E<n>] labels in the same paragraph. "
+    "Cite independent tool results using their [E<n>] labels in the same sentence or table row. "
     "Place {E<n>:field.path} immediately after a number to bind it to that field. "
     "Use decision-relevant figures. Show the operands and the arithmetic for comparisons "
     "that you compute (for example: 12.50 USD - 10.00 USD = 2.50 USD). "
     "Cite the original sources of the operands. Repeat the citation when repeating a measurement. "
-    "Role checklist examples are not observations. Put proposed quantities in a declared decision section, "
-    "or append {figure:role=proposed} immediately after an individual proposed number. "
+    "Role checklist examples are not observations. Put uncited proposed quantities in a declared decision section. "
     "In decision sections, attach original fields to factual measurements. "
     "Keep calculations and observed facts clearly distinct from proposals."
 )
@@ -102,11 +103,11 @@ class DeskRunView:
         evidence: Evidence available to the lead.
         subtasks: Latest event-derived status for each delegated attempt.
         usage: Provider usage and unconfirmed charges for this run.
-        missing_steps: Required steps without a successful attempt.
+        missing_steps: Required steps whose latest attempt is absent or incomplete.
         unverified_count: Figures, citations and suggestions needing verification.
         proposed_count: Displayed proposed values.
         derived_count: Displayed verified arithmetic results.
-        citations: Verified citation positions and fields in the published report.
+        citations: Verified figure and citation positions and fields in the published report.
         error: Failure or budget reason, when present.
         origin_session: Optional session that requested the run.
     """
@@ -311,13 +312,18 @@ def read_desk_run(run_id: str) -> DeskRunView:
     run, recovery = store.project_run(run)
     terminal = run.status not in (RunStatus.pending, RunStatus.running)
     result = _load_object(directory / _RESULT) if terminal else {}
-    report = (directory / _REPORT).read_text(encoding="utf-8") if run.status is RunStatus.completed else None
+    report = None
+    if run.status is RunStatus.completed:
+        report = result.get("report_markdown") if "report_markdown" in result else (
+            (directory / _REPORT).read_text(encoding="utf-8")
+        )
+    events = store.read_events(run_id)
     attempts = {}
-    for event in store.read_events(run_id):
+    for event in events:
         if event.type in {"desk.step.started", "desk.step.finished"}:
             attempts[event.data["attempt_id"]] = event.data
     required = set(meta["required"])
-    succeeded = {attempt["step_id"] for attempt in attempts.values() if attempt["status"] == "complete"}
+    succeeded = {step for step, attempt in latest_attempts(events).items() if attempt["status"] == "complete"}
     cutoff = datetime.fromisoformat(meta["as_of"]) if meta["as_of"] else None
     ledger = _ledger(directory, cutoff)
     try:
@@ -493,7 +499,10 @@ class _LeadRun:
             result, model = self._agent("lead", work, names, stop, limit, system, self.playbook.goal)
             report = str(result.get("content") or "").strip()
             truncated = model.used_report_reserve
-            if result.get("status") != "success" or result.get("degraded"):
+            if model.finish_reason in PARTIAL_FINISH_REASONS:
+                truncated = True
+                reason = f"Provider output truncated ({model.finish_reason})"
+            elif result.get("status") != "success" or result.get("degraded"):
                 reason = model.reason or str(result.get("reason") or "Lead did not finish")
             elif model.used_report_reserve:
                 reason = "Research budget reached; delivered with the protected report reserve"
@@ -709,10 +718,14 @@ class _LeadRun:
         if not self.capture.register_attempt(attempt, step.blind_group, generation):
             return {**details, "status": "failed", "reason": "Desk evidence is sealed",
                     "answer_id": None, "evidence_ids": []}
-        self.emit("desk.step.started", {**details, "status": "running"}, task_id=step.step_id)
+        with self.lock:
+            current = self.attempts.get(step.step_id)
+            if not self.sealed and (current is None or generation >= current["generation"]):
+                self.attempts[step.step_id] = {**details, "status": "running"}
+            self.emit("desk.step.started", {**details, "status": "running"}, task_id=step.step_id)
         content = ""
         status = "failed"
-        error = None
+        error = finish_reason = None
         try:
             card, mode = self.roles[step.step_id]
             default = self.budget.profile.review if step.role_id == "builtin/independent_review" else self.budget.profile.role
@@ -754,7 +767,11 @@ class _LeadRun:
                 step_tokens=step_tokens,
             )
             content = str(result.get("content") or model.last_content or "").strip()
-            if stop.is_set() or model.reason is not None or result.get("degraded"):
+            if model.finish_reason in PARTIAL_FINISH_REASONS:
+                status = "partial" if content else "failed"
+                finish_reason = model.finish_reason
+                error = f"Provider output truncated ({finish_reason})"
+            elif stop.is_set() or model.reason is not None or result.get("degraded"):
                 status = "partial"
                 error = model.reason or result.get("reason") or "Child timeout, cancellation or incomplete output"
             elif result.get("status") == "success" and content:
@@ -772,22 +789,29 @@ class _LeadRun:
             )
         response = redact_payload({
             **details, "status": status, "answer_id": answer, "reason": error, "evidence_ids": evidence_ids,
+            **({"finish_reason": finish_reason} if finish_reason else {}),
         }, sink=RESULT_SINK)
         with self.lock:
-            current = self.attempts.get(step.step_id)
-            if not self.sealed and (current is None or current["status"] != "complete" or status == "complete"):
+            if not self.sealed and self.attempts.get(step.step_id, {}).get("attempt_id") == attempt:
                 self.attempts[step.step_id] = response
-        self.emit("desk.step.finished", response, task_id=step.step_id)
+            self.emit("desk.step.finished", response, task_id=step.step_id)
         return response
 
     def finish(self, report: str | None, reason: str | None, *, truncated: bool = False) -> None:
-        reason = self.account.reason or reason
+        budget_reason = self.account.reason
+        if budget_reason and budget_reason != reason:
+            reason = f"{reason}. {budget_reason}" if reason else budget_reason
         summary = ""
+        markdown = None
         checked_count = proposed_count = derived_count = 0
         citations = []
         missing = [key for key, step in self.steps.items() if step.required and (
             key not in self.attempts or self.attempts[key]["status"] != "complete"
         )]
+        if reason is None and any(
+            self.attempts.get(key, {}).get("finish_reason") in PARTIAL_FINISH_REASONS for key in missing
+        ):
+            reason = "Required research output truncated"
         status = "failed"
         if report and not self.stop.is_set():
             chinese = self.playbook.language.casefold() == "zh-cn"
@@ -818,15 +842,12 @@ class _LeadRun:
                 proposed_count = checked.proposed_count
                 derived_count = 0
                 markdown = render_markdown(checked, labels=labels, chinese=chinese)
-                reason = "Evidence verification unavailable"
+                reason = f"{reason}. Evidence verification unavailable" if reason else "Evidence verification unavailable"
             if missing:
                 markdown += f"\n\n## {labels['gaps']}\n\n" + "\n".join(
                     f"- {_literal(' '.join(redact_text(key).split()))}" for key in missing
                 )
             status = "partial" if missing or truncated else "complete"
-            # The report body is committed by the Store's cancelled/completed
-            # verdict. The old finalize callback expects a DAG report node.
-            self.store._atomic_write(self.directory / _REPORT, markdown)
             summary = next((line.strip() for line in markdown.splitlines()
                             if line.strip() and not line.lstrip().startswith(("#", ">"))), "")[:400]
         usage = self.account.usage()
@@ -839,29 +860,22 @@ class _LeadRun:
         self.run.cache_read_tokens = usage["cache_read_tokens"]
         self.run.cache_creation_tokens = usage["cache_creation_tokens"]
         self.run.token_source = "unavailable" if usage["unavailable_requests"] else "provider" if usage["requests"] else None
-        result = {
-            "status": status, "summary": summary, "unverified_count": checked_count,
-            "missing_steps": missing, "error": redact_text(reason) if reason else None,
-            "proposed_count": proposed_count, "derived_count": derived_count,
+        staged = {
+            "report_markdown": markdown, "status": status, "summary": summary, "unverified_count": checked_count,
+            "missing_steps": missing, "error": redact_text(reason) if reason else None, "citations": citations,
+            "proposed_count": proposed_count, "derived_count": derived_count, "completed_at": self.run.completed_at,
         }
+        _atomic_write_json(self.directory / _RESULT, staged)
+        title = redact_text(self.playbook.title)
+        result = {}
 
         def finalize(committed: SwarmRun) -> None:
-            if committed.status is not RunStatus.completed:
-                (self.directory / _REPORT).unlink(missing_ok=True)
-                result.update(status="failed", summary="", unverified_count=0, proposed_count=0, derived_count=0)
-                citations.clear()
-                if committed.status is RunStatus.cancelled:
-                    result["error"] = "Desk run cancelled"
-            _atomic_write_json(self.directory / _RESULT, {**result, "citations": citations})
-            self.emit("desk.finished", {
-                "title": redact_text(self.playbook.title), "run_status": committed.status.value, **result,
-            })
+            result.update(self.store._finalize_desk_lead(committed, self.directory, title, staged))
 
         self.store.update_run(self.run, finalize=finalize)
         self._notify(SwarmEvent(
             type="desk.finished", timestamp=self.run.completed_at,
-            data={"run_id": self.run.id, "title": redact_text(self.playbook.title),
-                  **result},
+            data={"run_id": self.run.id, "title": title, **result},
         ))
 
 

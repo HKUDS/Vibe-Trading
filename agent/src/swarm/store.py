@@ -822,7 +822,8 @@ class SwarmStore:
         unknown_tokens = usage.get("unknown_tokens", 0)
         for entry in unknown:
             reserved = entry["estimated_input"] + entry["max_tokens"]
-            entry.update(status="unknown", token_source="unavailable", charged_tokens=reserved)
+            entry.update(status="unknown", token_source="unavailable", charged_tokens=reserved,
+                         version=entry.get("version", 1) + 1)
             unknown_tokens += reserved
         usage["requests"] = usage.get("requests", 0) + len(unknown)
         usage["unavailable_requests"] = usage.get("unavailable_requests", 0) + len(unknown)
@@ -834,59 +835,75 @@ class SwarmStore:
         run.cache_creation_tokens = usage.get("cache_creation_tokens", 0)
         uncertain = bool(usage["unavailable_requests"])
         run.token_source = "unavailable" if uncertain else "provider" if usage["requests"] else None
+        from src.desk.lead_attempts import latest_attempts
+
         events = self.read_events(run.id)
-        finished = next((evt for evt in events if evt.type == "desk.finished"), None)
-        report = rd / "lead-report.md"
-        if finished:
-            status = finished.data["status"]
-            run.status = RunStatus(finished.data.get(
-                "run_status", "completed" if status in {"complete", "partial"} else "failed",
-            ))
-            run.completed_at = finished.timestamp
-            run.report_is_partial = status != "complete"
-            if unknown:
-                self._atomic_write(usage_file, json.dumps(usage))
-        else:
-            reason = "Desk host exited before finishing"
+        meta_path = rd / "lead.json"
+        meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+        result_path = rd / "lead-result.json"
+        try:
+            staged = json.loads(result_path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, UnicodeError, json.JSONDecodeError):
+            staged = {}
+        if not self._is_staged_desk_lead(staged):
+            reason = "Desk host exited before finishing: report not committed"
             if uncertain:
                 reason += "; provider charges may be unknown"
-                usage["stop_reason"] = reason
-            result_path = rd / "lead-result.json"
-            meta_path = rd / "lead.json"
-            meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
-            staged = json.loads(result_path.read_text(encoding="utf-8")) if result_path.is_file() else {}
-            succeeded = {
-                evt.data["step_id"] for evt in events
-                if evt.type == "desk.step.finished" and evt.data.get("status") == "complete"
+            latest = latest_attempts(events)
+            staged = {
+                "report_markdown": None, "status": "failed", "summary": "", "error": reason,
+                "missing_steps": [key for key in meta.get("required", [])
+                                  if latest.get(key, {}).get("status") != "complete"],
+                "unverified_count": 0, "proposed_count": 0, "derived_count": 0, "citations": [],
+                "completed_at": datetime.now(timezone.utc).isoformat(),
             }
-            missing = staged.get("missing_steps", [key for key in meta.get("required", []) if key not in succeeded])
-            text = report.read_text(encoding="utf-8").strip() if report.is_file() else ""
-            has_report = (
-                bool(text) and staged.get("status") != "failed"
-                and text not in {"Desk host exited before finishing",
-                                 "Desk host exited before finishing; provider charges may be unknown"}
+        run.status = RunStatus.completed if staged["status"] in {"complete", "partial"} else RunStatus.failed
+        run.completed_at = staged["completed_at"]
+        run.report_is_partial = staged["status"] != "complete"
+        self._atomic_write(usage_file, json.dumps(usage))
+        self._commit_run_locked(
+            run, rd / "run.json",
+            finalize=lambda committed: self._finalize_desk_lead(committed, rd, meta.get("title", ""), staged),
+        )
+
+    @staticmethod
+    def _is_staged_desk_lead(result: dict) -> bool:
+        return isinstance(result, dict) and {
+            "report_markdown", "status", "summary", "error", "missing_steps", "unverified_count",
+            "proposed_count", "derived_count", "citations", "completed_at",
+        } <= result.keys() and isinstance(result["completed_at"], str) and _parse_iso(result["completed_at"]) is not None and (
+            result["status"] == "failed" and result["report_markdown"] is None or
+            result["status"] in {"complete", "partial"} and isinstance(result["report_markdown"], str)
+            and bool(result["report_markdown"].strip())
+        )
+
+    def _finalize_desk_lead(self, run: SwarmRun, rd: Path, title: str, staged: dict) -> dict:
+        """Publish a Lead result after the shared state lock adjudicates cancellation."""
+        from src.tools.redaction import RESULT_SINK, redact_payload
+
+        result = dict(staged)
+        report = rd / "lead-report.md"
+        if run.status is not RunStatus.completed:
+            error = result["error"]
+            if run.status is RunStatus.cancelled and not (error and "report not committed" in error):
+                error = "Desk run cancelled"
+            result.update(
+                report_markdown=None, status="failed", summary="", error=error,
+                unverified_count=0, proposed_count=0, derived_count=0, citations=[],
             )
-            if has_report:
-                status = "partial" if missing or staged.get("status") == "partial" else "complete"
-                result = {**staged, "status": status, "missing_steps": missing,
-                          "error": staged.get("error") or reason}
-                run.status = RunStatus.completed
-            else:
-                status = "failed"
-                result = {"status": status, "summary": "", "error": reason,
-                          "unverified_count": 0, "missing_steps": missing}
-                run.status = RunStatus.failed
-                report.unlink(missing_ok=True)
-            run.completed_at = datetime.now(timezone.utc).isoformat()
-            run.report_is_partial = status != "complete"
-            self._atomic_write(usage_file, json.dumps(usage))
-            self._atomic_write(result_path, json.dumps(result))
-            self.append_event(run.id, SwarmEvent(
-                type="desk.finished", timestamp=run.completed_at,
-                data={"run_id": run.id, "title": meta.get("title", ""), "run_status": run.status.value, **result},
-            ))
-        # The journal entry is the recovery boundary if a host exits before this write.
-        self._atomic_write(rd / "run.json", run.model_dump_json(indent=2))
+        self._atomic_write(rd / "lead-result.json", json.dumps(result))
+        if result["report_markdown"]:
+            self._atomic_write(report, result["report_markdown"])
+        else:
+            report.unlink(missing_ok=True)
+        public = {key: value for key, value in result.items() if key not in {"report_markdown", "completed_at"}}
+        data = redact_payload(
+            {"run_id": run.id, "title": title, "run_status": run.status.value, **public}, sink=RESULT_SINK,
+        )
+        prior = next((event for event in reversed(self.read_events(run.id)) if event.type == "desk.finished"), None)
+        if prior is None or prior.timestamp != run.completed_at or prior.data != data:
+            self.append_event(run.id, SwarmEvent(type="desk.finished", timestamp=run.completed_at, data=data))
+        return public
 
     def reconcile_run(self, run: SwarmRun, *, write: bool = True) -> SwarmRun:
         """Hydrate a run and recover its terminal status when possible.

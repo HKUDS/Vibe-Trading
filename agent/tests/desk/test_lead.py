@@ -1231,7 +1231,7 @@ def test_blind_retries_exclude_same_group_observations_and_allow_lead_data(sandb
     assert origins[ids["old"]]["generation"] == 1
 
 
-@pytest.mark.parametrize("state", ["pending", "running", "staged", "staged_partial", "finished"])
+@pytest.mark.parametrize("state", ["pending", "running", "staged", "staged_partial", "finished", "staged_cancelled"])
 def test_desk_recovers_orphaned_process_leases_and_preserves_known_usage(sandbox, monkeypatch, state):
     import os
     import subprocess
@@ -1245,7 +1245,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from src.desk import lead
 from src.desk.lead_budget import RunAccounting, RunBudget
-from src.swarm.models import RunStatus, SwarmEvent, SwarmRun
+from src.swarm.models import RunStatus, SwarmRun
 from src.swarm.store import SwarmStore
 
 root, state = sys.argv[1:]
@@ -1264,17 +1264,21 @@ if state != "pending":
 if state == "running":
     assert account.begin_request(report=False, input_tokens=20, output_tokens=20)
 if state.startswith("staged") or state == "finished":
-    (directory / "lead-report.md").write_text("Verified report.")
-    (directory / "lead-result.json").write_text(json.dumps({
+    staged = {
+        "report_markdown": "Verified report.", "completed_at": lead._now(),
         "status": "partial" if state == "staged_partial" else "complete",
         "summary": "Verified report.", "missing_steps": [], "unverified_count": 5,
-        "proposed_count": 2, "derived_count": 3,
-        "citations": [{"start_line": 1, "end_line": 1, "references": {"E1": ["close"]}}],
-    }))
+        "proposed_count": 2, "derived_count": 3, "error": "truncated" if state == "staged_partial" else None,
+        "citations": [{"start": 0, "end": 8, "evidence_id": "E1", "kind": "figure", "field": "close"}],
+    }
+    lead._atomic_write_json(directory / "lead-result.json", staged)
 if state == "finished":
-    store.append_event(run.id, SwarmEvent(type="desk.finished", timestamp=lead._now(), data={
-        "status": "complete", "run_status": "completed",
-    }))
+    # Simulate losing the process after journaling the result and before run.json.
+    run.status = RunStatus.completed
+    run.completed_at = staged["completed_at"]
+    store._finalize_desk_lead(run, directory, "Fixture", staged)
+if state == "staged_cancelled":
+    assert store.request_cancel(run.id)
 os._exit(0)
 """
     monkeypatch.setenv("PYTHONPATH", "agent")
@@ -1289,7 +1293,7 @@ os._exit(0)
     assert started.load_run("orphan").completed_at == events[-1].timestamp
     assert view.status == {
         "pending": "failed", "running": "failed", "staged": "complete",
-        "staged_partial": "partial", "finished": "complete",
+        "staged_partial": "partial", "finished": "complete", "staged_cancelled": "failed",
     }[state]
     assert view.usage["total_tokens"] == (0 if state == "pending" else 20)
     assert view.usage["unavailable_requests"] == int(state == "running")
@@ -1302,10 +1306,18 @@ os._exit(0)
         assert view.usage["unknown_tokens"] == 40
         assert sorted(row["status"] for row in view.usage["request_ledger"].values()) == ["settled", "unknown"]
         assert view.usage["requests"] == 2
-    if state.startswith("staged") or state == "finished":
+    if state in {"staged", "staged_partial", "finished"}:
         assert view.report_markdown == "Verified report."
         assert (view.unverified_count, view.proposed_count, view.derived_count) == (5, 2, 3)
-        assert view.citations == ({"start_line": 1, "end_line": 1, "references": {"E1": ["close"]}},)
+        assert view.citations == ({"start": 0, "end": 8, "evidence_id": "E1", "kind": "figure", "field": "close"},)
+        assert view.error == ("truncated" if state == "staged_partial" else None)
+        assert view.summary == "Verified report."
+    if state == "staged_cancelled":
+        assert started.load_run("orphan").status is RunStatus.cancelled
+        assert events[-1].data["run_status"] == "cancelled"
+        assert view.error == "Desk run cancelled"
+        assert view.report_markdown is None and not view.summary and not view.citations
+        assert (view.unverified_count, view.proposed_count, view.derived_count) == (0, 0, 0)
     started.recover_desk_runs()
     assert started.read_events("orphan") == events
 
@@ -1409,7 +1421,16 @@ def test_desk_seals_late_delegate_workers_and_pending_charges(sandbox, monkeypat
     assert exited.wait(5)
     assert sandbox.read_events(run_id) == journal
     assert (sandbox.run_dir(run_id) / "desk" / "ledger.json").read_bytes() == evidence
-    assert lead.read_desk_run(run_id).usage == view.usage
+    updated = lead.read_desk_run(run_id)
+    assert updated.report_markdown == view.report_markdown and updated.status == view.status
+    if already_submitted:
+        assert updated.usage["total_tokens"] == view.usage["total_tokens"] + _USAGE["total_tokens"]
+        assert updated.usage["requests"] == view.usage["requests"]
+        assert updated.usage["unknown_tokens"] == updated.usage["unavailable_requests"] == 0
+        corrected = [row for row in updated.usage["request_ledger"].values() if "previous" in row]
+        assert len(corrected) == 1 and corrected[0]["previous"]["status"] == "unknown"
+    else:
+        assert updated.usage == view.usage
 
 
 def test_api_lifespan_recovers_orphaned_lead_before_the_first_request(sandbox, monkeypatch):
@@ -1509,6 +1530,133 @@ def test_read_projection_exposes_verified_fields_and_quality_independently(sandb
         assert source["unverified_count"] == 2
         assert source["proposed_count"] == 1
         assert source["derived_count"] == 0
-    expected = {"start_line": 1, "end_line": 3, "references": {"E1": ["close"]}}
-    assert read["citations"] == detail["citations"] == durable["citations"] == [expected]
-    assert "<!-- desk-citations [[1,3,[\"E1\"]]] -->" in read["external_data"]["report_markdown"]
+    expected = [
+        {"start": 17, "end": 23, "evidence_id": "E1", "kind": "figure", "field": "close"},
+        {"start": 24, "end": 28, "evidence_id": "E1", "kind": "citation", "field": "close"},
+        {"start": 33, "end": 37, "evidence_id": "E1", "kind": "citation", "field": None},
+    ]
+    assert read["citations"] == detail["citations"] == durable["citations"] == expected
+    assert '<!-- desk-citations-v2 [[24,28,"E1"],[33,37,"E1"]] -->' in read["external_data"]["report_markdown"]
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_r6_recovery_requires_atomic_staging_and_honors_cancel(sandbox, cancelled):
+    from contextlib import ExitStack
+
+    from src.swarm.models import SwarmRun
+
+    run = SwarmRun(id="report-window", kind="desk", created_at=lead._now(), preset_name="builtin/fixture")
+    with ExitStack() as lease:
+        directory = sandbox.create_run(run, desk_lease=lease)
+        (directory / "lead.json").write_text('{"title":"Fixture","as_of":null,"required":[]}')
+        run.status = RunStatus.running
+        sandbox.update_run(run)
+        (directory / "lead-report.md").write_text("A partial report.\n\n> Unverified — 99%\n")
+        if cancelled:
+            assert sandbox.request_cancel(run.id)
+    recovered = sandbox.recover_desk_run(run.id)
+    assert recovered.status == (RunStatus.cancelled if cancelled else RunStatus.failed)
+    view = lead.read_desk_run(run.id)
+    assert view.report_markdown is None
+    assert "report not committed" in view.error
+    assert sandbox.read_events(run.id)[-1].data["run_status"] == recovered.status.value
+
+
+@pytest.mark.parametrize("reserve", [False, True])
+@pytest.mark.parametrize("content", ["Brief surviving research text.", ""])
+def test_r6_provider_length_verdict_uses_content_and_stop_signal(sandbox, monkeypatch, reserve, content):
+    if reserve:
+        monkeypatch.setattr(lead, "_configured_tokens", lambda _key, _default: 3_000)
+    _provider(monkeypatch, lambda *_: LLMResponse(
+        content=content, usage_metadata=_USAGE, finish_reason="length",
+    ))
+    run_id = lead.start_desk_run(_playbook(), as_of=None, budget=lead.RunBudget())
+    view = _await_finish(sandbox, run_id)
+    assert next(iter(view.usage["request_ledger"].values()))["phase"] == ("report" if reserve else "research")
+    assert view.status == ("partial" if content else "failed")
+    assert "truncated" in view.error
+    assert bool(view.report_markdown) is bool(content)
+
+
+def test_r6_late_receipt_reconciles_by_id_once_and_preserves_the_unknown_version(sandbox):
+    account = RunAccounting(lead.RunBudget(), ceiling=100_000)
+    journal = sandbox.base_dir / "usage.json"
+    account.persist_to(lambda usage: lead._atomic_write_json(journal, usage))
+    ticket = account.begin_request(report=False, input_tokens=20, output_tokens=20)
+    account.close(timeout=0)
+    before = json.loads(journal.read_text())["request_ledger"][ticket.request_id]
+    assert before["status"] == "unknown"
+    assert account.settle(ticket, None) == {}
+    assert account.settle(ticket, _USAGE)["charged_tokens"] == 20
+    assert account.settle(ticket, _USAGE) == {}
+    usage = json.loads(journal.read_text())
+    assert account.spent("lead") == (20, 1)
+    assert usage["requests"] == 1
+    assert usage["unavailable_requests"] == usage["unknown_tokens"] == 0
+    assert usage["total_tokens"] == usage["charged_tokens"] == 20
+    after = usage["request_ledger"][ticket.request_id]
+    assert after["status"] == "settled"
+    assert after["version"] == before["version"] + 1
+    assert after["previous"] == before
+
+
+def test_r6_failed_retry_replaces_previous_success(sandbox, monkeypatch):
+    from src.tools.desk_runs_tool import _required_progress
+
+    child = 0
+
+    def script(messages, _tools):
+        nonlocal child
+        if not messages[0]["content"].startswith("You are the lead"):
+            child += 1
+            return _answer("Seat findings.") if child == 1 else LLMResponse(
+                content="Seat findings.", finish_reason="length", usage_metadata=_USAGE,
+            )
+        count = sum(message.get("role") == "tool" for message in messages)
+        if count < 2:
+            arguments = {"steps": ["stock"]}
+            if count == 1:
+                arguments["budget"] = {"requests": 3}
+            return LLMResponse(
+                tool_calls=[ToolCallRequest(f"delegate-{count}", "delegate", arguments)], usage_metadata=_USAGE,
+            )
+        return _answer("Final report.")
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(_playbook(_step("stock")), as_of=None, budget=lead.RunBudget())
+    view = _await_finish(sandbox, run_id)
+    assert len(view.subtasks) == 2 and view.subtasks[0]["status"] == "complete"
+    assert view.subtasks[1]["status"] != "complete"
+    assert view.status == "partial"
+    assert view.missing_steps == ("stock",)
+    assert "truncated" in view.error
+    assert _required_progress(sandbox, run_id, sandbox.read_events(run_id)) == {"completed": 0, "total": 1}
+
+
+def test_r5_soft_budget_stops_admission_but_settles_in_flight_overage():
+    account = RunAccounting(lead.RunBudget(), ceiling=100, report_tokens=40)
+    assert account.reserve_steps(("a", "b"), remaining=2, factor=1.0, minimum=1) == {"a": 30, "b": 30}
+    tickets = [account.begin_request(report=False, owner=owner, input_tokens=20, output_tokens=20)
+               for owner in ("a", "b")]
+    assert [ticket.output_tokens for ticket in tickets] == [10, 10]
+    receipt = {"input_tokens": 50, "output_tokens": 10, "total_tokens": 60}
+    account.settle(tickets[0], receipt)
+    assert account.begin_request(report=True, input_tokens=1, output_tokens=1) is None
+    account.settle(tickets[1], receipt)
+    assert account.usage()["total_tokens"] == 120
+
+
+def test_r6_attempt_projection_ignores_an_old_worker_finishing_after_retry():
+    from src.desk.lead_attempts import latest_attempts
+    from src.swarm.models import SwarmEvent
+
+    def event(attempt, generation, status):
+        return SwarmEvent(
+            type="desk.step.started" if status == "running" else "desk.step.finished",
+            timestamp=lead._now(),
+            data={"step_id": "stock", "attempt_id": attempt, "generation": generation, "status": status},
+        )
+
+    events = [event("first", 1, "running"), event("second", 2, "running"),
+              event("second", 2, "failed"), event("first", 1, "complete")]
+    assert latest_attempts(events)["stock"] == events[2].data
