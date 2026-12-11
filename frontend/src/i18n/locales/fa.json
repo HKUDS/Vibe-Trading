@@ -1,5 +1,10 @@
 {
   "desk": {
+    "leadPartial": "جزئی",
+    "leadStatus": "وضعیت",
+    "leadTokens": "توکن‌های مصرف‌شده",
+    "leadElapsed": "مدت",
+    "leadUnverified": "موارد تأییدنشده: {{count}}",
     "playbook": {
       "stage": "مرحلهٔ {{number}}",
       "parallel": "گروه موازی",
@@ -2816,7 +2821,9 @@
     "render_shadow_report": "ساخت گزارش سایه",
     "report_audit": "ممیزی گزارش پژوهشی",
     "run_shadow_backtest": "اجرای بک‌تست سایه",
+    "run_desk": "راه‌اندازی میز پژوهش",
     "run_swarm": "راه‌اندازی میز پژوهش",
+    "desk_runs": "خواندن اجرای پژوهش",
     "save_skill": "ذخیره مهارت سفارشی",
     "scan_shadow_signals": "اسکن سیگنال‌های سایه",
     "screen_market": "غربالگری بازار",

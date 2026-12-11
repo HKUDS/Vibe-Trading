@@ -191,9 +191,16 @@ def register_swarm_routes(
         from src.desk.entry import desk_card_fields
         from src.swarm.models import public_model_metadata, public_provider_metadata
         from src.swarm.serialization import serialize_task
+        from src.tools.desk_runs_tool import desk_run_payload, read_lead_view
 
         desk_fields: dict[str, Any] = {**desk_card_fields(runtime._store, run)}
-        if run.kind == "desk":
+        lead = read_lead_view(run_id) if run.kind == "desk" else None
+        if lead is not None:
+            desk_fields.update(
+                kind="desk", definition_id=run.preset_name, display_name=lead.title,
+                lead={**desk_run_payload(lead, runtime._store), "report_markdown": lead.report_markdown},
+            )
+        elif run.kind == "desk":
             definition_snapshot = _read_run_definition_snapshot(runtime._store, run_id)
             desk_fields.update(_run_definition_metadata(definition_snapshot))
             desk_fields["desk_steps"] = _run_step_labels(definition_snapshot, run)

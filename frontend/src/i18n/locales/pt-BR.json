@@ -1,5 +1,10 @@
 {
   "desk": {
+    "leadPartial": "Parcial",
+    "leadStatus": "Status",
+    "leadTokens": "Tokens usados",
+    "leadElapsed": "Duração",
+    "leadUnverified": "Itens sem verificação: {{count}}",
     "playbook": {
       "stage": "Etapa {{number}}",
       "parallel": "Grupo em paralelo",
@@ -2816,7 +2821,9 @@
     "render_shadow_report": "Criar relatório sombra",
     "report_audit": "Relatório de pesquisa de auditoria",
     "run_shadow_backtest": "Execute o backtest de sombra",
+    "run_desk": "Iniciar a Mesa de análise",
     "run_swarm": "Iniciar a Mesa de análise",
+    "desk_runs": "Ler execução de análise",
     "save_skill": "Salvar habilidade personalizada",
     "scan_shadow_signals": "Digitalizar sinais de sombra",
     "screen_market": "Mercado de telas",

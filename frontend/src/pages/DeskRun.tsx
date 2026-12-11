@@ -3,7 +3,8 @@ import { Link, useLocation, useParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { SwarmDashboard } from "@/components/chat/SwarmDashboard";
 import { DeskReport } from "@/components/desk/DeskReport";
-import type { DeskDebate, DeskKind, DeskStepLabel } from "@/components/desk/types";
+import { leadStatusKeys } from "@/components/desk/DeskLeadCard";
+import type { DeskDebate, DeskKind, DeskLeadRun, DeskStepLabel } from "@/components/desk/types";
 import { deskButton, deskDefinitionIdClass, deskErrorKey, deskPage, deskTemplateCopy, type DeskErrorKey } from "@/components/desk/ui";
 import { deskDisplayName, deskRoleName } from "@/components/desk/labels";
 import { useDeskOperation } from "@/components/desk/useDeskOperation";
@@ -34,9 +35,10 @@ function Run({ id }: { id: string }) {
   const { key: locationKey } = useLocation();
   const startOperation = useDeskOperation(id);
   const [status, setStatus] = useState<SwarmRunStatus>();
+  const [lead, setLead] = useState<DeskLeadRun>();
   const definitionId = status?.definition_id ?? status?.preset;
   const currentName = useDeskDisplayName(status?.revision === undefined ? definitionId : undefined);
-  const displayName = (status && deskDisplayName(status)) ?? currentName;
+  const displayName = lead?.title ?? (status && deskDisplayName(status)) ?? currentName;
   const [steps, setSteps] = useState<Record<string, DeskStepLabel>>();
   const [debates, setDebates] = useState<DeskDebate[]>([]);
   const [error, setError] = useState<DeskErrorKey | "desk.notDesk" | "desk.awaitingTerminal">();
@@ -95,6 +97,8 @@ function Run({ id }: { id: string }) {
           setError("desk.notDesk");
           return;
         }
+        const leadRun = run.lead as DeskLeadRun | undefined;
+        setLead(leadRun);
         const next = buildSwarmStatusFromRunDetail(run, id);
         if (!next) return;
         terminal = next.status === "completed" || next.status === "failed" || next.status === "cancelled";
@@ -103,7 +107,7 @@ function Run({ id }: { id: string }) {
         setError(done && !terminal ? "desk.awaitingTerminal" : undefined);
         if (terminal) {
           closeStream();
-          if (next.finalReport) void loadDebates();
+          if (!leadRun && next.finalReport) void loadDebates();
         } else if (isActive(next) && !stream && !connecting && !reconnectTimer && !done) {
           void connect();
         }
@@ -143,7 +147,10 @@ function Run({ id }: { id: string }) {
           highWater = index;
           requestDetails();
         }
-        for (const event of ["run_started", "task_started", "task_completed", "task_failed", "task_cancelled"]) {
+        for (const event of [
+          "run_started", "task_started", "task_completed", "task_failed", "task_cancelled",
+          "desk.started", "desk.step.started", "desk.step.finished", "desk.subagent.usage", "desk.finished",
+        ]) {
           source.addEventListener(event, progress);
         }
         source.addEventListener("done", () => {
@@ -193,6 +200,11 @@ function Run({ id }: { id: string }) {
     const label = roleName ?? (step ? t(stepKindLabels[step.kind]) : agent.role);
     return label ? [[agent.agentId, label] as const] : [];
   }));
+  const report = lead ? lead.report_markdown : status?.finalReport;
+  const format = new Intl.NumberFormat(i18n.resolvedLanguage);
+  const seconds = new Intl.NumberFormat(i18n.resolvedLanguage, {
+    style: "unit", unit: "second", maximumFractionDigits: 1,
+  });
 
   return <div className={deskPage}>
     <header className="space-y-2 border-b pb-4">
@@ -213,16 +225,43 @@ function Run({ id }: { id: string }) {
     {status && <section className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold">{t("desk.progress")}</h2>
-        <span className="text-sm text-muted-foreground" role="status">{t(STATUS_TRANSLATION_KEYS[status.status])}</span>
+        <span className="text-sm text-muted-foreground" role="status">
+          {t(lead ? leadStatusKeys[lead.status] : STATUS_TRANSLATION_KEYS[status.status])}
+        </span>
         {isActive(status) && <button type="button" className={deskButton} onClick={cancel} disabled={cancelling}>{t("desk.cancel")}</button>}
       </div>
       {cancelError && <p className="text-sm text-destructive" role="alert">{t(cancelError)}</p>}
-      <SwarmDashboard agents={status.agents} isActive={isActive(status)}
-        identityColumn={t("desk.step")} stepLabels={stepLabels} />
-      {!isActive(status) && !status.finalReport && <p className="text-sm text-muted-foreground">{t("desk.noReport")}</p>}
+      {lead ? <>
+        {lead.subtasks.length > 0 && <div className="overflow-x-auto rounded-lg border">
+          <table className="w-full text-start text-sm">
+            <thead className="border-b bg-muted/40 text-muted-foreground">
+              <tr>
+                <th scope="col" className="px-3 py-2 text-start">{t("desk.step")}</th>
+                <th scope="col" className="px-3 py-2 text-start">{t("desk.leadStatus")}</th>
+                <th scope="col" className="px-3 py-2 text-end">{t("desk.leadTokens")}</th>
+                <th scope="col" className="px-3 py-2 text-end">{t("desk.leadElapsed")}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {lead.subtasks.map((task) => <tr key={task.attempt_id}>
+                <th scope="row" className="break-words px-3 py-2 text-start font-medium"><bdi>{task.step_id}</bdi></th>
+                <td className="px-3 py-2">{t(leadStatusKeys[task.status])}</td>
+                <td className="px-3 py-2 text-end tabular-nums">{task.tokens_used == null ? "—" : format.format(task.tokens_used)}</td>
+                <td className="px-3 py-2 text-end tabular-nums">{task.elapsed_seconds == null ? "—" : seconds.format(task.elapsed_seconds)}</td>
+              </tr>)}
+            </tbody>
+          </table>
+        </div>}
+        {lead.unverified_count > 0 && <p className="text-sm font-medium">
+          {t("desk.leadUnverified", { count: lead.unverified_count })}
+        </p>}
+        {lead.error && <p className="break-words text-sm text-muted-foreground" dir="auto">{lead.error}</p>}
+      </> : <SwarmDashboard agents={status.agents} isActive={isActive(status)}
+        identityColumn={t("desk.step")} stepLabels={stepLabels} />}
+      {!isActive(status) && !report && <p className="text-sm text-muted-foreground">{t("desk.noReport")}</p>}
     </section>}
     {debateError && <p className="text-sm text-destructive" role="alert">{t(debateError)}</p>}
-    {status?.finalReport && <DeskReport runId={id} markdown={status.finalReport} debates={debates} />}
+    {report && <DeskReport runId={id} markdown={report} debates={debates} leadEvidence={lead?.evidence_ids} />}
   </div>;
 }
 

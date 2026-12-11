@@ -1,5 +1,10 @@
 {
   "desk": {
+    "leadPartial": "部分完成",
+    "leadStatus": "状态",
+    "leadTokens": "Token 用量",
+    "leadElapsed": "耗时",
+    "leadUnverified": "未核实项 {{count}} 个",
     "playbook": {
       "stage": "阶段 {{number}}",
       "parallel": "并行组",
@@ -2816,7 +2821,9 @@
     "render_shadow_report": "生成影子报告",
     "report_audit": "审计研究报告",
     "run_shadow_backtest": "运行影子回测",
+    "run_desk": "启动研究台",
     "run_swarm": "启动研究台",
+    "desk_runs": "读取研究台运行",
     "save_skill": "保存自定义技能",
     "scan_shadow_signals": "扫描影子信号",
     "screen_market": "筛选市场",

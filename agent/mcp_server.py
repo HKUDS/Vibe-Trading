@@ -69,7 +69,7 @@ from dataclasses import replace
 from threading import Lock
 from importlib import import_module
 from pathlib import Path
-from typing import Annotated, Any, Callable
+from typing import Annotated, Any, Callable, Literal
 
 # Ensure agent/ is on sys.path
 AGENT_DIR = Path(__file__).resolve().parent
@@ -2047,6 +2047,31 @@ def list_swarm_presets() -> str:
 
 
 @mcp.tool
+async def run_desk(
+    prompt: str,
+    preset_name: str | None = None,
+    variables: _lenient_dict_str_str | None = None,
+    language: str | None = None,
+) -> str:
+    """Start background Desk research and return its run ID and panel URL.
+
+    Args:
+        prompt: Original natural-language request.
+        preset_name: Optional preset name or namespaced Desk definition.
+        variables: Explicit input values overriding prompt extraction.
+        language: Optional report locale.
+
+    Returns:
+        JSON launch acknowledgment.
+    """
+    from src.tools.swarm_tool import start_desk_from_request
+
+    return json.dumps(start_desk_from_request(
+        prompt, preset_name=preset_name, variables=variables, language=language,
+    ), ensure_ascii=False)
+
+
+@mcp.tool
 async def run_swarm(
     preset_name: str,
     variables: _lenient_dict_str_str,
@@ -2054,108 +2079,36 @@ async def run_swarm(
     start_only: bool = False,
     ctx: Context | None = None,
 ) -> str:
-    """Run a swarm multi-agent team and stream progress back to the caller.
-
-    Assembles a team of specialized agents that collaborate through a DAG workflow.
-    For example, the 'investment_committee' preset runs bull analyst, bear analyst,
-    risk officer, and portfolio manager in sequence.
-
-    Use list_swarm_presets() to see available presets and their required variables.
-
-    The tool keeps the MCP call open via ``Context.report_progress`` while the
-    swarm runs, so the caller sees live "N/M tasks complete" updates instead
-    of timing out silently. Only if ``wait_seconds`` is exhausted does the
-    tool return early with the current ``run_id`` — call ``get_run_result``
-    afterwards to fetch the final report.
+    """Alias for run_desk; always returns immediately.
 
     Args:
-        preset_name: Swarm preset name (e.g. 'investment_committee', 'quant_strategy_desk').
-        variables: Required variables for the preset (e.g. {"target": "AAPL.US", "market": "US"}).
-        wait_seconds: Maximum seconds to keep the MCP call open. Default 3600
-            (1 hour); the progress-notification keepalive means the transport
-            stays connected for the full budget.
-        start_only: If True, kick off the run and return immediately with
-            ``run_id`` + current status. Ignores ``wait_seconds``.
+        preset_name: Preset name or namespaced Desk definition.
+        variables: Desk definition input values.
+        wait_seconds: Legacy compatibility parameter.
+        start_only: Legacy compatibility parameter.
+        ctx: MCP-injected context.
+
+    Returns:
+        JSON launch acknowledgment.
     """
-    import asyncio
-    import time
-    from src.config import load_swarm_agent_config
-    from src.desk.entry import start_swarm_run
-    from src.swarm.runtime import SwarmRuntime
-    from src.swarm.store import SwarmStore, swarm_runs_root
+    return await run_desk("", preset_name=preset_name, variables=variables)
 
-    swarm_dir = swarm_runs_root()
-    store = SwarmStore(base_dir=swarm_dir)
-    # Boot-time / operator-trusted: resolved from env var or on-disk config.
-    # The MCP caller (this tool's invoker) cannot influence the path — the
-    # ``variables`` arg below is template data, never config (R-06).
-    agent_config = load_swarm_agent_config()
-    policy = _get_registry().policy
-    runtime = SwarmRuntime(policy=policy, store=store, agent_config=agent_config)
 
-    try:
-        run = start_swarm_run(runtime, preset_name, variables, include_shell_tools=policy.shell_tools_enabled)
-    except FileNotFoundError as exc:
-        return json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False)
-    except ValueError as exc:
-        return json.dumps({"status": "error", "error": f"DAG validation failed: {exc}"}, ensure_ascii=False)
+@mcp.tool
+def desk_runs(action: Literal["list", "status", "read", "cancel"], run_id: str | None = None, limit: int = 20) -> str:
+    """List Desk runs, check status, read report and evidence, or request cancellation.
 
-    if start_only or wait_seconds <= 0:
-        return json.dumps(
-            _build_run_payload(store, run.id, preset_name, timed_out=False),
-            ensure_ascii=False,
-            indent=2,
-        )
+    Args:
+        action: Desk operation to perform.
+        run_id: Required for status, read and cancel.
+        limit: Maximum number of runs returned by list.
 
-    # Surface the run_id immediately in a fixed-format progress message so a
-    # caller whose transport drops mid-run (or whose MCP client enforces a
-    # hard tool-call timeout that ignores progress notifications) can still
-    # recover the run via ``get_run_result(run_id)``. Parsers should match
-    # ``swarm_started run_id=<id>`` literally; later frames are free-form.
-    if ctx is not None:
-        try:
-            await ctx.report_progress(
-                progress=0,
-                total=1,
-                message=f"swarm_started run_id={run.id} preset={preset_name}",
-            )
-        except Exception:
-            pass
+    Returns:
+        JSON operation result.
+    """
+    from src.tools.desk_runs_tool import desk_runs as execute
 
-    terminal = {"completed", "failed", "cancelled"}
-    started_at = time.monotonic()
-    deadline = started_at + wait_seconds
-    while True:
-        payload = _build_run_payload(store, run.id, preset_name, timed_out=False)
-        if payload["status"] == "error":
-            return json.dumps(payload, ensure_ascii=False)
-        if payload["status"] in terminal:
-            return json.dumps(payload, ensure_ascii=False, indent=2)
-
-        # Emit a progress frame every loop, NOT only on state change — MCP
-        # clients use these as transport keepalive. A long task that doesn't
-        # transition for 30 minutes still needs ticks or the client times out.
-        # ``elapsed`` keeps the message content fresh so dedup-on-message
-        # clients still see updates.
-        if ctx is not None:
-            tasks = payload.get("tasks") or []
-            total = max(1, len(tasks))
-            done = sum(1 for t in tasks if t.get("status") in terminal)
-            elapsed = int(time.monotonic() - started_at)
-            try:
-                await ctx.report_progress(
-                    progress=done,
-                    total=total,
-                    message=f"{done}/{total} tasks complete · {elapsed}s elapsed (run {run.id})",
-                )
-            except Exception:
-                pass
-
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            payload = _build_run_payload(store, run.id, preset_name, timed_out=True)
-            return json.dumps(payload, ensure_ascii=False, indent=2)
-        await asyncio.sleep(min(5.0, remaining))
+    return execute(action, run_id, limit=limit)
 
 
 # ---------------------------------------------------------------------------

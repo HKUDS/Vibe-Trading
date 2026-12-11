@@ -1,5 +1,10 @@
 {
   "desk": {
+    "leadPartial": "Kısmi",
+    "leadStatus": "Durum",
+    "leadTokens": "Kullanılan belirteçler",
+    "leadElapsed": "Süre",
+    "leadUnverified": "Doğrulanmamış öğeler: {{count}}",
     "playbook": {
       "stage": "Aşama {{number}}",
       "parallel": "Paralel grup",
@@ -2778,7 +2783,9 @@
     "render_shadow_report": "Gölge rapor oluştur",
     "report_audit": "Araştırma raporunu denetle",
     "run_shadow_backtest": "Gölge testi çalıştır",
+    "run_desk": "Araştırma masası iş akışını başlat",
     "run_swarm": "Araştırma masası iş akışını başlat",
+    "desk_runs": "Araştırma çalışmasını oku",
     "save_skill": "Özel beceriyi kaydet",
     "scan_shadow_signals": "Gölge sinyalleri tara",
     "screen_market": "Piyasayı tara",

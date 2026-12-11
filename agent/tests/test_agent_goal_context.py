@@ -155,11 +155,15 @@ def test_detached_swarm_usage_stays_with_the_originating_goal_and_run(tmp_path, 
     assert json.loads(original_receipt.read_text()) == original_usage
 
 
-def test_run_swarm_charges_usage_after_returning_run_id(tmp_path, monkeypatch):
+def test_desk_usage_stays_out_of_the_originating_goal(tmp_path, monkeypatch):
+    from functools import partial
+    from time import monotonic, sleep
+
+    from src.desk import lead
+    from src.desk.lead_budget import DeskModel
     from src.kernel.contracts import LLMResponse
-    from src.swarm import runtime, store, node
-    from src.swarm.models import SwarmAgentSpec, SwarmTask
-    from src.tools import swarm_tool
+    from src.providers.settings import ModelOptions, ProviderConfig
+    from src.swarm.store import SwarmStore
 
     monkeypatch.setattr("src.agent.tuning.GOAL_MAX_CONTINUATIONS", 0, raising=False)
     monkeypatch.setenv("VIBE_TRADING_GOAL_DB_PATH", str(tmp_path / "goals.db"))
@@ -169,51 +173,44 @@ def test_run_swarm_charges_usage_after_returning_run_id(tmp_path, monkeypatch):
     agent.run("Start research.", session_id="swarm-tool")
 
     release = threading.Event()
-    finished = threading.Event()
 
-    class SwarmLLM:
+    class DeskLLM:
+        def __init__(self, **kwargs):
+            pass
+
         def close(self):
             pass
 
-        def stream_chat(self, *_args, **_kwargs):
-            assert release.wait(10)
+        def chat(self, *_args, **_kwargs):
+            assert release.wait(5)
             return LLMResponse(
-                content="Momentum remains positive based on the available observations.",
-                usage_metadata={"input_tokens": 10, "output_tokens": 2},
+                content="The scripted momentum review is available.",
+                usage_metadata={"input_tokens": 10, "output_tokens": 2, "total_tokens": 12},
             )
 
-    monkeypatch.setattr(node, "ChatLLM", lambda **_: SwarmLLM())
-    monkeypatch.setattr(store, "swarm_runs_root", lambda: tmp_path / "swarms")
-    monkeypatch.setattr(swarm_tool, "_max_wait_seconds", lambda: 0)
-    monkeypatch.setattr(runtime.SwarmRuntime, "_prefetch_grounding_data", lambda *_: None)
-
-    def preset(name, variables, **options):
-        run = build_preset(name, variables, **options)
-        run.agents = [SwarmAgentSpec(id="analyst", role="Analyst", system_prompt="Analyze.", max_retries=0)]
-        run.tasks = [
-            SwarmTask(id=task, agent_id="analyst", prompt_template="Evaluate momentum.")
-            for task in ("first", "second")
-        ]
-        return run
-
-    build_preset = runtime.build_run_from_preset
-    monkeypatch.setattr(runtime, "build_run_from_preset", preset)
+    monkeypatch.setattr(lead, "resolve_config", lambda: ProviderConfig(
+        "openai", "scripted", "openai_compatible", "", ModelOptions(),
+    ))
+    monkeypatch.setattr(lead, "DeskModel", partial(DeskModel, provider=DeskLLM))
+    monkeypatch.setattr(lead, "swarm_runs_root", lambda: tmp_path / "swarms")
     tool = agent.registry.get("run_swarm")
-    tool._event_callback = lambda _, data: (
-        finished.set() if data.get("event", {}).get("type") == "run_completed" else None
-    )
     try:
         payload = json.loads(tool.execute(prompt="Evaluate momentum.", preset_name="risk_committee"))
-        assert payload.get("run_id"), payload
+        assert payload["status"] == "pending", payload
         assert goals.get_goal(goal.goal_id).tokens_used == 17
     finally:
         release.set()
-    assert finished.wait(10)
-    run = store.SwarmStore(tmp_path / "swarms").load_run(payload["run_id"])
-    assert (run.total_input_tokens, run.total_output_tokens) == (20, 4)
-    assert goals.get_goal(goal.goal_id).tokens_used == 41
+    store = SwarmStore(tmp_path / "swarms")
+    deadline = monotonic() + 6
+    while monotonic() < deadline and not any(
+        event.type == "desk.finished" for event in store.read_events(payload["run_id"])
+    ):
+        sleep(0.01)
+    run = lead.read_desk_run(payload["run_id"])
+    assert run.usage["total_tokens"] == 12
+    assert goals.get_goal(goal.goal_id).tokens_used == 17
     usage = json.loads((tmp_path / "parent" / "llm_usage.json").read_text())
-    assert usage["totals"]["total_tokens"] == 41
+    assert usage["totals"]["total_tokens"] == 17
 
 
 def test_agent_loop_continues_active_incomplete_goal(tmp_path: Path, monkeypatch) -> None:

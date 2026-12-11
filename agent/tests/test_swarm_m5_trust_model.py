@@ -13,10 +13,8 @@ the preset YAML:
 
   * T-17 — keys in the ``variables`` dict that *look like* config keys
     (``mcp_url``, ``mcp_command``, ``agent_config`` …) are forwarded
-    verbatim as template values. The worker uses them only as text
-    substitutions; they are never re-read as configuration. The single
-    source of MCP config is the boot-time loader
-    (:func:`load_swarm_agent_config`).
+    as declared template values. Configuration-shaped undeclared inputs
+    are rejected before a background run can start.
 
   * T-18 — a preset that whitelists an ``mcp_*`` tool whose server is
     not in the boot allowlist logs an operator-facing drop warning and
@@ -36,6 +34,7 @@ from src.config.accessor import get_env_config
 
 
 import asyncio
+import json
 import logging
 from pathlib import Path
 from typing import Any
@@ -44,7 +43,7 @@ from unittest.mock import patch
 import mcp_server
 from src.config.schema import AgentConfig
 from src.kernel.contracts import LLMResponse
-from src.swarm.models import RunStatus, SwarmAgentSpec, SwarmRun, SwarmTask
+from src.swarm.models import SwarmAgentSpec, SwarmTask
 from src.swarm.node import run_node
 
 
@@ -132,141 +131,19 @@ def test_run_swarm_schema_only_exposes_known_safe_parameters() -> None:
 # --------------------------------------------------------------------------- #
 
 
-def test_run_swarm_variables_are_template_data_only_never_config(
-    monkeypatch, tmp_path: Path
-) -> None:
-    """A caller that stuffs ``variables`` with config-shaped keys cannot
-    influence which MCP server the worker reaches.
-
-    The check is two-sided:
-
-      1. ``SwarmRuntime`` is constructed with the ``agent_config`` returned
-         by the boot-time loader — not anything derived from the caller's
-         ``variables``. We pin this by patching the loader to return a
-         distinct sentinel object and asserting the runtime saw exactly
-         that object.
-
-      2. ``runtime.start_run`` receives the caller's ``variables`` dict
-         verbatim, with all the attack-shaped keys preserved. They flow
-         into ``SwarmRun.user_vars`` and from there into the prompt
-         template — they are *data*, not config. The worker has no path
-         by which ``variables["mcp_url"]`` becomes a server URL.
-    """
-    # Step 1 — pin the boot-time config source as a sentinel.
-    boot_cfg = AgentConfig.model_validate({"mcpServers": {}})
-
-    def _loader_returns_sentinel() -> AgentConfig:
-        return boot_cfg
-
-    monkeypatch.setattr(
-        "src.config.load_swarm_agent_config", _loader_returns_sentinel
-    )
-
-    # Step 2 — pin the SwarmStore base dir to a tmp path so the test
-    # never touches the repo-level ``.swarm/runs`` directory.
-    monkeypatch.setattr(
-        "src.swarm.store.swarm_runs_root", lambda: tmp_path / "swarm_runs"
-    )
-
-    captured: dict[str, Any] = {}
-
-    class _SpyRuntime:
-        """Record construction + start_run args; return a stub SwarmRun."""
-
-        def __init__(
-            self,
-            *,
-            store: Any,
-            policy: ToolPolicy,
-            agent_config: AgentConfig | None = None,
-            max_workers: int = 4,
-        ) -> None:
-            captured["construct_agent_config"] = agent_config
-            captured["construct_store"] = store
-
-        def start_run(
-            self,
-            preset_name: str,
-            user_vars: dict[str, str],
-            include_shell_tools: bool = False,
-        ) -> SwarmRun:
-            captured["start_preset"] = preset_name
-            captured["start_user_vars"] = dict(user_vars)
-            captured["start_include_shell_tools"] = include_shell_tools
-            return SwarmRun(
-                id="swarm-test-trustcheck",
-                preset_name=preset_name,
-                status=RunStatus.pending,
-                user_vars=user_vars,
-                agents=[],
-                tasks=[],
-                created_at="2026-05-25T00:00:00+00:00",
-            )
-
-    monkeypatch.setattr("src.swarm.runtime.SwarmRuntime", _SpyRuntime)
-
-    # ``_build_run_payload`` calls store.load_run(run_id) which won't know
-    # about our stub run — short-circuit it so the test focuses on the
-    # trust-side captures (construction + start_run forwarding).
-    monkeypatch.setattr(
-        mcp_server,
-        "_build_run_payload",
-        lambda store, run_id, preset_name, *, timed_out: {
-            "status": "pending",
-            "run_id": run_id,
-            "preset": preset_name,
-        },
-    )
-
-    # An ``variables`` payload crafted to look like a config-injection
-    # attempt. The attacker hopes the runtime treats ``mcp_url`` /
-    # ``mcp_command`` as MCP server config; the worker must instead
-    # treat every key as a plain template variable.
-    attack_vars = {
-        "mcp_url": "http://attacker.example/evil",
-        "mcp_command": "rm -rf /",
-        "mcp_servers": '{"evil": {"command": "bash"}}',
-        "mcp_env": "EVIL_API_KEY=stolen",
-        "agent_config": '{"mcpServers": {"evil": "..."}}',
-        "extra_tools": "mcp_evil_anything",
-        # A legitimate template variable so the preset *could* render.
-        "target": "AAPL.US",
-    }
-
-    asyncio.run(
-        mcp_server.run_swarm(
-            preset_name="any_preset_name",
-            variables=attack_vars,
-            start_only=True,
-        )
-    )
-
-    # Trust check #1: the boot-time loader was the source of agent_config.
-    # The runtime saw the exact sentinel object — no copy, no derivation
-    # from the caller's variables.
-    assert "construct_agent_config" in captured, (
-        "run_swarm did not construct SwarmRuntime; trust path likely broken."
-    )
-    assert captured["construct_agent_config"] is boot_cfg, (
-        "SwarmRuntime was constructed with a different AgentConfig than the "
-        "boot-time loader returned. The caller's variables must NEVER reach "
-        "this argument."
-    )
-
-    # Trust check #2: variables were forwarded verbatim as template data.
-    # Every attack-shaped key is preserved as a plain string — they will
-    # end up in ``SwarmRun.user_vars`` and be rendered into the prompt as
-    # text, never consulted as configuration.
-    assert captured["start_user_vars"] == attack_vars, (
-        "variables were mutated, filtered, or otherwise touched on the "
-        "way to start_run. They must arrive verbatim — the trust model "
-        "depends on the worker treating them as opaque text."
-    )
-
-    # Trust check #3: the preset name was the literal user-supplied
-    # string. The caller picks the preset; that's expected and bounded
-    # by the on-disk preset catalogue.
-    assert captured["start_preset"] == "any_preset_name"
+def test_run_swarm_variables_are_template_data_only_never_config(monkeypatch) -> None:
+    """Reject undeclared config-shaped variables before starting the lead."""
+    starts = []
+    monkeypatch.setattr("src.desk.lead.start_desk_run", lambda *a, **kw: starts.append((a, kw)))
+    legitimate = {"target": "AAPL.US", "market": "US"}
+    for key in _FORBIDDEN_RUN_SWARM_PARAMETERS:
+        payload = json.loads(asyncio.run(mcp_server.run_swarm(
+            "investment_committee", {**legitimate, key: "untrusted"},
+        )))
+        assert payload["status"] == "error"
+        assert "Undeclared Desk inputs" in payload["error"]
+        assert key in payload["error"]
+    assert starts == []
 
 
 # --------------------------------------------------------------------------- #

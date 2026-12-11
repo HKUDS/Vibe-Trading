@@ -47,6 +47,7 @@ export interface SwarmRunStatus {
   revision?: number;
   display_name?: string;
   definitionLoading?: boolean;
+  deskLead?: boolean;
   status: "pending" | "running" | "completed" | "failed" | "cancelled" | "unknown";
   currentLayer: number;
   totalLayers: number;

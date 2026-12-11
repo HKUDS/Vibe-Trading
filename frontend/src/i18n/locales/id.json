@@ -1,5 +1,10 @@
 {
   "desk": {
+    "leadPartial": "Sebagian",
+    "leadStatus": "Status",
+    "leadTokens": "Token terpakai",
+    "leadElapsed": "Durasi",
+    "leadUnverified": "Item belum terverifikasi: {{count}}",
     "playbook": {
       "stage": "Tahap {{number}}",
       "parallel": "Grup paralel",
@@ -2816,7 +2821,9 @@
     "render_shadow_report": "Buat shadow report",
     "report_audit": "Audit laporan riset",
     "run_shadow_backtest": "Jalankan shadow backtest",
+    "run_desk": "Mulai Meja riset",
     "run_swarm": "Mulai Meja riset",
+    "desk_runs": "Baca proses riset",
     "save_skill": "Simpan skill kustom",
     "scan_shadow_signals": "Pindai sinyal shadow",
     "screen_market": "Screen market",

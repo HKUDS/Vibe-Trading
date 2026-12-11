@@ -37,6 +37,7 @@ LIST_DICT_PARAMS = {
     "update_research_goal_status": ("audit",),
     "analyze_options_payoff": ("legs", "scenario_iv_values", "expiry_spot_values", "alternatives"),
     "run_swarm": ("variables",),
+    "run_desk": ("variables",),
     "get_market_data": ("codes",),
     "get_fund_flow": ("codes",),
     "get_stock_profile": ("sections",),
@@ -118,6 +119,21 @@ def test_coerce_json_string_passes_through_everything_else(mcp_server) -> None:
 # ---------------------------------------------------------------------------
 # End-to-end through fastmcp.call_tool (the real validation path)
 # ---------------------------------------------------------------------------
+
+
+def test_run_desk_accepts_structured_variables_sent_as_json(mcp_server, monkeypatch):
+    def kickoff(playbook, **kwargs):
+        assert playbook.definition_id == "builtin/investment_committee"
+        assert "target: NVDA.US" in playbook.goal
+        assert "market: US" in playbook.goal
+        return "mcp-desk"
+
+    monkeypatch.setattr("src.desk.lead.start_desk_run", kickoff)
+    result = asyncio.run(mcp_server.mcp.call_tool("run_desk", {
+        "prompt": "请用投委研究台分析 NVDA.US",
+        "variables": '{"target":"NVDA.US","market":"US"}',
+    }))
+    assert '"run_id": "mcp-desk"' in _text(result)
 
 
 def test_optional_string_list_is_coerced(mcp_server, tmp_path, monkeypatch) -> None:

@@ -10,6 +10,7 @@ import stat
 import sys
 from contextlib import contextmanager
 from dataclasses import asdict, fields, replace
+from datetime import datetime
 from itertools import islice
 from pathlib import Path
 from typing import Annotated, Any
@@ -34,6 +35,7 @@ from src.desk.ledger import FileEvidenceLedger, _json_value
 from src.projects.files import locked
 from src.swarm.models import SwarmRun
 from src.swarm.store import SwarmStore, swarm_runs_root
+from src.tools.desk_runs_tool import desk_run_payload, read_lead_view
 
 router = APIRouter(prefix="/api/desk", dependencies=[Depends(require_auth)])
 _LOG = logging.getLogger(__name__)
@@ -397,26 +399,46 @@ def _run_step_labels(document: dict[str, Any], run: SwarmRun) -> dict[str, dict[
     return labels
 
 
-@router.get("/runs")
-def _list_runs(limit: Annotated[int, Query(ge=1, le=100)] = 20):
-    store = SwarmStore(swarm_runs_root())
-    runs = (run for run in store.list_runs(limit=sys.maxsize) if run.kind == "desk")
-    return [
-        {
-            "id": run.id,
-            "definition_id": run.preset_name,
-            "status": run.status,
-            "created_at": run.created_at,
-            **_run_definition_metadata(_read_run_definition_snapshot(store, run.id)),
+def _run_item(store: SwarmStore, run: SwarmRun) -> dict:
+    lead = read_lead_view(run.id)
+    if lead is not None:
+        settled, _ = store.project_run(run)
+        return {
+            "id": run.id, "definition_id": run.preset_name, "status": settled.status,
+            "created_at": run.created_at, "display_name": lead.title,
+            "lead": desk_run_payload(lead, store),
         }
-        for run in islice(runs, limit)
-    ]
+    return {
+        "id": run.id, "definition_id": run.preset_name, "status": run.status,
+        "created_at": run.created_at,
+        **_run_definition_metadata(_read_run_definition_snapshot(store, run.id)),
+    }
+
+
+@router.get("/runs")
+def _list_runs(limit: Annotated[int, Query(ge=1, le=100)] = 20, session_id: str | None = None):
+    store = SwarmStore(swarm_runs_root())
+    runs = (
+        run for run in store.list_runs(limit=sys.maxsize)
+        if run.kind == "desk" and (session_id is None or run.session_id == session_id)
+    )
+    return [_run_item(store, run) for run in islice(runs, limit)]
 
 
 @router.get("/runs/{run_id}/evidence")
 def _evidence(run_id: str, node_id: str | None = None, snapshot_id: str | None = None):
     store, run = _load_desk_run(run_id)
     run_dir = store.run_dir(run_id)
+    if read_lead_view(run_id) is not None:
+        from src.desk.lead import _ledger
+
+        if node_id not in (None, "lead"):
+            raise HTTPException(404, "Desk evidence consumer not found")
+        cutoff = next((event.data.get("as_of") for event in store.read_events(run_id)
+                       if event.type == "desk.started"), None)
+        ledger = _ledger(run_dir, datetime.fromisoformat(cutoff) if cutoff else None)
+        return _evidence_projection(ledger, "lead", snapshot_id)
+
     definition = _run_definition(run_dir)
     grants = dict.fromkeys((node.node_id for node in definition.nodes), True)
     report_id = next(node.node_id for node in definition.nodes if node.kind is NodeKind.REPORT)
@@ -441,9 +463,13 @@ def _evidence(run_id: str, node_id: str | None = None, snapshot_id: str | None =
         raise HTTPException(404, "Desk evidence snapshot is not available")
 
     ledger = FileEvidenceLedger(run_dir / "desk", as_of=definition.as_of, node_grants=grants)
+    return _evidence_projection(ledger, node_id, snapshot_id)
+
+
+def _evidence_projection(ledger: FileEvidenceLedger, node_id: str, snapshot_id: str | None) -> Response:
     try:
         snapshot = ledger.get_snapshot(snapshot_id)
-        projection = ledger.project(snapshot_id, node_id=node_id)
+        projection = ledger.project(snapshot.snapshot_id, node_id=node_id)
     except LookupError as exc:
         raise HTTPException(404, "Desk evidence snapshot not found") from exc
     except ValueError as exc:
@@ -494,7 +520,8 @@ def _debates(run_id: str):
 @router.get("/runs/{run_id}/report")
 def _report(run_id: str):
     store, run = _load_desk_run(run_id)
-    markdown = store.committed_desk_report(run)
+    lead = read_lead_view(run_id)
+    markdown = lead.report_markdown if lead is not None else store.committed_desk_report(run)
     if not markdown:
         raise HTTPException(404, "Desk report is not available")
     return Response(

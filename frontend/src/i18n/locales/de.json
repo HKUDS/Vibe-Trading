@@ -1,5 +1,10 @@
 {
   "desk": {
+    "leadPartial": "Teilweise abgeschlossen",
+    "leadStatus": "Status",
+    "leadTokens": "Token-Verbrauch",
+    "leadElapsed": "Dauer",
+    "leadUnverified": "Ungeprüfte Einträge: {{count}}",
     "playbook": {
       "stage": "Phase {{number}}",
       "parallel": "Parallelgruppe",
@@ -2816,7 +2821,9 @@
     "render_shadow_report": "Shadow-Bericht erstellen",
     "report_audit": "Research-Bericht prüfen",
     "run_shadow_backtest": "Shadow-Backtest ausführen",
+    "run_desk": "Research-Desk starten",
     "run_swarm": "Research-Desk starten",
+    "desk_runs": "Recherchelauf lesen",
     "save_skill": "Benutzerdefinierte Skill speichern",
     "scan_shadow_signals": "Shadow-Signale scannen",
     "screen_market": "Markt screener",

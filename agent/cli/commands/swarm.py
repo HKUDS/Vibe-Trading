@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import cli.commands.swarm_runtime as _cmd_swarm_runtime
 
 from cli.theme import get_console
@@ -29,12 +31,29 @@ def dispatch(argument_text: str) -> int:
     argument = parts[1].strip() if len(parts) > 1 else ""
 
     if command == "run":
+        from src.tools.swarm_tool import start_desk_from_request
+
         run_parts = argument.split(maxsplit=1)
         if not run_parts:
-            console.print("[red]Usage: /swarm run <preset> [vars_json][/red]")
+            console.print("[red]Usage: /desk run <research request> or /desk run <preset> <vars_json>[/red]")
             return 0
-        _cmd_swarm_runtime.cmd_swarm_run_live(run_parts[0], run_parts[1] if len(run_parts) > 1 else None)
-        return 0
+        if len(run_parts) == 2 and run_parts[1].startswith("{"):
+            try:
+                variables = json.loads(run_parts[1])
+            except json.JSONDecodeError as exc:
+                console.print(f"Desk inputs: {exc}", markup=False)
+                return 1
+            result = start_desk_from_request(preset_name=run_parts[0], variables=variables)
+        else:
+            result = start_desk_from_request(argument)
+        console.print(result.get("error") or f"{result['run_id']}  {result['panel_url']}", markup=False)
+        return int(result["status"] == "error")
+    if command in {"runs", "status", "read"}:
+        from src.tools.desk_runs_tool import desk_runs
+
+        result = desk_runs("list" if command == "runs" else command, argument or None)
+        console.print(result, markup=False)
+        return int(json.loads(result).get("status") == "error")
     if command == "inspect":
         if argument:
             _cmd_swarm_runtime.cmd_swarm_inspect(argument)

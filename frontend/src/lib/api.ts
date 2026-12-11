@@ -1043,7 +1043,9 @@ export const api = {
       request<{ id: string; status: string }>("/swarm/runs", {
         method: "POST", body: JSON.stringify(body),
       }),
-    runs: () => request<DeskRunSummary[]>("/api/desk/runs"),
+    runs: (sessionId?: string) => request<DeskRunSummary[]>(
+      `/api/desk/runs${sessionId ? `?${new URLSearchParams({ session_id: sessionId })}` : ""}`,
+    ),
     evidence: (id: string, nodeId?: string, snapshotId?: string) => {
       const params = new URLSearchParams();
       if (nodeId) params.set("node_id", nodeId);

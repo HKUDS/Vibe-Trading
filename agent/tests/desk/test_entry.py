@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
-import logging
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from threading import Event
@@ -104,7 +102,6 @@ def offline_entry(toggles, isolated, registry, monkeypatch):
     definition, scripts = _setup(EQUITY, isolated)
     monkeypatch.setattr(entry, "load_definition", lambda reference: definition)
     monkeypatch.setattr(mcp_server, "_get_registry", lambda: registry)
-    monkeypatch.setattr(swarm_tool, "_POLL_INTERVAL_SECONDS", 0.01)
     monkeypatch.setattr(swarm_routes, "_swarm_runtime", SwarmRuntime(store=isolated, policy=registry.policy))
     monkeypatch.setattr("cli.commands.swarm_runtime.common.SWARM_DIR", isolated.base_dir)
 
@@ -119,66 +116,51 @@ def offline_entry(toggles, isolated, registry, monkeypatch):
     return scripts
 
 
-def test_agent_tool_runs_desk_in_legacy_envelope(offline_entry, registry):
-    """Agent gets the old result fields and a marked started card before its live events."""
-    events = []
-    tool = swarm_tool.SwarmTool(
-        policy=registry.policy, session_id="desk-agent", event_callback=lambda *event: events.append(event),
-    )
-    result = json.loads(tool.execute(prompt="Review the equity market", preset_name=EQUITY, variables=EQUITY_VARIABLES))
-    assert result["status"] == "completed"
-    assert result["preset"] == EQUITY and result["auto_variables"] == EQUITY_VARIABLES
-    assert result["tasks"] and "[1]" in result["final_report"] and "## Evidence" in result["final_report"]
-    assert set(result["token_usage"]) == {"total_input_tokens", "total_output_tokens", "token_source"}
-    start, *rest = events
-    assert start[0] == "swarm.started" and start[1]["kind"] == "desk" and start[1]["preview"] is True
-    assert rest and all(event[1]["run_id"] == result["run_id"] for event in rest)
+def test_agent_alias_and_canonical_tool_launch_the_same_playbook(monkeypatch, registry):
+    starts = []
+
+    def start(playbook, *, as_of, budget, origin_session):
+        starts.append((playbook, origin_session))
+        return "lead-run"
+
+    monkeypatch.setattr("src.desk.lead.start_desk_run", start)
+    args = {"prompt": "Review the equity market", "preset_name": EQUITY, "variables": EQUITY_VARIABLES}
+    alias = json.loads(swarm_tool.SwarmTool(policy=registry.policy, session_id="desk-agent").execute(**args))
+    canonical = json.loads(swarm_tool.RunDeskTool(policy=registry.policy, session_id="desk-agent").execute(**args))
+    assert alias == canonical
+    assert alias["status"] == "pending"
+    assert alias["run_id"] == "lead-run"
+    assert alias["panel_url"] == "/desk/runs/lead-run"
+    assert len(starts) == 2 and starts[0] == starts[1]
+    assert starts[0][1] == "desk-agent"
 
 
-def test_swarm_tool_scrubs_launch_log_and_started_event(isolated, registry, monkeypatch, caplog):
-    """Launch telemetry must scrub both labeled fields and credentials embedded in text."""
-    variables = {
-        "market": "DEMO-MARKET",
-        "api_key": "synthetic-value-under-sensitive-key",
-        "goal": "Evaluate candidates with password=synthetic-value-in-ordinary-variable",
-    }
+def test_swarm_tool_scrubs_the_request_before_lead_launch(monkeypatch, caplog):
+    """Scrub both extracted and explicit sensitive research text."""
+    secret = "synthetic-value-in-ordinary-variable"
     token = "ghp_" + "A" * 36
-    prompt = "Review the equity market".ljust(94) + " " + token
-    events = []
+    starts = []
 
-    def start(_runtime, preset, inputs, **_options):
-        assert inputs == variables
-        run = SwarmRun(
-            id="redaction", preset_name=preset, status=RunStatus.completed, kind="desk",
-            created_at=datetime.now(timezone.utc).isoformat(),
-        )
-        isolated.create_run(run)
-        return run
+    def start(playbook, **kwargs):
+        starts.append(playbook)
+        return "redaction"
 
-    monkeypatch.setattr(entry, "start_swarm_run", start)
-    monkeypatch.setattr(swarm_tool, "_POLL_INTERVAL_SECONDS", 0)
-    caplog.set_level(logging.INFO, logger=swarm_tool.__name__)
-    tool = swarm_tool.SwarmTool(policy=registry.policy, event_callback=lambda *event: events.append(event))
-    result = json.loads(tool.execute(prompt=prompt, preset_name=EQUITY, variables=variables))
-
-    assert result["status"] == "completed"
-    [(event, payload)] = events
-    assert event == "swarm.started"
-    assert payload["variables"] == {
-        "market": "DEMO-MARKET", "api_key": "[redacted]", "goal": "Evaluate candidates with password=[redacted]",
-    }
-    assert "Review the equity market" in caplog.text
-    assert "DEMO-MARKET" in caplog.text and "[redacted]" in caplog.text
-    assert "ghp_" not in caplog.text
-    assert "synthetic-value-" not in caplog.text
+    monkeypatch.setattr("src.desk.lead.start_desk_run", start)
+    tool = swarm_tool.SwarmTool()
+    result = json.loads(tool.execute(
+        prompt=f"Review the equity market {token}", preset_name=EQUITY,
+        variables={"market": "DEMO-MARKET", "goal": f"Evaluate candidates with password={secret}"},
+    ))
+    assert result["status"] == "pending"
+    playbook, = starts
+    assert "DEMO-MARKET" in playbook.goal and "[redacted]" in playbook.goal
+    assert all(text not in repr(playbook) + caplog.text + json.dumps(result) for text in (token, secret))
 
 
-def test_mcp_start_status_and_result(offline_entry, isolated):
-    """MCP start_only, status and report use their existing run ID and envelopes."""
-    started = json.loads(asyncio.run(mcp_server.run_swarm(EQUITY, EQUITY_VARIABLES, start_only=True)))
-    assert started["status"] in {"pending", "running", "completed"}
-    assert started["preset"] == EQUITY and started["timed_out"] is False
-    run = _wait_for_terminal(isolated, started["run_id"])
+def test_legacy_dag_status_and_result_remain_readable(offline_entry, isolated):
+    """MCP legacy readers still expose results from the compatibility REST launcher."""
+    run = entry.start_swarm_run(swarm_routes._swarm_runtime, EQUITY, EQUITY_VARIABLES)
+    run = _wait_for_terminal(isolated, run.id)
     status = json.loads(mcp_server.get_swarm_status(run.id))
     result = json.loads(mcp_server.get_run_result(run.id))
     assert run.kind == "desk" and status["status"] == "completed"
@@ -317,11 +299,14 @@ def test_rest_legacy_start_keeps_classic_payload(toggles, isolated, registry, mo
     assert response.json() == {"id": "classic-run", "status": "pending", "preset_name": EQUITY}
 
 
-def test_cli_slash_run_uses_desk(offline_entry, isolated):
-    """The interactive slash handler selects Desk via the same runtime path."""
+def test_cli_slash_run_returns_the_lead_link(monkeypatch, capsys):
+    def start(playbook, **kwargs):
+        assert playbook.definition_id == f"builtin/{EQUITY}"
+        return "cli-desk"
+
+    monkeypatch.setattr("src.desk.lead.start_desk_run", start)
     assert cli_swarm.dispatch(f"run {EQUITY} {json.dumps(EQUITY_VARIABLES)}") == 0
-    (run,) = isolated.list_runs()
-    assert run.kind == "desk" and run.status is RunStatus.completed
+    assert "cli-desk  /desk/runs/cli-desk" in capsys.readouterr().out
 
 
 def test_cancel_running_desk_through_shared_store(offline_entry, isolated, monkeypatch):
@@ -337,11 +322,11 @@ def test_cancel_running_desk_through_shared_store(offline_entry, isolated, monke
         return complete(request)
 
     monkeypatch.setattr(offline_entry, "complete", blocked)
-    payload = json.loads(asyncio.run(mcp_server.run_swarm(EQUITY, EQUITY_VARIABLES, start_only=True)))
+    started_run = entry.start_swarm_run(swarm_routes._swarm_runtime, EQUITY, EQUITY_VARIABLES)
     try:
         assert started.wait(4)
-        assert json.loads(mcp_server.cancel_swarm(payload["run_id"]))["status"] == "cancel_requested"
-        run = _wait_for_terminal(isolated, payload["run_id"])
+        assert json.loads(mcp_server.cancel_swarm(started_run.id))["status"] == "cancel_requested"
+        run = _wait_for_terminal(isolated, started_run.id)
         assert run.status is RunStatus.cancelled
         assert isolated.cancel_requested(run.id)
         assert json.loads(mcp_server.get_run_result(run.id))["ready"] is True
@@ -425,14 +410,15 @@ def test_unknown_family_keys_warn_in_file_and_environment(toggles, monkeypatch, 
     assert "typo_file" in caplog.text and "typo_env" in caplog.text
 
 
-def test_cli_inspect_shows_the_definition_used_by_run(offline_entry, isolated, capsys):
+def test_cli_inspect_shows_the_definition_used_by_run(offline_entry, monkeypatch, capsys):
+    starts = []
+    monkeypatch.setattr("src.desk.lead.start_desk_run", lambda playbook, **kwargs: starts.append(playbook) or "inspect")
     assert cli_swarm.dispatch(f"inspect {EQUITY}") == 0
     inspected = capsys.readouterr().out
-    assert f"builtin/{EQUITY}" in inspected and "revision" in inspected
     assert cli_swarm.dispatch(f"run {EQUITY} {json.dumps(EQUITY_VARIABLES)}") == 0
-    run, = isolated.list_runs()
-    definition = json.loads((isolated.run_dir(run.id) / "desk" / "definition.json").read_text())
-    assert all(node["node_id"] in inspected for node in definition["nodes"])
+    playbook, = starts
+    assert playbook.definition_id in inspected
+    assert f"revision {playbook.revision}" in inspected
 
 
 def test_rest_cancels_classic_owned_by_another_runtime(isolated, registry, monkeypatch):

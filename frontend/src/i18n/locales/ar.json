@@ -1,5 +1,10 @@
 {
   "desk": {
+    "leadPartial": "جزئي",
+    "leadStatus": "الحالة",
+    "leadTokens": "استخدام الرموز",
+    "leadElapsed": "المدة",
+    "leadUnverified": "عناصر غير متحقق منها: {{count}}",
     "playbook": {
       "stage": "المرحلة {{number}}",
       "parallel": "مجموعة متوازية",
@@ -2816,7 +2821,9 @@
     "render_shadow_report": "إنشاء تقرير الظل",
     "report_audit": "تدقيق تقرير البحث",
     "run_shadow_backtest": "تشغيل الاختبار العكسي للظل",
+    "run_desk": "تشغيل مكتب الأبحاث",
     "run_swarm": "تشغيل مكتب الأبحاث",
+    "desk_runs": "قراءة تشغيل البحث",
     "save_skill": "حفظ مهارة مخصصة",
     "scan_shadow_signals": "مسح إشارات الظل",
     "screen_market": "فرز السوق",

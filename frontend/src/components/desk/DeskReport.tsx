@@ -9,8 +9,9 @@ import type { DeskDebate, DeskEvidence } from "./types";
 
 const evidenceAnchor = "#desk-evidence-";
 
-function remarkDeskCitations() {
+function remarkDeskCitations({ leadEvidence }: { leadEvidence?: string[] }) {
   return (root: Root) => {
+    const leadIds = new Set(leadEvidence);
     const numbers = new Map<string, string>();
     let evidenceList: RootContent | undefined;
     root.children.forEach((node, index) => {
@@ -47,8 +48,8 @@ function remarkDeskCitations() {
         }
         const parts: PhrasingContent[] = [];
         let offset = 0;
-        for (const match of child.value.matchAll(/\[(?:evidence:([^\]\r\n]+)|(\d+))]/g)) {
-          const id = match[1] ?? numbers.get(match[2]);
+        for (const match of child.value.matchAll(/\[(?:evidence:([^\]\r\n]+)|(\d+)|(E\d+))]/g)) {
+          const id = match[1] ?? numbers.get(match[2]) ?? (leadIds.has(match[3]) ? match[3] : undefined);
           if (!id) continue;
           if (offset < match.index) parts.push({ type: "text", value: child.value.slice(offset, match.index) });
           parts.push({
@@ -70,9 +71,9 @@ function DeskVerificationStatus({ children }: { children: React.ReactNode }) {
 }
 
 interface EvidenceSelection { id: string; nodeId?: string; snapshotId?: string }
-interface Props { runId: string; markdown: string; debates: DeskDebate[] }
+interface Props { runId: string; markdown: string; debates: DeskDebate[]; leadEvidence?: string[] }
 
-export function DeskReport({ runId, markdown, debates }: Props) {
+export function DeskReport({ runId, markdown, debates, leadEvidence }: Props) {
   const { t, i18n } = useTranslation();
   const startOperation = useDeskOperation(runId);
   const [selection, setSelection] = useState<EvidenceSelection>();
@@ -125,7 +126,7 @@ export function DeskReport({ runId, markdown, debates }: Props) {
       </div>
       {downloadError && <p role="alert" className="text-sm text-destructive">{t(downloadError)}</p>}
       <div className="prose prose-sm max-w-none overflow-x-auto break-words dark:prose-invert" dir="auto">
-        <DeskMarkdown remarkPlugins={[remarkDeskCitations]} strong={({ node, children }) =>
+        <DeskMarkdown remarkPlugins={[[remarkDeskCitations, { leadEvidence }]]} strong={({ node, children }) =>
           node?.properties["data-desk-verification"] === "unverified"
             ? <DeskVerificationStatus>{children}</DeskVerificationStatus>
             : <strong>{children}</strong>
@@ -174,7 +175,7 @@ export function DeskReport({ runId, markdown, debates }: Props) {
             }}>{t("desk.relatedDebate")}</button>}
         </>}
       </section>
-      <section aria-labelledby="desk-debates" className="space-y-3 rounded-lg border bg-card p-3 sm:p-4">
+      {!leadEvidence && <section aria-labelledby="desk-debates" className="space-y-3 rounded-lg border bg-card p-3 sm:p-4">
         <h2 id="desk-debates" className="font-semibold" ref={debateHeading} tabIndex={-1}>{t("desk.debates")}</h2>
         {debates.length === 0 && <p className="text-sm text-muted-foreground">{t("desk.empty")}</p>}
         {debates.map((debate) => <div key={debate.node_id} className="space-y-2">
@@ -208,7 +209,7 @@ export function DeskReport({ runId, markdown, debates }: Props) {
             </ul>
           </>}
         </div>)}
-      </section>
+      </section>}
     </aside>
   </div>;
 }

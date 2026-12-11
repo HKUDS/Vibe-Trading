@@ -118,6 +118,28 @@ export interface DeskRunSummary {
   display_name?: string;
   status: string;
   created_at: string;
+  lead?: DeskLeadRun;
+}
+
+export interface DeskLeadRun {
+  run_id: string;
+  title: string;
+  status: "pending" | "running" | "complete" | "partial" | "failed";
+  summary: string;
+  error: string | null;
+  unverified_count: number;
+  evidence_ids: string[];
+  missing_steps: string[];
+  subtasks: {
+    attempt_id: string;
+    step_id: string;
+    role_id: string;
+    status: "running" | "complete" | "partial" | "failed";
+    tokens_used: number | null;
+    elapsed_seconds: number | null;
+  }[];
+  usage: { tokens_used?: number | null; unavailable_requests?: number | null };
+  report_markdown?: string | null;
 }
 
 export interface DeskEvidenceRecord {

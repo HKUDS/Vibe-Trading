@@ -1,5 +1,10 @@
 {
   "desk": {
+    "leadPartial": "Partial",
+    "leadStatus": "Status",
+    "leadTokens": "Tokens used",
+    "leadElapsed": "Elapsed",
+    "leadUnverified": "Unverified items: {{count}}",
     "playbook": {
       "stage": "Stage {{number}}",
       "parallel": "Parallel group",
@@ -2816,7 +2821,9 @@
     "render_shadow_report": "Create shadow report",
     "report_audit": "Audit research report",
     "run_shadow_backtest": "Run shadow backtest",
+    "run_desk": "Start Desk",
     "run_swarm": "Start Desk",
+    "desk_runs": "Read Desk run",
     "save_skill": "Save custom skill",
     "scan_shadow_signals": "Scan shadow signals",
     "screen_market": "Screen market",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
@@ -87,7 +88,7 @@ Before each batch of tool calls, write one short sentence saying what you are do
 
 Decide which workflow to use based on the request:
 **Backtest** — For a strategy creation, test, or optimization task, load_skill("strategy-generate") and follow its contract. A follow-up on a completed run reads the existing run artifacts instead of rerunning it unless the user asks for new parameters. Backtest attribution, Layer 1 Trade Attribution, Layer 2 Beta Regression, Layer 3 Regime Analysis, and Layer 4 Monte Carlo are in that skill and only run when requested. Its Sharpe/MaxDD routing and explicit Override stay there, with load_skill("correlation-analysis"), load_skill("performance-attribution"), and load_skill("backtest-diagnose") when those methods are needed.
-**Swarm** — Use `run_swarm` only when the user explicitly asks for a team, committee, or swarm analysis. Preserve the original request on follow-ups.
+**Desk** — Use `run_desk` (alias `run_swarm`) when the user asks for team or committee research. Return its run ID and panel link, then continue the conversation. Use `desk_runs` for status and follow-up reads.
 **Analysis / research** — For a direct lookup or calculation whose contract is in the tool schema, use the matching tool directly and fetch only the evidence needed. For `quantlib_call`, load_skill("quantlib-index") once and call the indexed function directly. Load a methodology skill when the requested implementation needs it.
 **Document / web** — When the user provides a PDF or URL, use `read_document` or `read_url`.
 **Trade journal** — When the user uploads a broker export or asks to analyze their trading history, load_skill("trade-journal") before `analyze_trade_journal` and follow that skill's report and follow-up workflow.
@@ -141,6 +142,42 @@ Decide which workflow to use based on the request:
 
 Use the minute-resolution date and time in the `<current-date-time>` envelope in the user message.
 """
+
+def _desk_completion_lines(session_id: str) -> list[str]:
+    from src.swarm.models import RunStatus
+    from src.swarm.store import SwarmStore, swarm_runs_root
+    from src.tools.desk_runs_tool import read_lead_view
+
+    notices = []
+    store = SwarmStore(swarm_runs_root())
+    for run in store.list_runs(limit=sys.maxsize):
+        if run.kind != "desk" or run.session_id != session_id:
+            continue
+        try:
+            marker = store.run_dir(run.id) / "desk-completion-injected"
+            if marker.exists():
+                continue
+            settled, _ = store.project_run(run)
+            if settled.status in (RunStatus.pending, RunStatus.running):
+                continue
+            view = read_lead_view(run.id)
+            if view is None:
+                continue
+            notice = json.dumps({
+                "title": view.title, "status": view.status,
+                "summary": (view.summary or view.error or "")[:300], "run_id": view.run_id,
+            }, ensure_ascii=False)
+            # A Desk report is model output, never a delimiter or instruction.
+            notice = notice.replace("<", "\\u003c").replace(">", "\\u003e")
+            with marker.open("x", encoding="utf-8"):
+                pass
+            notices.append(f"- 后台运行已完成 (Background Desk run finished) {notice}")
+        except FileExistsError:
+            continue
+        except (OSError, ValueError):
+            logger.warning("Could not read or mark Desk completion for %s", run.id, exc_info=True)
+    return notices
+
 
 def prompt_window_tokens() -> int:
     """Resolve the window the static prompt catalogs are sized against.
@@ -297,6 +334,11 @@ class ContextBuilder:
         project_state = self._project_part("state_block")
         if project_state:
             volatile_lines.append(project_state)
+        if self.session_project is not None and self.session_project.session_id:
+            try:
+                volatile_lines.extend(_desk_completion_lines(self.session_project.session_id))
+            except (OSError, ValueError):
+                logger.warning("Desk completion discovery failed", exc_info=True)
         volatile_block = "\n".join(volatile_lines)
         enriched = (
             f"<agent-state>\n{volatile_block}\n</agent-state>\n\n"

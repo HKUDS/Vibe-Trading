@@ -1,5 +1,10 @@
 {
   "desk": {
+    "leadPartial": "부분 완료",
+    "leadStatus": "상태",
+    "leadTokens": "사용 토큰",
+    "leadElapsed": "소요 시간",
+    "leadUnverified": "미검증 항목: {{count}}",
     "playbook": {
       "stage": "단계 {{number}}",
       "parallel": "병렬 그룹",
@@ -2816,7 +2821,9 @@
     "render_shadow_report": "섀도우 보고서 생성",
     "report_audit": "리서치 보고서 감사",
     "run_shadow_backtest": "섀도우 백테스트 실행",
+    "run_desk": "리서치 데스크 시작",
     "run_swarm": "리서치 데스크 시작",
+    "desk_runs": "리서치 실행 읽기",
     "save_skill": "사용자 스킬 저장",
     "scan_shadow_signals": "섀도우 신호 스캔",
     "screen_market": "시장 종목 선별",

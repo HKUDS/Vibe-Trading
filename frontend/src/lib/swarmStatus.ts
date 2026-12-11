@@ -415,6 +415,7 @@ export function buildSwarmStatusFromToolResultPreview(preview: string): SwarmRun
     return {
       runId,
       ...cardFields(parsed),
+      deskLead: parsed.implementation === "lead" || undefined,
       preset: asString(parsed.preset) || "swarm",
       finalReport: asString(parsed.final_report) || undefined,
       reportIsPartial: parsed.report_is_partial === true,
@@ -445,6 +446,7 @@ export function buildSwarmStatusFromToolResultPreview(preview: string): SwarmRun
     return {
       runId,
       preset,
+      deskLead: /"implementation"\s*:\s*"lead"/.test(preview) || undefined,
       status,
       currentLayer: 0,
       totalLayers: 0,

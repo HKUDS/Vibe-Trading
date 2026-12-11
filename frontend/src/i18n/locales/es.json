@@ -1,5 +1,10 @@
 {
   "desk": {
+    "leadPartial": "Parcial",
+    "leadStatus": "Estado",
+    "leadTokens": "Tokens usados",
+    "leadElapsed": "Duración",
+    "leadUnverified": "Elementos sin verificar: {{count}}",
     "playbook": {
       "stage": "Etapa {{number}}",
       "parallel": "Grupo en paralelo",
@@ -2816,7 +2821,9 @@
     "render_shadow_report": "Crear informe de cuenta espejo",
     "report_audit": "Auditar informe de investigación",
     "run_shadow_backtest": "Ejecutar backtest espejo",
+    "run_desk": "Iniciar la Mesa de análisis",
     "run_swarm": "Iniciar la Mesa de análisis",
+    "desk_runs": "Leer ejecución de análisis",
     "save_skill": "Guardar skill personalizada",
     "scan_shadow_signals": "Escanear señales espejo",
     "screen_market": "Filtrar mercado",

@@ -54,6 +54,7 @@ import { LlmUsageCounter } from "@/components/chat/LlmUsageCounter";
 import { MandateProposalCard } from "@/components/chat/MandateProposalCard";
 import { ScheduledResearchProposalCard } from "@/components/chat/ScheduledResearchProposalCard";
 import { SwarmStatusCard } from "@/components/chat/SwarmStatusCard";
+import { DeskLeadCard } from "@/components/desk/DeskLeadCard";
 import { PlanCard } from "@/components/chat/PlanCard";
 import { QuestionCard } from "@/components/chat/QuestionCard";
 import { ImageResult } from "@/components/chat/ImageResult";
@@ -613,6 +614,17 @@ export function Agent() {
         return { turnMeta };
       });
       act().updateThread((view) => mergeThreadPage(view, thread, Date.now()));
+      void Promise.resolve().then(() => api.desk.runs(sid)).then((runs) => {
+        if (genRef.current !== gen) return;
+        for (const run of runs.slice().reverse()) {
+          if (!run.lead || act().swarmRuns[run.id]) continue;
+          const card = buildSwarmStatusFromStarted({
+            run_id: run.id, kind: "desk", display_name: run.lead.title,
+            preset: run.definition_id, status: run.status, created_at: run.created_at,
+          });
+          if (card) act().upsertSwarmStatus({ ...card, deskLead: true });
+        }
+      }).catch(() => {});
       if (projectLines.length) setLiveItems((items) => withProjectLines(items, projectLines));
       if (pending) {
         act().updateThread((view) => withPendingInputs(view, pending.items ?? []));
@@ -852,11 +864,12 @@ export function Agent() {
           String(item.name || ""),
           { status: kind === "tool.completed" ? "ok" : "error" },
         );
-        if (item.name === "run_swarm") {
+        if (item.name === "run_swarm" || item.name === "run_desk") {
           const fallback = buildSwarmStatusFromToolResultPreview(contentText(item.content));
           if (fallback && !act().swarmRuns[fallback.runId]) {
-            act().upsertSwarmStatus(fallback);
-            void hydrateSwarmRunDetail(fallback.runId);
+            const deskLead = fallback.deskLead || item.name === "run_desk";
+            act().upsertSwarmStatus({ ...fallback, deskLead });
+            if (!deskLead) void hydrateSwarmRunDetail(fallback.runId);
           }
         }
       }
@@ -946,6 +959,13 @@ export function Agent() {
         const definitionLoading = status.kind === "desk" && status.revision === undefined;
         act().upsertSwarmStatus(definitionLoading ? { ...status, definitionLoading } : status);
         if (definitionLoading) void hydrateSwarmRunDetail(status.runId);
+        scrollToBottom();
+      },
+
+      "desk.started": (d) => {
+        const card = buildSwarmStatusFromStarted({ ...d, kind: "desk", display_name: d.title });
+        if (!card || act().sessionId !== sid || act().swarmRuns[card.runId]) return;
+        act().upsertSwarmStatus({ ...card, deskLead: true });
         scrollToBottom();
       },
 
@@ -1427,7 +1447,7 @@ export function Agent() {
       // and settle the cards locally, so the user sees "cancelled" immediately
       // instead of a card that stays "running" until the last worker notices.
       const activeSwarmRuns = Object.values(swarmRuns).filter(
-        (run) => run.status === "pending" || run.status === "running",
+        (run) => !run.deskLead && (run.status === "pending" || run.status === "running"),
       );
       for (const run of activeSwarmRuns) {
         act().updateSwarmStatus(run.runId, stopSwarmRun);
@@ -1825,7 +1845,9 @@ export function Agent() {
                   data-msg-idx={g.msgIdx}
                   className={shouldAnimate ? "msg-enter" : undefined}
                 >
-                  <SwarmStatusCard status={swarmStatus} />
+                  {swarmStatus.deskLead
+                    ? <DeskLeadCard runId={swarmStatus.runId} title={swarmStatus.display_name} />
+                    : <SwarmStatusCard status={swarmStatus} />}
                 </div>
               );
             }

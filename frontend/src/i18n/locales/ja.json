@@ -1,5 +1,10 @@
 {
   "desk": {
+    "leadPartial": "一部完了",
+    "leadStatus": "状態",
+    "leadTokens": "使用トークン",
+    "leadElapsed": "所要時間",
+    "leadUnverified": "未検証の項目: {{count}}",
     "playbook": {
       "stage": "ステージ {{number}}",
       "parallel": "並列グループ",
@@ -2816,7 +2821,9 @@
     "render_shadow_report": "シャドウレポートを作成",
     "report_audit": "リサーチレポートを監査",
     "run_shadow_backtest": "シャドウバックテストを実行",
+    "run_desk": "リサーチデスクを開始",
     "run_swarm": "リサーチデスクを開始",
+    "desk_runs": "研究結果を読む",
     "save_skill": "カスタムスキルを保存",
     "scan_shadow_signals": "シャドウシグナルをスキャン",
     "screen_market": "市場をスクリーニング",
