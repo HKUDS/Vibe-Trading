@@ -3,15 +3,20 @@
 from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from pathlib import Path
+from shutil import copyfile
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi.testclient import TestClient
 
 import api_server
+from src.api import swarm_routes
 from src.config.paths import get_runtime_root
+from src.desk import entry
 from src.desk.contracts import DEFAULT_BUDGET_PROFILE, EvidenceKind, EvidenceRecord
-from src.desk.definitions import load_definition
+from src.desk.definitions import load_definition, load_role_card
 from src.desk.ledger import FileEvidenceLedger, _atomic_write_json, evidence_content_hash
+from src.providers import custom_profiles
 from src.swarm.models import SwarmRun
 from src.swarm.store import SwarmStore, swarm_runs_root
 
@@ -28,6 +33,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.delenv("VIBE_TRADING_HOME", raising=False)
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
     monkeypatch.setattr(api_server, "_API_KEY", "")
+    monkeypatch.setattr(swarm_routes, "_swarm_runtime", None)
     return TestClient(api_server.app, client=("127.0.0.1", 50000))
 
 
@@ -63,6 +69,111 @@ def test_catalog_and_plan_resolve_actual_definition(client):
     assert payload["as_of"] == as_of
     assert payload["budget"] == asdict(DEFAULT_BUDGET_PROFILE.run)
     assert payload["data_requirements"] == [asdict(need) for need in collect.data_requirements]
+
+
+@pytest.mark.parametrize(("settings", "code", "message"), [
+    ({"LANGCHAIN_PROVIDER": "custom"}, "desk_custom_provider_unavailable", "Activate a custom provider"),
+    ({"LANGCHAIN_PROVIDER": "openai"}, "desk_model_missing", "Select a model"),
+    ({"LANGCHAIN_MODEL_NAME": "configured-model"}, "desk_model_key_missing", "Add an API key"),
+    ({"LANGCHAIN_MODEL_NAME": "configured-model", "OPENAI_API_KEY": "offline key"},
+     "desk_model_configuration_invalid", "Check the model provider configuration"),
+    ({"LANGCHAIN_PROVIDER": "claude-cli"}, "desk_model_provider_unsupported", "output-token limits"),
+])
+def test_launch_returns_actionable_model_configuration_error(client, monkeypatch, settings, code, message):
+    monkeypatch.setattr(entry, "current_settings", lambda: settings)
+
+    def must_not_start(*args, **kwargs):
+        pytest.fail("Invalid model settings must be rejected before creating a run")
+
+    monkeypatch.setattr(entry, "run_desk", must_not_start)
+    response = client.post("/swarm/runs", json={"definition_id": TEMPLATE, "user_vars": {"target": "DEMO"}})
+    assert response.status_code == 422, response.text
+    error = response.json()["detail"]
+    assert error["code"] == code
+    assert message in error["message"]
+    assert error["settings_path"] == "/settings"
+    assert client.get(f"{BASE}/runs").json() == []
+
+
+def test_launch_accepts_configured_model(client, monkeypatch):
+    monkeypatch.setattr(entry, "current_settings", lambda: {
+        "LANGCHAIN_MODEL_NAME": "offline-model", "OPENAI_API_KEY": "offline-key",
+    })
+
+    def run_offline(definition, *, model_client, **kwargs):
+        assert definition.definition_id == TEMPLATE
+        assert model_client.snapshot.model == "offline-model"
+        return SwarmRun(id="offline", preset_name=TEMPLATE, kind="desk", created_at=datetime.now(timezone.utc).isoformat())
+
+    monkeypatch.setattr(entry, "run_desk", run_offline)
+    response = client.post("/swarm/runs", json={"definition_id": TEMPLATE, "user_vars": {"target": "DEMO"}})
+    assert response.status_code == 200, response.text
+    assert response.json()["id"] == "offline"
+
+
+@pytest.mark.parametrize("locked", [False, True])
+def test_launch_reports_an_unavailable_active_custom_provider(client, monkeypatch, locked):
+    monkeypatch.setattr(entry, "current_settings", lambda: {"LANGCHAIN_PROVIDER": "custom"})
+    store = custom_profiles.CustomProviderStore()
+    store.path.parent.mkdir(parents=True, exist_ok=True)
+    store.path.write_text('{"active_id": "test", "profiles": {"test": {}}}', encoding="utf-8")
+    store.credentials = Mock()
+    store.credentials.load.return_value = {}
+    if locked:
+        store.credentials.load.side_effect = Exception("Private vault backend diagnostic")
+    monkeypatch.setattr(custom_profiles, "CustomProviderStore", lambda: store)
+
+    response = client.post("/swarm/runs", json={"definition_id": TEMPLATE, "user_vars": {"target": "DEMO"}})
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["code"] == "desk_custom_provider_unavailable"
+    assert "Private vault backend diagnostic" not in response.text
+
+
+@pytest.fixture
+def lifespan_client(client, monkeypatch):
+    """Run the real lifespan while isolating unrelated startup services."""
+    monkeypatch.setattr("src.config.migrate.migrate_legacy_state", lambda: None)
+    monkeypatch.setattr("src.preflight.run_preflight", lambda console: None)
+    monkeypatch.setattr(api_server, "_start_scheduled_research_executor", lambda: None)
+    monkeypatch.setattr(api_server, "_stop_scheduled_research_on_shutdown", AsyncMock())
+    monkeypatch.setenv("VIBE_TRADING_CHANNELS_AUTO_START", "false")
+    monkeypatch.setattr("src.config.accessor._instance", None)
+    return client
+
+
+def test_api_startup_migrates_presets_idempotently_and_exposes_report(lifespan_client):
+    root = get_runtime_root()
+    source = root / "swarm" / "presets" / "local_research.yaml"
+    source.parent.mkdir(parents=True)
+    builtin = Path(entry.__file__).parents[1] / "swarm" / "presets" / "global_equities_desk.yaml"
+    copyfile(builtin, source)
+    assert not (root / "desk").exists()
+
+    with lifespan_client as client:
+        catalog = client.get(f"{BASE}/catalog").json()
+        assert "user/local_research" in catalog["definitions"]
+        assert "local_research.yaml" in catalog["migration_report"]
+        assert "Result: migrated" in catalog["migration_report"]
+    definition = root / "desk" / "definitions" / "local_research.yaml"
+    before = definition.stat().st_mtime_ns
+    with lifespan_client as client:
+        catalog = client.get(f"{BASE}/catalog").json()
+        assert catalog["definitions"] == ["user/local_research"]
+        assert "local_research.yaml" in catalog["migration_report"]
+    assert definition.stat().st_mtime_ns == before
+    assert source.read_bytes() == builtin.read_bytes()
+    backups = list(source.parent.glob(".migrated_backup_*/local_research.yaml"))
+    assert len(backups) == 1
+    assert backups[0].read_bytes() == source.read_bytes()
+
+
+def test_api_startup_continues_if_migration_fails(lifespan_client, caplog):
+    state = get_runtime_root() / "desk" / "migration_state.json"
+    state.parent.mkdir(parents=True)
+    state.write_text("{invalid JSON", encoding="utf-8")
+    with lifespan_client as client:
+        assert client.get(f"{BASE}/catalog").status_code == 200
+    assert "Desk user-preset migration failed" in caplog.text
 
 
 def test_copy_save_reopen_and_delete_use_revision(client):
@@ -157,6 +268,11 @@ def test_run_projection_uses_frozen_snapshot_and_filters_node_visibility(client)
     (run_dir / "report.md").write_text("# Desk report\n\nA claim [evidence:shown]\n", encoding="utf-8")
 
     assert [item["id"] for item in client.get(f"{BASE}/runs").json()] == ["desk-run"]
+    steps = client.get("/swarm/runs/desk-run").json()["desk_steps"]
+    assert steps["collect"] == {"kind": "collect"}
+    role = load_role_card("builtin/bull_bear_debate")
+    assert steps["bull_bear_debate"] == {"kind": "debate", "name_en": role.name_en, "name_zh": role.name_zh}
+    assert "desk_steps" not in client.get("/swarm/runs/classic").json()
     projection = client.get(f"{BASE}/runs/desk-run/evidence").json()
     assert projection["snapshot"]["evidence_ids"] == ["shown"]
     assert projection["projection"]["records"][0]["value"] == {"close": 10}

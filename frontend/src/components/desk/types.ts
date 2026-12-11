@@ -36,6 +36,7 @@ export interface DeskRoleLibrary {
 export interface DeskCatalog {
   templates: string[];
   definitions: string[];
+  migration_report?: string;
 }
 
 export interface DeskVariable {
@@ -56,6 +57,12 @@ export interface DeskPlan {
 }
 
 export type DeskKind = "collect" | "role" | "debate" | "review" | "chair" | "report";
+
+export interface DeskStepLabel {
+  kind: DeskKind;
+  name_en?: string;
+  name_zh?: string;
+}
 
 export interface DeskPosition { x: number; y: number }
 

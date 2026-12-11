@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { SwarmDashboard } from "@/components/chat/SwarmDashboard";
 import { DeskReport } from "@/components/desk/DeskReport";
-import type { DeskDebate } from "@/components/desk/types";
+import type { DeskDebate, DeskKind, DeskStepLabel } from "@/components/desk/types";
 import { deskButton, deskPage, deskTemplateCopy } from "@/components/desk/ui";
 import { api } from "@/lib/api";
 import { STATUS_TRANSLATION_KEYS } from "@/lib/swarmI18n";
@@ -14,9 +14,19 @@ function isActive(status: SwarmRunStatus) {
   return status.status === "pending" || status.status === "running";
 }
 
+const stepKindLabels = {
+  collect: "desk.collect",
+  role: "desk.stepKinds.role",
+  debate: "desk.stepKinds.debate",
+  review: "desk.stepKinds.review",
+  chair: "desk.stepKinds.chair",
+  report: "desk.report",
+} as const satisfies Record<DeskKind, string>;
+
 function Run({ id }: { id: string }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [status, setStatus] = useState<SwarmRunStatus>();
+  const [steps, setSteps] = useState<Record<string, DeskStepLabel>>();
   const [debates, setDebates] = useState<DeskDebate[]>([]);
   const [error, setError] = useState("");
   const [debateError, setDebateError] = useState("");
@@ -40,6 +50,7 @@ function Run({ id }: { id: string }) {
         if (!next) return;
         setError("");
         setStatus(mergeSwarmRunRoster(next, run));
+        setSteps(run.desk_steps as Record<string, DeskStepLabel> | undefined);
         if (!isActive(next) && next.finalReport) {
           try {
             const data = await api.desk.debates(id);
@@ -114,6 +125,13 @@ function Run({ id }: { id: string }) {
     }
   }
 
+  const stepLabels = new Map(status?.agents.flatMap((agent) => {
+    const step = steps && Object.prototype.hasOwnProperty.call(steps, agent.agentId) ? steps[agent.agentId] : undefined;
+    const roleName = i18n.language.startsWith("zh") ? step?.name_zh || step?.name_en : step?.name_en;
+    const label = roleName ?? (step ? t(stepKindLabels[step.kind]) : agent.role);
+    return label ? [[agent.agentId, label] as const] : [];
+  }));
+
   return <div className={deskPage}>
     <header className="space-y-2 border-b pb-4">
       <Link to="/desk" className="text-sm text-primary underline underline-offset-4">{t("desk.back")}</Link>
@@ -134,7 +152,8 @@ function Run({ id }: { id: string }) {
         {isActive(status) && <button type="button" className={deskButton} onClick={cancel} disabled={cancelling}>{t("desk.cancel")}</button>}
       </div>
       {cancelError && <p className="text-sm text-destructive" role="alert">{cancelError}</p>}
-      <SwarmDashboard agents={status.agents} isActive={isActive(status)} />
+      <SwarmDashboard agents={status.agents} isActive={isActive(status)}
+        identityColumn={t("desk.step")} stepLabels={stepLabels} />
       {!isActive(status) && !status.finalReport && <p className="text-sm text-muted-foreground">{t("desk.noReport")}</p>}
     </section>}
     {debateError && <p className="text-sm text-destructive" role="alert">{debateError}</p>}

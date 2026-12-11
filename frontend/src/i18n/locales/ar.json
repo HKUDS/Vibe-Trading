@@ -1,5 +1,21 @@
 {
   "desk": {
+    "migrationReport": "تقرير ترحيل Swarm",
+    "openModelSettings": "فتح إعدادات النموذج",
+    "step": "خطوة",
+    "stepKinds": {
+      "role": "دور",
+      "debate": "مناظرة",
+      "review": "مراجعة",
+      "chair": "رئاسة"
+    },
+    "launchErrors": {
+      "customProvider": "فعّل من الإعدادات مزوّدًا مخصّصًا له مفتاح API.",
+      "invalidConfiguration": "تحقّق من تكوين مزوّد النموذج في الإعدادات.",
+      "unsupportedProvider": "اختر من الإعدادات مزوّدًا يدعم حدود رموز الإخراج في مكتب الأبحاث.",
+      "missingModel": "اختر نموذجًا من الإعدادات.",
+      "missingKey": "أضف مفتاح API لمزوّد النموذج من الإعدادات."
+    },
     "title": "مكتب الأبحاث",
     "description": "أنشئ سير عمل بحثيا وافحص أدلته.",
     "loading": "جار التحميل…",

@@ -1,5 +1,21 @@
 {
   "desk": {
+    "migrationReport": "Swarm migration report",
+    "openModelSettings": "Open model settings",
+    "step": "Step",
+    "stepKinds": {
+      "role": "Role",
+      "debate": "Debate",
+      "review": "Review",
+      "chair": "Chair"
+    },
+    "launchErrors": {
+      "customProvider": "Activate a custom provider with an API key in Settings.",
+      "invalidConfiguration": "Check the model provider configuration in Settings.",
+      "unsupportedProvider": "Select a provider that supports Desk’s output-token limits in Settings.",
+      "missingModel": "Select a model in Settings.",
+      "missingKey": "Add an API key for the model provider in Settings."
+    },
     "title": "Desk",
     "description": "Build a research workflow and inspect its evidence.",
     "loading": "Loading…",

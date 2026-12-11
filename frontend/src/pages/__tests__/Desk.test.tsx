@@ -83,6 +83,55 @@ it("submits the historical cutoff and keeps the plan visible when launch is reje
   expect(screen.getByLabelText("Instrument")).toHaveValue("DEMO");
 });
 
+it("localizes the model configuration error next to the run button and links to Settings", async () => {
+  await i18n.changeLanguage("zh-CN");
+  desk.launch.mockRejectedValue(Object.assign(new Error("Use the model settings"), { code: "desk_model_key_missing" }));
+  render(<MemoryRouter initialEntries={["/desk?definition=builtin%2Finvestment_committee"]}><Desk /></MemoryRouter>);
+  const run = await screen.findByRole("button", { name: i18n.t("desk.run") });
+  fireEvent.change(screen.getByLabelText(i18n.t("desk.target")), { target: { value: "DEMO" } });
+  fireEvent.click(run);
+  expect(await screen.findByRole("alert")).toHaveTextContent("请在设置中为模型提供商添加 API 密钥。");
+  expect(screen.getByRole("link", { name: "打开模型设置" })).toHaveAttribute("href", "/settings");
+});
+
+it("shows migration results and manual confirmations from the Desk catalog", async () => {
+  desk.catalog.mockResolvedValue({
+    templates: [], definitions: ["user/local"],
+    migration_report: "# Desk migration report\n\n## local.yaml\n\n- Manual confirmation: Review this role.\n",
+  });
+  render(<Desk />, { wrapper: MemoryRouter });
+  fireEvent.click(await screen.findByText("Swarm migration report"));
+  expect(screen.getByRole("heading", { name: "local.yaml" })).toBeVisible();
+  expect(screen.getByText("Manual confirmation: Review this role.")).toBeVisible();
+});
+
+it("uses the language of the run page for primary step labels and retains the identifiers", async () => {
+  await i18n.changeLanguage("zh-CN");
+  getSwarmRun.mockResolvedValue({
+    id: "prior", kind: "desk", preset_name: "builtin/investment_committee", status: "completed",
+    tasks: [
+      { id: "collect", agent_id: "collect", status: "completed" },
+      { id: "bull_bear_debate", agent_id: "bull_bear_debate", status: "completed" },
+    ],
+    desk_steps: {
+      collect: { kind: "collect" },
+      bull_bear_debate: { kind: "debate", name_en: "Bull/Bear Debate", name_zh: "多空辩论" },
+    },
+  });
+  const { container } = render(<MemoryRouter initialEntries={["/desk/runs/prior"]}>
+    <Routes><Route path="/desk/runs/:runId" element={<DeskRun />} /></Routes>
+  </MemoryRouter>);
+  expect(await screen.findAllByText(i18n.t("desk.collect"))).toHaveLength(2);
+  for (const layout of ["wide", "narrow"]) {
+    const dashboard = within(container.querySelector<HTMLElement>(`[data-agent-layout="${layout}"]`)!);
+    const primary = dashboard.getByText("多空辩论").parentElement;
+    const secondary = dashboard.getByText("bull_bear_debate").parentElement;
+    expect(primary?.nextElementSibling).toBe(secondary);
+  }
+  await act(() => i18n.changeLanguage("en"));
+  expect(await screen.findAllByText("Bull/Bear Debate")).toHaveLength(2);
+});
+
 it("refreshes task progress and the terminal report from the existing Swarm SSE stream", async () => {
   const streams: TestStream[] = [];
   class TestStream extends EventTarget {

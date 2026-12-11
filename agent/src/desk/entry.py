@@ -15,6 +15,10 @@ import yaml
 
 from src.config.accessor import get_env_value
 from src.product.tool_policy import ToolPolicy
+from src.providers.registry import get_provider_capabilities, provider_requires_key
+from src.providers.request_guards import _validate_authorization_credential
+from src.providers.selection import LLM_API_KEY_PLACEHOLDERS, is_configured_secret
+from src.providers.settings import CONFIG_LOCK, current_settings, resolve_config
 from src.swarm.models import SwarmEvent, SwarmRun
 from src.swarm.runtime import cancel_indexed_run
 from src.swarm.store import SwarmStore
@@ -38,6 +42,19 @@ DESK_RETRY_ERROR = "Desk checkpoints cannot be retried through Swarm. Start a ne
 
 class DeskRevisionConflict(ValueError):
     """Signal that the requested revision differs from the loaded definition."""
+
+
+class DeskModelConfigurationError(ValueError):
+    """An actionable local model configuration error.
+
+    Args:
+        code: Stable code for clients that translate launch errors.
+        message: Safe explanation that excludes configuration values.
+    """
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def _mapping(value: object, source: str) -> dict:
@@ -98,17 +115,57 @@ def _selection(preset_id: str) -> tuple[bool, bool]:
     return modes.get(family) == "desk", preview
 
 
-def _migrate() -> None:
+def migrate_presets_best_effort() -> None:
+    """Try user preset migration and log any failure without blocking the caller."""
     try:
         module = import_module(_MIGRATION_MODULE)
-        migrate = getattr(module, "ensure_user_presets_migrated", None)
-        if migrate is not None:
-            migrate()
-    except ModuleNotFoundError as exc:
-        if exc.name != _MIGRATION_MODULE:
-            _LOG.warning("Desk user-preset migration could not load a dependency", exc_info=True)
+        report = module.ensure_user_presets_migrated()
     except Exception:
         _LOG.warning("Desk user-preset migration failed", exc_info=True)
+    else:
+        failures = sum(preset.status == "failed" for preset in report.presets)
+        if failures:
+            _LOG.warning("Desk migration failed for %d user presets; see the migration report", failures)
+
+
+def _provider_model_client(registry: ToolRegistry) -> ProviderModelClient:
+    settings: dict[str, str] = {}
+    try:
+        with CONFIG_LOCK:
+            settings = current_settings()
+            snapshot = resolve_config(environment=settings)
+    except Exception as exc:
+        # Custom credentials are read through optional OS vault backends with their own errors.
+        if settings.get("LANGCHAIN_PROVIDER", "").strip().lower() == "custom":
+            raise DeskModelConfigurationError(
+                "desk_custom_provider_unavailable", "Activate a custom provider with an API key in Settings.",
+            ) from exc
+        if not isinstance(exc, (RuntimeError, ValueError, OSError)):
+            raise
+        raise DeskModelConfigurationError(
+            "desk_model_configuration_invalid", "Check the model provider configuration in Settings.",
+        ) from exc
+
+    try:
+        client = ProviderModelClient(registry, snapshot=snapshot)
+    except ValueError as exc:
+        raise DeskModelConfigurationError(
+            "desk_model_provider_unsupported", "Select a provider that supports Desk's output-token limits in Settings.",
+        ) from exc
+    if not snapshot.model.strip():
+        raise DeskModelConfigurationError("desk_model_missing", "Select a model in Settings.")
+
+    caps = get_provider_capabilities(snapshot.provider, snapshot.model)
+    secret = snapshot.api_key or (snapshot.auth_token if snapshot.backend == "anthropic" else "")
+    if provider_requires_key(caps.name) and not is_configured_secret(secret, LLM_API_KEY_PLACEHOLDERS):
+        raise DeskModelConfigurationError("desk_model_key_missing", "Add an API key for the model provider in Settings.")
+    try:
+        _validate_authorization_credential(secret, source="Desk model credential")
+    except RuntimeError as exc:
+        raise DeskModelConfigurationError(
+            "desk_model_configuration_invalid", "Check the model provider configuration in Settings.",
+        ) from exc
+    return client
 
 
 def start_desk_run(
@@ -151,10 +208,11 @@ def start_desk_run(
 
     Raises:
         FileNotFoundError: If the requested definition does not exist.
+        DeskModelConfigurationError: If the configured model cannot launch a Desk run.
         DeskRevisionConflict: If the expected revision differs from the loaded definition.
         ValueError: If the definition, inputs or point-in-time collectors cannot be used.
     """
-    _migrate()
+    migrate_presets_best_effort()
     definition_id = preset_id.strip()
     if "/" not in definition_id:
         definition_id = f"builtin/{definition_id}"
@@ -179,7 +237,7 @@ def start_desk_run(
         registry = build_swarm_registry(sorted(names | COMPUTE_TOOLS.keys()), policy=policy)
     return run_desk(
         definition, variables=user_vars, store=store, registry=registry, initial_fetch=initial_fetch,
-        refetch_fetch=refetch_fetch, model_client=model_client or ProviderModelClient(registry),
+        refetch_fetch=refetch_fetch, model_client=model_client or _provider_model_client(registry),
         session_id=session_id, preset_name=preset_id, preview=preview, background=True,
         live_callback=live_callback, record_usage=record_usage,
     )
@@ -235,7 +293,7 @@ def start_swarm_run(
         raise ValueError("Desk revision and as_of require definition_id.")
     use_desk, preview = _selection(preset_id) if prior is None else (False, False)
     if not use_desk:
-        _migrate()
+        migrate_presets_best_effort()
         return runtime.start_run(preset_id, user_vars, **kwargs)
     return start_desk_run(preset_id, user_vars, store=runtime._store, policy=runtime.policy, preview=preview, **desk_options)
 

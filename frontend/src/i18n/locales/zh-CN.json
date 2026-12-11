@@ -1,5 +1,21 @@
 {
   "desk": {
+    "migrationReport": "Swarm 迁移报告",
+    "openModelSettings": "打开模型设置",
+    "step": "步骤",
+    "stepKinds": {
+      "role": "角色",
+      "debate": "辩论",
+      "review": "复核",
+      "chair": "主持"
+    },
+    "launchErrors": {
+      "customProvider": "请在设置中激活已配置 API 密钥的自定义提供商。",
+      "invalidConfiguration": "请在设置中检查模型提供商的配置。",
+      "unsupportedProvider": "请在设置中选择支持研究台输出 Token 上限的提供商。",
+      "missingModel": "请在设置中选择模型。",
+      "missingKey": "请在设置中为模型提供商添加 API 密钥。"
+    },
     "title": "研究台",
     "description": "编排研究流程，查看每项结论的证据。",
     "loading": "加载中…",

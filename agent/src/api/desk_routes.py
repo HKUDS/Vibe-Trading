@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sys
 from dataclasses import asdict, fields, replace
@@ -16,6 +17,7 @@ from fastapi.responses import FileResponse
 
 from src.api.helpers import _validate_path_param
 from src.api.security import require_auth
+from src.config.paths import get_runtime_root
 from src.desk import definitions
 from src.desk.budget import BudgetPool
 from src.desk.contracts import (
@@ -28,9 +30,11 @@ from src.desk.contracts import (
 )
 from src.desk.ledger import FileEvidenceLedger, _json_value
 from src.projects.files import locked, write_atomic
+from src.swarm.models import SwarmRun
 from src.swarm.store import SwarmStore, swarm_runs_root
 
 router = APIRouter(prefix="/api/desk", dependencies=[Depends(require_auth)])
+_LOG = logging.getLogger(__name__)
 _UNSAFE_FILENAME = re.compile(r'[<>:"|?*]|^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:[.]|$)', re.IGNORECASE)
 _NODE_ID = re.compile(r"[A-Za-z0-9_-]+")
 _LOCATION = re.compile(r"^(nodes(?:\[\d+\])?(?:\.\w+)*|edges|variables|definition_id|schema_version|as_of)(?=[:\s])")
@@ -128,10 +132,22 @@ def _write_document(path: Path, document: dict[str, Any], definition: DeskDefini
 @router.get("/catalog")
 def _catalog():
     ids = definitions.list_definition_ids()
-    return {
+    catalog = {
         "templates": [ref for ref in ids if ref.startswith("builtin/")],
         "definitions": [ref for ref in ids if ref.startswith("user/")],
     }
+    report_path = get_runtime_root() / "desk" / "migration_report.md"
+    if report_path.is_symlink():
+        return catalog
+    try:
+        report = report_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        pass
+    except (OSError, UnicodeError):
+        _LOG.warning("Desk migration report could not be read", exc_info=True)
+    else:
+        return {**catalog, "migration_report": report}
+    return catalog
 
 
 @router.get("/roles")
@@ -238,6 +254,35 @@ def _read_artifact(path: Path) -> dict[str, Any]:
 
 def _run_definition(run_dir: Path) -> DeskDefinition:
     return validate_definition(_read_artifact(run_dir / "desk" / "definition.json"))
+
+
+def _run_step_labels(run_dir: Path, run: SwarmRun) -> dict[str, dict[str, str]]:
+    try:
+        definition = _run_definition(run_dir)
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            raise
+        return {}
+    except (OSError, ValueError, TypeError):
+        _LOG.warning("Desk run definition could not be read for step labels", exc_info=True)
+        return {}
+
+    labels = {}
+    saved_roles = {agent.id: agent.role for agent in run.agents}
+    for node in definition.nodes:
+        label = {"kind": node.kind.value}
+        labels[node.node_id] = label
+        if node.role_ref is None:
+            continue
+        if name := saved_roles.get(node.node_id):
+            label["name_en"] = name
+        try:
+            card = definitions.load_role_card(node.role_ref.role_id)
+        except (OSError, ValueError):
+            continue
+        if card.revision == node.role_ref.revision:
+            label.update(name_en=card.name_en, name_zh=card.name_zh)
+    return labels
 
 
 @router.get("/runs")

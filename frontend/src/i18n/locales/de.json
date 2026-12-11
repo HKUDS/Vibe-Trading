@@ -1,5 +1,21 @@
 {
   "desk": {
+    "migrationReport": "Bericht zur Swarm-Migration",
+    "openModelSettings": "Modelleinstellungen öffnen",
+    "step": "Schritt",
+    "stepKinds": {
+      "role": "Rolle",
+      "debate": "Debatte",
+      "review": "Prüfung",
+      "chair": "Vorsitz"
+    },
+    "launchErrors": {
+      "customProvider": "Aktiviere in den Einstellungen einen benutzerdefinierten Anbieter mit API-Schlüssel.",
+      "invalidConfiguration": "Prüfe die Konfiguration des Modellanbieters in den Einstellungen.",
+      "unsupportedProvider": "Wähle in den Einstellungen einen Anbieter, der die Ausgabetokenlimits des Research-Desks unterstützt.",
+      "missingModel": "Wähle in den Einstellungen ein Modell aus.",
+      "missingKey": "Hinterlege in den Einstellungen einen API-Schlüssel für den Modellanbieter."
+    },
     "title": "Research-Desk",
     "description": "Erstelle einen Rechercheablauf und prüfe seine Belege.",
     "loading": "Wird geladen…",

@@ -1,5 +1,21 @@
 {
   "desk": {
+    "migrationReport": "Informe de migración de Swarm",
+    "openModelSettings": "Abrir la configuración del modelo",
+    "step": "Paso",
+    "stepKinds": {
+      "role": "Rol",
+      "debate": "Debate",
+      "review": "Revisión",
+      "chair": "Presidencia"
+    },
+    "launchErrors": {
+      "customProvider": "Activa un proveedor personalizado con clave de API en la configuración.",
+      "invalidConfiguration": "Revisa la configuración del proveedor del modelo.",
+      "unsupportedProvider": "En la configuración, elige un proveedor compatible con los límites de tokens de salida de la mesa de investigación.",
+      "missingModel": "Selecciona un modelo en la configuración.",
+      "missingKey": "Añade una clave de API para el proveedor del modelo en la configuración."
+    },
     "title": "Mesa de análisis",
     "description": "Diseña un flujo de análisis y consulta sus evidencias.",
     "loading": "Cargando…",

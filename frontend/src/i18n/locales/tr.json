@@ -1,5 +1,21 @@
 {
   "desk": {
+    "migrationReport": "Swarm taşıma raporu",
+    "openModelSettings": "Model ayarlarını aç",
+    "step": "Adım",
+    "stepKinds": {
+      "role": "Rol",
+      "debate": "Tartışma",
+      "review": "İnceleme",
+      "chair": "Başkan"
+    },
+    "launchErrors": {
+      "customProvider": "Ayarlar’da API anahtarı olan bir özel sağlayıcıyı etkinleştirin.",
+      "invalidConfiguration": "Ayarlar’da model sağlayıcısının yapılandırmasını kontrol edin.",
+      "unsupportedProvider": "Ayarlar’da araştırma masasının çıktı belirteci sınırlarını destekleyen bir sağlayıcı seçin.",
+      "missingModel": "Ayarlar’da bir model seçin.",
+      "missingKey": "Ayarlar’da model sağlayıcısı için bir API anahtarı ekleyin."
+    },
     "title": "Araştırma masası",
     "description": "Araştırma akışı oluşturun ve kanıtlarını inceleyin.",
     "loading": "Yükleniyor…",

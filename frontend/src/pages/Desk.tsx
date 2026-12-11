@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
-import { api } from "@/lib/api";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { api, type ApiError } from "@/lib/api";
 import { STATUS_TRANSLATION_KEYS } from "@/lib/swarmI18n";
 import { deskButton, deskField, deskPage, deskPrimary, deskTemplateCopy } from "@/components/desk/ui";
 import type { DeskCatalog, DeskPlan, DeskRunSummary } from "@/components/desk/types";
@@ -9,6 +11,14 @@ import type { DeskCatalog, DeskPlan, DeskRunSummary } from "@/components/desk/ty
 function definitionName(id: string): string {
   return (id.split("/")[1] ?? id).replace(/[_-]/g, " ");
 }
+
+const modelErrors = {
+  desk_custom_provider_unavailable: "desk.launchErrors.customProvider",
+  desk_model_configuration_invalid: "desk.launchErrors.invalidConfiguration",
+  desk_model_provider_unsupported: "desk.launchErrors.unsupportedProvider",
+  desk_model_missing: "desk.launchErrors.missingModel",
+  desk_model_key_missing: "desk.launchErrors.missingKey",
+} as const;
 
 export function Desk() {
   const { t, i18n } = useTranslation();
@@ -22,7 +32,7 @@ export function Desk() {
   const [plan, setPlan] = useState<DeskPlan>();
   const [planError, setPlanError] = useState("");
   const [copyError, setCopyError] = useState("");
-  const [launchError, setLaunchError] = useState("");
+  const [launchError, setLaunchError] = useState<ApiError>();
   const [asOf, setAsOf] = useState("");
   const [pinnedAsOf, setPinnedAsOf] = useState<string | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
@@ -53,7 +63,7 @@ export function Desk() {
     setPlan(undefined);
     setPlanError("");
     setCopyError("");
-    setLaunchError("");
+    setLaunchError(undefined);
     setAsOf("");
     setPinnedAsOf(null);
     setCopyName("");
@@ -75,7 +85,7 @@ export function Desk() {
     const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
     if (submitter?.value === "launch") {
       setLaunchBusy(true);
-      setLaunchError("");
+      setLaunchError(undefined);
       try {
         const run = await api.desk.launch({
           definition_id: plan.definition_id,
@@ -85,7 +95,7 @@ export function Desk() {
         });
         if (form.isConnected) navigate(`/desk/runs/${encodeURIComponent(run.id)}`);
       } catch (error) {
-        if (form.isConnected) setLaunchError((error as Error).message);
+        if (form.isConnected) setLaunchError(error as ApiError);
       } finally {
         setLaunchBusy(false);
       }
@@ -93,7 +103,7 @@ export function Desk() {
     }
     setPlanBusy(true);
     setPlanError("");
-    setLaunchError("");
+    setLaunchError(undefined);
     try {
       const data = await api.desk.plan(selected, asOf ? new Date(asOf).toISOString() : undefined);
       if (!form.isConnected || data.definition_id !== selected) return;
@@ -126,6 +136,9 @@ export function Desk() {
 
   const selectedTemplate = deskTemplateCopy(selected, t);
   const cutoff = asOf || pinnedAsOf;
+  const launchErrorKey = launchError?.code && Object.prototype.hasOwnProperty.call(modelErrors, launchError.code)
+    ? modelErrors[launchError.code as keyof typeof modelErrors]
+    : undefined;
 
   return (
     <div className={deskPage}>
@@ -159,6 +172,16 @@ export function Desk() {
                 })}
               </ul>
             </section>,
+          )}
+          {catalog?.migration_report && (
+            <details className="min-w-0 rounded-lg border bg-card px-3">
+              <summary className="cursor-pointer py-2 text-sm font-medium">{t("desk.migrationReport")}</summary>
+              <div className="prose prose-sm max-h-80 max-w-none overflow-auto break-words pb-3 dark:prose-invert" dir="auto">
+                <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml disallowedElements={["h1", "img", "a"]}>
+                  {catalog.migration_report}
+                </ReactMarkdown>
+              </div>
+            </details>
           )}
           <section className="space-y-2">
             <h2 className="text-sm font-semibold">{t("desk.runs")}</h2>
@@ -220,7 +243,16 @@ export function Desk() {
             <div className="space-y-2">
               <button type="submit" value="launch" form="desk-plan" disabled={launchBusy || planBusy || copyBusy}
                 className={deskPrimary}>{t(launchBusy ? "desk.launching" : "desk.run")}</button>
-              {launchError && <p role="alert" className="break-words text-sm text-destructive">{launchError}</p>}
+              {launchError && (
+                <div className="space-y-1">
+                  <p role="alert" className="break-words text-sm text-destructive">
+                    {launchErrorKey ? t(launchErrorKey) : launchError.message}
+                  </p>
+                  {launchErrorKey && <Link to="/settings" className="inline-block text-sm text-primary underline underline-offset-4">
+                    {t("desk.openModelSettings")}
+                  </Link>}
+                </div>
+              )}
             </div>
             {selected.startsWith("user/") ? (
               <Link to={`/desk/edit?${new URLSearchParams({ id: selected })}`} className={deskButton}>{t("desk.edit")}</Link>

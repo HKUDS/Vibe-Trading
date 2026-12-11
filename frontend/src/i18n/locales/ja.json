@@ -1,5 +1,21 @@
 {
   "desk": {
+    "migrationReport": "Swarm 移行レポート",
+    "openModelSettings": "モデル設定を開く",
+    "step": "ステップ",
+    "stepKinds": {
+      "role": "ロール",
+      "debate": "討論",
+      "review": "レビュー",
+      "chair": "議長"
+    },
+    "launchErrors": {
+      "customProvider": "設定で API キーが登録されたカスタムプロバイダーを有効にしてください。",
+      "invalidConfiguration": "設定でモデルプロバイダーの構成を確認してください。",
+      "unsupportedProvider": "設定で、リサーチデスクの出力トークン上限に対応するプロバイダーを選択してください。",
+      "missingModel": "設定でモデルを選択してください。",
+      "missingKey": "設定でモデルプロバイダーの API キーを追加してください。"
+    },
     "title": "リサーチデスク",
     "description": "調査の流れを組み、根拠を確認できます。",
     "loading": "読み込み中…",

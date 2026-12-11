@@ -96,7 +96,7 @@ def register_swarm_routes(
     async def create_swarm_run(payload: dict, http_request: Request):
         """Start a compatibility preset or an explicitly selected Desk definition."""
         from src.api.desk_routes import _definition_path
-        from src.desk.entry import DeskRevisionConflict, start_swarm_run
+        from src.desk.entry import DeskModelConfigurationError, DeskRevisionConflict, start_swarm_run
 
         runtime = _get_swarm_runtime()
         preset_name = payload.get("preset_name", "")
@@ -123,6 +123,11 @@ def register_swarm_routes(
             raise HTTPException(status_code=404, detail=str(e))
         except DeskRevisionConflict as e:
             raise HTTPException(status_code=409, detail=str(e))
+        except DeskModelConfigurationError as e:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": e.code, "message": str(e), "settings_path": "/settings"},
+            ) from None
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
 
@@ -164,10 +169,14 @@ def register_swarm_routes(
 
         run = runtime._store.reconcile_run(loaded, write=False)
 
+        from src.api.desk_routes import _run_step_labels
         from src.desk.entry import desk_card_fields
         from src.swarm.models import public_model_metadata, public_provider_metadata
         from src.swarm.serialization import serialize_task
 
+        desk_fields: dict[str, Any] = {**desk_card_fields(runtime._store, run)}
+        if run.kind == "desk":
+            desk_fields["desk_steps"] = _run_step_labels(runtime._store.run_dir(run_id), run)
         return {
             "id": run.id,
             "preset_name": run.preset_name,
@@ -188,7 +197,7 @@ def register_swarm_routes(
             "completed_at": run.completed_at,
             "final_report": run.final_report,
             "report_is_partial": run.report_is_partial,
-            **desk_card_fields(runtime._store, run),
+            **desk_fields,
             # Key names AND value policy mirror the MCP run payload
             # (mcp_server._run_to_dict): provider/model pass through the same
             # public-metadata gate on read, so a run.json written before that

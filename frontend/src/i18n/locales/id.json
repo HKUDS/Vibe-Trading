@@ -1,5 +1,21 @@
 {
   "desk": {
+    "migrationReport": "Laporan migrasi Swarm",
+    "openModelSettings": "Buka pengaturan model",
+    "step": "Langkah",
+    "stepKinds": {
+      "role": "Peran",
+      "debate": "Debat",
+      "review": "Tinjauan",
+      "chair": "Ketua"
+    },
+    "launchErrors": {
+      "customProvider": "Aktifkan penyedia khusus yang memiliki kunci API di Pengaturan.",
+      "invalidConfiguration": "Periksa konfigurasi penyedia model di Pengaturan.",
+      "unsupportedProvider": "Pilih penyedia yang mendukung batas token keluaran meja riset di Pengaturan.",
+      "missingModel": "Pilih model di Pengaturan.",
+      "missingKey": "Tambahkan kunci API penyedia model di Pengaturan."
+    },
     "title": "Meja riset",
     "description": "Susun alur riset dan periksa buktinya.",
     "loading": "Memuat…",
