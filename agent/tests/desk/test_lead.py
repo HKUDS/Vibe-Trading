@@ -1,0 +1,487 @@
+"""Exercise Desk through the real agent and store with scripted provider replies."""
+
+from __future__ import annotations
+
+import json
+from functools import partial
+from threading import Barrier, Event
+from time import monotonic, sleep
+
+import pytest
+
+from src.agent.tools import BaseTool, ToolRegistry
+from src.api import state
+from src.desk import lead
+from src.desk.contracts import Allocation
+from src.desk.frozen import _at
+from src.desk.lead_budget import DeskModel, RunAccounting
+from src.desk.playbook import Playbook, PlaybookStep
+from src.kernel.contracts import LLMResponse, ToolCallRequest
+from src.providers.settings import ModelOptions, ProviderConfig
+from src.swarm.store import SwarmStore
+from src.tools.read_file_tool import ReadFileTool
+
+_USAGE = {"input_tokens": 13, "output_tokens": 7, "total_tokens": 20}
+_AS_OF = "2026-10-06T20:00:00+00:00"
+
+
+def _call(name, **arguments):
+    return LLMResponse(tool_calls=[ToolCallRequest(f"call_{name}", name, arguments)], usage_metadata=_USAGE)
+
+
+def _answer(text):
+    return LLMResponse(content=text, usage_metadata=_USAGE)
+
+
+def _playbook(*steps):
+    return Playbook("builtin/test_desk", 1, "Test Desk", "Research an observation.", steps, ("Findings",), "en")
+
+
+def _step(key, *, required=True, blind=None, after=()):
+    return PlaybookStep(key, "builtin/bull_bear_debate", f"Assignment: {key}", blind, blind, required, after)
+
+
+class _Observation(BaseTool):
+    name = "get_stock_news"
+    is_readonly = True
+
+    def execute(self, **kwargs):
+        return '{"status":"ok","close":42,"currency":"USD"}'
+
+
+@pytest.fixture
+def sandbox(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(home / ".vibe-trading"))
+    store = SwarmStore(home / ".vibe-trading/swarm/runs")
+    monkeypatch.setattr(lead, "swarm_runs_root", lambda: store.base_dir)
+    provider = ProviderConfig("openai", "scripted", "openai_compatible", "", ModelOptions())
+    monkeypatch.setattr(lead, "resolve_config", lambda: provider)
+
+    def registry(names, *, policy, **kwargs):
+        registry = ToolRegistry(policy=policy)
+        registry.register(_Observation())
+        registry.register(ReadFileTool(roots=policy.file_roots))
+        return registry
+
+    monkeypatch.setattr(lead, "build_swarm_registry", registry)
+    return store
+
+
+def _provider(monkeypatch, script):
+    class Client:
+        def __init__(self, *, snapshot, **kwargs):
+            assert snapshot.options.max_retries == 0
+            assert snapshot.options.langchain_max_tokens > 0
+
+        def chat(self, messages, *, tools, timeout):
+            return script(messages, tools or [])
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(lead, "DeskModel", partial(DeskModel, provider=Client))
+
+
+def _await_finish(store, run_id):
+    deadline = monotonic() + 12
+    while monotonic() < deadline:
+        events = store.read_events(run_id)
+        if events and events[-1].type == "desk.finished":
+            return lead.read_desk_run(run_id)
+        sleep(0.02)
+    pytest.fail(f"Desk run {run_id} did not finish")
+
+
+def _tool_message(messages):
+    return next((message["content"] for message in reversed(messages) if message["role"] == "tool"), None)
+
+
+def test_parallel_blind_batch_capture_ledger_verification_and_session_isolation(sandbox, monkeypatch):
+    children_ready = Barrier(2)
+    child_prompts = []
+    session_events = []
+    bus = type("Bus", (), {"emit": lambda self, *args: session_events.append(args)})()
+    monkeypatch.setattr(state, "_session_service", type("Service", (), {"event_bus": bus})())
+
+    def script(messages, tools):
+        system = messages[0]["content"]
+        names = {tool["function"]["name"] for tool in tools}
+        result = _tool_message(messages)
+        if system.startswith("You are the lead"):
+            if result is None:
+                return _call("delegate", steps=["up", "down"], blind=True)
+            tag, payload = result.split("\n", 1)
+            assert tag.startswith("[E")
+            results = json.loads(payload)["results"]
+            assert {entry["status"] for entry in results} == {"complete"}
+            assert results[0]["evidence_ids"] != results[1]["evidence_ids"]
+            return _answer(f"## Findings\n\nThe source close was USD 42 [{results[0]['evidence_ids'][0]}].")
+        assert "delegate" not in names
+        assert not names & {"spawn_agent", "run_swarm", "bash", "remember"}
+        assert result is None or result.startswith("[E")
+        if result is None:
+            child_prompts.append(messages[-1]["content"])
+            children_ready.wait(timeout=4)
+            return _call("get_stock_news")
+        return _answer(f"independent child finding {result.splitlines()[0]}")
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(
+        _playbook(_step("up", blind="open"), _step("down", blind="open")),
+        as_of=None, budget=lead.RunBudget(), origin_session="isolated-session",
+    )
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "complete", view
+    assert view.unverified_count == 0
+    assert "USD 42 = E" in view.report_markdown
+    assert len(view.subtasks) == 2
+    assert len(view.evidence) == 3
+    assert view.usage["total_tokens"] == 120
+    assert view.missing_steps == ()
+    assert all("independent child finding" not in prompt for prompt in child_prompts)
+    assert all(sum(f"Assignment: {name}" in prompt for name in ("up", "down")) == 1 for prompt in child_prompts)
+    assert [(session_id, event) for session_id, event, _ in session_events] == [
+        ("isolated-session", "desk.started"), ("isolated-session", "desk.finished"),
+    ]
+
+
+def test_start_returns_before_model_and_cross_store_cancel_wins(sandbox, monkeypatch):
+    started = Event()
+    release = Event()
+
+    def script(messages, tools):
+        started.set()
+        assert release.wait(4)
+        return _answer("Late report must be hidden.")
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(_playbook(), as_of=None, budget=lead.RunBudget())
+    try:
+        assert started.wait(4)
+        assert lead.read_desk_run(run_id).status == "running"
+        assert SwarmStore(sandbox.base_dir).request_cancel(run_id)
+    finally:
+        release.set()
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "failed"
+    assert view.report_markdown is None
+    assert view.error == "Desk run cancelled"
+    assert view.usage["total_tokens"] == 20
+    assert not lead.cancel_desk_run(run_id)
+
+
+@pytest.mark.parametrize("future", [False, True])
+def test_frozen_replay_uses_cutoff_and_never_calls_the_live_binding(sandbox, monkeypatch, future):
+    live_calls = []
+    monkeypatch.setattr(_Observation, "execute", lambda *args, **kwargs: live_calls.append(kwargs))
+
+    def replay(arguments):
+        when = "2026-10-07T20:00:00+00:00" if future else _AS_OF
+        return json.dumps({"status": "ok", "available_at": when, "close": 42, "currency": "USD"})
+
+    def script(messages, tools):
+        if result := _tool_message(messages):
+            if future:
+                assert json.loads(result)["status"] == "error"
+                return _answer("A point-in-time observation is unavailable.")
+            assert result.startswith("[E1]\n")
+            return _answer("Source close was USD 42 {E1:close}.")
+        assert {tool["function"]["name"] for tool in tools} <= {"delegate", "get_stock_news", "read_file"}
+        return _call("get_stock_news")
+
+    _provider(monkeypatch, script)
+    frozen = lead.FrozenReplay(_at(_AS_OF), {"get_stock_news": replay})
+    playbook = _playbook(_step("fixture", required=False))
+    with pytest.raises(ValueError, match="match the frozen"):
+        lead.start_desk_run(playbook, as_of="2026-10-05T20:00:00+00:00", budget=lead.RunBudget(), frozen=frozen)
+    run_id = lead.start_desk_run(playbook, as_of=_AS_OF, budget=lead.RunBudget(), frozen=frozen)
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "complete", view
+    assert view.unverified_count == 0
+    assert len(view.evidence) == (0 if future else 1)
+    assert live_calls == []
+
+
+@pytest.mark.parametrize("report", ["No verified basis.", "The close was USD 42."])
+def test_missing_required_step_is_partial_even_if_report_says_complete(sandbox, monkeypatch, report):
+    _provider(monkeypatch, lambda *_: _answer(f"## Complete\n\n{report}"))
+    run_id = lead.start_desk_run(_playbook(_step("review")), as_of=None, budget=lead.RunBudget())
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "partial"
+    assert view.missing_steps == ("review",)
+    assert view.report_markdown.endswith("- review")
+    assert view.unverified_count == int("42" in report)
+
+
+def test_delegation_budget_exhaustion_returns_partial_child(sandbox, monkeypatch):
+    def script(messages, tools):
+        system = messages[0]["content"]
+        value = _tool_message(messages)
+        if system.startswith("You are the lead"):
+            if value is None:
+                return _call("delegate", steps=["review"], step_budgets={"review": {"tokens": 1}})
+            _, payload = value.split("\n", 1)
+            result = json.loads(payload)["results"][0]
+            assert result["status"] == "partial"
+            assert "budget exhausted" in result["reason"]
+            return _answer("Review was unavailable.")
+        pytest.fail("Child provider call crossed its token cap")
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(_playbook(_step("review")), as_of=None, budget=lead.RunBudget())
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "partial", view
+    assert view.subtasks[0]["status"] == "partial"
+    assert view.usage["total_tokens"] == 40
+
+
+def test_run_guard_reserves_inflight_and_fails_closed_on_unknown_usage():
+    account = RunAccounting(lead.RunBudget(actual_token_limit=10_000), ceiling=20_000)
+    request = Allocation(tokens=6_000, requests=1)
+    key = account.admit("lead", request, for_report=True)
+    assert key is not None
+    assert account.admit("lead", request, for_report=True) is None
+    account.settle(key, "lead", request, None, 0.1)
+    assert account.usage()["unconfirmed_tokens"] == 6_000
+    assert account.usage()["unavailable_requests"] == 1
+    assert account.admit("lead", Allocation(tokens=1, requests=1), for_report=True) is None
+
+
+def test_required_opening_is_offered_before_research_and_final_has_a_budget_reserve(sandbox, monkeypatch):
+    from dataclasses import replace
+
+    from src.desk.contracts import DEFAULT_BUDGET_PROFILE
+
+    profile = replace(
+        DEFAULT_BUDGET_PROFILE, run=Allocation(tokens=55_000, requests=4, seconds=160),
+        report_reserve=Allocation(tokens=32_000, requests=1, seconds=30),
+    )
+    requests = []
+
+    def script(messages, tools):
+        requests.append(tools)
+        if len(requests) == 1:
+            assert {schema["function"]["name"] for schema in tools} == {"delegate"}
+            # Simulate a first turn that uses most of the research allocation
+            # and an erroneous batch request. The next request can still report.
+            reply = _call("delegate", steps=["unavailable"])
+            reply.usage_metadata = {"input_tokens": 1_000, "output_tokens": 15_000, "total_tokens": 16_000}
+            return reply
+        assert tools == []
+        assert len(messages) == 2 and "Write the final Markdown report" in messages[0]["content"]
+        assert "Invalid" in messages[1]["content"] or "distinct" in messages[1]["content"]
+        return _answer("## Evidence gaps\n\nThe required review could not run.")
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(_playbook(_step("review")), as_of=None, budget=lead.RunBudget(profile))
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "partial", view
+    assert view.report_markdown and "required review could not run" in view.report_markdown
+    assert view.usage["total_tokens"] == 16_020
+    assert view.error == "Research budget reached; delivered with the protected report reserve"
+    assert view.missing_steps == ("review",)
+
+
+def test_primary_conversation_can_answer_while_desk_is_blocked(sandbox, monkeypatch):
+    from src.agent.runtime import AgentRuntime
+    from src.config.accessor import get_env_config
+    from src.product.resources.memory import WorkspaceMemory
+    from src.product.tool_policy import ToolPolicy
+    from src.swarm.runtime import cancel_runs_for_session
+
+    started, release = Event(), Event()
+
+    def script(messages, tools):
+        started.set()
+        assert release.wait(5)
+        return _answer("Desk response.")
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(_playbook(), as_of=None, budget=lead.RunBudget(), origin_session="primary")
+    try:
+        assert started.wait(4)
+        assert cancel_runs_for_session("primary") == 0
+        main = sandbox.base_dir / "main-workspace"
+        main.mkdir()
+        policy = ToolPolicy.from_config(get_env_config())
+
+        class MainModel:
+            model_name = "scripted-main"
+
+            def stream_chat(self, messages, **kwargs):
+                assert "Research an observation." not in json.dumps(messages)
+                return _answer("Main conversation replied.")
+
+        runtime = AgentRuntime(
+            ToolRegistry(policy=policy), MainModel(), memory=WorkspaceMemory(run_dir=str(main)),
+            local_thread_path=main / "thread.jsonl", system_prompt="Primary system prompt.",
+        )
+        assert runtime.run("Are you still available?")["content"] == "Main conversation replied."
+        assert lead.read_desk_run(run_id).status == "running"
+    finally:
+        release.set()
+    assert _await_finish(sandbox, run_id).status == "complete"
+
+
+def test_blind_child_cannot_read_peers_or_share_prior_summary(sandbox, monkeypatch):
+    def script(messages, tools):
+        value = _tool_message(messages)
+        if messages[0]["content"].startswith("You are the lead"):
+            if value is None:
+                return _call("delegate", steps=["up", "down"], blind=True)
+            if value.startswith("[E"):
+                marker = value.splitlines()[0].strip("[]")
+                return LLMResponse(
+                    tool_calls=[ToolCallRequest("second", "delegate", {
+                        "steps": ["up", "down"], "blind": True, "shared_evidence": [marker],
+                    })], usage_metadata=_USAGE,
+                )
+            assert "unavailable for this batch" in value
+            return _answer("Independence preserved.")
+        if value is None:
+            return _call("read_file", path="../lead/thread.jsonl")
+        assert json.loads(value)["status"] == "error"
+        return _answer("This sealed result is not public evidence.")
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(
+        _playbook(_step("up", blind="open"), _step("down", blind="open")),
+        as_of=None, budget=lead.RunBudget(),
+    )
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "complete", view
+    assert len(view.subtasks) == 2
+    assert len(view.evidence) == 1 and view.evidence[0].source == "delegate"
+
+
+def test_role_compute_runs_quantlib_and_binds_verified_receipt(sandbox, monkeypatch):
+    from src.config.accessor import get_env_config
+    from src.product.tool_policy import ToolPolicy
+    from src.tools.quantlib_tool import QuantlibCallTool
+
+    policy = ToolPolicy.from_config(get_env_config())
+    registry = ToolRegistry(policy=policy)
+    registry.register(QuantlibCallTool(roots=policy.file_roots))
+    monkeypatch.setattr(lead, "build_swarm_registry", lambda *_, **__: registry)
+
+    def script(messages, tools):
+        result = _tool_message(messages)
+        if messages[0]["content"].startswith("You are the lead"):
+            if result is None:
+                return _call("delegate", steps=["risk"])
+            nested = json.loads(result.split("\n", 1)[1])["results"][0]
+            return _answer(f"Historical VaR is 0.02 {{{nested['evidence_ids'][0]}:quantlib_call}}.")
+        if result is None:
+            return _call("quantlib_call", action="call", module="risk", function="historical_var",
+                         kwargs={"returns": [-0.02, 0.01, 0.03]})
+        assert result.startswith("[E1]\n") and json.loads(result.split("\n", 1)[1])["result"] == 0.02
+        return _answer("Computed historical VaR [E1].")
+
+    _provider(monkeypatch, script)
+    step = PlaybookStep("risk", "builtin/technical_analysis", "Run a risk calculation.", None, None, True, ())
+    run_id = lead.start_desk_run(_playbook(step), as_of=None, budget=lead.RunBudget())
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "complete", view
+    receipt = view.evidence[0].execution_receipt
+    assert receipt is not None
+    assert (sandbox.run_dir(run_id) / receipt.locator).is_file()
+    assert "E1 field quantlib_call" in view.report_markdown
+
+
+@pytest.mark.parametrize("receipt_ok", [True, False])
+def test_provider_wire_receipt_is_authoritative_over_sdk_counters(receipt_ok):
+    from types import SimpleNamespace
+
+    from src.desk.lead_receipts import _chat_with_usage
+
+    hooks = {"response": []}
+
+    class Wire:
+        headers = {"content-type": "application/json"}
+
+        def read(self):
+            return b"wire receipt"
+
+        def json(self):
+            if receipt_ok:
+                return {"usage": {"prompt_tokens": 17, "completion_tokens": 23, "total_tokens": 40}}
+            return {"usage": {"prompt_tokens": "17", "completion_tokens": 23, "total_tokens": 40}}
+
+    class Client:
+        _llm = SimpleNamespace(root_client=SimpleNamespace(_client=SimpleNamespace(event_hooks=hooks)))
+
+        def chat(self, *args, **kwargs):
+            for hook in hooks["response"]:
+                hook(Wire())
+            return _answer("Completed.")
+
+    result = _chat_with_usage(Client(), [])
+    assert (result.usage_metadata or {}).get("total_tokens") == (40 if receipt_ok else None)
+
+
+def test_role_backtest_reuses_frozen_inputs_and_returns_an_auditable_metric(sandbox, monkeypatch):
+    from src.config.accessor import get_env_config
+    from src.desk.ledger import _json_value
+    from src.product.tool_policy import ToolPolicy
+    from src.tools.backtest_tool import BacktestTool
+    from src.tools.write_file_tool import WriteFileTool
+
+    from .test_compute import CONFIG, STRATEGY, _frozen
+
+    class Bars(BaseTool):
+        name = "get_market_data"
+
+        def execute(self, **kwargs):
+            from types import SimpleNamespace
+
+            record, = _frozen(SimpleNamespace(need_id="quant.price_panel"))
+            return json.dumps(record.value, default=_json_value)
+
+    policy = ToolPolicy.from_config(get_env_config())
+    registry = ToolRegistry(policy=policy)
+    for tool in (Bars(), BacktestTool(roots=policy.file_roots), WriteFileTool(roots=policy.file_roots)):
+        registry.register(tool)
+    monkeypatch.setattr(lead, "build_swarm_registry", lambda *_, **__: registry)
+
+    def script(messages, tools):
+        result = _tool_message(messages)
+        if messages[0]["content"].startswith("You are the lead"):
+            if result is None:
+                return _call("delegate", steps=["backtest"])
+            nested = json.loads(result.split("\n", 1)[1])["results"][0]
+            return _answer(nested["content"])
+        turn = sum(message["role"] == "tool" for message in messages)
+        if turn == 0:
+            return _call("get_market_data")
+        marker, payload = result.split("\n", 1)
+        assert marker.startswith("[E")
+        if turn == 1:
+            return LLMResponse(
+                tool_calls=[ToolCallRequest("config", "write_file", {
+                    "path": "config.json", "content": json.dumps(CONFIG),
+                })], usage_metadata=_USAGE,
+            )
+        if turn == 2:
+            return LLMResponse(
+                tool_calls=[ToolCallRequest("strategy", "write_file", {
+                    "path": "code/signal_engine.py", "content": STRATEGY,
+                })], usage_metadata=_USAGE,
+            )
+        if turn == 3:
+            return _call("backtest", evidence_ids=["E1"])
+        count = json.loads(payload)["metrics"]["trade_count"]
+        return _answer(f"Backtest trade count was {count} {{{marker.strip('[]')}:trade_count}}.")
+
+    _provider(monkeypatch, script)
+    step = PlaybookStep("backtest", "builtin/strategy_backtest", "Backtest this fixture.", None, None, True, ())
+    run_id = lead.start_desk_run(_playbook(step), as_of=None, budget=lead.RunBudget())
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "complete", view
+    backed = next(record for record in view.evidence if record.source == "backtest")
+    assert backed.execution_receipt is not None
+    assert backed.parent_evidence_ids == {"E1"}
+    assert f"{backed.evidence_id} field trade_count" in view.report_markdown

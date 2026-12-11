@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 from collections.abc import Mapping
@@ -24,7 +25,7 @@ from src.product.resources.instructions import build_instruction_block
 from src.product.resources.memory import WorkspaceMemory
 from src.product.resources.skills import SkillsLoader
 from src.product.tool_policy import ToolPolicy
-from src.product.tool_results import _looks_like_tool_call_syntax
+from src.product.tool_results import _is_tool_success, _looks_like_tool_call_syntax, parse_tool_payload
 from src.product.usage import _normalize_llm_usage
 from src.providers.chat import ChatLLM
 from src.providers.response import ProviderStreamError
@@ -38,7 +39,7 @@ from src.swarm.evidence_handoff import _produced_files, prepare_handoff, selecte
 from src.swarm.models import SwarmAgentSpec, SwarmEvent, SwarmTask, WorkerResult
 from src.tools import build_swarm_registry
 from src.tools.mcp import MCPRemoteTool
-from src.tools.redaction import redact_payload, redact_text
+from src.tools.redaction import redact_payload, redact_text, redact_tool_result
 from src.tools.spawn_agent_tool import _WorkspaceTool
 from src.tools.workspace_writes import WorkspaceWrites, workspace_write_receipt
 from src.tools.write_file_tool import WriteFileTool
@@ -92,6 +93,41 @@ def _frozen_registry(registry: ToolRegistry, bindings: FrozenTools, task_id: str
                 raise ValueError(f"Invalid frozen tool binding: {name}")
             frozen.register(tool)
     return frozen
+
+
+_CaptureEvidence = Callable[[str, dict[str, Any], str], str | None]
+
+
+class _EvidenceTool(_WorkspaceTool):
+    def __init__(self, tool, workspace, *, writes, capture: _CaptureEvidence):
+        super().__init__(tool, workspace, pin_undeclared=True, writes=writes)
+        self._capture = capture
+
+    def execute(self, **kwargs: Any) -> str:
+        """Capture a successful result before handing it to the shared agent loop.
+
+        Args:
+            **kwargs: Arguments already admitted by the tool registry.
+
+        Returns:
+            The tool result, annotated with the short ledger ID when assigned.
+        """
+        result = super().execute(**kwargs)
+        if not result.strip() or not _is_tool_success(result):
+            return result
+        payload = parse_tool_payload(result)
+        if payload is not None and payload.get("error"):
+            return result
+        arguments = {key: value for key, value in kwargs.items() if key != "run_dir"}
+        short_id = self._capture(self.name, redact_payload(arguments), redact_tool_result(result, preserve_format=True))
+        if short_id is None:
+            return result
+        if re.fullmatch(r"E[1-9][0-9]*", short_id) is None:
+            raise ValueError("Evidence capture must return a valid short ID")
+        if payload is None:
+            return f"[{short_id}]\n{result}"
+        payload.pop("_desk_evidence", None)
+        return json.dumps({"_desk_evidence": short_id, **payload}, ensure_ascii=False)
 
 
 def _default_max_iterations() -> int:
@@ -873,6 +909,7 @@ def run_node(
     record_usage=None, resume: bool = False, *, policy: ToolPolicy,
     successful_reads: dict[tuple[str, str], str] | None = None,
     frozen_tools: FrozenTools | None = None,
+    capture_evidence: _CaptureEvidence | None = None,
 ) -> WorkerResult:
     """Run one child turn and publish its task result.
 
@@ -892,6 +929,8 @@ def run_node(
         policy: Tool policy applied when assembling the registry and model.
         successful_reads: Optional cache of successful read results that can be reused on retry.
         frozen_tools: Optional offline evidence bindings scoped to this run.
+        capture_evidence: Optional callback accepting tool name, redacted arguments and redacted
+            result, and returning a ledger short ID if the result was captured.
 
     Returns:
         Worker result with status, available summary and artifacts, and any collected usage or error
@@ -963,7 +1002,11 @@ def run_node(
     for name in available:
         tool = registry.get(name)
         if isinstance(tool, BaseTool):
-            registry.register(_WorkspaceTool(tool, workspace.resolve(), pin_undeclared=True, writes=writes))
+            registry.register(
+                _WorkspaceTool(tool, workspace.resolve(), pin_undeclared=True, writes=writes)
+                if capture_evidence is None
+                else _EvidenceTool(tool, workspace.resolve(), writes=writes, capture=capture_evidence)
+            )
     # The registry may add the identity resolver the whitelist's data tools need.
     if registry.get(_RESOLVER_TOOL) is not None:
         available.add(_RESOLVER_TOOL)

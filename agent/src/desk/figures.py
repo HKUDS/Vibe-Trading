@@ -15,6 +15,8 @@ import yaml
 
 from src.product.identity.normalize import _CANONICAL_SYMBOL_RE
 
+from .contracts import EvidenceRecord
+
 _CURRENCIES = {
     "$": "dollar", "US$": "usd", "HK$": "hkd", "C$": "cad", "A$": "aud", "S$": "sgd",
     "€": "eur", "£": "gbp", "¥": "yen_yuan", "￥": "yen_yuan", "₩": "krw", "₹": "inr",
@@ -310,3 +312,49 @@ def _matching_evidence(text: str, figure: _Figure, evidence: _EvidenceFigure) ->
         and (figure.unit not in _RATE_SCALES or _unit(evidence.unit) in _RATE_SCALES)
         and _matches_display(figure, evidence.number, evidence.unit)
     )
+
+
+def _value_at(value: object, path: tuple[str | int, ...]) -> object:
+    for key in path:
+        if isinstance(value, Mapping) and isinstance(key, str) and not key.startswith("_"):
+            value = value.get(key)
+        elif isinstance(value, (tuple, list)) and isinstance(key, int) and 0 <= key < len(value):
+            value = value[key]
+        else:
+            return None
+    return value
+
+
+def _paragraph_figure_matches(
+    text: str, figure: _Figure, record: EvidenceRecord, value: object,
+    path: tuple[str | int, ...], *, count: bool, claims_total: bool,
+    field_units: Mapping[str, str] | None,
+) -> bool:
+    if count:
+        items = _value_at(value, path)
+        if not isinstance(items, (list, tuple)) or figure.unit is not None or figure.number != len(items):
+            return False
+        if claims_total:
+            scope = value
+            for key in (*path, None):
+                if isinstance(scope, Mapping) and any(
+                    not isinstance(page, Mapping) or page.get("complete") is not True
+                    or type(page.get("offset")) is not int or page["offset"] != 0
+                    or type(page.get("returned")) is not int or type(page.get("total")) is not int
+                    or page["returned"] != page["total"] or page["returned"] < len(items)
+                    or page.get("next_offset") is not None
+                    for name in ("paging", "_paging", "pagination") if (page := scope.get(name)) is not None
+                ):
+                    return False
+                if key is not None:
+                    scope = _value_at(scope, (key,))
+        return True
+    if not path:
+        return False
+    observed = _evidence_figure(
+        value, record.unit or record.currency, path,
+        subject=_subject_name(record.subject), observed_on=_observed_date(record.observed_at),
+        price_units=_market_price_units() if record.source == "get_market_data" else None,
+        field_units=field_units,
+    )
+    return observed is not None and _matching_evidence(text, figure, observed)
