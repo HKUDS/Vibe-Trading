@@ -234,20 +234,67 @@ def test_d2_recovery_persists_progress_without_replaying(experiment, monkeypatch
         assert seen and set(seen) == {run_id}
 
 
-def test_disclosure_uses_archived_tool_scopes_and_rejects_child_provider_drift(experiment, tmp_path, monkeypatch):
+@pytest.fixture
+def d1_archive(tmp_path, monkeypatch):
     import io
     import subprocess
     import tarfile
 
     from evals.desk_ab import legacy
-    from evals.desk_ab.snapshot import read_snapshot
-    from src.config.accessor import reset_env_config
 
-    root, cases = experiment
     archive = tmp_path / "archive"
     packed = subprocess.check_output(["git", "archive", legacy.REVISION, "agent/src", "agent/evals"])
     with tarfile.open(fileobj=io.BytesIO(packed)) as snapshot:
         snapshot.extractall(archive, filter="data")
+    monkeypatch.setattr(legacy, "verify_d1_worktree", lambda path: archive)
+    return archive
+
+
+def test_disclosure_uses_custom_snapshot_from_stdin(experiment, d1_archive, monkeypatch):
+    from evals.desk_ab import legacy
+    from evals.desk_ab.snapshot import read_snapshot
+    from src.providers.settings import ModelOptions, ProviderConfig
+
+    root, cases = experiment
+    model = "deepseek-v4-1-flash-261017"
+    monkeypatch.setenv("LANGCHAIN_PROVIDER", "custom")
+    monkeypatch.setenv("LANGCHAIN_MODEL_NAME", "stale-ambient-model")
+    wire = ProviderConfig(
+        provider="custom", model=model, backend="openai_compatible",
+        base_url="https://example.invalid/v1", api_key="offline-test-key",
+        options=ModelOptions(LANGCHAIN_PROVIDER="custom", LANGCHAIN_MODEL_NAME=model),
+    )
+    monkeypatch.setattr(live, "resolve_config", lambda: wire)
+    prohibit_network = """
+import sys
+
+network_attempts = []
+
+def prohibit_network(event, args):
+    if event in {"socket.connect", "socket.getaddrinfo", "socket.sendto"}:
+        network_attempts.append(event)
+        raise AssertionError(f"Unexpected network event: {event}")
+
+sys.addaudithook(prohibit_network)
+"""
+    monkeypatch.setattr(legacy, "_DISCLOSE", prohibit_network + legacy._DISCLOSE + "\nassert not network_attempts\n")
+    instance = live.LiveExperiment(root, {"D1": 600_000}, d1_worktree=d1_archive)
+    case = next(case for case in cases if case["family"] == "crypto_research")
+    row = legacy.disclose_d1(instance, [read_snapshot(root, case)])[case["id"]]
+    assert row["reservation_tokens"] == 600_000 and row["actual_token_ceiling"] > 0
+    assert row["roles"] and any("get_market_data" in names for names in row["tools"].values())
+    assert not (root.parent.parent / "custom-llm-providers.json").exists()
+
+
+def test_disclosure_uses_archived_tool_scopes_and_rejects_child_provider_drift(
+    experiment, d1_archive, tmp_path, monkeypatch,
+):
+    from evals.desk_ab import legacy
+    from evals.desk_ab.snapshot import read_snapshot
+    from src.config.accessor import reset_env_config
+
+    root, cases = experiment
+    archive = d1_archive
     tariff = 'currency: USD\nproviders:\n  openai:\n    desk-fixture: {input: "2", cache_read: "1", output: "3"}\n'
     archived_prices = archive / "agent" / "evals" / "desk_ab" / "prices.yaml"
     archived_prices.write_text(tariff, encoding="utf-8")
@@ -256,7 +303,6 @@ def test_disclosure_uses_archived_tool_scopes_and_rejects_child_provider_drift(e
     config = _provider()
     for key, value in config.environment.items():
         monkeypatch.setenv(key, value)
-    monkeypatch.setattr(legacy, "verify_d1_worktree", lambda path: archive)
     monkeypatch.setattr(live, "PRICES_PATH", prices)
     reset_env_config()
     try:
@@ -307,7 +353,8 @@ LiveExperiment.run_arm = scripted
                 assert state["usage"][0]["tokens"] == 5
                 usage = state["usage"][0]["llm_usage"]
             assert usage["request_counts"] == {"submitted": 1 + unknown, "receipts": 1, "unknown": int(unknown)}
-        monkeypatch.setenv("LANGCHAIN_REASONING_EFFORT", "low")
+        changed_options = config.options.model_copy(update={"langchain_reasoning_effort": "low"})
+        instance.config = replace(config, options=changed_options)
         with pytest.raises(ValueError, match="D1 archive provider"):
             legacy.disclose_d1(instance, [read_snapshot(root, selected[0])])
     finally:

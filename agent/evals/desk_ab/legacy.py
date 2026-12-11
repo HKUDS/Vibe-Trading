@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import io
 import json
 import subprocess
@@ -11,7 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 
 from .accounting import _request_counts
-from .run_arms import ArmResult
+from .run_arms import ArmResult, UnsettledUsage
 from .snapshot import _json, _read, _write
 
 REVISION = "46d1e0808"
@@ -19,23 +20,46 @@ REVISION = "46d1e0808"
 # writes locally; the parent has already reserved D1's full maximum.
 _ARCHIVE_INIT = """
 import json
+import os
 import runpy
 import sys
 from time import monotonic
 from pathlib import Path
 from types import MappingProxyType
 sys.path.insert(0, str(Path.cwd() / "agent"))
+from src.providers import settings
+
+envelope = json.load(sys.stdin)
+private = envelope["provider"]
+private["options"] = settings.ModelOptions(**private["options"])
+private["environment"] = MappingProxyType(private["environment"])
+config = settings.ProviderConfig(**private)
+
+def resolve_snapshot(*, model_name=None, environment=None):
+    if model_name and model_name != config.model:
+        raise ValueError("Archived client requested a different model from the experiment")
+    return config
+
+# Install before the archive imports aliases of resolve_config. The archive
+# separately checks the public selection against its environment settings.
+settings.resolve_config = resolve_snapshot
+os.environ["LANGCHAIN_PROVIDER"] = config.provider
+os.environ["LANGCHAIN_MODEL_NAME"] = config.model
+if config.provider == "custom":
+    from src.providers import custom_profiles
+    from src.swarm import models
+
+    custom_profiles.active_provider_credentials = lambda: {
+        "base_url": config.base_url, "model": config.model, "api_key": config.api_key,
+    }
+    # The pinned archive predates approval of this fixed public label.
+    models._PUBLIC_PROVIDERS = models._PUBLIC_PROVIDERS | {"custom"}
+
 from evals.desk_ab.live import LiveExperiment
 from evals.desk_ab.run_arms import UsageMeter
 from evals.desk_ab.snapshot import _read, _write
-from src.providers.settings import ModelOptions, ProviderConfig
 
 binding = runpy.run_path(sys.argv[1])["provider_binding"]
-envelope = json.load(sys.stdin)
-private = envelope["provider"]
-private["options"] = ModelOptions(**private["options"])
-private["environment"] = MappingProxyType(private["environment"])
-config = ProviderConfig(**private)
 
 def pinned_live(root, request):
     live = LiveExperiment(root, {"desk": request["maximum"]})
@@ -43,7 +67,6 @@ def pinned_live(root, request):
     if (binding(config) != expected or binding(live.config) != expected
             or live.identity != request["identity"] or live.rates != request["rates"]):
         raise ValueError("Archived provider or pricing differs from the experiment")
-    live.config = config
     return live
 """
 
@@ -282,42 +305,110 @@ def run_d1(live, snapshot: dict, prompt: str, meter) -> ArmResult:
     """
     from time import monotonic
 
-    from .live import _charge
-
     worktree = verify_d1_worktree(live.d1_worktree)
     maximum = meter.ceiling or live.reservations["D1"]
-    reservation = meter.reserve(maximum)
     root = Path(mkdtemp(prefix="d1-", dir=live.root))
-    meter.bind_run(reservation, root.name)
     _write(root / "request.json", {
         "snapshot": snapshot, "prompt": prompt, **_request(live, maximum),
     })
-    # The process inherits the operator's provider settings, while imports and
-    # run artifacts are isolated. No user worktree is created or changed here.
-    with (root / "worker.log").open("w", encoding="utf-8") as log:
+    with (root / "worker.lock").open("a") as lock, (root / "worker.log").open("w", encoding="utf-8") as log:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        reservation = meter.reserve(maximum, run_id=root.name)
         process = subprocess.run(
             [sys.executable, "-IB", "-c", _WORKER, str(Path(__file__).with_name("binding.py")), str(root)],
             cwd=worktree, stdout=log, stderr=log, check=False, text=True,
+            pass_fds=(lock.fileno(),),
             input=_json({"provider": _private_provider(live.config), "launched_at": monotonic()}),
         )
-    if not (root / "usage.json").is_file():
-        raise ValueError(f"D1 exited with {process.returncode} without accounting at {root.name}")
-    receipts = _read(root / "usage.json")["usage"]
+        _write(root / "worker-exit.json", process.returncode)
+        return _reconcile_d1(live, root, reservation, meter, maximum=maximum, settled=False)
+
+
+def _recover_d1(live, receipt, reservation, meter):
+    run_id = receipt["run_id"]
+    if not run_id.startswith("d1-") or Path(run_id).name != run_id:
+        raise ValueError("Invalid archived D1 run ID")
+    root = live.root / run_id
+    if not root.is_dir():
+        raise UnsettledUsage(f"Missing archived D1 run {run_id}")
+    with (root / "worker.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise UnsettledUsage(f"Archived D1 worker is still active at {run_id}") from exc
+        return _reconcile_d1(live, root, reservation, meter, maximum=receipt["reserved"], settled="tokens" in receipt)
+
+
+def _pending_report_usage(root, usage, events, identity):
+    """Reconcile a terminal archive report with pending synthesis reservations."""
+    run_file, = (root / "runs").glob("*/run.json")
+    run = _read(run_file)
+    budget = _read(run_file.parent / "desk" / "budget.summary.json")
+    actual = budget["total"]["actual"]
+    pending = budget["total"]["pending"]
+    tickets = budget["pending_reservations"]
+    pending_ids = {
+        row["reservation_id"] for row in budget["model_submissions"] if row["status"] == "pending"
+    }
+    if (run["status"] not in {"completed", "failed", "cancelled"} or not run["completed_at"]
+            or [run["provider"], run["model"]] != identity[:2]
+            or (run["total_input_tokens"], run["total_output_tokens"]) !=
+            (usage["input_tokens"], usage["output_tokens"])
+            or (actual["tokens"], actual["requests"]) != (usage["total_tokens"], events["provider"])
+            or events["unknown"] or not tickets or len(tickets) != len(pending_ids)
+            or pending_ids != {ticket["reservation_id"] for ticket in tickets}
+            or any(ticket["node_id"] != "report" or ticket["status"] != "unknown"
+                   or ticket["allocation"]["requests"] != 1 or type(ticket["allocation"]["tokens"]) is not int
+                   or ticket["allocation"]["tokens"] <= 0 for ticket in tickets)):
+        raise ValueError("Archived D1 report reservations cannot be reconciled")
+    estimated = sum(ticket["allocation"]["tokens"] for ticket in tickets)
+    if (estimated, len(tickets)) != (pending["tokens"], pending["requests"]):
+        raise ValueError("Archived D1 pending totals differ from the report reservations")
+    counts = _request_counts(events["provider"], len(tickets))
+    reconciled = {
+        **usage, "estimated_tokens": estimated, "token_source": "estimated",
+        "total_tokens": usage["total_tokens"] + estimated, "request_counts": counts,
+        "unknown_reservation_ids": sorted(pending_ids),
+    }
+    return reconciled, (run_file.parent / "report.md").read_text(encoding="utf-8")
+
+
+def _reconcile_d1(live, root, reservation, meter, *, maximum, settled):
+    from .live import _charge
+
+    if not all((root / name).is_file() for name in ("usage.json", "request-events.json")):
+        raise ValueError(f"D1 exited without accounting at {root.name}")
+    request = _read(root / "request.json")
+    if any(request.get(key) != value for key, value in _request(live, maximum).items()):
+        raise ValueError(f"D1 archive binding differs at {root.name}")
+    archive = _read(root / "usage.json")
+    receipt, = archive["usage"]
+    if archive["identity"] != live.identity or receipt["reserved"] != maximum:
+        raise ValueError(f"D1 archive reservation differs at {root.name}")
     events = _read(root / "request-events.json")
     counts = _request_counts(events["provider"], events["unknown"])
-    if len(receipts) != 1 or "tokens" not in receipts[0]:
-        if len(receipts) == 1:
-            observation = receipts[0].get("observed", {})
-            usage = observation.get("llm_usage", {"total_tokens": 0})
-            meter.observe(reservation, {**usage, "request_counts": counts},
-                          paid=observation.get("paid"), currency=live.identity[2], usage_unknown=True)
-        raise ValueError(f"D1 did not settle its archive accounting at {root.name}")
-    usage = receipts[0]["llm_usage"]
-    usage["request_counts"] = counts
-    meter.settle(reservation, usage, paid=str(_charge(usage, live.rates)), currency=live.identity[2])
-    result = _read(root / "result.json")
-    if process.returncode and (result["report"] or result["status"] not in {"failed", "cancelled"}):
-        raise ValueError(f"D1 worker exited with {process.returncode}; see {root.name}/worker.log")
-    outcome = "failed" if not result["report"] else "partial" if result["partial"] else "complete"
-    return ArmResult(result["report"], outcome, result["unverified_count"], result["subagents"],
-                     result["worker_attempts"], result["cold_start_seconds"], result["run_seconds"])
+    if "tokens" in receipt:
+        usage = {**receipt["llm_usage"], "request_counts": counts}
+        result = _read(root / "result.json")
+        report = result["report"]
+        exit_path = root / "worker-exit.json"
+        if exit_path.is_file() and _read(exit_path) and (report or result["status"] not in {"failed", "cancelled"}):
+            raise ValueError(f"D1 worker failed; see {root.name}/worker.log")
+    else:
+        observation = receipt.get("observed", {})
+        known = {**observation.get("llm_usage", {"total_tokens": 0}), "request_counts": counts}
+        if not settled:
+            meter.observe(reservation, known, paid=observation.get("paid"),
+                          currency=live.identity[2], usage_unknown=True)
+        try:
+            usage, archived_report = _pending_report_usage(root, known, events, live.identity)
+            result = _read(root / "result.json")
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise ValueError(f"D1 did not settle its archive accounting at {root.name}") from exc
+        report = result["report"] or archived_report
+    outcome = "failed" if not report.strip() else "partial" if result["partial"] else "complete"
+    measured = ArmResult(report, outcome, result["unverified_count"], result["subagents"],
+                         result["worker_attempts"], result["cold_start_seconds"], result["run_seconds"])
+    if not settled:
+        meter.settle(reservation, usage, paid=str(_charge(usage, live.rates)), currency=live.identity[2])
+    return measured

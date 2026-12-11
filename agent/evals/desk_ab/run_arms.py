@@ -5,9 +5,10 @@ from __future__ import annotations
 import argparse
 import fcntl
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from threading import Lock
+from threading import RLock
 from typing import Protocol
 
 import yaml
@@ -23,6 +24,10 @@ ARMS = ("S", "D1", "D2", "A")
 ARM_CHOICES = (*ARMS, "A=")
 JUDGABLE_STATUSES = {"complete", "budget_limited"}
 _FINISHED_JOBS = {"complete", "skipped-budget"}
+_RESUME_REPAIR_SOURCES = {
+    f"evals/desk_ab/{name}.py"
+    for name in ("legacy", "live", "recompute", "run_arms", "single", "test_ab_run_resume")
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,12 +134,12 @@ class ArmRunner(Protocol):
 class UsageMeter:
     """Persist token reservations and their usage before admitting more work."""
 
-    def __init__(self, path, state, job, wave):
+    def __init__(self, path, state, job, wave, *, lock=None):
         self._path = path
         self._state = state
         self._job = job
         self._wave = wave
-        self._lock = Lock()
+        self._lock = lock if lock is not None else RLock()
         self._pending = None
 
     @property
@@ -355,8 +360,19 @@ def run_wave(root, cases, wave_limits, runner: ArmRunner, *, provider, model, cu
         return _run(root, cases, limits, runner, [provider, model, currency], wave, arms=arms)
 
 
+def _source_transition(previous, current, sources):
+    old, new = sources
+    prior_runner, runner = previous["runner"], current["runner"]
+    changed = sorted(path for path in old.keys() | new.keys() if old.get(path) != new.get(path))
+    if (not changed or set(changed) - _RESUME_REPAIR_SOURCES
+            or prior_runner["source_sha256"] != _digest(old) or runner["source_sha256"] != _digest(new)
+            or {**previous, "runner": {**prior_runner, "source_sha256": runner["source_sha256"]}} != current):
+        raise ValueError("Resume source manifest must prove only approved evaluation repairs")
+    return {"from": prior_runner["source_sha256"], "to": runner["source_sha256"], "files": changed}
+
+
 def _run(root, cases, limits, runner, identity, wave, *, arms=ARMS, live_binding=None, recover=None, disclose=None,
-         budget_tokens=None, classic_cutoffs=None):
+         budget_tokens=None, classic_cutoffs=None, concurrency=1, resume_sources=None):
     arms = tuple(arms)
     if not arms or len(set(arms)) != len(arms) or set(arms) - set(ARM_CHOICES):
         raise ValueError("Select distinct arms from S, D1, D2, A and A=")
@@ -364,6 +380,8 @@ def _run(root, cases, limits, runner, identity, wave, *, arms=ARMS, live_binding
         type(budget_tokens) is not int or not 0 < budget_tokens <= GLOBAL_TOKEN_LIMIT or disclose is None
     ):
         raise ValueError("A batch budget requires positive tokens up to the global limit and a ceiling disclosure")
+    if type(concurrency) is not int or not 1 <= concurrency <= 3 or (concurrency > 1 and budget_tokens is None):
+        raise ValueError("Use 1 to 3 simultaneous cells, with a batch budget for concurrent dispatch")
     path = root / "state.json"
     mode = "confirmed" if live_binding is not None else "dry-run"
     state = _read(path) if path.exists() else {
@@ -376,10 +394,17 @@ def _run(root, cases, limits, runner, identity, wave, *, arms=ARMS, live_binding
         state["budget_tokens"] = budget_tokens
     if state.get("budget_tokens") != budget_tokens:
         raise ValueError("Resume requires the same batch token budget")
-    if (state["mode"], state["identity"], state["plan"], state.get("live_binding"), state.get("arms")) != (
-        mode, identity, _digest(cases), live_binding, list(arms),
+    if (state["mode"], state["identity"], state["plan"], state.get("arms")) != (
+        mode, identity, _digest(cases), list(arms),
     ):
         raise ValueError("Resume requires the same experiment mode, model, provider snapshot and preregistration")
+    previous = state.get("live_binding")
+    if previous != live_binding:
+        if resume_sources is None or previous is None or live_binding is None:
+            raise ValueError("Resume requires the same experiment mode, model, provider snapshot and preregistration")
+        transition = _source_transition(previous, live_binding, resume_sources)
+        state.setdefault("source_transitions", []).append(transition)
+        state["live_binding"] = live_binding
     if disclose is not None:
         disclosure = disclose(cases, arms)
         if budget_tokens is not None:
@@ -389,10 +414,8 @@ def _run(root, cases, limits, runner, identity, wave, *, arms=ARMS, live_binding
         state["disclosure"] = disclosure
         _write(path, state)
         _write(root / "disclosure.json", disclosure)
-    # Only the scheduler can create an unclaimed reservation, and the
-    # runner must claim it before any model call. It will be the final row.
-    if state["usage"] and state["usage"][-1].get("dispatch_pending"):
-        state["usage"].pop()
+    # These rows were never claimed by a runner, so no model call used them.
+    state["usage"] = [row for row in state["usage"] if not row.get("dispatch_pending")]
     if recover is not None:
         case_by_id = {case["id"]: case for case in cases}
         for job in state["jobs"].values():
@@ -401,7 +424,7 @@ def _run(root, cases, limits, runner, identity, wave, *, arms=ARMS, live_binding
         for index, receipt in enumerate(state["usage"]):
             job_id = receipt["job"]
             job = state["jobs"].get(job_id)
-            if not job or job["arm"] != "D2" or job["status"] == "complete" or not receipt.get("run_id"):
+            if not job or job["status"] in _FINISHED_JOBS or not receipt.get("run_id"):
                 continue
             try:
                 result = recover(receipt, index, UsageMeter(path, state, job_id, job["wave"]))
@@ -429,76 +452,34 @@ def _run(root, cases, limits, runner, identity, wave, *, arms=ARMS, live_binding
     state["status"] = "running"
     state.pop("budget_stop", None)
     _write(path, state)
+    pending = []
     for index, case in enumerate(cases):
         if wave is not None and case["wave"] > wave:
             break
         ordered_arms = arms if index % 2 == 0 else arms[::-1]
         prompt = report_instruction(case)
-        for arm in ordered_arms:
-            job_id = f"{case['id']}/{arm}"
-            job = state["jobs"].get(job_id, {})
-            complete = job.get("status") in _FINISHED_JOBS
-            if not complete and wave is not None and case["wave"] < wave:
-                state["status"] = "awaiting_prior_wave"
-                _write(path, state)
-                return state
-            try:
-                snapshot = read_snapshot(root, case)
+        try:
+            snapshot = read_snapshot(root, case)
+            for arm in ordered_arms:
+                job_id = f"{case['id']}/{arm}"
+                job = state["jobs"].get(job_id)
                 if job and job["snapshot"] != snapshot["sha256"]:
                     raise ValueError(f"Resume snapshot changed for {job_id}")
-            except (OSError, ValueError, KeyError, TypeError):
-                state["status"] = "invalid_snapshot"
-                _write(path, state)
-                raise
-            if complete:
-                continue
-            job = state["jobs"].setdefault(job_id, {
-                "case": case["id"], "arm": arm, "wave": case["wave"], "snapshot": snapshot["sha256"],
-                "attempts": 0, "elapsed_seconds": 0,
-            })
-            meter = UsageMeter(path, state, job_id, case["wave"])
-            previous_receipts = len(state["usage"])
-            if budget_tokens is not None:
-                ceiling = state["disclosure"][case["id"]]["arms"][arm]["reservation_tokens"]
-                try:
-                    meter._admit_cell(ceiling)
-                except BudgetCapacity as exc:
-                    job.update(status="skipped-budget", budget_scope=str(exc), reservation_tokens=ceiling)
-                    _write(path, state)
+                if job and job["status"] in _FINISHED_JOBS:
                     continue
-            job["attempts"] += 1
-            job["status"] = "running"
-            _write(path, state)
-            started = time.monotonic()
-            try:
-                report = runner(arm, snapshot, prompt, meter)
-                if state["status"] in {"budget_stopped", "budget_breached"}:
-                    raise BudgetStop(state["status"])
-                receipts = state["usage"][previous_receipts:]
-                if not receipts or any("tokens" not in row for row in receipts):
-                    raise ValueError("Missing settled attempt usage")
-                result = report if isinstance(report, ArmResult) else ArmResult(report)
-                job.update(status="complete", **asdict(result))
-            except BudgetStop:
-                job["status"] = state["status"]
-                return state
-            except UnsettledUsage as exc:
-                if exc.result is not None:
-                    job.update(asdict(exc.result))
-                if state["status"] != "budget_breached":
-                    state["status"] = "unsettled"
-                job["status"] = state["status"]
-                return state
-            except Exception:
-                if state["status"] == "budget_breached":
-                    job["status"] = "budget_breached"
+                if wave is not None and case["wave"] < wave:
+                    state["status"] = "awaiting_prior_wave"
+                    _write(path, state)
                     return state
-                state["status"] = "failed"
-                job["status"] = "failed"
-                raise
-            finally:
-                job["elapsed_seconds"] += time.monotonic() - started
-                _write(path, state)
+                pending.append((case, arm, job_id, snapshot, prompt))
+        except (OSError, ValueError, KeyError, TypeError):
+            state["status"] = "invalid_snapshot"
+            _write(path, state)
+            raise
+
+    _dispatch_cells(path, state, pending, runner, concurrency)
+    if state["status"] != "running":
+        return state
     finished = all(
         state["jobs"].get(f"{case['id']}/{arm}", {}).get("status") in _FINISHED_JOBS
         for case in cases for arm in arms
@@ -507,6 +488,89 @@ def _run(root, cases, limits, runner, identity, wave, *, arms=ARMS, live_binding
     state["status"] = ("budget_limited" if skipped else "complete") if finished else "wave_complete"
     _write(path, state)
     return state
+
+
+
+def _execute_cell(path, state, job_id, snapshot, prompt, runner, meter, lock):
+    job = state["jobs"][job_id]
+    started = time.monotonic()
+    try:
+        report = runner(job["arm"], snapshot, prompt, meter)
+        result = report if isinstance(report, ArmResult) else ArmResult(report)
+        with lock:
+            receipts = [row for row in state["usage"] if row["job"] == job_id]
+            if not receipts or any("tokens" not in row for row in receipts):
+                raise ValueError("Missing settled attempt usage")
+            job.update(status="complete", **asdict(result))
+    except BudgetStop:
+        with lock:
+            job["status"] = state["status"]
+    except UnsettledUsage as exc:
+        with lock:
+            if exc.result is not None:
+                job.update(asdict(exc.result))
+            if state["status"] == "running":
+                state["status"] = "unsettled"
+            job["status"] = "unsettled"
+    except Exception:
+        with lock:
+            if state["status"] == "budget_breached":
+                job["status"] = "budget_breached"
+                return
+            state["status"] = "failed"
+            job["status"] = "failed"
+        raise
+    finally:
+        with lock:
+            job["elapsed_seconds"] += time.monotonic() - started
+            _write(path, state)
+
+
+def _dispatch_cells(path, state, pending, runner, concurrency):
+    lock = RLock()
+    active = {}
+    with ThreadPoolExecutor(max_workers=concurrency, thread_name_prefix="desk-ab") as workers:
+        while pending or active:
+            with lock:
+                busy_cases = set(active.values())
+                index = 0
+                while (state["status"] == "running" and len(active) < concurrency and index < len(pending)):
+                    case, arm, job_id, snapshot, prompt = pending[index]
+                    case_id = case["id"]
+                    if case_id in busy_cases:
+                        index += 1
+                        continue
+                    job = state["jobs"].setdefault(job_id, {
+                        "case": case_id, "arm": arm, "wave": case["wave"], "snapshot": snapshot["sha256"],
+                        "attempts": 0, "elapsed_seconds": 0,
+                    })
+                    meter = UsageMeter(path, state, job_id, case["wave"], lock=lock)
+                    if meter.batch_budgeted:
+                        ceiling = state["disclosure"][case_id]["arms"][arm]["reservation_tokens"]
+                        try:
+                            meter._admit_cell(ceiling)
+                        except BudgetCapacity as exc:
+                            # An in-flight cell can return capacity. Recheck after it
+                            # settles before recording a terminal budget skip.
+                            if active:
+                                break
+                            job.update(status="skipped-budget", budget_scope=str(exc), reservation_tokens=ceiling)
+                            _write(path, state)
+                            pending.pop(index)
+                            continue
+                    pending.pop(index)
+                    job["attempts"] += 1
+                    job["status"] = "running"
+                    _write(path, state)
+                    future = workers.submit(_execute_cell, path, state, job_id, snapshot, prompt, runner, meter, lock)
+                    active[future] = case_id
+                    busy_cases.add(case_id)
+            if not active:
+                break
+            completed, _ = wait(active, return_when=FIRST_COMPLETED)
+            for future in completed:
+                del active[future]
+                future.result()
 
 
 def _live_plan(cases, limits, arms):
@@ -558,14 +622,14 @@ def _apply_batch_ceilings(disclosure, cases, arms, classic_cutoffs):
 
 
 def _confirmed(root, cases, limits, wave, reservations, *, arms=ARMS, d1_worktree=None,
-               budget_tokens=None, classic_cutoffs=None):
+               budget_tokens=None, classic_cutoffs=None, concurrency=1, resume_source_baseline=None):
     # Never start an arm until coverage for both dates and every case is verified.
     for case in cases:
         snapshot = read_snapshot(root, case)
         if snapshot["evidence"].get("acquisition") != PACK_ACQUISITION:
             raise ValueError(f"{case['id']} requires public-market coverage from the expanded snapshot --online")
 
-    from .live import LiveExperiment
+    from .live import LiveExperiment, _runner_sources
 
     if "D1" in arms:
         from .legacy import verify_d1_worktree
@@ -575,9 +639,15 @@ def _confirmed(root, cases, limits, wave, reservations, *, arms=ARMS, d1_worktre
     caps = {str(number): limit for number, limit in limits.items()}
     with (root / "run.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        resume_sources = None
+        if resume_source_baseline is not None:
+            if not (root / "state.json").is_file():
+                raise ValueError("A resume source baseline requires an existing experiment ledger")
+            resume_sources = (_read(resume_source_baseline), _runner_sources())
         state = _run(root, cases, caps, live.run_arm, live.identity, wave, arms=arms,
-                     live_binding=live.binding, recover=live.recover_d2, disclose=live.disclose,
-                     budget_tokens=budget_tokens, classic_cutoffs=classic_cutoffs)
+                     live_binding=live.binding, recover=live.recover_arm, disclose=live.disclose,
+                     budget_tokens=budget_tokens, classic_cutoffs=classic_cutoffs, concurrency=concurrency,
+                     resume_sources=resume_sources)
         if wave == max(limits) and state["status"] in JUDGABLE_STATUSES:
             live.judge(cases, state, wave)
         return state
@@ -594,6 +664,10 @@ def main() -> None:
     parser.add_argument("--wave-limit", type=int, help="Replace the named wave's cap in this planning view")
     parser.add_argument("--budget-tokens", type=int,
                         help="Batch soft cap across waves and judges; only in-flight requests may overrun it")
+    parser.add_argument("--concurrency", type=int, choices=range(1, 4),
+                        help="Maximum concurrent cells, each on a different case")
+    parser.add_argument("--resume-source-baseline", type=Path,
+                        help="Previous source manifest for a verified evaluation-repair resume")
     parser.add_argument("--classic-history", type=Path,
                         help="JSON mapping Classic preset IDs to measured token totals for batch budgeting")
     parser.add_argument("--arms", nargs="+", help="Selected arms (S D1 D2 A A=), also comma-separated")
@@ -622,6 +696,10 @@ def main() -> None:
         if args.confirmed:
             if args.wave is None:
                 parser.error("--confirmed requires an explicit --wave")
+            if args.concurrency is not None:
+                batch_options["concurrency"] = args.concurrency
+            if args.resume_source_baseline is not None:
+                batch_options["resume_source_baseline"] = args.resume_source_baseline
             state = _confirmed(
                 run_path(args.run_id), cases, limits, args.wave, reservations, arms=arms, d1_worktree=args.d1_worktree,
                 **batch_options,
