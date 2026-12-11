@@ -1272,7 +1272,13 @@
     "tushareTokenDesc": "Çin A hisseleri, vadeli işlemler, fon ve makro veriler için kullanılır. Ayarlanmamışsa, mümkün olan yerlerde AKShare kullanılır.",
     "gildataTokenDesc": "İsteğe bağlı Gildata verileri: düzeltilmiş A hissesi günlük fiyatları, ham Hong Kong/endeks fiyatları, borsa dışı fonların net varlık değerleri ve Çin makroekonomi, duyuru ve araştırma araçları.",
     "reasoningEffortXhigh": "Çok yüksek",
-    "reasoningEffortReset": "Seçilen model {{level}} düzeyini desteklemiyor; sağlayıcı varsayılanına sıfırlandı."
+    "reasoningEffortReset": "Seçilen model {{level}} düzeyini desteklemiyor; sağlayıcı varsayılanına sıfırlandı.",
+    "timeDisplay": {
+      "title": "Saat gösterimi",
+      "description": "Gün içi çubuk saatleri borsanın saat dilimini taşır. Bunları kendi saat diliminizde veya borsa saatinde gösterin. Günlük çubuklar her zaman seans tarihini gösterir.",
+      "local": "Saat dilimim ({{zone}})",
+      "exchange": "Borsa saati"
+    }
   },
   "agent": {
     "reasoningStrength": "Akıl yürütme düzeyi",

@@ -1304,7 +1304,13 @@
     "authentication": "身份验证",
     "apiKey": "API 密钥",
     "tushareTokenDesc": "用于中国 A 股、期货、基金和宏观数据。没填的话会自动改用 AKShare 的免费数据。",
-    "gildataTokenDesc": "可选的海量数据：A 股复权日线、港股及指数原始行情、场外基金净值，以及中国宏观、公告和研报工具。"
+    "gildataTokenDesc": "可选的海量数据：A 股复权日线、港股及指数原始行情、场外基金净值，以及中国宏观、公告和研报工具。",
+    "timeDisplay": {
+      "title": "时间显示",
+      "description": "日内 K 线的时间带有交易所的时区。可以按你自己的时区显示，也可以按交易所时间显示。日线始终显示交易日日期。",
+      "local": "我的时区（{{zone}}）",
+      "exchange": "交易所时间"
+    }
   },
   "agent": {
     "reasoningStrength": "推理强度",

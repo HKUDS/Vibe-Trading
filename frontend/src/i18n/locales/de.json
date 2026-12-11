@@ -1310,7 +1310,13 @@
     "authentication": "Authentifizierung",
     "apiKey": "API-Schlüssel",
     "tushareTokenDesc": "Verwendet für China-A-Aktien, Futures, Fonds und Makrodaten. Falls nicht gesetzt, greift das Projekt auf AKShare zurück, sofern verfügbar.",
-    "gildataTokenDesc": "Optionale Gildata-Daten: bereinigte Tageskurse chinesischer A-Aktien, unbereinigte Hongkong- und Indexkurse, Nettoinventarwerte nicht börsengehandelter Fonds sowie chinesische Makro-, Mitteilungs- und Research-Tools."
+    "gildataTokenDesc": "Optionale Gildata-Daten: bereinigte Tageskurse chinesischer A-Aktien, unbereinigte Hongkong- und Indexkurse, Nettoinventarwerte nicht börsengehandelter Fonds sowie chinesische Makro-, Mitteilungs- und Research-Tools.",
+    "timeDisplay": {
+      "title": "Zeitanzeige",
+      "description": "Intraday-Balken tragen die Zeitzone ihrer Börse. Zeige sie in deiner eigenen Zeitzone oder in Börsenzeit an. Tagesbalken zeigen immer das Handelsdatum.",
+      "local": "Meine Zeitzone ({{zone}})",
+      "exchange": "Börsenzeit"
+    }
   },
   "agent": {
     "reasoningStrength": "Reasoning-Aufwand",

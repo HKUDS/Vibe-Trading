@@ -1310,7 +1310,13 @@
     "authentication": "Autenticação",
     "apiKey": "Chave de API",
     "tushareTokenDesc": "Usado para ações A da China, futuros, fundos e dados macro. Se não for definido, o projeto volta para o AKShare, quando disponível.",
-    "gildataTokenDesc": "Dados opcionais da Gildata: preços diários ajustados de ações A, preços brutos de Hong Kong e índices, valores patrimoniais de fundos não negociados em bolsa e ferramentas de macroeconomia, comunicados e pesquisa da China."
+    "gildataTokenDesc": "Dados opcionais da Gildata: preços diários ajustados de ações A, preços brutos de Hong Kong e índices, valores patrimoniais de fundos não negociados em bolsa e ferramentas de macroeconomia, comunicados e pesquisa da China.",
+    "timeDisplay": {
+      "title": "Exibição de horário",
+      "description": "Os horários das barras intradiárias incluem o fuso horário da bolsa. Mostre-os no seu próprio fuso ou no horário da bolsa. Barras diárias sempre mostram a data do pregão.",
+      "local": "Meu fuso horário ({{zone}})",
+      "exchange": "Horário da bolsa"
+    }
   },
   "agent": {
     "reasoningStrength": "Esforço de raciocínio",

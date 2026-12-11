@@ -1310,7 +1310,13 @@
     "authentication": "Authentication",
     "apiKey": "API key",
     "tushareTokenDesc": "Used for China A-share, futures, fund, and macro data. If unset, the project falls back to AKShare where available.",
-    "gildataTokenDesc": "Optional Gildata data: adjusted A-share daily bars, raw HK/index bars, OTC fund NAVs, and China macro, announcement and research tools."
+    "gildataTokenDesc": "Optional Gildata data: adjusted A-share daily bars, raw HK/index bars, OTC fund NAVs, and China macro, announcement and research tools.",
+    "timeDisplay": {
+      "title": "Time display",
+      "description": "Intraday bar times carry their exchange's time zone. Show them on your own clock or on the exchange's clock. Daily bars always show their session date.",
+      "local": "My time zone ({{zone}})",
+      "exchange": "Exchange time"
+    }
   },
   "agent": {
     "reasoningStrength": "Reasoning Effort",

@@ -1304,7 +1304,13 @@
     "authentication": "인증",
     "apiKey": "API 키",
     "tushareTokenDesc": "중국 A주·선물·펀드·거시 데이터에 사용됩니다. 설정하지 않으면 가능한 경우 AKShare로 대체됩니다.",
-    "gildataTokenDesc": "선택적 Gildata 데이터: A주 수정 일봉, 홍콩 주식·지수의 원시 시세, 장외 펀드 순자산가치, 중국 거시경제·공시·리서치 도구."
+    "gildataTokenDesc": "선택적 Gildata 데이터: A주 수정 일봉, 홍콩 주식·지수의 원시 시세, 장외 펀드 순자산가치, 중국 거시경제·공시·리서치 도구.",
+    "timeDisplay": {
+      "title": "시간 표시",
+      "description": "분봉 시간에는 거래소의 시간대가 포함됩니다. 내 시간대 또는 거래소 시간으로 표시할 수 있습니다. 일봉은 항상 거래일 날짜를 표시합니다.",
+      "local": "내 시간대({{zone}})",
+      "exchange": "거래소 시간"
+    }
   },
   "agent": {
     "reasoningStrength": "추론 강도",

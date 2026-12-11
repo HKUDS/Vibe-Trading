@@ -8,6 +8,8 @@ import { api, type RunListItem, type RunData, type EquityPoint } from "@/lib/api
 import { echarts, CHART_GROUP, connectCharts } from "@/lib/echarts";
 import { getChartTheme } from "@/lib/chart-theme";
 import { useThemeDark } from "@/lib/theme-store";
+import { escapeHtml } from "@/lib/escapeHtml";
+import { barInstant, compareBarTimes, formatBarTime, useBarTimeMode } from "@/lib/barTime";
 import { SkeletonChart, SkeletonMetrics } from "@/components/common/Skeleton";
 
 interface MetricDef {
@@ -119,6 +121,7 @@ interface EquityChartOverlayProps {
 function EquityChartOverlay({ leftCurve, rightCurve, leftLabel, rightLabel, rebase }: EquityChartOverlayProps) {
   const ref = useRef<HTMLDivElement>(null);
   const dark = useThemeDark();
+  const timeMode = useBarTimeMode();
 
   useEffect(() => {
     if (!ref.current) return;
@@ -129,22 +132,33 @@ function EquityChartOverlay({ leftCurve, rightCurve, leftLabel, rightLabel, reba
     chart.group = CHART_GROUP;
     connectCharts();
 
-    // Merge dates from both curves and sort
-    const dateSet = new Set<string>();
-    for (const p of leftCurve) dateSet.add(p.time);
-    for (const p of rightCurve) dateSet.add(p.time);
-    const dates = Array.from(dateSet).sort();
+    // Merge both curves on one axis. Intraday labels carry their offset, so
+    // two runs on different exchange clocks meet at the same instant; session
+    // dates match as written.
+    const timeKey = (time: string) => {
+      const instant = barInstant(time);
+      return instant === null ? time : String(instant);
+    };
+    const labelByKey = new Map<string, string>();
+    for (const p of [...leftCurve, ...rightCurve]) {
+      if (!labelByKey.has(timeKey(p.time))) labelByKey.set(timeKey(p.time), p.time);
+    }
+    const dateKeys = Array.from(labelByKey.keys()).sort((a, b) =>
+      compareBarTimes(labelByKey.get(a) ?? a, labelByKey.get(b) ?? b),
+    );
+    const dates = dateKeys.map((key) => labelByKey.get(key) ?? key);
+    const barLabel = (value: string) => formatBarTime(String(value), timeMode);
 
     // Build lookup maps, optionally rebased to an index of 100
     const leftBase = Number(leftCurve[0]?.equity) || 0;
     const rightBase = Number(rightCurve[0]?.equity) || 0;
     const scale = (raw: number, base: number) =>
       rebase && base > 0 ? Number(((raw / base) * 100).toFixed(2)) : raw;
-    const leftMap = new Map(leftCurve.map((p) => [p.time, scale(Number(p.equity), leftBase)]));
-    const rightMap = new Map(rightCurve.map((p) => [p.time, scale(Number(p.equity), rightBase)]));
+    const leftMap = new Map(leftCurve.map((p) => [timeKey(p.time), scale(Number(p.equity), leftBase)]));
+    const rightMap = new Map(rightCurve.map((p) => [timeKey(p.time), scale(Number(p.equity), rightBase)]));
 
-    const leftData = dates.map((d) => leftMap.get(d) ?? null);
-    const rightData = dates.map((d) => rightMap.get(d) ?? null);
+    const leftData = dateKeys.map((d) => leftMap.get(d) ?? null);
+    const rightData = dateKeys.map((d) => rightMap.get(d) ?? null);
 
     const PRIMARY_COLOR = getComputedStyle(document.documentElement).getPropertyValue("--chart-compare-a").trim() || "#3b82f6";
     const SECONDARY_COLOR = getComputedStyle(document.documentElement).getPropertyValue("--chart-compare-b").trim() || "#f59e0b";
@@ -160,7 +174,7 @@ function EquityChartOverlay({ leftCurve, rightCurve, leftLabel, rightLabel, reba
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         formatter: (params: any) => {
           if (!Array.isArray(params) || !params.length) return "";
-          let html = `<b>${params[0].axisValue}</b>`;
+          let html = `<b>${escapeHtml(barLabel(params[0].axisValue))}</b>`;
           for (const p of params) {
             if (p.value == null) continue;
             const value = rebase ? Number(p.value).toFixed(2) : Number(p.value).toLocaleString();
@@ -180,7 +194,8 @@ function EquityChartOverlay({ leftCurve, rightCurve, leftLabel, rightLabel, reba
         type: "category",
         data: dates,
         axisLine: { lineStyle: { color: t.axisColor } },
-        axisLabel: { color: t.textColor, fontSize: 10 },
+        axisLabel: { color: t.textColor, fontSize: 10, formatter: barLabel },
+        axisPointer: { label: { formatter: (p: { value: string }) => barLabel(p.value) } },
       },
       yAxis: {
         type: "value",
@@ -224,7 +239,7 @@ function EquityChartOverlay({ leftCurve, rightCurve, leftLabel, rightLabel, reba
       if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
       chart.dispose();
     };
-  }, [leftCurve, rightCurve, leftLabel, rightLabel, rebase, dark]);
+  }, [leftCurve, rightCurve, leftLabel, rightLabel, rebase, dark, timeMode]);
 
   if (leftCurve.length === 0 && rightCurve.length === 0) return null;
 

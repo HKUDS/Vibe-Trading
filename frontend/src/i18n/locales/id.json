@@ -1310,7 +1310,13 @@
     "authentication": "Autentikasi",
     "apiKey": "API key",
     "tushareTokenDesc": "Digunakan untuk data A-share China, futures, fund, dan makro. Jika tidak diatur, proyek akan menggunakan AKShare sebagai fallback jika tersedia.",
-    "gildataTokenDesc": "Data Gildata opsional: harga harian saham A yang disesuaikan, harga mentah saham Hong Kong/indeks, NAB reksa dana di luar bursa, serta alat makroekonomi, pengumuman, dan riset Tiongkok."
+    "gildataTokenDesc": "Data Gildata opsional: harga harian saham A yang disesuaikan, harga mentah saham Hong Kong/indeks, NAB reksa dana di luar bursa, serta alat makroekonomi, pengumuman, dan riset Tiongkok.",
+    "timeDisplay": {
+      "title": "Tampilan waktu",
+      "description": "Waktu bar intrahari menyertakan zona waktu bursanya. Tampilkan dalam zona waktu Anda sendiri atau waktu bursa. Bar harian selalu menampilkan tanggal sesi.",
+      "local": "Zona waktu saya ({{zone}})",
+      "exchange": "Waktu bursa"
+    }
   },
   "agent": {
     "reasoningStrength": "Tingkat Reasoning",
