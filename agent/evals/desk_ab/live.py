@@ -342,7 +342,7 @@ def _grounding(snapshot):
     return {symbol: sorted(rows, key=lambda row: row["trade_date"]) for symbol, rows in grounding.items()}
 
 
-def _runner_binding(cases, d1_worktree):
+def _runner_sources():
     agent = Path(__file__).resolve().parents[2]
     directories = (
         "evals/desk_ab", "evals/grounding", "src/agent", "src/config", "src/desk", "src/kernel",
@@ -352,7 +352,11 @@ def _runner_binding(cases, d1_worktree):
         p for path in directories
         for p in (agent / path).rglob("*") if p.is_file() and p.suffix in {".py", ".yaml", ".yml"}
     )
-    contents = {str(p.relative_to(agent)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sources}
+    return {str(p.relative_to(agent)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sources}
+
+
+def _runner_binding(cases, d1_worktree):
+    agent = Path(__file__).resolve().parents[2]
     definitions = {}
     for case in cases:
         document = load_definition_document(f"builtin/{case['preset']}")
@@ -363,7 +367,7 @@ def _runner_binding(cases, d1_worktree):
     archive = subprocess.check_output(
         ["git", "-C", str(d1_worktree), "rev-parse", "HEAD"], text=True,
     ).strip() if d1_worktree else None
-    return {"head": head, "source_sha256": _digest(contents), "d1_head": archive, "definitions": definitions}
+    return {"head": head, "source_sha256": _digest(_runner_sources()), "d1_head": archive, "definitions": definitions}
 
 
 def _case_playbook(case):
@@ -602,7 +606,8 @@ class LiveExperiment:
             raise ValueError(f"Unknown experiment arm: {arm}")
 
         playbook, allocation = _case_playbook(case)
-        playbook = replace(playbook, goal=f"{prompt}\n\nDesk objective:\n{playbook.goal}")
+        playbook = replace(playbook, goal=f"{prompt}\n\nDesk objective:\n{playbook.goal}",
+                           final_report_instruction=prompt)
         profile = DEFAULT_BUDGET_PROFILE
         maximum = meter.ceiling or self.reservations[arm]
         if desk_token_cap is not None:
@@ -639,6 +644,35 @@ class LiveExperiment:
         except BaseException:
             cancel_desk_run(run_id)
             raise
+
+    def recover_arm(self, receipt: dict, reservation: int, meter: UsageMeter) -> ArmResult:
+        """Recover the bound job from its original report and usage artifacts.
+
+        Args:
+            receipt: Persisted cell reservation and run ID.
+            reservation: Reservation index in the experiment ledger.
+            meter: Ledger scoped to the original cell.
+
+        Returns:
+            Original result with reconciled provider accounting.
+
+        Raises:
+            UnsettledUsage: If the persisted artifacts cannot settle the cell.
+        """
+        arm = receipt["job"].rsplit("/", 1)[-1]
+        if arm == "D2":
+            return self.recover_d2(receipt, reservation, meter)
+        if arm == "D1":
+            from .legacy import _recover_d1
+
+            return _recover_d1(self, receipt, reservation, meter)
+        if arm == "S":
+            return self._recover_classic(receipt, reservation, meter)
+        if arm in {"A", "A="}:
+            from .single import _recover_single
+
+            return _recover_single(self, receipt, reservation, meter)
+        raise ValueError(f"Unknown arm for recovery: {arm}")
 
     def recover_d2(self, receipt: dict, reservation: int, meter: UsageMeter) -> ArmResult:
         """Resume accounting and report recovery for an already bound D2 run.
@@ -753,21 +787,45 @@ class LiveExperiment:
         except BaseException:
             self.classic.cancel_run(run.id)
             raise
-        expected = result.total_input_tokens + result.total_output_tokens
-        incomplete = result.token_source not in {None, "provider"} or any(
-            (task.error or "").startswith(_LAYER_DEADLINE_ERROR) for task in result.tasks
-        )
         try:
-            account.finish(expected=expected, incomplete=incomplete, allow_empty=result.token_source is None)
+            account.finish(expected=result.total_input_tokens + result.total_output_tokens,
+                           incomplete=self._classic_incomplete(result), allow_empty=result.token_source is None)
         except ValueError as exc:
             raise UnsettledUsage("Classic run has incomplete final provider usage") from exc
+        return self._classic_outcome(result, launched_at=launched_at)
+
+    def _classic_incomplete(self, run):
+        return run.token_source not in {None, "provider"} or any(
+            (task.error or "").startswith(_LAYER_DEADLINE_ERROR) for task in run.tasks
+        )
+
+    def _recover_classic(self, receipt, reservation, meter):
+        run_id = receipt["run_id"]
+        run = self.store.load_run(run_id)
+        if not run or run.status not in _TERMINAL or not run.completed_at:
+            raise UnsettledUsage(f"Classic run {run_id} has no persisted terminal state")
+        outcome = self._classic_outcome(run)
+        if "tokens" in receipt:
+            return outcome
+        observation = receipt.get("observed", {})
+        usage = observation.get("llm_usage", {})
+        known = (run.total_input_tokens, run.total_output_tokens, run.cache_read_tokens, run.cache_creation_tokens)
+        if ((run.provider, run.model) != tuple(self.identity[:2]) or self._classic_incomplete(run)
+                or observation.get("usage_unknown") is not False or observation.get("currency") != self.identity[2]
+                or tuple(usage.get(field) for field in _COUNTS) != known
+                or usage.get("request_counts", {}).get("unknown") != 0):
+            raise UnsettledUsage(f"Classic run {run_id} has incomplete final usage", result=outcome)
+        meter.settle(reservation, usage, paid=str(_charge(usage, self.rates)), currency=self.identity[2])
+        return outcome
+
+    def _classic_outcome(self, result, *, launched_at=None):
         status = "partial" if result.report_is_partial else "complete"
         if result.status in {RunStatus.failed, RunStatus.cancelled} or not result.final_report:
             status = "failed"
-        events = list(self.store.read_events(run.id))
+        events = list(self.store.read_events(result.id))
         attempts = [event for event in events if event.type == "worker_started"]
         started = next((event.timestamp for event in events if event.type == "run_started"), None)
-        cold_start = max(0, _time(started).timestamp() - launched_at) if started else None
+        cold_start = max(0, _time(started).timestamp() - launched_at) if started and launched_at is not None else None
         seconds = max(0, (_time(result.completed_at) - _time(started)).total_seconds()) if started else None
         return ArmResult(result.final_report or "", status, subagents=len({event.task_id for event in attempts}),
                          worker_attempts=len(attempts), cold_start_seconds=cold_start, run_seconds=seconds)

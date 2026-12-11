@@ -18,6 +18,8 @@ default_model_budgets:
 model_budgets:
   custom:
     deepseek-v4-1-flash-261017:
+      # A growing review prompt in r3 used 1,038 more input tokens than estimated.
+      input_reservation_margin: 0.10
       role: {output_tokens: 15842}
       # FIX-R6 L08 (8ec09799): the report call stopped at 16,000 output tokens,
       # 15,536 of them reasoning. Doubled; the endpoint's own output limit is unverified.

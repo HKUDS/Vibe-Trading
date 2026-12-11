@@ -18,6 +18,7 @@ from src.desk.lead_compute import ComputeTool
 from src.desk.lead_budget import DeskModel, RunAccounting
 from src.desk.markdown import render_markdown, verify_markdown
 from src.desk.nodes import COMPUTE_TOOL_NAME, _RESEARCH_MODULES
+from src.kernel.contracts import PARTIAL_FINISH_REASONS
 from src.product.identity.ledger import agent_authored_request
 from src.product.resources.memory import WorkspaceMemory
 from src.swarm.node import NodeStop
@@ -28,7 +29,7 @@ from src.tools.redaction import redact_text
 from .accounting import _desk_usage
 from .live import _desk_limits, _desk_tool_surface, _observe_desk_usage
 from .run_arms import ArmResult, UnsettledUsage
-from .snapshot import _json, _write
+from .snapshot import _json, _read, _write
 
 
 def run_single(root, playbook, budget, frozen, snapshot, policy, meter, *,
@@ -70,9 +71,8 @@ def run_single(root, playbook, budget, frozen, snapshot, policy, meter, *,
     limit = Allocation(tokens=accounting.research_tokens, requests=budget.profile.run.requests)
     if not paired:
         limit = _limit(limit, Allocation(tokens=budget.profile.report.tokens))
-    output = config["model_budgets"].get(snapshot.provider, {}).get(snapshot.model, {}).get(
-        "report", {},
-    ).get("output_tokens", config["default_model_budgets"]["report"]["output_tokens"])
+    model_budget = config["model_budgets"].get(snapshot.provider, {}).get(snapshot.model, {})
+    output = model_budget.get("report", {}).get("output_tokens", config["default_model_budgets"]["report"]["output_tokens"])
 
     report_instructions = (
         f"Write a final Markdown report in {playbook.language}, with sections "
@@ -84,7 +84,8 @@ def run_single(root, playbook, budget, frozen, snapshot, policy, meter, *,
         evidence_label=lambda call_id: capture.evidence_id_for_call("lead", call_id),
         present=lambda messages: capture.request_presentation("lead", messages),
         accept_presentation=lambda fields: capture.record_presentation("lead", fields),
-        final_instructions=report_instructions,
+        final_instructions=f"{report_instructions}\n{playbook.final_report_instruction}",
+        input_reservation_margin=model_budget.get("input_reservation_margin", 0),
     )
     if paired:
         base, _, names, skills = _desk_tool_surface(playbook, frozen.tools, policy)
@@ -137,10 +138,6 @@ def run_single(root, playbook, budget, frozen, snapshot, policy, meter, *,
     finally:
         accounting.close()
     cold_start, elapsed = ready - started, monotonic() - ready
-    usage = _desk_usage(accounting.usage(), identity)
-    complete, _ = _observe_desk_usage(
-        meter, reservation, usage, rates, identity[2], run_id=directory.name, final=True,
-    )
     report = str(result.get("content") or "").strip()
     if not report or stop.is_set():
         outcome = ArmResult("", "failed", subagents=0, worker_attempts=0,
@@ -152,10 +149,36 @@ def run_single(root, playbook, budget, frozen, snapshot, policy, meter, *,
         )
         labels = {key: words["en"] for key, words in config["report_labels"].items()}
         status = "partial" if (
-            model.used_report_reserve or result.get("status") != "success" or result.get("degraded")
+            model.used_report_reserve or model.finish_reason in PARTIAL_FINISH_REASONS
+            or result.get("status") != "success" or result.get("degraded")
         ) else "complete"
         outcome = ArmResult(render_markdown(checked, labels=labels, chinese=False), status, checked.unverified_count,
                             0, 0, cold_start, elapsed, checked.proposed_count, checked.derived_count)
+    _write(directory / "result.json", asdict(outcome))
+    usage = _desk_usage(accounting.usage(), identity)
+    complete, _ = _observe_desk_usage(
+        meter, reservation, usage, rates, identity[2], run_id=directory.name, final=True,
+    )
     if not complete:
         raise UnsettledUsage("Solo Desk run has incomplete final provider usage", result=outcome)
+    return outcome
+
+
+def _recover_single(live, receipt, reservation, meter):
+    run_id = receipt["run_id"]
+    if not run_id.startswith("a-") or Path(run_id).name != run_id:
+        raise ValueError("Invalid solo Desk run ID")
+    directory = live.root / run_id
+    try:
+        outcome = ArmResult(**_read(directory / "result.json"))
+        prior = receipt.get("observed", {}).get("llm_usage")
+        usage = _desk_usage(_read(directory / "lead-usage.json"), live.identity, prior)
+    except (OSError, TypeError, ValueError, KeyError) as exc:
+        raise UnsettledUsage(f"Solo Desk run {run_id} has no valid terminal artifacts") from exc
+    complete, _ = _observe_desk_usage(
+        meter, reservation, usage, live.rates, live.identity[2], run_id=run_id, final=True,
+        settled="tokens" in receipt,
+    )
+    if not complete:
+        raise UnsettledUsage(f"Solo Desk run {run_id} has incomplete final usage", result=outcome)
     return outcome

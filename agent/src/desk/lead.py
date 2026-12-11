@@ -224,7 +224,7 @@ def start_desk_run(
                          if value is not None)
     account = RunAccounting(
         budget, ceiling, report_tokens=report_tokens, lead_tokens=int(actual_ceiling * lead_fraction),
-        coordination_tokens=min(report_tokens or 0, lead_config["coordination_reserve_tokens"])
+        coordination_tokens=min(int(actual_ceiling * lead_fraction), lead_config["coordination_reserve_tokens"])
         if any(step.required for step in steps.values()) else 0,
     )
     store = _store()
@@ -561,9 +561,10 @@ class _LeadRun:
         is_lead = owner == "lead"
         kind = "report" if is_lead else "role"
         output = self.config["default_model_budgets"][kind]["output_tokens"]
-        output = self.config.get("model_budgets", {}).get(self.snapshot.provider, {}).get(
+        model_budget = self.config.get("model_budgets", {}).get(self.snapshot.provider, {}).get(
             self.snapshot.model, {},
-        ).get(kind, {}).get("output_tokens", output)
+        )
+        output = model_budget.get(kind, {}).get("output_tokens", output)
         model = DeskModel(
             self.registry.policy, self.snapshot, self.account, owner, limit, output, stop,
             lambda usage: self._record_usage(owner, usage),
@@ -575,9 +576,11 @@ class _LeadRun:
                 f"{', '.join(self.playbook.report_sections)}. Decision headings: "
                 f"{', '.join(self.playbook.decision_sections) or 'none'}. {_EVIDENCE_GUIDE} "
                 "Write a concise report focused on the conclusion, strongest evidence and explicit gaps. "
-                "Use only the available research below, and state evidence gaps and incomplete work."
+                "Use only the available research below, and state evidence gaps and incomplete work.\n"
+                f"{self.playbook.final_report_instruction}"
             ) if is_lead else None,
             step_tokens=step_tokens, required_steps=self._coordination_steps if is_lead else None,
+            input_reservation_margin=model_budget.get("input_reservation_margin", 0),
         )
         registry = capture_registry(
             self.registry, work, names, owner=owner, capture=self.capture, frozen=self.frozen,
@@ -669,6 +672,9 @@ class _LeadRun:
         with self.lock:
             if self.coordination_ready and not set(ids) <= set(self.coordination_ready):
                 raise ValueError("The coordination turn can only delegate ready, incomplete required steps")
+            if self.coordination_ready and not groups:
+                # The compiled handoff controls blindness during restricted coordination.
+                blind = False
             previous = dict(self.attempts)
         required = {
             key for key, step in self.steps.items() if step.required and previous.get(key, {}).get("status") != "complete"

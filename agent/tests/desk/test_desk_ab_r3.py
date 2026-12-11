@@ -11,34 +11,35 @@ from evals.desk_ab import live, single
 from evals.desk_ab.accounting import _desk_usage
 from evals.desk_ab.binding import provider_binding
 from evals.desk_ab.gate import evaluate
+from evals.desk_ab.judge_pack import score_reports
 from evals.desk_ab.recompute import _required_steps, coverage, report_instruction
 from evals.desk_ab.run_arms import ARM_CHOICES, UsageMeter, UnsettledUsage, run_wave
-from evals.desk_ab.snapshot import _read, _write, freeze, read_snapshot
+from evals.desk_ab.snapshot import _read, _write, freeze, load_plan, read_snapshot
 from src.config.accessor import reset_env_config
-from src.desk import lead
+from src.desk import lead, lead_budget
 from src.desk.contracts import DEFAULT_BUDGET_PROFILE
 from src.desk.lead_budget import DeskModel, RunAccounting, RunBudget
 from src.kernel.contracts import LLMResponse
 from src.swarm.models import RunStatus, SwarmRun
 
-from .test_desk_ab import _sample_filing
+from .test_desk_ab import _blind_scores, _fixture_evidence, _sample_filing
 from .test_desk_ab import expanded_equity as expanded_equity
 from .test_desk_ab import experiment as experiment
 from .test_desk_ab_r5 import _provider
 
 
-@pytest.mark.parametrize("valid", [False, True])
-def test_shared_coverage_requires_prose_and_a_verified_section_local_citation(experiment, valid):
+@pytest.mark.parametrize("words", [99, 100])
+def test_shared_coverage_requires_at_least_200_character_equivalents(experiment, words):
     root, cases = experiment
     case = next(case for case in cases if case["family"] == "investment_committee")
     snapshot = read_snapshot(root, case)
     first, second, *rest = [step.step_id for step in _required_steps(case)]
     key, fact = next(iter(snapshot["evidence"]["facts"].items()))
-    number = fact["value"] if valid else "999999"
-    link = f"[{number} {fact['unit']}](#frozen-{key})"
+    link = f"[{fact['value']} {fact['unit']}](#frozen-{key})"
+    prose = " ".join(["research"] * words)
     report = f"""## {first}
 
-The closing price anchors the review {link}.
+{prose} {link}.
 
 ## {second}
 
@@ -50,10 +51,12 @@ This reference is outside the required sections {link}.
 """
     for step in rest:
         report += f"\n## {step}\n\nThis fenced quotation is excluded.\n\n```md\n{link}\n```\n"
-    assert coverage(report, snapshot) == {"covered": int(valid), "total": len(rest) + 2}
+    assert coverage(report, snapshot) == {"covered": int(words == 100), "total": len(rest) + 2}
     assert f"## {first}" in report_instruction(case)
+    assert "at least 100 English words or 200 Chinese characters" in report_instruction(case)
 
     def runner(arm, _, prompt, meter):
+        assert prompt == report_instruction(case)
         index = meter.reserve(10)
         meter.settle(index, {"provider": "fixture", "model": "model", "input_tokens": 1,
                              "output_tokens": 2, "total_tokens": 3}, paid="0", currency="USD")
@@ -65,6 +68,33 @@ This reference is outside the required sections {link}.
     rows = result["cases"][case["id"]]
     assert all(row["coverage"] == coverage(report, snapshot) for row in rows.values())
     assert rows["D2"]["outcome"] == "partial" and rows["A="]["outcome"] == "complete"
+
+
+def test_saved_failed_classic_report_is_a_blind_anchor_only(experiment):
+    root, cases = experiment
+    case = next(case for case in cases if case["family"] == "investment_committee")
+    case_id = case["id"]
+    primary = f"{case_id}/D2"
+    anchor = f"{case_id}/anchor:S"
+
+    def runner(arm, _, prompt, meter):
+        index = meter.reserve(10)
+        meter.settle(index, {"provider": "fixture", "model": "model", "input_tokens": 1,
+                             "output_tokens": 2, "total_tokens": 3}, paid="0", currency="USD")
+        return live.ArmResult("", "failed")
+
+    state = run_wave(root, [case], {case["wave"]: 100}, runner, provider="fixture", model="model", arms=("D2",))
+    state["judge_anchors"] = {
+        anchor: {**state["jobs"][primary], "arm": "S", "report": "Saved Classic Swarm findings.", "source": "archive"},
+    }
+    packets, key, scores = _blind_scores(root, [case], state)
+    assert all(list(mapping.values()) == [anchor] for mapping in key["mappings"].values())
+    assert all("anchor:S" not in json.dumps(packet) and "Swarm" not in json.dumps(packet) for packet in packets.values())
+    assert score_reports(key, scores, state) == {anchor: 8.5, primary: 0}
+    assert set(state["jobs"]) == {primary} and state["judge_anchors"][anchor]["outcome"] == "failed"
+    state["judge_anchors"][anchor]["report"] += " Changed."
+    with pytest.raises(ValueError, match="bound to this state"):
+        score_reports(key, scores, state)
 
 
 def test_route_binding_ignores_credentials_even_in_encoded_path_segments():
@@ -88,6 +118,58 @@ def desk_live(tmp_path, monkeypatch):
     monkeypatch.setattr(live, "_prices", lambda *args: ("USD", {"input": "2", "cache_read": "1", "output": "3"}))
     yield live.LiveExperiment(tmp_path, dict.fromkeys(ARM_CHOICES, 100_000))
     reset_env_config()
+
+
+@pytest.mark.parametrize("arm", ["D2", "A", "A="])
+def test_budgeted_final_turn_keeps_shared_protocol_and_space_to_write(desk_live, monkeypatch, arm):
+    cases, _ = load_plan()
+    case = next(case for case in cases if case["family"] == "investment_committee")
+    root = desk_live.root
+    freeze(root, case, _fixture_evidence)
+    compile_case = live._case_playbook
+
+    def one_report_slot(case):
+        playbook, allocation = compile_case(case)
+        return playbook, replace(allocation, requests=1)
+
+    format_evidence = lead_budget.evidence_messages
+
+    def simulate_long_history(messages, label):
+        current = format_evidence(messages, label)
+        return [*current, {"role": "assistant", "content": ""},
+                {"role": "tool", "content": "Older filing page. " * 12_000, "tool_call_id": "old"},
+                {"role": "tool", "content": "The newest observation.", "tool_call_id": "latest"}]
+
+    class Provider:
+        def __init__(self, *, snapshot, **kwargs):
+            assert snapshot.options.langchain_max_tokens >= 16_000
+
+        def chat(self, messages, *, tools, **kwargs):
+            assert tools is None
+            assert report_instruction(case) in messages[0]["content"]
+            by_call = {m["tool_call_id"]: m["content"] for m in messages if m["role"] == "tool"}
+            assert "omitted to preserve report output" in by_call["old"]
+            assert by_call["latest"] == "The newest observation."
+            return LLMResponse(content="A report from the protected request.", usage_metadata={
+                "input_tokens": 13, "output_tokens": 7, "total_tokens": 20,
+            })
+
+        def close(self):
+            pass
+
+    def model(*args, **kwargs):
+        return DeskModel(*args, provider=Provider, **kwargs)
+
+    monkeypatch.setattr(live, "_case_playbook", one_report_slot)
+    monkeypatch.setattr(lead_budget, "evidence_messages", simulate_long_history)
+    monkeypatch.setattr(lead, "DeskModel", model)
+    monkeypatch.setattr(single, "DeskModel", model)
+    state = run_wave(root, [case], {case["wave"]: 100_000}, desk_live.run_arm, arms=(arm,),
+                     provider=desk_live.identity[0], model=desk_live.identity[1])
+    job = state["jobs"][f"{case['id']}/{arm}"]
+    assert "A report from the protected request." in job["report"]
+    assert job["outcome"] == "partial"
+    assert state["usage"][0]["tokens"] == 20
 
 
 @pytest.mark.parametrize("arm", ["D2", "A", "A="])

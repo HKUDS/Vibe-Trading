@@ -80,6 +80,7 @@ class Playbook:
         report_sections: Ordered headings for the final report.
         language: Requested output language.
         decision_sections: Exact report section headings declared as decisions.
+        final_report_instruction: Caller-supplied requirements for the final report.
     """
 
     definition_id: str
@@ -90,6 +91,7 @@ class Playbook:
     report_sections: tuple[str, ...]
     language: str
     decision_sections: tuple[str, ...] = ()
+    final_report_instruction: str = ""
 
 
 def _variables(definition: DeskDefinition, user_vars: dict[str, str]) -> dict[str, str]:

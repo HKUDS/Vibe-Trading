@@ -82,7 +82,14 @@ def _failed(job):
 
 
 def _judged_jobs(state):
-    return {job_id: job for job_id, job in state["jobs"].items() if job.get("status") != "skipped-budget"}
+    return {
+        **{job_id: job for job_id, job in state["jobs"].items() if job.get("status") != "skipped-budget"},
+        **state.get("judge_anchors", {}),
+    }
+
+
+def _needs_grade(job_id, job, state):
+    return job_id in state.get("judge_anchors", {}) or not _failed(job)
 
 
 def _blind(text, presets):
@@ -99,7 +106,10 @@ def _blind(text, presets):
 
 def _report_binding(state):
     # Judge receipts are appended after the reports have been blinded.
-    return _digest({"plan": state["plan"], "jobs": state["jobs"]})
+    binding = {"plan": state["plan"], "jobs": state["jobs"]}
+    if "judge_anchors" in state:
+        binding["judge_anchors"] = state["judge_anchors"]
+    return _digest(binding)
 
 
 def build_packets(root, cases, state, *, rng=None):
@@ -108,7 +118,7 @@ def build_packets(root, cases, state, *, rng=None):
     Args:
         root: Directory of verified frozen snapshots.
         cases: Preregistered cases in schedule order.
-        state: Completed state from the runner.
+        state: Completed state from the runner, optionally with archived judge anchors.
         rng: Optional injected test random generator.
     Returns:
         Two judge packets keyed by judge ID, and the private unblinding record.
@@ -120,18 +130,26 @@ def build_packets(root, cases, state, *, rng=None):
     rng = rng if rng is not None else random.SystemRandom()
     presets = {case["preset"] for case in cases}
     snapshots = {case["id"]: read_snapshot(root, case) for case in cases}
+    anchors = state.get("judge_anchors", {})
+    for job_id, anchor in anchors.items():
+        case_id, prefix, _ = job_id.partition("/anchor:")
+        if (not prefix or case_id not in snapshots or job_id in state["jobs"]
+                or anchor.get("snapshot") != snapshots[case_id]["sha256"] or not anchor["report"].strip()):
+            raise ValueError(f"Invalid archived judge anchor: {job_id}")
     packets, mappings = {}, {}
     for judge in JUDGES:
         pairs, mapping = [], {}
         for case in cases:
             snapshot = snapshots[case["id"]]
             reports = []
-            for arm in state.get("arms", ARMS):
-                job_id = f"{case['id']}/{arm}"
-                job = state["jobs"].get(job_id, {})
+            case_jobs = {f"{case['id']}/{arm}": state["jobs"].get(f"{case['id']}/{arm}", {})
+                         for arm in state.get("arms", ARMS)}
+            case_jobs.update((job_id, job) for job_id, job in anchors.items()
+                             if job_id.startswith(f"{case['id']}/anchor:"))
+            for job_id, job in case_jobs.items():
                 if job.get("status") not in {"complete", "skipped-budget"} or job.get("snapshot") != snapshot["sha256"]:
                     raise ValueError(f"Missing or unbound report for {job_id}")
-                if job["status"] == "skipped-budget" or _failed(job):
+                if job["status"] == "skipped-budget" or not _needs_grade(job_id, job, state):
                     continue
                 identifier = f"r{rng.getrandbits(128):032x}"
                 if identifier in mapping:
@@ -196,7 +214,7 @@ def score_reports(key: dict, scores: dict, state: dict) -> dict:
     if key["state"] != _report_binding(state) or set(scores) != set(JUDGES) or set(key["mappings"]) != set(JUDGES):
         raise ValueError("Two complete judge responses bound to this state are required")
     jobs = _judged_jobs(state)
-    result = {job_id: [] for job_id, job in jobs.items() if not _failed(job)}
+    result = {job_id: [] for job_id, job in jobs.items() if _needs_grade(job_id, job, state)}
     for judge in JUDGES:
         mapping = key["mappings"][judge]
         if sorted(mapping.values()) != sorted(result):

@@ -20,6 +20,7 @@ from src.desk.frozen import _at
 from src.desk.lead_budget import DeskModel, RunAccounting
 from src.desk.playbook import Playbook, PlaybookStep, compile_playbook
 from src.kernel.contracts import LLMResponse, ToolCallRequest
+from src.product.tool_policy import ToolPolicy
 from src.providers.settings import ModelOptions, ProviderConfig
 from src.swarm.models import RunStatus
 from src.swarm.store import SwarmStore
@@ -109,6 +110,76 @@ def _await_finish(store, run_id):
 
 def _tool_message(messages):
     return next((message["content"] for message in reversed(messages) if message["role"] == "tool"), None)
+
+
+def test_required_coordination_preserves_opening_answers_for_nonblind_followup(sandbox, monkeypatch):
+    monkeypatch.setenv("VIBE_TRADING_DESK_REPORT_RESERVE_TOKENS", "6500")
+
+    def script(messages, tools):
+        if not messages[0]["content"].startswith("You are the lead"):
+            if '"shared_evidence": []' in messages[-1]["content"]:
+                return _answer("Opening answer.")
+            assert "earlier_steps" in messages[-1]["content"]
+            return _answer("Follow-up answer.")
+        if not _tool_message(messages):
+            return replace(_call("delegate", steps=["opening"], blind=True), usage_metadata={
+                "input_tokens": 1_000, "output_tokens": 15_000, "total_tokens": 16_000,
+            })
+        batch = json.loads(_tool_message(messages).splitlines()[-1])
+        if tools:
+            assert [tool["function"]["name"] for tool in tools] == ["delegate"]
+            assert batch["results"][0]["step_id"] == "opening"
+            return _call("delegate", steps=["followup"], blind=True,
+                         shared_evidence=[batch["results"][0]["answer_id"]])
+        assert batch["results"][0]["step_id"] == "followup"
+        assert "Use the common final-report protocol." in messages[0]["content"]
+        return _answer("The follow-up used the opening answer.")
+
+    _provider(monkeypatch, script)
+    playbook = replace(
+        _playbook(_step("opening", blind="opening"), _step("followup", after=("opening",))),
+        final_report_instruction="Use the common final-report protocol.",
+    )
+    run_id = lead.start_desk_run(playbook, as_of=None, budget=lead.RunBudget(actual_token_limit=100_000))
+    view = _await_finish(sandbox, run_id)
+    assert view.missing_steps == ()
+    assert [step["blind"] for step in view.subtasks] == [True, False]
+    assert "follow-up" in view.report_markdown
+
+
+@pytest.mark.parametrize("receipt_output, stopped", [(15_616, False), (15_843, True)])
+def test_provider_input_buffer_covers_observed_review_drift_without_raising_output_cap(
+    sandbox, monkeypatch, receipt_output, stopped,
+):
+    from src.desk import lead_budget
+
+    monkeypatch.setattr(lead_budget, "estimate_tokens", lambda _: 18_967)
+    account = RunAccounting(lead.RunBudget(), ceiling=600_000)
+    account.reserve_steps(("review",), remaining=1, factor=1, minimum=1)
+    provider = lead.resolve_config()
+
+    class Client:
+        def __init__(self, *, snapshot, **_):
+            assert snapshot.options.langchain_max_tokens == 15_842
+
+        def chat(self, messages, **kwargs):
+            return LLMResponse(content="Review findings.", usage_metadata={
+                "input_tokens": 20_005, "output_tokens": receipt_output, "total_tokens": 20_005 + receipt_output,
+            })
+
+        def close(self):
+            pass
+
+    policy = ToolPolicy.from_config(lead.get_env_config())
+    model = DeskModel(
+        policy, provider, account, "review", Allocation(), 15_842, lead.NodeStop(Event(), 30),
+        lambda _: None, evidence_label=lambda _: None, input_reservation_margin=0.10, provider=Client,
+    )
+    model.stream_chat([{"role": "user", "content": "Complete the review."}])
+    receipt, = account.usage()["request_ledger"].values()
+    assert receipt["estimated_input"] == 20_864
+    assert receipt["charged_tokens"] == 20_005 + receipt_output
+    assert (account.phase() == "stopped") is stopped
 
 
 def test_parallel_blind_batch_capture_ledger_verification_and_session_isolation(sandbox, monkeypatch):

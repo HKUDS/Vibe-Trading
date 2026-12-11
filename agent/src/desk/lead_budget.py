@@ -429,6 +429,7 @@ class DeskModel:
         final_instructions: Lead report instructions for a text-only request, or None for a child.
         step_tokens: Allocated child share, including the closing answer.
         required_steps: Ready, incomplete steps that can use the lead's coordination reserve.
+        input_reservation_margin: Fractional input buffer for provider token-count variance.
         provider: Bound provider factory, injectable in offline tests.
     """
 
@@ -440,6 +441,7 @@ class DeskModel:
         accept_presentation: Callable[[dict], None] | None = None,
         final_instructions: str | None = None, step_tokens: int | None = None,
         required_steps: Callable[[], tuple[str, ...]] | None = None,
+        input_reservation_margin: float = 0,
         provider: Callable[..., ChatLLM] = ChatLLM,
     ) -> None:
         if snapshot.backend not in _BOUNDED_BACKENDS or snapshot.provider in _UNBOUNDED_PROVIDERS:
@@ -461,6 +463,7 @@ class DeskModel:
         self._final_instructions = final_instructions
         self._step_tokens = step_tokens
         self._required_steps = required_steps
+        self._input_reservation_margin = input_reservation_margin
         self._coordination_attempts: set[tuple[str, ...]] = set()
         self._last_input: tuple[int, int] | None = None
         self._final_attempted = False
@@ -534,7 +537,9 @@ class DeskModel:
                     tools[0]["function"]["parameters"]["properties"]["steps"]["items"]["enum"] = list(ready)
                     messages = [*messages, {"role": "user", "content": (
                         "<system>Use only delegate now. Submit the remaining required assignments "
-                        f"that are ready: {', '.join(ready)}. Follow the playbook's blind-group rule.</system>"
+                        f"that are ready: {', '.join(ready)}. Use blind=true only for a blind group. "
+                        "Leave shared_evidence empty if uncertain. Prerequisite answers are supplied "
+                        "to non-blind steps by the runtime.</system>"
                     )}]
         final = turn and (exhausted or report_only or close_step) and not coordinate
         if not final and not coordinate and turn and (
@@ -545,7 +550,7 @@ class DeskModel:
                 "content": "<system>Research budget is running low. Wrap up outstanding work and prepare your answer now.</system>",
             }]
         if final:
-            messages = self._closing_messages(original_messages)
+            messages = self._closing_messages(original_messages, report=self._owner == "lead")
             tools = None
 
         size, estimated = self._estimate(messages, tools)
@@ -556,7 +561,7 @@ class DeskModel:
         if request is None and turn and self._owner == "lead" and not final and not self._stop.is_set():
             final = True
             tools = None
-            messages = self._closing_messages(original_messages)
+            messages = self._closing_messages(original_messages, report=True)
             size, estimated = self._estimate(messages, tools)
             request = self._account.begin_request(report=True, input_tokens=estimated, output_tokens=output)
         if request is None:
@@ -628,12 +633,13 @@ class DeskModel:
 
     def _estimate(self, messages, tools) -> tuple[int, int]:
         size = estimate_tokens({"messages": messages, "tools": tools})
-        if self._last_input is None:
-            return size, size
-        prior_size, prior_input = self._last_input
-        return size, max(size, prior_input + size - prior_size)
+        estimate = size
+        if self._last_input is not None:
+            prior_size, prior_input = self._last_input
+            estimate = max(size, prior_input + size - prior_size)
+        return size, ceil(estimate * (1 + self._input_reservation_margin))
 
-    def _closing_messages(self, messages) -> list[dict]:
+    def _closing_messages(self, messages, *, report: bool) -> list[dict]:
         instructions = self._final_instructions or "Write your final answer using the evidence already available."
         directive = f"Research is closing. {instructions} Use plain prose with no tool calls."
         if self._final_instructions and messages and messages[0]["role"] == "system":
@@ -641,7 +647,22 @@ class DeskModel:
             # user message alone cannot override that system instruction.
             system = f"You are the lead of an isolated research desk. {directive}"
             messages = [{"role": "system", "content": system}, *messages[1:]]
-        return [*messages, {"role": "user", "content": f"<system>{directive}</system>"}]
+        closing = [*messages, {"role": "user", "content": f"<system>{directive}</system>"}]
+        if not report:
+            return closing
+        available = min(self._account.report_tokens, self._account.ceiling - self._account.spent()[0])
+        input_target = available - min(self._output, available // 2)
+        # Keep the objective, conversation structure and newest source payloads.
+        # Capture/verification sees these exact messages after the omissions.
+        omitted = "[Earlier tool result omitted to preserve report output.]"
+        for index, message in enumerate(closing):
+            payload = message.get("content")
+            if message["role"] != "tool" or not isinstance(payload, str) or len(payload) <= len(omitted):
+                continue
+            if self._estimate(closing, None)[1] <= input_target:
+                break
+            closing[index] = {**message, "content": omitted}
+        return closing
 
     def stream_chat(
         self, messages, *, tools=None, on_text_chunk=None, on_reasoning_chunk=None,

@@ -21,8 +21,11 @@ from .snapshot import _decimal, _json, load_plan, read_snapshot, run_path
 _JSON_CALL = re.compile(r"""["'](?:tool_calls?|function_call)["']\s*:|["']type["']\s*:\s*["'](?:tool_call|function_call)["']""", re.I)
 _SINGLE_BAR_DSML = re.compile(r"<\s*/?\s*[|│]\s*dsml\s*[|│]", re.I)
 _FROZEN_CITATION = "#frozen-"
-_CITATION_VALUE = re.compile(r"([+-]?\d+(?:\.\d+)?)\s+(\S+)")
 _MARKDOWN = mistune.create_markdown(renderer="ast", plugins=["table"])
+_HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af]")
+_ENGLISH_WORD = re.compile(r"[A-Za-z]+(?:['’–-][A-Za-z]+)*")
+_SOURCE_LABEL = re.compile(r"\[source(?::[^\n]*?)?\]")
+_COVERAGE_LENGTH = 200
 
 
 def _required_steps(case):
@@ -35,7 +38,8 @@ def _coverage_instruction(case):
     headings = "\n".join(f"- `## {step.step_id}` — {step.instruction}" for step in steps)
     return (
         "\nFor cross-run coverage, include these level-two Markdown headings verbatim, in addition to your "
-        "usual report sections. Under each heading write the result of the step or explain its evidence gap. "
+        "usual report sections. Under each heading write at least 100 English words or 200 Chinese characters "
+        "of substantive prose describing the result of the step or explaining its evidence gap. "
         "When you have relevant frozen support, cite it inline as `[number UNIT](#frozen-ID)`. "
         "ID is a frozen fact ID or a registered metric ID, UNIT must match the record, and the number must "
         "match that fact or the independently recomputed metric. Use decimal notation without separators. "
@@ -44,54 +48,57 @@ def _coverage_instruction(case):
     )
 
 
-def _coverage_content(tokens, expected):
-    content = cited = False
+def _coverage_text(tokens, *, heading=False):
+    text = []
     for token in tokens:
         kind = token["type"]
-        if kind == "link" and token["attrs"]["url"].startswith(_FROZEN_CITATION):
-            reference = token["attrs"]["url"][len(_FROZEN_CITATION):]
-            label = "".join(child.get("raw", "") for child in token["children"] if child["type"] == "text")
-            parsed = _CITATION_VALUE.fullmatch(label.strip())
-            if parsed and reference in expected:
-                value, unit, tolerance = expected[reference]
-                cited |= parsed[2] == unit and abs(_decimal(parsed[1]) - value) <= tolerance
-        elif kind == "text":
-            content |= any(char.isalnum() for char in token["raw"])
-        elif kind != "heading":
-            has_content, has_citation = _coverage_content(token.get("children", ()), expected)
-            content |= has_content
-            cited |= has_citation
-    return content, cited
+        if kind == "text" or heading and kind == "codespan":
+            text.append(token["raw"])
+        elif kind in {"softbreak", "linebreak"}:
+            text.append(" ")
+        elif kind not in {"heading", "block_quote", "image"} and (
+            kind != "link" or not token["attrs"]["url"].startswith(_FROZEN_CITATION)
+        ):
+            children = _coverage_text(token.get("children", ()), heading=heading)
+            text.append(f" {children} " if kind in {"paragraph", "list_item", "table_cell"} else children)
+    return "".join(text)
+
+
+def _coverage_length(tokens):
+    text = _coverage_text(tokens)
+    return len(_HAN.findall(text)) + 2 * len(_ENGLISH_WORD.findall(text))
 
 
 def coverage(report: str, snapshot: dict) -> dict:
-    """Measure covered required sections using one frozen citation contract.
+    """Measure required sections with at least 200 Chinese characters or equivalent.
 
     Args:
         report: Published Markdown from any experiment arm.
-        snapshot: Verified common case evidence and registered metrics.
+        snapshot: Verified common case and registered workflow.
 
     Returns:
         Covered and scheduled step counts.
     """
-    case, facts = snapshot["case"], snapshot["evidence"]["facts"]
-    expected = {key: (_decimal(fact["value"]), fact["unit"], 0) for key, fact in facts.items()}
-    expected.update({key: (_expected(metric, facts), metric["unit"], _decimal(metric["tolerance"]))
-                     for key, metric in case["metrics"].items()})
-    required = {step.step_id for step in _required_steps(case)}
+    from .judge_pack import _report_text
+
+    case = snapshot["case"]
+    normalized = _SOURCE_LABEL.sub("", _report_text(report, {case["preset"]}))
+    required = {step.step_id.casefold() for step in _required_steps(case)}
     covered = set()
     current = None
+    level = 0
     section = []
-    for token in [*_MARKDOWN(report), {"type": "heading", "attrs": {"level": 1}}]:
-        if token["type"] == "heading" and token["attrs"]["level"] <= 2:
-            if current in required and all(_coverage_content(section, expected)):
+    for token in [*_MARKDOWN(normalized), {"type": "heading", "attrs": {"level": 1}}]:
+        if token["type"] == "heading":
+            title = _coverage_text(token.get("children", ()), heading=True).strip().casefold()
+            depth = token["attrs"]["level"]
+            if current and (depth <= level or title in required) and _coverage_length(section) >= _COVERAGE_LENGTH:
                 covered.add(current)
-            current = None
-            title = token.get("children", ())
-            if token["attrs"]["level"] == 2 and len(title) == 1 and title[0]["type"] == "text":
-                current = title[0]["raw"].strip()
-            section = []
-        elif current in required:
+            if title in required:
+                current, level, section = title, depth, []
+            elif depth <= level:
+                current, level, section = None, 0, []
+        elif current:
             section.append(token)
     return {"covered": len(covered), "total": len(required)}
 
@@ -109,7 +116,7 @@ def _expected(metric, facts):
 
 
 def report_instruction(case: dict) -> str:
-    """Build the identical historical prompt and claim format for both arms.
+    """Build the identical historical prompt and claim format for all arms.
 
     Args:
         case: Resolved case including preregistered metric definitions.

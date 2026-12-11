@@ -13,8 +13,8 @@ actual_token_limits:
 # r3: max report receipt 34,431 × 1.5, rounded up.
 report_reserve_tokens: 51647
 lead_research_fraction: 0.15
-# A final delegate-only context and tool response are funded from research.
-coordination_reserve_tokens: 51647
+# Fund multiple delegate-only handoffs, including the review and chair.
+coordination_reserve_tokens: 75000
 terminal_wait_seconds: 2
 # Leave capacity for settlement variance across parallel requests.
 step_share_factor: 0.95
