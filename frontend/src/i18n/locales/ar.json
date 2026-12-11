@@ -1,5 +1,10 @@
 {
   "desk": {
+    "leadRequiredProgress": "اكتمال الخطوات المطلوبة",
+    "leadTotalTokens": "إجمالي الرموز المسجّلة",
+    "leadTokenLimit": "الحد الأقصى للرموز",
+    "leadRequests": "الطلبات",
+    "leadUnknownUsage": "طلبات استهلاكها غير معروف",
     "leadPartial": "جزئي",
     "leadStatus": "الحالة",
     "leadTokens": "استخدام الرموز",

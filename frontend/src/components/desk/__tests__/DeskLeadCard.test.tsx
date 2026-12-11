@@ -9,9 +9,16 @@ import type { DeskLeadRun } from "../types";
 const run: DeskLeadRun = {
   run_id: "committee", status: "running", title: "Investment committee",
   summary: "", error: null, missing_steps: ["bear"], unverified_count: 0,
+  required_progress: { completed: 1, total: 2 },
   evidence_ids: [], usage: {}, subtasks: [{
     step_id: "bull", role_id: "builtin/bull_bear_debate", status: "complete",
     attempt_id: "bull-1", tokens_used: 20, elapsed_seconds: 3,
+  }, {
+    step_id: "bear", role_id: "builtin/bull_bear_debate", status: "failed",
+    attempt_id: "bear-1", tokens_used: 3, elapsed_seconds: 1,
+  }, {
+    step_id: "optional", role_id: "builtin/bull_bear_debate", status: "complete",
+    attempt_id: "optional-1", tokens_used: 7, elapsed_seconds: 2,
   }],
 };
 
@@ -26,8 +33,9 @@ it("polls independently, links to the run and stops after the partial verdict", 
   await act(async () => { render(<DeskLeadCard runId={run.run_id} />, { wrapper: MemoryRouter }); });
 
   expect(screen.getByRole("link", { name: run.title })).toHaveAttribute("href", "/desk/runs/committee");
-  expect(screen.getByRole("progressbar")).toHaveAttribute("value", "1");
-  expect(screen.getByRole("progressbar")).toHaveAttribute("max", "2");
+  const progress = screen.getByRole("progressbar", { name: "Required steps completed" });
+  expect(progress).toHaveAttribute("value", "1");
+  expect(progress).toHaveAttribute("max", "2");
 
   await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
   expect(screen.getByText("Partial")).toBeVisible();

@@ -1,5 +1,10 @@
 {
   "desk": {
+    "leadRequiredProgress": "پیشرفت مراحل الزامی",
+    "leadTotalTokens": "مجموع توکن‌های ثبت‌شده",
+    "leadTokenLimit": "سقف توکن",
+    "leadRequests": "درخواست‌ها",
+    "leadUnknownUsage": "درخواست‌های با مصرف نامشخص",
     "leadPartial": "جزئی",
     "leadStatus": "وضعیت",
     "leadTokens": "توکن‌های مصرف‌شده",

@@ -1,5 +1,10 @@
 {
   "desk": {
+    "leadRequiredProgress": "Tamamlanan zorunlu adımlar",
+    "leadTotalTokens": "Kaydedilen toplam belirteç",
+    "leadTokenLimit": "Belirteç sınırı",
+    "leadRequests": "İstekler",
+    "leadUnknownUsage": "Kullanımı bilinmeyen istekler",
     "leadPartial": "Kısmi",
     "leadStatus": "Durum",
     "leadTokens": "Kullanılan belirteçler",

@@ -130,6 +130,7 @@ export interface DeskLeadRun {
   unverified_count: number;
   evidence_ids: string[];
   missing_steps: string[];
+  required_progress?: { completed: number; total: number };
   subtasks: {
     attempt_id: string;
     step_id: string;
@@ -138,7 +139,12 @@ export interface DeskLeadRun {
     tokens_used: number | null;
     elapsed_seconds: number | null;
   }[];
-  usage: { tokens_used?: number | null; unavailable_requests?: number | null };
+  usage: {
+    tokens_used?: number | null;
+    token_budget?: number | null;
+    requests?: number | null;
+    unavailable_requests?: number | null;
+  };
   report_markdown?: string | null;
 }
 

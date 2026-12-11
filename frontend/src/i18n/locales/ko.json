@@ -1,5 +1,10 @@
 {
   "desk": {
+    "leadRequiredProgress": "필수 단계 완료 현황",
+    "leadTotalTokens": "기록된 총 토큰 수",
+    "leadTokenLimit": "토큰 한도",
+    "leadRequests": "요청 수",
+    "leadUnknownUsage": "사용량을 알 수 없는 요청 수",
     "leadPartial": "부분 완료",
     "leadStatus": "상태",
     "leadTokens": "사용 토큰",

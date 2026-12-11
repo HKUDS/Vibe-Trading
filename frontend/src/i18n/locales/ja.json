@@ -1,5 +1,10 @@
 {
   "desk": {
+    "leadRequiredProgress": "必須ステップの完了状況",
+    "leadTotalTokens": "記録済みの総トークン数",
+    "leadTokenLimit": "トークン上限",
+    "leadRequests": "リクエスト数",
+    "leadUnknownUsage": "使用量不明のリクエスト数",
     "leadPartial": "一部完了",
     "leadStatus": "状態",
     "leadTokens": "使用トークン",

@@ -289,6 +289,24 @@ it("refreshes task progress and the terminal report from the existing Swarm SSE 
 
 const runFixture = { id: "new-run", kind: "desk", preset_name: "builtin/investment_committee", status: "running" };
 
+it("shows global recorded usage and keeps missing limits distinct from zero", async () => {
+  getSwarmRun.mockResolvedValue({
+    ...runFixture, status: "completed",
+    lead: {
+      status: "partial", subtasks: [], evidence_ids: [],
+      usage: { tokens_used: 12480, token_budget: null, requests: 8, unavailable_requests: 0 },
+    },
+  });
+  render(<MemoryRouter initialEntries={["/desk/runs/new-run"]}>
+    <Routes><Route path="/desk/runs/:runId" element={<DeskRun />} /></Routes>
+  </MemoryRouter>);
+
+  expect((await screen.findByText("Total tokens recorded")).nextElementSibling).toHaveTextContent("12,480");
+  expect(screen.getByText("Token limit").nextElementSibling).toHaveTextContent("—");
+  expect(screen.getByText("Requests", { exact: true }).nextElementSibling).toHaveTextContent("8");
+  expect(screen.getByText("Requests with unknown usage").nextElementSibling).toHaveTextContent("0");
+});
+
 async function mountRunningDesk() {
   const streams: TestStream[] = [];
   class TestStream extends EventTarget {

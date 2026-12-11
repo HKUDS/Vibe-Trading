@@ -12,14 +12,8 @@ export const leadStatusKeys = {
   failed: "swarm.status.failed",
 } as const;
 
-export function leadProgress(run: DeskLeadRun) {
-  const settled = new Set(run.subtasks.filter((step) => step.status !== "running").map((step) => step.step_id));
-  const tracked = new Set([...run.subtasks.map((step) => step.step_id), ...run.missing_steps]);
-  return { settled: settled.size, total: tracked.size };
-}
-
 export function DeskLeadCard({ runId, title }: { runId: string; title?: string }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [run, setRun] = useState<DeskLeadRun>();
 
   useEffect(() => {
@@ -44,7 +38,8 @@ export function DeskLeadCard({ runId, title }: { runId: string; title?: string }
   }, [runId]);
 
   const state = run?.status ?? "pending";
-  const progress = run && leadProgress(run);
+  const progress = run?.required_progress;
+  const format = new Intl.NumberFormat(i18n.resolvedLanguage);
   return <article className="space-y-3 rounded-xl border bg-card p-4">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <Link className="font-medium text-primary underline underline-offset-4"
@@ -55,8 +50,9 @@ export function DeskLeadCard({ runId, title }: { runId: string; title?: string }
     </div>
     {progress && (state === "pending" || state === "running") && progress.total > 0 &&
       <div className="flex items-center gap-3 text-sm text-muted-foreground">
-        <progress aria-label={t("desk.progress")} max={progress.total} value={progress.settled} className="h-2 flex-1 accent-primary" />
-        <bdi className="tabular-nums">{progress.settled} / {progress.total}</bdi>
+        <progress aria-label={t("desk.leadRequiredProgress")} max={progress.total} value={progress.completed}
+          className="h-2 flex-1 accent-primary" />
+        <bdi className="tabular-nums">{format.format(progress.completed)} / {format.format(progress.total)}</bdi>
       </div>}
     {run?.summary && <p className="break-words text-sm text-muted-foreground" dir="auto">{run.summary}</p>}
     {state === "failed" && run?.error && <p className="break-words text-sm text-muted-foreground" dir="auto">{run.error}</p>}

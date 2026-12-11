@@ -1,5 +1,10 @@
 {
   "desk": {
+    "leadRequiredProgress": "必做步骤完成进度",
+    "leadTotalTokens": "已统计 Token 总量",
+    "leadTokenLimit": "Token 上限",
+    "leadRequests": "请求数",
+    "leadUnknownUsage": "用量未知的请求数",
     "leadPartial": "部分完成",
     "leadStatus": "状态",
     "leadTokens": "Token 用量",

@@ -232,6 +232,17 @@ function Run({ id }: { id: string }) {
       </div>
       {cancelError && <p className="text-sm text-destructive" role="alert">{t(cancelError)}</p>}
       {lead ? <>
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-y py-3 text-sm md:grid-cols-4">
+          {([
+            ["desk.leadTotalTokens", lead.usage.tokens_used],
+            ["desk.leadTokenLimit", lead.usage.token_budget],
+            ["desk.leadRequests", lead.usage.requests],
+            ["desk.leadUnknownUsage", lead.usage.unavailable_requests],
+          ] as const).map(([label, value]) => <div key={label} className="min-w-0">
+            <dt className="break-words text-muted-foreground">{t(label)}</dt>
+            <dd className="font-medium tabular-nums"><bdi>{value == null ? "—" : format.format(value)}</bdi></dd>
+          </div>)}
+        </dl>
         {lead.subtasks.length > 0 && <div className="overflow-x-auto rounded-lg border">
           <table className="w-full text-start text-sm">
             <thead className="border-b bg-muted/40 text-muted-foreground">

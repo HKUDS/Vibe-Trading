@@ -1,5 +1,10 @@
 {
   "desk": {
+    "leadRequiredProgress": "Required steps completed",
+    "leadTotalTokens": "Total tokens recorded",
+    "leadTokenLimit": "Token limit",
+    "leadRequests": "Requests",
+    "leadUnknownUsage": "Requests with unknown usage",
     "leadPartial": "Partial",
     "leadStatus": "Status",
     "leadTokens": "Tokens used",

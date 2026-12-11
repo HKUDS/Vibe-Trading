@@ -1,5 +1,10 @@
 {
   "desk": {
+    "leadRequiredProgress": "Langkah wajib yang selesai",
+    "leadTotalTokens": "Total token tercatat",
+    "leadTokenLimit": "Batas token",
+    "leadRequests": "Jumlah permintaan",
+    "leadUnknownUsage": "Permintaan dengan penggunaan tidak diketahui",
     "leadPartial": "Sebagian",
     "leadStatus": "Status",
     "leadTokens": "Token terpakai",

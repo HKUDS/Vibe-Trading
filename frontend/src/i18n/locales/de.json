@@ -1,5 +1,10 @@
 {
   "desk": {
+    "leadRequiredProgress": "Abgeschlossene Pflichtschritte",
+    "leadTotalTokens": "Erfasste Token insgesamt",
+    "leadTokenLimit": "Token-Limit",
+    "leadRequests": "Anfragen",
+    "leadUnknownUsage": "Anfragen mit unbekanntem Verbrauch",
     "leadPartial": "Teilweise abgeschlossen",
     "leadStatus": "Status",
     "leadTokens": "Token-Verbrauch",
