@@ -40,22 +40,24 @@ it("opens report evidence, pins debate citations to their round, and downloads t
   expect(desk.download).toHaveBeenCalledWith("demo");
 });
 
-it("opens numbered citations using the report's evidence list", async () => {
-  const user = userEvent.setup();
-  const markdown = [
-    "Closing price was 42. [2]",
-    "Second claim from the same source. [2]",
-    "Unmapped brackets stay in the prose. [99]",
-    "## 证据\n\n- [1] fundamentals · DEMO · 2026-01-01 · `fundamentals`\n" +
-      "- [2] get_market_data · DEMO · 2026-01-01 · `price`",
-  ].join("\n\n");
-  render(<DeskReport runId="demo" markdown={markdown} debates={[]} />, { wrapper: MemoryRouter });
+it.each(["## 证据", "<!-- desk-evidence -->\n\n## Evidence", "<!-- desk-evidence -->\n\n## 证据"])(
+  "opens numbered citations using the report's evidence list (%s)", async (footerHeading) => {
+    const user = userEvent.setup();
+    const markdown = [
+      "Closing price was 42. [2]",
+      "Second claim from the same source. [2]",
+      "Unmapped brackets stay in the prose. [99]",
+      footerHeading + "\n\n- [1] fundamentals · DEMO · 2026-01-01 · `fundamentals`\n" +
+        "- [2] get_market_data · DEMO · 2026-01-01 · `price`",
+    ].join("\n\n");
+    render(<DeskReport runId="demo" markdown={markdown} debates={[]} />, { wrapper: MemoryRouter });
 
-  const report = within(screen.getByRole("region", { name: "Report" }));
-  const numbers = report.getAllByRole("button", { name: "View evidence price" });
-  expect(numbers.map((button) => button.textContent)).toEqual(["[2]", "[2]", "[2]"]);
-  expect(report.getByText("Unmapped brackets stay in the prose. [99]")).toBeInTheDocument();
-  await user.click(numbers[0]);
-  expect(await screen.findByText("Frozen data")).toBeInTheDocument();
-  expect(desk.evidence).toHaveBeenLastCalledWith("demo", undefined, undefined);
-});
+    const report = within(screen.getByRole("region", { name: "Report" }));
+    const numbers = report.getAllByRole("button", { name: "View evidence price" });
+    expect(numbers.map((button) => button.textContent)).toEqual(["[2]", "[2]", "[2]"]);
+    expect(report.getByText("Unmapped brackets stay in the prose. [99]")).toBeInTheDocument();
+    await user.click(numbers[0]);
+    expect(await screen.findByText("Frozen data")).toBeInTheDocument();
+    expect(desk.evidence).toHaveBeenLastCalledWith("demo", undefined, undefined);
+  },
+);

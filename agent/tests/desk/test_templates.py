@@ -389,7 +389,7 @@ def test_template_runs_offline(template, output_script, include_options, desk_ho
     ledger = FileEvidenceLedger(run_dir / "desk", as_of=as_of, node_grants={report_node.node_id: True})
     evidence = ledger.project(ledger.get_snapshot().snapshot_id, node_id=report_node.node_id)
     assert {record.evidence_id for record in evidence.records} == observations.keys()
-    body, footer = markdown.split("\n## 证据\n")
+    body, footer = markdown.split("\n## Evidence\n")
     footnotes = {key: f"[{number}]" for number, key in re.findall(r"(?m)^- \[(\d+)] .+ · `([^`]+)`$", footer)}
     if template == _CRYPTO:
         for surface in ("crypto.network_metrics", "defi.tvl_dex_lending", "crypto.funding_oi"):
@@ -398,7 +398,7 @@ def test_template_runs_offline(template, output_script, include_options, desk_ho
         assert ("Published options indicator unavailable." in markdown) == (not include_options)
     else:
         assert (
-            "Fixture return after costs: 4.90%. **未核实** "
+            "Fixture return after costs: 4.90%. **Unverified** "
             f"{footnotes['quant.price_panel']} {footnotes['market.execution_costs']}"
         ) in body
         assert "Audit of example." in markdown

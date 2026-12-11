@@ -14,8 +14,12 @@ function remarkDeskCitations() {
     const numbers = new Map<string, string>();
     let evidenceList: RootContent | undefined;
     root.children.forEach((node, index) => {
-      if (node.type === "heading" && node.depth === 2 && node.children.length === 1 &&
-        node.children[0].type === "text" && node.children[0].value === "证据") {
+      if (node.type !== "heading" || node.depth !== 2) return;
+      const previous = root.children[index - 1];
+      const marked = previous?.type === "html" && previous.value.trim() === "<!-- desk-evidence -->";
+      const legacy = node.children.length === 1 &&
+        node.children[0].type === "text" && node.children[0].value === "证据";
+      if (marked || legacy) {
         evidenceList = root.children[index + 1];
       }
     });

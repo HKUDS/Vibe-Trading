@@ -63,7 +63,7 @@ it("launches the displayed revision with the entered target and opens its run pa
   fireEvent.change(screen.getByLabelText("Instrument"), { target: { value: "DEMO" } });
   fireEvent.click(run);
   expect(desk.launch).toHaveBeenCalledExactlyOnceWith({
-    definition_id: "builtin/investment_committee", revision: 1, user_vars: { target: "DEMO" },
+    definition_id: "builtin/investment_committee", revision: 1, user_vars: { target: "DEMO" }, language: "en",
   });
   expect(await screen.findByText("/desk/runs/new-run")).toBeVisible();
 });
@@ -78,7 +78,7 @@ it("submits the historical cutoff and keeps the plan visible when launch is reje
   fireEvent.click(run);
   expect(desk.launch).toHaveBeenCalledExactlyOnceWith({
     definition_id: "builtin/investment_committee", revision: 1, user_vars: { target: "DEMO" },
-    as_of: new Date(cutoff).toISOString(),
+    as_of: new Date(cutoff).toISOString(), language: "en",
   });
   expect(await screen.findByRole("alert")).toHaveTextContent("Historical Desk runs require frozen collectors.");
   expect(screen.getByRole("button", { name: "Run Desk" })).toBeEnabled();
@@ -92,6 +92,9 @@ it("localizes the model configuration error next to the run button and links to 
   const run = await screen.findByRole("button", { name: i18n.t("desk.run") });
   fireEvent.change(screen.getByLabelText(i18n.t("desk.target")), { target: { value: "DEMO" } });
   fireEvent.click(run);
+  expect(desk.launch).toHaveBeenCalledExactlyOnceWith({
+    definition_id: "builtin/investment_committee", revision: 1, user_vars: { target: "DEMO" }, language: "zh-CN",
+  });
   expect(await screen.findByRole("alert")).toHaveTextContent("请在设置中为模型提供商添加 API 密钥。");
   expect(screen.getByRole("link", { name: "打开模型设置" })).toHaveAttribute("href", "/settings");
 });

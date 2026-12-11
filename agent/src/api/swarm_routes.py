@@ -123,6 +123,7 @@ def register_swarm_routes(
                 definition_id=definition_id,
                 revision=payload.get("revision") if definition_id is not None else None,
                 as_of=payload.get("as_of") if definition_id is not None else None,
+                language=payload.get("language"),
                 **launch_options,
             )
             return {"id": run.id, "status": run.status.value, "preset_name": run.preset_name}

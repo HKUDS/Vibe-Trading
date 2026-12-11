@@ -6,7 +6,7 @@ import json
 import logging
 import re
 from collections import defaultdict
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future, wait
 from contextvars import Context, copy_context
 from dataclasses import asdict, dataclass, field, replace
@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, DecimalException
 from hashlib import sha256
 from math import ceil, inf
+from pathlib import Path
 from threading import Event, Lock, Thread
 from time import monotonic
 from types import MappingProxyType
@@ -21,9 +22,10 @@ from typing import TYPE_CHECKING, TypeVar
 from urllib.parse import parse_qs, urlencode
 from uuid import uuid4
 
-from src.config.accessor import get_env_config
+import yaml
 from jsonschema import Draft7Validator
 
+from src.config.accessor import get_env_config
 from src.kernel.contracts import LLMResponse
 from src.product.usage import _normalize_llm_usage
 from src.providers.llm import uses_responses_api
@@ -75,8 +77,8 @@ from .definitions import load_role_card
 from .ledger import FileEvidenceLedger, _atomic_write_json, _digest, _json_value, evidence_content_hash
 from .model_client import _RESEARCH_WORKSPACE_ARGS, _execute_desk_tool, ProviderModelClient
 from .nodes import (
-    COMPUTE_TOOLS, CitedSegment, CitedText, ModelClient, ModelRequest, ModelResponse, ToolRefetchRequest, build_prompt,
-    model_tools, _prompt_record, research_tools,
+    COMPUTE_TOOLS, _MAGNITUDES, CitedSegment, CitedText, ModelClient, ModelRequest, ModelResponse, ToolRefetchRequest,
+    _displayed_figures, _prompt_record, build_prompt, model_tools, research_tools,
 )
 from .refetch import DEFAULT_REFETCH_LIMITS, _SCOPED_TOOLS, _scoped_arguments, RefetchController, RefetchLimits
 
@@ -97,14 +99,9 @@ _CITATION_PARAMETERS = (
     "symbol", "symbols", "ticker", "code", "codes", "series_id", "start_date", "end_date", "start", "end",
     "interval", "period", "freq", "days", "expiration", "as_of", "market",
 )
-# These explicit scales mirror evals/grounding/figures.py; report checks run without evals.
-_CITATION_MAGNITUDES = {
-    "K": 3, "M": 6, "B": 9, "千": 3, "万": 4, "亿": 8,
-    "thousand": 3, "million": 6, "billion": 9, "trillion": 12,
-}
-_CITATION_MAGNITUDE = re.compile(r"(?:[KMB](?![A-Za-z])|[千万亿]|(?:thousand|million|billion|trillion)\b)")
 _PERCENT_UNITS = frozenset({"%", "％", "percent", "percentage", "pct"})
 _FRACTION_UNITS = frozenset({"ratio", "fraction", "decimal"})
+_LANGUAGE_TAG = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}")
 
 
 class _Cancelled(Exception):
@@ -259,17 +256,14 @@ def _evidence_parameters(record: EvidenceRecord) -> str:
     return record.subject
 
 
-def _displayed_numbers(text: str):
-    for match in _NUMERIC.finditer(text):
-        token = match[0].strip().replace(",", "").replace("−", "-")
-        percent = token.endswith(("%", "％"))
-        magnitude = _CITATION_MAGNITUDE.match(text, match.end()) if not percent else None
+def _displayed_numbers(text: str) -> Iterator[tuple[Decimal, Decimal, bool]]:
+    for match in _displayed_figures(text):
+        sign = match["leading"] or match["trailing"] or ""
         try:
-            number = Decimal(token[:-1].strip() if percent else token)
-            # Half of the last displayed unit, as in the grounding figure check.
-            tolerance = Decimal(5).scaleb(number.as_tuple().exponent - 1) if "." in token else Decimal(0)
-            scale = _CITATION_MAGNITUDES[magnitude[0]] if magnitude else 0
-            yield number, tolerance, scale, percent
+            number = Decimal(sign.replace("−", "-") + match["number"].replace(",", ""))
+            tolerance = Decimal(5).scaleb(number.as_tuple().exponent - 1)
+            scale = -2 if match["percent"] else _MAGNITUDES.get(match["scale"], 0)
+            yield number.scaleb(scale), tolerance.scaleb(scale), bool(match["percent"])
         except DecimalException:
             continue
 
@@ -292,15 +286,14 @@ def _report_numbers(value: object):
         yield from _metric_numbers(value)
 
 
-def _matches_display(displayed: tuple[Decimal, Decimal, int, bool], observed: Decimal, unit: str | None) -> bool:
-    number, tolerance, scale, percent = displayed
+def _matches_display(displayed: tuple[Decimal, Decimal, bool], observed: Decimal, unit: str | None) -> bool:
+    number, tolerance, percent = displayed
     try:
-        if not percent:
-            return abs(observed.scaleb(-scale) - number) <= tolerance
-        if unit is None or unit in _PERCENT_UNITS:
-            if abs(observed - number) <= tolerance:
-                return True
-        return (unit is None or unit in _FRACTION_UNITS) and abs(observed.scaleb(2) - number) <= tolerance
+        if percent and unit in _PERCENT_UNITS:
+            observed = observed.scaleb(-2)
+        elif percent and unit is not None and unit not in _FRACTION_UNITS:
+            return False
+        return abs(observed - number) <= tolerance
     except DecimalException:
         return False
 
@@ -309,9 +302,25 @@ def _markdown_text(value: str) -> str:
     return re.sub(r"([\\`*_{}\[\]<>])", r"\\\1", " ".join(value.split()))
 
 
+def _report_language(language: str | None) -> str:
+    if language is None:
+        return "en"
+    if not isinstance(language, str) or not _LANGUAGE_TAG.fullmatch(language):
+        raise ValueError("Desk language must be a locale tag, such as en or zh-CN.")
+    return language
+
+
+def _report_labels(language: str) -> dict[str, str]:
+    path = Path(__file__).with_name("desk.yaml")
+    labels = yaml.safe_load(path.read_text(encoding="utf-8"))["report_labels"]
+    language = language.casefold()
+    return {key: choices.get(language, choices["en"]) for key, choices in labels.items()}
+
+
 class _ReportCitations:
-    def __init__(self, projection: EvidenceProjection) -> None:
+    def __init__(self, projection: EvidenceProjection, labels: Mapping[str, str]) -> None:
         self.records = {record.evidence_id: record for record in projection.records}
+        self.labels = labels
         self.numbers: dict[str, int] = {}
         self.values: dict[str, set[Decimal]] = {}
         self.unverified_segments = 0
@@ -325,14 +334,14 @@ class _ReportCitations:
         suffix = []
         if displayed and not any(self._matches(key, displayed) for key in keys):
             self.unverified_segments += 1
-            suffix.append("**未核实**")
+            suffix.append(f"**{self.labels['unverified']}**")
         suffix.extend(f"[{self.numbers.setdefault(key, len(self.numbers) + 1)}]" for key in keys)
         text = segment.text.rstrip()
         last_line = text.split("\n")[-1].lstrip()
         separator = "\n\n" if last_line.startswith(("```", "~~~", "|")) else " "
         return text + (separator + " ".join(suffix) if suffix else "")
 
-    def _matches(self, key: str, displayed: tuple) -> bool:
+    def _matches(self, key: str, displayed: tuple[tuple[Decimal, Decimal, bool], ...]) -> bool:
         record = self.records[key]
         if record.kind is EvidenceKind.FAILURE:
             return False
@@ -353,7 +362,7 @@ class _ReportCitations:
                 f"- [{number}] {_markdown_text(record.source)} · {_markdown_text(_evidence_parameters(record))} "
                 f"· {record.retrieved_at.isoformat()} · {delimiter}{code}{delimiter}"
             )
-        return "## 证据\n\n" + "\n".join(rows) if rows else ""
+        return f"<!-- desk-evidence -->\n\n## {self.labels['evidence']}\n\n" + "\n".join(rows) if rows else ""
 
 
 def _checked_outputs(node: DeskNode, response: ModelResponse, projection: EvidenceProjection) -> dict[str, CitedText]:
@@ -414,6 +423,7 @@ def run_desk(
     model_client: ModelClient,
     profile: BudgetProfile = DEFAULT_BUDGET_PROFILE,
     refetch_limits: RefetchLimits = DEFAULT_REFETCH_LIMITS,
+    language: str | None = None,
     session_id: str | None = None,
     preset_name: str | None = None,
     preview: bool = True,
@@ -434,6 +444,7 @@ def run_desk(
         model_client: Adapter that estimates and executes model submissions.
         profile: Run and node-class budget limits.
         refetch_limits: Limits on late collection requests and results.
+        language: Optional launch locale for model prose and report labels.
         session_id: Optional owning session for indexed cancellation.
         preset_name: Name supplied to the compatibility entry point.
         preview: Preview marker pinned to this run when it starts.
@@ -445,13 +456,13 @@ def run_desk(
         The persisted pending or terminal snapshot, depending on background.
 
     Raises:
-        ValueError: If the definition, the pinned roles, inputs, or budget are invalid.
+        ValueError: If the definition, the pinned roles, inputs, language, or budget are invalid.
         OSError: If the run cannot be persisted.
     """
     execution = _Execution(
         validate_definition(definition), variables, store, registry, initial_fetch, refetch_fetch,
         model_client, profile, refetch_limits, session_id, preset_name, preview,
-        live_callback, record_usage,
+        live_callback, record_usage, _report_language(language),
     )
     return execution.start(background=background)
 
@@ -462,7 +473,7 @@ class _Execution:
         registry: ToolRegistry, initial_fetch: InitialFetcher | None, refetch_fetch: RefetchFetcher | None,
         model_client: ModelClient, profile: BudgetProfile, refetch_limits: RefetchLimits, session_id: str | None,
         preset_name: str | None, preview: bool, live_callback: Callable[[SwarmEvent], None] | None,
-        record_usage: Callable[[dict], None] | None,
+        record_usage: Callable[[dict], None] | None, language: str = "en",
     ) -> None:
         resolved = dict(variables)
         if resolved.keys() - {spec.name for spec in definition.variables}:
@@ -474,6 +485,8 @@ class _Execution:
                 raise ValueError(f"Missing Desk input {spec.name!r}")
         resolved = redact_payload(resolved)
         self.variables = MappingProxyType(resolved)
+        self.language = language
+        self.report_labels = _report_labels(language)
         self.definition = definition
         self.nodes = {node.node_id: node for node in definition.nodes}
         self.cards: dict[str, RoleCard | None] = {}
@@ -709,7 +722,7 @@ class _Execution:
         return self.state
 
     def _write_run_card(self) -> None:
-        card = {"preview": self.preview, "as_of": self.as_of}
+        card = {"preview": self.preview, "as_of": self.as_of, "language": self.language}
         if self.unverified_segments is not None:
             card["unverified_segments"] = self.unverified_segments
         _atomic_write_json(self.desk_dir / "run_card.json", card)
@@ -1081,7 +1094,7 @@ class _Execution:
             try:
                 self._model(ModelRequest(
                     node=node, prompt=redact_text(prompt), tools=offered, projection=projection, inputs={},
-                    execute_tool=execute_tool, collection_context=next_context,
+                    language=self.language, execute_tool=execute_tool, collection_context=next_context,
                 ), deadline)
             except (_BudgetExhausted, TimeoutError):
                 budget_exhausted = True
@@ -1260,7 +1273,7 @@ class _Execution:
         return ModelRequest(
             node=node, projection=projection, inputs=MappingProxyType(inputs.copy()),
             tools=tools, side=side, round_number=round_number, opponent_claims=opponent_claims,
-            prompt=redact_text(prompt),
+            language=self.language, prompt=redact_text(prompt),
         )
 
     def _compute_tool(self, request: ModelRequest, deadline: float, name: str, args: dict) -> str | None:
@@ -1646,7 +1659,8 @@ class _Execution:
             (self.collect.node_id, NodeGap(reason=f"Deferred evidence missing for {need.need_id}", need_id=need.need_id))
             for need in self.deferred.values()
         )
-        sections = ["# Desk report"]
+        labels = self.report_labels
+        sections = [f"# {labels['title']}"]
         synthesis = None
         try:
             response = self._model(
@@ -1658,11 +1672,13 @@ class _Execution:
         except (KeyError, ValueError) as exc:
             _LOG.info("Desk report synthesis rejected (%s): %s", type(exc).__name__, redact_text(exc))
             gaps.append((node.node_id, NodeGap(reason="Report synthesis was unavailable")))
-        citations = _ReportCitations(projection)
+        citations = _ReportCitations(projection, labels)
         if synthesis is not None:
             sections.append(citations.render(synthesis))
-        for port, values in inputs.items():
-            sections.append(f"## {port}\n\n" + "\n\n".join(citations.render(value) for value in values))
+        schemas = {port.name: port.schema.split("/", 1)[0] for port in node.inputs}
+        for index, (port, values) in enumerate(inputs.items(), 1):
+            title = labels.get(f"port.{port}") or labels.get(f"port.{schemas[port]}") or f"{labels['analysis']} {index}"
+            sections.append(f"## {title}\n\n" + "\n\n".join(citations.render(value) for value in values))
         if synthesis is None or not inputs:
             facts = []
             for record in projection.records:
@@ -1675,17 +1691,17 @@ class _Execution:
                     text=f"{record.subject} · {label}: {value}{unit}", evidence_ids=(record.evidence_id,),
                 )))
             if facts:
-                sections.append("## Available evidence\n\n" + "\n".join(f"- {fact}" for fact in facts))
+                sections.append(f"## {labels['available_evidence']}\n\n" + "\n".join(f"- {fact}" for fact in facts))
         if gaps:
-            sections.insert(1, "**Status: incomplete**")
-            for title, is_data in (("Data gaps", True), ("Gaps", False)):
+            sections.insert(1, f"**{labels['incomplete']}**")
+            for title, is_data in ((labels["data_gaps"], True), (labels["gaps"], False)):
                 lines = [f"- {name}: {gap.reason}" for name, gap in gaps if (gap.need_id is not None) == is_data]
                 if lines:
                     sections.append(f"## {title}\n\n" + "\n".join(lines))
         else:
-            sections.insert(1, "**Status: complete**")
+            sections.insert(1, f"**{labels['complete']}**")
         if self.collection_notes:
-            sections.append("## Optional data gaps\n\n" + "\n".join(
+            sections.append(f"## {labels['optional_data_gaps']}\n\n" + "\n".join(
                 f"- {need}: {reason}" for need, reason in self.collection_notes.items()
             ))
         if footer := citations.footer():

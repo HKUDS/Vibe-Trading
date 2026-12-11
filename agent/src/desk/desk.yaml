@@ -7,6 +7,67 @@ families:
 preview: true
 rollback_to_classic: false
 
+# Labels for generated Markdown. Unknown locales use English labels.
+report_labels:
+  title: {en: Desk report, zh-cn: 研究台报告}
+  complete: {en: "Status: complete", zh-cn: "状态：已完成"}
+  incomplete: {en: "Status: incomplete", zh-cn: "状态：未完成"}
+  unverified: {en: Unverified, zh-cn: 未核实}
+  evidence: {en: Evidence, zh-cn: 证据}
+  available_evidence: {en: Available evidence, zh-cn: 可用证据}
+  data_gaps: {en: Data gaps, zh-cn: 数据缺口}
+  gaps: {en: Gaps, zh-cn: 未完成项}
+  optional_data_gaps: {en: Optional data gaps, zh-cn: 可选数据缺口}
+  analysis: {en: Additional findings, zh-cn: 补充发现}
+  # Port names can override the title supplied by their schema.
+  port.main_result: {en: Investment decision, zh-cn: 投资决策}
+  port.decision: {en: Decision, zh-cn: 决策}
+  port.open_issues: {en: Open issues, zh-cn: 待解决事项}
+  port.review_triggers: {en: Review triggers, zh-cn: 复核触发条件}
+  port.rebuttals: {en: Debate record, zh-cn: 辩论记录}
+  port.risk_findings: {en: Risk findings, zh-cn: 风险发现}
+  port.risk_rating: {en: Risk rating, zh-cn: 风险评级}
+  port.stress_matrix: {en: Stress scenarios, zh-cn: 压力情景}
+  port.market_transmission: {en: Macro outlook, zh-cn: 宏观展望}
+  port.sector_ranking: {en: Sector ranking, zh-cn: 行业排名}
+  port.ranked_candidates: {en: Ranked candidates, zh-cn: 候选标的排名}
+  port.target_weights: {en: Target weights, zh-cn: 目标权重}
+  port.constraint_checks: {en: Constraint checks, zh-cn: 约束检查}
+  port.backtest_ref: {en: Backtest reference, zh-cn: 回测引用}
+  port.rebalance_rules: {en: Rebalance rules, zh-cn: 再平衡规则}
+  port.factor_specs: {en: Factor specifications, zh-cn: 因子定义}
+  port.ic_panel: {en: Information coefficients, zh-cn: 信息系数}
+  port.validation_registry: {en: Validation results, zh-cn: 验证结果}
+  port.rationale: {en: Rationale, zh-cn: 决策依据}
+  port.strategy_code: {en: Strategy code, zh-cn: 策略代码}
+  port.metrics: {en: Metrics, zh-cn: 指标}
+  port.execution_receipt: {en: Execution receipt, zh-cn: 执行回执}
+  port.car_caar: {en: Cumulative abnormal returns, zh-cn: 累计异常收益}
+  port.cost_breakdown: {en: Cost breakdown, zh-cn: 成本明细}
+  port.capacity: {en: Strategy capacity, zh-cn: 策略容量}
+  port.cointegration: {en: Cointegration, zh-cn: 协整分析}
+  port.run_card: {en: Run summary, zh-cn: 运行摘要}
+  port.audit_findings: {en: Audit findings, zh-cn: 审核发现}
+  port.review_verdict: {en: Review verdict, zh-cn: 复核结论}
+  port.factor_weights: {en: Factor weights, zh-cn: 因子权重}
+  port.metrics_json: {en: Research results, zh-cn: 研究结果}
+  port.compute_script: {en: Calculation script, zh-cn: 计算脚本}
+  port.greeks_table: {en: Option Greeks, zh-cn: 期权希腊值}
+  port.option_stress: {en: Option stress scenarios, zh-cn: 期权压力情景}
+  port.leg_specs: {en: Option legs, zh-cn: 期权组合明细}
+  port.payoff: {en: Payoff, zh-cn: 到期损益}
+  port.scenario_exposures: {en: Scenario exposures, zh-cn: 情景敞口}
+  port.earnings_quality: {en: Earnings quality, zh-cn: 盈利质量}
+  port.valuation_range: {en: Valuation range, zh-cn: 估值区间}
+  port.moat_ratings: {en: Competitive advantages, zh-cn: 竞争优势}
+  port.source_coverage: {en: Source coverage, zh-cn: 来源覆盖}
+  port.sentiment_percentiles: {en: Sentiment percentiles, zh-cn: 情绪分位数}
+  port.signal_conflicts: {en: Conflicting signals, zh-cn: 信号冲突}
+  port.sensitivity: {en: Sensitivity analysis, zh-cn: 敏感性分析}
+  port.balance_sheet: {en: Supply and demand balance, zh-cn: 供需平衡}
+  port.seasonality: {en: Seasonality, zh-cn: 季节性}
+  port.price_inflation_scenarios: {en: Price and inflation scenarios, zh-cn: 价格与通胀情景}
+
 # Ark calibration 2026-12-11, docs/fleet/desk/reports/P8-RUNTIME-r2_calibration.json.
 # Output includes reasoning. The r2 ceilings use 1.5 times the largest measured output, rounded up.
 # Review, chair and report share the largest observed input allowance for bound artifacts.

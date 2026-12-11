@@ -128,7 +128,7 @@ def test_research_replay_produces_real_backtest_receipt_and_named_files(isolated
     script = _ResearchScript()
     run = _run_research(isolated, compute_registry, script)
     assert run.status is RunStatus.completed, run.final_report
-    body, footer = run.final_report.split("\n## 证据\n")
+    body, footer = run.final_report.split("\n## Evidence\n")
     note = re.search(rf"(?m)^- (\[\d+]) .+ · `{re.escape(script.evidence_id)}`$", footer)
     assert note and any(line.endswith(note[1]) and "Backtest trade count" in line for line in body.splitlines())
     root = isolated.run_dir(run.id)

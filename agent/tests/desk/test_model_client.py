@@ -275,6 +275,8 @@ def test_production_committee_plans_and_refetches_over_provider(
         assert req.url.host == "desk.invalid"
         body = json.loads(req.content)
         system, user, *followups = body["messages"]
+        assert "in the launch language (zh-CN)" in system["content"]
+        assert "Preserve IDs, tool names, code, instrument symbols and JSON keys exactly." in system["content"]
         prompt = user["content"]
         if system["content"].startswith("Plan and execute"):
             planner_calls.append(body)
@@ -357,7 +359,7 @@ def test_production_committee_plans_and_refetches_over_provider(
     client = install(handler, max_tokens=None)
     monkeypatch.setattr(entry, "start_desk_run", partial(entry.start_desk_run, registry=registry, model_client=client))
     runtime = SwarmRuntime(store=isolated, policy=registry.policy)
-    pending = entry.start_swarm_run(runtime, COMMITTEE, COMMITTEE_VARIABLES)
+    pending = entry.start_swarm_run(runtime, COMMITTEE, COMMITTEE_VARIABLES, language="zh-CN")
     run = _wait_for_terminal(isolated, pending.id)
 
     expected_calls = [initial, benchmark] if mismatch else [initial, benchmark, late]
@@ -365,7 +367,7 @@ def test_production_committee_plans_and_refetches_over_provider(
     assert len(planner_calls) == 2
     assert {"bull, round 1", "bear, round 1", "bull, round 2", "bear, round 2",
             "audit_findings", "decision", "report_md"} <= seen_nodes
-    assert "## Data gaps" in run.final_report
+    assert "## 数据缺口" in run.final_report
     assert "security.valuation" in run.final_report and "issuer.statements" in run.final_report
     directory = isolated.run_dir(run.id) / "desk"
     cutoff = datetime.fromisoformat(json.loads((directory / "run_card.json").read_text())["as_of"])

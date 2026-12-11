@@ -37,7 +37,7 @@ from src.desk.contracts import (
 from src.desk.definitions import compile_definition, load_definition, load_role_card
 from src.desk.ledger import FileEvidenceLedger, evidence_content_hash
 from src.desk.nodes import CitedText, ModelResponse, build_prompt, model_tools, research_tools
-from src.desk.runner import _ReportCitations, run_desk
+from src.desk.runner import _ReportCitations, _report_labels, run_desk
 from src.product.tool_policy import ToolPolicy
 from src.swarm.models import RunStatus, TaskStatus
 from src.swarm.runtime import cancel_indexed_run
@@ -266,7 +266,7 @@ def test_report_keeps_segment_citations_and_records_unverified_segments(isolated
         return complete(request)
 
     scripts.complete = segment_outputs
-    run = _run(definition, scripts, registry)
+    run = _run(definition, scripts, registry, language="zh-CN")
     assert run.status is RunStatus.completed
     body, footer = run.final_report.split("\n## 证据\n")
     assert "[evidence:" not in body
@@ -274,6 +274,8 @@ def test_report_keeps_segment_citations_and_records_unverified_segments(isolated
     assert "Sector sales growth is 8.40%. [2]\n" in body
     assert "Inflation was 8.40%. **未核实** [1]\n" in body
     assert "**未核实**" not in body.replace("Inflation was 8.40%. **未核实**", "")
+    assert body.startswith("# 研究台报告\n\n**状态：已完成**")
+    assert "## 宏观展望" in body
     assert re.search(r"(?m)^- \[1] .*fixture-inflation`$", footer)
     assert re.search(r"(?m)^- \[2] .*fixture-sector-sales`$", footer)
     desk = isolated.run_dir(run.id) / "desk"
@@ -285,9 +287,26 @@ def test_report_keeps_segment_citations_and_records_unverified_segments(isolated
 @pytest.mark.parametrize(("text", "value", "unit", "unverified"), [
     ("Revenue reached 478.834B.", {"rows": ["478834100000"]}, "USD", False),
     ("The yield was 4.13%.", 0.0413, "ratio", False),
+    ("The yield was 4.13%.", 0.04135, None, False),
+    ("The yield was 4.13%.", 0.041351, None, True),
+    ("The yield was 4.13%.", 4.13, None, True),
+    ("The yield was 4.13%.", 4.13, "%", False),
     ("The yield was 4.13%.", 0.0413, "USD", True),
     ("Close: 42.50, target: 98.70.", 42.499, "USD", False),
     ("Close: 42.51.", 42.499, "USD", True),
+    ("Close: $ 2025.", 12, "USD", True),
+    ("Close: $2025.", 2024.5, "USD", False),
+    ("Close: $2025.", 2024.49, "USD", True),
+    ("Flow: $-130.6 M.", -130577579.0, "USD", False),
+    ("Flow: −$130.6M.", -130577579.0, "USD", False),
+    ("Flow: -$130.6M.", 130577579.0, "USD", True),
+    ("Flow: `-$150.6M`.", -130577579.0, "USD", True),
+    ("Flow: -$130,577,579.", -130577579.0, "USD", False),
+    ("Flow: 2 K.", 2500, "USD", False),
+    ("Flow: 2 K.", 2500.01, "USD", True),
+    ("Flow: 1.00T.", 1005000000000, "USD", False),
+    ("净流出为−13,057.8万。", -130577579.0, "USD", False),
+    ("净流出为−1.306亿。", -130577579.0, "USD", False),
 ])
 def test_report_numeric_check_uses_displayed_units_and_precision(text, value, unit, unverified):
     """Check display rounding, explicit scale and the minimum one-match threshold."""
@@ -295,10 +314,60 @@ def test_report_numeric_check_uses_displayed_units_and_precision(text, value, un
     projection = EvidenceProjection(
         snapshot_id="fixture", version=1, as_of=AS_OF, projection_hash="", records=records,
     )
-    citations = _ReportCitations(projection)
+    citations = _ReportCitations(projection, _report_labels("ja"))
     result = citations.render(CitedText(text=text, evidence_ids=("metric",)))
-    assert result == text + (" **未核实**" if unverified else "") + " [1]"
+    assert result == text + (" **Unverified**" if unverified else "") + " [1]"
     assert citations.unverified_segments == int(unverified)
+    assert "\n## Evidence\n" in citations.footer()
+
+
+@pytest.mark.parametrize(("text", "unverified"), [
+    (
+        "The latest daily flow snapshot shows main flow of -$130.6M and super-large flow of -$117.4M; "
+        "this is a single-session distribution signal, not proof of sustained institutional selling.",
+        False,
+    ),
+    (
+        "bear (challenge): Elevated VIX and VVIX are not a washout signal by themselves. Main flows of "
+        "-$130.6M and super-large flows of -$117.4M show distribution; contrarian support requires "
+        "evidence of flow stabilization, which is not present.",
+        False,
+    ),
+    (
+        "Sample windows: price history 2025-01-02 to 2026-12-10; fundamentals are TTM as of 2026-12-11; "
+        "market risk series 2026-06-01 to 2026-12-11; fund flows 2026-10-29 to 2026-12-10.",
+        False,
+    ),
+    ("Main flows of -$150.6M and super-large flows of -$137.4M show distribution.", True),
+    ("Main flows on 2026-12-10 were -$150.6M.", True),
+    ("MSFT.US 2025 earnings, 09-14 review, file date 20251210, peer 0700.HK and metric `SMA20`.", False),
+    ("On 09-14, peer 0700.HK recorded -$150.6M.", True),
+], ids=[
+    "live-flow-summary", "live-flow-rebuttal", "live-dates",
+    "wrong-both-flow-values", "wrong-flow-on-date", "dates-and-codes", "wrong-flow-with-code",
+])
+def test_msft_report_citation_regression(text, unverified):
+    """Replay the flagged text with the minimum relevant row from the real ledger."""
+    flow_id = "fetch:961359ae7b4d423ba93e3c588c432aea"
+    flow_row = {"timestamp": "2026-12-10", "main": -130577579.0, "super_large": -117423025.0}
+    records = _records(
+        (flow_id, "MSFT.US", "issuer.market_flows", {"data": {"MSFT.US": {"rows": [flow_row]}}}, None),
+        frozenset({"report"}),
+    )
+    projection = EvidenceProjection(
+        snapshot_id="fixture", version=1, as_of=AS_OF, projection_hash="", records=records,
+    )
+    citations = _ReportCitations(projection, _report_labels("zh-CN"))
+    assert citations.render(CitedText(text=text, evidence_ids=(flow_id,))) == (
+        text + (" **未核实**" if unverified else "") + " [1]"
+    )
+    assert citations.unverified_segments == int(unverified)
+
+
+def test_structure_only_model_output_does_not_require_a_citation():
+    """Allow identifier and date metadata in an uncited segment."""
+    segment = CitedText(text="MSFT.US window opened 09-14 and ended 2026-12-10; peer 0700.HK.\n\n```\nlookback = 63\n```")
+    assert segment.checked(set()) == segment
 
 
 def _run(definition, scripts, registry, **kwargs):
@@ -334,7 +403,7 @@ def test_real_templates_deliver_cited_markdown_and_swarm_reads(template, isolate
     projection = ledger.project(ledger.get_snapshot().snapshot_id, node_id="report")
     evidence = {record.evidence_id: str(record.value) for record in projection.records}
     numeric_lines = []
-    body, footer = report.split("\n## 证据\n")
+    body, footer = report.split("\n## Evidence\n")
     footnotes = dict(re.findall(r"(?m)^- \[(\d+)] .+ · `([^`]+)`$", footer))
     assert "[evidence:" not in body
     for line in body.splitlines():
@@ -516,7 +585,7 @@ def test_exhaustion_keeps_reserved_report_and_lists_gaps(isolated, registry):
     assert "**Status: incomplete**" in report
     assert "macro: Research budget exhausted" in report
     assert "report: Missing authorized stock.ranked_candidates" in report
-    body, footer = report.split("\n## 证据\n")
+    body, footer = report.split("\n## Evidence\n")
     note = re.search(r"(?m)^- (\[\d+]) .+ · `fixture-inflation`$", footer)
     assert note and f"2.7 % {note[1]}" in body
     saved = json.loads((isolated.run_dir(run.id) / "desk" / "nodes" / "report.json").read_text())

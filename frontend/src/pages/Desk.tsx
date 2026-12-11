@@ -110,6 +110,7 @@ export function Desk() {
           definition_id: plan.definition_id,
           revision: plan.revision,
           as_of: asOf ? new Date(asOf).toISOString() : undefined,
+          language: i18n.resolvedLanguage,
           user_vars: Object.fromEntries(plan.variables.map(({ name }) => [name, values[name] ?? ""])),
         });
         if (isCurrent()) void navigate(`/desk/runs/${encodeURIComponent(run.id)}`);

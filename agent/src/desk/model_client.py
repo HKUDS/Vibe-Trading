@@ -48,7 +48,7 @@ arguments: {concrete arguments for the declared need's tool},
 selector: {subjects: [string], fields: [string], limit: integer}}. Include a timezone
 offset in ISO timestamps when specifying selector as_of, start or end.
 Use only evidence in the supplied projection and evidence IDs returned by the coordinator for citations.
-Every segment containing a number must have its own visible evidence ID that supports it.
+Every segment containing a numeric measurement must have its own visible evidence ID that supports it.
 When a figure cannot be supported, state the limitation and proceed with the evidence at hand.
 Use refetch only when an essential conclusion is blocked by a missing, fetchable observation."""
 _DEBATE_SYSTEM = """Return only one concise JSON object. Copy evidence IDs exactly from visible
@@ -426,4 +426,8 @@ class ProviderModelClient:
         system = _COLLECT_SYSTEM if request.node.kind is NodeKind.COLLECT else _SYSTEM
         if request.side is not None:
             system = _DEBATE_SYSTEM + (_OPENING_FORMAT if request.round_number == 1 else _REBUTTAL_FORMAT)
+        system += (
+            f"\nWrite all human-readable analysis and headings in the launch language ({request.language}). "
+            "Preserve IDs, tool names, code, instrument symbols and JSON keys exactly."
+        )
         return [{"role": "system", "content": system}, {"role": "user", "content": redact_text(request.prompt)}]

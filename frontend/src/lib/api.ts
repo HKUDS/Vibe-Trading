@@ -1039,7 +1039,7 @@ export const api = {
       if (asOf) params.set("as_of", asOf);
       return request<DeskPlan>(`/api/desk/plan?${params}`);
     },
-    launch: (body: { definition_id: string; revision: number; as_of?: string; user_vars: Record<string, string> }) =>
+    launch: (body: { definition_id: string; revision: number; as_of?: string; language?: string; user_vars: Record<string, string> }) =>
       request<{ id: string; status: string }>("/swarm/runs", {
         method: "POST", body: JSON.stringify(body),
       }),
@@ -1068,7 +1068,7 @@ export const api = {
   createSwarmRun: (preset_name: string, user_vars: Record<string, string>) =>
     request<{ id: string; status: string }>("/swarm/runs", {
       method: "POST",
-      body: JSON.stringify({ preset_name, user_vars }),
+      body: JSON.stringify({ preset_name, user_vars, language: i18n.resolvedLanguage }),
     }),
   listSwarmRuns: () => request<SwarmRunSummary[]>("/swarm/runs"),
   getSwarmRun: (id: string) => request<Record<string, unknown>>(`/swarm/runs/${id}`),

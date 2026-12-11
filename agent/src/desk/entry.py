@@ -27,7 +27,7 @@ from .contracts import DeskDefinition
 from .definitions import load_definition
 from .model_client import ProviderModelClient
 from .nodes import COMPUTE_TOOLS, ModelClient
-from .runner import DeskInputError, InitialFetcher, RefetchFetcher, run_desk
+from .runner import DeskInputError, InitialFetcher, RefetchFetcher, _report_language, run_desk
 
 if TYPE_CHECKING:
     from src.agent.tools import ToolRegistry
@@ -235,6 +235,7 @@ def start_desk_run(
     refetch_fetch: RefetchFetcher | None = None,
     revision: int | None = None,
     as_of: str | None = None,
+    language: str | None = None,
 ) -> SwarmRun:
     """Start a Desk run and return its persisted pending snapshot.
 
@@ -253,6 +254,7 @@ def start_desk_run(
         refetch_fetch: Optional frozen or host-controlled collector for late selectors.
         revision: Optional expected revision of the definition shown to the caller.
         as_of: Optional ISO 8601 historical cutoff requiring both frozen collectors.
+        language: Optional UI locale recorded at launch.
 
     Returns:
         The run with its ID, tasks, agents and pending status.
@@ -262,8 +264,9 @@ def start_desk_run(
         DeskModelConfigurationError: If the configured model cannot launch a Desk run.
         DeskRevisionConflict: If the expected revision differs from the loaded definition.
         DeskVariableError: If the inputs include undeclared fields or omit required fields.
-        ValueError: If the definition, inputs or point-in-time collectors cannot be used.
+        ValueError: If the definition, inputs, language or point-in-time collectors cannot be used.
     """
+    language = _report_language(language)
     migrate_presets_best_effort()
     definition_id = preset_id.strip()
     if "/" not in definition_id:
@@ -292,7 +295,7 @@ def start_desk_run(
         definition, variables=user_vars, store=store, registry=registry, initial_fetch=initial_fetch,
         refetch_fetch=refetch_fetch, model_client=model_client or _provider_model_client(registry),
         session_id=session_id, preset_name=preset_id, preview=preview, background=True,
-        live_callback=live_callback, record_usage=record_usage,
+        live_callback=live_callback, record_usage=record_usage, language=language,
     )
 
 
@@ -304,6 +307,7 @@ def start_swarm_run(
     definition_id: str | None = None,
     revision: int | None = None,
     as_of: str | None = None,
+    language: str | None = None,
     **kwargs,
 ) -> SwarmRun:
     """Dispatch an explicit Desk start or a compatibility start.
@@ -315,6 +319,7 @@ def start_swarm_run(
         definition_id: Explicit built-in or user Desk definition, independent of the family toggle.
         revision: Expected revision for an explicit Desk launch.
         as_of: Optional historical cutoff for an explicit Desk launch.
+        language: Optional UI locale for a Desk launch.
         **kwargs: Existing runtime launch options.
 
     Returns:
@@ -343,13 +348,16 @@ def start_swarm_run(
             raise ValueError("Desk user_vars must map input names to strings.")
         return start_desk_run(
             definition_id, user_vars, store=runtime._store, policy=runtime.policy, preview=preview,
-            revision=revision, as_of=as_of, **desk_options,
+            revision=revision, as_of=as_of, language=language, **desk_options,
         )
     use_desk, preview = select_swarm_engine(preset_id) if prior is None else (False, False)
     if not use_desk:
         migrate_presets_best_effort()
         return runtime.start_run(preset_id, user_vars, **kwargs)
-    return start_desk_run(preset_id, user_vars, store=runtime._store, policy=runtime.policy, preview=preview, **desk_options)
+    return start_desk_run(
+        preset_id, user_vars, store=runtime._store, policy=runtime.policy, preview=preview,
+        language=language, **desk_options,
+    )
 
 
 def cancel_swarm_run(runtime: SwarmRuntime, store: SwarmStore, run_id: str) -> bool:
@@ -389,7 +397,12 @@ def desk_card_fields(store: SwarmStore, run: SwarmRun) -> dict[str, str | bool]:
     if run.kind != "desk":
         return {}
     try:
-        preview = json.loads((store.run_dir(run.id) / _CARD_PATH).read_text(encoding="utf-8")).get("preview")
+        card = json.loads((store.run_dir(run.id) / _CARD_PATH).read_text(encoding="utf-8"))
+        preview, language = card.get("preview"), card.get("language")
     except (AttributeError, OSError, ValueError):
-        preview = None
-    return {"kind": "desk", **({"preview": preview} if type(preview) is bool else {})}
+        preview, language = None, None
+    return {
+        "kind": "desk",
+        **({"preview": preview} if type(preview) is bool else {}),
+        **({"language": language} if isinstance(language, str) else {}),
+    }
