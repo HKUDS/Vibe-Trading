@@ -1,6 +1,9 @@
 definition_id: builtin/derivatives_strategy_desk
 revision: 1
 schema_version: 1
+playbook:
+  required:
+    strategy_designer: true
 variables:
   - {name: target, value_type: string, required: true}
   - {name: view, value_type: string, required: true}

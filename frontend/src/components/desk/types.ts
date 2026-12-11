@@ -91,6 +91,14 @@ export interface DeskEdge {
   binding?: DeskBinding | null;
 }
 
+export interface DeskPlaybookOptions {
+  stages?: string[][];
+  required?: Record<string, boolean>;
+  blind_pairs?: [bull: string, bear: string][];
+  report_sections?: string[];
+  goal?: string;
+}
+
 export interface DeskDefinition {
   definition_id: string;
   display_name?: string | null;
@@ -100,6 +108,7 @@ export interface DeskDefinition {
   edges: DeskEdge[];
   variables?: DeskVariable[];
   as_of?: string | null;
+  playbook?: DeskPlaybookOptions;
 }
 
 export interface DeskRunSummary {

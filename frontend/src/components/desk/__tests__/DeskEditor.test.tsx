@@ -134,6 +134,38 @@ it("saves selected modes, lenses, rounds, and optional data bindings", async () 
   }
 });
 
+it("persists a required-step override without changing the control graph", async () => {
+  vi.useFakeTimers();
+  try {
+    const edges = [
+      { source: "collect", target: "bull_bear_debate" },
+      { source: "bull_bear_debate", target: "report" },
+    ];
+    renderEditor({
+      ...definition,
+      nodes: [...definition.nodes, {
+        node_id: "bull_bear_debate", kind: "debate", role_ref: { role_id: "builtin/bull_bear_debate", revision: 1 },
+      }],
+      edges,
+      playbook: { report_sections: ["Decision", "Risk"] },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Bull–Bear Debate" }));
+    const properties = within(screen.getByRole("region", { name: "Step properties" }));
+    const required = properties.getByRole("checkbox", { name: "Required" });
+    expect(required).toBeChecked();
+    fireEvent.click(required);
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save workflow" })));
+    expect(desk.save).toHaveBeenCalledWith(expect.objectContaining({
+      edges,
+      playbook: { report_sections: ["Decision", "Risk"], required: { bull_bear_debate: false } },
+    }));
+    expect(required).not.toBeChecked();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("drops a card on the canvas, rejects a self-cycle immediately, and deletes the step by keyboard", async () => {
   const user = userEvent.setup();
   const { container } = renderEditor();

@@ -15,8 +15,9 @@ from src.api import swarm_routes
 from src.config.paths import get_runtime_root
 from src.desk import entry
 from src.desk.contracts import DEFAULT_BUDGET_PROFILE, EvidenceKind, EvidenceRecord
-from src.desk.definitions import load_definition, load_role_card
+from src.desk.definitions import load_definition, load_definition_document, load_role_card
 from src.desk.ledger import FileEvidenceLedger, _atomic_write_json, evidence_content_hash
+from src.desk.playbook import compile_playbook
 from src.providers import custom_profiles
 from src.swarm.models import RunStatus, SwarmRun
 from src.swarm.store import SwarmStore, swarm_runs_root
@@ -242,6 +243,32 @@ def test_invalid_graph_points_to_location_without_overwriting(client):
     validation = client.post(f"{BASE}/validate", json=original)
     assert validation.status_code == 422
     assert validation.json()["detail"][0]["loc"] == ["nodes[1].mode"]
+
+
+def test_playbook_edits_round_trip_through_the_definition_routes(client):
+    original = _copy(client).json()
+    url = f"{BASE}/definitions/{USER}"
+    settings = {
+        "stages": [["bull_bear_debate"], ["chair_decision", "independent_review"]],
+        "required": {"independent_review": False},
+        "report_sections": ["Committee decision on {target}", "Open issues", "Risk findings"],
+    }
+    edited = {**original, "playbook": settings}
+    assert client.post(f"{BASE}/validate", json=edited).status_code == 200
+    saved = client.put(url, json=edited)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["playbook"] == settings
+    assert client.get(url).json() == saved.json()
+    playbook = compile_playbook(load_definition_document(USER), COMMITTEE_INPUTS, "zh-CN")
+    assert playbook.revision == 2
+    chair, review = playbook.steps[-2:]
+    assert chair.parallel_group == review.parallel_group
+    assert chair.required and not review.required
+    assert playbook.report_sections[0] == "Committee decision on DEMO"
+    rejected = client.put(url, json={**saved.json(), "playbook": {**settings, "required": {"absent": False}}})
+    assert rejected.status_code == 422
+    assert rejected.json()["detail"][0]["loc"] == ["playbook.required"]
+    assert client.get(url).json() == saved.json()
 
 
 def test_definition_namespace_blocks_traversal_symlinks_and_builtin_writes(client):
@@ -490,11 +517,16 @@ def test_rest_migration_provenance_is_issued_by_migrator(client, monkeypatch):
     assert client.put(url, json={**document, "migrated_from": "other.yaml"}).status_code == 422
     edited = {key: value for key, value in document.items() if key != "migrated_from"}
     edited["nodes"][1]["custom_instructions"] = "Reviewed local notes"
+    edited["playbook"] = {"required": {"task-step": True}, "report_sections": ["Local findings"]}
     saved = client.put(url, json=edited)
     assert saved.status_code == 200, saved.text
     definition = load_definition(migrated.definition_id)
     assert definition.revision == 2 and definition.migrated_from == source.name
     assert definition.nodes[1].custom_instructions == "Reviewed local notes"
+    playbook = compile_playbook(load_definition_document(migrated.definition_id), {}, "en")
+    assert playbook.steps[0].required
+    assert "Reviewed local notes" in playbook.steps[0].instruction
+    assert playbook.report_sections == ("Local findings",)
 
     document["nodes"][1]["custom_instructions"] = "Keep the other editor's draft"
     stale = client.post(f"{BASE}/validate", json=document)

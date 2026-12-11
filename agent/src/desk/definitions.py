@@ -7,8 +7,9 @@ import re
 import stat
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from errno import ELOOP, ENOTDIR
+from graphlib import TopologicalSorter
 from pathlib import Path, PureWindowsPath
 from typing import TypeVar
 from uuid import uuid4
@@ -447,6 +448,83 @@ def _collect_requirements(requirements: Iterable[DataRequirement]) -> tuple[Data
     return tuple(by_surface.values())
 
 
+@dataclass(frozen=True)
+class _PlaybookOptions:
+    stages: tuple[tuple[str, ...], ...] | None = None
+    required: Mapping[str, bool] | None = None
+    blind_pairs: tuple[tuple[str, str], ...] = ()
+    report_sections: tuple[str, ...] | None = None
+    goal: str | None = None
+
+
+def _control_predecessors(definition: DeskDefinition) -> dict[str, list[str]]:
+    parents: dict[str, list[str]] = {node.node_id: [] for node in definition.nodes}
+    for edge in definition.edges:
+        if edge.binding is None:
+            parents[edge.target].append(edge.source)
+    return parents
+
+
+def _control_stages(definition: DeskDefinition) -> tuple[tuple[str, ...], ...]:
+    """Group delegable roles by their earliest stage in the control graph."""
+    order = {node.node_id: index for index, node in enumerate(definition.nodes)}
+    roles = {node.node_id for node in definition.nodes if node.kind not in (NodeKind.COLLECT, NodeKind.REPORT)}
+    sorter = TopologicalSorter(_control_predecessors(definition))
+    sorter.prepare()
+    stages = []
+    while sorter.is_active():
+        ready = sorter.get_ready()
+        stage = tuple(sorted(roles.intersection(ready), key=order.__getitem__))
+        if stage:
+            stages.append(stage)
+        sorter.done(*ready)
+    return tuple(stages)
+
+
+def _playbook_options(value: object, definition: DeskDefinition) -> _PlaybookOptions:
+    raw = _mapping(value, "playbook")
+    if raw.keys() - {"stages", "required", "blind_pairs", "report_sections", "goal"}:
+        raise ValueError("playbook: unknown fields")
+    roles = {
+        node.node_id: node for node in definition.nodes if node.kind not in (NodeKind.COLLECT, NodeKind.REPORT)
+    }
+    stages = None
+    if "stages" in raw:
+        stages = _many(raw["stages"], "playbook.stages", lambda row, field: _many(row, field, _nonempty_text))
+        ids = [node_id for stage in stages for node_id in stage]
+        if not all(stages) or len(ids) != len(roles) or set(ids) != roles.keys():
+            raise ValueError("playbook.stages: each role must appear exactly once in a non-empty stage")
+    required = _mapping(raw.get("required", {}), "playbook.required")
+    if required.keys() - roles.keys() or any(type(flag) is not bool for flag in required.values()):
+        raise ValueError("playbook.required: expected a boolean for each named role")
+
+    pairs = []
+    if "blind_pairs" in raw:
+        stage_of = {
+            node_id: index
+            for index, stage in enumerate(stages if stages is not None else _control_stages(definition))
+            for node_id in stage
+        }
+        paired = set()
+        for index, pair in enumerate(_sequence(raw["blind_pairs"], "playbook.blind_pairs")):
+            field = f"playbook.blind_pairs[{index}]"
+            ids = _many(pair, field, _nonempty_text)
+            if len(ids) != 2 or ids[0] == ids[1] or paired.intersection(ids):
+                raise ValueError(f"{field}: expected two distinct roles that are each paired only once")
+            bull, bear = ids
+            if any(node_id not in roles or roles[node_id].kind is not NodeKind.ROLE for node_id in ids):
+                raise ValueError(f"{field}: expected two ordinary role steps")
+            if stage_of[bull] != stage_of[bear]:
+                raise ValueError(f"{field}: both roles must be in the same stage")
+            pairs.append((bull, bear))
+            paired.update(ids)
+    sections = None
+    if "report_sections" in raw:
+        sections = _many(raw["report_sections"], "playbook.report_sections", _nonempty_text)
+    goal = _nonempty_text(raw["goal"], "playbook.goal") if "goal" in raw else None
+    return _PlaybookOptions(stages, required, tuple(pairs), sections, goal)
+
+
 def compile_definition(
     document: Mapping[str, object], *, _migration: tuple[str, str, int] | None = None,
 ) -> DeskDefinition:
@@ -472,7 +550,14 @@ def compile_definition(
     Raises:
         ValueError: If a role reference, revision, field or graph is invalid.
     """
+    return _compile_document(document, _migration=_migration)[0]
+
+
+def _compile_document(
+    document: Mapping[str, object], *, _migration: tuple[str, str, int] | None = None,
+) -> tuple[DeskDefinition, _PlaybookOptions]:
     raw = _mapping(document, "definition")
+    options = raw.pop("playbook", {})
     definition_id = raw.get("definition_id")
     migrated_from = raw.get("migrated_from")
     claims_migration = (
@@ -501,7 +586,25 @@ def compile_definition(
             node["data_requirements"] = collect_needs
     if migrated_from is not None and not migrated:
         raise ValueError("migrated_from: expected a trusted migration receipt")
-    return validate_definition({**raw, "nodes": nodes})
+    definition = validate_definition({**raw, "nodes": nodes})
+    return definition, _playbook_options(options, definition)
+
+
+def load_definition_document(definition_id: str) -> dict:
+    """Read the authoring YAML, including its optional playbook settings.
+
+    Args:
+        definition_id: Namespaced YAML file reference, without an extension.
+
+    Returns:
+        The authoring document to pass to `compile_playbook`.
+
+    Raises:
+        FileNotFoundError: If the referenced definition does not exist.
+        ValueError: If the name or YAML is invalid.
+        OSError: If the file cannot be read.
+    """
+    return _read_yaml(_path(definition_id, roles=False), "definition_id", definition_id)
 
 
 def load_definition(definition_id: str) -> DeskDefinition:

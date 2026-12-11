@@ -38,7 +38,10 @@ from src.swarm.store import SwarmStore, swarm_runs_root
 router = APIRouter(prefix="/api/desk", dependencies=[Depends(require_auth)])
 _LOG = logging.getLogger(__name__)
 _NODE_ID = re.compile(r"[A-Za-z0-9_-]+")
-_LOCATION = re.compile(r"^(nodes(?:\[\d+\])?(?:\.\w+)*|edges|variables|definition_id|schema_version|as_of)(?=[:\s])")
+_LOCATION = re.compile(
+    r"^(nodes(?:\[\d+\])?(?:\.\w+)*|playbook(?:\.\w+)*(?:\[\d+\])?|"
+    r"edges|variables|definition_id|schema_version|as_of)(?=[:\s])"
+)
 _LENS_DIR = Path(__file__).resolve().parents[1] / "skills" / "investor-lenses" / "references"
 INVALID_DEFINITION_DETAIL = {"code": "desk_definition_invalid", "message": "Stored Desk definition is invalid."}
 

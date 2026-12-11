@@ -1,0 +1,272 @@
+"""Compile Desk authoring definitions into instructions for the research lead."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+from src.desk.contracts import (
+    DebateSide, DeskDefinition, DeskNode, NodeKind, RoleCard, validate_definition,
+)
+from src.desk.definitions import _compile_document, _control_predecessors, _control_stages, load_role_card
+from src.tools.redaction import redact_payload
+
+_ROLE_FOR_KIND = {
+    NodeKind.DEBATE: "builtin/bull_bear_debate",
+    NodeKind.REVIEW: "builtin/independent_review",
+    NodeKind.CHAIR: "builtin/chair_decision",
+}
+_REQUIRED_ROLES = frozenset((_ROLE_FOR_KIND[NodeKind.REVIEW], _ROLE_FOR_KIND[NodeKind.CHAIR]))
+_VARIABLE = re.compile(r"(?<!\{)\{([^{}\n]+)\}(?!\})")
+
+
+@dataclass(frozen=True)
+class PlaybookStep:
+    """A delegable research step with suggested ordering and completion criteria.
+
+    Attributes:
+        step_id: Stable step identity within the playbook.
+        role_id: Namespaced role card for the child agent.
+        instruction: Task instructions with research inputs supplied.
+        parallel_group: Steps that may be delegated together.
+        blind_group: Openings that receive shared evidence without each other's answers.
+        required: Whether the lead needs this step for a complete report.
+        after: Step IDs whose results are expected to inform this step.
+    """
+
+    step_id: str
+    role_id: str
+    instruction: str
+    parallel_group: str | None
+    blind_group: str | None
+    required: bool
+    after: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Playbook:
+    """Instructions for the lead to conduct and report a Desk research run.
+
+    Attributes:
+        definition_id: Stable source definition identity.
+        revision: Revision of the definition used to compile the playbook.
+        title: Definition display title.
+        goal: Research objective and resolved user inputs.
+        steps: Ordered delegation instructions.
+        report_sections: Ordered headings for the final report.
+        language: Requested output language.
+    """
+
+    definition_id: str
+    revision: int
+    title: str
+    goal: str
+    steps: tuple[PlaybookStep, ...]
+    report_sections: tuple[str, ...]
+    language: str
+
+
+def _variables(definition: DeskDefinition, user_vars: dict[str, str]) -> dict[str, str]:
+    declared = {variable.name for variable in definition.variables}
+    if undeclared := user_vars.keys() - declared:
+        raise ValueError(f"Undeclared Desk inputs: {', '.join(sorted(undeclared))}")
+    values = {}
+    for variable in definition.variables:
+        if variable.name in user_vars:
+            value = user_vars[variable.name]
+            if not isinstance(value, str):
+                raise ValueError(f"Desk input {variable.name!r} must be a string")
+        else:
+            value = str(variable.default) if variable.default is not None else None
+        if variable.required and (value is None or not value.strip()):
+            raise ValueError(f"Missing Desk input {variable.name!r}")
+        if value is not None:
+            values[variable.name] = value
+    return redact_payload(values)
+
+
+def _render(text: str, values: Mapping[str, str]) -> str:
+    # Resolve declared names only. Preserve JSON, code, and unresolved legacy inputs.
+    return _VARIABLE.sub(lambda match: values.get(match[1], match[0]), text)
+
+
+def _card_variables(values: Mapping[str, str]) -> tuple[re.Pattern[str], dict[str, str]]:
+    # The shipped cards use human-readable references inherited from swarm.
+    phrases = {f"the {prefix} {name.replace('_', ' ').casefold()}": value
+               for name, value in values.items() if value.strip() for prefix in ("requested", "stated")}
+    if values.get("goal"):
+        phrases["the research objective"] = values["goal"]
+    alternatives = "|".join(re.escape(phrase) for phrase in sorted(phrases, key=len, reverse=True))
+    pattern = re.compile(
+        rf"{_VARIABLE.pattern}|\b(?:{alternatives})\b" if alternatives else _VARIABLE.pattern,
+        re.IGNORECASE,
+    )
+    return pattern, phrases
+
+
+def _heading(name: str) -> str:
+    label = name.replace("_", " ").replace("-", " ")
+    return label[:1].upper() + label[1:]
+
+
+def _instructions(node: DeskNode, card: RoleCard, side: DebateSide | None) -> str:
+    seat = next((seat for seat in node.parameters.seats if seat.side is side), None)
+    mode_name = seat.mode if seat and seat.mode is not None else node.mode
+    if mode_name is None and node.kind is NodeKind.DEBATE and side is not None:
+        mode_name = side.value
+    mode = next((mode for mode in card.modes if mode.name == mode_name), None)
+    methods = list(card.methods)
+    if mode and mode.methods:
+        methods.extend(mode.methods)
+    if node.custom_instructions:
+        methods.append(node.custom_instructions)
+    lenses = node.lenses + (seat.lenses if seat else ())
+    skills = mode.skills if mode and mode.skills is not None else card.skills
+    if skills or lenses:
+        methods.append("Skills: " + ", ".join(dict.fromkeys((*skills, *(lens.skill for lens in lenses)))))
+    if lenses:
+        methods.append("Investor lenses: " + ", ".join(lens.ref for lens in lenses))
+    if node.parameters.compute:
+        methods.append("Declared computations: " + ", ".join(
+            f"{job.job} via {job.tool}" + (f" when {job.when}" if job.when else "")
+            for job in node.parameters.compute
+        ))
+    title = f"{card.name_en} ({mode.name.replace('_', ' ')})" if mode else card.name_en
+    return "\n\n".join([title, *methods])
+
+
+def compile_playbook(
+    definition: DeskDefinition | Mapping[str, object], user_vars: dict[str, str], language: str,
+) -> Playbook:
+    """Build a research playbook from a template, saved definition or migration.
+
+    Args:
+        definition: Authoring document (including optional playbook settings), or
+            a compiled Desk graph. Use `load_definition_document` for saved edits.
+        user_vars: Run inputs keyed by declared variable name.
+        language: Requested language, passed through unchanged.
+
+    Returns:
+        A playbook with soft prerequisites and explicit delegation groups.
+
+    Raises:
+        ValueError: If the definition, referenced cards or input values are invalid.
+    """
+    if isinstance(definition, DeskDefinition):
+        graph = validate_definition(definition)
+        options = None
+    else:
+        graph, options = _compile_document(definition)
+    values = _variables(graph, user_vars)
+    inputs = "\n".join(f"{name}: {value}" for name, value in values.items())
+    context = f"Research inputs:\n{inputs}" if inputs else ""
+    title = (graph.display_name or "").strip() or _heading(graph.definition_id.rsplit("/", 1)[-1])
+    objective = options.goal if options and options.goal else values.get("goal") or values.get("analysis_request")
+    report = next(node for node in graph.nodes if node.kind is NodeKind.REPORT)
+    sections = options.report_sections if options else None
+    if sections is None:
+        sections = tuple(_heading(port.name) for port in report.inputs)
+
+    nodes = {node.node_id: node for node in graph.nodes if node.kind not in (NodeKind.COLLECT, NodeKind.REPORT)}
+    explicit_stages = options.stages if options else None
+    stages = explicit_stages if explicit_stages is not None else _control_stages(graph)
+    parents = _control_predecessors(graph)
+    bindings: dict[str, list[str]] = {node_id: [] for node_id in nodes}
+    for edge in graph.edges:
+        if edge.binding is not None and edge.target in bindings:
+            bindings[edge.target].append(edge.source)
+    required = (options.required or {}) if options else {}
+    pair_by_role = {node_id: pair for pair in (options.blind_pairs if options else ()) for node_id in pair}
+    interpolate, card_values = _card_variables(values)
+    cards: dict[str, RoleCard] = {}
+    completed_by: dict[str, tuple[str, ...]] = {}
+    reserved_ids = {node.node_id for node in graph.nodes}
+    steps: list[PlaybookStep] = []
+
+    def reserve(base: str) -> str:
+        step_id = base
+        index = 2
+        while step_id in reserved_ids:
+            step_id = f"{base}_{index}"
+            index += 1
+        reserved_ids.add(step_id)
+        return step_id
+
+    def after(node_ids: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(step_id for node_id in node_ids for step_id in completed_by.get(node_id, ())))
+
+    def step(
+        node_id: str, step_id: str, group: str | None, dependencies: tuple[str, ...],
+        *, side: DebateSide | None = None, blind: bool = False,
+    ) -> PlaybookStep:
+        node = nodes[node_id]
+        role_id = node.role_ref.role_id if node.role_ref else _ROLE_FOR_KIND[node.kind]
+        if role_id not in cards:
+            try:
+                cards[role_id] = load_role_card(role_id)
+            except OSError as exc:
+                raise ValueError(f"Cannot load Desk role {role_id!r}") from exc
+        card = cards[role_id]
+        if node.role_ref and node.role_ref.revision != card.revision:
+            raise ValueError(f"Desk role {role_id!r} no longer has revision {node.role_ref.revision}")
+        must_do = node.kind in _ROLE_FOR_KIND or role_id in _REQUIRED_ROLES or side is not None
+        # Apply both forms in one pass so inserted user text stays literal.
+        instructions = interpolate.sub(
+            lambda match: (values.get(match[1], match[0]) if match[1] is not None
+                           else card_values.get(match[0].casefold(), match[0])),
+            _instructions(node, card, side),
+        )
+        if side is not None:
+            assignment = (
+                f"Present the {side.value} opening independently using only the task and shared evidence."
+                if blind else
+                f"Write the {side.value} rebuttal using the two sealed openings. Address opposing claims and record concessions."
+            )
+            instructions = f"{assignment}\n\n{instructions}"
+        return PlaybookStep(
+            step_id, role_id, "\n\n".join(part for part in (instructions, context) if part), group,
+            group if blind else None, required.get(node_id, must_do), dependencies,
+        )
+
+    for stage_index, stage in enumerate(stages):
+        previous = stages[stage_index - 1] if stage_index else ()
+        earlier = set(completed_by)
+        ordinary = tuple(node_id for node_id in stage if
+                         node_id not in pair_by_role and nodes[node_id].kind is not NodeKind.DEBATE)
+        group = f"stage:{stage_index + 1}" if len(ordinary) > 1 else None
+        for node_id in stage:
+            if node_id in completed_by:
+                continue
+            native_debate = nodes[node_id].kind is NodeKind.DEBATE
+            pair = pair_by_role.get(node_id)
+            members = pair or (node_id,)
+            order_from = previous if explicit_stages is not None else tuple(
+                parent for member in members for parent in parents[member]
+            )
+            evidence_from = tuple(
+                source for member in members for source in bindings[member] if source in earlier
+            )
+            dependencies = after(order_from + evidence_from)
+            if not native_debate and pair is None:
+                steps.append(step(node_id, node_id, group, dependencies))
+                completed_by[node_id] = (node_id,)
+                continue
+            bull, bear = (node_id, node_id) if pair is None else pair
+            openings = (reserve(f"{node_id}_bull"), reserve(f"{node_id}_bear")) if native_debate else (bull, bear)
+            rebuttals = tuple(reserve(f"{opening}_rebuttal") for opening in openings)
+            # The first member in stage order identifies the pair throughout both batches.
+            for blind, batch, prerequisites in (
+                (True, openings, dependencies), (False, rebuttals, openings),
+            ):
+                debate_group = f"{'blind' if blind else 'rebuttal'}:{node_id}"
+                steps.extend(step(member, step_id, debate_group, prerequisites, side=side, blind=blind)
+                             for member, step_id, side in zip((bull, bear), batch, DebateSide, strict=True))
+            for member in members:
+                completed_by[member] = rebuttals
+
+    goal = _render(objective, values) if options and options.goal else objective or title
+    return Playbook(
+        graph.definition_id, graph.revision, title, "\n\n".join(part for part in (goal, context) if part),
+        tuple(steps), tuple(_render(section, values) for section in sections), language,
+    )

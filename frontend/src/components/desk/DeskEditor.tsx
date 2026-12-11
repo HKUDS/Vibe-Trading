@@ -143,7 +143,12 @@ export function DeskEditor({ initial, library }: Props) {
     setSelected(node.node_id);
     setAddedNode(node.node_id);
     setPlacements((previous) => new Map(previous).set(node.node_id, placement));
-    setDocument({ ...document, nodes: [...document.nodes, node] });
+    const playbook = document.playbook;
+    setDocument({
+      ...document,
+      nodes: [...document.nodes, node],
+      ...(playbook?.stages && { playbook: { ...playbook, stages: [...playbook.stages, [node.node_id]] } }),
+    });
   }
 
   function updateNode(id: string, changes: Partial<DeskNode>) {
@@ -199,12 +204,31 @@ export function DeskEditor({ initial, library }: Props) {
       next.delete(node.node_id);
       return next;
     });
+    const playbook = document.playbook;
+    const id = node.node_id;
+    const required = playbook?.required && Object.fromEntries(
+      Object.entries(playbook.required).filter(([nodeId]) => nodeId !== id),
+    );
     setDocument({
       ...document, nodes: document.nodes.filter((item) => item !== node),
       edges: document.edges.filter((edge) => edge.source !== node.node_id && edge.target !== node.node_id),
+      ...(playbook && { playbook: {
+        ...playbook,
+        ...(required && { required }),
+        ...(playbook.stages && { stages: playbook.stages.map((stage) => stage.filter((item) => item !== id)).filter((stage) => stage.length) }),
+        ...(playbook.blind_pairs && { blind_pairs: playbook.blind_pairs.filter((pair) => !pair.includes(id)) }),
+      } }),
     });
     setSelected("");
     canvasHeading.current?.focus();
+  }
+
+  function requiredStep(node: DeskNode) {
+    const override = document.playbook?.required;
+    if (override && Object.prototype.hasOwnProperty.call(override, node.node_id)) return override[node.node_id];
+    const roleId = node.role_ref?.role_id;
+    return node.kind !== "role" || roleId === "builtin/independent_review" || roleId === "builtin/chair_decision" ||
+      (document.playbook?.blind_pairs?.some((pair) => pair.includes(node.node_id)) ?? false);
   }
 
   async function persistDraft(draft: DeskDefinition, isCurrent: () => boolean) {
@@ -376,6 +400,19 @@ export function DeskEditor({ initial, library }: Props) {
         {activeNode && <>
           <p className="break-words text-sm font-medium"><bdi>{label(activeNode)}</bdi></p>
           {isEndpoint(activeNode) ? <p className="text-sm text-muted-foreground">{t("desk.fixed")}</p> : <>
+            <label className="flex min-h-8 items-center gap-2 text-sm">
+              <input type="checkbox" checked={requiredStep(activeNode)} onChange={(event) => {
+                setNotice(false);
+                setDocument({
+                  ...document,
+                  playbook: {
+                    ...document.playbook,
+                    required: { ...document.playbook?.required, [activeNode.node_id]: event.target.checked },
+                  },
+                });
+              }} />
+              {t("desk.required")}
+            </label>
             {Boolean(activeCard?.modes.length) && <label className="grid min-w-0 gap-1 text-sm">{t("desk.mode")}
               <select className={deskField} value={activeNode.mode ?? ""} onChange={(event) => updateNode(activeNode.node_id, { mode: event.target.value || null })}>
                 <option value="">{t("desk.default")}</option>

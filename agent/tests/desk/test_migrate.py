@@ -20,9 +20,10 @@ from cli.commands import common
 from src.config.paths import get_runtime_root
 from src.desk import migrate
 from src.desk.contracts import Allocation, EvidenceKind, EvidenceRecord, NodeKind
-from src.desk.definitions import load_definition, load_role_card
+from src.desk.definitions import load_definition, load_definition_document, load_role_card
 from src.desk.ledger import evidence_content_hash
 from src.desk.nodes import CitedText, ModelResponse
+from src.desk.playbook import compile_playbook
 from src.desk.runner import run_desk
 from src.swarm import presets
 from src.swarm.models import RunStatus, TaskStatus
@@ -144,6 +145,14 @@ def test_all_31_shipped_swarm_presets_compile_and_run(runtime, offline_registry,
         nodes = {node.node_id: node for node in definition.nodes}
         node_ids = dict(result.node_ids)
         assert set(node_ids) == {task["id"] for task in raw["tasks"]}
+        playbook = compile_playbook(
+            load_definition_document(result.definition_id),
+            {variable.name: "Fixture value" for variable in definition.variables},
+            "ko",
+        )
+        assert playbook.definition_id == definition.definition_id
+        assert playbook.language == "ko"
+        assert {step.step_id for step in playbook.steps} == set(node_ids.values())
         assert len(nodes) == len(raw["tasks"]) + 2
         assert all(re.fullmatch(r"[A-Za-z0-9_-]+", node_id) for node_id in nodes)
         for task in raw["tasks"]:
@@ -261,6 +270,11 @@ def test_configured_threshold_preserves_agent_and_task_prompts(runtime, valuatio
     assert original in collect.custom_instructions
     assert collect.custom_instructions.endswith(task_prompt)
     assert finish.custom_instructions == original
+    playbook = compile_playbook(load_definition_document(result.definition_id), {"market": "HK", "goal": "Review"}, "en")
+    first, second = playbook.steps
+    assert "Review HK." in first.instruction and "{market}" not in first.instruction
+    assert original in first.instruction and original in second.instruction
+    assert second.after == (first.step_id,)
     assert Path(result.backup).read_bytes() == preset.read_bytes()
     report_text = report.report_path.read_text(encoding="utf-8")
     assert "Minimum role match score: 1.000" in report_text
