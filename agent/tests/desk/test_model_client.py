@@ -16,11 +16,12 @@ import pytest
 import src.desk.entry as entry
 import src.desk.model_client as model_client_module
 import src.desk.runner as runner_module
-from src.config.limits import TOOL_RESULT_LIMIT
-from src.desk.contracts import DEFAULT_BUDGET_PROFILE, Allocation, EvidenceKind
-from src.desk.definitions import compile_definition
+from src.desk.contracts import DEFAULT_BUDGET_PROFILE, Allocation, DebateSide, EvidenceKind, EvidenceProjection
+from src.desk.definitions import compile_definition, load_definition
 from src.desk.ledger import FileEvidenceLedger, evidence_content_hash
 from src.desk.model_client import ProviderModelClient
+from src.desk.nodes import ModelRequest
+from src.desk.refetch import DEFAULT_REFETCH_LIMITS
 from src.desk.runner import run_desk
 from src.providers.session_context import bind_llm_session_id, current_llm_session_id, reset_llm_session_id
 from src.providers.settings import resolve_config
@@ -278,11 +279,18 @@ def test_production_committee_plans_and_refetches_over_provider(
                     _tool("benchmark", "get_market_data", {"need_id": "market.benchmark_history", **benchmark}),
                     _tool("mismatch", "get_market_data", {"need_id": "issuer.statements", **late}),
                     _tool("denied", "get_fundamentals", {"need_id": "security.valuation"}),
-                    _tool("failure", "get_stock_news", {"need_id": "issuer.events"}),
+                _tool("failure", "get_stock_news", {"need_id": "issuer.events", "code": "DEMO-A"}),
                 ])
-            replies = {item["tool_call_id"]: item["content"] for item in followups if item["role"] == "tool"}
-            assert "TRUNCATED" in replies["benchmark"]
-            assert all("error" in json.loads(replies[key]) for key in ("mismatch", "denied", "failure"))
+            (update,) = followups
+            state = json.loads(update["content"])
+            assert set(state["covered_needs"]) == {"market.benchmark_history", "security.price_history"}
+            benchmark_summary = next(item for item in state["evidence"] if item["need_id"] == "market.benchmark_history")
+            assert benchmark_summary["evidence_id"].startswith("fetch:")
+            assert benchmark_summary["arguments"]["codes"] == ["DEMO-B"]
+            assert 0 < len(benchmark_summary["data"]) < 10_000
+            assert {item["need_id"] for item in state["feedback"]} == {
+                "issuer.statements", "security.valuation", "issuer.events",
+            }
             return _completion(content={})
 
         evidence = json.loads(prompt.split("## Evidence\n", 1)[1].split("\n\n## Output ports", 1)[0])
@@ -311,7 +319,7 @@ def test_production_committee_plans_and_refetches_over_provider(
             return _completion(content={"claims": [], "rebuttals": [{
                 "target_claim_id": "bear" if side == "bull" else "bull", "stance": "support",
                 "text": "Later prices reviewed.", "evidence_ids": [
-                    next(row["evidence_id"] for row in observations if row["value"].get("trade_date"))
+                    next(row["evidence_id"] for row in observations if row["value"]["preview"].get("trade_date"))
                 ],
             }]})
         outputs = {port.split(" ", 1)[0]: {"text": "Evidence reviewed.", "evidence_ids": []}
@@ -348,12 +356,218 @@ def test_production_committee_plans_and_refetches_over_provider(
         assert datetime.fromisoformat(run.created_at) < record.available_at == record.retrieved_at < cutoff
     assert observations[0].observed_at == datetime.fromisoformat("2026-10-02T10:00:00+00:00")
     assert observations[1].observed_at is None
-    assert observations[1].value["truncated"] is True
-    assert len(observations[1].value["result"]) <= TOOL_RESULT_LIMIT
+    assert observations[1].value["data"] == "x" * 10_000
     assert observations[2].observed_at == datetime.fromisoformat("2026-10-05T00:00:00+00:00")
     assert {record.source for record in projection.records if record.kind is EvidenceKind.FAILURE} == {
         "get_market_data", "get_fundamentals", "get_stock_news",
     }
+
+
+def test_collection_provider_request_stays_bounded_across_rounds(isolated, registry, mocked_transport, monkeypatch):
+    """Send progress for one need across many requests, retaining the full rows on disk."""
+    install, _ = mocked_transport
+    requests = []
+    raw_marker = "raw-response-interior"
+
+    def execute(_tool, **arguments):
+        return json.dumps({"data": [
+            {"date": f"2026-10-{index:02}", "close": index,
+             "extra": raw_marker * 100 if index == 2 else "bar"}
+            for index in range(1, 11)
+        ]})
+
+    monkeypatch.setattr(MarketDataTool, "execute", execute)
+    definition = _definition(None)
+    need = next(item.need_id for item in definition.nodes[0].data_requirements
+                if item.tool_name == "get_market_data")
+
+    def handler(req):
+        body = json.loads(req.content)
+        if not body["messages"][0]["content"].startswith("Plan and execute"):
+            return _completion(output="market_transmission" if "## Methods" in body["messages"][1]["content"] else "report_md")
+        requests.append(req.content)
+        number = len(requests)
+        if number > 1:
+            assert len(body["messages"]) == 3
+            state = json.loads(body["messages"][2]["content"])
+            (evidence,) = state["evidence"]
+            (series,) = evidence["series"]
+            assert evidence["arguments"]["codes"] == [f"S{number - 1}"]
+            assert series["rows"] == 10 and series["range"] == ["2026-10-01", "2026-10-10"]
+            assert (series["first"]["close"], series["last"]["close"]) == (1, 10)
+            assert raw_marker.encode() not in req.content
+        if number == 9:
+            return _completion(content={})
+        return _completion(tools=[_tool(f"prices-{number}", "get_market_data", {
+            "need_id": need, "codes": [f"S{number}"], "start_date": "2026-10-01", "end_date": "2026-10-10",
+        })])
+
+    run = run_desk(
+        definition, variables={}, store=isolated, registry=registry, model_client=install(handler),
+    )
+    assert len(requests) == 9
+    assert len(requests[-1]) == len(requests[1])
+    ledger = (isolated.run_dir(run.id) / "desk" / "ledger.json").read_text()
+    assert ledger.count(raw_marker * 100) == 8
+
+
+def test_collection_refuses_duplicate_errors_and_honors_cooldown(
+    isolated, registry, mocked_transport, monkeypatch,
+):
+    """Retry corrected inputs and wait for cooldown without repeating rejected I/O."""
+    install, _ = mocked_transport
+    definition = _definition(None)
+    need = next(item.need_id for item in definition.nodes[0].data_requirements
+                if item.tool_name == "get_market_data")
+    calls = []
+    planner_requests = 0
+    offset = 0
+    monkeypatch.setattr(runner_module, "monotonic", lambda: monotonic() + offset)
+
+    def execute(_tool, **arguments):
+        calls.append(arguments)
+        if len(calls) == 1:
+            return '{"ok":false,"error":"Data gateway is cooling down","retry_after_seconds":15}'
+        return '{"data":{"close":42}}'
+
+    monkeypatch.setattr(MarketDataTool, "execute", execute)
+
+    def tool(id_, *, name="get_market_data", **arguments):
+        return _tool(id_, name, {
+            "need_id": need, "start_date": "2026-10-01", "end_date": "2026-10-10", **arguments,
+        })
+
+    def handler(req):
+        nonlocal planner_requests, offset
+        body = json.loads(req.content)
+        if not body["messages"][0]["content"].startswith("Plan and execute"):
+            return _completion(output="market_transmission" if "## Methods" in body["messages"][1]["content"] else "report_md")
+        planner_requests += 1
+        if planner_requests == 1:
+            return _completion(tools=[tool("bad-first", symbol="DEMO"), tool("bad-second", codes="DEMO")])
+        update = json.loads(body["messages"][2]["content"])
+        if planner_requests == 2:
+            (error,) = update["feedback"]
+            assert error["repeated"]
+            assert error["required_arguments"] == ["need_id", "codes", "start_date", "end_date"]
+            assert error["allowed_tools"] == ["get_market_data"] and "symbol" not in error["allowed_arguments"]
+            return _completion(tools=[tool("wrong-first", name="get_fundamentals"),
+                                      tool("wrong-second", name="get_fundamentals")])
+        if planner_requests == 3:
+            (error,) = update["feedback"]
+            assert error["repeated"] and error["allowed_tools"] == ["get_market_data"]
+            return _completion(tools=[tool("valid-first", codes=["DEMO"]), tool("cooling", codes=["OTHER"])])
+        if planner_requests == 4:
+            assert len(calls) == 1
+            (error,) = update["feedback"]
+            assert 0 < error["retry_after_seconds"] <= 15
+            return _completion(tools=[tool("still-cooling", codes=["OTHER"])])
+        if planner_requests == 5:
+            assert len(calls) == 1
+            offset = 16
+            return _completion(tools=[tool("cooled", codes=["DEMO"])])
+        assert planner_requests == 6 and update["covered_needs"] == [need]
+        return _completion(content={})
+
+    run = run_desk(
+        definition, variables={}, store=isolated, registry=registry, model_client=install(handler),
+    )
+    assert planner_requests == 6
+    expected = {"codes": ["DEMO"], "start_date": "2026-10-01", "end_date": "2026-10-10"}
+    assert calls == [expected, expected]
+    data = json.loads((isolated.run_dir(run.id) / "desk" / "ledger.json").read_text())
+    (snapshot,) = data["snapshots"]
+    failures = [record for record in snapshot["records"] if record["kind"] == "failure"]
+    assert len(failures) == 3
+
+
+def test_collect_exhaustion_leaves_model_submissions_for_role_and_report(
+    isolated, registry, mocked_transport,
+):
+    """Finish collect with a gap when another planning submission would take a later hold."""
+    install, tool_calls = mocked_transport
+    definition = _definition(Allocation(requests=1))
+    need = next(item.need_id for item in definition.nodes[0].data_requirements
+                if item.tool_name == "get_market_data")
+
+    def handler(req):
+        body = json.loads(req.content)
+        system, user = body["messages"][:2]
+        if system["content"].startswith("Plan and execute"):
+            assert len(body["messages"]) == 2
+            return _completion(tools=[_tool("prices", "get_market_data", {
+                "need_id": need, "codes": ["DEMO"], "start_date": "2026-10-01", "end_date": "2026-10-10",
+            })])
+        return _completion(output="market_transmission" if "## Methods" in user["content"] else "report_md")
+
+    profile = replace(
+        DEFAULT_BUDGET_PROFILE,
+        run=replace(DEFAULT_BUDGET_PROFILE.run, requests=3),
+        report=replace(DEFAULT_BUDGET_PROFILE.report, requests=1),
+    )
+    run = run_desk(
+        definition, variables={}, store=isolated, registry=registry, model_client=install(handler), profile=profile,
+    )
+    assert len(tool_calls) == 1
+    assert [record["node_id"] for record in _settlements(isolated, run.id)] == ["collect", "macro", "report"]
+    assert run.tasks[0].status is TaskStatus.failed
+    assert run.tasks[1].status is run.tasks[2].status is TaskStatus.completed
+    assert "Collection reached its node budget" in run.final_report
+
+
+def test_debate_allocates_only_the_output_room_left_after_input(isolated, registry, mocked_transport):
+    """A long pinned speech prompt still fits when its output allowance uses the available room."""
+    install, _ = mocked_transport
+    output_limits = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        output_limits.append(body.get("max_completion_tokens", body.get("max_tokens")))
+        return _completion(content={"claims": [], "rebuttals": []})
+
+    client = install(handler, max_tokens=None)
+    execution = runner_module._Execution(
+        load_definition("builtin/investment_committee"), VARIABLES, isolated, registry, None, None, client,
+        DEFAULT_BUDGET_PROFILE, DEFAULT_REFETCH_LIMITS, None, None, True, None, None,
+    )
+    request = ModelRequest(
+        node=execution.nodes["bull_bear_debate"], prompt="x" * 14_000, tools=frozenset(), inputs={},
+        side=DebateSide.BEAR, round_number=1,
+        projection=EvidenceProjection(
+            snapshot_id="", version=0, as_of=execution.as_of, projection_hash="", records=(),
+        ),
+    )
+    cap = DEFAULT_BUDGET_PROFILE.debate_turn.tokens
+    assert client._input_estimate(request) + cap // 4 > cap
+    response = execution._model(request, monotonic() + 10)
+    assert response.speech is not None
+    assert output_limits == [cap - client._input_estimate(request)]
+    assert execution.pool.summary().total.reserved.tokens == cap
+
+
+def test_report_can_correct_one_invalid_response_with_its_existing_budget(isolated, registry, mocked_transport):
+    """The malformed first report still consumes a request before the valid retry."""
+    install, _ = mocked_transport
+    attempts = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        messages = body["messages"]
+        if "## Methods" in messages[1]["content"]:
+            return _completion(output="market_transmission")
+        attempts.append(messages)
+        if len(attempts) == 1:
+            return _completion(content="Invalid report shape")
+        assert len(attempts) == 2 and "invalid" in messages[-1]["content"]
+        return _completion(output="report_md")
+
+    run = run_desk(
+        _definition(None), variables={}, store=isolated, registry=registry, initial_fetch=_initial,
+        refetch_fetch=lambda *_: (), model_client=install(handler),
+    )
+    assert len(attempts) == 2
+    assert run.tasks[-1].worker_iterations == 2
+    assert "Report synthesis was unavailable" not in run.final_report
 
 
 @pytest.mark.parametrize("provider", ["openai_codex", "copilot", "claude_cli"])

@@ -99,8 +99,8 @@ def _overrun(reserved: Allocation, actual: Allocation) -> Allocation | None:
 class BudgetPool(BudgetPoolProtocol):
     """Atomic resource accounting for one Desk run.
 
-    The pool applies the run limits and report hold. The scheduler owns
-    step-level limits, reporting, and cancellation of work already submitted.
+    The pool applies run limits and protects downstream node allocations.
+    The scheduler owns step-level limits and cancellation of submitted work.
     """
 
     def __init__(
@@ -108,6 +108,7 @@ class BudgetPool(BudgetPoolProtocol):
         profile: BudgetProfile = DEFAULT_BUDGET_PROFILE,
         *,
         node_kinds: Mapping[str, NodeKind] | None = None,
+        node_limits: Mapping[str, Allocation] | None = None,
         clock: Callable[[], float] = monotonic,
     ) -> None:
         """Start a run with the configured report hold.
@@ -115,6 +116,8 @@ class BudgetPool(BudgetPoolProtocol):
         Args:
             profile: Effective run limits and report reserve.
             node_kinds: Optional node categories for usage summaries.
+            node_limits: Effective limits in serial execution order, used to
+                hold downstream capacity before work begins.
             clock: Monotonic clock in seconds, sampled once to start the run.
 
         Raises:
@@ -132,6 +135,7 @@ class BudgetPool(BudgetPoolProtocol):
         self._report_reserve = profile.report_reserve
         self._clock = clock
         self._node_kinds = dict(node_kinds or {})
+        self._downstream = self._node_holds(node_limits or {})
         self._entries: dict[str, _Entry] = {}
         self._research: Counter[str] = Counter()
         self._report: Counter[str] = Counter()
@@ -146,6 +150,41 @@ class BudgetPool(BudgetPoolProtocol):
     def research_deadline(self) -> float:
         """Return the cutoff that opens the final report window."""
         return self._research_deadline
+
+    def node_deadline(self, node_id: str) -> float:
+        """Return the latest finish time before downstream nodes need their time.
+
+        Args:
+            node_id: Node whose work is about to start.
+
+        Returns:
+            Absolute monotonic deadline on the pool clock.
+        """
+        downstream = self._downstream.get(node_id, Allocation())
+        return self._deadline - (downstream.seconds or 0)
+
+    def _node_holds(self, limits: Mapping[str, Allocation]) -> dict[str, Allocation]:
+        holds = {}
+        downstream = Counter()
+        seconds_limit = self._limits.seconds
+        report_seconds = self._report_reserve.seconds or 0
+        seconds_above_floor = {}
+        for node_id, limit in limits.items():
+            floor = report_seconds if self._node_kinds.get(node_id) is NodeKind.REPORT else 0
+            seconds_above_floor[node_id] = max(0, (limit.seconds or 0) - floor)
+        total_seconds = sum(seconds_above_floor.values())
+        scale = 1.0
+        if seconds_limit is not None and total_seconds > seconds_limit - report_seconds:
+            # Divide a short wall-clock window proportionally after the report floor.
+            scale = (seconds_limit - report_seconds) / total_seconds
+        for node_id, limit in reversed(limits.items()):
+            holds[node_id] = Allocation(**{field: downstream[field] for field in _USAGE_FIELDS})
+            report = self._node_kinds.get(node_id) is NodeKind.REPORT
+            for field in _ADMISSION_FIELDS:
+                reserve = getattr(self._report_reserve, field) if report else None
+                downstream[field] += max(getattr(limit, field) or 0, reserve or 0)
+            downstream["seconds"] += seconds_above_floor[node_id] * scale + (report_seconds if report else 0)
+        return holds
 
     def reserve(
         self,
@@ -187,11 +226,15 @@ class BudgetPool(BudgetPoolProtocol):
                     raise ValueError(f"reservation key {reservation_id!r} identifies different work")
                 return None if prior.released or prior.usage is not None else prior.reservation
 
-            cutoff = self._deadline if for_report else self._research_deadline
+            cutoff = self._deadline if for_report else min(self._research_deadline, self.node_deadline(node_id))
+            # Zero-token, zero-request data fetches use their caller's wall deadline.
+            if allocation.tokens == allocation.requests == 0:
+                cutoff = self._deadline if for_report else self._research_deadline
             now = self._clock()
             if now >= cutoff or (allocation.seconds or 0) > cutoff - now:
                 return None
 
+            holds = self._downstream.get(node_id, Allocation())
             for field in _ADMISSION_FIELDS:
                 limit = getattr(self._limits, field)
                 if limit is None:
@@ -199,7 +242,10 @@ class BudgetPool(BudgetPoolProtocol):
                 research = self._research[field]
                 report = self._report[field]
                 requested = getattr(allocation, field)
+                downstream = getattr(holds, field) or 0
                 if research + report + requested > limit:
+                    return None
+                if requested and research + report + requested + downstream > limit:
                     return None
                 if not for_report and research + requested > limit - (getattr(self._report_reserve, field) or 0):
                     return None

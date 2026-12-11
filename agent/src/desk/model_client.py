@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
@@ -25,21 +26,41 @@ from .ledger import _digest
 from .nodes import COMPUTE_TOOLS, CitedText, ModelRequest, ModelResponse, ToolRefetchRequest
 
 _Submit = Callable[[Allocation, Callable[[], LLMResponse]], LLMResponse]
+_LOG = logging.getLogger(__name__)
 _BOUNDED_BACKENDS = frozenset({"openai_compatible", "anthropic", "deepseek"})
 _UNSUPPORTED_PROVIDERS = frozenset({"openai_codex", "copilot", "claude_cli"})
-_SYSTEM = """Return one JSON object without Markdown fences when you finish.
-Use outputs: {port_name: {text: string, evidence_ids: [string]}} for the requested output ports.
+_SYSTEM = """Your entire final answer must be one valid JSON object.
+Use the form {"outputs": {"port_name": {"text": "answer", "evidence_ids": ["id"]}}}.
+Use JSON double quotes and escape line breaks in strings. Begin with { and end with }.
+Fill every listed port with a concise answer. Put each finding in its matching port.
 Optional claims: [{claim_id, text, evidence_ids, reversal_condition}].
-For debate use claims for your own seat, and optionally rebuttals:
-[{target_claim_id, stance: support|challenge|concede|insufficient, text, evidence_ids}].
 To ask for more evidence, optionally include refetch: {need_id, port, reason,
 arguments: {concrete arguments for the declared need's tool},
 selector: {subjects: [string], fields: [string], limit: integer}}. Include a timezone
 offset in ISO timestamps when specifying selector as_of, start or end.
-Use only evidence in the supplied projection and evidence IDs returned by the coordinator for citations."""
+Use only evidence in the supplied projection and evidence IDs returned by the coordinator for citations.
+Every text containing a number must have a visible evidence ID that supports it.
+When a figure cannot be supported, state the limitation and proceed with the evidence at hand.
+Use refetch only when an essential conclusion is blocked by a missing, fetchable observation."""
+_DEBATE_SYSTEM = """Return only one concise JSON object. Cite only IDs from the visible Evidence.
+Flag unsupported figures as unavailable. Give your own seat's analysis."""
+_OPENING_FORMAT = """
+Use {"claims": [{"claim_id": "side-unique-id", "text": "claim",
+"evidence_ids": ["id"], "reversal_condition": "condition"}]} for your three strongest short claims.
+Prefix claim IDs with your side, and cite evidence on every claim. Do not include rebuttals.
+Only if essential, include refetch with need_id, port, reason, arguments for the routed tool, and
+selector with subjects, fields, and limit."""
+_REBUTTAL_FORMAT = """
+Use {"rebuttals": [{"target_claim_id": "exact opponent claim ID",
+"stance": "support|challenge|concede|insufficient", "text": "response", "evidence_ids": ["id"]}]}.
+Address every sealed opponent claim once. Include no new claims or refetch."""
 _COLLECT_SYSTEM = """Plan and execute research for the listed needs using the offered tools.
 In each call include the exact need_id and choose the concrete tool arguments from the task.
 Only call the tool assigned to that need. Prioritize required needs and data published by as_of.
+The collection state lists evidence and recent errors from previous requests. A covered need
+already has evidence. Correct malformed arguments using the offered schema. Skip cooling tools.
+Collect required needs together when independent. Use focused date ranges and fields.
+Finish once required needs are covered and useful optional tools have been tried.
 When done, return the JSON object {}."""
 _RESEARCH_WORKSPACE_ARGS = frozenset({"run_dir", "export_csv"})
 
@@ -75,7 +96,11 @@ def _refetch(raw: dict | None, request: ModelRequest) -> RefetchRequest | None:
 
 def _response(content: str | None, used: Allocation, request: ModelRequest) -> ModelResponse:
     try:
-        raw = json.loads(content or "")
+        text = (content or "").strip()
+        first, _, body = text.partition("\n")
+        if first.lower() in ("```json", "```") and body.endswith("\n```"):
+            text = body.removesuffix("\n```")
+        raw = json.loads(text)
         if request.node.kind is NodeKind.COLLECT and isinstance(raw, dict):
             return ModelResponse(used=used)
         refetch = _refetch(raw.get("refetch"), request)
@@ -131,6 +156,7 @@ class ProviderModelClient:
                 function["parameters"] = {
                     **params, "properties": {**properties, "need_id": {"type": "string"}},
                     "required": [*params.get("required", ()), "need_id"],
+                    "additionalProperties": False,
                 }
             elif name in COMPUTE_TOOLS:
                 properties = {key: value for key, value in params["properties"].items() if key != "run_dir"}
@@ -164,6 +190,9 @@ class ProviderModelClient:
         max_output = self.max_output or DEFAULT_BUDGET_PROFILE.role.tokens
         return _estimate(self._messages(request), self._tools(request), max_output)
 
+    def _input_estimate(self, request: ModelRequest) -> int:
+        return _estimate(self._messages(request), self._tools(request), 0).tokens or 0
+
     def complete(
         self, request: ModelRequest, *, deadline: float | None = None, max_output: int | None = None,
         submit: _Submit | None = None, check_cancel: Callable[[], None] | None = None,
@@ -193,6 +222,7 @@ class ProviderModelClient:
         allowed = {schema["function"]["name"] for schema in tools}
         tokens = requests = 0
         seen_ids: set[str] = set()
+        corrected = False
         while True:
             check_cancel()
             remaining = deadline - monotonic()
@@ -218,7 +248,36 @@ class ProviderModelClient:
             if monotonic() >= deadline:
                 raise TimeoutError("Desk model deadline reached")
             if not response.tool_calls:
-                return _response(response.content, Allocation(tokens=tokens, requests=requests), request)
+                try:
+                    return _response(response.content, Allocation(tokens=tokens, requests=requests), request)
+                except ValueError as exc:
+                    _LOG.info("Desk %s invalid output: finish=%s output_tokens=%s content_chars=%s parse_error=%s",
+                              request.node.node_id, response.finish_reason, usage["output_tokens"],
+                              len(response.content or ""), type(exc.__cause__).__name__)
+                    if corrected or request.side is not None or request.node.kind is NodeKind.COLLECT:
+                        raise
+                    corrected = True
+                    messages.append({
+                        "role": "user",
+                        "content": "The response was invalid. Return only the required JSON object, "
+                                   "with an output for each listed port and no surrounding prose. Be concise.",
+                    })
+                    continue
+            if request.collection_context is not None:
+                if request.execute_tool is None:
+                    raise ValueError("Desk collection has no tool dispatcher")
+                for call in response.tool_calls:
+                    if not call.id or call.id in seen_ids:
+                        raise ValueError("Desk model returned missing or repeated tool call IDs")
+                    seen_ids.add(call.id)
+                for call in response.tool_calls:
+                    check_cancel()
+                    request.execute_tool(call.name, call.arguments)
+                progress = request.collection_context()
+                if progress is None:
+                    return ModelResponse(used=Allocation(tokens=tokens, requests=requests))
+                messages = self._messages(request) + [{"role": "user", "content": progress}]
+                continue
             issued = set()
             calls = []
             for call in response.tool_calls:
@@ -254,4 +313,6 @@ class ProviderModelClient:
 
     def _messages(self, request: ModelRequest) -> list[dict]:
         system = _COLLECT_SYSTEM if request.node.kind is NodeKind.COLLECT else _SYSTEM
+        if request.side is not None:
+            system = _DEBATE_SYSTEM + (_OPENING_FORMAT if request.round_number == 1 else _REBUTTAL_FORMAT)
         return [{"role": "system", "content": system}, {"role": "user", "content": request.prompt}]

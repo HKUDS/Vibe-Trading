@@ -12,7 +12,7 @@ from contextvars import Context, copy_context
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
-from math import inf
+from math import ceil, inf
 from threading import Event, Lock, Thread
 from time import monotonic
 from types import MappingProxyType
@@ -20,7 +20,8 @@ from typing import TYPE_CHECKING, TypeVar
 from uuid import uuid4
 
 from src.config.accessor import get_env_config
-from src.config.limits import TOOL_RESULT_LIMIT, truncate_tool_result
+from jsonschema import Draft7Validator
+
 from src.kernel.contracts import LLMResponse
 from src.product.usage import _normalize_llm_usage
 from src.providers.llm import uses_responses_api
@@ -35,6 +36,7 @@ from src.swarm.store import SwarmStore
 from src.swarm.task_store import topological_layers
 
 from .budget import BudgetPool
+from .collection import _result_summary, _retry_after, _sample
 from .compute import _Computation, _check_backtest_claims, _execute as _execute_compute, _local as _compute_path
 from .contracts import (
     DEFAULT_BUDGET_PROFILE,
@@ -68,7 +70,7 @@ from .ledger import FileEvidenceLedger, _atomic_write_json, _digest, _json_value
 from .model_client import _RESEARCH_WORKSPACE_ARGS, ProviderModelClient
 from .nodes import (
     COMPUTE_TOOLS, CitedText, ModelClient, ModelRequest, ModelResponse, ToolRefetchRequest, build_prompt, model_tools,
-    research_tools,
+    _prompt_record, research_tools,
 )
 from .refetch import DEFAULT_REFETCH_LIMITS, RefetchController, RefetchLimits
 
@@ -83,6 +85,8 @@ _T = TypeVar("_T")
 _LOG = logging.getLogger(__name__)
 _POLL_SECONDS = 0.1
 _CALCULATION_FILES = {"metrics_json": "metrics.json", "compute_script": "compute.py"}
+_UNAUTHORIZED = "Tool is not authorized for this need"
+_INVALID_SCHEMA = "Tool arguments are outside the declared schema"
 
 
 class _Cancelled(Exception):
@@ -281,7 +285,6 @@ class _Execution:
         seconds = self.profile.run.seconds
         run_cutoff = datetime.max.replace(tzinfo=timezone.utc) if seconds is None else started_at + timedelta(seconds=seconds)
         self.as_of = definition.as_of or run_cutoff
-        self.pool = BudgetPool(self.profile, node_kinds={key: node.kind for key, node in self.nodes.items()})
         self.admission = Lock()
         self.accounting_finalized = False
         self.preview = preview
@@ -293,6 +296,7 @@ class _Execution:
         self.latest_computation: dict[str, tuple[EvidenceRecord, _Computation]] = {}
         self.market_inputs: dict[str, tuple[str, Mapping]] = {}
         self.deferred: dict[tuple[str, str | None], DataRequirement] = {}
+        self.collection_notes: dict[str, str] = {}
         self.recovered_needs: set[str] = set()
         self.bindings = defaultdict(list)
         predecessors = defaultdict(list)
@@ -336,6 +340,11 @@ class _Execution:
             )
         self.usage = _RunUsage(self.state, self.store, record_usage)
         self.tasks = {task.id: task for task in self.state.tasks}
+        self.layers = topological_layers(self.state.tasks)
+        self.pool = BudgetPool(
+            self.profile, node_kinds={key: node.kind for key, node in self.nodes.items()},
+            node_limits={key: self._limit(self.nodes[key]) for layer in self.layers for key in layer},
+        )
         self.run_dir = store.run_dir(self.state.id)
         self.desk_dir = self.run_dir / "desk"
         self.node_dir = self.desk_dir / "nodes"
@@ -412,7 +421,7 @@ class _Execution:
                     target=copy_context().run, args=(self._heartbeat, stop_heartbeat, interval), daemon=True,
                 )
                 heartbeat.start()
-            for index, layer in enumerate(topological_layers(self.state.tasks)):
+            for index, layer in enumerate(self.layers):
                 self._check_cancel()
                 self._event("layer_started", layer=index, tasks=layer)
                 for node_id in layer:
@@ -473,7 +482,7 @@ class _Execution:
         self._event("task_started", task.id)
         limit = self._limit(node)
         ends = monotonic() + limit.seconds if limit.seconds is not None else inf
-        deadline = min(ends, self.pool.deadline if node.kind is NodeKind.REPORT else self.pool.research_deadline)
+        deadline = min(ends, self.pool.node_deadline(node.node_id))
         try:
             if node.kind is NodeKind.COLLECT:
                 step = self._collect(node, deadline)
@@ -622,18 +631,31 @@ class _Execution:
             )
         ) | {self.report.node_id}
 
-    def _fetch_tool(
+    def _tool_error(
         self, name: str, arguments: dict, *, need: DataRequirement | None, allowed: frozenset[str],
-    ) -> tuple[EvidenceRecord, str]:
-        arguments_hash = _digest(arguments)
+    ) -> str | None:
         tool = self.registry.get(name) if name in allowed and not self.registry.policy.denies(name) else None
         if need is None or need.tool_name != name or tool is None:
-            result = json.dumps({"status": "error", "error": "Tool is not authorized for this need"})
-        elif (arguments.keys() - tool.parameters.get("properties", {}).keys()
-              or arguments.keys() & _RESEARCH_WORKSPACE_ARGS):
-            result = json.dumps({"status": "error", "error": "Tool arguments are outside the declared schema"})
-        else:
-            result = self.registry.execute(name, arguments)
+            return _UNAUTHORIZED
+        if (
+            arguments.keys() & _RESEARCH_WORKSPACE_ARGS
+            or not Draft7Validator({**tool.parameters, "additionalProperties": False}).is_valid(arguments)
+        ):
+            return _INVALID_SCHEMA
+        return None
+
+    def _fetch_tool(
+        self, name: str, arguments: dict, *, need: DataRequirement | None, allowed: frozenset[str],
+    ) -> EvidenceRecord:
+        error = self._tool_error(name, arguments, need=need, allowed=allowed)
+        result = (
+            json.dumps({"status": "error", "error": error}) if error is not None
+            else self.registry.execute(name, arguments)
+        )
+        return self._tool_record(name, arguments, need, result)
+
+    def _tool_record(self, name: str, arguments: dict, need: DataRequirement | None, result: str) -> EvidenceRecord:
+        arguments_hash = _digest(arguments)
         retrieved = datetime.now(timezone.utc)
         try:
             payload = json.loads(result)
@@ -646,13 +668,11 @@ class _Execution:
             or (bool(payload.get("_unresolved")) and all(key.startswith("_") for key in payload))
         )
         result_hash = sha256(result.encode("utf-8")).hexdigest()
-        delivered = truncate_tool_result(result)
-        value = {"result": delivered, "truncated": True} if len(result) > TOOL_RESULT_LIMIT else payload
         record = EvidenceRecord(
             evidence_id=f"fetch:{uuid4().hex}", kind=EvidenceKind.FAILURE if failed else EvidenceKind.OBSERVATION,
             subject=need.data_surface if need else "unrecognized data need", source=name,
             locator=f"tool:{name}?args_sha256={arguments_hash}&result_sha256={result_hash}",
-            field=need.need_id if need else None, value=value, retrieved_at=retrieved, available_at=retrieved,
+            field=need.need_id if need else None, value=payload, retrieved_at=retrieved, available_at=retrieved,
             observed_at=None if failed else _observed_at(payload),
             visibility=self._need_readers(need) if need else frozenset({self.report.node_id}), content_hash="",
         )
@@ -662,7 +682,7 @@ class _Execution:
             interval = _canonicalize_interval(str(arguments.get("interval", "1D")))
             if interval is not None:
                 self.market_inputs[record.evidence_id] = (interval, payload)
-        return replace(record, content_hash=evidence_content_hash(record)), delivered
+        return replace(record, content_hash=evidence_content_hash(record))
 
     def _plan_collection(self, node: DeskNode, deadline: float) -> _Step:
         offered = self._research_domain(node.node_id)
@@ -677,24 +697,105 @@ class _Execution:
         records = []
         fulfilled = set()
         budget_exhausted = False
+        evidence = {}
+        new_evidence = []
+        feedback = {}
+        rejected = set()
+        completed_calls = {}
+        cooldowns = {}
+        round_number = 0
+        required = {need for need in node.data_requirements if need.required}
+        optional = {need for need in node.data_requirements if not need.required and need.tool_name in offered}
+        attempted = set()
+        previous_progress = (0, 0)
+
+        def next_context() -> str | None:
+            nonlocal round_number, previous_progress
+            round_number += 1
+            progress = len(fulfilled), len(attempted)
+            if required <= fulfilled and (optional <= attempted or progress == previous_progress):
+                return None
+            previous_progress = progress
+            fresh = {item["evidence_id"] for item in new_evidence}
+            summaries = [item for item in evidence.values() if item["evidence_id"] not in fresh]
+            summaries.extend(new_evidence)
+            new_evidence.clear()
+            return json.dumps({
+                "covered_needs": sorted({need.need_id for need in fulfilled}),
+                "evidence": summaries,
+                "feedback": list(feedback.values()),
+            }, ensure_ascii=False)
 
         def execute_tool(name: str, arguments: dict) -> str:
+            self._check_cancel()
+            if monotonic() >= deadline:
+                raise TimeoutError
             args = dict(arguments)
             need_id = args.pop("need_id", None)
             routes = needs.get(need_id, ()) if isinstance(need_id, str) else ()
             matching = [need for need in routes if need.tool_name == name]
             need = matching[0] if len(matching) == 1 else routes[0] if len(routes) == 1 else None
-            record, delivered = self._fetch(node, lambda: self._fetch_tool(name, args, need=need, allowed=offered))
+            route = need.need_id if need else None
+            error = self._tool_error(name, args, need=need, allowed=offered)
+
+            def refuse(message: str, **details) -> str:
+                # Buckets are limited to declared routes and one unknown route.
+                reply = {"tool": name[:120], "need_id": route, "error": message, **details}
+                feedback[route] = reply
+                return json.dumps(reply, ensure_ascii=False)
+
+            if error is not None:
+                key = (name, route, error)
+                repeated = key in rejected
+                if not repeated:
+                    rejected.add(key)
+                    records.append(self._tool_record(name, args, need, json.dumps({"status": "error", "error": error})))
+                expected = sorted({item.tool_name for item in routes if item.tool_name in offered})
+                schema = self.registry.get(name).parameters if name in expected else {}
+                return refuse(
+                    error, repeated=repeated, allowed_tools=expected or sorted(offered),
+                    required_arguments=["need_id", *schema.get("required", ())],
+                    allowed_arguments=["need_id", *sorted(schema.get("properties", {}).keys() - _RESEARCH_WORKSPACE_ARGS)],
+                )
+            key = (need, _digest(args))
+            if key in completed_calls:
+                return json.dumps(completed_calls[key], ensure_ascii=False)
+            until, failed_round = cooldowns.get(name, (0, -1))
+            now = monotonic()
+            if now < until or failed_round == round_number:
+                retry = max(0, ceil(until - now))
+                self.collection_notes.setdefault(route, f"{name} was cooling down ({retry}s remaining)")
+                return refuse("Tool cooling down", retry_after_seconds=retry)
+            attempted.add(need)
+            record = self._fetch(node, lambda: self._fetch_tool(name, args, need=need, allowed=offered))
             self._check_cancel()
             if monotonic() >= deadline:
                 raise TimeoutError
             records.append(record)
+            if record.kind is EvidenceKind.FAILURE:
+                payload = record.value
+                message = payload.get("error", "Tool did not return usable evidence") if isinstance(payload, Mapping) else payload
+                retry = _retry_after(payload)
+                if retry is not None:
+                    cooldowns[name] = (monotonic() + retry, round_number)
+                    self.collection_notes[route] = f"{name} returned a cooldown ({ceil(retry)}s)"
+                    return refuse(str(message)[:160], evidence_id=record.evidence_id, retry_after_seconds=ceil(retry))
+                return refuse(str(message)[:160], evidence_id=record.evidence_id)
+            summary = {
+                "evidence_id": record.evidence_id, "tool": name, "need_id": route,
+                "arguments": {key: _sample(value) for key, value in args.items()}, **_result_summary(record.value),
+            }
+            evidence[need] = summary
+            new_evidence.append(summary)
+            completed_calls[key] = summary
             if (
                 need is not None and record.kind is EvidenceKind.OBSERVATION and record.available_at <= self.as_of
                 and (record.observed_at is None or record.observed_at <= self.as_of)
             ):
                 fulfilled.add(need)
-            return delivered
+                feedback.pop(route, None)
+                self.collection_notes.pop(route, None)
+            return json.dumps(summary, ensure_ascii=False)
 
         if offered:
             prompt = json.dumps({
@@ -706,7 +807,7 @@ class _Execution:
             try:
                 self._model(ModelRequest(
                     node=node, prompt=prompt, tools=offered, projection=projection, inputs={},
-                    execute_tool=execute_tool,
+                    execute_tool=execute_tool, collection_context=next_context,
                 ), deadline)
             except (_BudgetExhausted, TimeoutError):
                 budget_exhausted = True
@@ -716,6 +817,8 @@ class _Execution:
         self._check_cancel()
         snapshot = self.ledger.publish(tuple(records), parent_snapshot_id=None)
         gaps = []
+        if budget_exhausted:
+            gaps.append(NodeGap(reason="Collection reached its node budget"))
         for need in node.data_requirements:
             if not need.required or need in fulfilled:
                 continue
@@ -724,7 +827,7 @@ class _Execution:
             elif need.tool_name not in offered:
                 reason = "Collection tool disabled"
             else:
-                reason = "Evidence missing"
+                reason = self.collection_notes.pop(need.need_id, "Evidence missing")
             gaps.append(NodeGap(reason=f"{reason} for {need.need_id} ({need.data_surface})", need_id=need.need_id))
         return _Step(
             outputs={"snapshot": CitedText(text="See the evidence projection pinned to this invocation.")},
@@ -763,7 +866,7 @@ class _Execution:
             )
             if need.tool_name is None:
                 raise ValueError("No research tool is declared for this need")
-            record, _ = self._fetch(self.collect, lambda: self._fetch_tool(
+            record = self._fetch(self.collect, lambda: self._fetch_tool(
                 need.tool_name, dict(request.arguments), need=need, allowed=tools,
             ))
             return (record,)
@@ -814,11 +917,17 @@ class _Execution:
         seat = next((seat for seat in node.parameters.seats if seat.side is side), None)
         mode = _mode(card, seat.mode if seat and seat.mode is not None else node.mode)
         tools = model_tools(node, card, mode, self.registry)
+        token_limit = self.profile.debate_turn.tokens if side is not None else None
+        live_bytes = None
+        if token_limit is not None:
+            opponent_bytes = len(json.dumps([asdict(claim) for claim in opponent_claims]).encode())
+            live_bytes = max(0, token_limit // 4 - opponent_bytes)
         prompt = build_prompt(
             node, card, mode, variables=self.variables, projection=projection, inputs=inputs, side=side,
             round_number=round_number, opponent_claims=opponent_claims, gaps=tuple(gaps),
+            live_evidence_bytes=live_bytes,
         )
-        if self.refetch_fetch is None:
+        if self.refetch_fetch is None and (side is None or round_number == 1):
             domain = self._research_domain(node.node_id)
             needs = [
                 {"need_id": need.need_id, "port": need.port, "tool": need.tool_name}
@@ -828,14 +937,19 @@ class _Execution:
                 schemas = {}
                 for name in sorted({need["tool"] for need in needs}):
                     params = self.registry.get(name).parameters
-                    schemas[name] = {
-                        "required": params.get("required", []),
-                        "properties": {
+                    properties = params["properties"].keys() - _RESEARCH_WORKSPACE_ARGS
+                    required = set(params.get("required", ())) & properties
+                    schemas[name] = {"required": sorted(required)}
+                    if side is None:
+                        schemas[name]["properties"] = {
                             key: {field: schema[field] for field in ("type", "enum", "items") if field in schema}
-                            for key, schema in params["properties"].items() if key not in _RESEARCH_WORKSPACE_ARGS
-                        },
-                    }
-                prompt += "\n\n## Refetch routes\n" + json.dumps({"needs": needs, "tools": schemas}, ensure_ascii=False)
+                            for key, schema in params["properties"].items() if key in properties
+                        }
+                    else:
+                        schemas[name]["optional"] = sorted(properties - required)
+                prompt += "\n\n## Refetch routes\n" + json.dumps(
+                    {"needs": needs, "tools": schemas}, ensure_ascii=False, separators=(",", ":"),
+                )
         if (
             self.initial_fetch is None or self.refetch_fetch is None
             or (self.definition.as_of is not None and isinstance(self.client, ProviderModelClient)
@@ -925,10 +1039,14 @@ class _Execution:
                     cap = getattr(turn, name)
                     requested = getattr(estimate, name)
                     if cap is not None and charged + requested > cap:
+                        _LOG.info("Desk %s turn %s budget: charged=%s estimate=%s limit=%s",
+                                  node.node_id, name, charged, requested, cap)
                         raise _BudgetExhausted
                     spent = sum((getattr(value, name) or 0) for value in (summary.pending, summary.actual)) if summary else 0
                     cap = getattr(limit, name)
                     if cap is not None and spent + requested > cap:
+                        _LOG.info("Desk %s node %s budget: spent=%s estimate=%s limit=%s",
+                                  node.node_id, name, spent, requested, cap)
                         raise _BudgetExhausted
                 key = uuid4().hex
                 if self.pool.reserve(
@@ -988,6 +1106,9 @@ class _Execution:
                     # The collect branch is a budget for the full planning conversation.
                     cap = min(cap, DEFAULT_BUDGET_PROFILE.role.tokens)
                 max_output = max(1, cap // 4)
+                if request.side is not None and turn.tokens is not None:
+                    # A speech has one submission, so give it the output room left by its pinned input.
+                    max_output = max(1, turn.tokens - self.client._input_estimate(request))
                 return self._bounded(lambda: self.client.complete(
                     request, deadline=deadline, max_output=max_output, submit=submit, check_cancel=self._check_cancel,
                 ), deadline)
@@ -1199,7 +1320,7 @@ class _Execution:
             for record in projection.records:
                 if record.kind is EvidenceKind.FAILURE:
                     continue
-                value = json.dumps(record.value, default=_json_value, ensure_ascii=False)
+                value = json.dumps(_prompt_record(record)["value"], default=_json_value, ensure_ascii=False)
                 unit = f" {record.unit}" if record.unit else ""
                 label = record.field or record.kind.value
                 facts.append(CitedText(
@@ -1215,6 +1336,10 @@ class _Execution:
                     sections.append(f"## {title}\n\n" + "\n".join(lines))
         else:
             sections.insert(1, "**Status: complete**")
+        if self.collection_notes:
+            sections.append("## Optional data gaps\n\n" + "\n".join(
+                f"- {need}: {reason}" for need, reason in self.collection_notes.items()
+            ))
         markdown = "\n\n".join(sections) + "\n"
         self._check_cancel()
         staged = self.run_dir / f".report-{uuid4().hex}.tmp"

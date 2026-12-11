@@ -7,13 +7,16 @@ from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
+from .collection import _result_summary
 from .contracts import (
     Allocation,
     Claim,
     DebateSide,
     DebateSpeech,
+    EvidenceKind,
     DeskNode,
     EvidenceProjection,
+    EvidenceRecord,
     NodeGap,
     RefetchRequest,
     RoleCard,
@@ -164,6 +167,7 @@ class ModelRequest:
     round_number: int | None = None
     opponent_claims: tuple[Claim, ...] = ()
     execute_tool: Callable[[str, dict], str | None] | None = field(default=None, repr=False, compare=False)
+    collection_context: Callable[[], str | None] | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -215,6 +219,46 @@ class ModelClient(Protocol):
         ...
 
 
+def _prompt_record(record: EvidenceRecord) -> dict:
+    if record.evidence_id.startswith("fetch:") and record.locator.startswith("tool:"):
+        return {
+            "evidence_id": record.evidence_id, "kind": record.kind, "source": record.source, "field": record.field,
+            "value": _result_summary(record.value),
+        }
+    return _record_payload(record)
+
+
+def _prompt_records(
+    projection: EvidenceProjection, node: DeskNode, cited: set[str], live_bytes: int | None,
+) -> list[dict]:
+    if live_bytes is None:
+        return [_prompt_record(record) for record in projection.records]
+    full, live = [], []
+    for record in projection.records:
+        if record.evidence_id.startswith("fetch:") and record.locator.startswith("tool:"):
+            live.append(record)
+        else:
+            full.append(_prompt_record(record))
+    required = {need.need_id for need in node.data_requirements if need.required}
+    live.sort(key=lambda record: record.retrieved_at, reverse=True)
+    covered = set()
+    preferred = []
+    for record in live:
+        primary = record.kind is not EvidenceKind.FAILURE and record.field not in covered
+        if primary:
+            covered.add(record.field)
+        preferred.append(((record.evidence_id in cited, primary, record.field in required), record))
+    for _, record in sorted(preferred, key=lambda entry: entry[0], reverse=True):
+        payload = _prompt_record(record)
+        size = len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()) + 1
+        if size <= live_bytes:
+            full.append(payload)
+            live_bytes -= size
+        elif record.evidence_id in cited:
+            full.append({key: value for key, value in payload.items() if key != "value"})
+    return full
+
+
 def build_prompt(
     node: DeskNode,
     card: RoleCard | None,
@@ -227,6 +271,7 @@ def build_prompt(
     round_number: int | None = None,
     opponent_claims: tuple[Claim, ...] = (),
     gaps: tuple[NodeGap, ...] = (),
+    live_evidence_bytes: int | None = None,
 ) -> str:
     """Build an evidence-pinned prompt from the card and the selected mode.
 
@@ -241,6 +286,7 @@ def build_prompt(
         round_number: Debate round, if applicable.
         opponent_claims: Sealed opponent claims available in the rebuttal.
         gaps: Known gaps for the report synthesis.
+        live_evidence_bytes: Optional byte bound on the live evidence previews.
 
     Returns:
         Prompt ready for the scriptable client.
@@ -270,6 +316,8 @@ def build_prompt(
         parts.append(f"## Debate\n{side.value}, round {round_number}")
         if opponent_claims:
             parts.append("## Sealed opponent claims\n" + json.dumps([asdict(claim) for claim in opponent_claims]))
+    cited = {key for values in inputs.values() for item in values for key in item.evidence_ids}
+    cited.update(key for claim in opponent_claims for key in claim.evidence_ids)
     parts += [
         "Use supplied evidence and executed computation IDs for numeric claims. "
         "Explicitly label backtest results and cite the computation that produced those values.",
@@ -279,9 +327,8 @@ def build_prompt(
         ),
         "## Evidence\n" + json.dumps(
             {"snapshot": projection.snapshot_id, "projection_hash": projection.projection_hash,
-             "as_of": projection.as_of, "records": [
-                _record_payload(record) for record in projection.records
-            ]}, default=_json_value, ensure_ascii=False,
+             "as_of": projection.as_of, "records": _prompt_records(projection, node, cited, live_evidence_bytes)},
+            default=_json_value, ensure_ascii=False, separators=(",", ":"),
         ),
         "## Output ports\n" + ", ".join(f"{port.name} ({port.schema})" for port in node.outputs),
     ]

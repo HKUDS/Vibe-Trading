@@ -48,6 +48,29 @@ def test_report_tokens_and_requests_stay_protected(profile):
     assert pool.summary().total.pending == Allocation(tokens=99, requests=4)
 
 
+def test_node_holds_preserve_downstream_tokens_submissions_and_time(profile):
+    """Collect can spend its own remainder while review and report keep their shares."""
+    now = 0
+    pool = BudgetPool(
+        profile, clock=lambda: now, node_kinds={"report": NodeKind.REPORT},
+        node_limits={
+            "collect": Allocation(tokens=90, requests=4, seconds=25),
+            "review": Allocation(tokens=40, requests=2, seconds=20),
+            "report": Allocation(tokens=30, requests=1, seconds=15),
+        },
+    )
+    assert pool.reserve("collect", Allocation(tokens=31, requests=1), reservation_id="collect-over-tokens") is None
+    assert pool.reserve("collect", Allocation(tokens=30, requests=2), reservation_id="collect-over-requests") is None
+    now = 24
+    assert pool.reserve("collect", Allocation(tokens=30, requests=1, seconds=2), reservation_id="collect-over-time") is None
+    assert pool.reserve("collect", Allocation(tokens=30, requests=1, seconds=1), reservation_id="collect")
+    now = 25
+    assert pool.reserve("review", Allocation(tokens=40, requests=2, seconds=20), reservation_id="review")
+    now = 45
+    assert pool.reserve("report", Allocation(tokens=30, requests=1, seconds=15), reservation_id="report", for_report=True)
+    assert pool.summary().total.pending == Allocation(tokens=100, requests=4, seconds=36)
+
+
 def test_report_can_use_free_research_quota_within_run_limit(profile):
     """The protected report quota is a floor on access within the run cap."""
     pool = BudgetPool(profile)
