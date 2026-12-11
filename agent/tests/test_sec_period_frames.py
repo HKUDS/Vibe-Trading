@@ -228,6 +228,42 @@ class TestInstantAndDurationMerge:
         assert periods[0]["Revenues"] == 400
         assert periods[0]["Assets"] == 365_000
 
+    def test_last_filed_covers_a_revised_balance_fact(self):
+        # #2555: the row shows the 2026 comparative's assets, so its
+        # LAST_FILED must reach that filing; FILED/ACCESSION still name the
+        # duration row's originating 10-K.
+        facts = {"facts": {"us-gaap": {
+            "Revenues": {"units": {"USD": [
+                _row("2024-01-01", "2024-12-31", 400, fy=2024, fp="FY", form="10-K",
+                     accn="a1", filed="2025-02-14"),
+                _row("2024-01-01", "2024-12-31", 450, fy=2024, fp="FY", form="10-K/A",
+                     accn="a2", filed="2025-02-20"),
+            ]}},
+            "Assets": {"units": {"USD": [
+                _row(None, "2024-12-31", 500, fy=2024, fp="FY", form="10-K",
+                     accn="a1", filed="2025-02-14"),
+                _row(None, "2024-12-31", 550, fy=2025, fp="FY", form="10-K",
+                     accn="a3", filed="2026-02-13"),
+            ]}},
+        }}}
+        [period] = _fetch(facts, statement="indicators", period="annual")
+        assert (period["Revenues"], period["Assets"]) == (450, 550)
+        assert period["LAST_FILED"] == "2026-02-13"
+        assert (period["FILED"], period["ACCESSION"]) == ("2025-02-14", "a1")
+
+    def test_an_instant_the_row_already_has_does_not_move_last_filed(self):
+        facts = {"facts": {"us-gaap": {
+            "Assets": {"units": {"USD": [
+                _row("2024-01-01", "2024-12-31", 10, fy=2024, fp="FY", form="10-K",
+                     accn="a1", filed="2025-02-14"),
+                _row(None, "2024-12-31", 500, fy=2025, fp="FY", form="10-K",
+                     accn="a3", filed="2026-02-13"),
+            ]}},
+        }}}
+        [period] = _fetch(facts, statement="indicators", period="annual")
+        assert period["Assets"] == 10
+        assert period["LAST_FILED"] == "2025-02-14"
+
 
 class TestSecFilingsMetricPoints:
     """Raw metric points keep every frame but must never be ambiguous."""

@@ -648,7 +648,9 @@ def _merge_sec_instants(
 
     ``indicators`` mixes balance-sheet concepts (instant) with income-statement
     concepts (duration); without merging, one reporting period would come back
-    as two half-populated rows.
+    as two half-populated rows. A concept that is copied in brings its own
+    filing date into the row's ``LAST_FILED``, so the row never shows a
+    revised balance under an older date.
 
     Args:
         frames: All period records for the requested cadence.
@@ -673,8 +675,13 @@ def _merge_sec_instants(
         if instant is None:
             continue
         for concept, unit_key in instant["_units"].items():
-            record.setdefault(concept, instant[concept])
-            record["_units"].setdefault(concept, unit_key)
+            if concept in record:
+                continue
+            record[concept] = instant[concept]
+            record["_units"][concept] = unit_key
+            filed = instant["_filed"].get(concept, "")
+            if filed > (record["LAST_FILED"] or ""):
+                record["LAST_FILED"] = filed
     covered = {record["REPORT_DATE"] for record in durations}
     return durations + [
         record for end, record in instants.items() if end not in covered
