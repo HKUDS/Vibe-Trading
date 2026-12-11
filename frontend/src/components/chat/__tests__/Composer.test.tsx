@@ -200,3 +200,10 @@ describe("Composer", () => {
     expect(screen.queryByText("file-5.txt")).not.toBeInTheDocument();
   });
 });
+
+it("names the control for leaving Desk mode", () => {
+  const close = vi.fn();
+  render(<Composer {...baseProps} swarmMode onCancelSwarm={close} />);
+  fireEvent.click(screen.getByRole("button", { name: "Close Desk mode" }));
+  expect(close).toHaveBeenCalledOnce();
+});

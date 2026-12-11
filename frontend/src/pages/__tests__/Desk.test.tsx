@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
 import i18n from "@/i18n";
+import { ApiError } from "@/lib/api";
 import { Desk } from "../Desk";
 import { DeskRun } from "../DeskRun";
 
@@ -9,7 +10,7 @@ const { desk, getSwarmRun, swarmSseUrl } = vi.hoisted(() => ({
   getSwarmRun: vi.fn(),
   swarmSseUrl: vi.fn(),
 }));
-vi.mock("@/lib/api", () => ({ api: { desk, getSwarmRun, swarmSseUrl } }));
+vi.mock("@/lib/api", async (original) => ({ ...await original<typeof import("@/lib/api")>(), api: { desk, getSwarmRun, swarmSseUrl } }));
 
 beforeEach(async () => {
   await i18n.changeLanguage("en");
@@ -68,7 +69,7 @@ it("launches the displayed revision with the entered target and opens its run pa
 
 it("submits the historical cutoff and keeps the plan visible when launch is rejected", async () => {
   const cutoff = "2026-01-02T08:30";
-  desk.launch.mockRejectedValue(new Error("Historical Desk runs require frozen collectors."));
+  desk.launch.mockRejectedValue(new ApiError("Historical Desk runs require frozen collectors. Live research tools are disabled.", 400));
   render(<MemoryRouter initialEntries={["/desk?definition=builtin%2Finvestment_committee"]}><Desk /></MemoryRouter>);
   const run = await screen.findByRole("button", { name: "Run Desk" });
   fireEvent.change(screen.getByLabelText("Instrument"), { target: { value: "DEMO" } });
@@ -115,7 +116,7 @@ it("uses the language of the run page for primary step labels and retains the id
     ],
     desk_steps: {
       collect: { kind: "collect" },
-      bull_bear_debate: { kind: "debate", name_en: "Bull/Bear Debate", name_zh: "多空辩论" },
+      bull_bear_debate: { kind: "debate", name_en: "Bull–Bear Debate", name_zh: "多空辩论" },
     },
   });
   const { container } = render(<MemoryRouter initialEntries={["/desk/runs/prior"]}>
@@ -128,8 +129,10 @@ it("uses the language of the run page for primary step labels and retains the id
     const secondary = dashboard.getByText("bull_bear_debate").parentElement;
     expect(primary?.nextElementSibling).toBe(secondary);
   }
+  await act(() => i18n.changeLanguage("ar"));
+  expect(await screen.findAllByText("مناظرة الصعود والهبوط")).toHaveLength(2);
   await act(() => i18n.changeLanguage("en"));
-  expect(await screen.findAllByText("Bull/Bear Debate")).toHaveLength(2);
+  expect(await screen.findAllByText("Bull–Bear Debate")).toHaveLength(2);
 });
 
 it("refreshes task progress and the terminal report from the existing Swarm SSE stream", async () => {
@@ -176,4 +179,130 @@ it("refreshes task progress and the terminal report from the existing Swarm SSE 
   expect(screen.getByText("Completed", { selector: "[role=status]" })).toBeVisible();
   expect(desk.debates).toHaveBeenCalledWith("new-run");
   expect(streams[1].close).toHaveBeenCalled();
+});
+
+const runFixture = { id: "new-run", kind: "desk", preset_name: "builtin/investment_committee", status: "running" };
+
+async function mountRunningDesk() {
+  const streams: TestStream[] = [];
+  class TestStream extends EventTarget {
+    close = vi.fn();
+    onerror?: () => void;
+    constructor() {
+      super();
+      streams.push(this);
+    }
+  }
+  vi.stubGlobal("EventSource", TestStream);
+  getSwarmRun.mockResolvedValue(runFixture);
+  render(<MemoryRouter initialEntries={["/desk/runs/new-run"]}>
+    <Routes><Route path="/desk/runs/:runId" element={<DeskRun />} /></Routes>
+  </MemoryRouter>);
+  await waitFor(() => expect(streams).toHaveLength(1));
+  return streams;
+}
+
+it("rejects replayed SSE ids and coalesces overlapping detail reads", async () => {
+  const [stream] = await mountRunningDesk();
+  const detail = Promise.withResolvers<typeof runFixture>();
+  getSwarmRun.mockReturnValueOnce(detail.promise);
+  const update = async (id: number) => {
+    await act(async () => { stream.dispatchEvent(new MessageEvent("task_started", { lastEventId: String(id) })); });
+  };
+  await update(8);
+  await update(8);
+  await update(7);
+  await update(9);
+  await update(10);
+  expect(getSwarmRun).toHaveBeenCalledTimes(2);
+  await act(async () => detail.resolve(runFixture));
+  expect(getSwarmRun).toHaveBeenCalledTimes(3);
+  await update(10);
+  await update(7);
+  expect(getSwarmRun).toHaveBeenCalledTimes(3);
+
+  vi.useFakeTimers();
+  try {
+    act(() => stream.onerror?.());
+    await act(async () => vi.advanceTimersByTimeAsync(1800));
+    expect(swarmSseUrl).toHaveBeenLastCalledWith("new-run", 10);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("retries after done through a failed read and a stale running snapshot", async () => {
+  const [stream] = await mountRunningDesk();
+  getSwarmRun.mockRejectedValueOnce(new Error("Temporary detail failure"))
+    .mockResolvedValueOnce(runFixture)
+    .mockResolvedValue({ ...runFixture, status: "completed", final_report: "# Recovered result" });
+  vi.useFakeTimers();
+  try {
+    await act(async () => { stream.dispatchEvent(new MessageEvent("done")); });
+    expect(stream.close).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Reload progress" })).toBeEnabled();
+    await act(async () => vi.runAllTimersAsync());
+    expect(screen.getByRole("heading", { name: "Recovered result" })).toBeVisible();
+    expect(getSwarmRun).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("caps automatic retries after done and retains manual recovery", async () => {
+  const [stream] = await mountRunningDesk();
+  getSwarmRun.mockRejectedValue(new Error("Temporary detail failure"));
+  vi.useFakeTimers();
+  try {
+    await act(async () => { stream.dispatchEvent(new MessageEvent("done")); });
+    await act(async () => vi.runAllTimersAsync());
+    expect(getSwarmRun).toHaveBeenCalledTimes(7); // Initial, done, and five retries.
+    getSwarmRun.mockResolvedValue({ ...runFixture, status: "completed", final_report: "# Manual result" });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Reload progress" })));
+    expect(screen.getByRole("heading", { name: "Manual result" })).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(["/other", "/desk?definition=user%2Fsecond"])("keeps %s open when an earlier copy completes", async (destination) => {
+  const pending = Promise.withResolvers<{ definition_id: string }>();
+  desk.copy.mockReturnValueOnce(pending.promise);
+  function CurrentRoute() {
+    const { pathname, search } = useLocation();
+    return <output aria-label="Current route">{pathname + search}</output>;
+  }
+  render(<MemoryRouter initialEntries={["/desk?definition=builtin%2Finvestment_committee"]}>
+    <Link to={destination}>Leave plan</Link>
+    <CurrentRoute />
+    <Routes><Route path="/desk" element={<Desk />} /><Route path="/other" element={<p>Other route</p>} /></Routes>
+  </MemoryRouter>);
+  fireEvent.change(await screen.findByLabelText("Copy ID (letters, numbers, _ or -)"), { target: { value: "local" } });
+  fireEvent.click(screen.getByRole("button", { name: "Copy template" }));
+  expect(desk.copy).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("link", { name: "Leave plan" }));
+  await act(async () => pending.resolve({ definition_id: "user/local" }));
+  expect(screen.getByLabelText("Current route")).toHaveTextContent(destination);
+});
+
+it("localizes a Desk API status without displaying its server message", async () => {
+  await i18n.changeLanguage("fa");
+  desk.plan.mockRejectedValueOnce(new ApiError("Internal details", 404));
+  render(<MemoryRouter initialEntries={["/desk?definition=user%2Fmissing"]}><Desk /></MemoryRouter>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("منبع میز پیدا نشد.");
+});
+
+it("stops the done retry timer when the run page is left", async () => {
+  const [stream] = await mountRunningDesk();
+  getSwarmRun.mockRejectedValue(new Error("Temporary detail failure"));
+  vi.useFakeTimers();
+  try {
+    await act(async () => { stream.dispatchEvent(new MessageEvent("done")); });
+    expect(getSwarmRun).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("link", { name: "Back to Desk" }));
+    await act(async () => vi.runAllTimersAsync());
+    expect(getSwarmRun).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
 });

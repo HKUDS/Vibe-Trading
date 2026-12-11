@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api, type ApiError } from "@/lib/api";
 import { STATUS_TRANSLATION_KEYS } from "@/lib/swarmI18n";
-import { deskButton, deskField, deskPage, deskPrimary, deskTemplateCopy } from "@/components/desk/ui";
+import { deskButton, deskErrorKey, deskField, deskPage, deskPrimary, deskTemplateCopy, type DeskErrorKey } from "@/components/desk/ui";
+import { useDeskOperation } from "@/components/desk/useDeskOperation";
 import type { DeskCatalog, DeskPlan, DeskRunSummary } from "@/components/desk/types";
 
 function definitionName(id: string): string {
@@ -23,15 +24,17 @@ const modelErrors = {
 export function Desk() {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
+  const { key: locationKey } = useLocation();
   const [query, setQuery] = useSearchParams();
   const selected = query.get("definition") ?? "";
+  const startOperation = useDeskOperation(selected);
   const [catalog, setCatalog] = useState<DeskCatalog>();
   const [runs, setRuns] = useState<DeskRunSummary[]>();
-  const [loadError, setLoadError] = useState("");
-  const [runError, setRunError] = useState("");
+  const [loadError, setLoadError] = useState<DeskErrorKey>();
+  const [runError, setRunError] = useState<DeskErrorKey>();
   const [plan, setPlan] = useState<DeskPlan>();
-  const [planError, setPlanError] = useState("");
-  const [copyError, setCopyError] = useState("");
+  const [planError, setPlanError] = useState<DeskErrorKey>();
+  const [copyError, setCopyError] = useState<DeskErrorKey>();
   const [launchError, setLaunchError] = useState<ApiError>();
   const [asOf, setAsOf] = useState("");
   const [pinnedAsOf, setPinnedAsOf] = useState<string | null>(null);
@@ -53,16 +56,16 @@ export function Desk() {
   useEffect(() => {
     let active = true;
     api.desk.catalog().then((data) => { if (active) setCatalog(data); })
-      .catch((error: Error) => { if (active) setLoadError(error.message); });
+      .catch((error) => { if (active) setLoadError(deskErrorKey(error)); });
     api.desk.runs().then((data) => { if (active) setRuns(data); })
-      .catch((error: Error) => { if (active) setRunError(error.message); });
+      .catch((error) => { if (active) setRunError(deskErrorKey(error)); });
     return () => { active = false; };
   }, []);
 
   useEffect(() => {
     setPlan(undefined);
-    setPlanError("");
-    setCopyError("");
+    setPlanError(undefined);
+    setCopyError(undefined);
     setLaunchError(undefined);
     setAsOf("");
     setPinnedAsOf(null);
@@ -74,14 +77,20 @@ export function Desk() {
       setPlan(data);
       setPinnedAsOf(data.as_of);
       setValues(Object.fromEntries(data.variables.map((item) => [item.name, String(item.default ?? "")])));
-    }).catch((error: Error) => { if (active) setPlanError(error.message); });
+    }).catch((error) => { if (active) setPlanError(deskErrorKey(error)); });
     return () => { active = false; };
   }, [selected]);
+
+  useLayoutEffect(() => {
+    setCopyBusy(false);
+    setPlanBusy(false);
+    setLaunchBusy(false);
+  }, [locationKey]);
 
   async function submitPlan(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!plan || plan.definition_id !== selected || launchBusy || planBusy) return;
-    const form = event.currentTarget;
+    const isCurrent = startOperation();
     const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
     if (submitter?.value === "launch") {
       setLaunchBusy(true);
@@ -93,44 +102,46 @@ export function Desk() {
           as_of: asOf ? new Date(asOf).toISOString() : undefined,
           user_vars: Object.fromEntries(plan.variables.map(({ name }) => [name, values[name] ?? ""])),
         });
-        if (form.isConnected) navigate(`/desk/runs/${encodeURIComponent(run.id)}`);
+        if (isCurrent()) void navigate(`/desk/runs/${encodeURIComponent(run.id)}`);
       } catch (error) {
-        if (form.isConnected) setLaunchError(error as ApiError);
+        if (isCurrent()) setLaunchError(error as ApiError);
       } finally {
-        setLaunchBusy(false);
+        if (isCurrent()) setLaunchBusy(false);
       }
       return;
     }
     setPlanBusy(true);
-    setPlanError("");
+    setPlanError(undefined);
     setLaunchError(undefined);
     try {
       const data = await api.desk.plan(selected, asOf ? new Date(asOf).toISOString() : undefined);
-      if (!form.isConnected || data.definition_id !== selected) return;
+      if (!isCurrent() || data.definition_id !== selected) return;
       setPlan(data);
       if (!asOf) setPinnedAsOf(data.as_of);
       setValues((current) => Object.fromEntries(data.variables.map(({ name, default: fallback }) =>
         [name, current[name] ?? String(fallback ?? "")],
       )));
     } catch (error) {
-      if (form.isConnected) setPlanError((error as Error).message);
+      if (isCurrent()) setPlanError(deskErrorKey(error));
     } finally {
-      setPlanBusy(false);
+      if (isCurrent()) setPlanBusy(false);
     }
   }
 
   async function copyTemplate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const isCurrent = startOperation();
     setCopyBusy(true);
-    setCopyError("");
+    setCopyError(undefined);
     try {
       const definition = await api.desk.copy(selected, `user/${copyName.trim()}`);
+      if (!isCurrent()) return;
       setCatalog((current) => current && { ...current, definitions: [...current.definitions, definition.definition_id] });
       setQuery({ definition: definition.definition_id });
     } catch (error) {
-      setCopyError((error as Error).message);
+      if (isCurrent()) setCopyError(deskErrorKey(error));
     } finally {
-      setCopyBusy(false);
+      if (isCurrent()) setCopyBusy(false);
     }
   }
 
@@ -148,7 +159,7 @@ export function Desk() {
       </header>
       <div className="grid min-w-0 gap-5 md:grid-cols-[minmax(12rem,1fr)_minmax(0,2fr)]">
         <div className="min-w-0 space-y-5">
-          {loadError && <p role="alert">{loadError}</p>}
+          {loadError && <p role="alert" className="text-sm text-destructive">{t(loadError)}</p>}
           {!catalog && !loadError && <p role="status">{t("desk.loading")}</p>}
           {catalog && ([["templates", catalog.templates], ["saved", catalog.definitions]] as const).map(([label, ids]) =>
             <section key={label} className="space-y-2">
@@ -185,7 +196,7 @@ export function Desk() {
           )}
           <section className="space-y-2">
             <h2 className="text-sm font-semibold">{t("desk.runs")}</h2>
-            {runError && <p role="alert">{runError}</p>}
+            {runError && <p role="alert" className="text-sm text-destructive">{t(runError)}</p>}
             {runs?.length === 0 && <p className="text-sm text-muted-foreground">{t("desk.empty")}</p>}
             {runs?.map((run) => <Link key={run.id} to={`/desk/runs/${encodeURIComponent(run.id)}`}
               className="flex min-h-11 flex-wrap items-center justify-between gap-2 rounded-md border bg-card px-3 py-2 text-sm hover:bg-muted">
@@ -194,11 +205,11 @@ export function Desk() {
             </Link>)}
           </section>
         </div>
-        <section className="min-w-0 space-y-4 rounded-xl border bg-card p-3 sm:p-5">
+        <section className="min-w-0 space-y-4 rounded-xl border bg-card p-3 [container-type:inline-size] sm:p-5">
           <h2 ref={planHeading} tabIndex={-1} className="text-lg font-semibold">{t("desk.plan")}</h2>
           {!selected && <p className="text-sm text-muted-foreground">{t("desk.choose")}</p>}
           {selected && !plan && !planError && <p role="status">{t("desk.loading")}</p>}
-          {planError && <p role="alert" className="break-words text-sm text-destructive">{planError}</p>}
+          {planError && <p role="alert" className="break-words text-sm text-destructive">{t(planError)}</p>}
           {plan && plan.definition_id === selected && <>
             <div className="space-y-1">
               <h3 className="break-words font-semibold"><bdi>{selectedTemplate?.title ?? definitionName(selected)}</bdi></h3>
@@ -207,7 +218,7 @@ export function Desk() {
                 {t("desk.version", { revision: plan.revision, schema: plan.schema_version })}
               </p>
             </div>
-            <form id="desk-plan" onSubmit={submitPlan} className="grid min-w-0 gap-3 sm:grid-cols-2">
+            <form id="desk-plan" onSubmit={submitPlan} className="grid min-w-0 gap-3 [@container_(min-width:36rem)]:grid-cols-2">
               {plan.variables.map((variable) => <label key={variable.name} className="grid min-w-0 gap-1 text-sm">
                 {variable.name === "target" ? t("desk.target") : variable.name === "market" ? t("desk.market") : <bdi>{variable.name}</bdi>}
                 <input className={deskField} dir="auto" required={variable.required ?? true} disabled={launchBusy}
@@ -246,7 +257,11 @@ export function Desk() {
               {launchError && (
                 <div className="space-y-1">
                   <p role="alert" className="break-words text-sm text-destructive">
-                    {launchErrorKey ? t(launchErrorKey) : launchError.message}
+                    {t(launchErrorKey ?? (
+                      launchError.status === 400 && launchError.message.startsWith("Historical Desk runs require frozen collectors.")
+                        ? "desk.historicalCollectorsRequired"
+                        : deskErrorKey(launchError)
+                    ))}
                   </p>
                   {launchErrorKey && <Link to="/settings" className="inline-block text-sm text-primary underline underline-offset-4">
                     {t("desk.openModelSettings")}
@@ -266,7 +281,7 @@ export function Desk() {
                 <button disabled={copyBusy || launchBusy} className={deskButton}>{t("desk.copy")}</button>
               </form>
             )}
-            {copyError && <p role="alert" className="break-words text-sm text-destructive">{copyError}</p>}
+            {copyError && <p role="alert" className="break-words text-sm text-destructive">{t(copyError)}</p>}
           </>}
         </section>
       </div>

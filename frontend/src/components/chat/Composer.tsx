@@ -282,7 +282,7 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-primary/10 text-primary text-xs font-medium">
             <Users className="h-3 w-3" />
             {t("desk.title")}
-            <button type="button" onClick={onCancelSwarm} className="hover:text-destructive transition-colors">
+            <button type="button" onClick={onCancelSwarm} aria-label={t("desk.closeMode")} className="hover:text-destructive transition-colors">
               <X className="h-3 w-3" />
             </button>
           </span>

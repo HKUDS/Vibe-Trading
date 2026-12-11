@@ -240,3 +240,13 @@ it("shows the available report and an explicit continuation entry on failure", (
   expect(html).toContain("Partial results");
   expect(html).toContain("Continue unfinished work");
 });
+
+it("renders a Desk preview without loading report images or exposing raw HTML", () => {
+  const html = renderToStaticMarkup(<MemoryRouter><SwarmStatusCard status={makeStatus({
+    kind: "desk", status: "completed",
+    finalReport: '<div id="report-html">HTML marker</div>\n\n![Report image](/report-image.svg)',
+  })} /></MemoryRouter>);
+  expect(html).not.toContain("<img");
+  expect(html).not.toContain("HTML marker");
+  expect(html).toContain("Report image");
+});

@@ -1,5 +1,6 @@
 import { Suspense, lazy, type ComponentType } from "react";
 import { createBrowserRouter } from "react-router";
+import { useTranslation } from "react-i18next";
 import { Layout } from "@/components/layout/Layout";
 
 const Home = lazy(() => import("@/pages/Home").then((m) => ({ default: m.Home })));
@@ -45,9 +46,10 @@ const OptionsLab = lazy(() =>
 );
 
 function PageLoader() {
+  const { t } = useTranslation();
   return (
-    <div className="flex h-[60vh] items-center justify-center text-muted-foreground">
-      Loading…
+    <div role="status" className="flex h-[60vh] items-center justify-center text-muted-foreground">
+      {t("settings.loading")}
     </div>
   );
 }

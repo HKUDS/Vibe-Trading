@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import type { PhrasingContent, Root, RootContent } from "mdast";
 import { api } from "@/lib/api";
-import { deskButton } from "./ui";
+import { DeskMarkdown } from "./DeskMarkdown";
+import { deskButton, deskErrorKey, type DeskErrorKey } from "./ui";
+import { useDeskOperation } from "./useDeskOperation";
 import type { DeskDebate, DeskEvidence } from "./types";
 
 const evidenceAnchor = "#desk-evidence-";
@@ -44,10 +44,11 @@ interface Props { runId: string; markdown: string; debates: DeskDebate[] }
 
 export function DeskReport({ runId, markdown, debates }: Props) {
   const { t, i18n } = useTranslation();
+  const startOperation = useDeskOperation(runId);
   const [selection, setSelection] = useState<EvidenceSelection>();
   const [evidence, setEvidence] = useState<DeskEvidence>();
-  const [error, setError] = useState("");
-  const [downloadError, setDownloadError] = useState("");
+  const [error, setError] = useState<DeskErrorKey>();
+  const [downloadError, setDownloadError] = useState<DeskErrorKey>();
   const [expandRelated, setExpandRelated] = useState(false);
   const debateHeading = useRef<HTMLHeadingElement>(null);
   const evidenceHeading = useRef<HTMLHeadingElement>(null);
@@ -58,11 +59,11 @@ export function DeskReport({ runId, markdown, debates }: Props) {
     let active = true;
     setEvidence(undefined);
     setExpandRelated(false);
-    setError("");
+    setError(undefined);
     evidenceHeading.current?.focus();
     api.desk.evidence(runId, selection.nodeId, selection.snapshotId).then((result) => {
       if (active) setEvidence(result);
-    }).catch((error: Error) => { if (active) setError(error.message); });
+    }).catch((error) => { if (active) setError(deskErrorKey(error)); });
     return () => { active = false; };
   }, [runId, selection]);
 
@@ -77,11 +78,12 @@ export function DeskReport({ runId, markdown, debates }: Props) {
   }
 
   async function download() {
-    setDownloadError("");
+    const isCurrent = startOperation();
+    setDownloadError(undefined);
     try {
       await api.desk.download(runId);
     } catch (error) {
-      setDownloadError((error as Error).message);
+      if (isCurrent()) setDownloadError(deskErrorKey(error));
     }
   }
 
@@ -91,22 +93,18 @@ export function DeskReport({ runId, markdown, debates }: Props) {
         <h2 id="desk-report" className="text-lg font-semibold">{t("desk.report")}</h2>
         <button type="button" className={deskButton} onClick={download}>{t("desk.download")}</button>
       </div>
-      {downloadError && <p role="alert" className="text-sm text-destructive">{downloadError}</p>}
+      {downloadError && <p role="alert" className="text-sm text-destructive">{t(downloadError)}</p>}
       <div className="prose prose-sm max-w-none overflow-x-auto break-words dark:prose-invert" dir="auto">
-        <ReactMarkdown remarkPlugins={[remarkGfm, remarkDeskCitations]} skipHtml
-          components={{
-            a: ({ href, children }) => {
-              if (href?.startsWith(evidenceAnchor)) {
-                try {
-                  return cite(decodeURIComponent(href.slice(evidenceAnchor.length)));
-                } catch {
-                  return <span>{children}</span>;
-                }
-              }
-              return <a href={href} rel="noreferrer">{children}</a>;
-            },
-            img: ({ alt }) => <span>{alt}</span>,
-          }}>{markdown}</ReactMarkdown>
+        <DeskMarkdown remarkPlugins={[remarkDeskCitations]} link={({ href, children }) => {
+          if (href?.startsWith(evidenceAnchor)) {
+            try {
+              return cite(decodeURIComponent(href.slice(evidenceAnchor.length)));
+            } catch {
+              return <span>{children}</span>;
+            }
+          }
+          return <a href={href} rel="noreferrer">{children}</a>;
+        }}>{markdown}</DeskMarkdown>
       </div>
     </section>
     <aside className="min-w-0 space-y-4">
@@ -114,7 +112,7 @@ export function DeskReport({ runId, markdown, debates }: Props) {
         <h2 id="desk-evidence" ref={evidenceHeading} tabIndex={-1} className="font-semibold">{t("desk.evidence")}</h2>
         {!selection && <p className="text-sm text-muted-foreground">{t("desk.evidenceHint")}</p>}
         {selection && !error && !evidence && <p role="status" className="text-sm">{t("desk.loading")}</p>}
-        {error && <p role="alert" className="break-words text-sm text-destructive">{error}</p>}
+        {error && <p role="alert" className="break-words text-sm text-destructive">{t(error)}</p>}
         {evidence && !selectedRecord && <p className="text-sm">{t("desk.evidenceMissing")}</p>}
         {selectedRecord && evidence && <>
           <p className="break-words text-sm font-medium"><bdi>{selectedRecord.subject} · {selectedRecord.field ?? selectedRecord.evidence_id}</bdi></p>

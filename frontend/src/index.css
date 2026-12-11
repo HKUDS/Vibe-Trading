@@ -22,8 +22,8 @@
     --primary-foreground: 0 0% 100%;
 
     --muted: 36 16% 92%;
-    --muted-foreground: 28 10% 46%;
-    --destructive: 0 84% 60%;
+    --muted-foreground: 28 12% 38%;
+    --destructive: 8 58% 39%;
     --destructive-foreground: 0 0% 100%;
     --border: 32 16% 85%;
     --radius: 0.5rem;
@@ -60,9 +60,9 @@
     --primary-foreground: 28 30% 10%;
 
     --muted: 28 14% 17%;           /* surface-2 */
-    --muted-foreground: 32 12% 64%;
-    --destructive: 0 62% 50%;
-    --destructive-foreground: 0 0% 100%;
+    --muted-foreground: 32 12% 68%;
+    --destructive: 10 66% 69%;
+    --destructive-foreground: 16 30% 12%;
     --border: 28 12% 25%;          /* surface-3 */
 
     /* Semantic colors */

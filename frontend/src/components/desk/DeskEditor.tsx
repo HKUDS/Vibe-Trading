@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Link, useBlocker, useLocation, useNavigate } from "react-router";
 import { useTranslation } from "react-i18next";
 import { isRtl } from "@/i18n";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
+import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { DeskCanvas, ROLE_DRAG_TYPE, type DeskCanvasHandle } from "./DeskCanvas";
 import { DeskConnections } from "./DeskConnections";
 import { disconnectedNodes, isEndpoint, newDeskNode, portsFor } from "./graph";
-import { deskButton, deskField, deskPage, deskPrimary } from "./ui";
+import { deskButton, deskErrorKey, deskField, deskPage, deskPrimary, type DeskErrorKey } from "./ui";
+import { deskModeName, deskRoleName } from "./labels";
+import { useDeskOperation } from "./useDeskOperation";
 import type { DeskCard, DeskDefinition, DeskEdge, DeskNode, DeskPosition, DeskRoleLibrary } from "./types";
 
 const groupKeys = {
@@ -20,6 +23,8 @@ interface Props { initial: DeskDefinition; library: DeskRoleLibrary }
 export function DeskEditor({ initial, library }: Props) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
+  const { key: locationKey } = useLocation();
+  const startOperation = useDeskOperation(initial.definition_id);
   const [saved, setSaved] = useState(initial);
   const [document, setDocument] = useState(initial);
   const [selected, setSelected] = useState("");
@@ -28,33 +33,38 @@ export function DeskEditor({ initial, library }: Props) {
   const [placements, setPlacements] = useState(new Map<string, DeskPosition>());
   const [search, setSearch] = useState("");
   const [openGroups, setOpenGroups] = useState(() => new Set(library.cards.slice(0, 1).map((card) => card.group)));
-  const [validation, setValidation] = useState<{ document: DeskDefinition; error: string }>();
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [validation, setValidation] = useState<{ document: DeskDefinition; error?: DeskErrorKey }>();
+  const [error, setError] = useState<DeskErrorKey>();
+  const [notice, setNotice] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [conflict, setConflict] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const deleteTrigger = useRef<HTMLButtonElement>(null);
+  const keepButton = useRef<HTMLButtonElement>(null);
   const canvasHeading = useRef<HTMLHeadingElement>(null);
   const canvas = useRef<DeskCanvasHandle>(null);
   const activeNode = document.nodes.find((node) => node.node_id === selected);
   const activeCard = library.cards.find((card) => card.role_id === activeNode?.role_ref?.role_id);
   const dirty = document !== saved;
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && (
+    currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search
+  ));
   const hasPositions = document.nodes.some((node) => "position" in node);
   const rtl = isRtl(i18n.language);
   const terms = search.normalize("NFKC").toLowerCase().trim().split(/\s+/).filter(Boolean);
   const groups = new Map<string, DeskCard[]>();
   for (const card of library.cards) {
-    const keywords = [card.name_zh, card.name_en, ...(card.methods ?? []),
-      ...card.modes.flatMap((mode) => [mode.name, ...(mode.methods ?? [])])]
+    const keywords = [cardName(card), card.name_zh, card.name_en, ...(card.methods ?? []),
+      ...card.modes.flatMap((mode) => [mode.name, deskModeName(mode.name, t), ...(mode.methods ?? [])])]
       .join(" ").normalize("NFKC").toLowerCase();
     if (!terms.every((term) => keywords.includes(term))) continue;
     const group = groups.get(card.group);
     if (group) group.push(card);
     else groups.set(card.group, [card]);
   }
-  const zh = i18n.language.startsWith("zh");
-
   function cardName(card: DeskCard) {
-    return zh ? card.name_zh : card.name_en;
+    const role = card.role_id.startsWith("builtin/") ? card.role_id.slice("builtin/".length) : undefined;
+    return deskRoleName(card, t, i18n.language, role) ?? card.name_en;
   }
 
   function label(node: DeskNode) {
@@ -66,6 +76,7 @@ export function DeskEditor({ initial, library }: Props) {
   }
 
   const disconnected = disconnectedNodes(document);
+  const canSave = dirty && disconnected.length === 0 && validation?.document === document && !validation.error;
 
   useEffect(() => {
     if (!dirty) return;
@@ -73,9 +84,9 @@ export function DeskEditor({ initial, library }: Props) {
     const timer = window.setTimeout(async () => {
       try {
         await api.desk.validate(document, controller.signal);
-        if (!controller.signal.aborted) setValidation({ document, error: "" });
+        if (!controller.signal.aborted) setValidation({ document });
       } catch (error) {
-        if (!controller.signal.aborted) setValidation({ document, error: (error as Error).message });
+        if (!controller.signal.aborted) setValidation({ document, error: deskErrorKey(error) });
       }
     }, 250);
     return () => {
@@ -94,12 +105,32 @@ export function DeskEditor({ initial, library }: Props) {
     return () => window.removeEventListener("beforeunload", holdUnsaved);
   }, [dirty]);
 
+  useLayoutEffect(() => {
+    setBusy(false);
+    setConfirmDelete(false);
+  }, [locationKey]);
+
+  useLayoutEffect(() => {
+    if (confirmDelete) keepButton.current?.focus();
+  }, [confirmDelete]);
+
+  function discardDraft(baseline = saved) {
+    setDocument(baseline);
+    setSelected("");
+    setSelectedEdge(undefined);
+    setAddedNode("");
+    setPlacements(new Map());
+    setNotice(false);
+    setError(undefined);
+    setConflict(false);
+  }
+
   function add(id: string, position?: DeskPosition) {
     const card = library.cards.find((item) => item.role_id === id);
     const placement = position ?? canvas.current?.placeRole();
     if (!card || !placement) return;
     const node = newDeskNode(card, document.nodes);
-    setNotice("");
+    setNotice(false);
     setSelectedEdge(undefined);
     setSelected(node.node_id);
     setAddedNode(node.node_id);
@@ -108,7 +139,7 @@ export function DeskEditor({ initial, library }: Props) {
   }
 
   function updateNode(id: string, changes: Partial<DeskNode>) {
-    setNotice("");
+    setNotice(false);
     setDocument({
       ...document,
       nodes: document.nodes.map((node) => node.node_id === id ? { ...node, ...changes } : node),
@@ -121,7 +152,7 @@ export function DeskEditor({ initial, library }: Props) {
   }
 
   function autoArrange() {
-    setNotice("");
+    setNotice(false);
     setPlacements(new Map());
     setAddedNode("");
     if (hasPositions) {
@@ -133,7 +164,7 @@ export function DeskEditor({ initial, library }: Props) {
   }
 
   function changeEdges(edges: DeskEdge[]) {
-    setNotice("");
+    setNotice(false);
     setDocument({ ...document, edges });
     if (selectedEdge && !edges.includes(selectedEdge)) setSelectedEdge(undefined);
     setPlacements((previous) => {
@@ -168,31 +199,67 @@ export function DeskEditor({ initial, library }: Props) {
     canvasHeading.current?.focus();
   }
 
-  async function save() {
-    setBusy(true);
-    setError("");
-    setNotice("");
+  async function persistDraft(draft: DeskDefinition, isCurrent: () => boolean) {
     try {
-      const persisted = await api.desk.save(document);
+      const persisted = await api.desk.save(draft);
+      if (!isCurrent()) return;
       setSaved(persisted);
       setDocument(persisted);
-      setNotice(t("desk.saveComplete"));
+      setNotice(true);
     } catch (error) {
-      setError((error as Error).message);
+      if (!isCurrent()) return;
+      if (error instanceof ApiError && error.status === 409) setConflict(true);
+      else setError(deskErrorKey(error));
+    }
+  }
+
+  async function save() {
+    const isCurrent = startOperation();
+    setBusy(true);
+    setError(undefined);
+    setNotice(false);
+    try {
+      await persistDraft(document, isCurrent);
     } finally {
-      setBusy(false);
+      if (isCurrent()) setBusy(false);
+    }
+  }
+
+  async function resolveConflict(keepDraft: boolean) {
+    const isCurrent = startOperation();
+    setBusy(true);
+    setError(undefined);
+    try {
+      const latest = await api.desk.definition(saved.definition_id);
+      if (!isCurrent()) return;
+      setSaved(latest);
+      if (keepDraft) {
+        const rebased = { ...document, revision: latest.revision };
+        setDocument(rebased);
+        setConflict(false);
+        await persistDraft(rebased, isCurrent);
+      } else {
+        discardDraft(latest);
+      }
+    } catch (error) {
+      if (isCurrent()) setError(deskErrorKey(error));
+    } finally {
+      if (isCurrent()) setBusy(false);
     }
   }
 
   async function deleteDefinition() {
+    const isCurrent = startOperation();
     setBusy(true);
-    setError("");
+    setError(undefined);
     try {
       await api.desk.remove(saved.definition_id, saved.revision);
-      navigate("/desk", { replace: true });
+      if (isCurrent()) void navigate("/desk", { replace: true });
     } catch (error) {
-      setError((error as Error).message);
-      setBusy(false);
+      if (isCurrent()) {
+        setError(deskErrorKey(error));
+        setBusy(false);
+      }
     }
   }
 
@@ -205,22 +272,34 @@ export function DeskEditor({ initial, library }: Props) {
         <p className="text-sm text-muted-foreground">{t("desk.version", { revision: saved.revision, schema: saved.schema_version })}</p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={deskButton} disabled={busy || dirty} onClick={() => setConfirmDelete(true)}>{t("desk.delete")}</button>
-        <button type="button" className={deskButton} disabled={busy || !dirty} onClick={() => {
-          setDocument(saved); setSelected(""); setSelectedEdge(undefined); setAddedNode(""); setPlacements(new Map()); setNotice(""); setError("");
-        }}>{t("desk.discard")}</button>
+        <button type="button" ref={deleteTrigger} className={deskButton} disabled={busy || dirty} onClick={() => setConfirmDelete(true)}>{t("desk.delete")}</button>
+        <button type="button" className={deskButton} disabled={busy || !dirty} onClick={() => discardDraft()}>{t("desk.discard")}</button>
         <button type="button" className={deskPrimary}
-          disabled={busy || !dirty || disconnected.length > 0 || validation?.document !== document || Boolean(validation.error)}
+          disabled={busy || conflict || !canSave}
           onClick={save}>{t("desk.save")}</button>
       </div>
     </header>
     {confirmDelete && <section className="flex flex-wrap items-center gap-3 rounded-md border bg-card p-3" aria-label={t("desk.delete")}>
       <p className="grow text-sm">{t("desk.confirmDelete")}</p>
-      <button type="button" className={deskButton} onClick={() => setConfirmDelete(false)}>{t("desk.keep")}</button>
+      <button type="button" ref={keepButton} className={deskButton} onClick={() => {
+        setConfirmDelete(false);
+        deleteTrigger.current?.focus();
+      }}>{t("desk.keep")}</button>
       <button type="button" className={deskButton} disabled={busy} onClick={deleteDefinition}>{t("desk.delete")}</button>
     </section>}
-    {error && <p className="break-words text-sm text-destructive" role="alert">{error}</p>}
-    {notice && <p className="text-sm text-primary" role="status">{notice}</p>}
+    <ConfirmDialog open={blocker.state === "blocked"} tone="destructive" initialFocus="cancel"
+      title={t("desk.leaveDraft.title")} description={t("desk.leaveDraft.description")}
+      cancelLabel={t("desk.leaveDraft.continue")} confirmLabel={t("desk.discard")}
+      onCancel={() => blocker.reset?.()} onConfirm={() => { discardDraft(); blocker.proceed?.(); }} />
+    {conflict && <section className="space-y-2 rounded-md border bg-card p-3">
+      <p className="text-sm text-destructive" role="alert">{t("desk.versionConflict.description")}</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={deskButton} disabled={busy} onClick={() => resolveConflict(false)}>{t("desk.versionConflict.load")}</button>
+        <button type="button" className={deskButton} disabled={busy || !canSave} onClick={() => resolveConflict(true)}>{t("desk.versionConflict.keep")}</button>
+      </div>
+    </section>}
+    {error && <p className="break-words text-sm text-destructive" role="alert">{t(error)}</p>}
+    {notice && <p className="text-sm text-primary" role="status">{t("desk.saveComplete")}</p>}
     <fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 p-0 lg:grid-cols-[minmax(0,12.5rem)_minmax(0,1fr)] lg:grid-rows-[auto_1fr_auto]">
       <section className="min-w-0 space-y-3 rounded-lg border bg-card p-3 lg:self-start" aria-labelledby="desk-library">
         <h2 id="desk-library" className="font-semibold">{t("desk.library")}</h2>
@@ -277,7 +356,7 @@ export function DeskEditor({ initial, library }: Props) {
         <p className="hidden text-xs text-muted-foreground md:block">{t("desk.moveHint")}</p>
         {dirty && <p role="status" className="break-words text-sm" aria-live="polite">
           {disconnected.length ? t("desk.disconnected", { nodes: disconnected.map(label).join(" / ") }) :
-            validation?.document !== document ? t("desk.checking") : validation.error || t("desk.valid")}
+            validation?.document !== document ? t("desk.checking") : validation.error ? t(validation.error) : t("desk.valid")}
         </p>}
       </section>
       <section className="min-w-0 space-y-3 rounded-lg border bg-card p-3 lg:col-start-1 lg:row-start-2 lg:self-start" aria-labelledby="desk-properties">
@@ -289,7 +368,7 @@ export function DeskEditor({ initial, library }: Props) {
             {Boolean(activeCard?.modes.length) && <label className="grid min-w-0 gap-1 text-sm">{t("desk.mode")}
               <select className={deskField} value={activeNode.mode ?? ""} onChange={(event) => updateNode(activeNode.node_id, { mode: event.target.value || null })}>
                 <option value="">{t("desk.default")}</option>
-                {activeCard?.modes.map(({ name }) => <option key={name} value={name}>{name}</option>)}
+                {activeCard?.modes.map(({ name }) => <option key={name} value={name}>{deskModeName(name, t)}</option>)}
               </select>
             </label>}
             {activeNode.kind === "debate" && <label className="grid min-w-0 gap-1 text-sm">{t("desk.rounds")}

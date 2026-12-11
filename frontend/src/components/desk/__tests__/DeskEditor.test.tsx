@@ -1,14 +1,15 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router";
+import { createMemoryRouter, Link, Outlet, RouterProvider } from "react-router";
 import i18n from "@/i18n";
+import { ApiError } from "@/lib/api";
 import { DeskEditor } from "../DeskEditor";
 import { ROLE_DRAG_TYPE } from "../DeskCanvas";
 import { deskNodeSize, layoutDeskNodes } from "../graph";
 import type { DeskDefinition, DeskRoleLibrary } from "../types";
 
-const desk = vi.hoisted(() => ({ validate: vi.fn(), save: vi.fn(), remove: vi.fn() }));
-vi.mock("@/lib/api", () => ({ api: { desk } }));
+const desk = vi.hoisted(() => ({ validate: vi.fn(), save: vi.fn(), remove: vi.fn(), definition: vi.fn() }));
+vi.mock("@/lib/api", async (original) => ({ ...await original<typeof import("@/lib/api")>(), api: { desk } }));
 
 const definition: DeskDefinition = {
   definition_id: "user/example", revision: 1, schema_version: 1,
@@ -21,7 +22,7 @@ const definition: DeskDefinition = {
 const library: DeskRoleLibrary = {
   cards: [{
     role_id: "builtin/bull_bear_debate", revision: 1, group: "辩论",
-    name_en: "Bull–bear debate", name_zh: "多空辩论", modes: [{ name: "bull", methods: ["Challenge the thesis"] }],
+    name_en: "Bull–Bear Debate", name_zh: "多空辩论", modes: [{ name: "bull", methods: ["Challenge the thesis"] }],
     output_fields: [{ name: "finding", schema: "finding/v1" }],
   }, {
     role_id: "builtin/macro_analysis", revision: 1, group: "宏观",
@@ -31,7 +32,14 @@ const library: DeskRoleLibrary = {
 };
 
 function renderEditor(initial = definition) {
-  return render(<DeskEditor initial={initial} library={library} />, { wrapper: MemoryRouter });
+  const router = createMemoryRouter([{
+    element: <><Link to="/desk">Sidebar Desk</Link><Link to="/desk/edit?id=user%2Fother">Other editor</Link><Outlet /></>,
+    children: [
+      { path: "/desk", element: <h1>Catalog route</h1> },
+      { path: "/desk/edit", element: <DeskEditor initial={initial} library={library} /> },
+    ],
+  }], { initialEntries: ["/desk", "/desk/edit?id=user%2Fexample"] });
+  return { ...render(<RouterProvider router={router} />), router };
 }
 
 beforeEach(async () => {
@@ -48,10 +56,10 @@ it("adds a role by keyboard and requires a complete dependency path before savin
   expect(group.parentElement).toHaveAttribute("open");
   group.focus();
   await user.tab();
-  expect(screen.getByRole("button", { name: "Add Bull–bear debate" })).toHaveFocus();
+  expect(screen.getByRole("button", { name: "Add Bull–Bear Debate" })).toHaveFocus();
   await user.keyboard("{Enter}");
 
-  const node = screen.getByRole("button", { name: "Bull–bear debate" });
+  const node = screen.getByRole("button", { name: "Bull–Bear Debate" });
   expect(node).toHaveFocus();
   expect(node).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("status")).toHaveTextContent("Connect these steps");
@@ -60,7 +68,7 @@ it("adds a role by keyboard and requires a complete dependency path before savin
   fireEvent.change(screen.getByLabelText("To step"), { target: { value: "bull_bear_debate" } });
   screen.getByRole("button", { name: "Add connection" }).focus();
   await user.keyboard("{Enter}");
-  expect(screen.getByText("Collect data to Bull–bear debate")).toBeInTheDocument();
+  expect(screen.getByText("Collect data to Bull–Bear Debate")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Save workflow" })).toBeDisabled();
 });
 
@@ -77,7 +85,7 @@ it("saves selected modes, lenses, rounds, and optional data bindings", async () 
         { source: "bull_bear_debate", target: "report" },
       ],
     });
-    fireEvent.click(screen.getByRole("button", { name: "Bull–bear debate" }));
+    fireEvent.click(screen.getByRole("button", { name: "Bull–Bear Debate" }));
     const properties = within(screen.getByRole("region", { name: "Step properties" }));
     fireEvent.change(properties.getByLabelText("Mode"), { target: { value: "bull" } });
     fireEvent.change(properties.getByLabelText("Debate rounds"), { target: { value: "1" } });
@@ -89,7 +97,7 @@ it("saves selected modes, lenses, rounds, and optional data bindings", async () 
     fireEvent.change(screen.getByLabelText("Output"), { target: { value: "finding" } });
     fireEvent.change(screen.getByLabelText("Input"), { target: { value: "finding" } });
     fireEvent.click(screen.getByRole("button", { name: "Bind ports" }));
-    fireEvent.click(screen.getByLabelText("Require Bull–bear debate / finding to Report / finding"));
+    fireEvent.click(screen.getByLabelText("Require Bull–Bear Debate / finding to Report / finding"));
     await act(async () => vi.advanceTimersByTimeAsync(250));
     const save = screen.getByRole("button", { name: "Save workflow" });
     expect(save).toBeEnabled();
@@ -117,7 +125,7 @@ it("drops a card on the canvas, rejects a self-cycle immediately, and deletes th
     value: { getData: (key: string) => key === ROLE_DRAG_TYPE ? "builtin/bull_bear_debate" : "" },
   });
   fireEvent(stage, drop);
-  expect(screen.getByRole("button", { name: "Bull–bear debate" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Bull–Bear Debate" })).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("From step"), { target: { value: "bull_bear_debate" } });
   fireEvent.change(screen.getByLabelText("To step"), { target: { value: "bull_bear_debate" } });
   fireEvent.click(screen.getByRole("button", { name: "Add connection" }));
@@ -125,7 +133,7 @@ it("drops a card on the canvas, rejects a self-cycle immediately, and deletes th
 
   screen.getByRole("button", { name: "Remove step" }).focus();
   await user.keyboard("{Enter}");
-  expect(screen.queryByRole("button", { name: "Bull–bear debate" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Bull–Bear Debate" })).not.toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Workflow canvas" })).toHaveFocus();
 });
 
@@ -145,10 +153,10 @@ it("filters roles by either name and by card or mode methods", () => {
   for (const query of ["宏观分析", "macro analyst", "GDP inflation"]) {
     fireEvent.change(search, { target: { value: query } });
     expect(screen.getByRole("button", { name: "Add Macro Analyst" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: "Add Bull–bear debate" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add Bull–Bear Debate" })).not.toBeInTheDocument();
   }
   fireEvent.change(search, { target: { value: "challenge thesis" } });
-  expect(screen.getByRole("button", { name: "Add Bull–bear debate" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Add Bull–Bear Debate" })).toBeVisible();
   fireEvent.change(search, { target: { value: "no such method" } });
   expect(screen.getByText("No matching roles.")).toBeVisible();
   fireEvent.change(search, { target: { value: "" } });
@@ -156,7 +164,7 @@ it("filters roles by either name and by card or mode methods", () => {
 });
 
 it("draws selectable direction arrows and removes a connection by keyboard or button", () => {
-  const { rerender } = renderEditor();
+  renderEditor();
   const edge = screen.getByRole("button", { name: "Collect data to Report" });
   expect(edge.querySelector(".desk-flow-line")).toHaveAttribute("marker-end", expect.stringMatching(/^url\(#/));
   fireEvent.click(edge);
@@ -165,7 +173,7 @@ it("draws selectable direction arrows and removes a connection by keyboard or bu
   expect(screen.queryByRole("button", { name: "Collect data to Report" })).not.toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Workflow canvas" })).toHaveFocus();
 
-  rerender(<DeskEditor key="another-workflow" initial={definition} library={library} />);
+  fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
   const restored = screen.getByRole("button", { name: "Collect data to Report" });
   fireEvent.keyDown(restored, { key: "Enter" });
   fireEvent.click(screen.getByRole("button", { name: "Remove selected connection" }));
@@ -223,4 +231,119 @@ it("auto arranges every stored position, restores it on discard, and saves witho
   } finally {
     vi.useRealTimers();
   }
+});
+
+it.each(["sidebar", "back", "query"])("protects a dirty draft on %s navigation", async (kind) => {
+  const { router } = renderEditor();
+  const origin = router.state.location;
+  const destination = kind === "query" ? "/desk/edit?id=user%2Fother" : "/desk";
+  const navigate = async () => {
+    if (kind === "back") await act(async () => { await router.navigate(-1); });
+    else fireEvent.click(screen.getByRole("link", { name: kind === "query" ? "Other editor" : "Sidebar Desk" }));
+  };
+
+  fireEvent.click(screen.getByRole("button", { name: "Auto arrange" }));
+  await navigate();
+  const dialog = await screen.findByRole("alertdialog");
+  expect(router.state.location).toEqual(origin);
+  const stay = within(dialog).getByRole("button", { name: "Continue editing" });
+  expect(stay).toHaveFocus();
+  fireEvent.click(stay);
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(screen.getByRole("button", { name: "Discard changes" })).toBeEnabled();
+
+  await navigate();
+  fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Discard changes" }));
+  await waitFor(() => expect(router.state.location.pathname + router.state.location.search).toBe(destination));
+  expect(desk.save).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("recovers a stale draft after 409 (keep draft: %s)", async (keepDraft) => {
+  const latest = { ...definition, revision: 4, nodes: definition.nodes.map((node) => ({
+    ...node, position: { x: 17, y: 32 },
+  })) };
+  desk.definition.mockReset().mockResolvedValue(latest);
+  desk.save.mockRejectedValueOnce(new ApiError("Internal conflict detail", 409));
+  renderEditor();
+  fireEvent.click(screen.getByRole("button", { name: "Auto arrange" }));
+  const save = screen.getByRole("button", { name: "Save workflow" });
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  const recovery = await screen.findByRole("button", {
+    name: keepDraft ? "Keep my draft based on the latest version" : "Load latest version (discard draft)",
+  });
+  expect(save).toBeDisabled();
+  fireEvent.click(recovery);
+  expect(desk.definition).toHaveBeenCalledExactlyOnceWith("user/example");
+  if (keepDraft) {
+    await waitFor(() => expect(desk.save).toHaveBeenCalledTimes(2));
+    expect(desk.save.mock.calls.map(([doc]) => doc.revision)).toEqual([1, 4]);
+    expect(desk.save.mock.calls[1][0].nodes).toEqual(desk.save.mock.calls[0][0].nodes);
+    expect(await screen.findByText("Workflow saved.")).toBeVisible();
+  } else {
+    await screen.findByText(/Revision 4/);
+    expect(save).toBeDisabled();
+    expect(desk.save).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: "Auto arrange" })).toBeEnabled();
+  }
+});
+
+it("keeps the draft protected if the rebased submission also conflicts", async () => {
+  desk.definition.mockReset().mockResolvedValueOnce({ ...definition, revision: 4 })
+    .mockResolvedValueOnce({ ...definition, revision: 7 });
+  desk.save.mockRejectedValueOnce(new ApiError("First conflict", 409))
+    .mockRejectedValueOnce(new ApiError("Another writer saved first", 409));
+  renderEditor();
+  fireEvent.click(screen.getByRole("button", { name: "Auto arrange" }));
+  const save = screen.getByRole("button", { name: "Save workflow" });
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  const keep = { name: "Keep my draft based on the latest version" };
+  fireEvent.click(await screen.findByRole("button", keep));
+  await waitFor(() => expect(desk.save).toHaveBeenCalledTimes(2));
+  expect(save).toBeDisabled();
+  await waitFor(() => expect(screen.getByRole("button", keep)).toBeEnabled());
+
+  fireEvent.click(screen.getByRole("button", keep));
+  expect(await screen.findByText("Workflow saved.")).toBeVisible();
+  expect(desk.save.mock.calls.map(([doc]) => doc.revision)).toEqual([1, 4, 7]);
+  expect(desk.save.mock.calls[2][0].nodes).toEqual(desk.save.mock.calls[0][0].nodes);
+});
+
+it("returns keyboard focus after removing a connection and after keeping a workflow", async () => {
+  const user = userEvent.setup();
+  renderEditor();
+  const remove = screen.getByRole("button", { name: "Remove Collect data to Report" });
+  remove.focus();
+  await user.keyboard("{Enter}");
+  expect(screen.getByRole("heading", { name: "Connections" })).toHaveFocus();
+
+  fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+  const removeWorkflow = screen.getByRole("button", { name: "Delete workflow" });
+  fireEvent.click(removeWorkflow);
+  const keep = screen.getByRole("button", { name: "Keep workflow" });
+  expect(keep).toHaveFocus();
+  await user.keyboard("{Enter}");
+  expect(removeWorkflow).toHaveFocus();
+});
+
+it("translates a built-in role and its fixed mode while preserving the mode value", async () => {
+  await i18n.changeLanguage("ar");
+  renderEditor();
+  const name = "مناظرة الصعود والهبوط";
+  fireEvent.click(screen.getByRole("button", { name: i18n.t("desk.addRole", { role: name }) }));
+  const mode = screen.getByRole("option", { name: "صعودي" });
+  expect(mode).toHaveValue("bull");
+});
+
+it("ignores a delete completion after leaving the editor", async () => {
+  const pending = Promise.withResolvers<void>();
+  desk.remove.mockReturnValueOnce(pending.promise);
+  const { router } = renderEditor();
+  fireEvent.click(screen.getByRole("button", { name: "Delete workflow" }));
+  const confirmation = screen.getByRole("region", { name: "Delete workflow" });
+  fireEvent.click(within(confirmation).getByRole("button", { name: "Delete workflow" }));
+  fireEvent.click(screen.getByRole("link", { name: "Other editor" }));
+  await act(async () => pending.resolve());
+  expect(router.state.location.search).toBe("?id=user%2Fother");
 });

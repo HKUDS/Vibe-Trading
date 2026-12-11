@@ -1,14 +1,19 @@
-import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Link, useLocation, useParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { SwarmDashboard } from "@/components/chat/SwarmDashboard";
 import { DeskReport } from "@/components/desk/DeskReport";
 import type { DeskDebate, DeskKind, DeskStepLabel } from "@/components/desk/types";
-import { deskButton, deskPage, deskTemplateCopy } from "@/components/desk/ui";
+import { deskButton, deskErrorKey, deskPage, deskTemplateCopy, type DeskErrorKey } from "@/components/desk/ui";
+import { deskRoleName } from "@/components/desk/labels";
+import { useDeskOperation } from "@/components/desk/useDeskOperation";
 import { api } from "@/lib/api";
 import { STATUS_TRANSLATION_KEYS } from "@/lib/swarmI18n";
 import { buildSwarmStatusFromRunDetail, mergeSwarmRunRoster } from "@/lib/swarmStatus";
 import type { SwarmRunStatus } from "@/types/agent";
+
+const terminalRetryDelays = [500, 1000, 2000, 4000, 8000];
+const streamReconnectDelay = 1800;
 
 function isActive(status: SwarmRunStatus) {
   return status.status === "pending" || status.status === "running";
@@ -25,109 +30,162 @@ const stepKindLabels = {
 
 function Run({ id }: { id: string }) {
   const { t, i18n } = useTranslation();
+  const { key: locationKey } = useLocation();
+  const startOperation = useDeskOperation(id);
   const [status, setStatus] = useState<SwarmRunStatus>();
   const [steps, setSteps] = useState<Record<string, DeskStepLabel>>();
   const [debates, setDebates] = useState<DeskDebate[]>([]);
-  const [error, setError] = useState("");
-  const [debateError, setDebateError] = useState("");
-  const [cancelError, setCancelError] = useState("");
+  const [error, setError] = useState<DeskErrorKey | "desk.notDesk" | "desk.awaitingTerminal">();
+  const [debateError, setDebateError] = useState<DeskErrorKey>();
+  const [cancelError, setCancelError] = useState<DeskErrorKey>();
   const [cancelling, setCancelling] = useState(false);
-  const [refresh, setRefresh] = useState(0);
+  const reload = useRef<() => void>(null);
   const encodedId = encodeURIComponent(id);
-  const running = status !== undefined && isActive(status);
+
+  useLayoutEffect(() => { setCancelling(false); }, [locationKey]);
 
   useEffect(() => {
     let active = true;
-    async function load() {
+    let reading = false;
+    let queued = false;
+    let done = false;
+    let terminal = false;
+    let connecting = false;
+    let highWater = 0;
+    let terminalRetries = 0;
+    let stream: EventSource | undefined;
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+    let detailTimer: ReturnType<typeof setTimeout> | undefined;
+
+    function closeStream() {
+      stream?.close();
+      stream = undefined;
+      clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
+    }
+
+    function requestDetails() {
+      if (!active) return;
+      clearTimeout(detailTimer);
+      if (reading) queued = true;
+      else void loadDetails();
+    }
+
+    async function loadDebates() {
+      try {
+        const data = await api.desk.debates(id);
+        if (active) setDebates(data);
+      } catch (error) {
+        if (active) setDebateError(deskErrorKey(error));
+      }
+    }
+
+    async function loadDetails() {
+      reading = true;
       try {
         const run = await api.getSwarmRun(encodedId);
         if (!active) return;
         if (run.kind !== "desk") {
-          setError(t("desk.notDesk"));
+          terminal = true;
+          closeStream();
+          setError("desk.notDesk");
           return;
         }
         const next = buildSwarmStatusFromRunDetail(run, id);
         if (!next) return;
-        setError("");
+        terminal = next.status === "completed" || next.status === "failed" || next.status === "cancelled";
         setStatus(mergeSwarmRunRoster(next, run));
         setSteps(run.desk_steps as Record<string, DeskStepLabel> | undefined);
-        if (!isActive(next) && next.finalReport) {
-          try {
-            const data = await api.desk.debates(id);
-            if (active) {
-              setDebates(data);
-              setDebateError("");
-            }
-          } catch (error) {
-            if (active) setDebateError((error as Error).message);
-          }
+        setError(done && !terminal ? "desk.awaitingTerminal" : undefined);
+        if (terminal) {
+          closeStream();
+          if (next.finalReport) void loadDebates();
+        } else if (isActive(next) && !stream && !connecting && !reconnectTimer && !done) {
+          void connect();
         }
       } catch (error) {
-        if (active) setError((error as Error).message);
-      }
-    }
-    void load();
-    return () => { active = false; };
-  }, [encodedId, id, refresh, t]);
-
-  useEffect(() => {
-    if (!running) return;
-    let active = true;
-    let stream: EventSource | undefined;
-    let retry: ReturnType<typeof setTimeout>;
-    let lastIndex = 0;
-    const reload = () => { if (active) setRefresh((value) => value + 1); };
-    const update = (event: MessageEvent) => {
-      lastIndex = Number(event.lastEventId) || lastIndex;
-      reload();
-    };
-    const reconnect = () => {
-      if (!active) return;
-      stream?.close();
-      stream = undefined;
-      clearTimeout(retry);
-      retry = setTimeout(() => {
-        reload();
-        void connect();
-      }, 1800);
-    };
-    async function connect() {
-      try {
-        const url = await api.swarmSseUrl(encodedId, lastIndex);
-        if (!active) return;
-        stream = new EventSource(url);
-        for (const name of ["run_started", "task_started", "task_completed", "task_failed", "task_cancelled"]) {
-          stream.addEventListener(name, update);
+        if (active) setError(deskErrorKey(error));
+      } finally {
+        reading = false;
+        if (active && !terminal && queued) {
+          // Events during a read request at most one trailing snapshot.
+          queued = false;
+          requestDetails();
+        } else if (active && done && !terminal && terminalRetries < terminalRetryDelays.length) {
+          detailTimer = setTimeout(requestDetails, terminalRetryDelays[terminalRetries++]);
         }
-        stream.addEventListener("done", () => {
-          // The backend emits done after it can read the terminal snapshot.
-          stream?.close();
-          reload();
-        });
-        stream.onerror = reconnect;
-      } catch {
-        if (active) reconnect();
       }
     }
-    void connect();
-    return () => { active = false; stream?.close(); clearTimeout(retry); };
-  }, [encodedId, running]);
+
+    function scheduleReconnect() {
+      closeStream();
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = undefined;
+        void connect();
+        requestDetails();
+      }, streamReconnectDelay);
+    }
+
+    async function connect() {
+      connecting = true;
+      try {
+        const url = await api.swarmSseUrl(encodedId, highWater);
+        if (!active || done || terminal) return;
+        const source = new EventSource(url);
+        stream = source;
+        function progress(event: MessageEvent) {
+          const index = Number(event.lastEventId);
+          if (source !== stream || !Number.isSafeInteger(index) || index <= highWater) return;
+          highWater = index;
+          requestDetails();
+        }
+        for (const event of ["run_started", "task_started", "task_completed", "task_failed", "task_cancelled"]) {
+          source.addEventListener(event, progress);
+        }
+        source.addEventListener("done", () => {
+          if (source !== stream) return;
+          done = true;
+          closeStream();
+          requestDetails();
+        });
+        source.onerror = () => {
+          if (source === stream) scheduleReconnect();
+        };
+      } catch {
+        if (active && !terminal && !done) scheduleReconnect();
+      } finally {
+        connecting = false;
+      }
+    }
+
+    reload.current = requestDetails;
+    requestDetails();
+    return () => {
+      active = false;
+      closeStream();
+      clearTimeout(detailTimer);
+      reload.current = null;
+    };
+  }, [encodedId, id]);
 
   async function cancel() {
+    const isCurrent = startOperation();
     setCancelling(true);
-    setCancelError("");
+    setCancelError(undefined);
     try {
       await api.cancelSwarmRun(encodedId);
-      setRefresh((value) => value + 1);
+      if (isCurrent()) reload.current?.();
     } catch (error) {
-      setCancelError((error as Error).message);
-      setCancelling(false);
+      if (isCurrent()) {
+        setCancelError(deskErrorKey(error));
+        setCancelling(false);
+      }
     }
   }
 
   const stepLabels = new Map(status?.agents.flatMap((agent) => {
     const step = steps && Object.prototype.hasOwnProperty.call(steps, agent.agentId) ? steps[agent.agentId] : undefined;
-    const roleName = i18n.language.startsWith("zh") ? step?.name_zh || step?.name_en : step?.name_en;
+    const roleName = step ? deskRoleName(step, t, i18n.language) : undefined;
     const label = roleName ?? (step ? t(stepKindLabels[step.kind]) : agent.role);
     return label ? [[agent.agentId, label] as const] : [];
   }));
@@ -142,8 +200,8 @@ function Run({ id }: { id: string }) {
     </header>
     {!status && !error && <p role="status">{t("desk.loading")}</p>}
     {error && <div className="flex flex-wrap items-center gap-3">
-      <p role="alert" className="text-sm text-destructive">{error}</p>
-      <button type="button" className={deskButton} onClick={() => setRefresh((value) => value + 1)}>{t("desk.retry")}</button>
+      <p role="alert" className="text-sm text-destructive">{t(error)}</p>
+      <button type="button" className={deskButton} onClick={() => reload.current?.()}>{t("desk.retry")}</button>
     </div>}
     {status && <section className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -151,12 +209,12 @@ function Run({ id }: { id: string }) {
         <span className="text-sm text-muted-foreground" role="status">{t(STATUS_TRANSLATION_KEYS[status.status])}</span>
         {isActive(status) && <button type="button" className={deskButton} onClick={cancel} disabled={cancelling}>{t("desk.cancel")}</button>}
       </div>
-      {cancelError && <p className="text-sm text-destructive" role="alert">{cancelError}</p>}
+      {cancelError && <p className="text-sm text-destructive" role="alert">{t(cancelError)}</p>}
       <SwarmDashboard agents={status.agents} isActive={isActive(status)}
         identityColumn={t("desk.step")} stepLabels={stepLabels} />
       {!isActive(status) && !status.finalReport && <p className="text-sm text-muted-foreground">{t("desk.noReport")}</p>}
     </section>}
-    {debateError && <p className="text-sm text-destructive" role="alert">{debateError}</p>}
+    {debateError && <p className="text-sm text-destructive" role="alert">{t(debateError)}</p>}
     {status?.finalReport && <DeskReport runId={id} markdown={status.finalReport} debates={debates} />}
   </div>;
 }

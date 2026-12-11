@@ -8,6 +8,7 @@ import { buildSwarmStatusFromRunDetail, mergeSwarmRunUsage } from "@/lib/swarmSt
 import { Clock, Users } from "lucide-react";
 import { SwarmDashboard } from "@/components/chat/SwarmDashboard";
 import { deskTemplateCopy } from "@/components/desk/ui";
+import { DeskMarkdown } from "@/components/desk/DeskMarkdown";
 import { abbreviateNum } from "@/lib/formatters";
 import {
   localizePreset,
@@ -293,7 +294,9 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
           <details className="mt-3" open={status.reportIsPartial}>
             <summary className="cursor-pointer text-sm font-medium">{t(status.reportIsPartial ? "swarmStatus.partialResults" : "swarmStatus.report")}</summary>
             <div className="prose prose-sm dark:prose-invert mt-2 max-w-none overflow-x-auto">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{status.finalReport}</ReactMarkdown>
+              {status.kind === "desk"
+                ? <DeskMarkdown>{status.finalReport}</DeskMarkdown>
+                : <ReactMarkdown remarkPlugins={[remarkGfm]}>{status.finalReport}</ReactMarkdown>}
             </div>
           </details>
         )}

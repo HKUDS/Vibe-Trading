@@ -1,3 +1,4 @@
+import { MemoryRouter } from "react-router";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n";
@@ -26,7 +27,7 @@ it("opens report evidence, pins debate citations to their round, and downloads t
     claims: [{ claim_id: "claim", side: "bull", text: "Demand improved", evidence_ids: ["price"], reversal_condition: "Demand weakens" }],
     rebuttals: [{ target_claim_id: "claim", side: "bear", stance: "challenge", text: "Volume fell", evidence_ids: [] }],
   }] };
-  render(<DeskReport runId="demo" markdown={"**Closing price was 42.** [evidence:price]"} debates={[debate]} />);
+  render(<DeskReport runId="demo" markdown={"**Closing price was 42.** [evidence:price]"} debates={[debate]} />, { wrapper: MemoryRouter });
 
   await user.click(within(screen.getByRole("region", { name: "Report" })).getByRole("button", { name: "View evidence price" }));
   expect(await screen.findByText("Frozen data")).toBeInTheDocument();
