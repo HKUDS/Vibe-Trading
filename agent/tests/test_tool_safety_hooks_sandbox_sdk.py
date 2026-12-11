@@ -181,6 +181,35 @@ def test_post_tool_hook_receives_redacted_worker_exception(monkeypatch):
     assert json.loads(payload["result"])["error"] == "worker failed: api_key=[redacted]"
 
 
+def test_post_tool_hook_status_matches_the_transcript_for_a_returned_error(monkeypatch):
+    """A tool that returns an error payload is not an ``ok`` call to a hook (#2535)."""
+    from src.product.tool_results import _is_tool_success
+
+    registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
+    registry.register(_ProbeTool())
+    events = []
+
+    def observe(event, payload):
+        events.append((event, payload))
+        return SimpleNamespace(denied=False)
+
+    registry.hooks = SimpleNamespace(run=observe)
+    runtime = AgentRuntime(registry, SimpleNamespace())
+    returned = {
+        "missing": json.dumps({"status": "error", "error": "File not found"}),
+        "present": json.dumps({"status": "ok", "content": "text"}),
+    }
+    for call_id, payload in returned.items():
+        monkeypatch.setattr(registry, "execute", lambda *_args, payload=payload: payload)
+        runtime.invocation._invoke_tool("hook_probe", {}, call_id=call_id)
+
+    statuses = {p["call_id"]: p["status"] for event, p in events if event == "PostToolUse"}
+    assert statuses == {
+        call_id: "ok" if _is_tool_success(payload) else "error" for call_id, payload in returned.items()
+    }
+    assert statuses == {"missing": "error", "present": "ok"}
+
+
 def test_deferred_exposure_keeps_host_denials_and_resource_bindings(tmp_path):
     from src.product.tool_loading import DeferredToolRegistry
     from src.tools.background_tools import BackgroundManager
