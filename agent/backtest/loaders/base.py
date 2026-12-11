@@ -617,7 +617,9 @@ _LOADER_CACHE_TRUE_VALUES = {"1", "true", "yes", "on"}
 # the newest page of a long range and must never be served.
 # v11: yfinance intraday labels moved from exchange wall time to UTC bar opens
 # (#2539, #2551, #2552), and the label clock is persisted with the frame.
-_LOADER_CACHE_VERSION = 11
+# v12: the key keeps each range boundary's time of day (#2557). Keys cut to
+# the calendar date served a partial-day intraday frame for the whole day.
+_LOADER_CACHE_VERSION = 12
 _LOADER_FRAME_METADATA_ATTRS = (
     "quote_currency", "currency_conversion", "adjustment", "timezone", "timestamp_basis",
 )
@@ -833,8 +835,8 @@ def _loader_cache_payload(
         "source": str(source),
         "symbol": str(symbol),
         "timeframe": str(timeframe),
-        "start_date": _normalize_cache_date(start_date),
-        "end_date": _normalize_cache_date(end_date),
+        "start_date": _normalize_cache_boundary(start_date),
+        "end_date": _normalize_cache_boundary(end_date),
         "fields": [str(field) for field in (fields or ())],
     }
     if _ALLOW_NEGATIVE_OHLC.get():
@@ -843,8 +845,17 @@ def _loader_cache_payload(
     return payload
 
 
-def _normalize_cache_date(value: str) -> str:
-    return pd.Timestamp(value).strftime("%Y-%m-%d")
+def _normalize_cache_boundary(value: str) -> str:
+    """Return one spelling of a range boundary, keeping everything but format.
+
+    Args:
+        value: A ``start_date`` / ``end_date`` as the caller passed it.
+
+    Returns:
+        The ISO timestamp: ``2023-1-5`` and ``2023-01-05`` share a key, while a
+        time of day, fractional seconds or an offset keeps its own (#2557).
+    """
+    return pd.Timestamp(value).isoformat()
 
 
 def _sanitize_cache_segment(value: str) -> str:

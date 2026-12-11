@@ -197,3 +197,34 @@ def test_corrupt_local_cache_metadata_refetches_and_repairs(
 
     monkeypatch.setitem(local_loader._READERS, "csv", unexpected_read)
     pd.testing.assert_frame_equal(repaired, fetch())
+
+
+def test_intraday_ranges_on_one_date_do_not_share_a_cache_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#2557: a partial-day request must not serve a later whole-day one."""
+    monkeypatch.setattr(base, "loader_cache_enabled", lambda: True)
+    monkeypatch.setattr(base, "loader_cache_root", lambda: tmp_path / "cache")
+    path = tmp_path / "bars.csv"
+    dates = pd.date_range("2026-01-05 09:30", "2026-01-05 13:00", freq="30min")
+    pd.DataFrame(
+        {"date": dates.strftime("%Y-%m-%d %H:%M:%S"), "open": 10.0, "high": 11.0,
+         "low": 9.0, "close": 10.0, "volume": 100}
+    ).to_csv(path, index=False)
+    monkeypatch.setattr(local_loader, "_load_config", lambda: {"sources": [_source(path)]})
+
+    def fetch(start: str, end: str) -> pd.DataFrame:
+        return local_loader.DataLoader().fetch(["AAA.US"], start, end, interval="30m")["AAA.US"]
+
+    partial = fetch("2026-01-05 10:30", "2026-01-05 13:00")
+    assert len(partial) == 6
+    assert list((tmp_path / "cache").rglob("*.parquet")), "exercise the real cache"
+    whole = fetch("2026-01-05", "2026-01-05")
+    assert len(whole) == 8
+
+    def unexpected_read(*args: object) -> None:
+        raise AssertionError("a repeated range should hit its own cache entry")
+
+    monkeypatch.setitem(local_loader._READERS, "csv", unexpected_read)
+    pd.testing.assert_frame_equal(fetch("2026-01-05 10:30", "2026-01-05 13:00"), partial)
+    pd.testing.assert_frame_equal(fetch("2026-01-05", "2026-01-05"), whole)
