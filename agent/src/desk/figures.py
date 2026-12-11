@@ -29,11 +29,12 @@ _MARK = "|".join(
 _MONEY = rf"(?:{_MARK}|(?:{_ISO})(?![A-Za-z]))"
 _MAGNITUDES = {
     "k": 3, "m": 6, "b": 9, "t": 12, "千": 3, "万": 4, "亿": 8,
-    "thousand": 3, "million": 6, "billion": 9, "trillion": 12,
+    "thousand": 3, "million": 6, "billion": 9, "trillion": 12, "mn": 6, "bn": 9,
 }
 _RATE_SCALES = {
     "%": -2, "％": -2, "percent": -2, "percentage": -2, "pct": -2,
     "bp": -4, "bps": -4, "basis point": -4, "basis points": -4, "基点": -4,
+    "pp": -2, "percentage points": -2, "percentage point": -2, "个百分点": -2,
     "ratio": 0, "fraction": 0, "decimal": 0,
 }
 _PRICE_FIELDS = frozenset({"open", "high", "low", "close"})
@@ -59,7 +60,7 @@ _CALENDAR = re.compile(
     r"(?:(?:T|[^\S\n])(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?"
     r"(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?(?!:|[+-]\d))?"
     r"|(?P<short_month>0[1-9]|1[0-2])-(?P<short_day>0[1-9]|[12]\d|3[01])"
-    rf")(?!\d|\.\d|{_SPACE}*(?:{_DISPLAY_UNIT}|(?:{_SCALE})(?![A-Za-z])))",
+    rf"(?!{_SPACE}*(?:{_DISPLAY_UNIT}|(?:{_SCALE})(?![A-Za-z]))))(?!\d|\.\d)",
     re.IGNORECASE,
 )
 _LOCAL_DATE = re.compile(r"(?<![\d$€£¥￥+−-])(\d{4})年(?:(\d{1,2})月(?:(\d{1,2})[日号])?)?")
@@ -68,6 +69,7 @@ _YEAR = re.compile(r"(?:19|20)\d{2}(?:\d{4})?")
 _FILING_FORM = re.compile(r"(?<![A-Za-z0-9])Form[ -]+\d{1,3}(?:-[A-Z]{1,3})?(?![A-Za-z0-9]|\.\d)", re.I)
 _MATURITY = re.compile(r"(?<![A-Za-z0-9.])\d+(?:[Yy](?![A-Za-z0-9])|年期)")
 _ORDINAL = re.compile(r"(?m)^[^\S\n]*(?:#{1,6}[^\S\n]*)?\d{1,3}[.)、][^\S\n]+")
+_HEADING_OUTLINE = re.compile(r"(?m)^ {0,3}#{1,6}[ \t]+\d+(?:\.\d+)+[.)]?[ \t]+")
 _OBSERVATION_DATES = ("trade_date", "date", "timestamp", "observed_at", "as_of", "period_end")
 _SYMBOL = re.compile(r"\^?[A-Z][A-Z0-9]*(?:[.-][A-Z0-9]+)*")
 _ISO_DATE = re.compile(r"(?<![0-9])\d{4}-\d{2}-\d{2}(?![0-9])")
@@ -115,6 +117,7 @@ def _mask(match: re.Match[str]) -> str:
 def _shape_text(text: str) -> str:
     text = _CANONICAL_SYMBOL_RE.sub(_mask, text)
     text = _ORDINAL.sub(_mask, text)
+    text = _HEADING_OUTLINE.sub(_mask, text)
     text = _MATURITY.sub(_mask, text)
     text = _FILING_FORM.sub(_mask, text)
     text = _CALENDAR.sub(

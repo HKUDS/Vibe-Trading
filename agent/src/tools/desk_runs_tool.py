@@ -128,6 +128,7 @@ def desk_run_payload(view: DeskRunView, store: SwarmStore) -> dict:
         },
         "missing_steps": view.missing_steps, "unverified_count": view.unverified_count,
         "evidence_ids": [record.evidence_id for record in view.evidence],
+        "citations": list(view.citations), "proposed_count": view.proposed_count, "derived_count": view.derived_count,
         "error": view.error, "panel_url": f"/desk/runs/{view.run_id}",
     }
 

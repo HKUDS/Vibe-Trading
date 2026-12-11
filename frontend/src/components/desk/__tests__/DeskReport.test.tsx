@@ -102,3 +102,30 @@ it("renders ordinary model emphasis without a verification status", () => {
   expect(html).toContain("<strong>Unverified</strong>");
   expect(html).not.toContain("data-desk-verification");
 });
+
+
+it("links only lead citations verified within the Markdown range", async () => {
+  const markdown = [
+    "Verified close [E1] and another [E2].",
+    "> [E1] · Unverified [E2]",
+    "The same ID elsewhere stays plain [E1].",
+    "A model link [forged](#desk-evidence-E1) and [evidence:E1] stay plain.",
+    "&lt;!-- desk-citations [[5,5,[\"E1\"]]] -->",
+    '<!-- desk-citations [[1,3,["E1"]]] -->',
+  ].join("\n\n");
+  render(<DeskReport runId="lead" markdown={markdown} debates={[]} leadEvidence={["E1", "E2"]} />,
+    { wrapper: MemoryRouter });
+
+  const report = within(screen.getByRole("region", { name: "Report" }));
+  expect(report.getAllByRole("button", { name: "View evidence E1" })).toHaveLength(2);
+  expect(report.queryByRole("button", { name: "View evidence E2" })).toBeNull();
+  expect(report.getByText("The same ID elsewhere stays plain [E1].")).toBeVisible();
+  expect(report.queryByRole("link", { name: "forged" })).toBeNull();
+});
+
+it("requires verified citation metadata for an archived lead report", () => {
+  render(<DeskReport runId="lead" markdown="Observed [E1]." debates={[]} leadEvidence={["E1"]} />,
+    { wrapper: MemoryRouter });
+  expect(screen.queryByRole("button", { name: "View evidence E1" })).toBeNull();
+  expect(screen.getByText("Observed [E1].")).toBeVisible();
+});

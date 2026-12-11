@@ -455,6 +455,7 @@ class _PlaybookOptions:
     blind_pairs: tuple[tuple[str, str], ...] = ()
     report_sections: tuple[str, ...] | None = None
     goal: str | None = None
+    decision_sections: tuple[str, ...] = ()
 
 
 def _control_predecessors(definition: DeskDefinition) -> dict[str, list[str]]:
@@ -519,10 +520,24 @@ def _playbook_options(value: object, definition: DeskDefinition) -> _PlaybookOpt
             pairs.append((bull, bear))
             paired.update(ids)
     sections = None
+    decisions = []
     if "report_sections" in raw:
-        sections = _many(raw["report_sections"], "playbook.report_sections", _nonempty_text)
+        headings = []
+        for index, section in enumerate(_sequence(raw["report_sections"], "playbook.report_sections")):
+            field = f"playbook.report_sections[{index}]"
+            if isinstance(section, Mapping):
+                if section.keys() != {"title", "role"} or section["role"] != "decision":
+                    raise ValueError(f"{field}: expected a title and role: decision")
+                heading = _nonempty_text(section["title"], f"{field}.title")
+                decisions.append(heading)
+            else:
+                heading = _nonempty_text(section, field)
+            headings.append(heading)
+        if decisions and len({title.casefold() for title in headings}) != len(headings):
+            raise ValueError("playbook.report_sections: decision headings must be unique")
+        sections = tuple(headings)
     goal = _nonempty_text(raw["goal"], "playbook.goal") if "goal" in raw else None
-    return _PlaybookOptions(stages, required, tuple(pairs), sections, goal)
+    return _PlaybookOptions(stages, required, tuple(pairs), sections, goal, tuple(decisions))
 
 
 def compile_definition(

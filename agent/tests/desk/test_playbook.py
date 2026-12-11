@@ -196,3 +196,17 @@ def test_debate_generated_ids_do_not_collide_with_saved_role(desk_home):
     assert opening.step_id == "bull_bear_debate_bull_2"
     assert opening.after == (ordinary.step_id,)
     assert len({step.step_id for step in steps}) == len(steps)
+
+
+def test_decision_section_metadata_is_structural():
+    document = load_definition_document("builtin/investment_committee")
+    variables = {"target": "NVDA.US", "market": "US equities"}
+    assert compile_playbook(document, variables, "en").decision_sections == ("Main result",)
+    document["playbook"] = {"report_sections": ["Decision", {"title": "Vote {target}", "role": "decision"}]}
+    playbook = compile_playbook(document, variables, "en")
+    assert playbook.report_sections == ("Decision", "Vote NVDA.US")
+    assert playbook.decision_sections == ("Vote NVDA.US",)
+
+    document["playbook"]["report_sections"].append("vote {target}")
+    with pytest.raises(ValueError, match="decision headings must be unique"):
+        compile_playbook(document, variables, "en")

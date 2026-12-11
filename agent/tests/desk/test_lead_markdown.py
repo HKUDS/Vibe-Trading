@@ -84,22 +84,25 @@ def test_backtest_value_is_removed_unless_its_exact_field_has_a_receipt(receipt)
     assert ("Backtest not executed" in rendered) is not receipt
 
 
-def test_proposed_units_ranges_and_html_escape():
+def test_declared_proposal_text_is_preserved_and_html_escaped():
     answer = (
         "## Findings\n\n<div>external</div>\n\n```md\nThe unclosed fence.\n\n"
-        "## 建议值\n- position: 7 % NAV\n- target: 68 USD\n- stop: -1 USD\n"
-        "- probability: 101 %\n- score: 3\n- score: 4 /10"
+        "## Vote\n- position: 7 % NAV\n- target: 68 USD\n- stop: 66 USD\n- score: 4"
     )
-    result = verify_markdown(answer, {"E1": _row("E1", {"close": 42})})
-    assert [proposal.kind.value for proposal in result.proposals] == ["position", "target", "score"]
-    assert result.invalid_proposals == 3
+    evidence = {"E1": _row("E1", {"close": 42})}
+    result = verify_markdown(answer, evidence, decision_sections=("Vote",))
+    assert result.unverified_count == 0
+    assert result.proposed_count == 4
     render = render_markdown(result, labels=_LABELS, chinese=True)
     assert "<div>" not in render
     assert "&lt;div>" in render
     assert "\\```md" in render
-    assert "101 %" not in render and "-1 USD" not in render
-    assert "> Unverified" in render
+    assert "position: 7 % NAV" in render
+    assert "建议值 — 66 USD" in render
 
+    opposite = verify_markdown(answer.replace("## Vote", "## Suggested values"), evidence, decision_sections=("Vote",))
+    assert opposite.proposed_count == 0
+    assert opposite.unverified_count >= 3
 
 def test_verifier_flags_explicit_evidence_gaps():
     assert verify_markdown("## Evidence gaps\n\nThe filing was unavailable.", {}).has_gaps
@@ -223,3 +226,133 @@ def test_paired_range_fields_and_same_date_reference_keep_both_exact_values(sepa
     ]
     assert "124.04–129.48 USD [E1] [E1]" in result.paragraphs[0].text
     assert verify_markdown(report.replace("129.48", "129.50"), evidence).unverified_count == 1
+
+
+@pytest.mark.parametrize("claim, expected", [
+    ("333.63 USD on 2026-10-06 {E6:AAPL.US[1].close}", 'E6:["AAPL.US"][1].close'),
+    ("333.63 EUR on 2026-10-06 {E6:AAPL.US[1].close}", None),
+    ("333.63 USD on 2026-10-05 {E6:AAPL.US[1].close}", None),
+    ("132.5 M shares on 2026-10-05 [E6]", 'E6:["AAPL.US"][0].volume'),
+    ("132.6 M shares on 2026-10-05 [E6]", None),
+    ("30.45 mn shares on 2026-10-06 [E6]", 'E6:["AAPL.US"][1].volume'),
+    ("30.45 bn shares on 2026-10-06 [E6]", None),
+])
+def test_delivered_aapl_record_keeps_currency_dates_and_abbreviated_volume(claim, expected):
+    evidence = {"E6": _row("E6", {"AAPL.US": [
+        {"trade_date": "2026-10-05", "close": "333.43", "volume": 132_519_744},
+        {"trade_date": "2026-10-06", "close": "333.63", "volume": 30_450_000},
+    ]}, subject="AAPL.US")}
+    checked = verify_markdown(f"AAPL.US reported {claim}.", evidence, presented={"E6": {("AAPL.US",)}})
+    assert checked.paragraphs[0].figures[0].reference == expected
+    assert checked.paragraphs[0].unavailable_citations == ()
+    unread = verify_markdown(f"AAPL.US reported {claim}.", evidence, presented={})
+    assert unread.paragraphs[0].unavailable_citations == ("E6",)
+    assert unread.paragraphs[0].figures[0].reference is None
+
+
+def test_table_cell_citation_precedence_and_unqualified_row_isolation():
+    evidence = {"E1": _row("E1", {"close": 333.63}), "E2": _row("E2", {"high": 333.63})}
+    checked = verify_markdown(
+        "| Day | Close | High |\n|---|---|---|\n"
+        "| First | 333.63 USD [E1] | 333.63 USD [E2] |\n"
+        "| Second | 333.63 USD | 333.63 USD [E9] |",
+        evidence,
+    )
+    block, = checked.paragraphs
+    assert [figure.reference for figure in block.figures] == ["E1:close", "E2:high", None, None]
+    assert block.unavailable_citations == ("E9",)
+    assert block.citation_fields == (("E1", "close"), ("E2", "high"))
+
+
+def test_proposals_follow_declared_sections_or_explicit_occurrence_role():
+    output = verify_markdown(
+        "## Decision\n\nTarget was 45.00 USD.\n\n"
+        "## Vote\n\nPosition 3%, stop 50 USD, term 12 months.\n\n"
+        "### Sources\n\nClose 43 USD {E1:close}.\n\n"
+        "## Data\n\nScore 7 {figure:role=proposed}; historical score 7.0.",
+        {"E1": _row("E1", {"close": 42})}, decision_sections=("Vote",),
+    )
+    assert [figure.role for block in output.paragraphs for figure in block.figures] == [
+        "unverified", "proposed", "proposed", "proposed", "unverified", "proposed", "unverified",
+    ]
+    assert output.proposed_count == 4
+    assert output.unverified_count == 3
+    rendered = render_markdown(output, labels=_LABELS, chinese=False)
+    assert "Proposed — 12" in rendered
+    assert "figure:role=proposed" not in rendered
+
+
+@pytest.mark.parametrize("formula, expected", [
+    ("12.50 USD {E1:high} - 10.00 USD {E1:low} = 2.50 USD", True),
+    ("12.50 USD {E1:high} - 10.00 USD {E1:low} = −2.50 USD", False),
+    ("12.50 USD {E1:high} + 10.00 USD {E1:low} = 22.5 USD", True),
+    ("12.50 USD {E1:high} + 10.00 USD {E1:low} = 22.4 USD", False),
+    ("12.50 USD {E1:high} / 10.00 USD {E1:low} = 1.25", True),
+    ("12.50 USD {E1:high} / 10.00 USD {E1:low} - 1 = +25.0%", True),
+    ("12.50 USD {E1:high} / 10.00 USD {E1:low} - 1 = +25.1%", False),
+    ("12.50 USD {E1:high} * 10.00 USD {E1:low} = 125.00 USD", False),
+    ("from 10.00 USD {E1:low} to 12.50 USD {E1:high} (+25.0%)", True),
+    ("from 12.50 USD {E1:high} to 10.00 USD {E1:low} (+20.0%)", False),
+    ("from 12.50 USD {E1:high} to 10.00 USD {E1:low} (−20.0%)", True),
+    ("12.50 USD {E1:high} - 10.00 EUR {E1:low} = 2.50 USD", False),
+    ("12.50 USD {E1:high} - 10.00 USD {E2:low} = 2.50 USD", False),
+    ("12.50 USD {E1:high} - 10.00 USD {E1:low} = 2.5 EUR", False),
+    ("6.25% {E1:rate_a} - 2.00% {E1:rate_b} = 4.25 pp", True),
+    ("6.25% {E1:rate_a} - 2.00% {E1:rate_b} = −4.25 pp", False),
+    ("2.00% {E1:rate_b} + 25 bps {E1:bps_value} = 2.25%", True),
+])
+def test_arithmetic_is_signed_unit_compatible_and_bound_to_presented_numbers(formula, expected):
+    evidence = {"E1": _row("E1", {
+        "high": 12.5, "low": 10, "rate_a": 0.0625, "rate_b": 0.02, "bps_value": 25,
+        "_units": {"rate_a": "ratio", "rate_b": "ratio", "bps_value": "bps"},
+    })}
+    result = verify_markdown(formula, evidence, presented={"E1": {()}})
+    checked = result.paragraphs[0].figures[-1]
+    assert checked.role == ("derived-verified" if expected else "unverified")
+    assert len(checked.operands) == (2 if expected else 0)
+    assert result.derived_count == int(expected)
+
+
+def test_row_end_field_references_bind_only_the_stated_operands():
+    evidence = {"E6": _row("E6", {"low": 10, "high": 12.5})}
+    correct = "12.50 − 10.00 = **+2.50 USD** {E6:low}{E6:high}."
+    result = verify_markdown(correct, evidence)
+    assert result.derived_count == 1 and result.unverified_count == 0
+    wrong = verify_markdown(correct.replace("{E6:low}", "{E6:wrong}"), evidence)
+    assert wrong.derived_count == 0 and wrong.unverified_count > 0
+
+
+def test_explicit_field_after_emphasis_cannot_fall_back_to_another_field():
+    evidence = {"E6": _row("E6", {"low": 10, "high": 12.5})}
+    assert verify_markdown("High was **12.50 USD** {E6:high}.", evidence).unverified_count == 0
+    assert verify_markdown("High was **12.50 USD** {E6:low}.", evidence).unverified_count == 1
+
+
+def test_iso_date_before_ratio_does_not_emit_day_as_figure():
+    text = "The 2026-09-08 ratio was 0.4128."
+    output = verify_markdown(text, {})
+    assert [figure.display for figure in output.paragraphs[0].figures] == ["0.4128"]
+
+
+def test_heading_outline_is_structural_but_the_quantity_still_needs_evidence():
+    output = verify_markdown("### 4.1 Full-period returns\n\n### 4.1% Return", {})
+    assert [figure.display for block in output.paragraphs for figure in block.figures] == ["4.1%"]
+
+
+def test_missing_explicit_field_does_not_authorize_a_plain_link_in_another_block():
+    text = "Close is 42.00 USD {E6:close}.\n\nThe close was 43.00 USD [E6]."
+    evidence = {"E6": _row("E6", {"close": 42})}
+    result = verify_markdown(text, evidence)
+    citations = []
+    markdown = render_markdown(result, labels=_LABELS, chinese=False, citations=citations)
+    assert citations == [{"start_line": 1, "end_line": 3, "references": {"E6": ["close"]}}]
+    assert "The close was 43.00 USD [E6]." in markdown
+
+
+@pytest.mark.parametrize(("display", "verified"), [("2.50", True), ("2.49", False)])
+def test_derived_tolerance_is_inclusive_at_half_the_last_digit(display, verified):
+    text = f"12.505 USD {{E1:high}} - 10.000 USD {{E1:low}} = {display} USD"
+    evidence = {"E1": _row("E1", {"high": 12.505, "low": 10})}
+    checked = verify_markdown(text, evidence)
+    assert checked.derived_count == int(verified)
+    assert checked.unverified_count == int(not verified)

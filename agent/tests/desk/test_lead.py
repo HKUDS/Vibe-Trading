@@ -77,11 +77,13 @@ def sandbox(tmp_path, monkeypatch):
     return store
 
 
-def _provider(monkeypatch, script):
+def _provider(monkeypatch, script, *, models=None):
     class Client:
         def __init__(self, *, snapshot, **kwargs):
             assert snapshot.options.max_retries == 0
             assert snapshot.options.langchain_max_tokens > 0
+            if models is not None:
+                models.append(snapshot.model)
 
         def chat(self, messages, *, tools, timeout):
             return script(messages, tools or [])
@@ -561,7 +563,8 @@ def test_last_admitted_lead_turn_can_delegate_without_reopening_lead_research(sa
         as_of=None, budget=lead.RunBudget(profile, actual_token_limit=100_000),
     )
     view = _await_finish(sandbox, run_id)
-    assert view.status == "complete", view
+    assert view.status == "partial", view
+    assert "protected report reserve" in view.error
     assert not view.missing_steps
     assert view.subtasks[0]["status"] == "complete"
     assert not any(record.source == "get_stock_news" for record in view.evidence)
@@ -607,7 +610,8 @@ def test_nvda_wire_receipts_replay_chair_handoff_across_lead_soft_line(sandbox, 
     run_id = lead.start_desk_run(playbook, as_of=None, budget=lead.RunBudget())
     view = _await_finish(sandbox, run_id)
 
-    assert view.status == "complete", view
+    assert view.status == "partial", view
+    assert "protected report reserve" in view.error
     assert view.missing_steps == ()
     assert [(child["step_id"], child["status"]) for child in view.subtasks][-2:] == [
         ("independent_review", "complete"), ("chair_decision", "complete"),
@@ -843,7 +847,8 @@ def test_role_compute_refuses_authored_python_even_with_backtest_tool_instantiat
     step = PlaybookStep("backtest", "builtin/strategy_backtest", "Backtest this fixture.", None, None, True, ())
     run_id = lead.start_desk_run(_playbook(step), as_of=None, budget=lead.RunBudget())
     view = _await_finish(sandbox, run_id)
-    assert view.status == "partial", view
+    assert view.status == "complete", view
+    assert view.unverified_count == 1
     assert "25%" not in view.report_markdown
     assert not any(row.source in {"write_file", "backtest"} for row in view.evidence)
 
@@ -920,7 +925,8 @@ def test_frozen_committee_wire_receipts_replay_missing_chair(sandbox, monkeypatc
     replay = lead.FrozenReplay(_at(_AS_OF), {"get_stock_news": lambda _: '{"status":"ok"}'})
     run_id = lead.start_desk_run(playbook, as_of=_AS_OF, budget=lead.RunBudget(), frozen=replay)
     view = _await_finish(sandbox, run_id)
-    assert view.status == ("complete" if coordination else "partial"), view
+    assert view.status == "partial", view
+    assert "protected report reserve" in view.error
     assert view.missing_steps == (() if coordination else ("chair_decision",))
     assert [step["step_id"] for step in view.subtasks if step["status"] == "complete"] == (
         steps if coordination else steps[:-1]
@@ -1056,7 +1062,7 @@ def test_report_can_use_child_observation_that_survived_request_compaction(
     _provider(monkeypatch, script)
     run_id = lead.start_desk_run(_playbook(_step("stock")), as_of=None, budget=lead.RunBudget())
     view = _await_finish(sandbox, run_id)
-    assert view.status == ("complete" if present_in_final_request else "partial"), view
+    assert view.status == "complete", view
     assert view.unverified_count == (0 if present_in_final_request else 2)
     assert "USD 42 [E1]" in view.report_markdown if present_in_final_request else "Unverified — USD 42" in view.report_markdown
 
@@ -1392,3 +1398,58 @@ def test_tool_call_in_single_report_slot_surfaces_missing_final_text(sandbox, mo
     assert view.usage["requests"] == 1
     assert requests == [[]]
     assert not view.evidence
+
+
+@pytest.mark.parametrize("used_snapshot", [True, False])
+def test_preassigned_id_and_provider_snapshot_flow_to_lead_and_child(sandbox, monkeypatch, used_snapshot):
+    snapshot = ProviderConfig("openai", "locked", "openai_compatible", "", ModelOptions())
+    latest = replace(snapshot, model="latest")
+    resolved = []
+    clients = []
+    run_id = "eval-run-001"
+    _provider(monkeypatch, lambda messages, tools: (
+        _call("delegate", steps=["stock"])
+        if messages[0]["content"].startswith("You are the lead") and not _tool_message(messages)
+        else _answer("Review complete.")
+    ), models=clients)
+
+    def resolve():
+        resolved.append(latest.model)
+        return latest
+
+    monkeypatch.setattr(lead, "resolve_config", resolve)
+    args = {"as_of": None, "budget": lead.RunBudget(), "run_id": run_id}
+    assert lead.start_desk_run(_playbook(_step("stock")), **args, provider=snapshot if used_snapshot else None) == run_id
+    with pytest.raises(ValueError, match="run ID already exists"):
+        lead.start_desk_run(_playbook(), **args)
+    assert _await_finish(sandbox, run_id).status == "complete"
+    assert clients == (["locked"] if used_snapshot else ["latest"]) * 3
+    assert resolved == ([] if used_snapshot else ["latest"])
+    assert sandbox.load_run(run_id).model == ("locked" if used_snapshot else "latest")
+    with pytest.raises(ValueError, match="run ID already exists"):
+        lead.start_desk_run(_playbook(), **args)
+
+
+def test_read_projection_exposes_verified_fields_and_quality_independently(sandbox, monkeypatch):
+    from src.tools.desk_runs_tool import desk_run_payload, desk_runs
+
+    text = ("Source close was 42 USD {E1:close}.\n\nUnsupported was 58 USD [E999]."
+            "\n\n## Evidence gaps\n\nNo further data.\n\n## Vote\n\nPosition 3%.")
+    _provider(monkeypatch, lambda messages, _tools: (
+        _answer(text) if _tool_message(messages) else _call("get_stock_news")
+    ))
+    playbook = replace(_playbook(_step("stock", required=False)), report_sections=("Vote",), decision_sections=("Vote",))
+    run_id = lead.start_desk_run(playbook, as_of=None, budget=lead.RunBudget())
+    view = _await_finish(sandbox, run_id)
+    durable = json.loads((sandbox.run_dir(run_id) / "lead-result.json").read_text())
+    read = json.loads(desk_runs("read", run_id))
+    detail = desk_run_payload(view, sandbox)
+
+    assert read["status"] == detail["status"] == durable["status"] == "complete"
+    for source in read, detail, durable:
+        assert source["unverified_count"] == 2
+        assert source["proposed_count"] == 1
+        assert source["derived_count"] == 0
+    expected = {"start_line": 1, "end_line": 3, "references": {"E1": ["close"]}}
+    assert read["citations"] == detail["citations"] == durable["citations"] == [expected]
+    assert "<!-- desk-citations [[1,3,[\"E1\"]]] -->" in read["external_data"]["report_markdown"]

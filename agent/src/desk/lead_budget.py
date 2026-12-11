@@ -513,7 +513,7 @@ class DeskModel:
             return LLMResponse()
         if final:
             self._final_attempted = True
-            self.used_report_reserve = report_only or not exhausted and self._owner == "lead"
+            self.used_report_reserve = self._owner == "lead"
             self.reason = "Desk agent soft budget exhausted" if exhausted and self._owner != "lead" else None
         configured = self._snapshot.options.timeout_seconds
         seconds = ceil(min(configured, remaining, timeout or configured))

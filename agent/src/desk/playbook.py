@@ -79,6 +79,7 @@ class Playbook:
         steps: Ordered delegation instructions.
         report_sections: Ordered headings for the final report.
         language: Requested output language.
+        decision_sections: Exact report section headings declared as decisions.
     """
 
     definition_id: str
@@ -88,6 +89,7 @@ class Playbook:
     steps: tuple[PlaybookStep, ...]
     report_sections: tuple[str, ...]
     language: str
+    decision_sections: tuple[str, ...] = ()
 
 
 def _variables(definition: DeskDefinition, user_vars: dict[str, str]) -> dict[str, str]:
@@ -183,8 +185,10 @@ def compile_playbook(
     objective = options.goal if options and options.goal else values.get("goal") or values.get("analysis_request")
     report = next(node for node in graph.nodes if node.kind is NodeKind.REPORT)
     sections = options.report_sections if options else None
+    decisions = options.decision_sections if options else ()
     if sections is None:
         sections = tuple(_heading(port.name) for port in report.inputs)
+        decisions = tuple(_heading(port.name) for port in report.inputs if port.schema == "decision/v1")
 
     nodes = {node.node_id: node for node in graph.nodes if node.kind not in (NodeKind.COLLECT, NodeKind.REPORT)}
     explicit_stages = options.stages if options else None
@@ -293,4 +297,5 @@ def compile_playbook(
     return Playbook(
         graph.definition_id, graph.revision, title, "\n\n".join(part for part in (goal, context) if part),
         tuple(steps), tuple(_render(section, values) for section in sections), language,
+        tuple(_render(section, values) for section in decisions),
     )

@@ -59,7 +59,7 @@ it("opens footnotes that refer to evidence in the lead projection", async () => 
       }],
     },
   });
-  render(<DeskReport runId="committee" markdown={"## Findings\n\n> [E1] · [E2]"}
+  render(<DeskReport runId="committee" markdown={'## Findings\n\n> [E1] · [E2]\n\n<!-- desk-citations [[3,3,["E1"]]] -->'}
     debates={[]} leadEvidence={["E1"]} />, { wrapper: MemoryRouter });
 
   fireEvent.click(screen.getByRole("button", { name: /E1/ }));

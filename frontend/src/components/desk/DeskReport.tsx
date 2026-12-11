@@ -9,9 +9,31 @@ import type { DeskDebate, DeskEvidence } from "./types";
 
 const evidenceAnchor = "#desk-evidence-";
 
+type CitationRange = [start: number, end: number, ids: string[]];
+
+function citationRanges(root: Root): CitationRange[] {
+  const footer = [...root.children].reverse().find((node) =>
+    node.type === "html" && node.value.startsWith("<!-- desk-citations "));
+  if (footer?.type !== "html") return [];
+  const payload = /^<!-- desk-citations (.*) -->$/.exec(footer.value)?.[1];
+  if (!payload) return [];
+  try {
+    const rows: unknown = JSON.parse(payload);
+    if (!Array.isArray(rows)) return [];
+    return rows.filter((row): row is CitationRange =>
+      Array.isArray(row) && row.length === 3 && Number.isSafeInteger(row[0]) &&
+      Number.isSafeInteger(row[1]) && row[0] >= 1 && row[1] >= row[0] &&
+      Array.isArray(row[2]) && row[2].every((id) => typeof id === "string" && /^E\d+$/.test(id)));
+  } catch {
+    return [];
+  }
+}
+
 function remarkDeskCitations({ leadEvidence }: { leadEvidence?: string[] }) {
   return (root: Root) => {
     const leadIds = new Set(leadEvidence);
+    const ranges = citationRanges(root);
+    const isLead = leadEvidence !== undefined || ranges.length > 0;
     const numbers = new Map<string, string>();
     let evidenceList: RootContent | undefined;
     root.children.forEach((node, index) => {
@@ -49,11 +71,18 @@ function remarkDeskCitations({ leadEvidence }: { leadEvidence?: string[] }) {
         const parts: PhrasingContent[] = [];
         let offset = 0;
         for (const match of child.value.matchAll(/\[(?:evidence:([^\]\r\n]+)|(\d+)|(E\d+))]/g)) {
-          const id = match[1] ?? numbers.get(match[2]) ?? (leadIds.has(match[3]) ? match[3] : undefined);
+          const line = child.position && child.position.start.line +
+            child.value.slice(0, match.index).split("\n").length - 1;
+          const verified = line !== undefined && ranges.some(([start, end, ids]) =>
+            start <= line && line <= end && ids.includes(match[3]));
+          const id = isLead
+            ? (verified && leadIds.has(match[3]) ? match[3] : undefined)
+            : match[1] ?? numbers.get(match[2]);
           if (!id) continue;
           if (offset < match.index) parts.push({ type: "text", value: child.value.slice(offset, match.index) });
           parts.push({
             type: "link", url: evidenceAnchor + encodeURIComponent(id),
+            data: { hProperties: { "data-desk-citation": "verified" } },
             children: [{ type: "text", value: match[1] ?? match[0] }],
           });
           offset = match.index + match[0].length;
@@ -130,8 +159,9 @@ export function DeskReport({ runId, markdown, debates, leadEvidence }: Props) {
           node?.properties["data-desk-verification"] === "unverified"
             ? <DeskVerificationStatus>{children}</DeskVerificationStatus>
             : <strong>{children}</strong>
-        } link={({ href, children }) => {
+        } link={({ node, href, children }) => {
           if (href?.startsWith(evidenceAnchor)) {
+            if (node?.properties["data-desk-citation"] !== "verified") return <span>{children}</span>;
             try {
               return cite(decodeURIComponent(href.slice(evidenceAnchor.length)), undefined, undefined, children);
             } catch {
