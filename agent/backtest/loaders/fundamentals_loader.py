@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 # Names what the cached per-symbol frame holds; change it whenever the selection
 # rules or the frame's shape change, so an older entry is never served.
-_CACHE_REVISION = "currency-unit-v4"
+_CACHE_REVISION = "q4-first-available-v5"
 # Each raw field travels with the SEC unit key of the fact it shows, in a
 # column named ``<field>`` + this suffix.
 _UNIT_SUFFIX = ":unit"
@@ -140,7 +140,7 @@ def _extract_concept_series(
         if freq == "annual":
             df = df[duration.between(*ANNUAL_SPAN_DAYS)]
         else:
-            df = _quarterly_flow_frames(df, duration)
+            df = _quarterly_flow_frames(df, duration, pit=pit)
     else:
         # A duration concept that is not summed (a weighted-average share
         # count) still files the quarter, a year-to-date span and the full
@@ -163,7 +163,7 @@ def _extract_concept_series(
     return df.loc[:, columns].sort_values("period_end").reset_index(drop=True)
 
 
-def _quarterly_flow_frames(df: pd.DataFrame, duration: pd.Series) -> pd.DataFrame:
+def _quarterly_flow_frames(df: pd.DataFrame, duration: pd.Series, *, pit: bool) -> pd.DataFrame:
     """Return true-quarter flow frames, deriving fiscal Q4 from 10-K full years.
 
     Filers like AAPL report Q4 only inside the 10-K full-year frame, so a
@@ -173,20 +173,29 @@ def _quarterly_flow_frames(df: pd.DataFrame, duration: pd.Series) -> pd.DataFram
     in different units the row is kept with a NaN value, an unavailable
     observation, rather than subtracting one currency from another.
 
+    A directly filed Q4 normally takes precedence. In PIT mode, though, each
+    period keeps its first observation, so a same-unit estimate whose last
+    input was filed strictly before the first direct Q4 is that observation
+    and replaces the direct row; otherwise a direct Q4 filed a year later as a
+    comparative would erase a quarter that was knowable all along.
+
     Args:
         df: Deduplicated duration rows with ``period_start``, ``period_end``,
             ``filed``, ``value`` and ``unit`` columns.
         duration: Day span of each row of ``df``.
+        pit: Whether the panel is point-in-time (first filed) or research.
 
     Returns:
         True-quarter rows plus any synthesized fiscal Q4 rows.
     """
     quarters = df[duration.between(*QUARTER_SPAN_DAYS)].copy()
     annuals = df[duration.between(*ANNUAL_SPAN_DAYS)]
-    quarter_ends = set(quarters["period_end"])
+    first_direct_filed = quarters.groupby("period_end")["filed"].min()
     synthesized: list[dict[str, Any]] = []
+    superseded: set[pd.Timestamp] = set()
     for annual in annuals.to_dict("records"):
-        if annual["period_end"] in quarter_ends:
+        direct_filed = first_direct_filed.get(annual["period_end"])
+        if direct_filed is not None and not pit:
             continue
         inside = quarters[
             (quarters["period_start"] >= annual["period_start"])
@@ -195,16 +204,22 @@ def _quarterly_flow_frames(df: pd.DataFrame, duration: pd.Series) -> pd.DataFram
         if len(inside) != 3:
             continue
         same_unit = set(inside["unit"]) == {annual["unit"]}
+        filed = max(annual["filed"], inside["filed"].max())
+        if direct_filed is not None:
+            if not (same_unit and filed < direct_filed):
+                continue
+            superseded.add(annual["period_end"])
         synthesized.append(
             {
                 "period_start": inside["period_end"].max(),
                 "period_end": annual["period_end"],
-                "filed": max(annual["filed"], inside["filed"].max()),
+                "filed": filed,
                 "value": annual["value"] - inside["value"].sum() if same_unit else float("nan"),
                 "unit": annual["unit"] if same_unit else None,
                 "_concept_order": annual["_concept_order"],
             }
         )
+    quarters = quarters[~quarters["period_end"].isin(superseded)]
     if synthesized:
         quarters = pd.concat([quarters, pd.DataFrame(synthesized)], ignore_index=True)
     return quarters
