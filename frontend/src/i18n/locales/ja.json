@@ -1,5 +1,28 @@
 {
   "desk": {
+    "playbook": {
+      "stage": "ステージ {{number}}",
+      "parallel": "並列グループ",
+      "dragHint": "役割をステージにドラッグするとグループに追加でき、ステージの間にドラッグすると新しいステージを作れます。",
+      "moveToStage": "ステップの移動先",
+      "newStage": "この後に新しいステージ",
+      "earlierStage": "ステージを前へ移動",
+      "laterStage": "ステージを後ろへ移動",
+      "blindDebate": "ブラインド討論",
+      "blindPairs": "ブラインド討論のペア",
+      "bullSeat": "強気側",
+      "bearSeat": "弱気側",
+      "addPair": "討論ペアを追加",
+      "removePair": "討論ペア {{number}} を削除",
+      "pairHint": "ペア未設定の役割ステップを同じステージに 2 つ置くと、ブラインド討論を設定できます。",
+      "reportSections": "レポートのセクション",
+      "sectionTitle": "セクション {{number}} のタイトル",
+      "addSection": "セクションを追加",
+      "moveSectionUp": "セクション {{number}} を上へ",
+      "moveSectionDown": "セクション {{number}} を下へ",
+      "removeSection": "セクション {{number}} を削除",
+      "sectionRequired": "各セクションのタイトルを入力してください。"
+    },
     "leaveDraft": {
       "title": "このワークフローを離れますか？",
       "description": "離れると未保存の変更が失われます。",
@@ -224,7 +247,6 @@
     "addRole": "{{role}}を追加",
     "canvas": "ワークフローキャンバス",
     "autoArrange": "自動整列",
-    "moveHint": "ステップにフォーカスし、Shift＋矢印キーで移動できます。",
     "disconnected": "次のステップをデータ取得からレポートまでの経路につなげてください：{{nodes}}",
     "checking": "フローを検証中…",
     "valid": "フローを保存できます。",
@@ -426,7 +448,6 @@
     },
     "searchRoles": "役割を検索",
     "noRoles": "一致する役割がありません。",
-    "removeSelectedConnection": "選択した接続を削除",
     "previewRun": "リサーチデスク · プレビュー",
     "viewRun": "リサーチデスクで表示"
   },

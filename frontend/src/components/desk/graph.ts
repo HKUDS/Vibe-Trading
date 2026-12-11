@@ -1,4 +1,4 @@
-import type { DeskCard, DeskDefinition, DeskKind, DeskNode, DeskPosition } from "./types";
+import type { DeskCard, DeskDefinition, DeskKind, DeskNode } from "./types";
 
 export const isEndpoint = (node: DeskNode) => node.kind === "collect" || node.kind === "report";
 
@@ -20,61 +20,34 @@ export function newDeskNode(card: DeskCard, nodes: DeskNode[]): DeskNode {
   };
 }
 
-export const deskNodeSize = { width: 128, height: 56 };
-const columnGap = 36;
-const rowGap = 16;
-const columnStep = deskNodeSize.width + columnGap;
-const rowStep = deskNodeSize.height + rowGap;
-
-export function layoutDeskNodes(definition: DeskDefinition, placements: ReadonlyMap<string, DeskPosition>) {
-  const order = new Map(definition.nodes.map((node, index) => [node.node_id, index]));
+// Use the same topological levels as the compiler. Bindings carry data, not control order.
+export function controlStages(definition: DeskDefinition): string[][] {
   const incoming = new Map(definition.nodes.map((node) => [node.node_id, 0]));
   const outgoing = new Map(definition.nodes.map((node) => [node.node_id, [] as string[]]));
-  const depths = new Map(definition.nodes.map((node) => [node.node_id, 0]));
   for (const { source, target, binding } of definition.edges) {
     if (binding || !outgoing.has(source) || !incoming.has(target)) continue;
     outgoing.get(source)!.push(target);
     incoming.set(target, incoming.get(target)! + 1);
   }
 
-  const queue = [...incoming].filter(([, count]) => count === 0).map(([id]) => id);
-  for (const id of queue) {
-    for (const next of outgoing.get(id)!) {
-      depths.set(next, Math.max(depths.get(next)!, depths.get(id)! + 1));
-      const remaining = incoming.get(next)! - 1;
-      incoming.set(next, remaining);
-      if (remaining === 0) queue.push(next);
+  const pending = new Map(definition.nodes.map((node) => [node.node_id, node]));
+  const stages: string[][] = [];
+  while (pending.size) {
+    const ready = [...pending.values()].filter((node) => incoming.get(node.node_id) === 0);
+    // Keep steps visible in an invalid draft so the user can repair it.
+    if (!ready.length) {
+      const remaining = [...pending.values()].filter((node) => !isEndpoint(node));
+      if (remaining.length) stages.push(remaining.map((node) => node.node_id));
+      break;
+    }
+    const roles = ready.filter((node) => !isEndpoint(node)).map((node) => node.node_id);
+    if (roles.length) stages.push(roles);
+    for (const { node_id } of ready) {
+      pending.delete(node_id);
+      for (const next of outgoing.get(node_id)!) incoming.set(next, incoming.get(next)! - 1);
     }
   }
-
-  const rows: DeskNode[][] = [];
-  const positions = new Map<string, DeskPosition>();
-  for (const node of definition.nodes) {
-    const position = node.position ?? placements.get(node.node_id);
-    if (position) positions.set(node.node_id, position);
-    const depth = depths.get(node.node_id)!;
-    (rows[depth] ??= []).push(node);
-  }
-
-  const longest = rows.reduce((max, row) => Math.max(max, row.length), 0);
-  for (const [column, row] of rows.entries()) {
-    if (!row) continue;
-    for (const [index, node] of row.entries()) {
-      if (positions.has(node.node_id)) continue;
-      const x = 16 + column * columnStep;
-      let y = 48 + (index + (longest - row.length) / 2) * rowStep;
-      while ([...positions.values()].some((other) => deskNodesOverlap({ x, y }, other))) y += rowStep;
-      positions.set(node.node_id, { x, y });
-    }
-  }
-
-  const nodes = [...definition.nodes].sort((a, b) =>
-    depths.get(a.node_id)! - depths.get(b.node_id)! || order.get(a.node_id)! - order.get(b.node_id)!);
-  return { nodes, positions };
-}
-
-export function deskNodesOverlap(a: DeskPosition, b: DeskPosition) {
-  return Math.abs(a.x - b.x) < deskNodeSize.width + 8 && Math.abs(a.y - b.y) < deskNodeSize.height + 8;
+  return stages;
 }
 
 export function portsFor(node: DeskNode | undefined, cards: DeskCard[], direction: "input" | "output") {

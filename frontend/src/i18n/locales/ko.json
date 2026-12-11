@@ -1,5 +1,28 @@
 {
   "desk": {
+    "playbook": {
+      "stage": "단계 {{number}}",
+      "parallel": "병렬 그룹",
+      "dragHint": "역할을 단계 위에 놓으면 그룹에 합류하고, 단계 사이에 놓으면 새 단계가 생깁니다.",
+      "moveToStage": "작업 이동 위치",
+      "newStage": "이 단계 뒤에 새 단계",
+      "earlierStage": "단계를 앞으로 이동",
+      "laterStage": "단계를 뒤로 이동",
+      "blindDebate": "블라인드 토론",
+      "blindPairs": "블라인드 토론 쌍",
+      "bullSeat": "강세 측 자리",
+      "bearSeat": "약세 측 자리",
+      "addPair": "토론 쌍 추가",
+      "removePair": "토론 쌍 {{number}} 삭제",
+      "pairHint": "짝이 없는 두 역할을 같은 단계에 놓아 블라인드 토론을 만드세요.",
+      "reportSections": "보고서 섹션",
+      "sectionTitle": "섹션 {{number}} 제목",
+      "addSection": "섹션 추가",
+      "moveSectionUp": "섹션 {{number}} 위로 이동",
+      "moveSectionDown": "섹션 {{number}} 아래로 이동",
+      "removeSection": "섹션 {{number}} 삭제",
+      "sectionRequired": "각 보고서 섹션의 제목을 입력하세요."
+    },
     "leaveDraft": {
       "title": "이 워크플로에서 나갈까요?",
       "description": "나가면 저장하지 않은 변경 사항이 사라집니다.",
@@ -224,7 +247,6 @@
     "addRole": "{{role}} 추가",
     "canvas": "워크플로 캔버스",
     "autoArrange": "자동 정렬",
-    "moveHint": "단계에 포커스를 두고 Shift + 방향키로 이동하세요.",
     "disconnected": "다음 단계를 수집과 보고서 사이에 연결하세요: {{nodes}}",
     "checking": "워크플로 검증 중…",
     "valid": "워크플로를 저장할 수 있습니다.",
@@ -426,7 +448,6 @@
     },
     "searchRoles": "역할 검색",
     "noRoles": "일치하는 역할이 없습니다.",
-    "removeSelectedConnection": "선택한 연결 삭제",
     "previewRun": "리서치 데스크 · 미리보기",
     "viewRun": "리서치 데스크에서 보기"
   },

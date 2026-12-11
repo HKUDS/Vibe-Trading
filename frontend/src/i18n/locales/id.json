@@ -1,5 +1,28 @@
 {
   "desk": {
+    "playbook": {
+      "stage": "Tahap {{number}}",
+      "parallel": "Grup paralel",
+      "dragHint": "Seret peran ke suatu tahap untuk mengelompokkannya, atau ke sela antartahap untuk membuat tahap baru.",
+      "moveToStage": "Pindahkan langkah ke",
+      "newStage": "Tahap baru setelah tahap ini",
+      "earlierStage": "Majukan tahap",
+      "laterStage": "Mundurkan tahap",
+      "blindDebate": "Debat buta",
+      "blindPairs": "Pasangan debat buta",
+      "bullSeat": "Posisi bullish",
+      "bearSeat": "Posisi bearish",
+      "addPair": "Tambahkan pasangan debat",
+      "removePair": "Hapus pasangan debat {{number}}",
+      "pairHint": "Tempatkan dua langkah peran yang belum berpasangan pada tahap yang sama untuk membuat debat buta.",
+      "reportSections": "Bagian laporan",
+      "sectionTitle": "Judul bagian {{number}}",
+      "addSection": "Tambahkan bagian",
+      "moveSectionUp": "Naikkan bagian {{number}}",
+      "moveSectionDown": "Turunkan bagian {{number}}",
+      "removeSection": "Hapus bagian {{number}}",
+      "sectionRequired": "Masukkan judul untuk setiap bagian laporan."
+    },
     "leaveDraft": {
       "title": "Tinggalkan alur kerja ini?",
       "description": "Perubahan yang belum disimpan akan hilang jika Anda keluar.",
@@ -224,7 +247,6 @@
     "addRole": "Tambahkan {{role}}",
     "canvas": "Kanvas alur",
     "autoArrange": "Atur otomatis",
-    "moveHint": "Fokuskan langkah dan gunakan Shift + tombol panah untuk memindahkannya.",
     "disconnected": "Hubungkan langkah-langkah ini antara pengumpulan dan laporan: {{nodes}}",
     "checking": "Memvalidasi alur…",
     "valid": "Alur siap disimpan.",
@@ -426,7 +448,6 @@
     },
     "searchRoles": "Cari peran",
     "noRoles": "Tidak ada peran yang cocok.",
-    "removeSelectedConnection": "Hapus koneksi yang dipilih",
     "previewRun": "Meja riset · Pratinjau",
     "viewRun": "Lihat di meja riset"
   },

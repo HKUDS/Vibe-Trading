@@ -1,5 +1,28 @@
 {
   "desk": {
+    "playbook": {
+      "stage": "Aşama {{number}}",
+      "parallel": "Paralel grup",
+      "dragHint": "Bir rolü gruplamak için aşamanın üzerine, yeni bir aşama oluşturmak için aşamaların arasına sürükleyin.",
+      "moveToStage": "Adımı şuraya taşı",
+      "newStage": "Bu aşamadan sonra yeni aşama",
+      "earlierStage": "Aşamayı öne al",
+      "laterStage": "Aşamayı geriye al",
+      "blindDebate": "Kör tartışma",
+      "blindPairs": "Kör tartışma çiftleri",
+      "bullSeat": "Yükseliş tarafı",
+      "bearSeat": "Düşüş tarafı",
+      "addPair": "Tartışma çifti ekle",
+      "removePair": "{{number}} numaralı tartışma çiftini kaldır",
+      "pairHint": "Kör tartışma oluşturmak için eşleştirilmemiş iki rol adımını aynı aşamaya alın.",
+      "reportSections": "Rapor bölümleri",
+      "sectionTitle": "{{number}}. bölüm başlığı",
+      "addSection": "Bölüm ekle",
+      "moveSectionUp": "{{number}}. bölümü yukarı taşı",
+      "moveSectionDown": "{{number}}. bölümü aşağı taşı",
+      "removeSection": "{{number}}. bölümü kaldır",
+      "sectionRequired": "Her rapor bölümü için bir başlık girin."
+    },
     "leaveDraft": {
       "title": "Bu iş akışından çıkılsın mı?",
       "description": "Çıkarsanız kaydedilmemiş değişiklikler kaybolur.",
@@ -224,7 +247,6 @@
     "addRole": "{{role}} ekle",
     "canvas": "Akış tuvali",
     "autoArrange": "Otomatik düzenle",
-    "moveHint": "Bir adıma odaklanın ve Shift + ok tuşlarıyla taşıyın.",
     "disconnected": "Şu adımları veri toplama ile rapor arasına bağlayın: {{nodes}}",
     "checking": "Akış doğrulanıyor…",
     "valid": "Akış kaydedilmeye hazır.",
@@ -426,7 +448,6 @@
     },
     "searchRoles": "Rol ara",
     "noRoles": "Eşleşen rol yok.",
-    "removeSelectedConnection": "Seçili bağlantıyı kaldır",
     "previewRun": "Araştırma masası · Önizleme",
     "viewRun": "Araştırma masasında görüntüle"
   },

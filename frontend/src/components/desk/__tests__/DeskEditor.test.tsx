@@ -4,8 +4,8 @@ import { createMemoryRouter, Link, Outlet, RouterProvider } from "react-router";
 import i18n from "@/i18n";
 import { ApiError } from "@/lib/api";
 import { DeskEditor } from "../DeskEditor";
-import { ROLE_DRAG_TYPE } from "../DeskCanvas";
-import { deskNodeSize, layoutDeskNodes } from "../graph";
+import { ROLE_DRAG_TYPE, STEP_DRAG_TYPE } from "../DeskCanvas";
+import { controlStages } from "../graph";
 import type { DeskDefinition, DeskRoleLibrary } from "../types";
 
 const desk = vi.hoisted(() => ({ validate: vi.fn(), save: vi.fn(), remove: vi.fn(), definition: vi.fn() }));
@@ -66,7 +66,7 @@ it.each([
   }
 });
 
-it("adds a role by keyboard and requires a complete dependency path before saving", async () => {
+it("adds a role by keyboard with a complete dependency path and saves the new stage", async () => {
   const user = userEvent.setup();
   renderEditor();
   // jsdom lacks native keyboard activation for HTML summary elements.
@@ -80,14 +80,16 @@ it("adds a role by keyboard and requires a complete dependency path before savin
   const node = screen.getByRole("button", { name: "Bull–Bear Debate" });
   expect(node).toHaveFocus();
   expect(node).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByRole("status")).toHaveTextContent("Connect these steps");
-  expect(screen.getByRole("button", { name: "Save workflow" })).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("From step"), { target: { value: "collect" } });
-  fireEvent.change(screen.getByLabelText("To step"), { target: { value: "bull_bear_debate" } });
-  screen.getByRole("button", { name: "Add connection" }).focus();
-  await user.keyboard("{Enter}");
-  expect(screen.getByText("Collect data to Bull–Bear Debate")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Save workflow" })).toBeDisabled();
+  expect(within(screen.getByRole("region", { name: "Stage 1" })).getByRole("button", { name: "Bull–Bear Debate" })).toBe(node);
+  const save = screen.getByRole("button", { name: "Save workflow" });
+  await waitFor(() => expect(save).toBeEnabled());
+  await user.click(save);
+  expect(desk.save).toHaveBeenCalledWith(expect.objectContaining({
+    playbook: { stages: [["bull_bear_debate"]] },
+    edges: [...definition.edges,
+      { source: "collect", target: "bull_bear_debate" }, { source: "bull_bear_debate", target: "report" },
+    ],
+  }));
 });
 
 it("saves selected modes, lenses, rounds, and optional data bindings", async () => {
@@ -109,6 +111,7 @@ it("saves selected modes, lenses, rounds, and optional data bindings", async () 
     fireEvent.change(properties.getByLabelText("Debate rounds"), { target: { value: "1" } });
     fireEvent.click(properties.getByText("Investor lenses"));
     fireEvent.click(properties.getByLabelText("munger-inversion"));
+    fireEvent.click(screen.getByText("Connections", { selector: "summary" }));
     fireEvent.change(screen.getByLabelText("From step"), { target: { value: "bull_bear_debate" } });
     fireEvent.change(screen.getByLabelText("To step"), { target: { value: "report" } });
     fireEvent.click(screen.getByText("Data bindings"));
@@ -176,6 +179,7 @@ it("drops a card on the canvas, rejects a self-cycle immediately, and deletes th
   });
   fireEvent(stage, drop);
   expect(screen.getByRole("button", { name: "Bull–Bear Debate" })).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Connections", { selector: "summary" }));
   fireEvent.change(screen.getByLabelText("From step"), { target: { value: "bull_bear_debate" } });
   fireEvent.change(screen.getByLabelText("To step"), { target: { value: "bull_bear_debate" } });
   fireEvent.click(screen.getByRole("button", { name: "Add connection" }));
@@ -191,7 +195,10 @@ it.each(["ar", "fa"])("mirrors the canvas and control direction in %s", async (l
   await i18n.changeLanguage(language);
   const { container } = renderEditor();
   expect(container.querySelector('.desk-stage')?.closest('[dir]')).toHaveAttribute('dir', 'rtl');
-  expect(container.querySelector(".desk-flow g")).toHaveAttribute("transform", expect.stringContaining("scale(-1 1)"));
+  expect(container.querySelector(".desk-stage-connector svg")).toHaveClass("rtl:rotate-180");
+  expect(screen.getByRole("button", { name: i18n.t("desk.collect") }).compareDocumentPosition(
+    screen.getByRole("button", { name: i18n.t("desk.report") }),
+  )).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
 it("filters roles by either name and by card or mode methods", () => {
@@ -213,74 +220,196 @@ it("filters roles by either name and by card or mode methods", () => {
   expect(screen.getByText("Macro", { selector: "summary" }).parentElement).not.toHaveAttribute("open");
 });
 
-it("draws selectable direction arrows and removes a connection by keyboard or button", () => {
+it("requires a complete control path after editing connections and restores it on discard", async () => {
+  const user = userEvent.setup();
   renderEditor();
-  const edge = screen.getByRole("button", { name: "Collect data to Report" });
-  expect(edge.querySelector(".desk-flow-line")).toHaveAttribute("marker-end", expect.stringMatching(/^url\(#/));
-  fireEvent.click(edge);
-  expect(edge).toHaveAttribute("aria-pressed", "true");
-  fireEvent.keyDown(edge, { key: "Delete" });
-  expect(screen.queryByRole("button", { name: "Collect data to Report" })).not.toBeInTheDocument();
-  expect(screen.getByRole("heading", { name: "Workflow canvas" })).toHaveFocus();
+  expect(screen.getByText("Connections", { selector: "summary" }).parentElement).not.toHaveAttribute("open");
+  await user.click(screen.getByText("Connections", { selector: "summary" }));
+  const edge = screen.getByRole("button", { name: "Remove Collect data to Report" });
+  edge.focus();
+  await user.keyboard("{Enter}");
+  expect(screen.queryByRole("button", { name: "Remove Collect data to Report" })).not.toBeInTheDocument();
+  expect(screen.getByText("Connections", { selector: "summary" })).toHaveFocus();
+  expect(screen.getByRole("status")).toHaveTextContent("Connect these steps");
+  expect(screen.getByRole("button", { name: "Save workflow" })).toBeDisabled();
 
   fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
-  const restored = screen.getByRole("button", { name: "Collect data to Report" });
-  fireEvent.keyDown(restored, { key: "Enter" });
-  fireEvent.click(screen.getByRole("button", { name: "Remove selected connection" }));
-  expect(screen.queryByRole("button", { name: "Collect data to Report" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Remove Collect data to Report" })).toBeInTheDocument();
 });
 
-it("lays out fan-in by longest dependency path and preserves manually positioned nodes", () => {
-  const graph: DeskDefinition = {
-    ...definition,
-    nodes: [
-      { node_id: "report", kind: "report" },
-      { node_id: "manual", kind: "role", position: { x: 180, y: 48 } },
-      { node_id: "auto", kind: "role" },
-      { node_id: "collect", kind: "collect" },
-    ],
-    edges: [
-      { source: "collect", target: "auto" }, { source: "auto", target: "report" },
-      { source: "collect", target: "manual" }, { source: "manual", target: "report" },
-      { source: "collect", target: "report" },
-    ],
+const stagedDefinition: DeskDefinition = {
+  ...definition,
+  nodes: [
+    definition.nodes[1],
+    { node_id: "first", kind: "role", position: { x: 700, y: 48 } },
+    { node_id: "second", kind: "role" },
+    { node_id: "third", kind: "role" },
+    definition.nodes[0],
+  ],
+  edges: [
+    { source: "collect", target: "first" }, { source: "collect", target: "second" },
+    { source: "first", target: "third" }, { source: "second", target: "third" },
+    { source: "third", target: "report" }, ...definition.edges,
+  ],
+};
+
+function stage(name: number) {
+  return within(screen.getByRole("region", { name: `Stage ${name}` }));
+}
+
+it("derives parallel stages from control fan-in in definition order, ignoring data edges and coordinates", () => {
+  const graph = {
+    ...stagedDefinition,
+    edges: [...stagedDefinition.edges, {
+      source: "first", target: "second", binding: { output_port: "x", input_port: "y" },
+    }],
   };
-  const { nodes, positions } = layoutDeskNodes(graph, new Map());
-  expect(nodes.map(({ node_id }) => node_id)).toEqual(["collect", "manual", "auto", "report"]);
-  expect(positions.get("manual")).toEqual({ x: 180, y: 48 });
-  expect(positions.get("auto")?.x).toBe(positions.get("manual")?.x);
-  expect(positions.get("auto")!.y - positions.get("manual")!.y).toBeGreaterThanOrEqual(deskNodeSize.height);
-  expect(positions.get("collect")!.x + deskNodeSize.width).toBeLessThan(positions.get("auto")!.x);
-  expect(positions.get("auto")!.x + deskNodeSize.width).toBeLessThan(positions.get("report")!.x);
+  expect(controlStages(graph)).toEqual([["first", "second"], ["third"]]);
+  renderEditor(graph);
+  expect(stage(1).getByText("Parallel group")).toBeVisible();
+  expect(stage(1).getAllByRole("button").map((button) => button.textContent)).toEqual(["first", "second"]);
+  expect(stage(2).getByRole("button", { name: "third" })).toBeVisible();
 });
 
-it("auto arranges every stored position, restores it on discard, and saves without coordinates", async () => {
+it("auto arranges every stored position and custom stage, restores them on discard, and saves the graph defaults", async () => {
   vi.useFakeTimers();
   try {
-    renderEditor();
-    const coords = () => ["Collect data", "Report"].map((label) =>
-      screen.getByTitle(label).style.getPropertyValue("--node-inline"),
-    );
-    const original = coords();
+    renderEditor({ ...stagedDefinition, playbook: {
+      stages: [["third"], ["first", "second"]], report_sections: ["Decision"],
+    } });
+    expect(stage(1).getByRole("button", { name: "third" })).toBeVisible();
     const arrange = screen.getByRole("button", { name: "Auto arrange" });
     fireEvent.click(arrange);
-    const arranged = coords();
-    expect(arranged).not.toEqual(original);
-    expect(parseInt(arranged[1])).toBeGreaterThan(parseInt(arranged[0]) + deskNodeSize.width);
+    expect(stage(1).getByRole("button", { name: "first" })).toBeVisible();
+    expect(stage(2).getByRole("button", { name: "third" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
-    expect(coords()).toEqual(original);
+    expect(stage(1).getByRole("button", { name: "third" })).toBeVisible();
     expect(desk.save).not.toHaveBeenCalled();
 
     fireEvent.click(arrange);
     await act(async () => vi.advanceTimersByTimeAsync(250));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save workflow" })));
-    const { nodes, edges } = desk.save.mock.calls[0][0] as DeskDefinition;
+    const { nodes, edges, playbook } = desk.save.mock.calls[0][0] as DeskDefinition;
     expect(nodes.every((node) => !("position" in node))).toBe(true);
-    expect(edges).toEqual(definition.edges);
-    expect(coords()).toEqual(arranged);
+    expect(edges).toEqual(stagedDefinition.edges);
+    expect(playbook).toEqual({ report_sections: ["Decision"] });
+    expect(stage(2).getByRole("button", { name: "third" })).toBeVisible();
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("edits parallel groups and stage order, and moves paired seats together on drop", async () => {
+  renderEditor({ ...stagedDefinition, playbook: { stages: [["first"], ["second"], ["third"]] } });
+  const second = screen.getByRole("button", { name: "second" });
+  fireEvent.click(second);
+  fireEvent.change(screen.getByLabelText("Move step to"), { target: { value: "0" } });
+  expect(stage(1).getByText("Parallel group")).toBeVisible();
+
+  fireEvent.change(screen.getByLabelText("Bull seat"), { target: { value: "first" } });
+  const bear = screen.getByLabelText("Bear seat");
+  expect(within(bear).getAllByRole("option").map((option) => (option as HTMLOptionElement).value)).toEqual(["", "second"]);
+  fireEvent.change(bear, { target: { value: "second" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add debate pair" }));
+  expect(screen.getByRole("button", { name: "second" })).toHaveAccessibleDescription("Blind debate");
+  const properties = within(screen.getByRole("region", { name: "Step properties" }));
+  expect(properties.getByRole("checkbox", { name: "Required" })).toBeChecked();
+
+  fireEvent.click(screen.getByRole("button", { name: "Move stage later" }));
+  expect(stage(2).getByRole("button", { name: "second" })).toBeVisible();
+  fireEvent.drop(screen.getByRole("region", { name: "Stage 1" }), { dataTransfer: {
+    getData: (type: string) => type === STEP_DRAG_TYPE ? "second" : "",
+  } });
+  expect(stage(1).getByRole("button", { name: "first" })).toBeVisible();
+  expect(stage(1).getByRole("button", { name: "second" })).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Stage 2" })).not.toBeInTheDocument();
+
+  // Split the unpaired member back out using the non-drag control.
+  fireEvent.click(screen.getByRole("button", { name: "third" }));
+  fireEvent.change(screen.getByLabelText("Move step to"), { target: { value: "new" } });
+  expect(stage(2).getByRole("button", { name: "third" })).toBeVisible();
+
+  const save = screen.getByRole("button", { name: "Save workflow" });
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  expect(await screen.findByText("Workflow saved.")).toBeVisible();
+  expect(desk.save).toHaveBeenCalledWith(expect.objectContaining({
+    edges: stagedDefinition.edges,
+    playbook: { stages: [["first", "second"], ["third"]], blind_pairs: [["first", "second"]] },
+  }));
+});
+
+it("saves ordered report headings after adding, editing, and removing sections", async () => {
+  renderEditor({ ...definition, playbook: { goal: "Retain this goal" }, nodes: [
+    definition.nodes[0], { ...definition.nodes[1], inputs: [
+      { name: "risk_factors", schema: "finding/v1" }, { name: "decision", schema: "finding/v1" },
+    ] },
+  ] });
+  expect(screen.getByLabelText("Section 1 title")).toHaveValue("Risk factors");
+  expect(screen.getByLabelText("Section 2 title")).toHaveValue("Decision");
+  fireEvent.click(screen.getByRole("button", { name: "Add section" }));
+  const added = screen.getByLabelText("Section 3 title");
+  expect(added).toHaveFocus();
+  expect(screen.getByRole("status")).toHaveTextContent("Enter a title for each report section.");
+  expect(screen.getByRole("button", { name: "Save workflow" })).toBeDisabled();
+  fireEvent.change(added, { target: { value: "Evidence and caveats" } });
+  fireEvent.click(screen.getByRole("button", { name: "Move section 3 up" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove section 1" }));
+  expect(screen.getByLabelText("Section 1 title")).toHaveValue("Evidence and caveats");
+  expect(screen.getByLabelText("Section 2 title")).toHaveValue("Decision");
+
+  const save = screen.getByRole("button", { name: "Save workflow" });
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  expect(await screen.findByText("Workflow saved.")).toBeVisible();
+  expect(desk.save).toHaveBeenCalledWith(expect.objectContaining({
+    playbook: { goal: "Retain this goal", report_sections: ["Evidence and caveats", "Decision"] },
+  }));
+});
+
+it("removes seat references and preserves the control path for other steps when deleting a role", async () => {
+  const edges = stagedDefinition.edges.filter(({ source, target }) =>
+    !(source === "second" && target === "third") && !(source === "collect" && target === "report"));
+  edges.push({ source: "second", target: "report" });
+  renderEditor({ ...stagedDefinition, edges, playbook: {
+    stages: [["first", "second"], ["third"]], blind_pairs: [["first", "second"]], required: { first: false, second: true },
+  } });
+  fireEvent.click(screen.getByRole("button", { name: "first" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove step" }));
+  expect(screen.queryByRole("button", { name: "Remove debate pair 1" })).not.toBeInTheDocument();
+  expect(stage(1).getByRole("button", { name: "second" })).toBeVisible();
+  const save = screen.getByRole("button", { name: "Save workflow" });
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  expect(await screen.findByText("Workflow saved.")).toBeVisible();
+  expect(desk.save).toHaveBeenCalledWith(expect.objectContaining({
+    edges: [
+      { source: "collect", target: "second" }, { source: "third", target: "report" },
+      { source: "second", target: "report" }, { source: "collect", target: "third" },
+    ],
+    playbook: { stages: [["second"], ["third"]], blind_pairs: [], required: { second: true } },
+  }));
+});
+
+it("keeps an implicit blind debate together when deleting a prerequisite would split it", async () => {
+  const nodes: DeskDefinition["nodes"] = [...stagedDefinition.nodes, { node_id: "gate", kind: "role" }];
+  const edges = [
+    { source: "collect", target: "gate" }, { source: "collect", target: "third" },
+    { source: "gate", target: "first" }, { source: "third", target: "second" },
+    { source: "first", target: "report" }, { source: "second", target: "report" },
+  ];
+  renderEditor({ ...definition, nodes, edges, playbook: { blind_pairs: [["first", "second"]] } });
+  fireEvent.click(screen.getByRole("button", { name: "gate" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove step" }));
+  expect(stage(2).getByRole("button", { name: "first" })).toBeVisible();
+  expect(stage(2).getByRole("button", { name: "second" })).toBeVisible();
+  const save = screen.getByRole("button", { name: "Save workflow" });
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  expect(await screen.findByText("Workflow saved.")).toBeVisible();
+  expect(desk.save).toHaveBeenCalledWith(expect.objectContaining({
+    playbook: { stages: [["third"], ["first", "second"]], blind_pairs: [["first", "second"]] },
+  }));
 });
 
 it.each(["sidebar", "back", "query"])("protects a dirty draft on %s navigation", async (kind) => {
@@ -392,10 +521,11 @@ it("keeps the draft protected if the rebased submission also conflicts", async (
 it("returns keyboard focus after removing a connection and after keeping a workflow", async () => {
   const user = userEvent.setup();
   renderEditor();
+  fireEvent.click(screen.getByText("Connections", { selector: "summary" }));
   const remove = screen.getByRole("button", { name: "Remove Collect data to Report" });
   remove.focus();
   await user.keyboard("{Enter}");
-  expect(screen.getByRole("heading", { name: "Connections" })).toHaveFocus();
+  expect(screen.getByText("Connections", { selector: "summary" })).toHaveFocus();
 
   fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
   const removeWorkflow = screen.getByRole("button", { name: "Delete workflow" });

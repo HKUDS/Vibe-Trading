@@ -1,5 +1,28 @@
 {
   "desk": {
+    "playbook": {
+      "stage": "Stage {{number}}",
+      "parallel": "Parallel group",
+      "dragHint": "Drag a role onto a stage to group it, or between stages to make a new one.",
+      "moveToStage": "Move step to",
+      "newStage": "New stage after this one",
+      "earlierStage": "Move stage earlier",
+      "laterStage": "Move stage later",
+      "blindDebate": "Blind debate",
+      "blindPairs": "Blind debate pairs",
+      "bullSeat": "Bull seat",
+      "bearSeat": "Bear seat",
+      "addPair": "Add debate pair",
+      "removePair": "Remove debate pair {{number}}",
+      "pairHint": "Place two unpaired role steps in the same stage to create a blind debate.",
+      "reportSections": "Report sections",
+      "sectionTitle": "Section {{number}} title",
+      "addSection": "Add section",
+      "moveSectionUp": "Move section {{number}} up",
+      "moveSectionDown": "Move section {{number}} down",
+      "removeSection": "Remove section {{number}}",
+      "sectionRequired": "Enter a title for each report section."
+    },
     "leaveDraft": {
       "title": "Leave this workflow?",
       "description": "Your unsaved changes will be lost if you leave.",
@@ -224,7 +247,6 @@
     "addRole": "Add {{role}}",
     "canvas": "Workflow canvas",
     "autoArrange": "Auto arrange",
-    "moveHint": "Focus a step and use Shift + arrow keys to move it.",
     "disconnected": "Connect these steps between collection and report: {{nodes}}",
     "checking": "Validating workflow…",
     "valid": "Workflow is ready to save.",
@@ -426,7 +448,6 @@
     },
     "searchRoles": "Search roles",
     "noRoles": "No matching roles.",
-    "removeSelectedConnection": "Remove selected connection",
     "previewRun": "Desk · Preview",
     "viewRun": "View in Desk"
   },

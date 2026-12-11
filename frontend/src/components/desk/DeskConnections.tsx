@@ -19,7 +19,7 @@ export function DeskConnections({ definition, cards, label, change }: Props) {
   const [input, setInput] = useState("");
   const [required, setRequired] = useState(true);
   const [error, setError] = useState("");
-  const heading = useRef<HTMLHeadingElement>(null);
+  const summary = useRef<HTMLElement>(null);
   const source = definition.nodes.find((node) => node.node_id === sourceId);
   const target = definition.nodes.find((node) => node.node_id === targetId);
   const outputs = portsFor(source, cards, "output");
@@ -49,8 +49,8 @@ export function DeskConnections({ definition, cards, label, change }: Props) {
     }]);
   }
 
-  return <section className="space-y-3 rounded-lg border bg-card p-3 sm:p-4">
-    <h2 ref={heading} tabIndex={-1} className="font-semibold">{t("desk.connections")}</h2>
+  return <details className="space-y-3 rounded-lg border bg-card p-3 sm:p-4">
+    <summary ref={summary} className="cursor-pointer font-semibold">{t("desk.connections")}</summary>
     <div className="grid min-w-0 gap-2 sm:grid-cols-2">
       <label className="grid min-w-0 gap-1 text-sm">{t("desk.from")}
         <select className={deskField} value={source?.node_id ?? ""} onChange={(event) => {
@@ -120,10 +120,10 @@ export function DeskConnections({ definition, cards, label, change }: Props) {
           <button type="button" className={deskButton} aria-label={t("desk.removeConnection", { connection: description })}
             onClick={() => {
               change(definition.edges.filter((_, i) => i !== index));
-              heading.current?.focus();
+              summary.current?.focus();
             }}>{t("desk.remove")}</button>
         </li>;
       })}
     </ul>
-  </section>;
+  </details>;
 }

@@ -1,5 +1,28 @@
 {
   "desk": {
+    "playbook": {
+      "stage": "Etapa {{number}}",
+      "parallel": "Grupo em paralelo",
+      "dragHint": "Arraste um papel para uma etapa para agrupá-lo ou entre duas etapas para criar outra.",
+      "moveToStage": "Mover passo para",
+      "newStage": "Nova etapa após esta",
+      "earlierStage": "Antecipar etapa",
+      "laterStage": "Adiar etapa",
+      "blindDebate": "Debate às cegas",
+      "blindPairs": "Duplas de debate às cegas",
+      "bullSeat": "Posição compradora",
+      "bearSeat": "Posição vendedora",
+      "addPair": "Adicionar dupla de debate",
+      "removePair": "Remover dupla de debate {{number}}",
+      "pairHint": "Coloque dois passos com papéis sem dupla na mesma etapa para criar um debate às cegas.",
+      "reportSections": "Seções do relatório",
+      "sectionTitle": "Título da seção {{number}}",
+      "addSection": "Adicionar seção",
+      "moveSectionUp": "Subir seção {{number}}",
+      "moveSectionDown": "Descer seção {{number}}",
+      "removeSection": "Remover seção {{number}}",
+      "sectionRequired": "Informe um título para cada seção do relatório."
+    },
     "leaveDraft": {
       "title": "Sair deste fluxo de trabalho?",
       "description": "Ao sair, você perderá as alterações não salvas.",
@@ -224,7 +247,6 @@
     "addRole": "Adicionar {{role}}",
     "canvas": "Painel do fluxo",
     "autoArrange": "Organizar automaticamente",
-    "moveHint": "Selecione uma etapa e mova com Shift + setas.",
     "disconnected": "Conecte estas etapas entre a coleta e o relatório: {{nodes}}",
     "checking": "Validando fluxo…",
     "valid": "O fluxo pode ser salvo.",
@@ -426,7 +448,6 @@
     },
     "searchRoles": "Buscar funções",
     "noRoles": "Nenhuma função correspondente.",
-    "removeSelectedConnection": "Remover conexão selecionada",
     "previewRun": "Mesa de pesquisa · Prévia",
     "viewRun": "Ver na mesa de pesquisa"
   },

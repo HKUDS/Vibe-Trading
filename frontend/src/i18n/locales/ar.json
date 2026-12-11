@@ -1,5 +1,28 @@
 {
   "desk": {
+    "playbook": {
+      "stage": "المرحلة {{number}}",
+      "parallel": "مجموعة متوازية",
+      "dragHint": "اسحب دورًا إلى مرحلة لضمه إليها، أو بين مرحلتين لإنشاء مرحلة جديدة.",
+      "moveToStage": "نقل الخطوة إلى",
+      "newStage": "مرحلة جديدة بعد هذه المرحلة",
+      "earlierStage": "تقديم المرحلة",
+      "laterStage": "تأخير المرحلة",
+      "blindDebate": "مناظرة معماة",
+      "blindPairs": "أزواج المناظرة المعماة",
+      "bullSeat": "مقعد الصعود",
+      "bearSeat": "مقعد الهبوط",
+      "addPair": "إضافة زوج مناظرة",
+      "removePair": "إزالة زوج المناظرة {{number}}",
+      "pairHint": "ضع خطوتين لدورين غير مقترنين في المرحلة نفسها لإنشاء مناظرة معماة.",
+      "reportSections": "أقسام التقرير",
+      "sectionTitle": "عنوان القسم {{number}}",
+      "addSection": "إضافة قسم",
+      "moveSectionUp": "نقل القسم {{number}} لأعلى",
+      "moveSectionDown": "نقل القسم {{number}} لأسفل",
+      "removeSection": "إزالة القسم {{number}}",
+      "sectionRequired": "أدخل عنوانًا لكل قسم من التقرير."
+    },
     "leaveDraft": {
       "title": "هل تريد مغادرة سير العمل؟",
       "description": "ستفقد التغييرات غير المحفوظة إذا غادرت.",
@@ -224,7 +247,6 @@
     "addRole": "إضافة {{role}}",
     "canvas": "لوحة سير العمل",
     "autoArrange": "ترتيب تلقائي",
-    "moveHint": "ركّز على خطوة واستخدم Shift مع مفاتيح الأسهم لتحريكها.",
     "disconnected": "اربط هذه الخطوات بين جمع البيانات والتقرير: {{nodes}}",
     "checking": "جار التحقق من سير العمل…",
     "valid": "سير العمل جاهز للحفظ.",
@@ -426,7 +448,6 @@
     },
     "searchRoles": "ابحث عن دور",
     "noRoles": "لا توجد أدوار مطابقة.",
-    "removeSelectedConnection": "احذف الوصلة المحددة",
     "previewRun": "مكتب الأبحاث · معاينة",
     "viewRun": "عرض في مكتب الأبحاث"
   },

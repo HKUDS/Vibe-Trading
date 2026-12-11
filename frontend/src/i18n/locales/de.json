@@ -1,5 +1,28 @@
 {
   "desk": {
+    "playbook": {
+      "stage": "Phase {{number}}",
+      "parallel": "Parallelgruppe",
+      "dragHint": "Ziehe eine Rolle in eine Phase, um sie zu gruppieren, oder zwischen zwei Phasen, um eine neue anzulegen.",
+      "moveToStage": "Schritt verschieben nach",
+      "newStage": "Neue Phase im Anschluss",
+      "earlierStage": "Phase nach vorn verschieben",
+      "laterStage": "Phase nach hinten verschieben",
+      "blindDebate": "Verdeckte Debatte",
+      "blindPairs": "Paare für verdeckte Debatten",
+      "bullSeat": "Bullische Position",
+      "bearSeat": "Bärische Position",
+      "addPair": "Debattenpaar hinzufügen",
+      "removePair": "Debattenpaar {{number}} entfernen",
+      "pairHint": "Setze zwei noch nicht zugeordnete Rollenschritte in dieselbe Phase, um eine verdeckte Debatte anzulegen.",
+      "reportSections": "Berichtsabschnitte",
+      "sectionTitle": "Titel von Abschnitt {{number}}",
+      "addSection": "Abschnitt hinzufügen",
+      "moveSectionUp": "Abschnitt {{number}} nach oben",
+      "moveSectionDown": "Abschnitt {{number}} nach unten",
+      "removeSection": "Abschnitt {{number}} entfernen",
+      "sectionRequired": "Gib jedem Berichtsabschnitt einen Titel."
+    },
     "leaveDraft": {
       "title": "Diesen Workflow verlassen?",
       "description": "Beim Verlassen gehen ungespeicherte Änderungen verloren.",
@@ -224,7 +247,6 @@
     "addRole": "{{role}} hinzufügen",
     "canvas": "Ablaufdiagramm",
     "autoArrange": "Automatisch anordnen",
-    "moveHint": "Fokussiere einen Schritt und verschiebe ihn mit Umschalt + Pfeiltasten.",
     "disconnected": "Verbinde diese Schritte zwischen Datensammlung und Bericht: {{nodes}}",
     "checking": "Ablauf wird geprüft…",
     "valid": "Der Ablauf kann gespeichert werden.",
@@ -426,7 +448,6 @@
     },
     "searchRoles": "Rollen suchen",
     "noRoles": "Keine passenden Rollen.",
-    "removeSelectedConnection": "Ausgewählte Verbindung entfernen",
     "previewRun": "Research-Desk · Vorschau",
     "viewRun": "Im Research-Desk ansehen"
   },

@@ -1,5 +1,28 @@
 {
   "desk": {
+    "playbook": {
+      "stage": "阶段 {{number}}",
+      "parallel": "并行组",
+      "dragHint": "把角色拖到阶段内可加入同组，拖到阶段之间可新建一列。",
+      "moveToStage": "将步骤移至",
+      "newStage": "在本阶段之后新建",
+      "earlierStage": "将阶段前移",
+      "laterStage": "将阶段后移",
+      "blindDebate": "盲辩",
+      "blindPairs": "盲辩对",
+      "bullSeat": "多方席位",
+      "bearSeat": "空方席位",
+      "addPair": "添加盲辩对",
+      "removePair": "移除第 {{number}} 对盲辩",
+      "pairHint": "将两个尚未配对的角色步骤放在同一阶段，即可设置盲辩。",
+      "reportSections": "报告章节",
+      "sectionTitle": "第 {{number}} 节标题",
+      "addSection": "添加章节",
+      "moveSectionUp": "上移第 {{number}} 节",
+      "moveSectionDown": "下移第 {{number}} 节",
+      "removeSection": "移除第 {{number}} 节",
+      "sectionRequired": "请填写每个报告章节的标题。"
+    },
     "leaveDraft": {
       "title": "要离开此工作流吗？",
       "description": "离开后，未保存的更改将丢失。",
@@ -224,7 +247,6 @@
     "addRole": "加入{{role}}",
     "canvas": "流程画布",
     "autoArrange": "自动整理",
-    "moveHint": "聚焦步骤后，用 Shift + 方向键移动。",
     "disconnected": "请把这些步骤接入取数到报告的路径：{{nodes}}",
     "checking": "正在校验流程…",
     "valid": "流程可保存。",
@@ -426,7 +448,6 @@
     },
     "searchRoles": "搜索角色",
     "noRoles": "没有匹配的角色。",
-    "removeSelectedConnection": "删除选中的连线",
     "previewRun": "研究台 · 预览",
     "viewRun": "在研究台查看"
   },

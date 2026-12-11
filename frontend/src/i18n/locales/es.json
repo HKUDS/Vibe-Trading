@@ -1,5 +1,28 @@
 {
   "desk": {
+    "playbook": {
+      "stage": "Etapa {{number}}",
+      "parallel": "Grupo en paralelo",
+      "dragHint": "Arrastra un rol a una etapa para agruparlo o entre dos etapas para crear otra.",
+      "moveToStage": "Mover paso a",
+      "newStage": "Nueva etapa después de esta",
+      "earlierStage": "Adelantar etapa",
+      "laterStage": "Retrasar etapa",
+      "blindDebate": "Debate a ciegas",
+      "blindPairs": "Parejas de debate a ciegas",
+      "bullSeat": "Puesto alcista",
+      "bearSeat": "Puesto bajista",
+      "addPair": "Añadir pareja de debate",
+      "removePair": "Quitar pareja de debate {{number}}",
+      "pairHint": "Coloca dos pasos de rol sin pareja en la misma etapa para crear un debate a ciegas.",
+      "reportSections": "Secciones del informe",
+      "sectionTitle": "Título de la sección {{number}}",
+      "addSection": "Añadir sección",
+      "moveSectionUp": "Subir sección {{number}}",
+      "moveSectionDown": "Bajar sección {{number}}",
+      "removeSection": "Quitar sección {{number}}",
+      "sectionRequired": "Escribe un título para cada sección del informe."
+    },
     "leaveDraft": {
       "title": "¿Salir de este flujo de trabajo?",
       "description": "Si sales, se perderán los cambios sin guardar.",
@@ -224,7 +247,6 @@
     "addRole": "Añadir {{role}}",
     "canvas": "Lienzo del flujo",
     "autoArrange": "Organizar automáticamente",
-    "moveHint": "Enfoca un paso y muévelo con Mayús + flechas.",
     "disconnected": "Conecta estos pasos entre la recopilación y el informe: {{nodes}}",
     "checking": "Validando flujo…",
     "valid": "El flujo se puede guardar.",
@@ -426,7 +448,6 @@
     },
     "searchRoles": "Buscar roles",
     "noRoles": "No hay roles que coincidan.",
-    "removeSelectedConnection": "Eliminar la conexión seleccionada",
     "previewRun": "Mesa de investigación · Vista previa",
     "viewRun": "Ver en la mesa de investigación"
   },
