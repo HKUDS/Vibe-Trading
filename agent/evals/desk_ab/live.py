@@ -13,7 +13,7 @@ import yaml
 
 from src.agent.tools import BaseTool, ToolRegistry
 from src.config.accessor import get_env_config
-from src.desk.contracts import DEFAULT_BUDGET_PROFILE, EvidenceKind, EvidenceRecord
+from src.desk.contracts import DEFAULT_BUDGET_PROFILE, EvidenceKind, EvidenceRecord, NodeKind
 from src.desk.definitions import load_definition
 from src.desk.ledger import evidence_content_hash
 from src.desk.model_client import ProviderModelClient
@@ -27,11 +27,13 @@ from src.swarm.presets import PRESETS_DIR, build_run_from_preset, resolve_preset
 from src.swarm.runtime import SwarmRuntime, _LAYER_DEADLINE_ERROR, cancel_indexed_run
 from src.swarm.store import SwarmStore
 from src.tools.market_data_tool import MarketDataTool
+from src.tools.sec_filings_tool import SecFilingsTool
+from src.tools.stock_news_tool import StockNewsTool
 from src.tools.symbol_search_tool import SymbolSearchTool
 
 from .judge_pack import JUDGES, _judge_values, _report_binding, build_packets, score_reports
 from .run_arms import BudgetStop, UsageMeter
-from .snapshot import _decimal, _json, _read, _time, _write, tool_result
+from .snapshot import PACK_ACQUISITION, _decimal, _json, _read, _time, _write, tool_result
 
 
 PRICES_PATH = Path(__file__).with_name("prices.yaml")
@@ -148,6 +150,38 @@ class _ReplayTool(BaseTool):
         self.snapshot = snapshot
         cases = [row["arguments"] for row in snapshot["evidence"]["tools"] if row["name"] == self.name]
         self.description = "Replay only these frozen argument objects: " + _json(cases)
+        if snapshot["evidence"].get("acquisition") == PACK_ACQUISITION:
+            if self.name == "get_market_data":
+                prices = snapshot["evidence"]["prices"]
+                windows = {
+                    symbol: {interval: [entry["start_date"], entry["end_date"]] for interval, entry in entries.items()}
+                    for symbol, entries in prices.items()
+                }
+                properties = {key: value for key, value in original.parameters["properties"].items()
+                              if key not in {"run_dir", "export_csv", "max_rows"}}
+                properties["max_rows"] = {
+                    "type": "integer", "description": "Page row cap. Zero uses the full tool message budget.",
+                }
+                properties["offset"] = {
+                    "type": "integer", "description": "Pass _paging.next_offset to continue the same frozen query.",
+                }
+                self.parameters = {**original.parameters, "properties": properties}
+                self.description = (
+                    "Slice frozen OHLCV. Windows by symbol and interval: " + _json(windows)
+                    + ". Read _paging.next_offset to continue. Results are returned inline."
+                )
+            elif self.name == "get_sec_filings":
+                self.description = (
+                    "Replay the frozen SEC index and primary filing text. List by ticker and form, "
+                    "then select accession_number and optionally item. For long filings without item, "
+                    "retained_items lists the sections returned. Continue with paging.next_offset."
+                )
+                self.parameters = {**original.parameters, "properties": {
+                    key: value for key, value in original.parameters["properties"].items()
+                    if key in {"ticker", "form", "limit", "offset", "accession_number", "item"}
+                }}
+            elif self.name == "get_stock_news":
+                self.description = tool_result(snapshot, self.name, {})["error"]
 
     def execute(self, **kwargs):
         # The worker kernel injects its workspace run_dir for all tool requests.
@@ -162,12 +196,31 @@ def _market_tool(policy):
     return MarketDataTool(roots=policy.file_roots)
 
 
+def _research_tools(policy):
+    return (_market_tool(policy), SymbolSearchTool(), SecFilingsTool(), StockNewsTool())
+
+
 def _replay_tools(snapshot, policy):
-    originals = [_market_tool(policy), SymbolSearchTool()]
+    originals = _research_tools(policy)
     named = {item["name"] for item in snapshot["evidence"]["tools"]}
+    if any(entry["rows"] for forms in snapshot["evidence"].get("filings", {}).values() for entry in forms.values()):
+        named.add("get_sec_filings")
+    if snapshot["evidence"].get("acquisition") == PACK_ACQUISITION:
+        named.add("get_stock_news")
     if named - {tool.name for tool in originals}:
         raise ValueError("Snapshot contains an unsupported research tool")
     return {tool.name: _ReplayTool(tool, snapshot) for tool in originals if tool.name in named}
+
+
+def _desk_registries(replay, policy):
+    # Desk admits research by exact built-in class. Only the separate model
+    # registry is used for tool execution in this experiment.
+    capabilities, registry = ToolRegistry(policy=policy), ToolRegistry(policy=policy)
+    for original in _research_tools(policy):
+        if original.name in replay:
+            capabilities.register(original)
+            registry.register(replay[original.name])
+    return capabilities, registry
 
 
 def _grounding(snapshot):
@@ -238,10 +291,29 @@ def _desk_fetch(snapshot, definition):
         )
         facts[key] = replace(record, content_hash=evidence_content_hash(record))
 
+    filings = []
+    for symbol, forms in snapshot["evidence"].get("filings", {}).items():
+        for entry in forms.values():
+            for row in entry["rows"]:
+                stamp = _time(row["available_at"])
+                record = EvidenceRecord(
+                    evidence_id=f"sec:{row['accession_number']}", subject=symbol, kind=EvidenceKind.OBSERVATION,
+                    source="sec_edgar", locator=row["document_url"], field=row["form"], value=row,
+                    observed_at=stamp, available_at=stamp, retrieved_at=_time(entry["retrieved_at"]), content_hash="",
+                    visibility=frozenset(node.node_id for node in definition.nodes if any(
+                        need.tool_name == "get_sec_filings" for need in node.data_requirements
+                    ) or node.kind is NodeKind.REPORT),
+                )
+                filings.append(replace(record, content_hash=evidence_content_hash(record)))
+
     def initial(need, variables, as_of, offered):
         if as_of != _time(snapshot["case"]["cutoff"]):
             raise ValueError("Desk cutoff differs from the snapshot")
-        if need.tool_name != "get_market_data" or need.tool_name not in offered:
+        if need.tool_name not in offered:
+            return ()
+        if need.tool_name == "get_sec_filings":
+            return tuple(filings)
+        if need.tool_name != "get_market_data":
             return ()
         if need.data_surface in _PRICE_SURFACES:
             return tuple(facts.values())
@@ -311,13 +383,7 @@ class LiveExperiment:
             desk_cap = override.tokens if override and override.tokens is not None else DEFAULT_BUDGET_PROFILE.run.tokens
             if desk_cap is None or desk_cap > self.reservations[arm]:
                 raise ValueError("Desk definition token budget is greater than its experiment reservation")
-            # Runner checks the built-in tool identity for capability admission.
-            # The provider client executes against a separate replay-only registry.
-            capabilities = ToolRegistry(policy=self.policy)
-            registry = ToolRegistry(policy=self.policy)
-            if "get_market_data" in replay:
-                capabilities.register(_market_tool(self.policy))
-                registry.register(replay["get_market_data"])
+            capabilities, registry = _desk_registries(replay, self.policy)
             account = _RunAccount(meter, self.reservations[arm], self.identity, self.rates)
             run = run_desk(
                 definition, variables=case["variables"], store=self.store, registry=capabilities,

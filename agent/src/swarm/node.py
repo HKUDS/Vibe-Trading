@@ -68,7 +68,12 @@ class FrozenTools:
 
 def _frozen_registry(registry: ToolRegistry, bindings: FrozenTools) -> ToolRegistry:
     frozen = ToolRegistry(policy=registry.policy)
-    for name in registry.tool_names:
+    names = registry.tool_names
+    if "get_market_data" in names:
+        # Frozen research workers can use the shared SEC text and receive the
+        # experiment's explicit news exclusion from its replay tool.
+        names.extend(name for name in ("get_sec_filings", "get_stock_news") if name in bindings.tools and name not in names)
+    for name in names:
         if name == "write_file":
             # Keep the existing workspace-confined report delivery tool.
             frozen.register(registry.get(name))

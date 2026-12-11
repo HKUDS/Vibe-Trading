@@ -1,4 +1,4 @@
-"""Freeze historical evidence and replay exact tool requests."""
+"""Freeze historical evidence and replay time-bounded tool requests."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ import yaml
 
 TASKS_PATH = Path(__file__).with_name("tasks.yaml")
 ONLINE_ACQUISITION = "public-market-tool"
+PACK_ACQUISITION = "public-market-pack"
 _RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
 
@@ -136,6 +137,74 @@ def _validate(case, evidence):
         calls.add(key)
     if not calls or not required <= {ref for item in evidence["tools"] for ref in item["fact_ids"]}:
         raise ValueError("Frozen tool receipts must cover the required facts")
+    if evidence.get("acquisition") == PACK_ACQUISITION:
+        _validate_pack(case, evidence, cutoff)
+
+
+def _validate_pack(case, evidence, cutoff):
+    from src.tools._sec_filing_text import _PASSAGE_CHARS
+
+    from .pack import _coverage_row, _filing_time, _ohlcv, _pack_requirements
+
+    coverage = evidence["coverage"]
+    if coverage["missing"]:
+        raise ValueError(f"{case['id']}: incomplete pack coverage")
+    requirements, exclusions = _pack_requirements(case, _pack_settings())
+    if coverage["excluded"] != exclusions:
+        raise ValueError(f"{case['id']}: invalid pack exclusions")
+    required_prices = {symbol: set(spec["prices"]) for symbol, spec in requirements.items()}
+    if {symbol: set(entries) for symbol, entries in evidence["prices"].items()} != required_prices:
+        raise ValueError(f"{case['id']}: missing required frozen price series")
+    required_filings = {symbol: spec["primary_filings"] for symbol, spec in requirements.items() if "primary_filings" in spec}
+    if {symbol: set(forms) for symbol, forms in evidence["filings"].items()} != {
+        symbol: set(forms) for symbol, forms in required_filings.items()
+    }:
+        raise ValueError(f"{case['id']}: missing required SEC forms")
+    expected = []
+    for symbol, intervals in evidence["prices"].items():
+        for interval, entry in intervals.items():
+            rows = entry["rows"]
+            stamps = [row["trade_date"] for row in rows]
+            if not stamps or stamps != sorted(set(stamps)):
+                raise ValueError(f"{symbol} {interval}: empty, duplicate or unsorted bars")
+            for row in rows:
+                if (not entry["start_date"] <= row["trade_date"][:10] <= entry["end_date"]
+                        or _time(row["available_at"]) > cutoff):
+                    raise ValueError(f"{symbol} {interval}: bar outside frozen coverage")
+                _ohlcv(row)
+            expected.append(_coverage_row("get_market_data", symbol, interval, rows, "trade_date"))
+    for symbol, forms in evidence["filings"].items():
+        for form, entry in forms.items():
+            rows = entry["rows"]
+            required = required_filings[symbol][form]
+            accessions = {row["accession_number"] for row in rows}
+            documents = entry["documents"]
+            if len(rows) != required["count"] or len(accessions) != len(rows) or set(documents) != accessions:
+                raise ValueError(f"{symbol} {form}: missing required SEC primary documents")
+            for row in rows:
+                stamp = _filing_time(row)
+                if (stamp is None or stamp != _time(row["available_at"]) or stamp > cutoff or row["form"] != form
+                        or not row["document_url"]):
+                    raise ValueError(f"{symbol} {form}: filing outside frozen coverage")
+                document = documents[row["accession_number"]]
+                sections = document["sections"]
+                if (set(sections) - {""} != set(required["items"])
+                        or not re.fullmatch(r"[0-9a-f]{64}", document["html_sha256"])
+                        or any(not passages or any(
+                            not passage["text"].strip() or len(passage["text"]) > _PASSAGE_CHARS
+                            for passage in passages
+                        ) for passages in sections.values())):
+                    raise ValueError(f"{row['accession_number']}: missing or invalid SEC primary text")
+            expected.append(_coverage_row("get_sec_filings", symbol, form, rows, "filing_date"))
+            expected.append(_coverage_row("get_sec_filings", symbol, f"{form} primary text", rows, "filing_date"))
+    for item in evidence["tools"]:
+        if item["name"] == "search_symbol":
+            expected.append({
+                "tool": "search_symbol", "symbol": item["arguments"]["query"], "selection": "identity",
+                "count": 1, "first": item["available_at"], "last": item["available_at"],
+            })
+    if sorted(map(_json, coverage["included"])) != sorted(map(_json, expected)):
+        raise ValueError(f"{case['id']}: coverage inventory differs from frozen rows")
 
 
 def freeze(root: Path, case: dict, fetcher) -> dict:
@@ -183,7 +252,7 @@ def read_snapshot(root: Path, case: dict) -> dict:
 
 
 def tool_result(snapshot: dict, name: str, arguments: dict):
-    """Replay a tool result by exact name and canonical arguments.
+    """Slice a frozen dataset or replay a recorded exact receipt.
 
     Args:
         snapshot: Evidence envelope shared by the arms.
@@ -192,13 +261,27 @@ def tool_result(snapshot: dict, name: str, arguments: dict):
     Returns:
         A detached copy of the frozen tool result.
     Raises:
-        KeyError: If the request was not frozen. The caller must fail closed.
+        KeyError: If the request is outside the pack.
     """
+    evidence = snapshot["evidence"]
+    if evidence.get("acquisition") == PACK_ACQUISITION:
+        from .pack import _price_slice, _sec_slice
+
+        try:
+            if name == "get_market_data":
+                return _price_slice(evidence["prices"], arguments)
+            if name == "get_sec_filings":
+                return _sec_slice(evidence["filings"], arguments)
+            if name == "get_stock_news":
+                reason = next(row["reason"] for row in evidence["coverage"]["excluded"] if row["tool"] == name)
+                return {"ok": False, "status": "error", "error": reason}
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            raise KeyError(f"Outside frozen pack (包外): {exc}") from None
     key = _tool_key(name, arguments)
-    for item in snapshot["evidence"]["tools"]:
+    for item in evidence["tools"]:
         if _tool_key(item["name"], item["arguments"]) == key:
             return json.loads(_json(item["result"]))
-    raise KeyError(f"No frozen receipt for tool {name}")
+    raise KeyError(f"No frozen receipt for tool {name} (包外)")
 
 
 def _public_bars(**arguments):
@@ -319,35 +402,93 @@ def market_evidence(case: dict, fetch=_public_bars) -> dict:
     return {"acquisition": ONLINE_ACQUISITION, "facts": facts, "tools": tools}
 
 
+def _publish_pack(root, cases, collected):
+    root.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=f".{root.name}.", dir=root.parent) as temporary:
+        stage = Path(temporary) / root.name
+        envelopes = [freeze(stage, case, lambda case: collected[case["id"]]) for case in cases]
+        with (root.parent / f".{root.name}.snapshot.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            if not root.exists():
+                stage.rename(root)
+                return envelopes
+            if root.is_symlink() or {item.name for item in root.iterdir()} != {"evidence"}:
+                raise ValueError("Existing run contains state outside its evidence directory")
+            if any(read_snapshot(root, case)["evidence"].get("acquisition") != ONLINE_ACQUISITION for case in cases):
+                raise ValueError("Existing evidence is not the original thin online pack")
+            backup = root.with_name(f"{root.name}.thin_backup")
+            if backup.exists() or backup.is_symlink():
+                raise ValueError("Thin backup already exists")
+            root.rename(backup)
+            try:
+                stage.rename(root)
+            except OSError:
+                backup.rename(root)
+                raise
+    return envelopes
+
+
+def _pack_settings():
+    return yaml.safe_load(TASKS_PATH.read_text(encoding="utf-8"))["pack"]
+
+
+def _online(root, cases):
+    from src.tools.sec_filings_tool import SecFilingsTool, get_primary_document
+
+    from .pack import _collect, _primary_text
+
+    settings = _pack_settings()
+    sec = SecFilingsTool()
+
+    @cache
+    def fetch_bars(arguments):
+        return _public_bars(**json.loads(arguments))
+
+    @cache
+    def fetch_filings(arguments):
+        return json.loads(sec.execute(**json.loads(arguments)))
+
+    @cache
+    def fetch_document(url, accession, items):
+        return _primary_text(
+            {"accession_number": accession, "document_url": url}, items, get_primary_document,
+        )
+
+    collected = {}
+    for case in cases:
+        bundle = _collect(
+            case, settings, lambda **args: fetch_bars(_json(args)), lambda **args: fetch_filings(_json(args)),
+            lambda row, items: fetch_document(row["document_url"], row["accession_number"], tuple(items)),
+        )
+        print(_json({"case": case["id"], **bundle["coverage"]}), flush=True)
+        collected[case["id"]] = bundle
+    if incomplete := [key for key, bundle in collected.items() if bundle["coverage"]["missing"]]:
+        raise ValueError(f"incomplete evidence for {', '.join(incomplete)}")
+    return _publish_pack(root, cases, collected)
+
+
 def main() -> None:
     """Freeze cases from an export or the explicitly enabled public reader."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_id")
     acquisition = parser.add_mutually_exclusive_group(required=True)
     acquisition.add_argument("--source", type=Path, help="Local facts and tools export keyed by case ID")
-    acquisition.add_argument("--online", action="store_true", help="Fetch the locked dates with the public market tool")
+    acquisition.add_argument("--online", action="store_true", help="Collect full PIT coverage using public research tools")
     args = parser.parse_args()
     cases, _ = load_plan()
     root = run_path(args.run_id)
-    @cache
-    def fetch(arguments):
-        return _public_bars(**json.loads(arguments))
-
-    if args.online:
-        def collect(case):
-            return market_evidence(case, lambda **arguments: fetch(_json(arguments)))
-    else:
-        source = _read(args.source)
-
-        def collect(case):
-            return {key: value for key, value in source[case["id"]].items() if key != "acquisition"}
-
     try:
-        for case in cases:
-            envelope = freeze(root, case, collect)
-            if args.online and envelope["evidence"].get("acquisition") != ONLINE_ACQUISITION:
-                raise ValueError(f"{case['id']} already has a local export; use a fresh experiment ID")
-            print(case["id"], envelope["sha256"])
+        if args.online:
+            envelopes = _online(root, cases)
+        else:
+            source = _read(args.source)
+
+            def collect(case):
+                return {key: value for key, value in source[case["id"]].items() if key != "acquisition"}
+
+            envelopes = [freeze(root, case, collect) for case in cases]
+        for envelope in envelopes:
+            print(envelope["case"]["id"], envelope["sha256"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.exit(2, f"STOP: snapshot coverage failed: {exc}\n")
 

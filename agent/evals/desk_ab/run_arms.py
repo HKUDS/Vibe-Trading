@@ -12,7 +12,7 @@ import yaml
 
 from .recompute import report_instruction
 from .snapshot import (
-    ONLINE_ACQUISITION, TASKS_PATH, _decimal, _digest, _json, _read, _write, load_plan, read_snapshot, run_path,
+    PACK_ACQUISITION, TASKS_PATH, _decimal, _digest, _json, _read, _write, load_plan, read_snapshot, run_path,
 )
 
 
@@ -280,13 +280,14 @@ def _live_plan(cases, limits):
 
 
 def _confirmed(root, cases, limits, wave, reservations):
-    from .live import LiveExperiment
-
     # Never start an arm until coverage for both dates and every case is verified.
     for case in cases:
         snapshot = read_snapshot(root, case)
-        if snapshot["evidence"].get("acquisition") != ONLINE_ACQUISITION:
-            raise ValueError(f"{case['id']} requires public-market coverage from snapshot --online")
+        if snapshot["evidence"].get("acquisition") != PACK_ACQUISITION:
+            raise ValueError(f"{case['id']} requires public-market coverage from the expanded snapshot --online")
+
+    from .live import LiveExperiment
+
     live = LiveExperiment(root, reservations)
     caps = {str(number): limit for number, limit in limits.items()}
     with (root / "run.lock").open("a") as lock:

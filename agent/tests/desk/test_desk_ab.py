@@ -507,3 +507,266 @@ def test_real_entrypoints_send_the_same_first_question_bytes(tmp_path, monkeypat
     assert [row["job"] for row in state["usage"][-2:]] == list(JUDGES)
     assert [row["tokens"] for row in state["usage"][-2:]] == [50, 50]
     assert (tmp_path / "judge_scores.json").is_file()
+
+
+@pytest.fixture
+def expanded_crypto(tmp_path):
+    """Collect one full UTC crypto pack using the repository's frozen schema."""
+    import yaml
+
+    from evals.desk_ab.pack import _collect
+    from evals.desk_ab.snapshot import TASKS_PATH
+
+    case = next(case for case in load_plan()[0] if case["family"] == "crypto_research")
+    settings = yaml.safe_load(TASKS_PATH.read_text())["pack"]
+
+    def hourly(**args):
+        assert args["interval"] == "1H" and args["source"] == "okx"
+        symbol, = args["codes"]
+        first = datetime.fromisoformat(args["start_date"])
+        last = datetime.fromisoformat(args["end_date"])
+        hours = ((last - first).days + 1) * 24
+        return {
+            symbol: [
+                {"trade_date": (first + timedelta(hours=index)).isoformat(),
+                 "open": 100, "high": 150, "low": 90, "close": 100 + index % 24, "volume": 2}
+                for index in range(hours)
+            ],
+            "_provenance": {symbol: {"source": "okx", "adjustment": "na"}},
+        }
+
+    evidence = _collect(
+        case, settings, hourly, lambda **args: pytest.fail("Unexpected SEC index call"),
+        lambda *args: pytest.fail("Unexpected SEC document call"),
+    )
+    envelope = freeze(tmp_path, case, lambda _: evidence)
+    return case, envelope
+
+
+def test_full_price_pack_clips_and_pages_same_bytes_in_both_arm_registries(expanded_crypto, monkeypatch):
+    from evals.desk_ab.live import _desk_registries, _replay_tools
+    from src.config.accessor import get_env_config
+    from src.product.tool_policy import ToolPolicy
+    from src.swarm.node import FrozenTools, _frozen_registry
+    from src.tools.market_data_tool import MarketDataTool
+
+    case, envelope = expanded_crypto
+    policy = ToolPolicy.from_config(get_env_config())
+    replay = _replay_tools(envelope, policy)
+    capabilities, desk = _desk_registries(replay, policy)
+    classic = _frozen_registry(capabilities, FrozenTools(replay, {}, "common input"))
+    monkeypatch.setattr(MarketDataTool, "execute", lambda *a, **kw: pytest.fail("live bars must never execute"))
+    assert len(envelope["evidence"]["prices"]["BTC-USDT"]["1D"]["rows"]) == 365
+    assert len(envelope["evidence"]["prices"]["BTC-USDT"]["1H"]["rows"]) == 720
+
+    args = {"codes": ["BTC-USDT"], "start_date": case["day"], "end_date": "2027-01-01",
+            "interval": "1h", "adjustment": "raw", "max_rows": 5}
+    frozen_bytes = classic.execute("get_market_data", args).encode("utf-8")
+    assert frozen_bytes == desk.execute("get_market_data", args).encode("utf-8")
+    page = json.loads(frozen_bytes)
+    assert page["_coverage"]["BTC-USDT"]["end_date"] == case["day"]
+    assert page["_paging"]["total"] == 24
+    assert len(page["BTC-USDT"]) == 5
+    following = tool_result(envelope, "get_market_data", {**args, "offset": page["_paging"]["next_offset"]})
+    assert following["BTC-USDT"][0]["trade_date"] == case["day"] + "T05:00:00+00:00"
+
+    daily = tool_result(envelope, "get_market_data", {**args, "interval": "1D"})
+    bar, = daily["BTC-USDT"]
+    assert (bar["open"], bar["high"], bar["low"], bar["close"], bar["volume"]) == ("100", "150", "90", "123", "48")
+    assert datetime.fromisoformat(bar["available_at"]) == datetime.fromisoformat(case["cutoff"])
+
+
+@pytest.mark.parametrize("outside", [
+    {"codes": ["SOL-USDT"]}, {"codes": ["BTC-USDT", "SOL-USDT"]}, {"interval": "5m"},
+    {"start_date": "2025-01-01", "end_date": "2025-01-02"},
+    {"start_date": "2026-12-01", "end_date": "2026-12-02"},
+    {"source": "ccxt"}, {"export_csv": True},
+])
+def test_full_pack_rejects_outside_requests(expanded_crypto, outside):
+    case, envelope = expanded_crypto
+    args = {"codes": ["BTC-USDT"], "start_date": case["previous"], "end_date": case["day"], **outside}
+    with pytest.raises(KeyError, match="包外"):
+        tool_result(envelope, "get_market_data", args)
+
+
+def test_filings_filter_publication_before_limit_and_slice_the_frozen_index():
+    from evals.desk_ab.pack import _index
+    from evals.desk_ab.snapshot import PACK_ACQUISITION
+
+    def filing(number, stamp, **extra):
+        return {"filing_date": stamp, "accession_number": str(number), "form": "10-Q",
+                "document_url": "https://example.invalid/filing", **extra}
+
+    pages = [
+        [filing(4, "2026-10-12"), filing(3, None),
+         filing(2, "2026-10-06", accepted_at="2026-10-07T02:00:00Z")],
+        [filing(1, "2026-08-01"), filing(0, "2026-04-01")],
+    ]
+    offsets = []
+
+    def read(**args):
+        page = args["offset"]
+        offsets.append(page)
+        return {"ok": True, "source": "sec_edgar", "data": {
+            "ticker": args["ticker"], "cik": "1", "filings": pages[page],
+        }, "paging": {"next_offset": 1 if page == 0 else None}}
+
+    entry = _index("AAPL.US", "10-Q", 2, datetime.fromisoformat("2026-10-07T00:00:00Z"), read)
+    assert offsets == [0, 1]
+    assert [row["accession_number"] for row in entry["rows"]] == ["1", "0"]
+    envelope = {"evidence": {"acquisition": PACK_ACQUISITION, "filings": {"AAPL.US": {"10-Q": entry}}}}
+    args = {"ticker": "aapl", "form": "10-q", "offset": 1, "limit": 1}
+    result = tool_result(envelope, "get_sec_filings", args)
+    assert result["data"]["filings"][0]["accession_number"] == "0"
+    assert result["paging"]["total"] == 2
+    with pytest.raises(KeyError, match="包外"):
+        tool_result(envelope, "get_sec_filings", {**args, "ticker": "SPY"})
+
+
+@pytest.fixture
+def expanded_equity():
+    """Collect an equity pack with an ETF benchmark and SEC primary text."""
+    from evals.desk_ab.pack import _collect, _primary_text
+    from evals.desk_ab.snapshot import _pack_settings
+    from src.data_gateway.calendars import schedule
+
+    case = load_plan()[0][0]
+    filings = {
+        "10-Q": ["2026-10-08", "2026-07-31", "2026-05-01", "2026-01-30", "2025-08-01"],
+        "10-K": ["2026-10-09", "2025-10-31"],
+    }
+
+    def daily(codes, source, interval, start_date, end_date, **kwargs):
+        assert source == "sina" and interval == "1D" and kwargs["adjustment"] == "raw"
+        symbol, = codes
+        return {
+            symbol: [
+                {"trade_date": day, "open": 100, "high": 110, "low": 90, "close": 105, "volume": 2}
+                for day in schedule("us_equity", start_date, end_date)[2].index.strftime("%Y-%m-%d")
+            ],
+            "_provenance": {symbol: {"source": "sina", "adjustment": "raw", "quote_currency": "USD"}},
+        }
+
+    def index(ticker, form, offset):
+        assert ticker == "AAPL" and offset == 0
+        return {
+            "ok": True, "source": "sec_edgar", "paging": {"next_offset": None},
+            "data": {"ticker": ticker, "cik": "0000320193", "filings": [
+                {"form": form, "filing_date": day, "accession_number": f"0000320193-26-0000{number:02}",
+                 "document_url": f"https://example.invalid/{day}.htm"}
+                for number, day in enumerate(filings[form], start=1 if form == "10-Q" else 11)
+            ]},
+        }
+
+    def collect(read_html):
+        return _collect(
+            case, _pack_settings(), daily, index,
+            lambda row, items: _primary_text(row, items, lambda url: read_html(row, items)),
+        )
+
+    return case, collect
+
+
+def _sample_filing(row, items):
+    assert row["filing_date"] < "2026-10-07"
+    return "".join(
+        f"<h2>Item {item}. Primary disclosure</h2>"
+        + "".join(f"<p>Item {item} passage number {number}.</p>" for number in range(6))
+        for item in (*items, "9")
+    )
+
+
+def test_equity_documents_and_news_replay_same_bytes_without_live_tools(expanded_equity, tmp_path, monkeypatch):
+    """Replay the same scoped passages and news denial from both registries."""
+    from evals.desk_ab.live import _desk_registries, _replay_tools
+    from src.config.accessor import get_env_config
+    from src.config.limits import TOOL_RESULT_LIMIT
+    from src.product.tool_policy import ToolPolicy
+    from src.swarm.node import FrozenTools, _frozen_registry
+    from src.tools.sec_filings_tool import SecFilingsTool
+    from src.tools.stock_news_tool import StockNewsTool
+
+    case, collect = expanded_equity
+    evidence = collect(_sample_filing)
+    envelope = freeze(tmp_path, case, lambda _: evidence)
+    assert set(evidence["prices"]) == {"AAPL.US", "SPY.US"}
+    assert set(evidence["filings"]) == {"AAPL.US"}
+    assert evidence["coverage"]["missing"] == []
+    assert "get_financial_statements" in {row["tool"] for row in evidence["coverage"]["excluded"]}
+
+    policy = ToolPolicy.from_config(get_env_config())
+    replay = _replay_tools(envelope, policy)
+    capabilities, desk = _desk_registries(replay, policy)
+    classic = _frozen_registry(capabilities, FrozenTools(replay, {}, "same question"))
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("A live research tool reached execution")
+
+    monkeypatch.setattr(SecFilingsTool, "execute", forbidden)
+    monkeypatch.setattr(StockNewsTool, "execute", forbidden)
+
+    def both(name, args):
+        result = classic.execute(name, args)
+        assert result.encode() == desk.execute(name, args).encode()
+        assert len(result) <= TOOL_RESULT_LIMIT
+        return json.loads(result)
+
+    index = both("get_sec_filings", {"ticker": "aapl", "form": "10-k"})
+    row, = index["data"]["filings"]
+    assert row["filing_date"] == "2025-10-31"
+    args = {"ticker": "AAPL.US", "accession_number": row["accession_number"]}
+    unscoped = both("get_sec_filings", args)
+    assert unscoped["data"]["retained_items"] == ["7", "8"]
+    assert unscoped["paging"]["total"] == 12
+    assert unscoped["paging"]["returned"] == 4
+    page = both("get_sec_filings", {**args, "item": "Item 8", "offset": 3, "limit": 2})
+    assert page["data"]["filing"]["document_url"] == row["document_url"]
+    assert [passage["text"] for passage in page["data"]["excerpts"]] == [
+        "Item 8 passage number 3.", "Item 8 passage number 4.",
+    ]
+    assert page["paging"]["next_offset"] == 5
+    with pytest.raises(KeyError, match="包外"):
+        tool_result(envelope, "get_sec_filings", {**args, "item": "9"})
+    with pytest.raises(KeyError, match="包外"):
+        tool_result(envelope, "get_sec_filings", {**args, "accession_number": "0000320193-26-000011"})
+    news = both("get_stock_news", {"code": "AAPL.US"})
+    assert news == {"ok": False, "status": "error", "error": "本实验不提供新闻（无可证明的历史窗口）"}
+
+
+def test_equity_pack_refuses_unreadable_or_omitted_primary_text(expanded_equity, tmp_path):
+    """Fail publication even when the affected filing's index row is present."""
+    case, collect = expanded_equity
+
+    def missing_statements(row, items):
+        return "<p>Index points to an unreadable primary document.</p>" if row["form"] == "10-K" else _sample_filing(row, items)
+
+    incomplete = collect(missing_statements)
+    notice, = incomplete["coverage"]["missing"]
+    assert notice["selection"] == "10-K primary text"
+    assert "Could not locate Item 7" in notice["reason"]
+    assert len(incomplete["filings"]["AAPL.US"]["10-K"]["rows"]) == 1
+    with pytest.raises(ValueError, match="incomplete pack coverage"):
+        freeze(tmp_path / "incomplete", case, lambda _: incomplete)
+    incomplete["coverage"]["missing"].clear()
+    with pytest.raises(ValueError, match="missing required SEC primary documents"):
+        freeze(tmp_path / "incomplete", case, lambda _: incomplete)
+
+
+def test_failed_replacement_keeps_original_then_verified_pack_backs_it_up(expanded_crypto, tmp_path):
+    from copy import deepcopy
+
+    from evals.desk_ab.snapshot import ONLINE_ACQUISITION, _publish_pack
+
+    case, expanded = expanded_crypto
+    thin = tmp_path / "ab-20261211"
+    backup = thin.with_name("ab-20261211.thin_backup")
+    original = freeze(thin, case, lambda case: {**_fixture_evidence(case), "acquisition": ONLINE_ACQUISITION})
+    staged = {case["id"]: deepcopy(expanded["evidence"])}
+    staged[case["id"]]["coverage"]["missing"].append({"reason": "required observations missing"})
+    with pytest.raises(ValueError, match="incomplete pack coverage"):
+        _publish_pack(thin, [case], staged)
+    assert not backup.exists()
+    assert read_snapshot(thin, case) == original
+    _publish_pack(thin, [case], {case["id"]: expanded["evidence"]})
+    assert read_snapshot(backup, case) == original
+    assert read_snapshot(thin, case) == expanded

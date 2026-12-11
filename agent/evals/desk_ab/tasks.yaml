@@ -44,3 +44,32 @@ tasks:
       btc_close: {unit: USDT, operation: value, facts: [BTC-USDT.close], tolerance: "0.005"}
       eth_close: {unit: USDT, operation: value, facts: [ETH-USDT.close], tolerance: "0.005"}
       btc_vs_eth: {unit: pp, operation: relative_return, facts: [BTC-USDT.close, BTC-USDT.prior_close, ETH-USDT.close, ETH-USDT.prior_close], tolerance: "0.005"}
+pack:
+  benchmarks: {us_equity: SPY.US, crypto: BTC-USDT}
+  symbol_types:
+    AAPL.US: equity
+    SPY.US: benchmark_etf
+    BTC-USDT: crypto
+    ETH-USDT: crypto
+  requirements:
+    equity:
+      prices: [1D]
+      primary_filings:
+        "10-Q": {count: 4, items: ["1", "2"]}
+        "10-K": {count: 1, items: ["7", "8"]}
+    benchmark_etf:
+      prices: [1D]
+    crypto:
+      prices: [1D, 1H]
+  crypto_hour_days: 30
+  crypto_chunk_days: 37
+  news_exclusion: 本实验不提供新闻（无可证明的历史窗口）
+  us_equity:
+    excluded:
+      get_financial_statements: SEC tool merges later comparative values and has no as-of input.
+      get_fundamentals: Current snapshot without filing-level availability.
+      get_stock_profile: Current snapshot without historical versions.
+  crypto:
+    excluded:
+      funding_rate: No timestamped funding event history from the frozen OKX spot tools.
+      open_interest: No historical open interest tool for the frozen instruments.
