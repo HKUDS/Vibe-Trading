@@ -36,21 +36,24 @@ _RATE_SCALES = {
 _PRICE_FIELDS = frozenset({"open", "high", "low", "close"})
 _SPACE = r"[^\S\n]"
 _SCALE = "|".join(re.escape(key) for key in sorted(_MAGNITUDES, key=len, reverse=True))
+_DISPLAY_UNIT = rf"[%％]|bps?\b|basis points?\b|基点|美元|港元|人民币|[元円원]|{_MONEY}"
 _REPORT_NUMBER = re.compile(
     rf"(?<![A-Za-z0-9_.])(?P<opening>[(（])?(?P<leading>[+−-])?"
     rf"(?:(?P<currency>{_MONEY}){_SPACE}*(?P<trailing>[+−-])?)?"
     r"(?P<number>(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)"
     rf"(?:{_SPACE}*(?P<scale>{_SCALE})(?![A-Za-z]))?"
-    rf"(?:{_SPACE}*(?P<unit>[%％]|bps?\b|basis points?\b|基点|美元|港元|人民币|[元円원]|{_MONEY}))?"
+    rf"(?:{_SPACE}*(?P<unit>{_DISPLAY_UNIT}))?"
     r"(?P<closing>[)）])?(?![\d])",
     re.IGNORECASE,
 )
 _CALENDAR = re.compile(
     r"(?<![A-Za-z0-9_.$€£¥￥+−-])(?:"
     r"(?P<year>\d{4})(?P<sep>[-/.])(?P<month>\d{1,2})(?P=sep)(?P<day>\d{1,2})"
-    r"(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-][0-2]\d:[0-5]\d)?)?"
+    r"(?:(?:T|[^\S\n])(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?"
+    r"(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?(?!:|[+-]\d))?"
     r"|(?P<short_month>0[1-9]|1[0-2])-(?P<short_day>0[1-9]|[12]\d|3[01])"
-    r")(?!\d|\.\d|[^\S\n]*[%％])"
+    rf")(?!\d|\.\d|{_SPACE}*(?:{_DISPLAY_UNIT}|(?:{_SCALE})(?![A-Za-z])))",
+    re.IGNORECASE,
 )
 _LOCAL_DATE = re.compile(r"(?<![\d$€£¥￥+−-])(\d{4})年(?:(\d{1,2})月(?:(\d{1,2})[日号])?)?")
 _DATE_CONTEXT = re.compile(r"(?:\b(?:in|during|since|until|from|through|as of|year|date)|\ufffc)[^\S\n]+$", re.I)

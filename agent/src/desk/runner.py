@@ -80,10 +80,13 @@ from .figures import (
     _observed_date, _subject_name,
 )
 from .ledger import FileEvidenceLedger, _atomic_write_json, _computation_binding, _digest, _json_value, _trim_record, evidence_content_hash
-from .model_client import _RESEARCH_WORKSPACE_ARGS, _execute_desk_tool, _report_language, ProviderModelClient
+from .model_client import (
+    _RESEARCH_WORKSPACE_ARGS, _correction_allowance, _error_detail, _execute_desk_tool, _report_language,
+    ProviderModelClient,
+)
 from .nodes import (
     COMPUTE_TOOLS, _RESEARCH_MODULES, CitedSegment, CitedText, ModelClient, ModelRequest, ModelResponse, ToolRefetchRequest,
-    _IncompleteOutputs, _prompt_record, build_prompt, model_tools, research_tools,
+    _IncompleteOutputs, _ModelAdapterError, _prompt_record, build_prompt, model_tools, research_tools,
 )
 from .refetch import (
     DEFAULT_REFETCH_LIMITS, _FROZEN_SCOPED_TOOLS, _SCOPED_TOOLS, _replay_available_at, _scoped_arguments, _scoped_payload,
@@ -873,6 +876,8 @@ class _Execution:
             step = _Step(gaps=[NodeGap(reason=str(exc) or "Research budget exhausted")], budget_exhausted=True)
         except TimeoutError:
             step = _Step(gaps=[NodeGap(reason="Node reached its deadline")], budget_exhausted=True)
+        except _ModelAdapterError as exc:
+            step = _Step(gaps=[NodeGap(reason=str(exc))])
         except (LookupError, PermissionError, ValueError) as exc:
             _LOG.warning("Invalid Desk inputs or result for node %s: %s", node.node_id, redact_text(exc)[:200])
             step = _Step(gaps=[NodeGap(reason="Could not validate node inputs or output")])
@@ -1265,6 +1270,7 @@ class _Execution:
                 self.collection_notes.pop(route, None)
             return json.dumps(summary, ensure_ascii=False)
 
+        planner_error = None
         if offered:
             prompt = json.dumps({
                 "variables": dict(self.variables), "as_of": self.as_of, "needs": rows,
@@ -1279,12 +1285,14 @@ class _Execution:
                 ), deadline)
             except (_BudgetExhausted, TimeoutError):
                 budget_exhausted = True
-            except ValueError:
-                _LOG.warning("Desk collection planner did not complete for run %s", self.state.id)
+            except _ModelAdapterError as exc:
+                planner_error = str(exc)
 
         self._check_cancel()
         snapshot = self.ledger.publish(tuple(records), parent_snapshot_id=None)
         gaps = []
+        if planner_error is not None:
+            gaps.append(NodeGap(reason=planner_error))
         if budget_exhausted:
             gaps.append(NodeGap(reason="Collection reached its node budget"))
         for need in node.data_requirements:
@@ -1393,6 +1401,7 @@ class _Execution:
 
     def _request(
         self, node, projection, inputs, *, side=None, round_number=None, opponent_claims=(), gaps=(), refusals=(),
+        refetch_continuation=False,
     ) -> ModelRequest:
         card = self.cards[node.node_id]
         seat = next((seat for seat in node.parameters.seats if seat.side is side), None)
@@ -1420,7 +1429,7 @@ class _Execution:
                     "Put any note about missing backtests, Sharpe, or drawdown on its own line with no numbers. "
                     "For observed business growth, use the specific underlying metric, such as annual revenue growth."
                 )
-        if self.refetch_fetch is None and (side is None or round_number == 1):
+        if self.refetch_fetch is None and not refetch_continuation and (side is None or round_number == 1):
             domain = self._research_domain(node.node_id)
             scoped_tools = _FROZEN_SCOPED_TOOLS if self.frozen_refetch else _SCOPED_TOOLS
             needs = [
@@ -1475,10 +1484,13 @@ class _Execution:
             node=node, projection=projection, inputs=MappingProxyType(inputs.copy()),
             tools=tools, side=side, round_number=round_number, opponent_claims=opponent_claims,
             language=self.language, historical=historical, prompt=prompt_for(live_bytes),
+            refetch_continuation=refetch_continuation,
         )
-        if not self.frozen_collection or not isinstance(self.client, ProviderModelClient):
+        if not isinstance(self.client, ProviderModelClient):
             return request
         call_budget = self.call_budgets.get(_budget_shape(request))
+        if not self.frozen_collection and not (call_budget and node.kind in {NodeKind.DEBATE, NodeKind.REVIEW}):
+            return request
         limit = self.profile.debate_turn if side is not None else self._limit(node)
         if call_budget is not None:
             input_bytes = call_budget.input_bytes
@@ -1486,6 +1498,8 @@ class _Execution:
             input_bytes = limit.tokens - self.client._output_limit(max(1, limit.tokens // 4))
         else:
             return request
+        if side is None or (call_budget and call_budget.speech_requests > 1):
+            input_bytes = max(0, input_bytes - _correction_allowance(side is not None))
         if self.client._input_estimate(request) > input_bytes:
             # Only preview the ledger pages that fit the existing input gate.
             # Serialized JSON changes byte counts, so measure the final request.
@@ -1592,6 +1606,8 @@ class _Execution:
             pinned = request
 
             def validate_result(response: ModelResponse) -> None:
+                if pinned.refetch_continuation and response.refetch is not None:
+                    raise ValueError("Refetch continuation already used. Omit refetch and fill every output port.")
                 if node.kind is NodeKind.REPORT:
                     report = response.outputs.get("report_md")
                     if report is None:
@@ -1720,8 +1736,13 @@ class _Execution:
         except (_Cancelled, _BudgetExhausted, TimeoutError):
             raise
         except Exception as exc:
-            _LOG.warning("Desk model adapter failed for %s (%s)", node.node_id, redact_text(type(exc).__name__))
-            raise ValueError("model adapter failed") from None
+            snapshot = self.client.snapshot if isinstance(self.client, ProviderModelClient) else None
+            detail = _error_detail(exc, snapshot.api_key, snapshot.auth_token) if snapshot else _error_detail(exc)
+            reason = f"Model adapter failed ({redact_text(type(exc).__name__)})"
+            if detail:
+                reason += f": {detail}"
+            _LOG.warning("Desk %s: %s", node.node_id, reason)
+            raise _ModelAdapterError(reason) from None
 
     def _projection(self, node: DeskNode) -> EvidenceProjection:
         return self.ledger.project(self.ledger.get_snapshot().snapshot_id, node_id=node.node_id)
@@ -1812,7 +1833,9 @@ class _Execution:
                 step.snapshot_id = projection.snapshot_id
                 issued.clear()
                 response = self._model(
-                    self._request(node, projection, inputs, refusals=refusals), deadline, issued=issued,
+                    self._request(
+                        node, projection, inputs, refusals=refusals, refetch_continuation=True,
+                    ), deadline, issued=issued,
                 )
                 if issued:
                     projection = issued[-1]
@@ -1866,7 +1889,7 @@ class _Execution:
             )
             speech = self._model(request, deadline).speech
             if speech is None:
-                raise ValueError("Missing speech")
+                raise _ModelAdapterError("Missing speech")
             try:
                 claims = _claims(speech.claims, projection)
                 for rebuttal in speech.rebuttals:
@@ -1877,10 +1900,9 @@ class _Execution:
                         text=rebuttal.text, evidence_ids=rebuttal.evidence_ids, role=rebuttal.role,
                     ),)), projection)
             except ValueError as exc:
-                _LOG.info(
-                    "Desk %s %s round %s validation failed: %s", node.node_id, side, round_number, redact_text(exc),
-                )
-                raise
+                detail = _error_detail(exc)
+                _LOG.info("Desk %s %s round %s validation failed: %s", node.node_id, side, round_number, detail)
+                raise _ModelAdapterError(detail) from None
             return replace(
                 speech, claims=claims,
                 rebuttals=tuple(replace(reply, text=redact_text(reply.text)) for reply in speech.rebuttals),
@@ -1978,6 +2000,8 @@ class _Execution:
             synthesis = _checked(response.outputs["report_md"], projection)
         except (_BudgetExhausted, TimeoutError):
             gaps.append((node.node_id, NodeGap(reason="Report synthesis budget exhausted")))
+        except _ModelAdapterError as exc:
+            gaps.append((node.node_id, NodeGap(reason=str(exc))))
         except (KeyError, ValueError) as exc:
             _LOG.info("Desk report synthesis rejected (%s): %s", type(exc).__name__, redact_text(exc))
             gaps.append((node.node_id, NodeGap(reason="Report synthesis was unavailable")))

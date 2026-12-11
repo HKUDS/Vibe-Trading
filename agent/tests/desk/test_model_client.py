@@ -23,7 +23,7 @@ from src.desk.contracts import (
 from src.desk.definitions import compile_definition, load_definition
 from src.desk.ledger import FileEvidenceLedger, evidence_content_hash
 from src.desk.model_client import ProviderModelClient
-from src.desk.nodes import ModelRequest
+from src.desk.nodes import CitedText, ModelRequest
 from src.desk.refetch import DEFAULT_REFETCH_LIMITS
 from src.desk.runner import run_desk
 from src.providers.session_context import bind_llm_session_id, current_llm_session_id, reset_llm_session_id
@@ -534,6 +534,40 @@ def test_undeclared_variables_are_rejected_before_creating_run(isolated, registr
     assert isolated.list_runs() == []
 
 
+def test_model_failure_diagnostic_survives_redaction(isolated, registry, mocked_transport, caplog):
+    """Persist the useful failure message while scrubbing credentials before truncation."""
+    install, _ = mocked_transport
+    credential = "synthetic-desk-error-credential"
+    tail = "outside-diagnostic-limit"
+
+    def handler(req):
+        prompt = json.loads(req.content)["messages"][1]["content"]
+        if "market_transmission (" in prompt:
+            raise ValueError(f"Malformed provider reply. Bearer {credential} / {client.snapshot.api_key} {'x' * 230} {tail}")
+        return _completion(output="report_md")
+
+    client = install(handler)
+    run = run_desk(
+        _definition(None), variables={}, store=isolated, registry=registry, initial_fetch=_initial,
+        refetch_fetch=lambda *_: (), model_client=client,
+    )
+    task = next(task for task in run.tasks if task.id == "macro")
+    assert task.status is TaskStatus.failed
+    assert "Malformed provider reply. Bearer [redacted]" in task.error
+    assert "Malformed provider reply. Bearer [redacted]" in caplog.text
+    assert all(secret not in caplog.text for secret in (credential, client.snapshot.api_key, tail))
+    events = isolated.read_events(run.id)
+    assert any(
+        event.type == "task_failed" and event.task_id == task.id and event.data["error"] == task.error
+        for event in events
+    )
+    assert len(task.error.partition(": ")[2]) <= model_client_module._ERROR_DETAIL_LIMIT
+    for path in isolated.run_dir(run.id).rglob("*"):
+        if path.is_file():
+            data = path.read_bytes()
+            assert all(secret.encode() not in data for secret in (credential, client.snapshot.api_key, tail)), path.name
+
+
 def test_collection_provider_request_stays_bounded_across_rounds(isolated, registry, mocked_transport, monkeypatch):
     """Send progress for one need across many requests, retaining the full rows on disk."""
     install, _ = mocked_transport
@@ -810,6 +844,69 @@ def test_calibrated_review_rejects_tenfold_input_before_provider(review_request)
 
     assert wire_limits == []
     assert execution.pool.summary().total.reserved == Allocation()
+
+
+@pytest.mark.parametrize("opening", [False, True], ids=["review", "debate"])
+def test_live_preview_fits_with_cited_records_first(review_request, opening):
+    """Keep the oldest cited record when large uncited SEC previews fill the allowance."""
+    execution, request, _, _ = review_request()
+    node = execution.nodes["bull_bear_debate"] if opening else request.node
+    shape = "debate_opening" if opening else "review"
+    records = tuple(
+        replace(
+            _records((f"fetch:{index}", "DEMO", "issuer.sec_filings", {"text": "x" * 4_000}, None), {node.node_id})[0],
+            locator="tool:get_sec_filings", retrieved_at=execution.as_of + timedelta(seconds=index),
+        )
+        for index in range(190)
+    )
+    projection = replace(request.projection, records=records)
+    inputs = {"snapshot": (CitedText(text="Old filing.", evidence_ids=(records[0].evidence_id,)),)}
+    request = execution._request(
+        node, projection, inputs, side=DebateSide.BULL if opening else None, round_number=1 if opening else None,
+    )
+
+    evidence = json.loads(request.prompt.split("## Evidence\n", 1)[1].split("\n\n## Output ports", 1)[0])["records"]
+    assert evidence[0]["evidence_id"] == records[0].evidence_id and "value" in evidence[0]
+    assert 1 < len(evidence) < len(records)
+    assert request.projection.records == records
+    assert execution.client._input_estimate(request) + model_client_module._correction_allowance(opening) <= (
+        execution.call_budgets[shape].input_bytes
+    )
+
+
+def test_review_continuation_fulfills_ports_without_second_refetch(review_request, mocked_transport, monkeypatch):
+    """A repeated request accompanying valid outputs cannot acquire another ticket."""
+    execution, request, _, output = review_request()
+    install, _ = mocked_transport
+    calls, tickets = [], []
+    refetch = {
+        "need_id": "security.price_history", "port": "snapshot", "reason": "Confirm the data",
+        "selector": {"subjects": ["DEMO"], "fields": ["close"], "limit": 1},
+    }
+
+    def handler(req):
+        system, user = json.loads(req.content)["messages"]
+        calls.append(system["content"])
+        if len(calls) == 1:
+            assert "Refetch routes" in user["content"]
+            return _completion(content={"refetch": refetch})
+        assert "Omit refetch and fill every output port" in system["content"]
+        assert "Refetch routes" not in user["content"]
+        return _completion(content={**output, "refetch": refetch})
+
+    def fetch(node, refetch_request, projection, deadline, *, refusals):
+        tickets.append(refetch_request.need_id)
+        return replace(projection, snapshot_id="refetched"), None
+
+    install(handler, max_tokens=None)
+    monkeypatch.setattr(execution, "_projection", lambda node: request.projection)
+    monkeypatch.setattr(execution, "_inputs", lambda node, projection: ({}, [], projection))
+    monkeypatch.setattr(execution, "_refetch", fetch)
+    result = execution._research(request.node, monotonic() + 10)
+    assert len(calls) == 2
+    assert tickets == ["security.price_history"]
+    assert result.snapshot_id == "refetched"
+    assert result.outputs.keys() == output["outputs"].keys() and not result.gaps
 
 
 def test_calibrated_debate_repairs_invalid_citation_before_sealing(isolated, registry, mocked_transport):

@@ -230,7 +230,11 @@ class CitedText:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ModelRequest:
-    """A pinned model invocation with its exact prompt and offered tools."""
+    """A pinned model invocation with its exact prompt and offered tools.
+
+    Attributes:
+        refetch_continuation: Whether the node has already asked for more evidence.
+    """
 
     node: DeskNode
     prompt: str
@@ -242,6 +246,7 @@ class ModelRequest:
     side: DebateSide | None = None
     round_number: int | None = None
     opponent_claims: tuple[Claim, ...] = ()
+    refetch_continuation: bool = False
     execute_tool: Callable[[str, dict], str | None] | None = field(default=None, repr=False, compare=False)
     collection_context: Callable[[], str | None] | None = field(default=None, repr=False, compare=False)
     validate_speech: Callable[[DebateSpeech | None], None] | None = field(default=None, repr=False, compare=False)
@@ -261,6 +266,10 @@ class ToolRefetchRequest(RefetchRequest):
 
 class _IncompleteOutputs(ValueError):
     """Request a correction for missing declared ports."""
+
+
+class _ModelAdapterError(ValueError):
+    """Model failure whose diagnostic has already been sanitized."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

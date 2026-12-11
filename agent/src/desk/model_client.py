@@ -35,6 +35,7 @@ _Submit = Callable[[Allocation, Callable[[], LLMResponse]], LLMResponse]
 _LOG = logging.getLogger(__name__)
 _BOUNDED_BACKENDS = frozenset({"openai_compatible", "anthropic", "deepseek"})
 _UNSUPPORTED_PROVIDERS = frozenset({"openai_codex", "copilot", "claude_cli"})
+_ERROR_DETAIL_LIMIT = 200
 _NUMERIC_ROLES = """Declare role for each paragraph: observed for evidence-backed facts,
 proposed for recommendations such as position sizes, targets and stops, or judgment for
 scores and confidence. Split observations, proposals and judgments into separate paragraphs.
@@ -51,13 +52,18 @@ supporting that segment, with an empty list for uncited prose. Copy each ID exac
 Place citations only in evidence_ids; do not put citation markup in text.
 Use the role methods for analysis. This JSON contract governs the final answer format.
 Omit claims unless needed. Every claim requires claim_id, text, evidence_ids, role and reversal_condition.
+Use only evidence in the supplied projection and evidence IDs returned by the coordinator for citations.
+""" + _NUMERIC_ROLES
+_REFETCH_FORMAT = """
 To ask for more evidence, optionally include refetch: {need_id, port, reason,
 arguments: {concrete arguments for the declared need's tool},
 selector: {subjects: [string], fields: [string], limit: integer}}. Include a timezone
 offset in ISO timestamps when specifying selector as_of, start or end.
-Use only evidence in the supplied projection and evidence IDs returned by the coordinator for citations.
-Use refetch only when an essential conclusion is blocked by a missing, fetchable observation.
-""" + _NUMERIC_ROLES
+Use refetch only when an essential conclusion is blocked by a missing, fetchable observation."""
+_REFETCH_CONTINUATION = (
+    "\nThe refetch continuation is already in progress. Omit refetch and fill every output port "
+    "from the visible evidence. State any remaining evidence limitation in the output."
+)
 _DEBATE_SYSTEM = """Return only one concise JSON object. Copy evidence IDs exactly from visible
 Evidence records. Put them only in evidence_ids, never inline in text or reversal_condition.
 Give your own seat's analysis.
@@ -164,6 +170,40 @@ def _estimate(messages: list[dict], tools: list[dict], max_output: int) -> Alloc
     return Allocation(tokens=size + max_output, requests=1)
 
 
+def _error_detail(exc: Exception, *secrets: str | None) -> str:
+    messages = []
+    cause: BaseException | None = exc
+    for _ in range(3):
+        if cause is None:
+            break
+        if isinstance(cause, json.JSONDecodeError):
+            messages.append(f"{cause.msg} at line {cause.lineno}, column {cause.colno}")
+        else:
+            messages.append(str(cause))
+        cause = cause.__cause__
+    detail = " / ".join(dict.fromkeys(filter(None, messages)))
+    for secret in secrets:
+        if secret:
+            detail = detail.replace(secret, "[redacted]")
+    return " ".join(redact_text(detail).split())[:_ERROR_DETAIL_LIMIT]
+
+
+def _correction_message(detail: str, debate: bool) -> dict[str, str]:
+    correction = (
+        "Return only the JSON object for this round. Use exactly the specified fields, "
+        "copy evidence IDs exactly, and address only sealed opponent claims."
+        if debate else "Return only the required JSON object, with an output for each listed port."
+    )
+    return {"role": "user", "content": f"The response was invalid. {detail}. {correction} Be concise."}
+
+
+def _correction_allowance(debate: bool) -> int:
+    # One non-BMP character occupies four UTF-8 bytes. JSON escapes for
+    # control characters can occupy six bytes.
+    message = _correction_message("\x00" * _ERROR_DETAIL_LIMIT, debate)
+    return len(json.dumps(message, ensure_ascii=False).encode()) + len(", ")
+
+
 def _refetch(raw: dict | None, request: ModelRequest) -> RefetchRequest | None:
     if raw is None:
         return None
@@ -208,7 +248,9 @@ def _response(content: str | None, used: Allocation, request: ModelRequest) -> M
         raw = _response_object(content)
         if request.node.kind is NodeKind.COLLECT:
             return ModelResponse(used=used)
-        refetch = _refetch(raw.get("refetch"), request)
+        # A continuation can still deliver valid outputs even if the model
+        # echoes its previous request. Those outputs go through normal validation.
+        refetch = None if request.refetch_continuation and raw.get("outputs") else _refetch(raw.get("refetch"), request)
         claims = tuple(Claim(side=request.side, **entry) for entry in raw.get("claims", ()))
         if request.side is not None:
             rebuttals = tuple(Rebuttal(side=request.side, **entry) for entry in raw.get("rebuttals", ()))
@@ -423,11 +465,7 @@ class ProviderModelClient:
                     return result
                 except ValueError as exc:
                     cause = exc.__cause__ or exc
-                    detail = (
-                        f"{cause.msg} at line {cause.lineno}, column {cause.colno}"
-                        if isinstance(cause, json.JSONDecodeError)
-                        else redact_text(exc)[:200]
-                    )
+                    detail = _error_detail(exc, self.snapshot.api_key, self.snapshot.auth_token)
                     _LOG.info(
                         "Desk %s invalid output: finish=%s output_tokens=%s reasoning_tokens=%s "
                         "content_chars=%s parse_error=%s %s",
@@ -441,16 +479,7 @@ class ProviderModelClient:
                     ):
                         raise
                     corrected = True
-                    correction = (
-                        "Return only the JSON object for this round. Use exactly the specified fields, "
-                        "copy evidence IDs exactly, and address only sealed opponent claims."
-                        if request.side is not None else
-                        "Return only the required JSON object, with an output for each listed port."
-                    )
-                    messages.append({
-                        "role": "user",
-                        "content": f"The response was invalid. {redact_text(exc)[:200]}. {correction} Be concise.",
-                    })
+                    messages.append(_correction_message(detail, request.side is not None))
                     continue
             if request.collection_context is not None:
                 if request.execute_tool is None:
@@ -525,6 +554,8 @@ class ProviderModelClient:
             )
         if request.side is not None:
             system = _DEBATE_SYSTEM + (_OPENING_FORMAT if request.round_number == 1 else _REBUTTAL_FORMAT)
+        elif request.node.kind is not NodeKind.COLLECT:
+            system += _REFETCH_CONTINUATION if request.refetch_continuation else _REFETCH_FORMAT
         system += (
             f"\nWrite all human-readable analysis and headings in the launch language ({_report_language(request.language)}). "
             "Preserve IDs, tool names, code, instrument symbols and JSON keys exactly."

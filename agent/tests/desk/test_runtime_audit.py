@@ -44,11 +44,26 @@ def test_report_rejects_unsupported_figures(text, value, unit):
 @pytest.mark.parametrize("text", [
     "There were 2025 customers.", "Volume was 20251210 shares.", "The observed rate was 09/14.",
     "Errors reached 2025-99-99.", "On 2026-12-10T09:21:32+00:00 revenue was $999.", "```text\nRevenue is 999 billion USD.\n```",
+    "发布时间 2026-12-11 10:21:34，收益率为 5%。", "2026-12-11 10:21:34.5%",
+    "2026-12-11 10:21:34:999", "2026-12-11 10:21:34.5 bps", "2026-12-11 10:21:34.5 USD",
 ])
 def test_structure_cannot_hide_measurement(text):
     """Require citations for figures that resemble dates or appear in prose fences."""
     with pytest.raises(ValueError, match="numeric"):
         CitedText(text=text).checked(set())
+
+
+def test_report_verifies_scientific_notation_with_a_timestamp():
+    """Treat the timestamp as structure and verify the displayed exponent as one figure."""
+    text = "发布时间 2026-12-11 10:21:34；implied_volatility 为 1.0000000000000003e-05。"
+    entry = {"implied_volatility": 1.0000000000000003e-05}
+    records = _records(("option", "DEMO", "options", {"data": [entry]}, None), {"report"})
+    projection = EvidenceProjection(snapshot_id="fixture", version=1, as_of=AS_OF, projection_hash="", records=records)
+    citations = runner._ReportCitations(projection, runner._report_labels("en"))
+    assert CitedText(text="发布时间 2026-12-11 10:21:34。").checked(set())
+    assert "Unverified" not in citations.render(CitedText(text=text, evidence_ids=("option",)))
+    changed = text.replace("e-05", "e-04")
+    assert "**Unverified**" in citations.render(CitedText(text=changed, evidence_ids=("option",)))
 
 
 def test_backtest_metrics_cannot_be_swapped():

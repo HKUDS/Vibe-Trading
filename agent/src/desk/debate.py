@@ -6,6 +6,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, wait
 from math import isfinite
 
 from .budget import _BudgetExhausted
+from .nodes import _ModelAdapterError
 from .contracts import (
     DEFAULT_BUDGET_PROFILE,
     DEFAULT_DEBATE_ROUNDS,
@@ -105,6 +106,8 @@ def run_debate(
                 reason = "speech timed out"
             except _BudgetExhausted:
                 reason = "speech budget exhausted"
+            except _ModelAdapterError as error:
+                reason = f"speech failed: {error}"
             except Exception as error:
                 reason = f"speech failed ({type(error).__name__})"
             else:
