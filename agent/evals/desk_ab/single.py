@@ -154,4 +154,4 @@ def run_single(root, playbook, budget, frozen, snapshot, policy, account, *, sta
         model.used_report_reserve or result.get("status") != "success" or result.get("degraded")
     ) else "complete"
     return ArmResult(render_markdown(checked, labels=labels, chinese=False), outcome, checked.unverified_count,
-                     0, 0, cold_start, elapsed)
+                     0, 0, cold_start, elapsed, checked.proposed_count, checked.derived_count)

@@ -19,3 +19,6 @@ model_budgets:
   custom:
     deepseek-v4-1-flash-261017:
       role: {output_tokens: 15842}
+      # FIX-R6 L08 (8ec09799): the report call stopped at 16,000 output tokens,
+      # 15,536 of them reasoning. Doubled; the endpoint's own output limit is unverified.
+      report: {output_tokens: 32768}

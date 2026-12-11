@@ -35,6 +35,8 @@ class ArmResult:
         worker_attempts: Number of worker executions, including retries.
         cold_start_seconds: Time before runner execution, when measured.
         run_seconds: Time spent inside the runner, when measured.
+        proposed_count: Figures shown as proposals, not checked against evidence.
+        derived_count: Figures verified as arithmetic over shown operands.
     """
 
     report: str
@@ -44,6 +46,8 @@ class ArmResult:
     worker_attempts: int | None = None
     cold_start_seconds: float | None = None
     run_seconds: float | None = None
+    proposed_count: int | None = None
+    derived_count: int | None = None
 
     def __post_init__(self) -> None:
         if self.outcome not in {"complete", "partial", "failed"}:

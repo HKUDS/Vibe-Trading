@@ -695,7 +695,8 @@ class LiveExperiment:
                     workers = {attempt["step_id"] for attempt in view.subtasks}
                     duration = (_time(run.completed_at) - _time(run.created_at)).total_seconds()
                     result = ArmResult(view.report_markdown or "", view.status, view.unverified_count,
-                                       len(workers), len(view.subtasks), cold_start, max(0, duration))
+                                       len(workers), len(view.subtasks), cold_start, max(0, duration),
+                                       view.proposed_count, view.derived_count)
                     if complete:
                         if not settled:
                             meter.settle(reservation, usage, paid=paid, currency=currency)
