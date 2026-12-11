@@ -25,6 +25,12 @@ def _safe_divide(numerator: pd.Series, denominator: pd.Series) -> pd.Series:
     return numerator.astype("float64") / clean_denominator
 
 
+#: Calendar days a derived field looks back (see :func:`_lag_365d`). The
+#: loader computes derived fields on a date grid that includes each requested
+#: date minus this lag, so the lookback never falls outside the computed panel.
+LOOKBACK_DAYS = 365
+
+
 def _lag_365d(series: pd.Series) -> pd.Series:
     """Look up each row's value from ~1 year earlier via an as-of match.
 
@@ -36,7 +42,7 @@ def _lag_365d(series: pd.Series) -> pd.Series:
     last -- reading as a flat 0% on ordinary days and a spurious one-day spike
     whenever a new filing updates the forward-filled value.
     """
-    shifted_index = series.index - pd.Timedelta(days=365)
+    shifted_index = series.index - pd.Timedelta(days=LOOKBACK_DAYS)
     lagged = series.reindex(shifted_index, method="ffill")
     lagged.index = series.index
     return lagged
@@ -265,6 +271,7 @@ def list_supported_fields() -> list[str]:
 
 __all__ = [
     "DERIVED_FIELDS",
+    "LOOKBACK_DAYS",
     "RAW_FIELDS",
     "SEC_CONCEPT_MAP",
     "list_supported_fields",

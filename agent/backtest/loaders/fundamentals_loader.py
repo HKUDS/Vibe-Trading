@@ -25,6 +25,10 @@ from backtest.loaders.sec_frames import ANNUAL_SPAN_DAYS, QUARTER_SPAN_DAYS
 
 logger = logging.getLogger(__name__)
 
+# Names what the cached per-symbol frame holds; change it whenever the selection
+# rules or the frame's shape change, so an older entry is never served.
+_CACHE_REVISION = "calendar-v1"
+
 _VALID_FREQS = {"annual", "quarterly", "ttm"}
 _ANNUAL_FORMS = {"10-K"}
 _QUARTERLY_FORMS = {"10-Q", "10-K"}
@@ -215,7 +219,10 @@ def load_fundamental_panel(
         pit: True keeps first filed facts per period; false keeps latest filed.
         source: ``"auto"`` or ``"sec"``. Phase 1 routes both to SEC.
         index: Optional target date index. When omitted, calendar days from
-            ``start`` through ``end`` are used.
+            ``start`` through ``end`` are used. SEC filing dates carry no time
+            or zone, so each label is matched on its local calendar date; a
+            zoned, intraday, repeated or unordered index is returned exactly
+            as given.
 
     Returns:
         Mapping ``field -> DataFrame(index=dates, columns=symbols)``.
@@ -231,10 +238,22 @@ def load_fundamental_panel(
         raise ValueError("Phase 1 fundamentals loader supports source='auto' or 'sec' only")
 
     target_index = _target_index(start, end, index)
+    dates = _local_dates(target_index)
     schema = _load_schema()
     requested_fields = [_resolve_field_name(schema, field) for field in fields]
     raw_fields = sorted(_collect_raw_fields(schema, requested_fields))
     symbol_list = list(symbols)
+    # Derived fields look back LOOKBACK_DAYS from each requested date, so they
+    # are computed on a grid holding those lookback dates too, never only the
+    # requested window. Filings are aligned once on a daily calendar spanning
+    # the grid; that calendar, not the caller's index, keys the cache.
+    lookback = pd.Timedelta(days=int(getattr(schema, "LOOKBACK_DAYS", 0)))
+    grid = dates.append(dates - lookback).dropna().unique().sort_values()
+    calendar = pd.date_range(
+        min([pd.Timestamp(start).normalize() - lookback, *grid[:1]]),
+        max([pd.Timestamp(end).normalize(), *grid[-1:]]),
+        freq="D",
+    )
 
     ciks = _resolve_ciks(symbol_list)
     symbol_raw_frames = {
@@ -247,8 +266,8 @@ def load_fundamental_panel(
             end=end,
             freq=freq,
             pit=pit,
-            index=target_index,
-        )
+            calendar=calendar,
+        ).reindex(grid)
         for symbol in symbol_list
     }
 
@@ -256,7 +275,7 @@ def load_fundamental_panel(
     for field in raw_fields:
         panels[field] = pd.DataFrame(
             {symbol: symbol_raw_frames[symbol][field] for symbol in symbol_list},
-            index=target_index,
+            index=grid,
             columns=symbol_list,
         )
 
@@ -282,17 +301,22 @@ def load_fundamental_panel(
             return panels[field]
         derived = _derived_field(schema, field)
         if derived is None:
-            panels[field] = _empty_panel(target_index, symbol_list)
+            panels[field] = _empty_panel(grid, symbol_list)
             return panels[field]
         deps = {
             _resolve_field_name(schema, dep): panel_for(_resolve_field_name(schema, dep))
             for dep in _derived_dependencies(derived)
         }
         computed = _compute_derived(derived, deps)
-        panels[field] = computed.reindex(index=target_index, columns=symbol_list)
+        panels[field] = computed.reindex(index=grid, columns=symbol_list)
         return panels[field]
 
-    return {field: panel_for(field) for field in requested_fields}
+    def on_requested_index(frame: pd.DataFrame) -> pd.DataFrame:
+        requested = frame.reindex(index=dates)
+        requested.index = target_index
+        return requested
+
+    return {field: on_requested_index(panel_for(field)) for field in requested_fields}
 
 
 def _form_allowed(form: str, freq: str) -> bool:
@@ -330,6 +354,20 @@ def _target_index(
     if index is not None:
         return pd.DatetimeIndex(index)
     return pd.date_range(pd.Timestamp(start), pd.Timestamp(end), freq="D")
+
+
+def _local_dates(index: pd.DatetimeIndex) -> pd.DatetimeIndex:
+    """Return each label's local calendar date, tz-naive, in the same order.
+
+    Args:
+        index: Requested dates, tz-aware or naive, possibly intraday.
+
+    Returns:
+        Midnight-normalized naive dates; a zoned label keeps its wall-clock day.
+    """
+    if index.tz is not None:
+        index = index.tz_localize(None)
+    return index.normalize()
 
 
 def _load_schema() -> Any:
@@ -459,10 +497,24 @@ def _load_symbol_raw_frame(
     end: str,
     freq: str,
     pit: bool,
-    index: pd.DatetimeIndex,
+    calendar: pd.DatetimeIndex,
 ) -> pd.DataFrame:
+    """Return one symbol's raw fields aligned to every day of ``calendar``.
+
+    Args:
+        symbol: Requested symbol.
+        cik: Its SEC CIK, or ``None`` when unresolved.
+        raw_fields: Raw schema fields to extract.
+        schema: The fundamental schema module.
+        freq: ``"annual"``, ``"quarterly"``, or ``"ttm"``.
+        pit: Point-in-time (first filed) or research (latest filed) selection.
+        calendar: Consecutive daily dates; its bounds key the cache entry.
+
+    Returns:
+        DataFrame indexed by ``calendar`` with one column per raw field.
+    """
     if cik is None:
-        return _empty_field_frame(index, raw_fields)
+        return _empty_field_frame(calendar, raw_fields)
 
     def fetch() -> pd.DataFrame:
         return _fetch_symbol_raw_frame(
@@ -472,21 +524,22 @@ def _load_symbol_raw_frame(
             schema=schema,
             freq=freq,
             pit=pit,
-            index=index,
+            index=calendar,
         )
 
     cached = cached_loader_fetch(
         source="sec_fundamentals",
         symbol=symbol,
         timeframe=f"{freq}:pit={int(pit)}",
-        start_date=start,
-        end_date=end,
+        start_date=calendar[0].strftime("%Y-%m-%d"),
+        end_date=calendar[-1].strftime("%Y-%m-%d"),
         fields=raw_fields,
         fetch=fetch,
+        source_revision=_CACHE_REVISION,
     )
     if cached is None:
-        return _empty_field_frame(index, raw_fields)
-    return cached.reindex(index=index, columns=raw_fields)
+        return _empty_field_frame(calendar, raw_fields)
+    return cached.reindex(index=calendar, columns=raw_fields)
 
 
 def _fetch_symbol_raw_frame(
