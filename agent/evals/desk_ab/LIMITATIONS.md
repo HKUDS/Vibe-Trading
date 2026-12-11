@@ -12,11 +12,17 @@ Dry-run plans show S, D1, D2, A and A= by default, with tool and budget disclosu
 
 The run state pins the provider's public connection and generation settings and the runner, template and role revisions. S, D2, A, A= and the judges receive the same captured provider configuration. D1 receives that snapshot via stdin and checks it against the preregistered provider identity and pricing.
 
-The two judges grade delivered, nonfailed reports after their citation syntax and renderer verification labels are normalized. An empty or failed report receives zero and counts toward the selected arm's scheduled denominator. Pending or missing reports and delivered reports awaiting a grade have a null score. The gate reports missing and pending jobs alongside failure rates. A release with all four versions selected must pass both the original S/D2 gate and the four-arm completeness gate.
+The two judges grade delivered, nonfailed reports after their citation syntax and renderer verification labels are normalized. Both provide four rubric scores and a `material_errors` list. Each finding quotes the claim and gives a reason and severity. Group counts sum independent judge findings by severity. An empty or failed report receives zero and counts toward the selected arm's scheduled denominator. Pending, missing, budget-skipped and ungraded reports have a null score. The original S/D2 release and four-arm completeness gates remain individually available. When A= is selected, the overall result requires the S/D2 release gate and the same completeness checks across all selected arms.
 
 Timing separates runner preparation or process startup from execution. Worker counts use observed task or step identities and count retries as separate attempts. Request columns count adapter attempts with confirmed submission, measured usage receipts, confirmed unsent attempts, and ambiguous attempts. Columns are null where the engine journal cannot resolve that count. S records adapter attempts with no receipt as unknown and retains the measured lower bound. This instrumentation does not recover individual SDK retry dispatches.
 
 D2 binds the run ID and experiment reservation in one write before launch, then imports cumulative receipts from the durable run journal during execution and on bounded resume. An open reservation keeps its budget capacity even when the ledger can report a measured lower bound. Unknown usage prevents further admissions until the attached run establishes final accounting.
+
+## Batch budget
+
+`run_arms --budget-tokens N` applies one persistent soft cap across waves and judges, alongside the per-wave caps and the 100M global limit. Supply the same batch cap on resume. Each cell reserves its ceiling before dispatch. Each judge reserves before submission. Admission failures are recorded as `skipped-budget`. Settled usage replaces the reservation, so smaller later cells can use the remaining capacity. Delivered reports can still be blinded after a budget skip when both judges fit.
+
+When selecting S with a batch budget, pass `--classic-history PATH`. The JSON object must map each selected case's exact Classic preset ID to a measured, settled historical total for that preset. Keep the source receipts with the run documentation. Observed usage greater than 1.5 times that total triggers cancellation. S has no engine-level ceiling. Requests already in flight can exceed the allowance, and adapter callbacks may lack a final receipt. The batch summary exposes the accounted total, known actual tokens, open reservations, and the actual overrun when final usage is known.
 
 ## Declared coverage gaps
 

@@ -6,9 +6,9 @@ import argparse
 from decimal import Decimal
 from pathlib import Path
 
-from .judge_pack import FAILED_SCORE, JUDGES, _failed, score_reports
+from .judge_pack import ERROR_SEVERITIES, FAILED_SCORE, JUDGES, _failed, score_reports
 from .recompute import audit
-from .run_arms import ARMS
+from .run_arms import ARMS, JUDGABLE_STATUSES, _batch_accounting
 from .snapshot import _decimal, _digest, _json, _read, load_plan, read_snapshot, run_path
 
 
@@ -40,8 +40,9 @@ def evaluate(root, cases, state, key=None, scores=None):
     if not cases or state["plan"] != _digest(cases):
         raise ValueError("State does not match preregistered cases")
     grades = {}
+    findings = {}
     issues = []
-    if state["status"] != "complete":
+    if state["status"] not in JUDGABLE_STATUSES:
         issues.append(f"Experiment state: {state['status']}")
     elif key is None or scores is None:
         issues.append("Missing two-judge scores or unblinding key")
@@ -50,6 +51,10 @@ def evaluate(root, cases, state, key=None, scores=None):
             grades = score_reports(key, scores, state)
         except (AttributeError, KeyError, TypeError, ValueError) as exc:
             issues.append(f"Invalid blind scores: {exc}")
+        else:
+            for judge in JUDGES:
+                for identifier, job_id in key["mappings"][judge].items():
+                    findings.setdefault(job_id, {})[judge] = scores[judge][identifier]["material_errors"]
     usage = {}
     for receipt in state["usage"]:
         usage.setdefault(receipt["job"], []).append(receipt)
@@ -62,10 +67,11 @@ def evaluate(root, cases, state, key=None, scores=None):
     ):
         issues.append("Missing accounted provider usage for the two judges")
 
+    selected_arms = state.get("arms", ARMS)
     days = {}
     for case in cases:
         pair = {}
-        for arm in state.get("arms", ARMS):
+        for arm in selected_arms:
             job_id = f"{case['id']}/{arm}"
             job = state["jobs"].get(job_id, {})
             receipts = usage.get(job_id, [])
@@ -83,6 +89,7 @@ def evaluate(root, cases, state, key=None, scores=None):
             details = {
                 "status": job.get("status", "missing"),
                 "score": str(score) if score is not None else None, "failed": failed,
+                "material_errors": findings.get(job_id),
                 "tokens": sum(receipt["tokens"] for receipt in receipts) if settled else None,
                 "paid": str(sum(_decimal(receipt["paid"]) for receipt in receipts)) if settled else None,
                 "known_tokens_lower_bound": known_tokens if receipts else None,
@@ -111,7 +118,7 @@ def evaluate(root, cases, state, key=None, scores=None):
 
     for family in families:
         pairs = [days[case["id"]] for case in cases if case["family"] == family]
-        complete = {"S", "D2"}.issubset(state.get("arms", ARMS)) and all(
+        complete = {"S", "D2"}.issubset(selected_arms) and all(
             row[arm]["status"] == "complete" and row[arm]["paid"] is not None
             and row[arm]["score"] is not None and row[arm]["audit"] is not None
             for row in pairs for arm in ("S", "D2")
@@ -137,29 +144,47 @@ def evaluate(root, cases, state, key=None, scores=None):
             )
         families[family] = row
     arm_results = {}
-    for arm in ARMS:
+    for arm in dict.fromkeys((*ARMS, *selected_arms)):
         rows = [day[arm] for day in days.values() if arm in day]
         failures = sum(row["failed"] for row in rows)
         delivered = sum(row["status"] == "complete" and not row["failed"] for row in rows)
+        graded = [row["material_errors"] for row in rows if row["material_errors"] is not None]
         arm_results[arm] = {
             "selected": bool(rows), "scheduled": len(rows), "delivered": delivered, "failed": failures,
             "pending_or_missing": len(rows) - delivered - failures,
             "failure_rate": str(Decimal(failures) / len(rows)) if rows else None,
             "mean_score": str(sum(_decimal(row["score"]) for row in rows) / len(rows))
             if rows and all(row["score"] is not None for row in rows) else None,
+            "skipped_budget": sum(row["status"] == "skipped-budget" for row in rows),
+            "reports_graded_for_material_errors": len(graded),
+            "material_errors": {
+                severity: sum(error["severity"] == severity
+                              for report in graded for judge_errors in report.values() for error in judge_errors)
+                for severity in ERROR_SEVERITIES
+            } if graded else None,
         }
-    four_arms = set(ARMS).issubset(state.get("arms", ARMS))
-    four_arm_complete = four_arms and all(
-        row["status"] == "complete" and not row["failed"] and row["score"] is not None
-        and row["paid"] is not None and row["usage_unknown"] is False and row["audit"] is not None
-        for pair in days.values() for arm, row in pair.items() if arm in ARMS
-    )
+
+    def complete_arm(row):
+        return (
+            row["status"] == "complete" and not row["failed"] and row["score"] is not None
+            and row["paid"] is not None and row["usage_unknown"] is False and row["audit"] is not None
+        )
+
+    four_arms = set(ARMS).issubset(selected_arms)
+    four_arm_complete = four_arms and all(complete_arm(pair[arm]) for pair in days.values() for arm in ARMS)
+    selected_complete = all(complete_arm(row) for pair in days.values() for row in pair.values())
     release_passed = not issues and all(row["passed"] for row in families.values())
     four_arm_passed = not issues and four_arm_complete
+    selected_passed = not issues and selected_complete
+    completeness_passed = selected_passed if "A=" in selected_arms else (four_arm_passed if four_arms else True)
     return {
-        "passed": release_passed and (four_arm_passed if four_arms else True),
+        "passed": release_passed and completeness_passed,
         "release_passed": release_passed,
-        "four_arm_gate": {"complete": four_arm_complete, "passed": four_arm_passed, "arms": arm_results},
+        "four_arm_gate": {"complete": four_arm_complete, "passed": four_arm_passed,
+                          "arms": {arm: arm_results[arm] for arm in ARMS}},
+        "selected_arm_gate": {"complete": selected_complete, "passed": selected_passed,
+                              "arms": {arm: arm_results[arm] for arm in selected_arms}},
+        "batch_budget": _batch_accounting(state),
         "mode": state["mode"], "currency": state["identity"][2], "issues": issues, "tasks": families, "cases": days,
         "tokens": sum(receipt.get("tokens", receipt.get("observed", {}).get("llm_usage", {}).get("total_tokens", 0))
                       for receipt in state["usage"]),

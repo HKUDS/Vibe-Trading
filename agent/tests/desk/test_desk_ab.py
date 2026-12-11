@@ -104,8 +104,11 @@ def _runner(calls, *, desk_paid="0.30", reserve=8, used=6):
 def _judge(packet, *, baseline, penalty):
     return {
         item["id"]: {
-            criterion: str(baseline - penalty if "limited" in item["report"] else baseline)
-            for criterion in packet["rubric"]
+            **{
+                criterion: str(baseline - penalty if "limited" in item["report"] else baseline)
+                for criterion in packet["rubric"]
+            },
+            "material_errors": [],
         }
         for pair in packet["pairs"] for item in pair["reports"]
     }

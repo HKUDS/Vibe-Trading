@@ -21,6 +21,8 @@ from .snapshot import (
 GLOBAL_TOKEN_LIMIT = 100_000_000
 ARMS = ("S", "D1", "D2", "A")
 ARM_CHOICES = (*ARMS, "A=")
+JUDGABLE_STATUSES = {"complete", "budget_limited"}
+_FINISHED_JOBS = {"complete", "skipped-budget"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +62,36 @@ class BudgetStop(RuntimeError):
     """An admission would exceed a token cap, or usage breached its reservation."""
 
 
+class BudgetCapacity(BudgetStop):
+    """A batch reservation would not fit before dispatch."""
+
+
+def _accounted_tokens(receipt):
+    return receipt.get("tokens", receipt.get("observed", {}).get("llm_usage", {}).get("total_tokens", 0))
+
+
+def _batch_accounting(state):
+    limit = state.get("budget_tokens")
+    if limit is None:
+        return None
+    receipts = state["usage"]
+    accounted = sum(_accounted_tokens(row) for row in receipts)
+    actual = sum(_accounted_tokens(row) - _receipt_usage(row).get("estimated_tokens", 0) for row in receipts)
+    unknown = any("tokens" not in row or row["llm_usage"].get("estimated_tokens") for row in receipts)
+    return {
+        "limit_tokens": limit,
+        "accounted_tokens": accounted,
+        "known_actual_tokens": actual,
+        "actual_overrun_tokens": None if unknown else max(0, actual - limit),
+        "open_reservations": sum("tokens" not in row for row in receipts),
+        "usage_unknown": unknown,
+    }
+
+
+def _receipt_usage(receipt):
+    return receipt.get("llm_usage", receipt.get("observed", {}).get("llm_usage", {}))
+
+
 class UnsettledUsage(RuntimeError):
     """The attached run may have provider charges beyond the known lower bound."""
 
@@ -94,6 +126,22 @@ class UsageMeter:
         self._job = job
         self._wave = wave
         self._lock = Lock()
+        self._pending = None
+
+    @property
+    def ceiling(self) -> int | None:
+        """Return the admitted cell ceiling, or None when using ordinary reservations."""
+        if self._pending is None:
+            return None
+        return self._state["usage"][self._pending]["reserved"]
+
+    @property
+    def batch_budgeted(self) -> bool:
+        """Return whether this run uses the opt-in soft batch cap."""
+        return "budget_tokens" in self._state
+
+    def _admit_cell(self, maximum):
+        self._pending = self._reserve(maximum, pending=True)
 
     def reserve(self, maximum: int, *, run_id: str | None = None) -> int:
         """Reserve the maximum token charge for a scheduled job.
@@ -110,37 +158,69 @@ class UsageMeter:
         if type(maximum) is not int or maximum <= 0:
             raise ValueError("A positive integer token reservation is required")
         with self._lock:
-            if self._state["status"] in {"budget_stopped", "budget_breached"}:
-                raise BudgetStop(self._state["status"])
-            total = sum(row["tokens"] if "tokens" in row else row["reserved"] for row in self._state["usage"])
-            wave_total = sum(
-                row["tokens"] if "tokens" in row else row["reserved"]
-                for row in self._state["usage"] if row["wave"] == self._wave
-            )
-            limits = self._state["wave_limits"]
-            if total + maximum > GLOBAL_TOKEN_LIMIT or wave_total + maximum > limits[str(self._wave)]:
-                self._state["status"] = "budget_stopped"
-                self._state["budget_stop"] = {
-                    "job": self._job,
-                    "scope": "global" if total + maximum > GLOBAL_TOKEN_LIMIT else "wave",
-                    "requested": maximum, "global_used_or_reserved": total,
-                    "wave_used_or_reserved": wave_total,
-                }
-                _write(self._path, self._state)
-                raise BudgetStop(self._state["budget_stop"]["scope"])
-            usage = self._state["usage"]
-            row = {"job": self._job, "wave": self._wave, "reserved": maximum}
-            if run_id is not None:
-                if not run_id or any(other.get("run_id") == run_id for other in usage):
-                    raise ValueError("Run ID is empty or already reserved")
-                row["run_id"] = run_id
-            usage.append(row)
-            try:
-                _write(self._path, self._state)
-            except BaseException:
-                usage.pop()
-                raise
-            return len(usage) - 1
+            if self._pending is not None:
+                index = self._pending
+                row = self._state["usage"][index]
+                if maximum != row["reserved"]:
+                    raise ValueError("Runner reservation differs from its admitted ceiling")
+                self._check_run_id(run_id)
+                claimed = {key: value for key, value in row.items() if key != "dispatch_pending"}
+                if run_id is not None:
+                    claimed["run_id"] = run_id
+                self._state["usage"][index] = claimed
+                try:
+                    _write(self._path, self._state)
+                except BaseException:
+                    self._state["usage"][index] = row
+                    raise
+                self._pending = None
+                return index
+            return self._reserve(maximum, run_id=run_id)
+
+    def _check_run_id(self, run_id):
+        if run_id is not None and (not run_id or any(row.get("run_id") == run_id for row in self._state["usage"])):
+            raise ValueError("Run ID is empty or already reserved")
+
+    def _reserve(self, maximum, *, run_id=None, pending=False):
+        if self._state["status"] in {"budget_stopped", "budget_breached"}:
+            raise BudgetStop(self._state["status"])
+
+        def occupied(row):
+            return row["tokens"] if "tokens" in row else max(row["reserved"], _accounted_tokens(row))
+
+        total = sum(occupied(row) for row in self._state["usage"])
+        wave_total = sum(occupied(row) for row in self._state["usage"] if row["wave"] == self._wave)
+        limits = self._state["wave_limits"]
+        batch = self._state.get("budget_tokens")
+        if batch is not None:
+            if total + maximum > min(batch, GLOBAL_TOKEN_LIMIT):
+                raise BudgetCapacity("batch")
+            if wave_total + maximum > limits[str(self._wave)]:
+                raise BudgetCapacity("wave")
+        if total + maximum > GLOBAL_TOKEN_LIMIT or wave_total + maximum > limits[str(self._wave)]:
+            self._state["status"] = "budget_stopped"
+            self._state["budget_stop"] = {
+                "job": self._job,
+                "scope": "global" if total + maximum > GLOBAL_TOKEN_LIMIT else "wave",
+                "requested": maximum, "global_used_or_reserved": total,
+                "wave_used_or_reserved": wave_total,
+            }
+            _write(self._path, self._state)
+            raise BudgetStop(self._state["budget_stop"]["scope"])
+        usage = self._state["usage"]
+        row = {"job": self._job, "wave": self._wave, "reserved": maximum}
+        if pending:
+            row["dispatch_pending"] = True
+        if run_id is not None:
+            self._check_run_id(run_id)
+            row["run_id"] = run_id
+        usage.append(row)
+        try:
+            _write(self._path, self._state)
+        except BaseException:
+            usage.pop()
+            raise
+        return len(usage) - 1
 
     def settle(self, reservation: int, llm_usage: dict, *, paid: str, currency: str) -> None:
         """Settle a reservation with reported usage and any estimated charge.
@@ -176,7 +256,7 @@ class UsageMeter:
                 raise ValueError("Paid amount must be nonnegative")
             _json(llm_usage)
             row.update(tokens=counts[2], llm_usage=llm_usage, paid=str(charge), currency=currency)
-            breached = counts[2] > row["reserved"]
+            breached = counts[2] > row["reserved"] and not self.batch_budgeted
             if breached:
                 self._state["status"] = "budget_breached"
                 self._state["budget_stop"] = {"job": self._job, "scope": "reservation", "attempt": reservation}
@@ -228,7 +308,7 @@ class UsageMeter:
             if row.get("observed") == observation:
                 return
             row["observed"] = observation
-            if llm_usage["total_tokens"] > row["reserved"]:
+            if llm_usage["total_tokens"] > row["reserved"] and not self.batch_budgeted:
                 self._state["status"] = "budget_breached"
                 self._state["budget_stop"] = {"job": self._job, "scope": "reservation", "attempt": reservation}
             _write(self._path, self._state)
@@ -266,10 +346,15 @@ def run_wave(root, cases, wave_limits, runner: ArmRunner, *, provider, model, cu
         return _run(root, cases, limits, runner, [provider, model, currency], wave, arms=arms)
 
 
-def _run(root, cases, limits, runner, identity, wave, *, arms=ARMS, live_binding=None, recover=None, disclose=None):
+def _run(root, cases, limits, runner, identity, wave, *, arms=ARMS, live_binding=None, recover=None, disclose=None,
+         budget_tokens=None, classic_cutoffs=None):
     arms = tuple(arms)
     if not arms or len(set(arms)) != len(arms) or set(arms) - set(ARM_CHOICES):
         raise ValueError("Select distinct arms from S, D1, D2, A and A=")
+    if budget_tokens is not None and (
+        type(budget_tokens) is not int or not 0 < budget_tokens <= GLOBAL_TOKEN_LIMIT or disclose is None
+    ):
+        raise ValueError("A batch budget requires positive tokens up to the global limit and a ceiling disclosure")
     path = root / "state.json"
     mode = "confirmed" if live_binding is not None else "dry-run"
     state = _read(path) if path.exists() else {
@@ -278,17 +363,27 @@ def _run(root, cases, limits, runner, identity, wave, *, arms=ARMS, live_binding
     }
     if live_binding is not None and not path.exists():
         state["live_binding"] = live_binding
+    if budget_tokens is not None and not path.exists():
+        state["budget_tokens"] = budget_tokens
+    if state.get("budget_tokens") != budget_tokens:
+        raise ValueError("Resume requires the same batch token budget")
     if (state["mode"], state["identity"], state["plan"], state.get("live_binding"), state.get("arms")) != (
         mode, identity, _digest(cases), live_binding, list(arms),
     ):
         raise ValueError("Resume requires the same experiment mode, model, provider snapshot and preregistration")
     if disclose is not None:
         disclosure = disclose(cases, arms)
+        if budget_tokens is not None:
+            _apply_batch_ceilings(disclosure, cases, arms, classic_cutoffs or {})
         if state.get("disclosure", disclosure) != disclosure:
             raise ValueError("Resume requires the same tool and budget disclosure")
         state["disclosure"] = disclosure
         _write(path, state)
         _write(root / "disclosure.json", disclosure)
+    # Only the scheduler can create an unclaimed reservation, and the
+    # runner must claim it before any model call. It will be the final row.
+    if state["usage"] and state["usage"][-1].get("dispatch_pending"):
+        state["usage"].pop()
     if recover is not None:
         case_by_id = {case["id"]: case for case in cases}
         for job in state["jobs"].values():
@@ -333,7 +428,7 @@ def _run(root, cases, limits, runner, identity, wave, *, arms=ARMS, live_binding
         for arm in ordered_arms:
             job_id = f"{case['id']}/{arm}"
             job = state["jobs"].get(job_id, {})
-            complete = job.get("status") == "complete"
+            complete = job.get("status") in _FINISHED_JOBS
             if not complete and wave is not None and case["wave"] < wave:
                 state["status"] = "awaiting_prior_wave"
                 _write(path, state)
@@ -352,13 +447,22 @@ def _run(root, cases, limits, runner, identity, wave, *, arms=ARMS, live_binding
                 "case": case["id"], "arm": arm, "wave": case["wave"], "snapshot": snapshot["sha256"],
                 "attempts": 0, "elapsed_seconds": 0,
             })
+            meter = UsageMeter(path, state, job_id, case["wave"])
+            previous_receipts = len(state["usage"])
+            if budget_tokens is not None:
+                ceiling = state["disclosure"][case["id"]]["arms"][arm]["reservation_tokens"]
+                try:
+                    meter._admit_cell(ceiling)
+                except BudgetCapacity as exc:
+                    job.update(status="skipped-budget", budget_scope=str(exc), reservation_tokens=ceiling)
+                    _write(path, state)
+                    continue
             job["attempts"] += 1
             job["status"] = "running"
             _write(path, state)
             started = time.monotonic()
-            previous_receipts = len(state["usage"])
             try:
-                report = runner(arm, snapshot, prompt, UsageMeter(path, state, job_id, case["wave"]))
+                report = runner(arm, snapshot, prompt, meter)
                 if state["status"] in {"budget_stopped", "budget_breached"}:
                     raise BudgetStop(state["status"])
                 receipts = state["usage"][previous_receipts:]
@@ -384,10 +488,12 @@ def _run(root, cases, limits, runner, identity, wave, *, arms=ARMS, live_binding
             finally:
                 job["elapsed_seconds"] += time.monotonic() - started
                 _write(path, state)
-    state["status"] = "complete" if all(
-        state["jobs"].get(f"{case['id']}/{arm}", {}).get("status") == "complete"
+    finished = all(
+        state["jobs"].get(f"{case['id']}/{arm}", {}).get("status") in _FINISHED_JOBS
         for case in cases for arm in arms
-    ) else "wave_complete"
+    )
+    skipped = any(job["status"] == "skipped-budget" for job in state["jobs"].values())
+    state["status"] = ("budget_limited" if skipped else "complete") if finished else "wave_complete"
     _write(path, state)
     return state
 
@@ -411,7 +517,37 @@ def _live_plan(cases, limits, arms):
     return reservations, waves, total
 
 
-def _confirmed(root, cases, limits, wave, reservations, *, arms=ARMS, d1_worktree=None):
+def _classic_cutoffs(cases, arms, history_path):
+    if "S" not in arms:
+        return {}
+    presets = {case["preset"] for case in cases}
+    history = _read(history_path) if history_path is not None else {}
+    if not isinstance(history, dict):
+        raise ValueError("Classic history must map preset IDs to historical token totals")
+    if any(type(history.get(preset)) is not int or history[preset] <= 0 for preset in presets):
+        raise ValueError("Batch budgeting for S requires --classic-history with positive measured token totals "
+                         f"for: {', '.join(sorted(presets))}")
+    # Usage is integral: crossing floor(1.5 × history) also crosses the exact threshold.
+    return {preset: (3 * history[preset]) // 2 for preset in sorted(presets)}
+
+
+def _apply_batch_ceilings(disclosure, cases, arms, classic_cutoffs):
+    for case in cases:
+        for arm in arms:
+            row = disclosure[case["id"]]["arms"][arm]
+            if arm == "S":
+                ceiling = classic_cutoffs.get(case["preset"])
+                row["cancel_after_tokens"] = ceiling
+            else:
+                ceiling = min(row["actual_token_ceiling"], row["reservation_tokens"])
+                row["actual_token_ceiling"] = ceiling
+            if type(ceiling) is not int or ceiling <= 0:
+                raise ValueError(f"Missing valid ceiling for {case['id']}/{arm}")
+            row["reservation_tokens"] = ceiling
+
+
+def _confirmed(root, cases, limits, wave, reservations, *, arms=ARMS, d1_worktree=None,
+               budget_tokens=None, classic_cutoffs=None):
     # Never start an arm until coverage for both dates and every case is verified.
     for case in cases:
         snapshot = read_snapshot(root, case)
@@ -429,8 +565,9 @@ def _confirmed(root, cases, limits, wave, reservations, *, arms=ARMS, d1_worktre
     with (root / "run.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         state = _run(root, cases, caps, live.run_arm, live.identity, wave, arms=arms,
-                     live_binding=live.binding, recover=live.recover_d2, disclose=live.disclose)
-        if wave == max(limits) and state["status"] == "complete":
+                     live_binding=live.binding, recover=live.recover_d2, disclose=live.disclose,
+                     budget_tokens=budget_tokens, classic_cutoffs=classic_cutoffs)
+        if wave == max(limits) and state["status"] in JUDGABLE_STATUSES:
             live.judge(cases, state, wave)
         return state
 
@@ -444,6 +581,10 @@ def main() -> None:
     mode.add_argument("--confirmed", action="store_true", help="Request a real run")
     parser.add_argument("--wave", type=int)
     parser.add_argument("--wave-limit", type=int, help="Replace the named wave's cap in this planning view")
+    parser.add_argument("--budget-tokens", type=int,
+                        help="Batch soft cap across waves and judges; only in-flight requests may overrun it")
+    parser.add_argument("--classic-history", type=Path,
+                        help="JSON mapping Classic preset IDs to measured token totals for batch budgeting")
     parser.add_argument("--arms", nargs="+", help="Selected arms (S D1 D2 A A=), also comma-separated")
     parser.add_argument("--d1-worktree", type=Path, help="Detached D1 worktree at 46d1e0808")
     args = parser.parse_args()
@@ -459,28 +600,53 @@ def main() -> None:
         if args.wave is None or not 0 < args.wave_limit <= GLOBAL_TOKEN_LIMIT:
             parser.error("--wave-limit requires a wave and a valid per-wave cap")
         limits[args.wave] = args.wave_limit
+    if args.budget_tokens is not None and not 0 < args.budget_tokens <= GLOBAL_TOKEN_LIMIT:
+        parser.error("--budget-tokens must be positive and at most the global limit")
     try:
+        batch_options = {}
+        if args.budget_tokens is not None:
+            batch_options = {"budget_tokens": args.budget_tokens,
+                             "classic_cutoffs": _classic_cutoffs(cases, arms, args.classic_history)}
         reservations, waves, total = _live_plan(cases, limits, arms)
         if args.confirmed:
             if args.wave is None:
                 parser.error("--confirmed requires an explicit --wave")
             state = _confirmed(
                 run_path(args.run_id), cases, limits, args.wave, reservations, arms=arms, d1_worktree=args.d1_worktree,
+                **batch_options,
             )
-            print(_json({"mode": state["mode"], "status": state["status"], "wave": args.wave}))
-            if state["status"] not in {"complete", "wave_complete"}:
+            print(_json({"mode": state["mode"], "status": state["status"], "wave": args.wave,
+                         "batch_budget": _batch_accounting(state), "judge_jobs": state.get("judge_jobs", {})}))
+            if (state["status"] not in {"complete", "wave_complete"}
+                    or any(job["status"] == "skipped-budget" for job in state.get("judge_jobs", {}).values())):
                 raise SystemExit(2)
             return
         from .live import plan_disclosure
 
         selected = [case for case in cases if args.wave in (None, case["wave"])]
         disclosure = plan_disclosure(run_path(args.run_id), selected, arms, reservations, args.d1_worktree)
+        if batch_options:
+            _apply_batch_ceilings(disclosure, selected, arms, batch_options["classic_cutoffs"])
+            # Include both waves in the nominal total even when viewing one wave.
+            full_plan = disclosure if len(selected) == len(cases) else plan_disclosure(
+                run_path(args.run_id), cases, arms, reservations, args.d1_worktree,
+            )
+            if full_plan is not disclosure:
+                _apply_batch_ceilings(full_plan, cases, arms, batch_options["classic_cutoffs"])
+            for wave in waves:
+                wave["reserved_tokens"] = wave["runs"]["judge"] * reservations["judge"] + sum(
+                    row["reservation_tokens"]
+                    for case in cases if case["wave"] == wave["wave"]
+                    for row in full_plan[case["id"]]["arms"].values()
+                )
+            total = sum(wave["reserved_tokens"] for wave in waves)
     except (OSError, KeyError, TypeError, ValueError) as exc:
         parser.exit(2, f"STOP: {exc}\n")
     print(_json({
         "mode": "dry-run", "arms": list(arms), "root": str(run_path(args.run_id)), "global_token_limit": GLOBAL_TOKEN_LIMIT,
         "wave_limits": limits, "cases": [case["id"] for case in selected],
-        "reservation_per_run": reservations, "waves": waves, "total_planned_tokens": total,
+        "reservation_per_run": {arm: cap for arm, cap in reservations.items() if not batch_options or arm == "judge"},
+        "waves": waves, "total_planned_tokens": total, "budget_tokens": args.budget_tokens,
         "disclosure": disclosure,
     }))
 

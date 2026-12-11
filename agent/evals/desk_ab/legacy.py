@@ -58,7 +58,8 @@ live = pinned_live(root, request)
 report = ""
 started = monotonic()
 try:
-    report = live.run_arm("desk", request["snapshot"], request["prompt"], UsageMeter(path, state, "D1", 1))
+    report = live.run_arm("desk", request["snapshot"], request["prompt"], UsageMeter(path, state, "D1", 1),
+                          actual_token_limit=request["maximum"])
 finally:
     runs = live.store.list_runs()
     if len(runs) == 1:
@@ -179,9 +180,9 @@ def plan_d1(worktree, cases, maximum):
         return read_plan(directory)
 
 
-def _request(live):
+def _request(live, maximum=None):
     return {
-        "identity": live.identity, "rates": live.rates, "maximum": live.reservations["D1"],
+        "identity": live.identity, "rates": live.rates, "maximum": maximum or live.reservations["D1"],
         "provider_snapshot": live.binding["provider_snapshot"],
     }
 
@@ -269,18 +270,18 @@ def run_d1(live, snapshot: dict, prompt: str, meter) -> ArmResult:
     from .live import _charge
 
     worktree = verify_d1_worktree(live.d1_worktree)
-    maximum = live.reservations["D1"]
+    maximum = meter.ceiling or live.reservations["D1"]
     reservation = meter.reserve(maximum)
     root = Path(mkdtemp(prefix="d1-", dir=live.root))
     meter.bind_run(reservation, root.name)
     _write(root / "request.json", {
-        "snapshot": snapshot, "prompt": prompt, **_request(live),
+        "snapshot": snapshot, "prompt": prompt, **_request(live, maximum),
     })
     # The process inherits the operator's provider settings, while imports and
     # run artifacts are isolated. No user worktree is created or changed here.
     with (root / "worker.log").open("w", encoding="utf-8") as log:
         process = subprocess.run(
-            [sys.executable, "-I", "-c", _WORKER, str(Path(__file__).with_name("binding.py")), str(root)],
+            [sys.executable, "-IB", "-c", _WORKER, str(Path(__file__).with_name("binding.py")), str(root)],
             cwd=worktree, stdout=log, stderr=log, check=False, text=True,
             input=_json({"provider": _private_provider(live.config), "launched_at": monotonic()}),
         )

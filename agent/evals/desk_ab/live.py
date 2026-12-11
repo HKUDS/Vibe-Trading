@@ -9,7 +9,7 @@ import time
 from dataclasses import asdict, replace
 from decimal import Decimal
 from pathlib import Path
-from threading import Lock
+from threading import Event, Lock
 from uuid import uuid4
 
 import yaml
@@ -41,7 +41,7 @@ from src.tools.symbol_search_tool import SymbolSearchTool
 
 from .binding import provider_binding
 from .judge_pack import JUDGES, _judge_values, _report_binding, build_packets, score_reports
-from .run_arms import ArmResult, BudgetStop, UnsettledUsage, UsageMeter
+from .run_arms import ArmResult, BudgetCapacity, BudgetStop, UnsettledUsage, UsageMeter
 from .snapshot import (
     PACK_ACQUISITION, _decimal, _digest, _json, _pack_settings, _read, _time, _write, read_snapshot, tool_result,
 )
@@ -156,12 +156,10 @@ class _RunAccount:
                 paid = str(_charge(usage, self.rates))
             except ValueError as exc:
                 self.error = str(exc)
+            if self.cancel is not None and (self.error or usage["total_tokens"] > self.maximum):
+                self.cancel()
             self.meter.observe(self.reservation, usage, paid=paid, currency=self.currency,
                                usage_unknown=bool(self.error or self.estimated_calls))
-            stop = self.error or self._usage()["total_tokens"] > self.maximum
-            cancel = self.cancel
-        if stop and cancel is not None:
-            cancel()
 
     def _add_provider_usage(self, raw):
         if raw is None:
@@ -589,7 +587,7 @@ class LiveExperiment:
         playbook, allocation = _case_playbook(case)
         playbook = replace(playbook, goal=f"{prompt}\n\nDesk objective:\n{playbook.goal}")
         profile = DEFAULT_BUDGET_PROFILE
-        maximum = self.reservations[arm]
+        maximum = meter.ceiling or self.reservations[arm]
         if desk_token_cap is not None:
             if type(desk_token_cap) is not int or not 0 < desk_token_cap <= (allocation.tokens or maximum):
                 raise ValueError("Desk smoke cap must be positive and at most the definition budget")
@@ -705,7 +703,9 @@ class LiveExperiment:
                         raise BudgetStop("Known Desk usage exceeded reservation")
                     raise UnsettledUsage(f"Desk run {run_id} has incomplete final provider usage", result=result)
                 if usage["total_tokens"] > maximum:
-                    raise BudgetStop("Known Desk usage exceeded reservation")
+                    if not meter.batch_budgeted:
+                        raise BudgetStop("Known Desk usage exceeded reservation")
+                    cancel_desk_run(run_id)
             if terminal or stale or run is None or time.monotonic() >= deadline:
                 if not valid and not settled:
                     prior_usage = previous or {
@@ -724,13 +724,27 @@ class LiveExperiment:
         if any(agent.model_name and agent.model_name != self.config.model for agent in preset.agents):
             raise ValueError("Classic preset overrides the pinned experiment model")
         grants = _classic_replay_grants(case, preset, replay)
-        account = _RunAccount(meter, self.reservations["S"], self.identity, self.rates, knows_unsent_count=False)
+        account = _RunAccount(meter, meter.ceiling or self.reservations["S"], self.identity, self.rates,
+                              knows_unsent_count=False)
+        ready = Event()
+
+        def wait_for_account(event):
+            if event.type == "run_started":
+                ready.wait()
+
         run = self.classic.start_run(
             case["preset"], case["variables"], record_usage=account.record, provider=self.config,
             frozen_tools=FrozenTools(replay, _grounding(snapshot), prompt, replay_grants=grants),
+            **({"live_callback": wait_for_account} if meter.batch_budgeted else {}),
         )
-        meter.bind_run(account.reservation, run.id)
-        account.bind_cancel(lambda: self.classic.cancel_run(run.id))
+        try:
+            meter.bind_run(account.reservation, run.id)
+            account.bind_cancel(lambda: self.classic.cancel_run(run.id))
+        except BaseException:
+            self.classic.cancel_run(run.id)
+            raise
+        finally:
+            ready.set()
         try:
             result = self._wait(run.id)
         except BaseException:
@@ -785,7 +799,7 @@ class LiveExperiment:
             _write(blind, material)
         scores = state.setdefault("judge_scores", {})
         for judge in JUDGES:
-            if judge in scores:
+            if judge in scores or state.get("judge_jobs", {}).get(judge, {}).get("status") == "skipped-budget":
                 continue
             try:
                 meter = UsageMeter(path, state, judge, wave)
@@ -814,8 +828,16 @@ class LiveExperiment:
                 _judge_values(material["key"]["mappings"][judge], result)
                 scores[judge] = result
                 _write(path, state)
+            except BudgetCapacity as exc:
+                state.setdefault("judge_jobs", {})[judge] = {
+                    "status": "skipped-budget", "budget_scope": str(exc),
+                    "reservation_tokens": self.reservations["judge"],
+                }
+                _write(path, state)
             except BudgetStop:
                 return
+        if set(scores) != set(JUDGES):
+            return
         key = material["key"]
         score_reports(key, scores, state)
         _write(self.root / "judge_private" / "key.json", key)
