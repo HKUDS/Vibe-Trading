@@ -24,7 +24,7 @@ SLASH_COMMANDS: tuple[Command, ...] = (
     Command("history", "Browse and resume prior sessions",           "cli.commands.session"),
     Command("goal",    "Start / inspect a finance research goal",    "cli.commands.goal"),
     Command("search",  "Full-text search across all sessions",       "cli.commands.session"),
-    Command("swarm",   "Multi-agent presets (committee / quant / risk)", "cli.commands.chat"),
+    Command("swarm",   "Desk presets (committee / quant / risk, also /desk)", "cli.commands.chat"),
     Command("skill",   "List / load / unload skills",                "cli.commands.show"),
     Command("show",    "Show prior run by id",                       "cli.commands.show"),
     Command("clear",   "Clear current conversation",                 "cli.commands.chat"),
@@ -45,6 +45,7 @@ _ALIASES: dict[str, str] = {
     "exit": "quit",
     ":q":   "quit",
     "?":    "help",
+    "desk": "swarm",
 }
 
 
