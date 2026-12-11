@@ -74,7 +74,7 @@ def test_pair_launches_from_bound_ledger_and_uses_d2_tool_surface(tmp_path, monk
 
     monkeypatch.setattr(live, "start_desk_run", start_desk_run)
     monkeypatch.setattr(live, "read_desk_run", lambda run_id: SimpleNamespace(
-        report_markdown="Desk report.", status="complete", unverified_count=0, subtasks=(),
+        report_markdown="Desk report.", status="complete", unverified_count=0, proposed_count=0, derived_count=0, subtasks=(),
     ))
 
     class Transport:

@@ -201,7 +201,7 @@ def test_d2_recovery_persists_progress_without_replaying(experiment, monkeypatch
         finish()
     monkeypatch.setattr(live, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=poll))
     view = SimpleNamespace(report_markdown="" if ending == "partial_unknown" else "Recovered report.",
-                           status="failed" if ending == "partial_unknown" else "complete", unverified_count=0,
+                           status="failed" if ending == "partial_unknown" else "complete", unverified_count=0, proposed_count=0, derived_count=0,
                            subtasks=({"step_id": "one"}, {"step_id": "one"}, {"step_id": "two"}))
     monkeypatch.setattr(live, "read_desk_run", lambda key: view if key == run_id else pytest.fail("Wrong run"))
 
