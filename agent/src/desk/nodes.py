@@ -137,6 +137,52 @@ class CitedSegment:
         _freeze_numeric_fields(self)
 
 
+@dataclass
+class _SegmentValidation:
+    """Collect segment failures only after the provider has tried a correction."""
+
+    degrade: bool = False
+    backtest_label: str = ""
+    issues: dict[str, list[str]] = field(default_factory=dict)
+
+    def reject(self, location: str, reason: str) -> None:
+        if not self.degrade:
+            raise ValueError(f"{location}: {reason}")
+        reasons = self.issues.setdefault(location, [])
+        if reason not in reasons:
+            reasons.append(reason)
+
+
+def _parse_segment_fields(entry: dict, checks: _SegmentValidation, location: str, *, require_ids: bool) -> dict:
+    fields = entry.copy()
+    ids = fields.get("evidence_ids", None if require_ids else ())
+    if require_ids and "evidence_ids" not in fields:
+        checks.reject(location, "missing required fields: evidence_ids")
+        fields["evidence_ids"] = []
+    elif not isinstance(ids, (list, tuple)) or not all(isinstance(key, str) for key in ids):
+        checks.reject(location, "evidence_ids must be a list of strings")
+        fields["evidence_ids"] = []
+    role = fields.get("role", NumericRole.OBSERVED)
+    try:
+        NumericRole(role)
+    except ValueError:
+        checks.reject(location, "unknown numeric role")
+        fields.pop("role")
+    try:
+        CitedSegment(
+            text="", role=fields.get("role", NumericRole.OBSERVED),
+            proposed_values=fields.get("proposed_values", ()), list_path=fields.get("list_path"),
+        )
+    except (TypeError, ValueError) as exc:
+        reason = str(exc) if str(exc).startswith(("Only ", "proposed_values must", "Each proposed value")) else (
+            "invalid proposed_values or list_path"
+        )
+        checks.reject(location, reason)
+        for key in ("role", "proposed_values", "list_path"):
+            fields.pop(key, None)
+    return fields
+
+
 @dataclass(frozen=True, slots=True, init=False)
 class CitedText:
     """A sequence of findings, also accepting legacy whole-port text.
@@ -163,12 +209,16 @@ class CitedText:
         object.__setattr__(self, "segments", tuple(segments))
 
     @classmethod
-    def from_payload(cls, raw: object, *, stored: bool = False) -> CitedText:
+    def from_payload(
+        cls, raw: object, *, stored: bool = False, checks: _SegmentValidation | None = None, port: str = "",
+    ) -> CitedText:
         """Read a model or artifact output in its declared wire format.
 
         Args:
             raw: JSON-decoded output for a single port.
             stored: Accept verification flags from a hash-checked artifact.
+            checks: Verification policy for evidence and numeric fields on model output.
+            port: Declared output port used in diagnostics.
 
         Returns:
             Parsed text with its original citation boundaries.
@@ -187,6 +237,8 @@ class CitedText:
         segments = []
         optional = {"role", "proposed_values", "list_path"} | ({"unverified"} if stored else set())
         for index, entry in enumerate(entries, start=1):
+            if checks is not None and isinstance(entry, dict):
+                entry = _parse_segment_fields(entry, checks, f"{port} segment {index}", require_ids=True)
             if isinstance(entry, dict):
                 missing = {"text", "evidence_ids"} - entry.keys()
                 if missing:
@@ -278,8 +330,12 @@ class ModelRequest:
     remaining_input: Callable[[int], int] | None = field(default=None, repr=False, compare=False)
     execute_tool: Callable[[str, dict], str | None] | None = field(default=None, repr=False, compare=False)
     collection_context: Callable[[], str | None] | None = field(default=None, repr=False, compare=False)
-    validate_speech: Callable[[DebateSpeech | None], None] | None = field(default=None, repr=False, compare=False)
-    validate_result: Callable[[ModelResponse], None] | None = field(default=None, repr=False, compare=False)
+    validate_speech: Callable[[ModelResponse, _SegmentValidation], ModelResponse] | None = field(
+        default=None, repr=False, compare=False,
+    )
+    validate_result: Callable[[ModelResponse, _SegmentValidation], ModelResponse] | None = field(
+        default=None, repr=False, compare=False,
+    )
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -310,6 +366,7 @@ class ModelResponse:
     claims: tuple[Claim, ...] = ()
     refetch: RefetchRequest | None = None
     speech: DebateSpeech | None = None
+    segment_degradations: tuple[tuple[str, str], ...] = ()
 
 
 class ModelClient(Protocol):
@@ -353,29 +410,24 @@ def _prompt_records(
 ) -> list[dict]:
     if live_bytes is None:
         return [_prompt_record(record) for record in projection.records]
-    full, live = [], []
-    for record in projection.records:
-        if record.evidence_id.startswith("fetch:") and record.locator.startswith("tool:"):
-            live.append(record)
-        else:
-            full.append(_prompt_record(record))
+    full = []
     required = {need.need_id for need in node.data_requirements if need.required}
-    live.sort(key=lambda record: record.retrieved_at, reverse=True)
     covered = set()
     preferred = []
-    for record in live:
+    for record in sorted(projection.records, key=lambda record: record.retrieved_at, reverse=True):
         primary = record.kind is not EvidenceKind.FAILURE and record.field not in covered
         if primary:
             covered.add(record.field)
-        preferred.append(((record.evidence_id in cited, primary, record.field in required), record))
+        preferred.append((
+            (record.evidence_id in cited, record.kind is EvidenceKind.COMPUTATION, primary, record.field in required),
+            record,
+        ))
     for _, record in sorted(preferred, key=lambda entry: entry[0], reverse=True):
         payload = _prompt_record(record)
-        size = len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()) + 1
+        size = len(json.dumps(payload, default=_json_value, ensure_ascii=False, separators=(",", ":")).encode()) + 1
         if size <= live_bytes:
             full.append(payload)
             live_bytes -= size
-        elif record.evidence_id in cited:
-            full.append({key: value for key, value in payload.items() if key != "value"})
     return full
 
 

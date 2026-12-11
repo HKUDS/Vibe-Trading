@@ -18,12 +18,13 @@ import src.desk.entry as entry
 import src.desk.model_client as model_client_module
 import src.desk.runner as runner_module
 from src.desk.contracts import (
-    DEFAULT_BUDGET_PROFILE, Allocation, DebateSide, EvidenceKind, EvidenceProjection, VariableSpec,
+    DEFAULT_BUDGET_PROFILE, Allocation, DebateSide, DeskEdge, EvidenceKind, EvidenceProjection, NodeGap, PortBinding,
+    VariableSpec,
 )
 from src.desk.definitions import compile_definition, load_definition
 from src.desk.ledger import FileEvidenceLedger, evidence_content_hash
 from src.desk.model_client import FrozenReplayTools, ProviderModelClient
-from src.desk.nodes import CitedText, ModelRequest
+from src.desk.nodes import CitedText, ModelRequest, ModelResponse
 from src.desk.refetch import DEFAULT_REFETCH_LIMITS
 from src.desk.runner import run_desk
 from src.providers.session_context import bind_llm_session_id, current_llm_session_id, reset_llm_session_id
@@ -731,7 +732,10 @@ def test_debate_allocates_only_the_output_room_left_after_input(isolated, regist
     def handler(req):
         body = json.loads(req.content)
         output_limits.append(body.get("max_completion_tokens", body.get("max_tokens")))
-        return _completion(content={"claims": [], "rebuttals": []})
+        return _completion(content={"claims": [{
+            "claim_id": "bear-price", "text": "Price pressure persists.", "evidence_ids": ["price"],
+            "reversal_condition": "Revisit after earnings.",
+        }]})
 
     client = install(handler, max_tokens=None)
     execution = runner_module._Execution(
@@ -742,7 +746,8 @@ def test_debate_allocates_only_the_output_room_left_after_input(isolated, regist
         node=execution.nodes["bull_bear_debate"], prompt="x" * 14_000, tools=frozenset(), inputs={},
         side=DebateSide.BEAR, round_number=1,
         projection=EvidenceProjection(
-            snapshot_id="", version=0, as_of=execution.as_of, projection_hash="", records=(),
+            snapshot_id="", version=0, as_of=execution.as_of, projection_hash="",
+            records=_records(("price", "DEMO", "close", 10, "USD"), {"bull_bear_debate"}),
         ),
     )
     cap = DEFAULT_BUDGET_PROFILE.debate_turn.tokens
@@ -925,6 +930,36 @@ def test_review_continuation_fulfills_ports_without_second_refetch(review_reques
     assert result.outputs.keys() == output["outputs"].keys() and not result.gaps
 
 
+def test_review_checks_provisional_outputs_even_if_refetch_is_refused(review_request, mocked_transport, monkeypatch):
+    """A refetch request cannot send unchecked provisional findings to a downstream reader."""
+    execution, request, _, output = review_request()
+    install, _ = mocked_transport
+    attempts = []
+    output["outputs"]["audit_findings"] = {"text": "A provisional claim.", "evidence_ids": ["outside"]}
+    refetch = {
+        "need_id": "security.price_history", "port": "snapshot", "reason": "Confirm the data",
+        "selector": {"subjects": ["DEMO"], "fields": ["close"], "limit": 1},
+    }
+
+    def handler(req):
+        attempts.append(json.loads(req.content)["messages"])
+        return _completion(content={**output, "refetch": refetch})
+
+    execution.client = install(handler)
+    monkeypatch.setattr(execution, "_projection", lambda node: request.projection)
+    monkeypatch.setattr(execution, "_inputs", lambda node, projection: ({}, [], projection))
+    monkeypatch.setattr(
+        execution, "_refetch", lambda _node, _request, projection, _deadline, **_:
+        (projection, NodeGap(reason="Refetch unavailable")),
+    )
+    step = execution._research(request.node, monotonic() + 10)
+    assert len(attempts) == 2
+    assert "cites evidence outside its projection" in attempts[-1][-1]["content"]
+    assert step.outputs["audit_findings"].evidence_ids == ()
+    assert step.outputs["audit_findings"].segments[0].unverified is True
+    assert [gap.reason for gap in step.gaps] == ["Refetch unavailable"]
+
+
 def test_calibrated_debate_repairs_invalid_citation_before_sealing(isolated, registry, mocked_transport):
     """Allow one charged correction and retain only the speech with an authorized citation."""
     install, _ = mocked_transport
@@ -1024,7 +1059,7 @@ def test_chair_format_and_specific_correction_on_wire(review_request, mocked_tra
     result = execution._model(replace(example, node=node), monotonic() + 10)
     assert len(attempts) == result.used.requests == 2
     assert all(output.evidence_ids == () for output in result.outputs.values())
-    detail = f"outputs.{node.outputs[0].name}: segment 1 is missing required fields: evidence_ids"
+    detail = f"outputs.{node.outputs[0].name} segment 1: missing required fields: evidence_ids"
     assert detail in attempts[-1]["messages"][-1]["content"]
 
 
@@ -1132,6 +1167,84 @@ def test_model_repairs_invalid_segment_citation_before_publishing(
             else "numeric output segment requires its own evidence citation") in correction
     assert "outside-the-projection" not in correction
     assert '"segments"' in attempts[0][0]["content"]
+
+
+@pytest.mark.parametrize("valid", [True, False], ids=["valid", "persists"])
+@pytest.mark.parametrize("category", ["role", "receipt", "citation"])
+def test_role_keeps_verified_sibling_and_marks_segment_after_one_correction(
+    isolated, registry, mocked_transport, category, valid,
+):
+    """Check the provider wire, published port, report and run card for each segment guard."""
+    definition = _definition(None)
+    collect, macro, report = definition.nodes
+    port = next(port for port in macro.outputs if port.name == "market_transmission")
+    definition = replace(
+        definition, nodes=(collect, macro, replace(report, inputs=(port,))),
+        edges=(*definition.edges, DeskEdge(
+            source="macro", target="report", binding=PortBinding(output_port=port.name, input_port=port.name),
+        )),
+    )
+    proposal = [{"value": 97.3, "kind": "position"}]
+    segment, error = {
+        "role": (
+            {"text": "Allocate 97.3% NAV.", "evidence_ids": [], "proposed_values": proposal,
+             "role": "proposed" if valid else "observed"},
+            "Only proposal and judgment segments can declare proposed values",
+        ),
+        "receipt": (
+            {"text": "回测数据暂缺。" if valid else "回测年化收益 97.3%。", "evidence_ids": [],
+             **({} if valid else {"role": "proposed", "proposed_values": proposal})},
+            "Backtest numbers must match cited, executed computation metrics",
+        ),
+        "citation": (
+            {"text": "The outlook is tentative.", "evidence_ids": [] if valid else ["not-disclosed"]},
+            "output segment cites evidence outside its projection",
+        ),
+    }[category]
+    sibling = {"text": "A separate finding survived.", "evidence_ids": []}
+    attempts = []
+    install, _ = mocked_transport
+
+    def handler(req):
+        messages = json.loads(req.content)["messages"]
+        if "## Methods" not in messages[1]["content"]:
+            return _completion(output="report_md")
+        attempts.append(messages)
+        outputs = {spec.name: sibling for spec in macro.outputs}
+        outputs[port.name] = {"segments": [sibling, segment]}
+        return _completion(content={"outputs": outputs})
+
+    run = run_desk(
+        definition, variables={}, store=isolated, registry=registry, model_client=install(handler),
+        initial_fetch=_initial, refetch_fetch=lambda *_: (), language="zh-CN",
+    )
+    assert run.tasks[1].status is TaskStatus.completed
+    assert run.status is RunStatus.completed and not run.report_is_partial
+    assert len(attempts) == (1 if valid else 2)
+    desk = isolated.run_dir(run.id) / "desk"
+    artifact = json.loads((desk / "nodes/macro.json").read_text())["outputs"]
+    first, affected = artifact[port.name]["segments"]
+    assert first["text"] == sibling["text"] and first["unverified"] is False
+    assert affected["unverified"] is not valid
+    assert affected["evidence_ids"] == []
+    body = run.final_report
+    assert "not-disclosed" not in body and "**已核实**" not in body
+    card = json.loads((desk / "run_card.json").read_text())
+    assert card["degraded_segments"] == (0 if valid else 1)
+    assert card["unverified_segments"] == body.count("**未核实**") == (0 if valid else 1)
+    if valid:
+        assert card["segment_degradations"] == []
+        assert affected["text"] == segment["text"]
+    else:
+        assert f"outputs.{port.name} segment 2: {error}" in attempts[1][-1]["content"]
+        (degradation,) = card["segment_degradations"]
+        assert degradation["node_id"] == "macro" and degradation["location"] == f"outputs.{port.name} segment 2"
+        assert error in degradation["reason"]
+        if category == "receipt":
+            assert "97.3" not in body and "97.3" not in affected["text"]
+            assert "**回测未执行**" in affected["text"] and "**回测未执行**" in body
+        else:
+            assert affected["text"] == segment["text"]
 
 
 def test_report_can_correct_one_invalid_response_with_its_existing_budget(isolated, registry, mocked_transport):
@@ -1638,7 +1751,7 @@ def test_calibrated_shape_admission_before_dispatch(review_request, shape, posit
             return LLMResponse(usage_metadata={"input_tokens": 31, "output_tokens": 19, "total_tokens": 50})
 
         submit(estimate, provider_call, max_output)
-        return None
+        return ModelResponse(used=Allocation(tokens=50, requests=1))
 
     execution.client.complete = verify_submission
     accepted = position in {"healthy", "threshold"}
@@ -1681,6 +1794,67 @@ def test_calibrated_followup_keeps_evidence_preview_within_limit(review_request,
     assert fitted[-1]["tool_call_id"] == "fixture"
     assert "fetch:0" in fitted[1]["content"]
     assert model_client_module._estimate(fitted, tools, 0).tokens <= limit
+
+
+def test_chair_dispatches_42810_byte_followup_after_clipping(review_request, mocked_transport, monkeypatch):
+    """Exercise the rejected R3D byte count on the chair's actual continuation dispatch."""
+    execution, example, _, _ = review_request()
+    node = execution.nodes["chair_decision"]
+    limit = execution.call_budgets["chair"].input_bytes
+    assert limit == 41_930
+    required = "Task: issue a decision.\nAuthorized upstream review: liquidity is limited."
+    optional = "Evidence preview: " + "x" * 33_000
+
+    def prompt_for(size):
+        return f"{required}\n{optional[:size]}"
+
+    request = replace(
+        example, node=node, tools=frozenset({"get_market_data"}), prompt=prompt_for(len(optional)),
+        preview_prompt=prompt_for,
+    )
+    args = {"codes": ["DEMO"]}
+    call = _tool("chair-page", "get_market_data", args)
+    assistant = model_client_module.assistant_message({"content": "", "tool_calls": [call]})
+    offered = execution.client._tools(request)
+    base = execution.client._messages(request)
+
+    def tool_page(size):
+        return json.dumps({"evidence_id": "chair-proof", "data": {"rows": ["y" * size]}})
+
+    tool_message = {"role": "tool", "tool_call_id": "chair-page", "content": tool_page(0)}
+    empty_size = model_client_module._estimate(base + [assistant, tool_message], offered, 0).tokens
+    page = tool_page(42_810 - empty_size)
+    assert 0 < 42_810 - empty_size and len(page) < model_client_module.TOOL_RESULT_LIMIT
+    monkeypatch.setattr(MarketDataTool, "execute", lambda *_args, **_kwargs: page)
+    uncut = []
+    wire = []
+    fit = ProviderModelClient._fit_continuation
+
+    def record_fit(client, request, messages, tools, limit, *, response_format=None):
+        uncut.append(model_client_module._estimate(messages, tools, 0, response_format).tokens)
+        return fit(client, request, messages, tools, limit, response_format=response_format)
+
+    def handler(req):
+        messages = json.loads(req.content)["messages"]
+        wire.append(messages)
+        assert required in messages[1]["content"]
+        if len(wire) == 1:
+            return _completion(tools=[call])
+        assert messages[-1]["tool_call_id"] == "chair-page"
+        assert json.loads(messages[-1]["content"])["evidence_id"] == "chair-proof"
+        return _completion(content={"outputs": {
+            port.name: {"text": "Liquidity limits the decision.", "evidence_ids": []} for port in node.outputs
+        }})
+
+    monkeypatch.setattr(ProviderModelClient, "_fit_continuation", record_fit)
+    install, _ = mocked_transport
+    execution.client = install(handler, max_tokens=None)
+    result = execution._model(request, monotonic() + 10)
+    assert set(result.outputs) == {port.name for port in node.outputs}
+    assert result.used.requests == len(wire) == len(uncut) == 2
+    assert uncut[0] < limit < uncut[1] == 42_810
+    assert all(sample["status"] == "settled" and sample["input_bytes"] <= limit
+               for sample in execution.model_submissions)
 
 
 def test_collect_continuation_preserves_coverage_and_cursors_when_clipped(review_request):

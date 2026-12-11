@@ -80,6 +80,17 @@ def test_backtest_metrics_cannot_be_swapped():
     with pytest.raises(ValueError, match="Backtest numbers"):
         runner._checked(CitedText(text="Backtest CAGR was 20% and max drawdown was 5%.", evidence_ids=("test",)), projection)
 
+    checks = runner._SegmentValidation(degrade=True, backtest_label="Backtest not executed")
+    mixed = runner._checked(
+        CitedText(text="Backtest CAGR was 5% and max drawdown was 17%.", evidence_ids=("test",)),
+        projection, checks=checks, location="outputs.report_md",
+    ).segments[0]
+    assert mixed.unverified is True
+    assert "CAGR was 5%" in mixed.text
+    assert "17%" not in mixed.text
+    assert "**Backtest not executed**" in mixed.text
+    assert mixed.evidence_ids == ("test",)
+
     heading = "## Backtest\n\n| CAGR | max drawdown | Sharpe |\n| --- | --- | --- |\n"
     runner._checked(CitedText(text=heading + "| 5% | 20% | 2.05 |", evidence_ids=("test",)), projection)
     with pytest.raises(ValueError, match="Backtest numbers"):

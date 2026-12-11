@@ -33,6 +33,7 @@ _BACKTEST_CLAIM = re.compile(
     r"back[ -]?test|simulated returns?|historical simulation|\bCAGR\b|\bsharpe\b|\bcalmar\b|"
     r"max(?:imum)?[ _-]+drawdown|回[测測]|年化收益|最大回撤|夏普|卡玛", re.I,
 )
+_DRAWDOWN_ALIAS = re.compile(r"\bdrawdowns?\b|回撤", re.I)
 _METRIC_FIELDS = (
     (re.compile(r"\bCAGR\b|annual(?:ized|ised)?[ _-]+returns?|年化收益", re.I), "annual_return"),
     (re.compile(r"total[ _-]+returns?|总收益|累计收益", re.I), "total_return"),
@@ -451,7 +452,9 @@ def _execute(
         return _error(f"Desk compute rejected the request: {exc}"), None
 
 
-def _check_backtest_claims(text: str, evidence_ids: tuple[str, ...], records: Sequence[EvidenceRecord]) -> None:
+def _unmatched_backtest_figures(
+    text: str, evidence_ids: tuple[str, ...], records: Sequence[EvidenceRecord],
+) -> list[tuple[int, int]]:
     metrics = [
         record.value for record in records if record.evidence_id in evidence_ids
         and record.kind is EvidenceKind.COMPUTATION and record.execution_receipt is not None
@@ -459,14 +462,21 @@ def _check_backtest_claims(text: str, evidence_ids: tuple[str, ...], records: Se
     ]
     backtest_section = False
     table_fields = ()
-    for line in text.splitlines():
+    unmatched = []
+    offset = 0
+    for line in text.split("\n"):
+        line_start = offset
+        offset += len(line) + 1
         if line.lstrip().startswith("#"):
-            backtest_section = bool(_BACKTEST_CLAIM.search(line))
+            backtest_section = bool(_BACKTEST_CLAIM.search(line) or _DRAWDOWN_ALIAS.search(line))
             table_fields = ()
         is_table = line.lstrip().startswith("|")
-        if not (backtest_section or _BACKTEST_CLAIM.search(line) or is_table and table_fields):
+        if not (backtest_section or _BACKTEST_CLAIM.search(line) or _DRAWDOWN_ALIAS.search(line)
+                or any(label.search(line) for label, _ in _METRIC_FIELDS) or is_table and table_fields):
             continue
-        cells = line.strip().strip("|").split("|") if is_table else [line]
+        if is_table:
+            line_start += len(line) - len(line.lstrip()) + 1
+        cells = line.strip()[1:].removesuffix("|").split("|") if is_table else [line]
         if is_table and not tuple(_displayed_figures(line)):
             header = tuple(
                 next((field for label, field in _METRIC_FIELDS if label.search(cell)), None) for cell in cells
@@ -479,18 +489,22 @@ def _check_backtest_claims(text: str, evidence_ids: tuple[str, ...], records: Se
             labels = sorted(
                 (match.start(), field) for label, field in _METRIC_FIELDS for match in label.finditer(cell)
             )
+            if not any(field == "max_drawdown" for _, field in labels):
+                labels.extend((match.start(), "max_drawdown") for match in _DRAWDOWN_ALIAS.finditer(cell))
+                labels.sort()
             for figure in _displayed_figures(cell):
                 preceding = [field for location, field in labels if location < figure.start]
                 field = preceding[-1] if preceding else (
                     labels[0][1] if len(labels) == 1 else
                     table_fields[column] if is_table and column < len(table_fields) else previous_field
                 )
-                if figure.unit in _RATE_SCALES and field not in _RATE_METRICS:
-                    raise ValueError("Backtest numbers must match cited, executed computation metrics")
                 observations = (_observed_figure(record.get(field), None) for record in metrics)
-                if field is None or not any(
+                valid_unit = figure.unit not in _RATE_SCALES or field in _RATE_METRICS
+                if not valid_unit or field is None or not any(
                     observed is not None and _matches_display(figure, *observed) for observed in observations
                 ):
-                    raise ValueError("Backtest numbers must match cited, executed computation metrics")
+                    unmatched.append((line_start + figure.start, line_start + figure.end))
+            line_start += len(cell) + 1
             if is_table:
                 previous_field = labels[0][1] if len(labels) == 1 else None
+    return unmatched

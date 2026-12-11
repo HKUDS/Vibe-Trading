@@ -37,7 +37,9 @@ from .contracts import (
 )
 from .frozen import FrozenCoverage, _availability
 from .ledger import _digest, _row_at_cutoff
-from .nodes import COMPUTE_TOOLS, CitedText, ModelRequest, ModelResponse, ToolRefetchRequest, _IncompleteOutputs
+from .nodes import (
+    COMPUTE_TOOLS, CitedText, ModelRequest, ModelResponse, ToolRefetchRequest, _SegmentValidation, _parse_segment_fields,
+)
 
 _Submit = Callable[[Allocation, Callable[[], LLMResponse], int], LLMResponse]
 _LOG = logging.getLogger(__name__)
@@ -59,8 +61,9 @@ factual numbers, and declare every other number individually in proposed_values,
 (5 for 5%, 1000000 for 1M), and one of target, position, stop, score, probability.
 Use proposed_values exclusively with role "proposed" or "judgment"; omit it from "observed"
 and "count" segments. Write qualitative conclusions when numerical detail is unnecessary.
-Use an empty evidence_ids list when no evidence informs the segment. Numeric backtest metrics
-always require a cited execution receipt."""
+Use an empty evidence_ids list when no evidence informs the segment. Put evidence-backed
+observations in a separate segment from qualitative discussion of an unexecuted backtest.
+Numeric backtest metrics always require a cited execution receipt."""
 _SYSTEM = """Your entire final answer must be one valid JSON object.
 Use the form {"outputs": {"port_name": {"segments": [{"text": "one finding", "evidence_ids": ["id"], "role": "observed"}]}}}.
 Use JSON double quotes and escape line breaks in strings. Begin with { and end with }.
@@ -71,6 +74,7 @@ Place citations only in evidence_ids; do not put citation markup in text.
 Use the role methods for analysis. This JSON contract governs the final answer format.
 Omit claims unless needed. Every claim requires claim_id, text, evidence_ids, role and reversal_condition.
 Use only evidence in the supplied projection and evidence IDs returned by the coordinator for citations.
+Treat unverified upstream findings as limitations unless you can ground them directly in supplied evidence.
 """ + _NUMERIC_ROLES
 _REFETCH_FORMAT = """
 To ask for more evidence, optionally include refetch: {need_id, port, reason,
@@ -428,9 +432,9 @@ def _correction_message(detail: str, debate: bool) -> dict[str, str]:
     correction = (
         "Return only the JSON object for this round. Use exactly the specified fields, "
         "copy evidence IDs exactly, and keep your reasoning short so the JSON closes."
-        if debate else "Return the complete JSON object with each listed output port. Every segment must include "
-        "evidence_ids as an array of strings. Use [] for a segment with no supporting evidence. "
-        "Keep the reasoning brief and omit optional numerical details."
+        if debate else "Return the complete JSON object with each listed output port. Each segment needs text "
+        "(one non-empty string) and evidence_ids (an array of strings). Use [] when unsupported. "
+        "Use only the allowed segment fields. Keep the reasoning brief and omit optional numerical details."
     )
     return {"role": "user", "content": f"The response was invalid. {detail}. {correction} Be concise."}
 
@@ -481,9 +485,12 @@ def _response_object(content: str | None) -> dict:
     return raw
 
 
-def _response(content: str | None, used: Allocation, request: ModelRequest) -> ModelResponse:
+def _response(
+    content: str | None, used: Allocation, request: ModelRequest, checks: _SegmentValidation | None = None,
+) -> ModelResponse:
     try:
         raw = _response_object(content)
+        checks = checks if checks is not None else _SegmentValidation()
         if request.node.kind is NodeKind.COLLECT:
             return ModelResponse(used=used)
         # A continuation can still deliver valid outputs even if the model
@@ -491,20 +498,28 @@ def _response(content: str | None, used: Allocation, request: ModelRequest) -> M
         refetch = None if request.refetch_continuation and raw.get("outputs") else _refetch(raw.get("refetch"), request)
         if any("unverified" in item for key in ("claims", "rebuttals") for item in raw.get(key, ())):
             raise ValueError("Only the Desk verifier can set unverified")
-        claims = tuple(Claim(side=request.side, **entry) for entry in raw.get("claims", ()))
+        claims = tuple(
+            Claim(side=request.side, **_parse_segment_fields(entry, checks, f"claims[{index}]", require_ids=True))
+            for index, entry in enumerate(raw.get("claims", ()), start=1)
+        )
         if request.side is not None:
-            rebuttals = tuple(Rebuttal(side=request.side, **entry) for entry in raw.get("rebuttals", ()))
+            rebuttals = tuple(
+                Rebuttal(side=request.side, **_parse_segment_fields(
+                    entry, checks, f"rebuttals[{index}]", require_ids=False,
+                ))
+                for index, entry in enumerate(raw.get("rebuttals", ()), start=1)
+            )
             return ModelResponse(used=used, speech=DebateSpeech(claims=claims, rebuttals=rebuttals, refetch=refetch))
         outputs = {}
         for name, value in raw.get("outputs", {}).items():
+            if not any(port.name == name for port in request.node.outputs):
+                raise ValueError("Model returned an undeclared output port")
             try:
-                outputs[name] = CitedText.from_payload(value)
+                outputs[name] = CitedText.from_payload(value, checks=checks, port=f"outputs.{name}")
             except ValueError as exc:
-                # Use only declared port names in the correction. An arbitrary key
-                # from model output does not belong in a subsequent prompt.
-                port = next((port.name for port in request.node.outputs if port.name == name), None)
-                label = f"outputs.{port}" if port else "output at an undeclared port"
-                raise ValueError(f"{label}: {exc}") from exc
+                if str(exc).startswith(f"outputs.{name} "):
+                    raise
+                raise ValueError(f"outputs.{name}: {exc}") from exc
         if not outputs and not claims and refetch is None and request.node.mode != "requested_calculation":
             raise ValueError("Desk model response has no output, claim or refetch")
         return ModelResponse(used=used, outputs=outputs, claims=claims, refetch=refetch)
@@ -718,7 +733,7 @@ class ProviderModelClient:
                 "anthropic_max_tokens": max_output,
             })
             offered = tools if request.tool_round_limit is None or tool_rounds < request.tool_round_limit else []
-            if requests and request.remaining_input is not None:
+            if request.remaining_input is not None:
                 messages = self._fit_continuation(
                     request, messages, offered, request.remaining_input(max_output), response_format=response_format,
                 )
@@ -755,12 +770,15 @@ class ProviderModelClient:
                         response.finish_reason in PARTIAL_FINISH_REASONS or not (response.content or "").strip()
                     ):
                         raise ValueError("Debate output was truncated or had no JSON body")
-                    result = _response(response.content, Allocation(tokens=tokens, requests=requests), request)
+                    checks = _SegmentValidation(degrade=corrected)
+                    result = _response(response.content, Allocation(tokens=tokens, requests=requests), request, checks)
                     if request.validate_speech is not None:
-                        request.validate_speech(result.speech)
+                        result = request.validate_speech(result, checks)
                     if request.validate_result is not None:
-                        request.validate_result(result)
-                    return result
+                        result = request.validate_result(result, checks)
+                    return replace(result, segment_degradations=tuple(
+                        (location, "; ".join(reasons)) for location, reasons in checks.issues.items()
+                    ))
                 except ValueError as exc:
                     cause = exc.__cause__ or exc
                     detail = _error_detail(exc, self.snapshot.api_key, self.snapshot.auth_token)
@@ -770,8 +788,6 @@ class ProviderModelClient:
                         request.node.node_id, redact_text(response.finish_reason or ""), usage["output_tokens"],
                         usage.get("reasoning_tokens"), len(response.content or ""), type(cause).__name__, detail,
                     )
-                    if corrected and isinstance(exc, _IncompleteOutputs):
-                        return result
                     if corrected or request.node.kind is NodeKind.COLLECT or (
                         request.side is not None and request.validate_speech is None
                     ):
@@ -843,6 +859,11 @@ class ProviderModelClient:
                     "role": "tool", "tool_call_id": call.id,
                     "content": truncate_tool_result(redact_tool_result(content, preserve_format=True)),
                 })
+            if request.historical and request.side is not None and tool_rounds == request.tool_round_limit:
+                messages.append({"role": "user", "content": (
+                    "Use the supplied evidence and finish the requested debate JSON now. "
+                    "The tool round is complete. State gaps qualitatively."
+                )})
 
     def _fit_continuation(self, request, messages, tools, limit, *, response_format=None):
         def input_size(items):
@@ -852,6 +873,8 @@ class ProviderModelClient:
             return messages
         tail = messages[2:]
         if request.collection_context is not None:
+            if not tail:
+                return messages
             state = json.loads(tail[-1]["content"])
             evidence = state.pop("evidence", ())
             # Coverage and cursors drive the next calls. Keep them even when
@@ -866,24 +889,39 @@ class ProviderModelClient:
                 **state, "evidence": previews,
             }, ensure_ascii=False)}]
         # Retain tool call IDs and protocol messages while shrinking result previews.
+        minimal_tail = tail.copy()
         for index, message in enumerate(tail):
             if message["role"] != "tool":
                 continue
             try:
                 value = json.loads(message["content"])
             except ValueError:
-                continue
-            if isinstance(value, dict) and (value.get("status") == "error" or value.get("error")):
-                continue
-            summary = json.dumps({"preview_only": True, **_result_summary(value)}, ensure_ascii=False)
-            if len(summary) < len(message["content"]):
+                value = None
+            metadata = {"preview_only": True}
+            if isinstance(value, dict):
+                metadata.update({
+                    key: value[key] for key in ("evidence_id", "status", "ok", "error", "code", "retry_after_seconds")
+                    if key in value
+                })
+            summary = json.dumps({**_result_summary(value), **metadata}, ensure_ascii=False)
+            minimal = json.dumps(metadata, ensure_ascii=False)
+            if len(minimal.encode()) < len(message["content"].encode()):
+                minimal_tail[index] = {**message, "content": minimal}
+            if len(summary.encode()) < len(message["content"].encode()):
                 tail[index] = {**message, "content": summary}
         candidate = messages[:2] + tail
-        if input_size(candidate) <= limit or request.preview_prompt is None:
+        if input_size(candidate) <= limit:
+            return candidate
+        base = self._messages(replace(request, prompt=request.preview_prompt(0))) if request.preview_prompt else messages[:2]
+        if input_size(base + tail) > limit:
+            tail = minimal_tail
+            if input_size(messages[:2] + tail) <= limit:
+                return messages[:2] + tail
+        candidate = base + tail
+        if request.preview_prompt is None or input_size(candidate) > limit:
             return candidate
         # The exact serialized budget includes escaped Unicode and tool schemas.
         low, high = 0, limit
-        candidate = self._messages(replace(request, prompt=request.preview_prompt(0))) + tail
         while low <= high:
             middle = (low + high) // 2
             fitted = self._messages(replace(request, prompt=request.preview_prompt(middle))) + tail
@@ -907,16 +945,19 @@ class ProviderModelClient:
             system = _DEBATE_SYSTEM + (_OPENING_FORMAT if request.round_number == 1 else _REBUTTAL_FORMAT)
         elif request.node.kind is not NodeKind.COLLECT:
             system += _REFETCH_CONTINUATION if request.refetch_continuation else _REFETCH_FORMAT
-            if request.node.kind is NodeKind.CHAIR:
+            if request.node.kind is NodeKind.CHAIR or (
+                request.historical and request.node.kind in {NodeKind.ROLE, NodeKind.REVIEW}
+            ):
                 ports = {
                     port.name: {"segments": [{"text": "<finding>", "evidence_ids": [], "role": "judgment"}]}
                     for port in request.node.outputs
                 }
                 system += (
-                    "\nUse these exact output keys and segment fields when delivering the decision: "
+                    "\nUse these exact output keys and segment fields for the final response: "
                     + json.dumps({"outputs": ports}, ensure_ascii=False)
                     + "\nEach segment must have its own evidence_ids array. Add the supporting IDs to that array; "
-                    "keep [] when there is no supporting evidence."
+                    "keep [] when there is no supporting evidence. Use a short string for text. "
+                    "Use only the listed fields or the numeric-role fields described above."
                 )
         system += (
             f"\nWrite all human-readable analysis and headings in the launch language ({_report_language(request.language)}). "

@@ -16,6 +16,7 @@ report_labels:
   complete: {en: "Status: complete", zh-cn: "状态：已完成"}
   incomplete: {en: "Status: incomplete", zh-cn: "状态：未完成"}
   unverified: {en: Unverified, zh-cn: 未核实}
+  backtest_not_executed: {en: Backtest not executed, zh-cn: 回测未执行}
   proposed: {en: Proposal, zh-cn: 建议}
   judgment: {en: Judgment, zh-cn: 判断}
   count_page: {en: "This page has {count} entries ({path}).", zh-cn: "本页 {count} 条（{path}）。"}

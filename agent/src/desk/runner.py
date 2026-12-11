@@ -42,8 +42,9 @@ from src.tools.redaction import RESULT_SINK, redact_payload, redact_text, redact
 from .budget import BudgetPool, _BudgetExhausted
 from .collection import _collection_outcome, _result_summary, _retry_after, _sample
 from .compute import (
-    _BACKTEST_CLAIM, _METRIC_FIELDS, _RATE_METRICS, _Computation, _check_backtest_claims, _execute as _execute_compute,
+    _BACKTEST_CLAIM, _DRAWDOWN_ALIAS, _METRIC_FIELDS, _RATE_METRICS, _Computation, _execute as _execute_compute,
     _local as _compute_path,
+    _unmatched_backtest_figures,
 )
 from .contracts import (
     DEFAULT_BUDGET_PROFILE,
@@ -87,7 +88,7 @@ from .model_client import (
 )
 from .nodes import (
     COMPUTE_TOOLS, _RESEARCH_MODULES, CitedSegment, CitedText, ModelClient, ModelRequest, ModelResponse, ToolRefetchRequest,
-    _IncompleteOutputs, _ModelAdapterError, _prompt_record, build_prompt, model_tools, research_tools,
+    _IncompleteOutputs, _ModelAdapterError, _SegmentValidation, _prompt_record, build_prompt, model_tools, research_tools,
 )
 from .refetch import (
     DEFAULT_REFETCH_LIMITS, _FROZEN_SCOPED_TOOLS, _SCOPED_TOOLS, _replay_available_at, _scoped_arguments, _scoped_payload,
@@ -106,7 +107,7 @@ _LOG = logging.getLogger(__name__)
 _POLL_SECONDS = 0.1
 _CALCULATION_FILES = {"metrics_json": "metrics.json", "compute_script": "compute.py"}
 _BACKTEST_UNITS = dict.fromkeys(_RATE_METRICS, "ratio")
-_DRAWDOWN_ALIAS = re.compile(r"\bdrawdowns?\b|回撤", re.I)
+_INLINE_CITATION = re.compile(r"\[evidence:[^\]\n]*(?:\]|$)", re.M)
 _UNAUTHORIZED = "Tool is not authorized for this need"
 _INVALID_SCHEMA = "Tool arguments are outside the declared schema"
 _FROZEN_GAP_PREFIX = "Frozen coverage missing for "
@@ -289,32 +290,67 @@ def _has_named_calculation(node: DeskNode) -> bool:
     return node.mode == "requested_calculation" and _CALCULATION_FILES.keys() <= {port.name for port in node.outputs}
 
 
-def _checked(text: CitedText, projection: EvidenceProjection) -> CitedText:
-    text.checked({record.evidence_id for record in projection.records})
+def _checked(
+    text: CitedText, projection: EvidenceProjection, *, checks: _SegmentValidation | None = None,
+    location: str = "",
+) -> CitedText:
+    visible = {record.evidence_id for record in projection.records}
     heading = ""
     table_header = ""
     segments = []
     citations = _ReportCitations(projection, {})
-    for segment in text.segments:
-        for line in segment.text.splitlines():
-            if _DRAWDOWN_ALIAS.search(line) and not any(
-                field == "max_drawdown" and pattern.search(line) for pattern, field in _METRIC_FIELDS
-            ):
-                line = _DRAWDOWN_ALIAS.sub("max drawdown", line)
+    for index, segment in enumerate(text.segments, 1):
+        name = location if location and not location.startswith("outputs.") else f"{location} segment {index}"
+        if not isinstance(segment.text, str) or not segment.text.strip():
+            raise ValueError(f"{name.strip()} requires non-empty text")
+        try:
+            CitedText(segments=(segment,)).checked(visible)
+        except ValueError as exc:
+            if checks is None:
+                raise
+            checks.reject(name, str(exc))
+            segment = replace(
+                segment, text=_INLINE_CITATION.sub("", segment.text).strip(),
+                evidence_ids=tuple(key for key in segment.evidence_ids if key in visible),
+            )
+            if segment.role is NumericRole.COUNT and (len(segment.evidence_ids) != 1 or segment.list_path is None):
+                segment = replace(segment, role=NumericRole.OBSERVED, list_path=None)
+        lines = []
+        removed = False
+        for line in segment.text.split("\n"):
             if line.lstrip().startswith("#"):
-                heading = "# Backtest\n" if _BACKTEST_CLAIM.search(line) else ""
+                heading = "# Backtest\n" if _BACKTEST_CLAIM.search(line) or _DRAWDOWN_ALIAS.search(line) else ""
+                table_header = ""
             if not line.lstrip().startswith("|"):
                 table_header = ""
             # Some supported receipt fields (such as Sortino and win rate)
             # do not carry the word "backtest" on the metric's own line.
             metric = any(pattern.search(line) for pattern, _ in _METRIC_FIELDS)
-            _check_backtest_claims(
-                (heading or ("# Backtest\n" if metric else "")) + table_header + line,
+            prefix = (heading or ("# Backtest\n" if metric else "")) + table_header
+            unmatched = _unmatched_backtest_figures(
+                prefix + line,
                 segment.evidence_ids, projection.records,
             )
             if line.lstrip().startswith("|") and metric and not tuple(_displayed_figures(line)):
                 table_header = line + "\n"
-        unverified = segment.unverified
+            if unmatched:
+                reason = "Backtest numbers must match cited, executed computation metrics"
+                if checks is None:
+                    raise ValueError(reason)
+                checks.reject(name, reason)
+                for start, end in reversed(unmatched):
+                    if start >= len(prefix):
+                        line = line[:start - len(prefix)] + line[end - len(prefix):]
+                removed = True
+            lines.append(line.rstrip())
+        if removed:
+            segment = replace(
+                segment, text="\n".join(lines).rstrip() + f"\n\n**{checks.backtest_label}**",
+                role=NumericRole.OBSERVED, proposed_values=(), list_path=None,
+            )
+        if not segment.text.strip():
+            raise ValueError(f"{name.strip()} requires non-empty text after stripping inline citations")
+        unverified = segment.unverified or bool(checks and name in checks.issues)
         if segment.role in {NumericRole.PROPOSED, NumericRole.JUDGMENT}:
             unverified |= not citations._figures_verified(segment, segment.evidence_ids)
         segments.append(replace(segment, unverified=unverified))
@@ -458,16 +494,21 @@ class _ReportCitations:
         return f"<!-- desk-evidence -->\n\n## {self.labels['evidence']}\n\n" + "\n".join(rows) if rows else ""
 
 
-def _checked_outputs(node: DeskNode, response: ModelResponse, projection: EvidenceProjection) -> dict[str, CitedText]:
+def _checked_outputs(
+    node: DeskNode, response: ModelResponse, projection: EvidenceProjection, checks: _SegmentValidation | None = None,
+) -> dict[str, CitedText]:
     if set(response.outputs) - {port.name for port in node.outputs}:
         raise ValueError("Model returned an undeclared output port")
     computed = _CALCULATION_FILES if _has_named_calculation(node) else ()
     return {
-        name: _checked(output, projection) for name, output in response.outputs.items() if name not in computed
+        name: _checked(output, projection, checks=checks, location=f"outputs.{name}")
+        for name, output in response.outputs.items() if name not in computed
     }
 
 
-def _claims(claims: tuple[Claim, ...], projection: EvidenceProjection) -> tuple[Claim, ...]:
+def _claims(
+    claims: tuple[Claim, ...], projection: EvidenceProjection, checks: _SegmentValidation | None = None,
+) -> tuple[Claim, ...]:
     if any(
         not isinstance(claim.claim_id, str) or not claim.claim_id.strip() or redact_text(claim.claim_id) != claim.claim_id
         for claim in claims
@@ -476,14 +517,23 @@ def _claims(claims: tuple[Claim, ...], projection: EvidenceProjection) -> tuple[
     if len({claim.claim_id for claim in claims}) != len(claims):
         raise ValueError("duplicate claim ID")
     checked = []
-    for claim in claims:
+    for index, claim in enumerate(claims, 1):
+        location = f"claims[{index}]"
         if not claim.evidence_ids:
-            raise ValueError("claim requires evidence")
-        segment = _checked(CitedText(segments=(_speech_segment(claim),)), projection).segments[0]
-        _checked(CitedText(text=claim.reversal_condition, evidence_ids=claim.evidence_ids), projection)
+            if checks is None:
+                raise ValueError("claim requires evidence")
+            checks.reject(location, "claim requires evidence")
+        segment = _checked(
+            CitedText(segments=(_speech_segment(claim),)), projection, checks=checks, location=location,
+        ).segments[0]
+        reversal = _checked(
+            CitedText(text=claim.reversal_condition, evidence_ids=claim.evidence_ids),
+            projection, checks=checks, location=location,
+        ).segments[0]
         checked.append(replace(
-            claim, text=redact_text(claim.text), reversal_condition=redact_text(claim.reversal_condition),
-            unverified=segment.unverified,
+            claim, text=redact_text(segment.text), reversal_condition=redact_text(reversal.text),
+            role=segment.role, proposed_values=segment.proposed_values, list_path=segment.list_path,
+            evidence_ids=segment.evidence_ids, unverified=segment.unverified or reversal.unverified,
         ))
     return tuple(checked)
 
@@ -495,12 +545,34 @@ def _speech_segment(speech) -> CitedSegment:
     )
 
 
-def _validate_speech(speech: DebateSpeech | None, request: ModelRequest) -> None:
+def _checked_speech(
+    speech: DebateSpeech, projection: EvidenceProjection, checks: _SegmentValidation | None = None,
+) -> DebateSpeech:
+    claims = _claims(speech.claims, projection, checks)
+    replies = []
+    for index, rebuttal in enumerate(speech.rebuttals, 1):
+        target = rebuttal.target_claim_id
+        if isinstance(target, str) and redact_text(target) != target:
+            raise ValueError("Rebuttal target contains an unsafe reference")
+        segment = _checked(
+            CitedText(segments=(_speech_segment(rebuttal),)), projection,
+            checks=checks, location=f"rebuttals[{index}]",
+        ).segments[0]
+        replies.append(replace(
+            rebuttal, text=redact_text(segment.text), role=segment.role, proposed_values=segment.proposed_values,
+            list_path=segment.list_path, evidence_ids=segment.evidence_ids, unverified=segment.unverified,
+        ))
+    return replace(
+        speech, claims=claims, rebuttals=tuple(replies),
+        refetch=replace(speech.refetch, reason=redact_text(speech.refetch.reason)) if speech.refetch else None,
+    )
+
+
+def _validate_speech(
+    speech: DebateSpeech | None, request: ModelRequest, checks: _SegmentValidation,
+) -> DebateSpeech:
     if speech is None:
         raise ValueError("Missing speech")
-    _claims(speech.claims, request.projection)
-    for rebuttal in speech.rebuttals:
-        _checked(CitedText(segments=(_speech_segment(rebuttal),)), request.projection)
     if request.round_number == 1:
         if not speech.claims or speech.rebuttals:
             raise ValueError("Opening must contain claims and no rebuttals")
@@ -512,6 +584,7 @@ def _validate_speech(speech: DebateSpeech | None, request: ModelRequest) -> None
             or any(not isinstance(target, str) for target in targets) or set(targets) != opponents
         ):
             raise ValueError("Rebuttal must address each sealed opponent claim exactly once")
+    return _checked_speech(speech, request.projection, checks)
 
 
 def _frozen_admission(as_of, model_client, initial_fetch, refetch_fetch) -> tuple[bool, bool]:
@@ -680,6 +753,7 @@ class _Execution:
         self.collection_notes: dict[str, str] = {}
         self.recovered_needs: set[str] = set()
         self.unverified_segments: int | None = None
+        self.segment_degradations: list[dict] = []
         self.bindings = defaultdict(list)
         predecessors = defaultdict(list)
         self.successors = defaultdict(set)
@@ -883,8 +957,8 @@ class _Execution:
             if self.accounting_error:
                 self._event("run_error", error="Desk could not persist budget accounting")
             report_quality = {}
+            self._write_run_card()
             if self.unverified_segments is not None:
-                self._write_run_card()
                 report_quality["unverified_segments"] = self.unverified_segments
             self._event(
                 "run_completed", status=self.state.status.value, report_is_partial=self.state.report_is_partial,
@@ -955,6 +1029,8 @@ class _Execution:
         card = {
             "preview": self.preview, "as_of": self.as_of, "language": self.language,
             "historical": self.definition.as_of is not None,
+            "degraded_segments": len(self.segment_degradations),
+            "segment_degradations": self.segment_degradations,
         }
         if self.language_fallback:
             card["language_fallback"] = "unsupported_locale"
@@ -1632,6 +1708,15 @@ class _Execution:
                     suffix += (
                         " Keep reasoning brief. Answer each listed output port with one concise finding or limitation."
                     )
+                if side is not None:
+                    suffix += (
+                        " Deliver the opening in the claims array. Every entry must include claim_id, text, "
+                        "evidence_ids and reversal_condition. Use at most three brief claims."
+                        if round_number == 1 else
+                        " Deliver a rebuttals array only. Include exactly one entry for each sealed opponent ID, "
+                        "using stance and text to state the response. If no opponent claims are sealed, "
+                        'return {"rebuttals": []}.'
+                    )
             if node.kind in {NodeKind.REVIEW, NodeKind.CHAIR}:
                 suffix += (
                     "\n\nUse one short paragraph or up to four short bullets per output port. "
@@ -1643,7 +1728,8 @@ class _Execution:
             ):
                 suffix += (
                     "\n\nNo executed backtest is visible. Omit quantitative simulation or strategy risk results. "
-                    "Put any note about missing backtests, Sharpe, or drawdown on its own line with no numbers. "
+                    "Put evidence-backed observations and any qualitative note about the unexecuted backtest "
+                    "in separate segments. Keep the latter free of figures and metric names. "
                     "For observed business growth, use the specific underlying metric, such as annual revenue growth."
                 )
                 if frozen_evidence_ready and node.kind is NodeKind.REVIEW:
@@ -1844,28 +1930,35 @@ class _Execution:
                 request, remaining_input=remaining_input,
                 tool_round_limit=call_budget.tool_rounds if call_budget is not None else None,
             )
-        if request.side is not None and isinstance(self.client, ProviderModelClient) and (turn.requests or 0) > 1:
+        if request.side is not None and isinstance(self.client, ProviderModelClient):
             pinned = request
-            request = replace(request, validate_speech=lambda speech: _validate_speech(speech, pinned))
+
+            def validate_speech(response: ModelResponse, checks: _SegmentValidation) -> ModelResponse:
+                checks.backtest_label = self.report_labels["backtest_not_executed"]
+                return replace(response, speech=_validate_speech(response.speech, pinned, checks))
+
+            request = replace(request, validate_speech=validate_speech)
         elif isinstance(self.client, ProviderModelClient) and node.kind is not NodeKind.COLLECT and request.side is None:
             pinned = request
 
-            def validate_result(response: ModelResponse) -> None:
+            def validate_result(response: ModelResponse, checks: _SegmentValidation) -> ModelResponse:
+                checks.backtest_label = self.report_labels["backtest_not_executed"]
                 if pinned.refetch_continuation and response.refetch is not None:
                     raise ValueError("Refetch continuation already used. Omit refetch and fill every output port.")
                 if node.kind is NodeKind.REPORT:
                     report = response.outputs.get("report_md")
                     if report is None:
                         raise ValueError("Report response must provide report_md")
-                    _checked(report, pinned.projection)
-                elif response.refetch is None:
-                    projection = issued[-1] if issued else pinned.projection
-                    outputs = _checked_outputs(node, response, projection)
-                    _claims(response.claims, projection)
-                    computed = _CALCULATION_FILES if _has_named_calculation(node) else {}
-                    missing = {port.name for port in node.outputs} - outputs.keys() - computed.keys()
-                    if missing:
-                        raise _IncompleteOutputs(f"Missing declared output ports: {', '.join(sorted(missing))}")
+                    checked = _checked(report, pinned.projection, checks=checks, location="outputs.report_md")
+                    return replace(response, outputs={"report_md": checked})
+                projection = issued[-1] if issued else pinned.projection
+                outputs = _checked_outputs(node, response, projection, checks)
+                claims = _claims(response.claims, projection, checks)
+                computed = _CALCULATION_FILES if _has_named_calculation(node) else {}
+                missing = {port.name for port in node.outputs} - outputs.keys() - computed.keys()
+                if missing and response.refetch is None and not checks.degrade:
+                    raise _IncompleteOutputs(f"Missing declared output ports: {', '.join(sorted(missing))}")
+                return replace(response, outputs=outputs, claims=claims)
 
             request = replace(request, validate_result=validate_result)
         if request.tools & COMPUTE_TOOLS.keys():
@@ -2030,9 +2123,16 @@ class _Execution:
                 elif request.side is not None and turn.tokens is not None:
                     # A speech has one submission, so give it the output room left by its pinned input.
                     max_output = max(1, turn.tokens - self.client._input_estimate(request))
-                return self._bounded(lambda: self.client.complete(
+                response = self._bounded(lambda: self.client.complete(
                     request, deadline=deadline, max_output=max_output, submit=submit, check_cancel=self._check_cancel,
                 ), deadline)
+                if response.segment_degradations:
+                    with self.admission:
+                        self.segment_degradations.extend({
+                            "node_id": node.node_id, "location": location, "reason": reason,
+                            **({"side": request.side, "round": request.round_number} if request.side else {}),
+                        } for location, reason in response.segment_degradations)
+                return response
 
             key = reserve(self.client.estimate(request))
 
@@ -2159,7 +2259,8 @@ class _Execution:
                     step.gaps.append(NodeGap(reason="Refetch continuation already used", need_id=response.refetch.need_id))
                     return step
         step.snapshot_id = projection.snapshot_id
-        outputs = _checked_outputs(node, response, projection)
+        managed = isinstance(self.client, ProviderModelClient)
+        outputs = dict(response.outputs) if managed else _checked_outputs(node, response, projection)
         if _has_named_calculation(node):
             computed = self.latest_computation.get(node.node_id)
             if computed is None:
@@ -2182,7 +2283,7 @@ class _Execution:
             for port in node.outputs if port.name not in outputs
         )
         step.outputs = outputs
-        step.claims = _claims(response.claims, projection)
+        step.claims = response.claims if managed else _claims(response.claims, projection)
         return step
 
     def _debate(self, node: DeskNode, projection: EvidenceProjection, inputs: dict, deadline: float) -> _Step:
@@ -2206,24 +2307,14 @@ class _Execution:
             speech = self._model(request, deadline).speech
             if speech is None:
                 raise _ModelAdapterError("Missing speech")
+            if isinstance(self.client, ProviderModelClient):
+                return speech
             try:
-                claims = _claims(speech.claims, projection)
-                replies = []
-                for rebuttal in speech.rebuttals:
-                    target = rebuttal.target_claim_id
-                    if isinstance(target, str) and redact_text(target) != target:
-                        raise ValueError("Rebuttal target contains an unsafe reference")
-                    segment = _checked(CitedText(segments=(_speech_segment(rebuttal),)), projection).segments[0]
-                    replies.append(replace(rebuttal, text=redact_text(rebuttal.text), unverified=segment.unverified))
+                return _checked_speech(speech, projection)
             except ValueError as exc:
                 detail = _error_detail(exc)
                 _LOG.info("Desk %s %s round %s validation failed: %s", node.node_id, side, round_number, detail)
                 raise _ModelAdapterError(detail) from None
-            return replace(
-                speech, claims=claims,
-                rebuttals=tuple(replies),
-                refetch=replace(speech.refetch, reason=redact_text(speech.refetch.reason)) if speech.refetch else None,
-            )
 
         def refetch(requests, pinned):
             for request in requests:
@@ -2250,11 +2341,11 @@ class _Execution:
             text = f"{claim.side}: {claim.text}"
             reversal = f"Reversal: {claim.reversal_condition}"
             if claim.role is NumericRole.OBSERVED:
-                openings.append(CitedSegment(text=f"{text} {reversal}", evidence_ids=claim.evidence_ids))
+                openings.append(replace(_speech_segment(claim), text=f"{text} {reversal}"))
             else:
                 openings.extend((
                     _speech_segment(claim) if claim.role is NumericRole.COUNT else replace(_speech_segment(claim), text=text),
-                    CitedSegment(text=reversal, evidence_ids=claim.evidence_ids),
+                    CitedSegment(text=reversal, evidence_ids=claim.evidence_ids, unverified=claim.unverified),
                 ))
         responses = tuple(_speech_segment(reply) if reply.role is NumericRole.COUNT else replace(
             _speech_segment(reply), text=f"{reply.side} ({reply.stance}): {reply.text}",
@@ -2313,7 +2404,8 @@ class _Execution:
             response = self._model(
                 self._request(node, projection, inputs, gaps=[gap for _, gap in gaps]), deadline,
             )
-            synthesis = _checked(response.outputs["report_md"], projection)
+            raw = response.outputs["report_md"]
+            synthesis = raw if isinstance(self.client, ProviderModelClient) else _checked(raw, projection)
         except (_BudgetExhausted, TimeoutError):
             gaps.append((node.node_id, NodeGap(reason="Report synthesis budget exhausted")))
         except _ModelAdapterError as exc:

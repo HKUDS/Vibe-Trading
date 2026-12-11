@@ -165,7 +165,7 @@ def _seal_openings(
                 unresolved.append(UnresolvedIssue(side=side, reason="round 1: invalid claim ID"))
             elif claim.side is not side:
                 unresolved.append(UnresolvedIssue(side=side, claim_id=claim.claim_id, reason="round 1: wrong claim side"))
-            elif not claim.evidence_ids or not evidence_ids.issuperset(claim.evidence_ids):
+            elif (not claim.evidence_ids and not claim.unverified) or not evidence_ids.issuperset(claim.evidence_ids):
                 unresolved.append(UnresolvedIssue(
                     side=side, claim_id=claim.claim_id, reason="round 1: claim requires evidence in the projection",
                 ))
