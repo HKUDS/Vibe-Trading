@@ -366,6 +366,50 @@ def test_attribution_market_neutral_pair_degrades_instead_of_crashing(
     assert any("invested/cash" in note for note in data["notes"])
 
 
+@pytest.mark.parametrize("weight", ["0.5", "1.25", "-0.5"], ids=["partial", "leveraged", "short"])
+def test_invested_cash_brinson_reconciles_to_the_saved_account_return(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, weight: str
+) -> None:
+    """#2549: the account return is already exposure-weighted. Reading it as
+    the invested sleeve's return and weighting it again reported 5% for a
+    run that made 10% at 50% exposure (12.5% at 125%)."""
+    client = _client(tmp_path, monkeypatch)
+    run_dir = tmp_path / "runs" / "attr-invested-cash"
+    dates = _trading_dates(3)
+    # Equity 1,000,000 -> 1,050,000 -> 1,100,000; benchmark +1% then to +2%.
+    _write_equity(
+        run_dir,
+        dates,
+        np.array([0.0, 0.05, 1.10 / 1.05 - 1.0]),
+        np.array([0.0, 0.01, 1.02 / 1.01 - 1.0]),
+    )
+    _write_csv(
+        run_dir / "artifacts" / "positions.csv",
+        ["timestamp", SYMBOL_A],
+        [[day, weight] for day in dates],
+    )
+    # No ohlcv artifact: the class return is unresolvable, so Brinson degrades.
+    _write_config(run_dir, [SYMBOL_A], benchmark="SPY.US")
+    _write_metrics(run_dir, extra={"benchmark_ticker": "SPY.US"})
+
+    response = client.get("/runs/attr-invested-cash/attribution")
+
+    assert response.status_code == 200
+    data = response.json()
+    brinson = data["brinson"]
+    assert brinson["mode"] == "invested_cash"
+    assert brinson["portfolio_return"] == pytest.approx(0.10, abs=1e-6)
+    assert brinson["benchmark_return"] == pytest.approx(0.02, abs=1e-6)
+    assert brinson["active_return"] == pytest.approx(0.08, abs=1e-6)
+    effects = brinson["allocation"] + brinson["selection"] + brinson["interaction"]
+    assert effects == pytest.approx(0.08, abs=1e-5)
+    gross = abs(float(weight))
+    sectors = {sector["sector"]: sector for sector in brinson["sectors"]}
+    assert sectors["invested"]["portfolio_weight"] == pytest.approx(gross)
+    assert sectors["invested"]["portfolio_return"] == pytest.approx(0.10 / gross, abs=1e-6)
+    assert any("approximat" in note for note in data["notes"])
+
+
 def test_attribution_benchmark_equity_starting_at_zero_skips_brinson(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
