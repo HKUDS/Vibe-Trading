@@ -4,6 +4,7 @@
 # closed US and UTC crypto daily bars and excludes the next crypto daily bar.
 # SPY and OKX coverage must pass the live read-only snapshot preflight.
 budget:
+  resume_wait_seconds: 30
   wave_limits: {1: 45000000, 2: 55000000}
   run_reservations: {S: 12000000, D1: 600000, D2: 600000, A: 600000, judge: 1000000}
 dates:

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import subprocess
 import time
-from dataclasses import replace
+from dataclasses import asdict, replace
 from decimal import Decimal
 from pathlib import Path
 from threading import Lock
@@ -14,29 +16,33 @@ import yaml
 from src.agent.tools import BaseTool
 from src.config.accessor import get_env_config
 from src.desk.contracts import DEFAULT_BUDGET_PROFILE
-from src.desk.definitions import _compile_document, load_definition_document
+from src.desk.definitions import _compile_document, _effective, _find_mode, load_definition_document, load_role_card
 from src.desk.evidence_capture import FrozenReplay
+from src.desk.lead import _LEAD_CONFIG, _USAGE, _configured_tokens, _role_tools
 from src.desk.lead import RunBudget, cancel_desk_run, read_desk_run, start_desk_run
+from src.desk.nodes import COMPUTE_TOOLS
 from src.desk.lead_receipts import _chat_with_usage, _measured_usage
 from src.desk.playbook import compile_playbook
 from src.desk.runner import _overlay
 from src.product.tool_policy import ToolPolicy
 from src.providers.chat import ChatLLM
-from src.providers.response import usage_metadata
 from src.providers.settings import resolve_config
 from src.swarm.models import RunStatus
-from src.swarm.node import FrozenTools, _EXPLICIT_FROZEN_REPLAYS
+from src.swarm.node import FrozenTools, _EXPLICIT_FROZEN_REPLAYS, _frozen_registry
 from src.swarm.presets import PRESETS_DIR, build_run_from_preset, resolve_preset_path
 from src.swarm.runtime import SwarmRuntime, _LAYER_DEADLINE_ERROR
 from src.swarm.store import SwarmStore, swarm_runs_root
+from src.tools import build_swarm_registry
 from src.tools.market_data_tool import MarketDataTool
 from src.tools.sec_filings_tool import SecFilingsTool
+from src.tools.spawn_agent_tool import child_exclusion
 from src.tools.stock_news_tool import StockNewsTool
 from src.tools.symbol_search_tool import SymbolSearchTool
 
+from .binding import provider_binding
 from .judge_pack import JUDGES, _judge_values, _report_binding, build_packets, score_reports
-from .run_arms import ArmResult, BudgetStop, UsageMeter
-from .snapshot import PACK_ACQUISITION, _decimal, _json, _read, _time, _write, tool_result
+from .run_arms import ArmResult, BudgetStop, UnsettledUsage, UsageMeter
+from .snapshot import PACK_ACQUISITION, _decimal, _digest, _json, _read, _time, _write, read_snapshot, tool_result
 
 
 PRICES_PATH = Path(__file__).with_name("prices.yaml")
@@ -76,17 +82,19 @@ def _charge(usage, rates):
 class _RunAccount:
     """Observe actual usage during a job already admitted by its run reservation."""
 
-    def __init__(self, meter, maximum, identity, rates):
+    def __init__(self, meter, maximum, identity, rates, *, complete_request_counts=True):
         self.meter = meter
         self.maximum = maximum
         self.reservation = meter.reserve(maximum)
         self.provider, self.model, self.currency = identity
         self.rates = rates
+        self.complete_request_counts = complete_request_counts
         self.totals = dict.fromkeys(_COUNTS, 0)
         self.requests = 0
         self.no_response_calls = 0
         self.estimated_tokens = 0
         self.estimated_calls = 0
+        self.unknown_calls = 0
         self.error = None
         self.cancel = None
         self.lock = Lock()
@@ -95,6 +103,11 @@ class _RunAccount:
         usage = {
             **self.totals, "total_tokens": self.totals["input_tokens"] + self.totals["output_tokens"],
             "provider": self.provider, "model": self.model, "calls": self.requests,
+            "request_counts": {
+                "submitted": self.requests, "receipts": self.requests,
+                "unsent": self.no_response_calls if self.complete_request_counts else None,
+                "unknown": self.unknown_calls + self.estimated_calls if self.complete_request_counts else None,
+            },
         }
         if self.no_response_calls:
             usage["no_response_calls"] = self.no_response_calls
@@ -132,14 +145,17 @@ class _RunAccount:
                     self.estimated_tokens += estimated_tokens
                 else:
                     self._add_provider_usage(raw)
-                usage = self._usage()
-                paid = None
-                try:
-                    paid = str(_charge(usage, self.rates))
-                finally:
-                    self.meter.observe(self.reservation, usage, paid=paid, currency=self.currency)
             except (AttributeError, TypeError, ValueError) as exc:
+                self.unknown_calls += 1
                 self.error = str(exc)
+            usage = self._usage()
+            paid = None
+            try:
+                paid = str(_charge(usage, self.rates))
+            except ValueError as exc:
+                self.error = str(exc)
+            self.meter.observe(self.reservation, usage, paid=paid, currency=self.currency,
+                               usage_unknown=bool(self.error or self.estimated_calls))
             stop = self.error or self._usage()["total_tokens"] > self.maximum
             cancel = self.cancel
         if stop and cancel is not None:
@@ -155,10 +171,10 @@ class _RunAccount:
             self.totals[key] += usage.get(key, 0)
         self.requests += raw.get("calls", 1)
 
-    def finish(self, *, expected=None, incomplete=False):
+    def finish(self, *, expected=None, incomplete=False, allow_empty=False):
         with self.lock:
             usage = self._usage()
-            if (self.error or incomplete or not (self.requests or self.no_response_calls or self.estimated_calls)
+            if (self.error or incomplete or not (self.requests or self.no_response_calls or self.estimated_calls or allow_empty)
                     or (expected is not None and expected != usage["total_tokens"])):
                 raise ValueError(self.error or "Run usage is incomplete or differs from persisted accounting")
             self.meter.settle(
@@ -306,6 +322,77 @@ def _grounding(snapshot):
     return {symbol: sorted(rows, key=lambda row: row["trade_date"]) for symbol, rows in grounding.items()}
 
 
+def _runner_binding(cases, d1_worktree):
+    agent = Path(__file__).resolve().parents[2]
+    directories = (
+        "evals/desk_ab", "evals/grounding", "src/agent", "src/config", "src/desk", "src/kernel",
+        "src/product", "src/providers", "src/session", "src/swarm", "src/tools",
+    )
+    sources = sorted(
+        p for path in directories
+        for p in (agent / path).rglob("*") if p.is_file() and p.suffix in {".py", ".yaml", ".yml"}
+    )
+    contents = {str(p.relative_to(agent)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sources}
+    definitions = {}
+    for case in cases:
+        document = load_definition_document(f"builtin/{case['preset']}")
+        playbook = compile_playbook(document, case["variables"], "en")
+        roles = {step.role_id: load_role_card(step.role_id).revision for step in playbook.steps}
+        definitions[case["preset"]] = {"template": playbook.revision, "roles": roles}
+    head = subprocess.check_output(["git", "-C", str(agent), "rev-parse", "HEAD"], text=True).strip()
+    archive = subprocess.check_output(
+        ["git", "-C", str(d1_worktree), "rev-parse", "HEAD"], text=True,
+    ).strip() if d1_worktree else None
+    return {"head": head, "source_sha256": _digest(contents), "d1_head": archive, "definitions": definitions}
+
+
+def _desk_disclosure(playbook, allocation, replay, reservations, policy):
+    config = yaml.safe_load(_LEAD_CONFIG.read_text(encoding="utf-8"))
+    limits = config["actual_token_limits"]["frozen"]
+    names = {"read_file", "search_symbol", "get_market_data"}
+    roles = {}
+    compute = set()
+    for step in playbook.steps:
+        card = load_role_card(step.role_id)
+        mode = _find_mode(card, step.mode, f"step {step.step_id}")
+        data_tools = _role_tools(card, mode)
+        names.update(data_tools)
+        compute_names = set(COMPUTE_TOOLS) if _effective(card, mode, "requires_compute") else set()
+        compute.update(compute_names)
+        roles[step.step_id] = (
+            data_tools | {"read_file", "search_symbol"}, compute_names, bool(_effective(card, mode, "skills")),
+        )
+    names &= replay.keys() | {"read_file"}
+    registry = build_swarm_registry(sorted(names | compute), policy=policy, include_shell_tools=False)
+    local = {name for name in registry.tool_names
+             if not policy.denies(name) and child_exclusion(registry.get(name)) is None}
+    read = set() if policy.denies("read_evidence") else {"read_evidence"}
+    tools = {"lead": sorted((names & local) | read | (set() if policy.denies("delegate") else {"delegate"}))}
+    for step_id, (data, calculations, skills) in roles.items():
+        # Child research calls must have a frozen handler or be a local read.
+        skills_tool = {"load_skill"} if skills and not policy.denies("load_skill") else set()
+        tools[step_id] = sorted(((data & (replay.keys() | {"read_file"}) | calculations) & local) | read | skills_tool)
+    rows = {}
+    for arm in ("A", "D2"):
+        if arm not in reservations:
+            continue
+        ceiling = min(n for n in (limits.get(playbook.definition_id, limits["default"]),
+                                   allocation.tokens, reservations[arm]) if n is not None)
+        report = config["report_reserve_tokens"]
+        if arm == "D2":
+            report = _configured_tokens("VIBE_TRADING_DESK_REPORT_RESERVE_TOKENS", report)
+        reserve = min(report, ceiling)
+        rows[arm] = {
+            "tools": tools if arm == "D2" else {"solo": sorted({name for name in replay if not policy.denies(name)} | read)},
+            "reservation_tokens": reservations[arm], "actual_token_ceiling": ceiling,
+            "report_reserve_tokens": reserve, "run_allocation": asdict(allocation),
+            "lead_research_tokens": min(int(ceiling * config["lead_research_fraction"]), ceiling - reserve)
+            if arm == "D2" else ceiling - reserve,
+            "step_share_factor": config["step_share_factor"] if arm == "D2" else None,
+        }
+    return rows
+
+
 class LiveExperiment:
     """Run each arm on a frozen snapshot with shared provider pricing and cancellation.
 
@@ -313,9 +400,10 @@ class LiveExperiment:
         root: Confirmed experiment directory, already containing all snapshots.
         reservations: Maximum admitted tokens for each arm and each judge.
         d1_worktree: Optional verified archive worktree for the D1 arm.
+        cases: Preregistered cases whose template and role revisions are pinned.
     """
 
-    def __init__(self, root, reservations, *, d1_worktree=None):
+    def __init__(self, root, reservations, *, d1_worktree=None, cases=()):
         self.root = root
         self.reservations = reservations
         self.d1_worktree = d1_worktree
@@ -328,10 +416,72 @@ class LiveExperiment:
             raise ValueError("The classic and Desk clients must resolve to the same configured provider and model")
         currency, self.rates = _prices(PRICES_PATH, provider, model)
         self.identity = [provider, model, currency]
-        self.binding = {"reservations": reservations, "rates": self.rates}
+        self.binding = {
+            "reservations": reservations, "rates": self.rates, "provider_snapshot": provider_binding(self.config),
+            "runner": _runner_binding(cases, d1_worktree) if cases else None,
+        }
         self.policy = ToolPolicy.from_config(settings)
         self.store = SwarmStore(root / "runs")
         self.classic = SwarmRuntime(self.store, policy=self.policy)
+        self.wait_seconds = yaml.safe_load(
+            Path(__file__).with_name("tasks.yaml").read_text(encoding="utf-8"),
+        )["budget"]["resume_wait_seconds"]
+        if type(self.wait_seconds) is not int or self.wait_seconds <= 0:
+            raise ValueError("Invalid D2 resume wait timeout")
+
+    def disclose(self, cases, arms):
+        """Describe the available tool and budget surfaces for each case.
+
+        Args:
+            cases: All preregistered cases.
+            arms: Selected experiment arms.
+
+        Returns:
+            Per-case disclosure with one row for each selected arm.
+        """
+        if {"S", "D2"}.intersection(arms):
+            self._check_ambient_provider()
+        rows = {}
+        snapshots = [read_snapshot(self.root, case) for case in cases]
+        for case, snapshot in zip(cases, snapshots, strict=True):
+            replay = _replay_tools(snapshot, self.policy)
+            document = load_definition_document(f"builtin/{case['preset']}")
+            definition, _ = _compile_document(document)
+            playbook = compile_playbook(document, case["variables"], "en")
+            allocation = _overlay(DEFAULT_BUDGET_PROFILE.run, definition.budget_override)
+            selected = {arm: self.reservations[arm] for arm in arms}
+            table = _desk_disclosure(playbook, allocation, replay, selected, self.policy)
+            if "S" in arms:
+                if resolve_preset_path(case["preset"]) != PRESETS_DIR / f"{case['preset']}.yaml":
+                    raise ValueError("A user preset shadows the preregistered built-in classic preset")
+                preset = build_run_from_preset(case["preset"], case["variables"], validate_variables=True)
+                if any(agent.model_name and agent.model_name != self.config.model for agent in preset.agents):
+                    raise ValueError("Classic preset overrides the pinned experiment model")
+                bindings = FrozenTools(replay, {}, "", replay_grants=_classic_replay_grants(case, preset, replay))
+                agents = {agent.id: agent for agent in preset.agents}
+                tools = {}
+                for task in preset.tasks:
+                    agent = agents[task.agent_id]
+                    registry = build_swarm_registry(task.effective_tools(agent), policy=self.policy)
+                    tools[task.id] = sorted(_frozen_registry(registry, bindings, task.id).tool_names)
+                table["S"] = {
+                    "tools": tools, "reservation_tokens": selected["S"],
+                    "actual_token_ceiling": None, "report_reserve_tokens": None,
+                    "worker_limits": {agent.id: {"timeout_seconds": agent.timeout_seconds,
+                                                 "max_retries": agent.max_retries} for agent in preset.agents},
+                }
+            rows[case["id"]] = {"snapshot": snapshot["sha256"], "arms": table}
+        if "D1" in arms:
+            from .legacy import disclose_d1
+
+            tables = disclose_d1(self, snapshots)
+            for case_id, table in tables.items():
+                rows[case_id]["arms"]["D1"] = table
+        return rows
+
+    def _check_ambient_provider(self):
+        if provider_binding(resolve_config()) != self.binding["provider_snapshot"]:
+            raise ValueError("The runner's provider settings differ from the pinned experiment")
 
     def run_arm(
         self, arm, snapshot, prompt, meter, *,
@@ -353,10 +503,14 @@ class LiveExperiment:
             from .legacy import run_d1
 
             return run_d1(self, snapshot, prompt, meter)
+        started = time.monotonic()
+        launched_at = time.time()
+        if arm in {"S", "D2"}:
+            self._check_ambient_provider()
         case = snapshot["case"]
         replay = _replay_tools(snapshot, self.policy)
         if arm == "S":
-            return self._run_classic(case, snapshot, replay, prompt, meter)
+            return self._run_classic(case, snapshot, replay, prompt, meter, launched_at)
         if arm not in {"D2", "A"}:
             raise ValueError(f"Unknown experiment arm: {arm}")
 
@@ -377,45 +531,131 @@ class LiveExperiment:
         ceiling = min(maximum, actual_token_limit or maximum)
         budget = RunBudget(replace(profile, run=allocation), ceiling)
         frozen = _frozen_replay(snapshot, replay)
-        account = _RunAccount(meter, maximum, self.identity, self.rates)
         if arm == "A":
             from .single import run_single
 
-            return run_single(self.root, playbook, budget, frozen, self.config, self.policy, account)
+            account = _RunAccount(meter, maximum, self.identity, self.rates)
+            return run_single(self.root, playbook, budget, frozen, self.config, self.policy, account, started=started)
 
+        reservation = meter.reserve(maximum)
         run_id = start_desk_run(playbook, as_of=case["cutoff"], budget=budget, frozen=frozen)
         store = SwarmStore(swarm_runs_root())
         try:
-            # Associate the durable lead journal with the open experiment reservation.
-            meter.bind_run(account.reservation, run_id)
-            recorded = self._wait(run_id, store=store)
-            view = read_desk_run(run_id)
+            created = store.load_run(run_id)
+            cold_start = max(0, _time(created.created_at).timestamp() - launched_at) if created else None
+            meter.bind_run(reservation, run_id, cold_start_seconds=cold_start)
+            return self._reconcile_d2(
+                run_id, reservation, meter, store, cold_start=cold_start,
+                wait_seconds=allocation.seconds, maximum=maximum,
+            )
         except BaseException:
             cancel_desk_run(run_id)
             raise
-        if (recorded.provider, recorded.model) != (self.config.provider, self.config.model):
-            raise ValueError("Desk run did not use the pinned experiment model")
-        usage = view.usage
-        if usage["requests"] and not usage["unavailable_requests"]:
-            account.record(usage_metadata(
-                usage["input_tokens"], usage["output_tokens"],
-                input_details={"cache_read": usage["cache_read_tokens"], "cache_creation": usage["cache_creation_tokens"]},
-            ) | {"calls": usage["requests"]})
-        account.finish(expected=usage["total_tokens"], incomplete=bool(usage["unavailable_requests"]))
-        return ArmResult(view.report_markdown or "", view.status, view.unverified_count, len(view.subtasks))
 
-    def _run_classic(self, case, snapshot, replay, prompt, meter):
+    def recover_d2(self, receipt: dict, reservation: int, meter: UsageMeter) -> ArmResult:
+        """Resume accounting and report recovery for an already bound D2 run.
+
+        Args:
+            receipt: Current reservation with its persisted run ID.
+            reservation: Index of the reservation in the experiment state.
+            meter: Ledger for the original arm and case.
+
+        Returns:
+            The original run's report and measurements.
+
+        Raises:
+            UnsettledUsage: If the journal cannot prove final usage in time.
+        """
+        return self._reconcile_d2(
+            receipt["run_id"], reservation, meter, SwarmStore(swarm_runs_root()), resumed=True,
+            settled="tokens" in receipt, prior=receipt.get("observed"),
+            cold_start=receipt.get("cold_start_seconds"), maximum=receipt["reserved"],
+        )
+
+    def _reconcile_d2(
+        self, run_id, reservation, meter, store, *, maximum, resumed=False, settled=False,
+        prior=None, cold_start=None, wait_seconds=None,
+    ):
+        deadline = time.monotonic() + self.wait_seconds + (wait_seconds or 0)
+        provider, model, currency = self.identity
+        journal = store.run_dir(run_id) / _USAGE
+        previous = (prior or {}).get("llm_usage", {})
+        previous_paid = (prior or {}).get("paid")
+        while True:
+            run = store.load_run(run_id)
+            try:
+                raw = _read(journal)
+            except (OSError, ValueError):
+                raw = {}
+            terminal = run and run.status in _TERMINAL and bool(run.completed_at)
+            stale = resumed and run and not terminal and store.is_run_stale(run)
+            valid = raw and _measured_usage(raw) is not None
+            if valid:
+                requests, unknown = raw.get("requests"), raw.get("unavailable_requests")
+                valid = (type(requests) is int and type(unknown) is int and 0 <= unknown <= requests
+                         and all(type(raw.get(key)) is int and raw[key] >= 0 for key in _COUNTS)
+                         and raw["cache_read_tokens"] + raw["cache_creation_tokens"] <= raw["input_tokens"]
+                         and all(raw[key] >= previous.get(key, 0) for key in _COUNTS)
+                         and requests >= previous.get("calls", 0)
+                         and unknown >= (previous.get("request_counts") or {}).get("unknown", 0))
+            if valid and run:
+                identity_ok = (run.provider, run.model) == (provider, model)
+                # A run may fail before entering the provider path at all.
+                never_started = requests == 0 and run.provider is None and run.model is None
+                usage = {key: raw[key] for key in (*_COUNTS, "total_tokens")}
+                usage.update(provider=provider, model=model, calls=requests,
+                             request_counts={"submitted": None, "receipts": None, "unsent": None, "unknown": unknown})
+                paid = None
+                if identity_ok or never_started:
+                    try:
+                        paid = str(_charge(usage, self.rates))
+                    except ValueError:
+                        pass
+                complete = terminal and (identity_ok or never_started) and paid is not None and not unknown
+                if not settled:
+                    meter.observe(reservation, usage, paid=paid, currency=currency, run_id=run_id,
+                                  usage_unknown=not complete)
+                previous = usage
+                previous_paid = paid
+                if terminal:
+                    view = read_desk_run(run_id)
+                    workers = {attempt["step_id"] for attempt in view.subtasks}
+                    duration = (_time(run.completed_at) - _time(run.created_at)).total_seconds()
+                    result = ArmResult(view.report_markdown or "", view.status, view.unverified_count,
+                                       len(workers), len(view.subtasks), cold_start, max(0, duration))
+                    if complete:
+                        if not settled:
+                            meter.settle(reservation, usage, paid=paid, currency=currency)
+                        return result
+                    if usage["total_tokens"] > maximum:
+                        raise BudgetStop("Known Desk usage exceeded reservation")
+                    raise UnsettledUsage(f"Desk run {run_id} has incomplete final provider usage", result=result)
+                if usage["total_tokens"] > maximum:
+                    raise BudgetStop("Known Desk usage exceeded reservation")
+            if terminal or stale or run is None or time.monotonic() >= deadline:
+                if not valid and not settled:
+                    prior_usage = previous or {
+                        **dict.fromkeys(_COUNTS, 0), "total_tokens": 0, "calls": 0,
+                        "provider": provider, "model": model,
+                    }
+                    meter.observe(reservation, prior_usage, paid=previous_paid, currency=currency,
+                                  run_id=run_id, usage_unknown=True)
+                raise UnsettledUsage(f"Desk run {run_id} did not establish final provider usage")
+            time.sleep(0.2)
+
+    def _run_classic(self, case, snapshot, replay, prompt, meter, launched_at):
         if resolve_preset_path(case["preset"]) != PRESETS_DIR / f"{case['preset']}.yaml":
             raise ValueError("A user preset shadows the preregistered built-in classic preset")
         preset = build_run_from_preset(case["preset"], case["variables"], validate_variables=True)
         if any(agent.model_name and agent.model_name != self.config.model for agent in preset.agents):
             raise ValueError("Classic preset overrides the pinned experiment model")
         grants = _classic_replay_grants(case, preset, replay)
-        account = _RunAccount(meter, self.reservations["S"], self.identity, self.rates)
+        account = _RunAccount(meter, self.reservations["S"], self.identity, self.rates, complete_request_counts=False)
         run = self.classic.start_run(
             case["preset"], case["variables"], record_usage=account.record,
             frozen_tools=FrozenTools(replay, _grounding(snapshot), prompt, replay_grants=grants),
         )
+        meter.bind_run(account.reservation, run.id)
         account.bind_cancel(lambda: self.classic.cancel_run(run.id))
         try:
             result = self._wait(run.id)
@@ -423,14 +663,20 @@ class LiveExperiment:
             self.classic.cancel_run(run.id)
             raise
         expected = result.total_input_tokens + result.total_output_tokens
-        incomplete = result.token_source != "provider" or any(
+        incomplete = result.token_source not in {None, "provider"} or any(
             (task.error or "").startswith(_LAYER_DEADLINE_ERROR) for task in result.tasks
         )
-        account.finish(expected=expected, incomplete=incomplete)
+        account.finish(expected=expected, incomplete=incomplete, allow_empty=result.token_source is None)
         status = "partial" if result.report_is_partial else "complete"
         if result.status in {RunStatus.failed, RunStatus.cancelled} or not result.final_report:
             status = "failed"
-        return ArmResult(result.final_report or "", status, subagents=len(result.agents))
+        events = list(self.store.read_events(run.id))
+        attempts = [event for event in events if event.type == "worker_started"]
+        started = next((event.timestamp for event in events if event.type == "run_started"), None)
+        cold_start = max(0, _time(started).timestamp() - launched_at) if started else None
+        seconds = max(0, (_time(result.completed_at) - _time(started)).total_seconds()) if started else None
+        return ArmResult(result.final_report or "", status, subagents=len({event.task_id for event in attempts}),
+                         worker_attempts=len(attempts), cold_start_seconds=cold_start, run_seconds=seconds)
 
     def _wait(self, run_id, *, store=None):
         store = self.store if store is None else store
@@ -466,6 +712,10 @@ class LiveExperiment:
                 continue
             try:
                 meter = UsageMeter(path, state, judge, wave)
+                if not material["key"]["mappings"][judge]:
+                    scores[judge] = {}
+                    _write(path, state)
+                    continue
                 account = _RunAccount(meter, self.reservations["judge"], self.identity, self.rates)
                 model = ChatLLM(policy=self.policy, snapshot=self.config)
                 try:

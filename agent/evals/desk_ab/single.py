@@ -27,7 +27,7 @@ from .run_arms import ArmResult
 from .snapshot import _json
 
 
-def run_single(root, playbook, budget, frozen, snapshot, policy, account):
+def run_single(root, playbook, budget, frozen, snapshot, policy, account, *, started):
     """Run the complete research manual in one sandboxed agent.
 
     Args:
@@ -38,6 +38,7 @@ def run_single(root, playbook, budget, frozen, snapshot, policy, account):
         snapshot: Pinned provider configuration.
         policy: Operator tool restrictions.
         account: Parent's persisted usage account.
+        started: Monotonic start of arm preparation.
 
     Returns:
         Verified Markdown, final verdict and zero subagents.
@@ -88,7 +89,8 @@ def run_single(root, playbook, budget, frozen, snapshot, policy, account):
     model = DeskModel(
         policy, snapshot, accounting, "lead", limit, output, stop, record,
         evidence_label=lambda call_id: capture.evidence_id_for_call("lead", call_id),
-        present=lambda messages: capture.record_presentation("lead", messages),
+        present=lambda messages: capture.request_presentation("lead", messages),
+        accept_presentation=lambda fields: capture.record_presentation("lead", fields),
         final_instructions=report_instructions,
     )
     base = ToolRegistry(policy=policy)
@@ -114,20 +116,25 @@ def run_single(root, playbook, budget, frozen, snapshot, policy, account):
             BackgroundScope(owner_id=f"desk-ab:{directory.name}"),
         ),
     )
+    ready = monotonic()
     try:
         with agent_authored_request():
             result = runtime.run(playbook.goal)
     finally:
         accounting.close()
+    cold_start, elapsed = ready - started, monotonic() - ready
     usage = accounting.usage()
-    account.finish(expected=usage["total_tokens"], incomplete=bool(usage["unavailable_requests"]))
+    account.finish(expected=usage["total_tokens"], incomplete=bool(usage["unavailable_requests"]),
+                   allow_empty=usage["requests"] == 0)
     report = str(result.get("content") or "").strip()
     if not report or cancelled.is_set():
-        return ArmResult("", "failed", subagents=0)
-    checked = verify_markdown(redact_text(report), capture.records(), presented=capture.presentations.get("lead", {}))
+        return ArmResult("", "failed", subagents=0, worker_attempts=0,
+                         cold_start_seconds=cold_start, run_seconds=elapsed)
+    checked = verify_markdown(redact_text(report), capture.records(), presented=capture.report_presentation())
     labels = {key: words["en"] for key, words in config["report_labels"].items()}
     outcome = "partial" if (
         result.get("status") != "success" or result.get("degraded") or model.reason
         or model.used_report_reserve or checked.unverified_count or checked.has_gaps
     ) else "complete"
-    return ArmResult(render_markdown(checked, labels=labels, chinese=False), outcome, checked.unverified_count, 0)
+    return ArmResult(render_markdown(checked, labels=labels, chinese=False), outcome, checked.unverified_count,
+                     0, 0, cold_start, elapsed)

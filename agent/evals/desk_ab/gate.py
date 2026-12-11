@@ -6,7 +6,7 @@ import argparse
 from decimal import Decimal
 from pathlib import Path
 
-from .judge_pack import JUDGES, score_reports
+from .judge_pack import FAILED_SCORE, JUDGES, _failed, score_reports
 from .recompute import audit
 from .run_arms import ARMS
 from .snapshot import _decimal, _digest, _json, _read, load_plan, read_snapshot, run_path
@@ -14,6 +14,14 @@ from .snapshot import _decimal, _digest, _json, _read, load_plan, read_snapshot,
 
 SCORE_MARGIN = Decimal("0.5")
 PAID_RATIO = Decimal("0.30")
+_REQUEST_STATES = ("submitted", "receipts", "unsent", "unknown")
+
+
+def _request_counts(receipts):
+    counts = [receipt.get("llm_usage", receipt.get("observed", {}).get("llm_usage", {})).get("request_counts", {})
+              for receipt in receipts]
+    return {key: sum(row[key] for row in counts) if counts and all(row.get(key) is not None for row in counts) else None
+            for key in _REQUEST_STATES}
 
 
 def evaluate(root, cases, state, key=None, scores=None):
@@ -47,7 +55,7 @@ def evaluate(root, cases, state, key=None, scores=None):
         usage.setdefault(receipt["job"], []).append(receipt)
     if state["mode"] == "confirmed" and scores is not None and scores != state.get("judge_scores"):
         issues.append("Scores differ from the two recorded judge responses")
-    if state["mode"] == "confirmed" and any(
+    if state["mode"] == "confirmed" and any(not _failed(job) for job in state["jobs"].values()) and any(
         not any("tokens" in receipt and "paid" in receipt for receipt in usage.get(judge, ()))
         or any("tokens" not in receipt for receipt in usage.get(judge, ()))
         for judge in JUDGES
@@ -63,19 +71,37 @@ def evaluate(root, cases, state, key=None, scores=None):
             receipts = usage.get(job_id, [])
             settled = receipts and all("tokens" in receipt and "paid" in receipt
                                        and receipt["currency"] == state["identity"][2] for receipt in receipts)
+            terminal = job.get("status") == "complete"
+            failed = job.get("status") == "failed" or job.get("outcome") == "failed" or terminal and _failed(job)
+            score = FAILED_SCORE if failed else grades.get(job_id)
+            known_tokens = sum(receipt.get("tokens", receipt.get("observed", {}).get("llm_usage", {})
+                                           .get("total_tokens", 0))
+                               - receipt.get("llm_usage", {}).get("estimated_tokens", 0) for receipt in receipts)
+            known_paid = sum(_decimal(amount) for receipt in receipts
+                             if (amount := receipt.get("paid", receipt.get("observed", {}).get("paid"))) is not None
+                             and not receipt.get("llm_usage", {}).get("estimated_tokens"))
             details = {
                 "status": job.get("status", "missing"),
-                "score": str(grades[job_id]) if job_id in grades else None,
+                "score": str(score) if score is not None else None, "failed": failed,
                 "tokens": sum(receipt["tokens"] for receipt in receipts) if settled else None,
                 "paid": str(sum(_decimal(receipt["paid"]) for receipt in receipts)) if settled else None,
+                "known_tokens_lower_bound": known_tokens if receipts else None,
+                "known_paid_lower_bound": str(known_paid) if receipts else None,
+                "usage_unknown": (not settled or any(receipt.get("llm_usage", {}).get("estimated_tokens")
+                                                     for receipt in receipts)) if receipts else None,
                 "elapsed_seconds": job.get("elapsed_seconds"),
+                "cold_start_seconds": job.get("cold_start_seconds"),
+                "run_seconds": job.get("run_seconds"),
                 "outcome": job.get("outcome"),
                 "unverified_count": job.get("unverified_count"),
                 "subagents": job.get("subagents"),
+                "unique_workers": job.get("subagents") if "worker_attempts" in job else None,
+                "worker_attempts": job.get("worker_attempts"),
+                "requests": _request_counts(receipts),
                 "calls": sum(receipt["llm_usage"].get("calls", 0) for receipt in receipts) if settled else None,
                 "audit": None,
             }
-            if details["status"] == "complete" and job.get("report"):
+            if terminal and not failed:
                 snapshot = read_snapshot(root, case)
                 if job["snapshot"] != snapshot["sha256"]:
                     raise ValueError(f"Report and evidence differ for {job_id}")
@@ -110,8 +136,30 @@ def evaluate(root, cases, state, key=None, scores=None):
                 desk_major_errors=major, desk_tool_leaks=leaks, score_ok=score_ok, paid_ok=paid_ok,
             )
         families[family] = row
+    arm_results = {}
+    for arm in ARMS:
+        rows = [day[arm] for day in days.values() if arm in day]
+        failures = sum(row["failed"] for row in rows)
+        delivered = sum(row["status"] == "complete" and not row["failed"] for row in rows)
+        arm_results[arm] = {
+            "selected": bool(rows), "scheduled": len(rows), "delivered": delivered, "failed": failures,
+            "pending_or_missing": len(rows) - delivered - failures,
+            "failure_rate": str(Decimal(failures) / len(rows)) if rows else None,
+            "mean_score": str(sum(_decimal(row["score"]) for row in rows) / len(rows))
+            if rows and all(row["score"] is not None for row in rows) else None,
+        }
+    four_arms = set(ARMS).issubset(state.get("arms", ARMS))
+    four_arm_complete = four_arms and all(
+        row["status"] == "complete" and not row["failed"] and row["score"] is not None
+        and row["paid"] is not None and row["usage_unknown"] is False and row["audit"] is not None
+        for pair in days.values() for arm, row in pair.items() if arm in ARMS
+    )
+    release_passed = not issues and all(row["passed"] for row in families.values())
+    four_arm_passed = not issues and four_arm_complete
     return {
-        "passed": not issues and all(row["passed"] for row in families.values()),
+        "passed": release_passed and (four_arm_passed if four_arms else True),
+        "release_passed": release_passed,
+        "four_arm_gate": {"complete": four_arm_complete, "passed": four_arm_passed, "arms": arm_results},
         "mode": state["mode"], "currency": state["identity"][2], "issues": issues, "tasks": families, "cases": days,
         "tokens": sum(receipt.get("tokens", receipt.get("observed", {}).get("llm_usage", {}).get("total_tokens", 0))
                       for receipt in state["usage"]),

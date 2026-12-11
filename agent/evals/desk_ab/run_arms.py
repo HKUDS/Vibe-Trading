@@ -20,6 +20,7 @@ from .snapshot import (
 
 GLOBAL_TOKEN_LIMIT = 100_000_000
 ARMS = ("S", "D1", "D2", "A")
+ARM_CHOICES = (*ARMS, "A=")
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,13 +31,19 @@ class ArmResult:
         report: Markdown delivered by the runner.
         outcome: Complete, partial or failed research status.
         unverified_count: Count emitted by the runner's own verification.
-        subagents: Number of child or classic worker agents.
+        subagents: Unique worker identities that actually started.
+        worker_attempts: Number of worker executions, including retries.
+        cold_start_seconds: Time before runner execution, when measured.
+        run_seconds: Time spent inside the runner, when measured.
     """
 
     report: str
     outcome: str = "complete"
     unverified_count: int | None = None
     subagents: int | None = None
+    worker_attempts: int | None = None
+    cold_start_seconds: float | None = None
+    run_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if self.outcome not in {"complete", "partial", "failed"}:
@@ -47,6 +54,14 @@ class ArmResult:
 
 class BudgetStop(RuntimeError):
     """An admission would exceed a token cap, or usage breached its reservation."""
+
+
+class UnsettledUsage(RuntimeError):
+    """The attached run may have provider charges beyond the known lower bound."""
+
+    def __init__(self, message: str, *, result: ArmResult | None = None):
+        super().__init__(message)
+        self.result = result
 
 
 class ArmRunner(Protocol):
@@ -155,18 +170,27 @@ class UsageMeter:
             if breached:
                 raise BudgetStop("Actual tokens exceeded reservation")
 
-    def bind_run(self, reservation: int, run_id: str) -> None:
+    def bind_run(self, reservation: int, run_id: str, *, cold_start_seconds: float | None = None) -> None:
         """Link an open reservation to its persisted Desk run.
 
         Args:
             reservation: ID returned by reserve.
             run_id: Durable Desk run ID.
+            cold_start_seconds: Observed duration before runner execution.
         """
         with self._lock:
-            self._state["usage"][reservation]["run_id"] = run_id
-            _write(self._path, self._state)
+            row = self._state["usage"][reservation]
+            if (row["job"] != self._job or row.get("run_id", run_id) != run_id
+                    or any(other is not row and other.get("run_id") == run_id for other in self._state["usage"])):
+                raise ValueError("Reservation belongs to another job or run")
+            if "run_id" not in row:
+                row["run_id"] = run_id
+                if cold_start_seconds is not None:
+                    row["cold_start_seconds"] = cold_start_seconds
+                _write(self._path, self._state)
 
-    def observe(self, reservation: int, llm_usage: dict, *, paid: str | None, currency: str) -> None:
+    def observe(self, reservation: int, llm_usage: dict, *, paid: str | None, currency: str,
+                run_id: str | None = None, usage_unknown: bool = False) -> None:
         """Persist progress while retaining the whole reservation until final accounting.
 
         Args:
@@ -174,10 +198,21 @@ class UsageMeter:
             llm_usage: Cumulative provider-reported usage observed for this job.
             paid: Charge attributable to the usage observed so far, if priced.
             currency: Experiment ledger currency.
+            run_id: Required run binding for reconciled cumulative journal usage.
+            usage_unknown: Whether known usage is only a lower bound.
         """
         with self._lock:
             row = self._state["usage"][reservation]
-            row["observed"] = {"llm_usage": llm_usage, "paid": paid, "currency": currency}
+            if row["job"] != self._job or run_id is not None and row.get("run_id") != run_id:
+                raise ValueError("Observation belongs to another job or run")
+            if "tokens" in row:
+                raise ValueError("Reservation already settled")
+            observation = {
+                "llm_usage": llm_usage, "paid": paid, "currency": currency, "usage_unknown": usage_unknown,
+            }
+            if row.get("observed") == observation:
+                return
+            row["observed"] = observation
             if llm_usage["total_tokens"] > row["reserved"]:
                 self._state["status"] = "budget_breached"
                 self._state["budget_stop"] = {"job": self._job, "scope": "reservation", "attempt": reservation}
@@ -216,7 +251,7 @@ def run_wave(root, cases, wave_limits, runner: ArmRunner, *, provider, model, cu
         return _run(root, cases, limits, runner, [provider, model, currency], wave, arms=arms)
 
 
-def _run(root, cases, limits, runner, identity, wave, *, arms=ARMS, live_binding=None):
+def _run(root, cases, limits, runner, identity, wave, *, arms=ARMS, live_binding=None, recover=None, disclose=None):
     arms = tuple(arms)
     if not arms or len(set(arms)) != len(arms) or set(arms) - set(ARMS):
         raise ValueError("Select distinct arms from S, D1, D2 and A")
@@ -231,7 +266,40 @@ def _run(root, cases, limits, runner, identity, wave, *, arms=ARMS, live_binding
     if (state["mode"], state["identity"], state["plan"], state.get("live_binding"), state.get("arms")) != (
         mode, identity, _digest(cases), live_binding, list(arms),
     ):
-        raise ValueError("Resume requires the same experiment mode, model and preregistration")
+        raise ValueError("Resume requires the same experiment mode, model, provider snapshot and preregistration")
+    if disclose is not None:
+        disclosure = disclose(cases, arms)
+        if state.get("disclosure", disclosure) != disclosure:
+            raise ValueError("Resume requires the same tool and budget disclosure")
+        state["disclosure"] = disclosure
+        _write(path, state)
+        _write(root / "disclosure.json", disclosure)
+    if recover is not None:
+        case_by_id = {case["id"]: case for case in cases}
+        for job in state["jobs"].values():
+            if job["snapshot"] != read_snapshot(root, case_by_id[job["case"]])["sha256"]:
+                raise ValueError("Resume snapshot changed")
+        for index, receipt in enumerate(state["usage"]):
+            job_id = receipt["job"]
+            job = state["jobs"].get(job_id)
+            if not job or job["arm"] != "D2" or job["status"] == "complete" or not receipt.get("run_id"):
+                continue
+            try:
+                result = recover(receipt, index, UsageMeter(path, state, job_id, job["wave"]))
+            except UnsettledUsage as exc:
+                if exc.result is not None:
+                    job.update(asdict(exc.result))
+                if state["status"] != "budget_breached":
+                    state["status"] = "unsettled"
+                job["status"] = state["status"]
+                _write(path, state)
+                return state
+            except BudgetStop:
+                job["status"] = state["status"]
+                _write(path, state)
+                return state
+            job.update(status="complete", **asdict(result))
+            _write(path, state)
     if state["status"] == "budget_breached":
         return state
     if any("tokens" not in row for row in state["usage"]):
@@ -286,6 +354,11 @@ def _run(root, cases, limits, runner, identity, wave, *, arms=ARMS, live_binding
             except BudgetStop:
                 job["status"] = state["status"]
                 return state
+            except UnsettledUsage as exc:
+                if exc.result is not None:
+                    job.update(asdict(exc.result))
+                state["status"] = job["status"] = "unsettled"
+                return state
             except Exception:
                 if state["status"] == "budget_breached":
                     job["status"] = "budget_breached"
@@ -308,6 +381,7 @@ def _live_plan(cases, limits, arms):
     reservations = yaml.safe_load(TASKS_PATH.read_text(encoding="utf-8"))["budget"]["run_reservations"]
     if set(reservations) != {*ARMS, "judge"} or any(type(n) is not int or n <= 0 for n in reservations.values()):
         raise ValueError("Invalid run reservations")
+    reservations["A="] = reservations["D2"]
     reservations = {key: reservations[key] for key in (*arms, "judge")}
     waves = []
     for number, cap in limits.items():
@@ -323,6 +397,8 @@ def _live_plan(cases, limits, arms):
 
 
 def _confirmed(root, cases, limits, wave, reservations, *, arms=ARMS, d1_worktree=None):
+    if "A=" in arms:
+        raise ValueError("A= requires a ruling on D2 delegation and role-scoped tools before dispatch")
     # Never start an arm until coverage for both dates and every case is verified.
     for case in cases:
         snapshot = read_snapshot(root, case)
@@ -335,12 +411,13 @@ def _confirmed(root, cases, limits, wave, reservations, *, arms=ARMS, d1_worktre
         from .legacy import verify_d1_worktree
 
         d1_worktree = verify_d1_worktree(d1_worktree)
-    live = LiveExperiment(root, reservations, d1_worktree=d1_worktree)
+    live = LiveExperiment(root, reservations, d1_worktree=d1_worktree, cases=cases)
     caps = {str(number): limit for number, limit in limits.items()}
     with (root / "run.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        state = _run(root, cases, caps, live.run_arm, live.identity, wave, arms=arms, live_binding=live.binding)
-        if wave == max(limits) and state["status"] == "complete" and any(job["report"] for job in state["jobs"].values()):
+        state = _run(root, cases, caps, live.run_arm, live.identity, wave, arms=arms,
+                     live_binding=live.binding, recover=live.recover_d2, disclose=live.disclose)
+        if wave == max(limits) and state["status"] == "complete":
             live.judge(cases, state, wave)
         return state
 
@@ -354,12 +431,12 @@ def main() -> None:
     mode.add_argument("--confirmed", action="store_true", help="Request a real run")
     parser.add_argument("--wave", type=int)
     parser.add_argument("--wave-limit", type=int, help="Replace the named wave's cap in this planning view")
-    parser.add_argument("--arms", nargs="+", default=ARMS, help="Selected arms (S D1 D2 A), also comma-separated")
+    parser.add_argument("--arms", nargs="+", default=ARMS, help="Selected arms (S D1 D2 A A=), also comma-separated")
     parser.add_argument("--d1-worktree", type=Path, help="Detached worktree at 46d1e0808 for confirmed D1")
     args = parser.parse_args()
     arms = tuple(arm.upper() for group in args.arms for arm in group.split(","))
-    if not arms or len(set(arms)) != len(arms) or set(arms) - set(ARMS):
-        parser.error("--arms requires distinct IDs from S D1 D2 A")
+    if not arms or len(set(arms)) != len(arms) or set(arms) - set(ARM_CHOICES):
+        parser.error("--arms requires distinct IDs from S D1 D2 A A=")
     cases, limits = load_plan()
     if args.wave is not None and args.wave not in limits:
         parser.error("Unknown wave")
@@ -385,6 +462,7 @@ def main() -> None:
         "mode": "dry-run", "arms": list(arms), "root": str(run_path(args.run_id)), "global_token_limit": GLOBAL_TOKEN_LIMIT,
         "wave_limits": limits, "cases": [case["id"] for case in cases if args.wave in (None, case["wave"])],
         "reservation_per_run": reservations, "waves": waves, "total_planned_tokens": total,
+        **({"blocked_arms": {"A=": "Requires a ruling on delegation and role-scoped tools"}} if "A=" in arms else {}),
     }))
 
 

@@ -2,36 +2,59 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
 from tempfile import mkdtemp
 
 from .run_arms import ArmResult
-from .snapshot import _read, _write
+from .snapshot import _json, _read, _write
 
 REVISION = "46d1e0808"
 # The worker imports both src and evals from the archived worktree. Its meter
 # writes locally; the parent has already reserved D1's full maximum.
-_WORKER = """
+_ARCHIVE_INIT = """
+import json
+import runpy
 import sys
+from time import monotonic
 from pathlib import Path
+from types import MappingProxyType
 sys.path.insert(0, str(Path.cwd() / "agent"))
 from evals.desk_ab.live import LiveExperiment
 from evals.desk_ab.run_arms import UsageMeter
 from evals.desk_ab.snapshot import _read, _write
+from src.providers.settings import ModelOptions, ProviderConfig
 
-root = Path(sys.argv[1])
+binding = runpy.run_path(sys.argv[1])["provider_binding"]
+envelope = json.load(sys.stdin)
+private = envelope["provider"]
+private["options"] = ModelOptions(**private["options"])
+private["environment"] = MappingProxyType(private["environment"])
+config = ProviderConfig(**private)
+
+def pinned_live(root, request):
+    live = LiveExperiment(root, {"desk": request["maximum"]})
+    expected = request["provider_snapshot"]
+    if (binding(config) != expected or binding(live.config) != expected
+            or live.identity != request["identity"] or live.rates != request["rates"]):
+        raise ValueError("Archived provider or pricing differs from the experiment")
+    live.config = config
+    return live
+"""
+
+_WORKER = _ARCHIVE_INIT + """
+root = Path(sys.argv[2])
 request = _read(root / "request.json")
 state = {
     "identity": request["identity"], "status": "running",
     "usage": [], "wave_limits": {"1": request["maximum"]},
 }
 path = root / "usage.json"
-live = LiveExperiment(root, {"desk": request["maximum"]})
-if live.identity != request["identity"] or live.rates != request["rates"]:
-    raise ValueError("Archived provider or pricing differs from the experiment")
+live = pinned_live(root, request)
 report = ""
+started = monotonic()
 try:
     report = live.run_arm("desk", request["snapshot"], request["prompt"], UsageMeter(path, state, "D1", 1))
 finally:
@@ -40,12 +63,101 @@ finally:
         run = runs[0]
         card = live.store.run_dir(run.id) / "desk" / "run_card.json"
         quality = _read(card) if card.is_file() else {}
+        attempts = [event.task_id for event in live.store.read_events(run.id) if event.type == "task_started"]
         _write(root / "result.json", {
-            "report": report, "partial": run.report_is_partial, "subagents": len(run.agents),
+            "report": report, "partial": run.report_is_partial, "subagents": len(set(attempts)),
+            "worker_attempts": len(attempts), "run_seconds": monotonic() - started,
+            "cold_start_seconds": started - envelope["launched_at"],
             "unverified_count": quality.get("unverified_segments"),
             "status": run.status.value,
         })
 """
+
+_DISCLOSE = _ARCHIVE_INIT + """
+from dataclasses import asdict
+from evals.desk_ab.live import _desk_registries, _replay_tools
+from src.desk.contracts import DEFAULT_BUDGET_PROFILE, NodeKind
+from src.desk.definitions import load_definition, load_role_card
+from src.desk.model_client import _actual_token_ceiling
+from src.desk.nodes import COMPUTE_TOOLS, _RESEARCH_MODULES, model_tools
+from src.desk.runner import _mode, _overlay
+
+request = envelope["binding"]
+live = pinned_live(Path(sys.argv[2]), request)
+rows = {}
+for snapshot in envelope["snapshots"]:
+    case = snapshot["case"]
+    definition = load_definition("builtin/" + case["preset"])
+    replay = _replay_tools(snapshot, live.policy)
+    registry, model_registry = _desk_registries(replay, live.policy)
+    profile = DEFAULT_BUDGET_PROFILE
+    allocation = _overlay(profile.run, definition.budget_override)
+    limit = _actual_token_ceiling(frozen=True)
+    tools = {}
+    roles = {}
+    for node in definition.nodes:
+        card = load_role_card(node.role_ref.role_id) if node.role_ref else None
+        if card:
+            roles[card.role_id] = card.revision
+        if node.kind is NodeKind.COLLECT:
+            tools[node.node_id] = sorted(
+                name for name in {need.tool_name for need in node.data_requirements}
+                if name in _RESEARCH_MODULES and name in replay and not model_registry.policy.denies(name)
+            )
+            continue
+        for seat in node.parameters.seats or (None,):
+            mode = _mode(card, (seat.mode if seat else None) or node.mode)
+            name = node.node_id if seat is None else f"{node.node_id}/{seat.side.value}"
+            selected = model_tools(node, card, mode, registry) & (replay.keys() | COMPUTE_TOOLS.keys())
+            tools[name] = sorted(selected)
+    rows[case["id"]] = {
+        "tools": tools, "reservation_tokens": request["maximum"],
+        "actual_token_ceiling": min(tokens for tokens in (limit, allocation.tokens) if tokens is not None),
+        "run_allocation": asdict(allocation), "report_reserve_tokens": profile.report_reserve.tokens,
+        "template_revision": definition.revision, "roles": roles,
+    }
+print(json.dumps(rows))
+"""
+
+
+def _request(live):
+    return {
+        "identity": live.identity, "rates": live.rates, "maximum": live.reservations["D1"],
+        "provider_snapshot": live.binding["provider_snapshot"],
+    }
+
+
+def _private_provider(config):
+    return {
+        "provider": config.provider, "model": config.model, "backend": config.backend,
+        "base_url": config.base_url, "options": config.options.model_dump(),
+        "api_key": config.api_key, "auth_token": config.auth_token, "environment": dict(config.environment),
+    }
+
+
+def disclose_d1(live, snapshots) -> dict:
+    """Read the pinned archive's actual tool and budget configuration offline.
+
+    Args:
+        live: Parent experiment and pinned provider configuration.
+        snapshots: Frozen input envelopes for the registered cases.
+
+    Returns:
+        Per-case tool scopes, effective limits and revisions from the archive.
+
+    Raises:
+        ValueError: If the archive does not match or cannot disclose its configuration.
+    """
+    worktree = verify_d1_worktree(live.d1_worktree)
+    process = subprocess.run(
+        [sys.executable, "-I", "-c", _DISCLOSE, str(Path(__file__).with_name("binding.py")), str(live.root)],
+        cwd=worktree, input=_json({"provider": _private_provider(live.config), "binding": _request(live),
+                                 "snapshots": snapshots}),
+        text=True, capture_output=True, check=False,
+    )
+    if process.returncode:
+        raise ValueError("D1 archive provider or tool/budget preflight failed")
+    return json.loads(process.stdout)
 
 
 def verify_d1_worktree(worktree: Path | None) -> Path:
@@ -93,6 +205,8 @@ def run_d1(live, snapshot: dict, prompt: str, meter) -> ArmResult:
     Raises:
         ValueError: If the child cannot prove its settled usage or report status.
     """
+    from time import monotonic
+
     from .live import _charge
 
     worktree = verify_d1_worktree(live.d1_worktree)
@@ -101,14 +215,15 @@ def run_d1(live, snapshot: dict, prompt: str, meter) -> ArmResult:
     root = Path(mkdtemp(prefix="d1-", dir=live.root))
     meter.bind_run(reservation, root.name)
     _write(root / "request.json", {
-        "snapshot": snapshot, "prompt": prompt, "identity": live.identity,
-        "rates": live.rates, "maximum": maximum,
+        "snapshot": snapshot, "prompt": prompt, **_request(live),
     })
     # The process inherits the operator's provider settings, while imports and
     # run artifacts are isolated. No user worktree is created or changed here.
     with (root / "worker.log").open("w", encoding="utf-8") as log:
         process = subprocess.run(
-            [sys.executable, "-I", "-c", _WORKER, str(root)], cwd=worktree, stdout=log, stderr=log, check=False,
+            [sys.executable, "-I", "-c", _WORKER, str(Path(__file__).with_name("binding.py")), str(root)],
+            cwd=worktree, stdout=log, stderr=log, check=False, text=True,
+            input=_json({"provider": _private_provider(live.config), "launched_at": monotonic()}),
         )
     if not (root / "usage.json").is_file():
         raise ValueError(f"D1 exited with {process.returncode} without accounting at {root.name}")
@@ -118,9 +233,14 @@ def run_d1(live, snapshot: dict, prompt: str, meter) -> ArmResult:
             meter.observe(reservation, observation["llm_usage"], paid=observation["paid"], currency=live.identity[2])
         raise ValueError(f"D1 did not settle its archive accounting at {root.name}")
     usage = receipts[0]["llm_usage"]
+    calls = usage.get("calls", 0)
+    usage["request_counts"] = {
+        "submitted": calls, "receipts": calls, "unsent": usage.get("no_response_calls", 0), "unknown": 0,
+    }
     meter.settle(reservation, usage, paid=str(_charge(usage, live.rates)), currency=live.identity[2])
     result = _read(root / "result.json")
     if process.returncode and (result["report"] or result["status"] not in {"failed", "cancelled"}):
         raise ValueError(f"D1 worker exited with {process.returncode}; see {root.name}/worker.log")
     outcome = "failed" if not result["report"] else "partial" if result["partial"] else "complete"
-    return ArmResult(result["report"], outcome, result["unverified_count"], result["subagents"])
+    return ArmResult(result["report"], outcome, result["unverified_count"], result["subagents"],
+                     result["worker_attempts"], result["cold_start_seconds"], result["run_seconds"])
