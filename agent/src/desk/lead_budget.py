@@ -53,19 +53,29 @@ class RunAccounting:
     Args:
         budget: Run budget supplied by the entry point.
         ceiling: Configured actual-token maximum for this research mode.
+        child_request_tokens: Receipt-based reservation and soft allowance for each child.
+        report_tokens: Configured report reserve. Defaults to the profile's reserve.
     """
 
-    def __init__(self, budget: RunBudget, ceiling: int) -> None:
+    def __init__(
+        self, budget: RunBudget, ceiling: int, *,
+        child_request_tokens: int | None = None, report_tokens: int | None = None,
+    ) -> None:
         profile = budget.profile
         limits = (ceiling, budget.actual_token_limit, profile.run.tokens)
         self.ceiling = min(limit for limit in limits if limit is not None)
-        self.report_tokens = min(profile.report_reserve.tokens or 0, self.ceiling)
+        self.report_tokens = min(report_tokens if report_tokens is not None else profile.report_reserve.tokens or 0,
+                                 self.ceiling)
         self.research_tokens = self.ceiling - self.report_tokens
+        self.child_request_tokens = self.report_tokens if child_request_tokens is None else child_request_tokens
+        self.child_soft_tokens = child_request_tokens
         seconds = profile.run.seconds if profile.run.seconds is not None else inf
         self.deadline = monotonic() + seconds
         self.research_deadline = self.deadline - (profile.report_reserve.seconds or 0)
         self._lock = Condition()
         self._pending = 0
+        self._child_reserves: dict[str, int] = {}
+        self._active_children: set[str] = set()
         self._closed = False
         self._owners: dict[str, Counter[str]] = defaultdict(Counter)
         self._totals: Counter[str] = Counter()
@@ -109,19 +119,58 @@ class RunAccounting:
             return "stopped"
         return "report" if spent > self.research_tokens else "research"
 
-    def begin_request(self, *, report: bool) -> bool:
-        """Start tracking a submission without predicting its usage.
+    def reserve_batch(self, owners: tuple[str, ...]) -> bool:
+        """Reserve one calibrated request per child before dispatching the batch.
+
+        Args:
+            owners: Unique attempt IDs in the batch.
+
+        Returns:
+            Whether the whole batch was admitted.
+        """
+        with self._lock:
+            needed = self.child_request_tokens * len(owners)
+            if self._phase() != "research" or needed > self._available_research():
+                return False
+            self._child_reserves.update(dict.fromkeys(owners, self.child_request_tokens))
+            return True
+
+    def release_batch(self, owners: tuple[str, ...]) -> None:
+        """Release unspent reservations for children that have returned.
+
+        Args:
+            owners: Attempt IDs from the admitted batch.
+        """
+        with self._lock:
+            for owner in owners:
+                if owner not in self._active_children:
+                    self._child_reserves.pop(owner, None)
+
+    def _available_research(self) -> int:
+        return self.research_tokens - self._totals["total_tokens"] - sum(self._child_reserves.values())
+
+    def begin_request(self, *, report: bool, owner: str = "lead") -> bool:
+        """Start tracking a submission and renew a child's settled reservation.
 
         Args:
             report: Whether the request can use the lead's report reserve.
+            owner: Lead or child attempt charged for this request.
 
         Returns:
-            True when settled usage permits the submission.
+            True when the submission has research or report capacity.
         """
         with self._lock:
             phase = self._phase()
             if phase == "stopped" or (phase == "report" and not report):
                 return False
+            if owner in self._child_reserves:
+                if owner in self._active_children:
+                    return False
+                if self._child_reserves[owner] == 0:
+                    if self.child_request_tokens > self._available_research():
+                        return False
+                    self._child_reserves[owner] = self.child_request_tokens
+                self._active_children.add(owner)
             self._pending += 1
             return True
 
@@ -155,6 +204,9 @@ class RunAccounting:
         with self._lock:
             self._totals["requests"] += 1
             self._owners[owner].update(requests=1, total_tokens=tokens)
+            if owner in self._child_reserves:
+                self._child_reserves[owner] = 0
+                self._active_children.discard(owner)
             if measured is not None:
                 self._totals.update({name: measured.get(name, 0) for name in (
                     "input_tokens", "output_tokens", "total_tokens", "cache_read_tokens", "cache_creation_tokens",
@@ -192,6 +244,7 @@ class DeskModel:
         stop: Local cancellation and wall-clock signal.
         usage_event: Observer of settled attempts.
         evidence_label: Resolve a capture marker after tool result offload.
+        present: Record the exact evidence payloads submitted to the provider.
         final_instructions: Lead report instructions for a text-only request, or None for a child.
         provider: Bound provider factory, injectable in offline tests.
     """
@@ -200,6 +253,7 @@ class DeskModel:
         self, policy: ToolPolicy, snapshot: ProviderConfig, account: RunAccounting, owner: str,
         budget: Allocation, output_tokens: int, stop: NodeStop, usage_event: Callable[[dict], None],
         *, evidence_label: Callable[[str], str | None],
+        present: Callable[[list[dict]], None] | None = None,
         final_instructions: str | None = None, provider: Callable[..., ChatLLM] = ChatLLM,
     ) -> None:
         if snapshot.backend not in _BOUNDED_BACKENDS or snapshot.provider in _UNBOUNDED_PROVIDERS:
@@ -216,6 +270,7 @@ class DeskModel:
         self._stop = stop
         self._usage = usage_event
         self._evidence_label = evidence_label
+        self._present = present
         self._final_instructions = final_instructions
         self._final_attempted = False
         self.used_report_reserve = False
@@ -288,12 +343,18 @@ class DeskModel:
         try:
             raw = None
             no_response = False
-            if self._stop.is_set() or not self._account.begin_request(report=self._owner == "lead" and final):
+            if self._stop.is_set() or not self._account.begin_request(
+                report=self._owner == "lead" and final, owner=self._owner,
+            ):
                 # A parallel receipt may close research while a client is being constructed.
                 if not turn:
                     raise SummaryUnavailable("Desk stopped before context compaction")
+                self.reason = self._account.reason or "Desk research request reservation unavailable"
+                self._stop.set()
                 return LLMResponse()
             try:
+                if self._present is not None:
+                    self._present(messages)
                 response = _chat_with_usage(client, messages, tools=tools, timeout=seconds)
                 raw = response.usage_metadata
             except Exception as exc:

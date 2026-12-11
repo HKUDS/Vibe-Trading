@@ -15,6 +15,7 @@ from types import MappingProxyType
 from typing import Any
 
 from src.agent.tools import BaseTool, ToolRegistry
+from src.config.limits import TOOL_RESULT_LIMIT
 from src.product.tool_results import _is_tool_success, parse_tool_payload
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_tool_result
 from src.tools.spawn_agent_tool import _WorkspaceTool, child_exclusion
@@ -23,13 +24,66 @@ from src.tools.workspace_writes import workspace_call_id
 from .contracts import ArtifactRef, EvidenceKind, EvidenceRecord
 from .frozen import _availability
 from .ledger import (
-    FileEvidenceLedger, _atomic_write_json, _computation_binding, _digest, _row_at_cutoff, evidence_content_hash,
+    FileEvidenceLedger, _atomic_write_json, _computation_binding, _digest, _json_value, _row_at_cutoff,
+    evidence_content_hash,
 )
+from .figures import _exact_path
+from .markdown import _record_value, _show_path
 
 _MARKER = "_desk_evidence"
 _LEAD = "lead"
 _LOCAL_FROZEN_TOOLS = frozenset({"read_file", "load_skill", "quantlib_call", "backtest", "write_file"})
 _FROZEN_WORKSPACE_ARGS = frozenset({"run_dir", "export_csv"})
+_SUMMARY_CHARS = 160
+_EVIDENCE_ID = re.compile(r"E[1-9]\d*")
+_ABSENT = object()
+
+
+def _delivery_key(content: str) -> str:
+    tag, newline, tail = content.partition("\n")
+    if newline and tag.startswith("[E") and tag.endswith("]"):
+        return _digest((tag, parse_tool_payload(tail) or tail))
+    return _digest(parse_tool_payload(content) or content)
+
+
+def _field_examples(value: object, path: tuple = ()):
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            if not key.startswith("_"):
+                yield from _field_examples(item, (*path, key))
+    elif isinstance(value, (list, tuple)) and value:
+        yield from _field_examples(value[0], (*path, 0))
+    elif path:
+        yield _show_path(path)
+
+
+def evidence_catalog(records: Mapping[str, EvidenceRecord]) -> list[dict[str, str]]:
+    """Describe ledger references in bounded, one-line entries.
+
+    Args:
+        records: Selected records in the order requested.
+
+    Returns:
+        Catalog metadata and short summaries for those records.
+    """
+    entries = []
+    for key, record in records.items():
+        value = record.value
+        if isinstance(value, Mapping):
+            summary = "Fields: " + ", ".join(str(field) for field in value if not field.startswith("_"))
+            for path in _field_examples(value):
+                if len(summary) + len(path) + 2 > _SUMMARY_CHARS:
+                    break
+                if path not in value:
+                    summary += ", " + path
+        else:
+            summary = str(value)
+        entries.append({
+            "id": key, "tool": record.source, "subject": record.subject,
+            "time": (record.observed_at or record.available_at or record.retrieved_at).isoformat(),
+            "summary": " ".join(summary.split())[:_SUMMARY_CHARS],
+        })
+    return entries
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +136,8 @@ class EvidenceCapture:
         self.count = 0
         self.by_owner: dict[str, list[str]] = {}
         self.calls: dict[tuple[str, str], str] = {}
+        self.deliveries: dict[tuple[str, str], dict[str, set[tuple]]] = {}
+        self.presentations: dict[str, dict[str, set[tuple]]] = {}
 
     def capture(
         self, owner: str, source: str, arguments: dict, result: str, *, observation: bool,
@@ -104,6 +160,11 @@ class EvidenceCapture:
         value = payload if payload is not None else result
         currency = value.get("currency") if isinstance(value, dict) else None
         subject = arguments.get("symbol") or arguments.get("ticker") or arguments.get("series_id") or ""
+        if observation and not subject:
+            codes = arguments.get("codes")
+            subject = arguments.get("code") or (
+                ", ".join(code for code in codes if isinstance(code, str)) if isinstance(codes, list) else ""
+            )
         subject = str(redact_payload(subject, sink=RESULT_SINK))
         with self.lock:
             short_id = f"E{self.count + 1}"
@@ -118,7 +179,9 @@ class EvidenceCapture:
             )
             record = replace(record, content_hash=evidence_content_hash(record))
             self.head = self.ledger.publish((record,), parent_snapshot_id=self.head).snapshot_id
-            return self._record_id(owner, short_id)
+            self._record_id(owner, short_id)
+            self._deliver(owner, f"[{short_id}]\n{result}", {short_id: {()}})
+            return short_id
 
     def _record_id(self, owner: str, short_id: str) -> str:
         self.count += 1
@@ -128,16 +191,41 @@ class EvidenceCapture:
         return short_id
 
     def share(self, owner: str, workspace: Path, shared: Mapping) -> None:
-        """Grant a particular child the exact evidence selected before its batch."""
+        """Grant a child the exact IDs in its sealed run-local catalog.
+
+        Args:
+            owner: Child attempt ID.
+            workspace: This child's workspace.
+            shared: Catalog entries indexed by short evidence ID.
+        """
         with self.lock:
             self.grants[owner] = True
             if shared:
                 ref = ArtifactRef(
-                    node_id=_LEAD, port="shared_evidence", schema="desk_shared/v1", revision=1,
+                    node_id=_LEAD, port="shared_evidence", schema="desk_evidence_catalog/v1", revision=1,
                     locator="shared-evidence.json", content_hash=_digest(shared), snapshot_id=self.head,
                 )
                 _atomic_write_json(workspace / ref.locator, shared)
                 self.head = self.ledger._grant_citations(ref, tuple(shared), node_id=owner).snapshot_id
+
+    def _deliver(self, owner: str, content: str, fields: dict[str, set[tuple]]) -> None:
+        self.deliveries[owner, _delivery_key(content)] = fields
+
+    def record_presentation(self, owner: str, messages: list[dict]) -> None:
+        """Track the original fields in tool results submitted to the model.
+
+        Args:
+            owner: Agent receiving the results.
+            messages: Model-facing messages after tool delivery.
+        """
+        with self.lock:
+            presented = self.presentations.setdefault(owner, {})
+            for message in messages:
+                content = message.get("content")
+                if message.get("role") != "tool" or not isinstance(content, str):
+                    continue
+                for key, fields in self.deliveries.get((owner, _delivery_key(content)), {}).items():
+                    presented.setdefault(key, set()).update(fields)
 
     def computation(self, owner: str, name: str, data, snapshot_id: str) -> str:
         """Bind a real computation receipt to its input snapshot and publish it."""
@@ -176,12 +264,122 @@ class EvidenceCapture:
         with self.lock:
             return self.calls.get((owner, call_id))
 
-    def records(self) -> dict[str, EvidenceRecord]:
-        """Project the committed evidence available to the lead."""
+    def records(self, owner: str = _LEAD) -> dict[str, EvidenceRecord]:
+        """Project committed evidence within the named agent's permissions.
+
+        Args:
+            owner: Agent making the request.
+
+        Returns:
+            Authorized evidence by short ID.
+        """
         with self.lock:
             return {
-                row.evidence_id: row for row in self.ledger.project(self.head, node_id=_LEAD).records
+                row.evidence_id: row for row in self.ledger.project(self.head, node_id=owner).records
             }
+
+
+def _selected_field(value: object, path: tuple) -> object:
+    for part in path:
+        if isinstance(value, Mapping) and isinstance(part, str) and not part.startswith("_"):
+            value = value.get(part, _ABSENT)
+        elif isinstance(value, (tuple, list)) and isinstance(part, int) and 0 <= part < len(value):
+            value = value[part]
+        else:
+            return _ABSENT
+    return value
+
+
+class _ReadEvidenceTool(BaseTool):
+    name = "read_evidence"
+    description = (
+        "Read original evidence or a delegated answer using the catalog's E IDs. "
+        "Select exact paths for large observations (e.g. close, bars[0].close)."
+    )
+    is_readonly = True
+    parameters = {
+        "type": "object",
+        "properties": {
+            "ids": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+            "fields": {"type": "array", "minItems": 1, "items": {"type": "string"},
+                       "description": "Exact paths applied to each ID. Omit to read whole values."},
+            "offset": {"type": "integer", "minimum": 0,
+                       "description": "Continue a single paged text answer at its next_offset."},
+        },
+        "required": ["ids"],
+    }
+
+    def __init__(self, owner: str, capture: EvidenceCapture, blocked: Callable[[], bool]) -> None:
+        self._owner = owner
+        self._capture = capture
+        self._blocked = blocked
+
+    def execute(self, **kwargs: Any) -> str:
+        """Return original evidence or the fields selected by the caller."""
+        if self._blocked():
+            return _error("Desk agent stopped before the evidence read")
+        ids = kwargs.get("ids")
+        fields = kwargs.get("fields")
+        offset = kwargs.get("offset", 0)
+        if (not isinstance(ids, list) or not ids
+                or not all(isinstance(key, str) and _EVIDENCE_ID.fullmatch(key) for key in ids)):
+            return _error("Read evidence requires short E IDs")
+        if fields is not None and (
+            not isinstance(fields, list) or not fields or not all(isinstance(field, str) for field in fields)
+        ):
+            return _error("Evidence fields must be a list of exact paths")
+        paths = {field: _exact_path(field) for field in fields or ()}
+        if any(not path for path in paths.values()):
+            return _error("Invalid evidence field path")
+        records = self._capture.records(self._owner)
+        if not records.keys() >= set(ids):
+            return _error("Requested evidence is unavailable to this agent")
+        if "offset" in kwargs and (
+            type(offset) is not int or offset < 0 or paths or len(ids) != 1
+            or not isinstance(records[ids[0]].value, str) or offset >= len(records[ids[0]].value)
+        ):
+            return _error("The offset must address a single text record")
+        entries = {}
+        presented = {}
+        for key in dict.fromkeys(ids):
+            record = records[key]
+            if not paths:
+                entries[key] = record.value
+                presented[key] = {()}
+                continue
+            selected = {}
+            for name, path in paths.items():
+                found = _selected_field(_record_value(record), path)
+                if found is not _ABSENT:
+                    selected[name] = found
+            entries[key] = selected
+            presented[key] = {paths[field] for field in selected}
+        result = _encode_read(entries)
+        if offset or len(result) > TOOL_RESULT_LIMIT:
+            if len(entries) != 1 or paths or not isinstance(entries[ids[0]], str):
+                return _error("Evidence read is too large; request fewer IDs or narrower field paths")
+            key = ids[0]
+            result = _page_text(key, entries[key], offset)
+            presented[key] = {("value", offset)}
+        with self._capture.lock:
+            self._capture._deliver(self._owner, result, presented)
+        return result
+
+
+def _encode_read(entries: dict, **extra) -> str:
+    return json.dumps({"status": "ok", "evidence": entries, **extra}, ensure_ascii=False,
+                      separators=(",", ":"), default=_json_value)
+
+
+def _page_text(key: str, text: str, offset: int) -> str:
+    low, high = offset + 1, min(len(text), offset + TOOL_RESULT_LIMIT)
+    while low < high:
+        end = (low + high + 1) // 2
+        if len(_encode_read({key: text[offset:end]}, next_offset=end)) <= TOOL_RESULT_LIMIT:
+            low = end
+        else:
+            high = end - 1
+    return _encode_read({key: text[offset:low]}, next_offset=low if low < len(text) else None)
 
 
 class _CaptureTool(_WorkspaceTool):

@@ -77,4 +77,8 @@ class ComputeTool(_CaptureTool):
         if computation is None:
             return self._record(args, result)
         short_id = self._capture.computation(self._owner, self.name, computation, snapshot_id)
-        return json.dumps({_MARKER: short_id, **json.loads(result)}, ensure_ascii=False, separators=(",", ":"))
+        data = json.loads(result)
+        payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        with self._capture.lock:
+            self._capture._deliver(self._owner, f"[{short_id}]\n{payload}", {short_id: {()}})
+        return json.dumps({_MARKER: short_id, **data}, ensure_ascii=False, separators=(",", ":"))

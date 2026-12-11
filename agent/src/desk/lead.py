@@ -19,7 +19,7 @@ import yaml
 
 from src.agent.runtime import AgentRuntime
 from src.agent.tools import BaseTool
-from src.config.accessor import get_env_config
+from src.config.accessor import get_env_config, get_env_value
 from src.product.identity.ledger import agent_authored_request
 from src.product.resources.memory import WorkspaceMemory
 from src.product.tool_policy import ToolPolicy
@@ -35,7 +35,9 @@ from src.tools.spawn_agent_tool import child_exclusion
 
 from .contracts import Allocation, EvidenceKind, EvidenceRecord, RoleCard, RoleMode
 from .definitions import _effective, _find_mode, load_role_card
-from .evidence_capture import EvidenceCapture, FrozenReplay, _CaptureTool, capture_registry
+from .evidence_capture import (
+    EvidenceCapture, FrozenReplay, _CaptureTool, _ReadEvidenceTool, capture_registry, evidence_catalog,
+)
 from .lead_budget import DeskModel, RunAccounting, RunBudget
 from .lead_compute import ComputeTool
 from .ledger import FileEvidenceLedger, _atomic_write_json, _json_value
@@ -61,6 +63,22 @@ _EVIDENCE_GUIDE = (
     "Use one line per value, e.g. '- position: 5 % NAV', '- target: 100 USD', "
     "'- stop: 90 USD', '- score: 7 /10', or '- probability: 40 %'."
 )
+_READ_GUIDE = (
+    "Catalog entries are references. Use read_evidence(ids=[...], fields=[...]) to retrieve the underlying "
+    "records before citing numeric values. Omit fields to read a delegate's answer. "
+    "Cite original research or computation IDs for factual claims."
+)
+
+
+def _configured_tokens(key: str, default: int | None) -> int | None:
+    raw = get_env_value(key)
+    try:
+        value = int(raw) if raw else default
+    except ValueError:
+        raise ValueError(f"Invalid Desk token setting: {key}") from None
+    if value is not None and (type(value) is not int or value <= 0):
+        raise ValueError(f"Invalid Desk token setting: {key}")
+    return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,9 +178,13 @@ def start_desk_run(
         raise ValueError("Playbook step IDs must be non-empty and unique")
     config = yaml.safe_load(_CONFIG.read_text(encoding="utf-8"))
     ceiling = config["actual_token_limits"]["frozen" if frozen is not None else "live"]
+    if frozen is None:
+        ceiling = _configured_tokens("VIBE_TRADING_DESK_LIVE_TOKEN_LIMIT", ceiling)
     if type(ceiling) is not int or ceiling <= 0:
         raise ValueError("Invalid Desk actual token ceiling")
-    account = RunAccounting(budget, ceiling)
+    child_tokens = _configured_tokens("VIBE_TRADING_DESK_CHILD_REQUEST_TOKENS", None)
+    report_tokens = _configured_tokens("VIBE_TRADING_DESK_REPORT_RESERVE_TOKENS", None)
+    account = RunAccounting(budget, ceiling, child_request_tokens=child_tokens, report_tokens=report_tokens)
     store = _store()
     run = SwarmRun(
         id=uuid4().hex, created_at=_now(), preset_name=playbook.definition_id,
@@ -400,8 +422,11 @@ class _LeadRun:
             "Run compatible steps in one batch. Follow the required checklist "
             "and use the recommended order when useful. Steps with the same blind_group must be "
             "submitted together with blind=true. Follow the returned task statuses. "
+            "Use the catalogs to dispatch the next required steps before collecting more data yourself, "
+            "even when earlier answers are partial. Forward only relevant E IDs. "
+            "Read long answers one ID per read_evidence call, batching independent calls in the same turn. "
             "Avoid excessive repeated lookups. Put missing evidence in an Evidence gaps (zh-CN: 证据缺口) section. "
-            "Do not confuse delegate summaries or file contents with independent data.\n\n"
+            f"Read delegate answers and selected evidence via their catalog IDs. {_READ_GUIDE}\n\n"
             f"As of: {self.cutoff.isoformat() if self.cutoff else 'live'}.\n{_EVIDENCE_GUIDE}\n\n"
             f"Playbook:\n{json.dumps(handoff, ensure_ascii=False)}"
         )
@@ -417,6 +442,7 @@ class _LeadRun:
             self.registry.policy, self.snapshot, self.account, owner, limit, output, stop,
             lambda usage: self._record_usage(owner, usage),
             evidence_label=lambda call_id: self.capture.evidence_id_for_call(owner, call_id),
+            present=lambda messages: self.capture.record_presentation(owner, messages),
             final_instructions=(
                 f"Write the final Markdown report in {self.playbook.language}, with sections "
                 f"{', '.join(self.playbook.report_sections)}. {_EVIDENCE_GUIDE} "
@@ -428,6 +454,8 @@ class _LeadRun:
             observations=set(_RESEARCH_MODULES), stopped=stop.is_set, tools_blocked=model.tools_blocked,
             read_root=self.directory if is_lead else None,
         )
+        if not registry.policy.denies("read_evidence"):
+            registry.register(_ReadEvidenceTool(owner, self.capture, lambda: stop.is_set() or model.tools_blocked()))
         skills = _effective(card, mode, "skills") if card else ()
         if skills and not registry.policy.denies("load_skill"):
             registry.register(_CaptureTool(
@@ -484,17 +512,22 @@ class _LeadRun:
         } if blind else evidence.keys()
         if not set(evidence_ids) <= (evidence.keys() & permitted):
             raise ValueError("Shared evidence is unavailable for this batch")
-        shared = {key: evidence[key].value for key in evidence_ids}
+        shared = {key: evidence[key] for key in dict.fromkeys(evidence_ids)}
         # Both the previous results and the shared evidence are snapshotted
         # before any child starts, so a fast peer cannot leak into an opening.
+        attempts = tuple(uuid4().hex for _ in steps)
+        if not self.account.reserve_batch(attempts):
+            raise ValueError("Desk research budget cannot reserve this batch; continue with a smaller batch or report the gap")
         max_workers = max(1, get_env_config().swarm.swarm_max_workers)
-        with ThreadPoolExecutor(max_workers=min(len(steps), max_workers), thread_name_prefix="desk-delegate") as workers:
-            futures = [workers.submit(self._child, step, blind, shared, previous, budgets[step.step_id])
-                       for step in steps]
-            return [future.result() for future in futures]
+        try:
+            with ThreadPoolExecutor(max_workers=min(len(steps), max_workers), thread_name_prefix="desk-delegate") as workers:
+                futures = [workers.submit(self._child, attempt, step, blind, shared, previous, budgets[step.step_id])
+                           for step, attempt in zip(steps, attempts)]
+                return [future.result() for future in futures]
+        finally:
+            self.account.release_batch(attempts)
 
-    def _child(self, step: PlaybookStep, blind: bool, shared: Mapping, previous: Mapping, budget: Allocation) -> dict:
-        attempt = uuid4().hex
+    def _child(self, attempt: str, step: PlaybookStep, blind: bool, shared: Mapping, previous: Mapping, budget: Allocation) -> dict:
         details = {"step_id": step.step_id, "role_id": step.role_id, "attempt_id": attempt, "blind": blind}
         self.emit("desk.step.started", {**details, "status": "running"}, task_id=step.step_id)
         content = ""
@@ -507,6 +540,7 @@ class _LeadRun:
             default = self.budget.profile.review if step.role_id == "builtin/independent_review" else self.budget.profile.role
             preferred = _limit(default, card.default_budget)
             limit = _limit(preferred, budget)
+            limit = _limit(limit, Allocation(tokens=self.account.child_soft_tokens))
             seconds = min(
                 limit.seconds if limit.seconds is not None else inf,
                 max(0, self.account.research_deadline - monotonic()),
@@ -517,16 +551,22 @@ class _LeadRun:
             stop = NodeStop(self.stop, seconds)
             work = self.directory / _WORKSPACES / attempt
             work.mkdir(parents=True)
-            self.capture.share(attempt, work, shared)
-            prior = {key: previous[key]["content"] for key in step.after if not blind and key in previous}
+            prior = {key: previous[key]["answer_id"] for key in step.after
+                     if not blind and key in previous and previous[key]["answer_id"]}
+            available = self.capture.records() if prior else {}
+            prior_records = {key: available[key] for key in prior.values()}
+            catalog = evidence_catalog(shared)
+            earlier = evidence_catalog(prior_records)
+            self.capture.share(attempt, work, {item["id"]: item for item in [*catalog, *earlier]})
             inputs = {
                 "objective": self.playbook.goal, "assignment": step.instruction,
                 "cutoff": self.cutoff.isoformat() if self.cutoff else None,
-                "shared_evidence": shared, **({"earlier_steps": prior} if prior else {}),
+                "shared_evidence": catalog,
+                **({"earlier_steps": earlier} if earlier else {}),
             }
             system = (
                 f"You are {card.name_en}. Write a concise self-contained answer in {self.playbook.language}. "
-                f"{_EVIDENCE_GUIDE}\n\n" + "\n".join(card.methods)
+                f"{_EVIDENCE_GUIDE} {_READ_GUIDE}\n\n" + "\n".join(card.methods)
             )
             result, model = self._agent(
                 attempt, work, _role_tools(card, mode) | {"read_file", "search_symbol"}, stop, limit,
@@ -542,15 +582,21 @@ class _LeadRun:
                 error = result.get("reason") or "Child did not deliver an answer"
         except Exception as exc:
             error = f"{type(exc).__name__}: {redact_text(exc)}"
+        evidence_ids = self.capture.ids(attempt)
+        answer = None
+        if content:
+            answer = self.capture.capture(
+                attempt, "delegate_reply", {"symbol": step.step_id}, redact_text(content),
+                observation=False, available_at=None,
+            )
         response = redact_payload({
-            **details, "status": status, "content": content, "reason": error, "evidence_ids": self.capture.ids(attempt),
+            **details, "status": status, "answer_id": answer, "reason": error, "evidence_ids": evidence_ids,
         }, sink=RESULT_SINK)
         with self.lock:
             current = self.attempts.get(step.step_id)
             if current is None or current["status"] != "complete" or status == "complete":
                 self.attempts[step.step_id] = response
-        self.emit("desk.step.finished", {key: value for key, value in response.items() if key != "content"},
-                  task_id=step.step_id)
+        self.emit("desk.step.finished", response, task_id=step.step_id)
         return response
 
     def finish(self, report: str | None, reason: str | None) -> None:
@@ -567,7 +613,9 @@ class _LeadRun:
                       for key, pair in self.config["report_labels"].items()}
             has_gaps = False
             try:
-                checked = verify_markdown(redact_text(report), self.capture.records())
+                checked = verify_markdown(
+                    redact_text(report), self.capture.records(), presented=self.capture.presentations.get("lead", {}),
+                )
                 checked_count = checked.unverified_count
                 has_gaps = checked.has_gaps
                 markdown = render_markdown(checked, labels=labels, chinese=chinese)
@@ -617,7 +665,7 @@ class _LeadRun:
 
 
 class _DelegateTool(BaseTool):
-    description = "Run a parallel batch of playbook steps in fresh child agents and return each result."
+    description = "Run a parallel batch of playbook steps and return statuses and evidence catalog references."
     is_readonly = False
     parameters = {
         "type": "object",
@@ -662,4 +710,10 @@ class _DelegateTool(BaseTool):
             results = self._run.delegate(ids, blind, evidence_ids, budgets)
         except (TypeError, ValueError) as exc:
             return json.dumps({"status": "error", "error": redact_text(exc)})
-        return json.dumps({"status": "ok", "results": results}, ensure_ascii=False, separators=(",", ":"))
+        records = self._run.capture.records()
+        keys = dict.fromkeys(
+            key for result in results for key in (result["answer_id"], *result["evidence_ids"]) if key in records
+        )
+        catalog = evidence_catalog({key: records[key] for key in keys})
+        return json.dumps({"status": "ok", "results": results, "evidence_catalog": catalog},
+                          ensure_ascii=False, separators=(",", ":"))

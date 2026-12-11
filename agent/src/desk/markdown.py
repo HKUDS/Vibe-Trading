@@ -190,7 +190,7 @@ def _eligible(record: EvidenceRecord) -> bool:
     )
 
 
-def _bindings(text, figure, candidates, marker, *, backtest):
+def _bindings(text, figure, candidates, marker, *, backtest, presented):
     before, after = _window(text, figure)
     count = bool(_COUNT.search(before) or _COUNT.search(after))
     claims_total = count and bool(_COUNT_TOTAL.search(before + after))
@@ -212,6 +212,10 @@ def _bindings(text, figure, candidates, marker, *, backtest):
         else:
             paths = _paths(root)
         for path, raw in paths:
+            if presented is not None and not any(
+                path[:len(prefix)] == prefix for prefix in presented.get(short_id, ())
+            ):
+                continue
             if _paragraph_figure_matches(
                 text, figure, record, root, path, count=count or (marker is not None and isinstance(raw, (list, tuple))),
                 claims_total=claims_total, field_units=_BACKTEST_UNITS if record.source == "backtest" else None,
@@ -220,7 +224,7 @@ def _bindings(text, figure, candidates, marker, *, backtest):
                 yield f"{short_id}:{'len(' + field + ')' if isinstance(raw, (list, tuple)) else field}"
 
 
-def _paragraph(markdown: str, evidence: Mapping[str, EvidenceRecord], *, port: str) -> MarkdownParagraph:
+def _paragraph(markdown: str, evidence: Mapping[str, EvidenceRecord], *, port: str, presented) -> MarkdownParagraph:
     inline = tuple(_FIELD.finditer(markdown))
     ids = tuple(dict.fromkeys(
         key for marker in _CITATION.finditer(markdown) for key in re.split(r",\s*", marker[1])
@@ -266,7 +270,7 @@ def _paragraph(markdown: str, evidence: Mapping[str, EvidenceRecord], *, port: s
                 }
             }
         try:
-            matches = iter(_bindings(masked, figure, candidates, field_ref, backtest=is_backtest))
+            matches = iter(_bindings(masked, figure, candidates, field_ref, backtest=is_backtest, presented=presented))
             reference = next(matches, None)
             if next(matches, None) is not None:
                 reference = None
@@ -308,12 +312,17 @@ def _proposals(lines: Sequence[str], evidence: Mapping[str, EvidenceRecord]) -> 
     return tuple(proposals), invalid
 
 
-def verify_markdown(text: str, evidence: Mapping[str, EvidenceRecord]) -> MarkdownOutput:
+def verify_markdown(
+    text: str, evidence: Mapping[str, EvidenceRecord], *,
+    presented: Mapping[str, set[tuple]] | None = None,
+) -> MarkdownOutput:
     """Verify the figures in a final report without changing its section order.
 
     Args:
         text: Markdown returned by the lead.
         evidence: Evidence available to the lead by short ID.
+        presented: Field paths delivered to the lead. An empty path denotes
+            the entire evidence value. Defaults to treating inputs as delivered.
 
     Returns:
         Checked paragraphs and type-checked proposed values.
@@ -322,6 +331,8 @@ def verify_markdown(text: str, evidence: Mapping[str, EvidenceRecord]) -> Markdo
     proposal_lines = []
     heading = ""
     in_gaps = has_gaps = False
+    if presented is not None:
+        evidence = {key: record for key, record in evidence.items() if presented.get(key)}
     for block, proposed in _blocks(text):
         if proposed:
             proposal_lines.extend(block.splitlines())
@@ -334,7 +345,7 @@ def verify_markdown(text: str, evidence: Mapping[str, EvidenceRecord]) -> Markdo
                 line.strip(" -*.。").casefold() not in _NO_GAPS
                 for line in block.splitlines() if line.strip()
             )
-        paragraphs.append(_paragraph(block, evidence, port=heading))
+        paragraphs.append(_paragraph(block, evidence, port=heading, presented=presented))
     proposals, invalid = _proposals(proposal_lines, evidence)
     return MarkdownOutput(tuple(paragraphs), proposals, invalid, has_gaps)
 

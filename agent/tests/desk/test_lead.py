@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from datetime import date, timedelta
 from functools import partial
 from threading import Barrier, Event
 from time import monotonic, sleep
@@ -115,12 +116,18 @@ def test_parallel_blind_batch_capture_ledger_verification_and_session_isolation(
         if system.startswith("You are the lead"):
             if result is None:
                 return _call("delegate", steps=["up", "down"], blind=True)
+            if not result.startswith("[E"):
+                values = json.loads(result)["evidence"]
+                key = next(key for key, value in values.items() if value == {"close": 42})
+                return _answer(f"## Findings\n\nThe source close was USD 42 [{key}].")
             tag, payload = result.split("\n", 1)
             assert tag.startswith("[E")
             results = json.loads(payload)["results"]
             assert {entry["status"] for entry in results} == {"complete"}
             assert results[0]["evidence_ids"] != results[1]["evidence_ids"]
-            return _answer(f"## Findings\n\nThe source close was USD 42 [{results[0]['evidence_ids'][0]}].")
+            assert "independent child finding" in payload
+            assert "close\":42" not in payload
+            return _call("read_evidence", ids=results[0]["evidence_ids"], fields=["close"])
         assert "delegate" not in names
         assert not names & {"spawn_agent", "run_swarm", "bash", "remember"}
         assert result is None or result.startswith("[E")
@@ -140,8 +147,9 @@ def test_parallel_blind_batch_capture_ledger_verification_and_session_isolation(
     assert view.unverified_count == 0
     assert "USD 42 = E" in view.report_markdown
     assert len(view.subtasks) == 2
-    assert len(view.evidence) == 3
-    assert view.usage["total_tokens"] == 120
+    assert sum(entry.source == "delegate_reply" for entry in view.evidence) == 2
+    assert len(view.evidence) == 5
+    assert view.usage["total_tokens"] == 140
     assert view.missing_steps == ()
     assert all("independent child finding" not in prompt for prompt in child_prompts)
     assert all(sum(f"Assignment: {name}" in prompt for name in ("up", "down")) == 1 for prompt in child_prompts)
@@ -191,7 +199,9 @@ def test_frozen_replay_uses_cutoff_and_never_calls_the_live_binding(sandbox, mon
                 return _answer("A point-in-time observation is unavailable.")
             assert result.startswith("[E1]\n")
             return _answer("Source close was USD 42 {E1:close}.")
-        assert {tool["function"]["name"] for tool in tools} <= {"delegate", "get_stock_news", "read_file"}
+        assert {tool["function"]["name"] for tool in tools} <= {
+            "delegate", "get_stock_news", "read_file", "read_evidence",
+        }
         return _call("get_stock_news")
 
     _provider(monkeypatch, script)
@@ -232,9 +242,11 @@ def test_delegation_budget_exhaustion_returns_partial_child_after_one_text_only_
             if value is None:
                 return _call("delegate", steps=["review"], step_budgets={"review": {"tokens": 100}})
             _, payload = value.split("\n", 1)
-            result = json.loads(payload)["results"][0]
+            batch = json.loads(payload)
+            result = batch["results"][0]
             assert result["status"] == "partial"
-            assert result["content"] == "Partial review."
+            assert next(item["summary"] for item in batch["evidence_catalog"]
+                        if item["id"] == result["answer_id"]) == "Partial review."
             assert "soft budget exhausted" in result["reason"]
             return _answer("The review has gaps.")
         child_calls.append(tools)
@@ -281,6 +293,68 @@ def test_run_guard_charges_all_settlements_and_fails_closed_on_unknown_usage():
     account.end_request()
     account.close()
     assert account.usage()["total_tokens"] == 6_500
+
+
+def test_child_reservations_admit_batch_atomically_and_hold_inflight_capacity():
+    profile = replace(DEFAULT_BUDGET_PROFILE, report_reserve=Allocation(tokens=50))
+    account = RunAccounting(lead.RunBudget(profile), ceiling=250, child_request_tokens=80)
+    assert not account.reserve_batch(("a", "b", "c"))
+    assert account.reserve_batch(("a", "b"))
+    assert not account.reserve_batch(("c",))
+    assert account.begin_request(owner="a", report=False)
+    assert account.begin_request(owner="b", report=False)
+    assert not account.begin_request(owner="b", report=False)
+    account.settle("a", _reply_usage(_answer(""), 70).usage_metadata)
+    account.end_request()
+    # The first receipt left 130 research tokens. The still-running peer
+    # holds 80, so another request can't start with the remaining 50.
+    assert not account.begin_request(owner="a", report=False)
+    account.settle("b", _reply_usage(_answer(""), 25).usage_metadata)
+    account.end_request()
+    assert account.begin_request(owner="a", report=False)
+    account.settle("a", _reply_usage(_answer(""), 80).usage_metadata)
+    account.end_request()
+    account.release_batch(("a", "b"))
+    assert account.spent() == (175, 3)
+    assert not account.reserve_batch(("c",))
+    assert account.begin_request(report=True)
+    account.end_request()
+    account.close()
+
+
+def test_read_evidence_shares_only_granted_references_and_records_delivered_fields(tmp_path):
+    from src.desk.evidence_capture import EvidenceCapture, _ReadEvidenceTool, evidence_catalog
+
+    grants = {"lead": True}
+    capture = EvidenceCapture(lead._ledger(tmp_path, None, grants), grants)
+    body = json.dumps({"close": 42, "series": [11, 22], "text": "never in catalog " * 800})
+    public = capture.capture("lead", "get_market_data", {"codes": ["NVDA.US"]}, body,
+                             observation=True, available_at=None)
+    sealed = capture.capture("peer", "delegate_reply", {"symbol": "opener"}, "sealed " * 2_000,
+                             observation=False, available_at=None)
+    catalog = evidence_catalog({public: capture.records()[public]})
+    assert set(catalog[0]) == {"id", "tool", "subject", "time", "summary"}
+    assert catalog[0]["subject"] == "NVDA.US"
+    assert len(catalog[0]["summary"]) <= 160
+    assert "\n" not in catalog[0]["summary"] and "never in catalog" not in str(catalog)
+    capture.share("child", tmp_path / "child", {public: catalog[0]})
+    read = _ReadEvidenceTool("child", capture, lambda: False)
+    assert json.loads(read.execute(ids=[public, sealed]))["status"] == "error"
+    assert json.loads(read.execute(ids=[public]))["status"] == "error"
+    result = read.execute(ids=[public], fields=["series[1]", "missing"])
+    assert json.loads(result)["evidence"] == {public: {"series[1]": 22}}
+    assert not capture.presentations
+    capture.record_presentation("child", [{"role": "tool", "content": '{"_result_file":"ref"}'}])
+    assert capture.presentations["child"] == {}
+    capture.record_presentation("child", [{"role": "tool", "content": result}])
+    assert capture.presentations["child"] == {public: {("series", 1)}}
+
+    lead_read = _ReadEvidenceTool("lead", capture, lambda: False)
+    page = json.loads(lead_read.execute(ids=[sealed]))
+    assert page["next_offset"] > 0
+    tail = json.loads(lead_read.execute(ids=[sealed], offset=page["next_offset"]))
+    assert tail["next_offset"] is None
+    assert page["evidence"][sealed] + tail["evidence"][sealed] == "sealed " * 2_000
 
 
 def test_long_input_reaches_provider_under_actual_budget(sandbox, monkeypatch):
@@ -510,7 +584,8 @@ def test_blind_child_cannot_read_peers_or_share_prior_summary(sandbox, monkeypat
     view = _await_finish(sandbox, run_id)
     assert view.status == "complete", view
     assert len(view.subtasks) == 2
-    assert len(view.evidence) == 1 and view.evidence[0].source == "delegate"
+    assert {row.source for row in view.evidence} == {"delegate", "delegate_reply"}
+    assert len(view.evidence) == 3
 
 
 def test_role_compute_runs_quantlib_and_binds_verified_receipt(sandbox, monkeypatch):
@@ -528,8 +603,11 @@ def test_role_compute_runs_quantlib_and_binds_verified_receipt(sandbox, monkeypa
         if messages[0]["content"].startswith("You are the lead"):
             if result is None:
                 return _call("delegate", steps=["risk"])
+            if not result.startswith("[E"):
+                key, = json.loads(result)["evidence"]
+                return _answer(f"Historical VaR is 0.02 {{{key}:quantlib_call}}.")
             nested = json.loads(result.split("\n", 1)[1])["results"][0]
-            return _answer(f"Historical VaR is 0.02 {{{nested['evidence_ids'][0]}:quantlib_call}}.")
+            return _call("read_evidence", ids=nested["evidence_ids"], fields=["quantlib_call"])
         if result is None:
             return _call("quantlib_call", action="call", module="risk", function="historical_var",
                          kwargs={"returns": [-0.02, 0.01, 0.03]})
@@ -580,21 +658,35 @@ def test_provider_wire_receipt_is_authoritative_over_sdk_counters(receipt_ok):
 
 def test_role_backtest_reuses_frozen_inputs_and_returns_an_auditable_metric(sandbox, monkeypatch):
     from src.config.accessor import get_env_config
-    from src.desk.ledger import _json_value
     from src.product.tool_policy import ToolPolicy
     from src.tools.backtest_tool import BacktestTool
     from src.tools.write_file_tool import WriteFileTool
 
-    from .test_compute import CONFIG, STRATEGY, _frozen
+    symbol = "1000PEPE-USDT-PERP"
+    config = {
+        "source": "local", "codes": [symbol], "start_date": "2026-01-01", "end_date": "2026-02-09",
+        "initial_cash": 10000,
+    }
+    strategy = """import pandas as pd
+
+class SignalEngine:
+    def generate(self, data_map):
+        return {
+            symbol: pd.Series([1 if i % 10 < 5 else -1 for i in range(len(frame))], index=frame.index)
+            for symbol, frame in data_map.items()
+        }
+"""
+    bars = [
+        {"trade_date": (date(2026, 1, 1) + timedelta(days=i)).isoformat(), "open": 100 + i,
+         "high": 102 + i, "low": 99 + i, "close": 101 + i, "volume": 100000}
+        for i in range(40)
+    ]
 
     class Bars(BaseTool):
         name = "get_market_data"
 
         def execute(self, **kwargs):
-            from types import SimpleNamespace
-
-            record, = _frozen(SimpleNamespace(need_id="quant.price_panel"))
-            return json.dumps(record.value, default=_json_value)
+            return json.dumps({symbol: bars})
 
     policy = ToolPolicy.from_config(get_env_config())
     registry = ToolRegistry(policy=policy)
@@ -607,8 +699,17 @@ def test_role_backtest_reuses_frozen_inputs_and_returns_an_auditable_metric(sand
         if messages[0]["content"].startswith("You are the lead"):
             if result is None:
                 return _call("delegate", steps=["backtest"])
+            if not result.startswith("[E"):
+                data = json.loads(result)["evidence"]
+                if "Backtest trade count" in str(data):
+                    return LLMResponse(tool_calls=[ToolCallRequest("read_metric", "read_evidence", {
+                        "ids": [delegate["metric_id"]], "fields": ["trade_count"],
+                    })], usage_metadata=_USAGE)
+                assert delegate["metric_id"] in data
+                return _answer(delegate["answer"])
             nested = json.loads(result.split("\n", 1)[1])["results"][0]
-            return _answer(nested["content"])
+            delegate["metric_id"] = nested["evidence_ids"][-1]
+            return _call("read_evidence", ids=[nested["answer_id"]])
         turn = sum(message["role"] == "tool" for message in messages)
         if turn == 0:
             return _call("get_market_data")
@@ -617,20 +718,23 @@ def test_role_backtest_reuses_frozen_inputs_and_returns_an_auditable_metric(sand
         if turn == 1:
             return LLMResponse(
                 tool_calls=[ToolCallRequest("config", "write_file", {
-                    "path": "config.json", "content": json.dumps(CONFIG),
+                    "path": "config.json", "content": json.dumps(config),
                 })], usage_metadata=_USAGE,
             )
         if turn == 2:
             return LLMResponse(
                 tool_calls=[ToolCallRequest("strategy", "write_file", {
-                    "path": "code/signal_engine.py", "content": STRATEGY,
+                    "path": "code/signal_engine.py", "content": strategy,
                 })], usage_metadata=_USAGE,
             )
         if turn == 3:
             return _call("backtest", evidence_ids=["E1"])
         count = json.loads(payload)["metrics"]["trade_count"]
-        return _answer(f"Backtest trade count was {count} {{{marker.strip('[]')}:trade_count}}.")
+        assert count == 8
+        delegate["answer"] = f"Backtest trade count was {count} {{{marker.strip('[]')}:trade_count}}."
+        return _answer(delegate["answer"])
 
+    delegate = {}
     _provider(monkeypatch, script)
     step = PlaybookStep("backtest", "builtin/strategy_backtest", "Backtest this fixture.", None, None, True, ())
     run_id = lead.start_desk_run(_playbook(step), as_of=None, budget=lead.RunBudget())

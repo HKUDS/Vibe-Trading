@@ -46,6 +46,14 @@ def test_only_a_unique_same_paragraph_match_verifies(text, expected):
     assert (" = E1 field close" in render_markdown(result, labels=_LABELS, chinese=False)) == (expected is not None)
 
 
+@pytest.mark.parametrize("paths, expected", [({}, 2), ({"E1": {("close",)}}, 1), ({"E1": {()}}, 0)])
+def test_catalog_and_other_unread_fields_cannot_verify_numeric_claims(paths, expected):
+    record = _row("E1", {"close": 42, "high": 45})
+    text = "Close was USD 42 {E1:close}.\n\nHigh was USD 45 {E1:high}."
+    checked = verify_markdown(text, {"E1": record}, presented=paths)
+    assert sum(not figure.reference for paragraph in checked.paragraphs for figure in paragraph.figures) == expected
+
+
 @pytest.mark.parametrize(
     "line, complete, result",
     [
