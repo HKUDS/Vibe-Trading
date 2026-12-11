@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import re
 import subprocess
@@ -10,12 +11,13 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from src.agent.tools import ToolRegistry
 from src.config.accessor import get_env_config
-from src.desk.compute import _execute
+from src.desk.compute import _execute, _freeze_observations
 from src.desk.contracts import Allocation, ArtifactRef, EvidenceKind, EvidenceProjection, EvidenceRecord
 from src.desk.definitions import load_definition
 from src.desk.ledger import FileEvidenceLedger, evidence_content_hash
@@ -79,10 +81,41 @@ def _frozen(need, *_):
     return (replace(record, content_hash=evidence_content_hash(record)),)
 
 
+def _price_page(record, offset, **overrides):
+    from evals.desk_ab.pack import _price_slice
+
+    rows = [{**row, "available_at": AS_OF.isoformat()} for row in record.value[SYMBOL]]
+    book = {SYMBOL: {"1D": {
+        "start_date": CONFIG["start_date"], "end_date": CONFIG["end_date"],
+        "provenance": {"source": "fixture"}, "rows": rows,
+    }}}
+    args = {"codes": [SYMBOL], "start_date": CONFIG["start_date"], "end_date": CONFIG["end_date"],
+            "max_rows": 20, "offset": offset, **overrides}
+    return _price_slice(book, args)
+
+
+def _page_record(record, page, evidence_id):
+    row = replace(record, value=page, evidence_id=evidence_id)
+    return replace(row, content_hash=evidence_content_hash(row))
+
+
+def _frozen_paged(need, *_):
+    records = _frozen(need)
+    if need.need_id != "quant.price_panel":
+        return records
+    record, = records
+    # Evidence IDs sort in the opposite order from offsets.
+    return (
+        _page_record(record, _price_page(record, 20), "earlier-id"),
+        _page_record(record, _price_page(record, 0), record.evidence_id),
+    )
+
+
 class _ResearchScript:
-    def __init__(self, *, backtest=True, forged=False):
+    def __init__(self, *, backtest=True, forged=False, parents=("quant.price_panel",)):
         self.backtest = backtest
         self.forged = forged
+        self.parents = parents
         self.evidence_id = None
 
     def estimate(self, request):
@@ -97,7 +130,7 @@ class _ResearchScript:
                 for path, content in (("config.json", json.dumps(CONFIG)), ("code/signal_engine.py", STRATEGY)):
                     result = json.loads(request.execute_tool("write_file", {"path": path, "content": content}))
                     assert result["status"] == "ok", result
-                result = json.loads(request.execute_tool("backtest", {"evidence_ids": ["quant.price_panel"]}))
+                result = json.loads(request.execute_tool("backtest", {"evidence_ids": list(self.parents)}))
                 assert result["status"] == "ok", result
                 assert result["metrics"]["trade_count"] > 0
                 self.evidence_id = result["evidence_id"]
@@ -123,18 +156,25 @@ class _ResearchScript:
         return ModelResponse(used=self.estimate(request), outputs={"report_md": text})
 
 
-def _run_research(isolated, registry, script):
+def _run_research(isolated, registry, script, initial_fetch=_frozen):
     definition = replace(load_definition("builtin/research"), as_of=AS_OF)
     return run_desk(
         definition, variables=VARIABLES, store=isolated, registry=registry,
-        initial_fetch=_frozen, refetch_fetch=lambda *_: (), model_client=script,
+        initial_fetch=initial_fetch, refetch_fetch=lambda *_: (), model_client=script,
     )
 
 
-def test_research_replay_produces_real_backtest_receipt_and_named_files(isolated, compute_registry):
+@pytest.mark.parametrize(("fetch", "parents", "used_parents"), [
+    (_frozen, ("quant.price_panel",), {"quant.price_panel"}),
+    (_frozen_paged, ("quant.price_panel",), {"earlier-id", "quant.price_panel"}),
+    (_frozen_paged, (), {"earlier-id", "quant.price_panel"}),
+], ids=["legacy", "query-anchor", "implicit-pages"])
+def test_research_replay_produces_real_backtest_receipt_and_named_files(
+    isolated, compute_registry, fetch, parents, used_parents,
+):
     """Run the existing process and frozen-data loader through a real Desk node."""
-    script = _ResearchScript()
-    run = _run_research(isolated, compute_registry, script)
+    script = _ResearchScript(parents=parents)
+    run = _run_research(isolated, compute_registry, script, fetch)
     assert run.status is RunStatus.completed, run.final_report
     body, footer = run.final_report.split("\n## Evidence\n")
     note = re.search(rf"(?m)^- (\[\d+]) .+ · `{re.escape(script.evidence_id)}`$", footer)
@@ -149,20 +189,88 @@ def test_research_replay_produces_real_backtest_receipt_and_named_files(isolated
     projection = ledger.project(ledger.get_snapshot().snapshot_id, node_id="editor")
     record = next(row for row in projection.records if row.evidence_id == script.evidence_id)
     assert record.kind is EvidenceKind.COMPUTATION and record.value == metrics
-    assert record.parent_evidence_ids == {"quant.price_panel"} and record.available_at == record.retrieved_at
+    assert record.parent_evidence_ids == used_parents and record.available_at == record.retrieved_at
     assert record.retrieved_at <= AS_OF
     receipt_path = root / record.execution_receipt.locator
     assert sha256(receipt_path.read_bytes()).hexdigest() == record.execution_receipt.content_hash
     receipt = json.loads(receipt_path.read_text())
     assert receipt["tool"] == "backtest"
+    assert receipt["evidence"]["parents"] == sorted(used_parents)
     assert receipt["status"] == "ok" and receipt["exit_code"] == 0
     assert datetime.fromisoformat(receipt["finished_at"]) >= datetime.fromisoformat(receipt["started_at"]) > AS_OF
     arguments = json.dumps({"run_dir": str(compute)}, separators=(",", ":")).encode()
     assert receipt["arguments_hash"] == sha256(arguments).hexdigest()
     assert receipt["outputs"]["metrics.json"] == sha256((compute / "metrics.json").read_bytes()).hexdigest()
-    assert any(name.endswith("frame-0.csv") for name in receipt["inputs"])
+    frame, = (name for name in receipt["inputs"] if name.endswith("frame-0.csv"))
+    with (receipt_path.parent / frame).open() as handle:
+        assert [row["trade_date"] for row in csv.DictReader(handle)] == [
+            (date(2026, 1, 1) + timedelta(days=i)).isoformat() for i in range(40)
+        ]
     for name, digest in (receipt["inputs"] | receipt["outputs"]).items():
         assert sha256((receipt_path.parent / name).read_bytes()).hexdigest() == digest
+
+
+@pytest.mark.parametrize(("defect", "message"), [
+    ("gap", "Incomplete frozen market page coverage"),
+    ("different query", "Incomplete frozen market page coverage"),
+    ("overlap", "Conflicting overlap in frozen market pages"),
+    ("duplicate time", "frozen market bars at the same timestamp"),
+    ("unbound", "lack a bound query"),
+    ("wrong interval", "No complete frozen market observation"),
+    ("future", "availability is outside the evidence cutoff"),
+    ("short window", "No complete frozen market observation"),
+])
+def test_frozen_compute_refuses_incompatible_pages(tmp_path, defect, message):
+    record, = _frozen(SimpleNamespace(need_id="quant.price_panel"))
+    pages = [_price_page(record, 0), _price_page(record, 20)]
+    if defect == "gap":
+        pages[1] = _price_page(record, 21)
+    elif defect == "different query":
+        pages[1] = _price_page(record, 20, source="fixture")
+    elif defect == "overlap":
+        pages[1] = _price_page(record, 19)
+        pages[1][SYMBOL][0]["close"] += 1
+        pages.append(_price_page(record, 39))
+    elif defect == "duplicate time":
+        pages[1][SYMBOL][0]["trade_date"] = pages[0][SYMBOL][-1]["trade_date"]
+    elif defect == "unbound":
+        pages[0].pop("_query")
+    elif defect == "wrong interval":
+        for page in pages:
+            page["_query"]["interval"] = "1H"
+    elif defect == "future":
+        pages[1][SYMBOL][-1]["available_at"] = (AS_OF + timedelta(seconds=1)).isoformat()
+    elif defect == "short window":
+        pages = [_price_page(record, offset, end_date="2026-02-08") for offset in (0, 20)]
+    records = tuple(_page_record(record, page, f"page:{i}") for i, page in enumerate(pages))
+    with pytest.raises(ValueError, match=message):
+        _freeze_observations(tmp_path, CONFIG, records, AS_OF, {}, frozenset({"page:0"}))
+
+
+def test_frozen_compute_accepts_identical_overlap_in_a_multi_symbol_query(tmp_path):
+    from evals.desk_ab.pack import _price_slice
+
+    record, = _frozen(SimpleNamespace(need_id="quant.price_panel"))
+    other = "BTC-USDT-PERP"
+    codes = [SYMBOL, other]
+    book = {}
+    for symbol, count in zip(codes, (2, 1)):
+        bars = [{**row, "available_at": AS_OF.isoformat()} for row in record.value[SYMBOL][:count]]
+        book[symbol] = {"1D": {
+            "start_date": "2026-01-01", "end_date": "2026-01-02", "provenance": {"source": "fixture"}, "rows": bars,
+        }}
+    config = {**CONFIG, "codes": codes, "end_date": "2026-01-02"}
+    args = {key: config[key] for key in ("codes", "start_date", "end_date")}
+    records = [
+        _page_record(record, _price_slice(book, {**args, "max_rows": 2, "offset": offset}), f"page:{offset}")
+        for offset in (1, 0)
+    ]
+    manifest, parents = _freeze_observations(tmp_path, config, records, AS_OF, {})
+    assert parents == {"page:0", "page:1"}
+    for symbol, expected in zip(codes, (["2026-01-01", "2026-01-02"], ["2026-01-01"])):
+        entry = json.loads(manifest.read_text())["frames"][symbol]
+        with (manifest.parent / entry["path"]).open() as handle:
+            assert [row["trade_date"] for row in csv.DictReader(handle)] == expected
 
 
 def test_report_rejects_backtest_with_only_observation_citation(isolated, compute_registry):

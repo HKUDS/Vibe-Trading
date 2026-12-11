@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -78,28 +79,116 @@ _REPLACE_BACKOFF = (0.025, 0.05, 0.1, 0.2, 0.4)  # seconds; len == attempts - 1
 CANCEL_REQUESTED_FILENAME = "cancel.request"
 _RUN_STATE_LOCK_FILENAME = ".run-state.lock"
 _ACTIVE_RUN_STATUSES = (RunStatus.pending, RunStatus.running)
+_USAGE_TOTALS = ("total_input_tokens", "total_output_tokens", "cache_read_tokens", "cache_creation_tokens")
+
+
+class _RunStateLockError(ValueError):
+    """Report lock refusal through the existing cancellation error interface."""
+
+
+def _check_windows_lock_attributes(attributes: int, *, directory: bool) -> None:
+    if (
+        attributes & (stat.FILE_ATTRIBUTE_REPARSE_POINT | stat.FILE_ATTRIBUTE_DEVICE)
+        or bool(attributes & stat.FILE_ATTRIBUTE_DIRECTORY) != directory
+    ):
+        raise OSError("Invalid run state lock path")
+
+
+@contextmanager
+def _open_windows_run_lock(run_dir: Path) -> Iterator[int]:
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create_file = kernel.CreateFileW
+    create_file.argtypes = (
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    )
+    create_file.restype = wintypes.HANDLE
+    get_info = kernel.GetFileInformationByHandleEx
+    get_info.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD)
+    get_info.restype = wintypes.BOOL
+    close_handle = kernel.CloseHandle
+    close_handle.argtypes = (wintypes.HANDLE,)
+    close_handle.restype = wintypes.BOOL
+
+    open_reparse_point = 0x00200000
+    backup_semantics = 0x02000000
+    share_read_write = 0x3  # Omit FILE_SHARE_DELETE to pin the directory and the lock.
+    def open_checked(path: Path, cleanup: ExitStack, *, directory: bool) -> int:
+        access = 0x80 if directory else 0xC0000000  # FILE_READ_ATTRIBUTES or GENERIC_READ | GENERIC_WRITE
+        disposition = 3 if directory else 4  # OPEN_EXISTING or OPEN_ALWAYS
+        handle = create_file(
+            str(path), access, share_read_write, None, disposition,
+            open_reparse_point | (backup_semantics if directory else 0), None,
+        )
+        if handle == wintypes.HANDLE(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        cleanup.callback(close_handle, handle)
+        info = (wintypes.DWORD * 2)()  # FILE_ATTRIBUTE_TAG_INFO
+        if not get_info(handle, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        _check_windows_lock_attributes(info[0], directory=directory)
+        return handle
+
+    with ExitStack() as directory_cleanup, ExitStack() as file_cleanup:
+        open_checked(run_dir, directory_cleanup, directory=True)
+        handle = open_checked(run_dir / _RUN_STATE_LOCK_FILENAME, file_cleanup, directory=False)
+        fd = msvcrt.open_osfhandle(handle, os.O_RDWR | os.O_BINARY)
+        file_cleanup.pop_all()  # The CRT descriptor now owns the file handle.
+        try:
+            yield fd
+        finally:
+            os.close(fd)
+
+
+@contextmanager
+def _open_posix_run_lock(run_dir: Path) -> Iterator[int]:
+    dir_fd = os.open(run_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+        try:
+            fd = os.open(_RUN_STATE_LOCK_FILENAME, flags, dir_fd=dir_fd)
+        except FileNotFoundError:
+            # With concurrent first opens, macOS can return ENOENT for a
+            # nonexclusive O_CREAT | O_NOFOLLOW. Elect one creator explicitly.
+            try:
+                fd = os.open(_RUN_STATE_LOCK_FILENAME, flags | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=dir_fd)
+            except FileExistsError:
+                fd = os.open(_RUN_STATE_LOCK_FILENAME, flags, dir_fd=dir_fd)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise OSError("Invalid run state lock file")
+            yield fd
+        finally:
+            os.close(fd)
+    finally:
+        os.close(dir_fd)
 
 
 @contextmanager
 def _lock_run_state(run_dir: Path) -> Iterator[None]:
     """Hold an exclusive lock on a stable file beside run.json."""
-    with (run_dir / _RUN_STATE_LOCK_FILENAME).open("a+b") as handle:
-        if os.name == "nt":
-            import msvcrt
-
-            # Windows can lock a range beyond EOF, so no sentinel is needed.
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    with ExitStack() as stack:
         try:
-            yield
-        finally:
             if os.name == "nt":
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                import msvcrt
+
+                fd = stack.enter_context(_open_windows_run_lock(run_dir))
+                # Windows can lock byte zero beyond EOF, so no sentinel is needed.
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+
+                fd = stack.enter_context(_open_posix_run_lock(run_dir))
+                fcntl.flock(fd, fcntl.LOCK_EX)
+        except FileNotFoundError:
+            raise
+        except OSError:
+            raise _RunStateLockError("Could not acquire swarm run state lock") from None
+        yield
 
 
 def _is_transient_windows_error(exc: OSError) -> bool:
@@ -217,13 +306,21 @@ class SwarmStore:
             True if a regular cancellation request file was created or already exists. False if the
             run is absent, terminal, symlinked, or the request cannot be recorded because its
             directory disappeared.
+
+        Raises:
+            ValueError: If the run ID, run record, or state lock is invalid, or locking fails.
         """
         run_dir = self.run_dir(run_id)
         # Keep rejected requests read-only, including classic archives whose
         # terminal status is projected from tasks while run.json is still active.
-        if run_dir.is_symlink() or not self._can_request_cancel(run_id):
-            return False
         try:
+            info = run_dir.lstat()
+            if (
+                not stat.S_ISDIR(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or not self._can_request_cancel(run_id)
+            ):
+                return False
             with _lock_run_state(run_dir):
                 if not self._can_request_cancel(run_id):
                     return False
@@ -245,30 +342,52 @@ class SwarmStore:
         return run.kind == "desk" or self.reconcile_run(run, write=False).status in _ACTIVE_RUN_STATUSES
 
     def update_run(self, run: SwarmRun) -> None:
-        """Atomically update run state, honoring an accepted cancellation at terminal commit.
+        """Atomically advance run state under the cancellation lock.
 
         Args:
             run: Updated run state to write. If cancellation wins, the successful
-                commit also updates this object's status and report flag.
+                commit also updates this object's status and report flag. An
+                existing terminal commit retains its status and report.
 
         Raises:
-            FileNotFoundError: If the run directory does not exist.
+            FileNotFoundError: If the run record or directory does not exist.
+            ValueError: If the state lock is invalid or cannot be acquired.
         """
         rd = self.run_dir(run.id)
-        if not rd.exists():
-            raise FileNotFoundError(f"Run directory not found: {rd.name}")
-        run_file = rd / "run.json"
-        if run.status in _ACTIVE_RUN_STATUSES:
-            self._atomic_write(run_file, run.model_dump_json(indent=2))
-            return
         with _lock_run_state(rd):
-            if run.status is not RunStatus.cancelled and self.cancel_requested(run.id):
-                cancelled = run.model_copy(update={"status": RunStatus.cancelled, "report_is_partial": True})
-                self._atomic_write(run_file, cancelled.model_dump_json(indent=2))
-                run.status = cancelled.status
-                run.report_is_partial = cancelled.report_is_partial
-            else:
-                self._atomic_write(run_file, run.model_dump_json(indent=2))
+            current = self.load_run(run.id)
+            if current is None:
+                raise FileNotFoundError(f"Run record not found: {rd.name}")
+            if current.status not in _ACTIVE_RUN_STATUSES:
+                if run.status is current.status and run.completed_at == current.completed_at:
+                    # Late accounting adds cumulative usage to this terminal commit.
+                    usage = {key: max(getattr(current, key), getattr(run, key)) for key in _USAGE_TOTALS}
+                    usage.update(
+                        provider=current.provider or run.provider, model=current.model or run.model,
+                        token_source="estimated" if run.token_source == "estimated" else current.token_source or run.token_source,
+                    )
+                    settled = current.model_copy(update=usage)
+                    if settled != current:
+                        self._atomic_write(rd / "run.json", settled.model_dump_json(indent=2))
+                    for key, value in usage.items():
+                        setattr(run, key, value)
+                run.status = current.status
+                run.completed_at = current.completed_at
+                run.report_is_partial = current.report_is_partial
+                run.final_report = current.final_report
+                return
+            if current.status is RunStatus.running and run.status is RunStatus.pending:
+                return
+            self._commit_run_locked(run, rd / "run.json")
+
+    def _commit_run_locked(self, run: SwarmRun, run_file: Path) -> None:
+        if run.status not in (*_ACTIVE_RUN_STATUSES, RunStatus.cancelled) and self.cancel_requested(run.id):
+            cancelled = run.model_copy(update={"status": RunStatus.cancelled, "report_is_partial": True})
+            self._atomic_write(run_file, cancelled.model_dump_json(indent=2))
+            run.status = cancelled.status
+            run.report_is_partial = cancelled.report_is_partial
+        else:
+            self._atomic_write(run_file, run.model_dump_json(indent=2))
 
     def cancel_requested(self, run_id: str) -> bool:
         """Check for a regular cancellation marker without following symlinks.
@@ -486,7 +605,7 @@ class SwarmStore:
         """
         projected, event = self.project_run(run)
         if write and event is not None:
-            self._persist_recovery(projected, event)
+            return self._persist_recovery(run)
         return projected
 
     def project_run(self, run: SwarmRun) -> tuple[SwarmRun, SwarmEvent | None]:
@@ -588,27 +707,40 @@ class SwarmStore:
         post = run.model_copy(update={"tasks": updated_tasks})
         return self._recover_terminal(post, now=now)
 
-    def _persist_recovery(self, run: SwarmRun, event: SwarmEvent) -> None:
+    def _persist_recovery(self, source: SwarmRun) -> SwarmRun:
         """Write a reconciled SwarmRun back to disk and append a recovery event."""
         from src.swarm.task_store import TaskStore
 
         try:
-            task_store = TaskStore(self.run_dir(run.id))
-            for task in run.tasks:
-                task_store.save_task(task)
-            self.update_run(run)
+            rd = self.run_dir(source.id)
+            with _lock_run_state(rd):
+                current = self.load_run(source.id)
+                if current is None:
+                    return source
+                # An intervening snapshot invalidates the recovery decision.
+                if current != source:
+                    return current
+                # Recheck task files and heartbeat activity under the lock.
+                run, event = self.project_run(current)
+                if event is None:
+                    return run
+                task_store = TaskStore(rd)
+                for task in run.tasks:
+                    task_store.save_task(task)
+                self._commit_run_locked(run, rd / "run.json")
         except Exception:  # pragma: no cover — best-effort sweep
             logger = __import__("logging").getLogger(__name__)
-            logger.warning("Failed to persist reconciliation for run %s", run.id, exc_info=True)
-            return
+            logger.warning("Failed to persist reconciliation for run %s", source.id, exc_info=True)
+            return source
 
         existing = self.read_events(run.id)
         if any(e.type == event.type for e in existing):
-            return
+            return run
         try:
             self.append_event(run.id, event)
         except Exception:  # pragma: no cover
             pass
+        return run
 
     def reap_stale_running_runs(self, *, exclude_run_id: str | None = None) -> list[str]:
         """Sweep stored running swarms and reconcile their status.

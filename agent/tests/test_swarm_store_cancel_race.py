@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import os
+import stat
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -109,3 +110,128 @@ def test_cancel_and_terminal_commit_share_the_state_lock(tmp_path, monkeypatch, 
     assert persisted.status is terminal.status is expected
     assert persisted.report_is_partial is terminal.report_is_partial is (expected is not RunStatus.completed)
     assert persisted.final_report == "already generated"
+
+
+def _running():
+    return SwarmRun(
+        id="race", preset_name="demo", kind="desk", status=RunStatus.running,
+        created_at=datetime.now(timezone.utc).isoformat(),
+    )
+
+
+@pytest.mark.skipif(os.name == "nt", reason="uses POSIX symlink and FIFO semantics")
+@pytest.mark.parametrize("lock_type", ["dangling-link", "fifo", "directory"])
+def test_invalid_lock_never_creates_a_marker_or_replaces_the_snapshot(tmp_path, lock_type):
+    store = SwarmStore(tmp_path)
+    run = _running()
+    run_dir = store.create_run(run)
+    path = run_dir / store_mod._RUN_STATE_LOCK_FILENAME
+    target = tmp_path / "outside"
+    if lock_type == "dangling-link":
+        path.symlink_to(target)
+    elif lock_type == "fifo":
+        os.mkfifo(path)
+    else:
+        path.mkdir()
+    before = (run_dir / "run.json").read_bytes()
+
+    with pytest.raises(ValueError, match="Could not acquire swarm run state lock"):
+        store.request_cancel(run.id)
+    with pytest.raises(ValueError, match="Could not acquire swarm run state lock"):
+        store.update_run(run.model_copy(update={"status": RunStatus.completed}))
+    assert not target.exists()
+    assert not (run_dir / store_mod.CANCEL_REQUESTED_FILENAME).exists()
+    assert (run_dir / "run.json").read_bytes() == before
+
+
+def test_windows_lock_attribute_check_rejects_reparse_points():
+    for directory in (True, False):
+        ordinary = stat.FILE_ATTRIBUTE_DIRECTORY if directory else stat.FILE_ATTRIBUTE_NORMAL
+        store_mod._check_windows_lock_attributes(ordinary, directory=directory)
+        with pytest.raises(OSError, match="Invalid run state lock path"):
+            store_mod._check_windows_lock_attributes(
+                ordinary | stat.FILE_ATTRIBUTE_REPARSE_POINT, directory=directory,
+            )
+
+
+@pytest.mark.skipif(os.name == "nt", reason="injects a POSIX flock failure")
+def test_lock_failure_returns_an_explicit_cancel_error_and_leaves_state_retryable(tmp_path, monkeypatch):
+    import fcntl
+
+    store = SwarmStore(tmp_path)
+    run = _running()
+    store.create_run(run)
+    terminal = run.model_copy(update={"status": RunStatus.completed})
+
+    def refuse(*_args):
+        raise OSError(errno.EAGAIN, "lock unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fcntl, "flock", refuse)
+        with pytest.raises(ValueError, match="Could not acquire swarm run state lock"):
+            store.request_cancel(run.id)
+        with pytest.raises(ValueError, match="Could not acquire swarm run state lock"):
+            store.update_run(terminal)
+        assert not store.cancel_requested(run.id)
+        assert store.load_run(run.id) == run
+    assert store.request_cancel(run.id)
+    store.update_run(terminal)
+    assert store.load_run(run.id).status is RunStatus.cancelled
+
+
+def test_terminal_snapshot_is_monotonic_and_accepts_late_usage(tmp_path):
+    owner = SwarmStore(tmp_path)
+    other = SwarmStore(tmp_path)
+    running = _running()
+    owner.create_run(running)
+    terminal = running.model_copy(update={
+        "status": RunStatus.completed, "completed_at": "2026-12-11T00:00:00Z",
+        "final_report": "committed report", "total_input_tokens": 30,
+    })
+    pending = running.model_copy(update={"status": RunStatus.pending})
+    other.update_run(pending)
+    assert owner.load_run(running.id) == running
+
+    owner.update_run(terminal)
+    stale_terminal = running.model_copy(update={"status": RunStatus.failed, "final_report": "stale report"})
+    for stale in (running, stale_terminal):
+        other.update_run(stale)
+        assert owner.load_run(terminal.id) == terminal
+        assert stale.status is RunStatus.completed
+        assert other.request_cancel(terminal.id) is False
+
+    late = terminal.model_copy(update={"total_input_tokens": 50})
+    other.update_run(late)
+    owner.update_run(terminal)
+    assert owner.load_run(terminal.id) == late
+
+
+@pytest.mark.parametrize("commit_terminal", [False, True])
+def test_recovery_checks_the_committed_snapshot_before_writing_tasks(tmp_path, monkeypatch, commit_terminal):
+    from src.swarm.models import SwarmTask, TaskStatus
+
+    store = SwarmStore(tmp_path)
+    run = _running().model_copy(update={
+        "kind": None, "created_at": "2000-01-01T00:00:00Z",
+        "tasks": [SwarmTask(id="t1", agent_id="a", prompt_template="report")],
+    })
+    run_dir = store.create_run(run)
+    committed = run.model_copy(update={"total_input_tokens": 5})
+    if commit_terminal:
+        committed.status = RunStatus.completed
+        committed.final_report = "owner finished first"
+    project = store.project_run
+
+    def race(source):
+        result = project(source)
+        if source == run:
+            assert result[1].type == "run_reaped"
+            SwarmStore(tmp_path).update_run(committed)
+        return result
+
+    monkeypatch.setattr(store, "project_run", race)
+    assert store.reconcile_run(run) == committed
+    assert store.load_run(run.id) == committed
+    assert not list((run_dir / "tasks").iterdir())
+    assert store.read_events(run.id) == []
+    assert committed.tasks[0].status is TaskStatus.pending

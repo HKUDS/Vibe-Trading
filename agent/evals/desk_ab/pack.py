@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 from src.tools._sec_filing_text import _MAX_EXCERPTS, extract_excerpts, item_number
 from src.tools._result_paging import fit_records
 
-from .snapshot import _decimal, _time
+from .snapshot import _decimal, _digest, _time
 
 _UTC = timezone.utc
 _HOUR = timedelta(hours=1)
@@ -214,6 +214,10 @@ def _price_slice(book, args):
         raise ValueError("invalid market date window")
     cap = _nonnegative_int(args.get("max_rows", DEFAULT_MAX_ROWS))
     offset = _nonnegative_int(args.get("offset", 0))
+    query = {
+        "sha256": _digest({key: value for key, value in args.items() if key != "offset"}),
+        "symbols": codes, "interval": interval,
+    }
     provenance, windows, selected = {}, {}, []
     for code in codes:
         entry = book.get(code, {}).get(interval)
@@ -236,7 +240,7 @@ def _price_slice(book, args):
         result = {code: [] for code in codes}
         for code, row in page:
             result[code].append(row)
-        return {**result, "_provenance": provenance, "_coverage": windows, "_paging": paging}
+        return {**result, "_provenance": provenance, "_coverage": windows, "_paging": paging, "_query": query}
 
     return json.loads(fit_records(selected, offset, build, max_records=cap or None))
 
@@ -322,11 +326,17 @@ def _pack_requirements(case, settings):
 
 
 def _collect(case, settings, fetch_bars, fetch_filings, fetch_document):
+    from src.tools.sec_filings_tool import SEC_RECENT_INDEX_LIMITATION
+
     from .snapshot import PACK_ACQUISITION, market_evidence
 
     requirements, exclusions = _pack_requirements(case, settings)
     symbols = list(requirements)
     coverage = {"included": [], "excluded": exclusions, "missing": []}
+    if any(required.get("primary_filings") for required in requirements.values()):
+        coverage["limitations"] = [
+            {"tool": "get_sec_filings", "reason": SEC_RECENT_INDEX_LIMITATION},
+        ]
     prices, filings = {}, {}
     for symbol, required in requirements.items():
         try:
@@ -351,7 +361,9 @@ def _collect(case, settings, fetch_bars, fetch_filings, fetch_document):
             coverage["included"].append(_coverage_row("get_sec_filings", symbol, form, rows, "filing_date"))
             entry["documents"] = documents = {}
             if len(rows) != filing["count"]:
-                coverage["missing"].append({**missing, "reason": f"requires {filing['count']} eligible filings"})
+                coverage["missing"].append({
+                    **missing, "reason": f"requires {filing['count']} eligible filings. {SEC_RECENT_INDEX_LIMITATION}",
+                })
                 continue
             for row in rows:
                 accession = row["accession_number"]

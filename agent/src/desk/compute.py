@@ -8,7 +8,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
@@ -148,52 +148,159 @@ def _frozen_input_files(root: Path, manifest_path: Path) -> dict[str, bytes]:
     return inputs
 
 
+def _bar_stamp(row: Mapping, as_of: datetime, *, paged: bool) -> datetime:
+    stamp = datetime.fromisoformat(row["trade_date"])
+    if stamp.replace(tzinfo=stamp.tzinfo or timezone.utc) > as_of:
+        raise ValueError("Frozen market observation contains bars beyond the evidence cutoff")
+    if paged or "available_at" in row:
+        available = datetime.fromisoformat(row["available_at"])
+        if available.utcoffset() is None or available > as_of:
+            raise ValueError("Frozen market bar availability is outside the evidence cutoff")
+    return stamp
+
+
+def _merge_market_pages(pages: Sequence[tuple[str, Mapping]], as_of: datetime) -> dict[str, list]:
+    first = pages[0][1]
+    symbols = tuple(first["_query"]["symbols"])
+    coverage, provenance = first["_coverage"], first["_provenance"]
+    total = first["_paging"]["total"]
+    if (
+        not symbols or len(set(symbols)) != len(symbols) or set(symbols) != coverage.keys()
+        or set(symbols) != provenance.keys() or type(total) is not int or total <= 0
+    ):
+        raise ValueError("Invalid frozen market query coverage")
+    positions = {}
+    for _, page in pages:
+        if (
+            tuple(page["_query"]["symbols"]) != symbols or page["_query"]["interval"] != first["_query"]["interval"]
+            or page["_coverage"] != coverage
+            or page["_provenance"] != provenance or {key for key in page if not key.startswith("_")} != set(symbols)
+            or any(not isinstance(page[code], (tuple, list)) for code in symbols)
+        ):
+            raise ValueError("Inconsistent frozen market query metadata")
+        rows = [(code, row) for code in symbols for row in page[code]]
+        meta = page["_paging"]
+        offset, returned, page_total = (meta[key] for key in ("offset", "returned", "total"))
+        if (
+            any(type(value) is not int for value in (offset, returned, page_total))
+            or page_total != total or returned != len(rows) or offset < 0 or not 0 < returned <= total - offset
+        ):
+            raise ValueError("Invalid frozen market page range")
+        end = offset + returned
+        if meta["next_offset"] != (end if end < total else None) or meta["complete"] is not (end == total):
+            raise ValueError("Invalid frozen market page continuation")
+        for index, item in enumerate(rows, start=offset):
+            if positions.setdefault(index, item) != item:
+                raise ValueError("Conflicting overlap in frozen market pages")
+    if len(positions) != total:
+        raise ValueError("Incomplete frozen market page coverage")
+
+    dated = {code: {} for code in symbols}
+    for code, row in positions.values():
+        stamp = _bar_stamp(row, as_of, paged=True)
+        window = coverage[code]
+        if not date.fromisoformat(window["start_date"]) <= stamp.date() <= date.fromisoformat(window["end_date"]):
+            raise ValueError("Frozen market bar outside its query window")
+        if stamp in dated[code]:
+            raise ValueError("Duplicate or conflicting frozen market bars at the same timestamp")
+        dated[code][stamp] = row
+    return {code: list(rows.values()) for code, rows in dated.items()}
+
+
 def _freeze_observations(
     root: Path, config: dict, records: Sequence[EvidenceRecord], as_of: datetime,
-    market_inputs: Mapping[str, tuple[str, Mapping]],
+    market_inputs: Mapping[str, tuple[str, Mapping]], parent_ids: frozenset[str] = frozenset(),
 ) -> tuple[Path, frozenset[str]]:
+    interval = config.get("interval", "1D")
+    start = datetime.fromisoformat(config["start_date"]).date()
+    end = datetime.fromisoformat(config["end_date"]).date()
+    symbols = [code.removeprefix("local:") for code in config["codes"]]
+    if start > end:
+        raise ValueError("Invalid frozen market date window")
+    groups, legacy = {}, []
+    for record in records:
+        if record.kind is not EvidenceKind.OBSERVATION or record.source != "get_market_data":
+            continue
+        evidence_id = record.evidence_id
+        observed_interval, payload = market_inputs.get(evidence_id, (None, record.value))
+        if not isinstance(payload, Mapping):
+            continue
+        selected = not parent_ids or evidence_id in parent_ids
+        if "_paging" not in payload:
+            if selected and (observed_interval or "1D") == interval:
+                legacy.append((evidence_id, payload))
+            continue
+        query = payload.get("_query")
+        identity = query.get("sha256") if isinstance(query, Mapping) else None
+        if (
+            not isinstance(identity, str) or not re.fullmatch(r"[a-f0-9]{64}", identity)
+            or not isinstance(query.get("interval"), str)
+        ):
+            if selected and any(symbol in payload for symbol in symbols):
+                raise ValueError("Frozen market pages lack a bound query")
+            continue
+        if observed_interval is not None and observed_interval != query["interval"]:
+            raise ValueError("Frozen market query interval differs from the observed interval")
+        groups.setdefault(identity, []).append((evidence_id, payload))
+
+    panels, used = {}, set()
+    for pages in groups.values():
+        if (
+            parent_ids and all(key not in parent_ids for key, _ in pages)
+            or all(page["_query"]["interval"] != interval for _, page in pages)
+        ):
+            continue
+        covering = set()
+        for _, page in pages:
+            for symbol in symbols:
+                window = page["_coverage"].get(symbol)
+                if window and date.fromisoformat(window["start_date"]) <= start <= end <= date.fromisoformat(window["end_date"]):
+                    covering.add(symbol)
+        if not covering:
+            continue
+        merged = _merge_market_pages(pages, as_of)
+        for symbol in covering:
+            if symbol in panels:
+                raise ValueError(f"Multiple frozen market queries cover {symbol}; cite the intended query")
+            panels[symbol] = (merged[symbol], pages[0][1]["_provenance"][symbol])
+        used.update(key for key, _ in pages)
+
     frames = {}
-    used = set()
     directory = _local(root, f"frozen/{uuid4().hex}")
     directory.mkdir(parents=True)
-    for raw_symbol in config["codes"]:
-        symbol = raw_symbol.removeprefix("local:")
-        bars = None
-        timezone_name = None
-        for record in records:
-            if record.kind is not EvidenceKind.OBSERVATION or record.source != "get_market_data":
-                continue
-            interval, payload = market_inputs.get(record.evidence_id, ("1D", record.value))
-            if not isinstance(payload, Mapping) or interval != config.get("interval", "1D"):
-                continue
-            panel = payload.get(symbol)
-            if isinstance(panel, Mapping) and panel.get("truncated") is False:
-                panel = panel.get("data")
-            if isinstance(panel, (list, tuple)) and panel:
-                bars = panel
-                timezone_name = payload.get("_provenance", {}).get(symbol, {}).get("timezone")
-                used.add(record.evidence_id)
-                break
-        if bars is None:
+    for symbol in symbols:
+        if symbol in panels:
+            bars, provenance = panels[symbol]
+        else:
+            bars, provenance = (), {}
+            for key, payload in legacy:
+                panel = payload.get(symbol)
+                if isinstance(panel, Mapping) and panel.get("truncated") is False:
+                    panel = panel.get("data")
+                if isinstance(panel, (list, tuple)) and panel:
+                    bars, provenance = panel, payload.get("_provenance", {}).get(symbol, {})
+                    used.add(key)
+                    break
+        if not bars:
             raise ValueError(f"No complete frozen market observation for {symbol}")
+        stamped = [(_bar_stamp(row, as_of, paged=False), row) for row in bars]
+        modes = {stamp.utcoffset() is not None for stamp, _ in stamped}
+        if len(modes) != 1:
+            raise ValueError("Frozen market observations mix timezone-aware and naive bars")
+        aware, = modes
         buffer = io.StringIO()
         writer = csv.writer(buffer)
         writer.writerow(_OHLCV)
-        aware = False
-        for row in bars:
-            stamp = datetime.fromisoformat(row["trade_date"])
-            aware = stamp.utcoffset() is not None
-            if (stamp if stamp.utcoffset() is not None else stamp.replace(tzinfo=timezone.utc)) > as_of:
-                raise ValueError("Frozen market observation contains bars beyond the evidence cutoff")
+        for _, row in sorted(stamped, key=lambda item: item[0]):
             writer.writerow(row.get(field) for field in _OHLCV)
         raw = buffer.getvalue().encode("utf-8")
         filename = f"frame-{len(frames)}.csv"
         (directory / filename).write_bytes(raw)
         frames[symbol] = {"path": filename, "sha256": sha256(raw).hexdigest()}
-        if aware and timezone_name:
+        if aware and (timezone_name := provenance.get("timezone")):
             frames[symbol]["timezone"] = timezone_name
     manifest = directory / "manifest.json"
-    _atomic_write_json(manifest, {"schema_version": 1, "interval": config.get("interval", "1D"), "frames": frames})
+    _atomic_write_json(manifest, {"schema_version": 1, "interval": interval, "frames": frames})
     return manifest, frozenset(used)
 
 
@@ -228,8 +335,7 @@ def _run_backtest(
     # enrichment. Freeze only the authorized market observations selected here.
     manifest_path = config.get("frozen_data_manifest")
     if manifest_path is None:
-        selected = tuple(record for record in records if not parent_ids or record.evidence_id in parent_ids)
-        manifest, used = _freeze_observations(root, config, selected, as_of, market_inputs)
+        manifest, used = _freeze_observations(root, config, records, as_of, market_inputs, parent_ids)
         parent_ids |= used
     else:
         path = Path(manifest_path)
