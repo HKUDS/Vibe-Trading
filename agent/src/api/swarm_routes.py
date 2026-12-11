@@ -283,9 +283,26 @@ def register_swarm_routes(
         """Cancel an active swarm run."""
         _host_validate_path_param(run_id, "run_id")
         from src.desk.entry import cancel_swarm_run as cancel_run
+        from src.swarm.store import _RunStateLockError
 
         runtime = _get_swarm_runtime()
-        if not cancel_run(runtime, runtime._store, run_id):
+        try:
+            cancelled = cancel_run(runtime, runtime._store, run_id, raise_lock_errors=True)
+        except _RunStateLockError as exc:
+            # The store currently uses one exception class for timeout, reentry and open failures.
+            if str(exc) == "Could not acquire swarm run state lock: timed out; retry the operation":
+                raise HTTPException(503, detail={
+                    "code": "swarm_cancel_lock_retry", "message": "Swarm run state lock is busy. Retry cancellation.",
+                }) from exc
+            if str(exc) == "Cannot re-enter a swarm run state lock on the same thread":
+                detail = {"code": "swarm_cancel_lock_reentry", "message": str(exc)}
+            else:
+                detail = {
+                    "code": "swarm_cancel_lock_unavailable",
+                    "message": "Swarm run state lock could not be opened or was invalid.",
+                }
+            raise HTTPException(500, detail=detail) from exc
+        if not cancelled:
             raise HTTPException(status_code=404, detail=f"No active run {run_id}")
         return {"status": "cancelled"}
 

@@ -21,6 +21,7 @@ import cli.commands.swarm as cli_swarm
 import src.api.swarm_routes as swarm_routes
 import src.desk.entry as entry
 import src.tools.swarm_tool as swarm_tool
+from src.swarm import store as store_module
 from src.desk.runner import run_desk
 from src.providers.session_context import current_llm_session_id
 from src.swarm.models import RunStatus, SwarmRun, SwarmTask, TaskStatus
@@ -459,6 +460,52 @@ def test_rest_cancels_classic_owned_by_another_runtime(isolated, registry, monke
         assert client.post(f"/swarm/runs/{run.id}/cancel").status_code == 404
     finally:
         owner.cancel_run(run.id)
+
+
+@pytest.mark.parametrize(("failure", "status", "code"), [
+    ("contention", 503, "swarm_cancel_lock_retry"),
+    ("reentry", 500, "swarm_cancel_lock_reentry"),
+    ("path", 500, "swarm_cancel_lock_unavailable"),
+])
+def test_rest_cancel_reports_state_lock_failure(isolated, registry, monkeypatch, failure, status, code):
+    """Exercise Store lock refusals through REST and verify cancellation is retryable."""
+    runtime = SwarmRuntime(store=isolated, policy=registry.policy)
+    monkeypatch.setattr(swarm_routes, "_swarm_runtime", runtime)
+    monkeypatch.setattr(store_module, "_RUN_STATE_LOCK_TIMEOUT_SECONDS", 0.05)
+    run = SwarmRun(
+        id="active-locked", kind="desk", preset_name=COMMITTEE, status=RunStatus.running,
+        created_at=datetime.now(timezone.utc).isoformat(),
+    )
+    run_dir = isolated.create_run(run)
+    client = TestClient(api_server.app, client=("127.0.0.1", 50000))
+    url = f"/swarm/runs/{run.id}/cancel"
+    if failure == "contention":
+        with store_module._lock_run_state(run_dir):
+            response = client.post(url)
+    elif failure == "reentry":
+        # TestClient invokes the handler on its own thread. Reenter the
+        # real lock from that thread exactly where the handler requests it.
+        request_cancel = isolated.request_cancel
+
+        def reenter(run_id):
+            with store_module._lock_run_state(run_dir):
+                return request_cancel(run_id)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(isolated, "request_cancel", reenter)
+            response = client.post(url)
+    else:
+        lock_path = run_dir / store_module._RUN_STATE_LOCK_FILENAME
+        lock_path.mkdir()
+        response = client.post(url)
+        lock_path.rmdir()
+    assert response.status_code == status
+    detail = response.json()["detail"]
+    assert detail["code"] == code and "lock" in detail["message"].lower()
+    assert not isolated.cancel_requested(run.id)
+    assert isolated.load_run(run.id) == run
+    assert client.post(url).json() == {"status": "cancelled"}
+    assert isolated.cancel_requested(run.id)
 
 
 @pytest.mark.parametrize(("task_status", "terminal"), [

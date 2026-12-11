@@ -1843,14 +1843,30 @@ class _Execution:
                         "Give no proxy or hypothetical numbers for unmeasured metrics. "
                         "If mentioning the missing backtest, use its own segment with no figures or metric names."
                     )
-        if self.refetch_fetch is None and not refetch_continuation and (side is None or round_number == 1):
+        refetch_allowed = None
+        if (
+            isinstance(self.client, ProviderModelClient) and self.refetch_fetch is None
+            and node.kind in {NodeKind.ROLE, NodeKind.REVIEW, NodeKind.CHAIR, NodeKind.DEBATE}
+            and not refetch_continuation and (side is None or round_number == 1)
+        ):
             domain = self._research_domain(node.node_id)
             scoped_tools = _FROZEN_SCOPED_TOOLS if self.frozen_refetch else _SCOPED_TOOLS
+            excluded_routes = {
+                (need.data_surface, need.tool_name) for need in self.collect.data_requirements
+                if need.need_id in self.frozen_exclusions
+            }
+            routes = {}
+            for need in node.data_requirements:
+                routes.setdefault((need.need_id, need.port), set()).add((need.data_surface, need.tool_name))
+            input_ports = {port.name for port in node.inputs}
             needs = [
                 {"need_id": need.need_id, "port": need.port, "tool": need.tool_name}
                 for need in node.data_requirements
-                if need.port is not None and need.tool_name in domain & scoped_tools
+                if need.port in input_ports and need.tool_name in domain & scoped_tools
+                and len(routes[need.need_id, need.port]) == 1
+                and (need.data_surface, need.tool_name) not in excluded_routes
             ]
+            refetch_allowed = bool(needs)
             if needs:
                 schemas = {}
                 for name in sorted({need["tool"] for need in needs}):
@@ -1867,7 +1883,10 @@ class _Execution:
                 suffix += "\n\n## Refetch routes\n" + json.dumps(
                     {
                         "needs": needs, "tools": schemas,
-                        "scope": "Use the tool's exact argument keys and types. Do not put need_id, port, or selector "
+                        "scope": "Only these exact need_id and port pairs are eligible. Invented pairs are refused. "
+                        "No refetch for declared gaps or for evidence already visible. "
+                        f"Selectors after {self.as_of.isoformat()} are refused. "
+                        "Use the tool's exact argument keys and types. Do not put need_id, port, or selector "
                         "inside arguments. Match selector.subjects to codes or series_id, and selector.start/end "
                         "with UTC offsets to the matching UTC calendar days in arguments.start_date/end_date (YYYY-MM-DD). "
                         "Name the returned data columns in selector.fields (e.g. close for market bars or value for macro). "
@@ -1877,6 +1896,11 @@ class _Execution:
                            "such as accession_number for index rows or text for excerpts. "
                            "SEC time bounds apply to filing acceptance." if self.frozen_refetch else ""),
                     }, ensure_ascii=False, separators=(",", ":"),
+                )
+            else:
+                suffix += (
+                    "\n\nNo refetch routes are available for this role. Omit refetch. Use the visible evidence "
+                    "and state remaining limitations qualitatively. A visible ID, ticker or ad hoc query is not a need ID."
                 )
         if refusals:
             suffix += "\n\n## Refetch errors\n" + json.dumps(list(refusals), ensure_ascii=False)
@@ -1899,6 +1923,7 @@ class _Execution:
             tools=tools, side=side, round_number=round_number, opponent_claims=opponent_claims,
             language=self.language, historical=historical, prompt=prompt_for(live_bytes),
             refetch_continuation=refetch_continuation,
+            refetch_allowed=refetch_allowed,
             preview_prompt=prompt_for,
         )
         if not isinstance(self.client, ProviderModelClient):

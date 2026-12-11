@@ -47,6 +47,7 @@ _LOG = logging.getLogger(__name__)
 _BOUNDED_BACKENDS = frozenset({"openai_compatible", "anthropic", "deepseek"})
 _UNSUPPORTED_PROVIDERS = frozenset({"openai_codex", "copilot", "claude_cli"})
 _ERROR_DETAIL_LIMIT = 200
+_MAX_STRUCTURE_CORRECTIONS = 2
 _NUMERIC_ROLES = """Declare role for each paragraph: observed for evidence-backed facts,
 count for the exact number of entries in one evidence list, proposed for recommendations
 such as position sizes, targets and stops, or judgment for scores and confidence. Use a
@@ -111,9 +112,7 @@ _OPENING_FORMAT = """
 Use {"claims": [{"claim_id": "side-unique-id", "text": "claim",
 "evidence_ids": ["id"], "role": "observed", "reversal_condition": "condition"}]} for your three strongest short claims.
 Apply role to text. Keep the separate reversal condition qualitative and free of evidence IDs.
-Prefix claim IDs with your side, and cite evidence on every claim. Do not include rebuttals.
-Only if essential, include refetch with need_id, port, reason, arguments for the routed tool, and
-selector with subjects, fields, and limit."""
+Prefix claim IDs with your side, and cite evidence on every claim. Do not include rebuttals."""
 _REBUTTAL_FORMAT = """
 Use {"rebuttals": [{"target_claim_id": "exact opponent claim ID",
 "stance": "support|challenge|concede|insufficient", "text": "response", "evidence_ids": ["id"], "role": "observed"}]}.
@@ -563,15 +562,16 @@ def _response(
             )
             return ModelResponse(used=used, speech=DebateSpeech(claims=claims, rebuttals=rebuttals, refetch=refetch))
         outputs = {}
+        failures = {}
         for name, value in raw.get("outputs", {}).items():
             if not any(port.name == name for port in request.node.outputs):
                 raise ValueError("Model returned an undeclared output port")
             try:
                 outputs[name] = CitedText.from_payload(value, checks=checks, port=f"outputs.{name}")
-            except ValueError as exc:
-                if str(exc).startswith(f"outputs.{name} "):
-                    raise _OutputPortsError(str(exc), (name,)) from exc
-                raise _OutputPortsError(f"outputs.{name}: {exc}", (name,)) from exc
+            except (TypeError, ValueError) as exc:
+                failures[name] = str(exc) if str(exc).startswith(f"outputs.{name} ") else f"outputs.{name}: {exc}"
+        if failures:
+            raise _OutputPortsError("; ".join(failures.values()), tuple(failures))
         if not outputs and not claims and refetch is None and request.node.mode != "requested_calculation":
             raise ValueError("Desk model response has no output, claim or refetch")
         return ModelResponse(used=used, outputs=outputs, claims=claims, refetch=refetch)
@@ -817,10 +817,12 @@ class ProviderModelClient:
         tokens = requests = 0
         tool_rounds = 0
         seen_ids: set[str] = set()
-        corrected = False
-        scoped_outputs = request.node.kind in {NodeKind.CHAIR, NodeKind.REVIEW}
+        corrections = 0
         correction_ports: tuple[str, ...] = ()
+        correction_field = "claims" if request.round_number == 1 else "rebuttals"
         previous: dict | None = None
+        correction_message = None
+        missing_fallback: dict | None = None
         while True:
             check_cancel()
             remaining = deadline - monotonic()
@@ -832,7 +834,7 @@ class ProviderModelClient:
                 "langchain_max_tokens": max_output,
                 "anthropic_max_tokens": max_output,
             })
-            offered = tools if not correction_ports and (
+            offered = tools if not corrections and (
                 request.tool_round_limit is None or tool_rounds < request.tool_round_limit
             ) else []
             if request.remaining_input is not None:
@@ -876,19 +878,19 @@ class ProviderModelClient:
                         response.finish_reason in PARTIAL_FINISH_REASONS or not (response.content or "").strip()
                     ):
                         raise ValueError("Debate output was truncated or had no JSON body")
-                    if scoped_outputs:
-                        try:
-                            raw = _response_object(response.content, repair_eof=response.finish_reason == "stop")
-                            if correction_ports:
-                                outputs = raw.get("outputs")
-                                if raw.keys() != {"outputs"} or not isinstance(outputs, dict) or (
-                                    outputs.keys() != set(correction_ports)
-                                ):
-                                    raise ValueError("Correction must return exactly the requested output ports")
-                                raw = {**previous, "outputs": {**previous["outputs"], **outputs}}
-                        except (TypeError, ValueError) as exc:
-                            raise ValueError("Desk model returned an invalid response object") from exc
-                    checks = _SegmentValidation(degrade=corrected, presented_evidence_ids=presented)
+                    try:
+                        raw = _response_object(response.content, repair_eof=response.finish_reason == "stop")
+                        if correction_ports:
+                            outputs = raw.get("outputs")
+                            if raw.keys() != {"outputs"} or not isinstance(outputs, dict) or (
+                                outputs.keys() != set(correction_ports)
+                            ):
+                                raise ValueError("Correction must return exactly the requested output ports")
+                            raw = {**previous, "outputs": {**previous["outputs"], **outputs}}
+                    except (TypeError, ValueError) as exc:
+                        raw = None
+                        raise ValueError("Desk model returned an invalid response object") from exc
+                    checks = _SegmentValidation(degrade=bool(corrections), presented_evidence_ids=presented)
                     result = _response(
                         response.content, Allocation(tokens=tokens, requests=requests), request, checks, raw=raw,
                     )
@@ -908,14 +910,22 @@ class ProviderModelClient:
                         request.node.node_id, redact_text(response.finish_reason or ""), usage["output_tokens"],
                         usage.get("reasoning_tokens"), len(response.content or ""), type(cause).__name__, detail,
                     )
-                    if corrected or request.node.kind is NodeKind.COLLECT or (
+                    if corrections == _MAX_STRUCTURE_CORRECTIONS or request.node.kind is NodeKind.COLLECT or (
                         request.side is not None and request.validate_speech is None
                     ):
+                        if missing_fallback is not None and raw is None:
+                            checks = _SegmentValidation(degrade=True, presented_evidence_ids=presented)
+                            result = _response(None, Allocation(tokens=tokens, requests=requests), request,
+                                               checks, raw=missing_fallback)
+                            result = request.validate_result(result, checks)
+                            return replace(result, segment_degradations=tuple(
+                                (location, "; ".join(reasons)) for location, reasons in checks.issues.items()
+                            ))
                         raise
-                    corrected = True
+                    corrections += 1
                     port_error = exc if isinstance(exc, _OutputPortsError) else exc.__cause__
                     if (
-                        scoped_outputs and raw is not None and raw.get("refetch") is None
+                        raw is not None and raw.get("refetch") is None
                         and isinstance(raw.get("outputs"), dict) and isinstance(port_error, _OutputPortsError)
                     ):
                         names = tuple(port.name for port in request.node.outputs)
@@ -923,15 +933,24 @@ class ProviderModelClient:
                             name for name in names if name in port_error.ports or name not in raw["outputs"]
                         )
                         previous = raw
+                        if not set(port_error.ports) & raw["outputs"].keys():
+                            missing_fallback = raw
+                    if correction_ports:
                         response_format = _chair_format(self.snapshot, request, correction_ports)
-                        messages.append({"role": "user", "content": (
+                        feedback = {"role": "user", "content": (
                             f"The response was invalid. {detail}. Return a JSON object containing only "
                             f"these ports under outputs: {', '.join(correction_ports)}. "
                             "Use the specified segments format. The other ports are already retained. "
                             "Use one short sentence per segment, with evidence_ids, then close the JSON."
-                        )})
+                        )}
                     else:
-                        messages.append(_correction_message(detail, request.side is not None))
+                        feedback = _correction_message(detail, request.side is not None)
+                        if request.side is not None:
+                            feedback["content"] += f" Correct only the {correction_field} array for this speech."
+                    if correction_message is not None:
+                        messages.pop()
+                    messages.append(feedback)
+                    correction_message = feedback
                     continue
             if not offered:
                 raise PermissionError("Desk model requested a tool when no tool round was offered")
@@ -1055,6 +1074,16 @@ class ProviderModelClient:
             tail = minimal_tail
             if input_size(messages[:2] + tail) <= limit:
                 return messages[:2] + tail
+        # A large provider reasoning/tool envelope can exceed the limit even
+        # with all previews removed. Drop complete old exchanges, never leave
+        # an orphan tool or edit a provider's signed message.
+        while input_size(base + tail) > limit:
+            end = next((
+                index for index, message in enumerate(tail[1:], 1) if message["role"] != "tool"
+            ), len(tail))
+            if end < 2 or tail[0]["role"] != "assistant" or not tail[0].get("tool_calls"):
+                break
+            tail = tail[end:]
         candidate = base + tail
         if request.preview_prompt is None or input_size(candidate) > limit:
             return candidate
@@ -1081,8 +1110,13 @@ class ProviderModelClient:
             )
         if request.side is not None:
             system = _DEBATE_SYSTEM + (_OPENING_FORMAT if request.round_number == 1 else _REBUTTAL_FORMAT)
+            if request.round_number == 1 and request.refetch_allowed is not False:
+                system += _REFETCH_FORMAT
         elif request.node.kind is not NodeKind.COLLECT:
-            system += _REFETCH_CONTINUATION if request.refetch_continuation else _REFETCH_FORMAT
+            if request.refetch_continuation:
+                system += _REFETCH_CONTINUATION
+            elif request.refetch_allowed is not False and request.node.kind is not NodeKind.REPORT:
+                system += _REFETCH_FORMAT
             if request.node.kind is NodeKind.CHAIR:
                 system += _CHAIR_SEGMENTS
             if request.node.kind is NodeKind.CHAIR or (

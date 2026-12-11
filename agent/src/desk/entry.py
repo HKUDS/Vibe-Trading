@@ -21,7 +21,7 @@ from src.providers.selection import LLM_API_KEY_PLACEHOLDERS, is_configured_secr
 from src.providers.settings import CONFIG_LOCK, current_settings, resolve_config
 from src.swarm.models import RunStatus, SwarmEvent, SwarmRun
 from src.swarm.runtime import cancel_indexed_run
-from src.swarm.store import SwarmStore
+from src.swarm.store import SwarmStore, _RunStateLockError
 
 from .contracts import DeskDefinition
 from .definitions import load_definition
@@ -364,16 +364,22 @@ def start_swarm_run(
     )
 
 
-def cancel_swarm_run(runtime: SwarmRuntime, store: SwarmStore, run_id: str) -> bool:
+def cancel_swarm_run(
+    runtime: SwarmRuntime, store: SwarmStore, run_id: str, *, raise_lock_errors: bool = False,
+) -> bool:
     """Cancel a run through its owner or the shared cross-process marker.
 
     Args:
         runtime: Classic runtime available to the caller.
         store: Shared storage for the target run.
         run_id: ID of the run to cancel.
+        raise_lock_errors: Propagate store lock refusals to a caller that can distinguish them.
 
     Returns:
         Whether the owner signalled cancellation or the store queued it.
+
+    Raises:
+        ValueError: If the run state lock refused cancellation and raise_lock_errors is set.
     """
     try:
         run = store.load_run(run_id)
@@ -382,6 +388,10 @@ def cancel_swarm_run(runtime: SwarmRuntime, store: SwarmStore, run_id: str) -> b
         if run is not None and run.kind != "desk" and not active:
             return False
         return runtime.cancel_run(run_id) or cancel_indexed_run(run_id) or (active and store.request_cancel(run_id))
+    except _RunStateLockError:
+        if raise_lock_errors:
+            raise
+        return False
     except (OSError, ValueError):
         return False
 

@@ -305,6 +305,7 @@ class ModelRequest:
 
     Attributes:
         refetch_continuation: Whether the node has already asked for more evidence.
+        refetch_allowed: Whether production has an eligible route, or None for an injected collector.
         preview_prompt: Rebuild the prompt with a bounded evidence preview.
         remaining_input: Return the currently affordable input bytes for a continuation.
         tool_round_limit: Maximum number of responses that may dispatch a tool batch.
@@ -321,6 +322,7 @@ class ModelRequest:
     round_number: int | None = None
     opponent_claims: tuple[Claim, ...] = ()
     refetch_continuation: bool = False
+    refetch_allowed: bool | None = None
     tool_round_limit: int | None = None
     preview_prompt: Callable[[int], str] | None = field(default=None, repr=False, compare=False)
     remaining_input: Callable[[int], int] | None = field(default=None, repr=False, compare=False)
@@ -489,7 +491,9 @@ def build_prompt(
     if side is not None:
         parts.append(f"## Debate\n{side.value}, round {round_number}")
         if opponent_claims:
-            parts.append("## Sealed opponent claims\n" + json.dumps([asdict(claim) for claim in opponent_claims]))
+            parts.append("## Sealed opponent claims\n" + json.dumps(
+                [asdict(claim) for claim in opponent_claims], ensure_ascii=False, separators=(",", ":"),
+            ))
     cited = {key for values in inputs.values() for item in values for key in item.evidence_ids}
     cited.update(key for claim in opponent_claims for key in claim.evidence_ids)
     parts += [
@@ -497,7 +501,8 @@ def build_prompt(
         "Explicitly label backtest results and cite the computation that produced those values.",
         "## Research inputs\n" + json.dumps(dict(variables), ensure_ascii=False),
         "## Input values\n" + json.dumps(
-            {port: [asdict(value) for value in values] for port, values in inputs.items()}, ensure_ascii=False,
+            {port: [asdict(value) for value in values] for port, values in inputs.items()},
+            ensure_ascii=False, separators=(",", ":"),
         ),
         "## Evidence\n" + json.dumps(
             {"snapshot": projection.snapshot_id, "projection_hash": projection.projection_hash,

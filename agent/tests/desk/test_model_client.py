@@ -914,6 +914,30 @@ def test_live_preview_fits_with_cited_records_first(review_request, opening):
     )
 
 
+@pytest.mark.parametrize("node_id", ["defi_analyst", "crypto_sentiment_analyst"])
+def test_frozen_spot_replay_does_not_offer_undeclared_refetch(node_id, isolated, registry, mocked_transport):
+    """An available spot handler does not authorize a late spot request on either crypto role."""
+    install, _ = mocked_transport
+    client = install(lambda _: pytest.fail("Only building the production prompt"))
+    cutoff = datetime.fromisoformat(AS_OF) if isinstance(AS_OF, str) else AS_OF
+    client.frozen_replay = FrozenReplayTools(
+        as_of=cutoff, handlers={"get_market_data": lambda _: pytest.fail("No refetch should dispatch")},
+    )
+    definition = replace(load_definition("builtin/crypto_research_lab"), as_of=cutoff)
+    execution = runner_module._Execution(
+        definition, {"target": "BTC-USDT, ETH-USDT", "timeframe": "1D"},
+        isolated, registry, None, None, client, DEFAULT_BUDGET_PROFILE, DEFAULT_REFETCH_LIMITS,
+        None, None, True, None, None,
+    )
+    node = execution.nodes[node_id]
+    projection = EvidenceProjection(snapshot_id="", version=0, as_of=cutoff, projection_hash="", records=())
+    request = execution._request(node, projection, {})
+    system, user = client._messages(request)
+    assert request.refetch_allowed is False
+    assert "To ask for more evidence" not in system["content"]
+    assert "No refetch routes are available" in user["content"]
+
+
 def test_review_continuation_fulfills_ports_without_second_refetch(review_request, mocked_transport, monkeypatch):
     """A repeated request accompanying valid outputs cannot acquire another ticket."""
     execution, request, _, output = review_request()
@@ -1019,8 +1043,8 @@ def test_calibrated_debate_repairs_invalid_citation_before_sealing(isolated, reg
 
 
 @pytest.mark.parametrize("again", [False, True])
-def test_rebuttal_retries_truncation_once_with_same_output_limit(review_request, mocked_transport, again):
-    """Account for the empty response and allow just one short-reasoning correction."""
+def test_rebuttal_retries_truncation_with_same_output_limit(review_request, mocked_transport, again):
+    """Account for every response and stop after two corrections."""
     install, _ = mocked_transport
     execution, example, _, _ = review_request()
     request = replace(
@@ -1041,7 +1065,7 @@ def test_rebuttal_retries_truncation_once_with_same_output_limit(review_request,
             execution._model(request, monotonic() + 10)
     else:
         assert execution._model(request, monotonic() + 10).speech.rebuttals == ()
-    assert len(attempts) == len(execution.pool.summary().settlements) == 2
+    assert len(attempts) == len(execution.pool.summary().settlements) == (3 if again else 2)
     assert {body.get("max_completion_tokens", body.get("max_tokens")) for body in attempts} == {15_842}
     assert "keep your reasoning short" in attempts[-1]["messages"][-1]["content"]
 
@@ -1175,6 +1199,45 @@ def test_chair_validates_repaired_json_before_scoped_correction(
     assert result.used.requests == len(attempts) == 2
     assert set(result.outputs) == outputs.keys()
     assert result.segment_degradations == ()
+
+
+@pytest.mark.parametrize("twice_invalid", [False, True])
+def test_role_repairs_only_broken_ports_with_two_attempts(isolated, registry, mocked_transport, twice_invalid):
+    """Keep a valid sibling across two corrections and stop at the second one."""
+    install, _ = mocked_transport
+    good = {"segments": [{"text": "Evidence reviewed.", "evidence_ids": []}]}
+    broken = {"segments": [{"text": 7, "evidence_ids": []}]}
+    attempts = []
+
+    def handler(req):
+        body = json.loads(req.content)
+        messages = body["messages"]
+        if "## Methods" not in messages[1]["content"]:
+            return _completion(output="report_md")
+        attempts.append(body)
+        if len(attempts) == 1:
+            return _completion(content={"outputs": {
+                "macro_regime": good, "liquidity_drivers": broken, "market_transmission": broken,
+            }})
+        assert not body.get("tools")
+        if len(attempts) == 2:
+            assert "only these ports under outputs: liquidity_drivers, market_transmission." in messages[-1]["content"]
+            return _completion(content={"outputs": {"liquidity_drivers": good, "market_transmission": broken}})
+        assert "only these ports under outputs: market_transmission." in messages[-1]["content"]
+        assert len(messages) == 3
+        return _completion(content={"outputs": {"market_transmission": broken if twice_invalid else good}})
+
+    run = run_desk(
+        _definition(None), variables={}, store=isolated, registry=registry,
+        initial_fetch=_initial, refetch_fetch=lambda *_: (), model_client=install(handler),
+    )
+    assert len(attempts) == 3
+    assert run.status is (RunStatus.failed if twice_invalid else RunStatus.completed)
+    if not twice_invalid:
+        artifact = json.loads((isolated.run_dir(run.id) / "desk/nodes/macro.json").read_text())
+        assert {name: val["segments"][0]["text"] for name, val in artifact["outputs"].items()} == {
+            name: good["segments"][0]["text"] for name in ("macro_regime", "liquidity_drivers", "market_transmission")
+        }
 
 
 def test_role_can_dispatch_three_tool_rounds_then_answer(isolated, registry, mocked_transport):
@@ -1330,7 +1393,7 @@ def test_role_keeps_verified_sibling_and_marks_segment_after_one_correction(
         if "## Methods" not in messages[1]["content"]:
             return _completion(output="report_md")
         attempts.append(messages)
-        outputs = {spec.name: sibling for spec in macro.outputs}
+        outputs = {spec.name: sibling for spec in macro.outputs} if len(attempts) == 1 else {}
         outputs[port.name] = {"segments": [sibling, segment]}
         return _completion(content={"outputs": outputs})
 
@@ -1538,7 +1601,7 @@ def test_unknown_locale_does_not_reach_provider_prompt(isolated, registry, mocke
 
 @pytest.mark.parametrize("corrected", (True, False))
 def test_provider_corrects_or_reports_missing_output_ports(isolated, registry, mocked_transport, corrected):
-    """Try one correction and report each missing port if the response stays incomplete."""
+    """Request only missing ports, and report them if both corrections fail."""
     install, _ = mocked_transport
     attempts = []
 
@@ -1547,8 +1610,13 @@ def test_provider_corrects_or_reports_missing_output_ports(isolated, registry, m
         if "## Methods" not in messages[1]["content"]:
             return _completion(output="report_md")
         attempts.append(len(messages))
-        if len(attempts) == 2 and corrected:
-            return _completion(output="market_transmission")
+        if len(attempts) > 1:
+            assert "only these ports under outputs: macro_regime, liquidity_drivers." in messages[-1]["content"]
+            if corrected:
+                return _completion(content={"outputs": {
+                    port: {"text": "Evidence reviewed.", "evidence_ids": []}
+                    for port in ("macro_regime", "liquidity_drivers")
+                }})
         return _completion(content={"outputs": {
             "market_transmission": {"text": "Evidence reviewed.", "evidence_ids": []},
         }})
@@ -1557,7 +1625,7 @@ def test_provider_corrects_or_reports_missing_output_ports(isolated, registry, m
         _definition(None), variables={}, store=isolated, registry=registry, initial_fetch=_initial,
         refetch_fetch=lambda *_: (), model_client=install(handler),
     )
-    assert attempts == [2, 3]
+    assert attempts == ([2, 3] if corrected else [2, 3, 3])
     assert run.report_is_partial is not corrected
     if corrected:
         assert run.status is RunStatus.completed
@@ -1995,6 +2063,23 @@ def test_only_substantive_tool_receipts_count_as_presented():
     result = {"role": "tool", "content": json.dumps({"evidence_id": "shown", "metrics": {"close": 42}})}
     clipped = {"role": "tool", "content": json.dumps({"evidence_id": "clipped", "preview_only": True})}
     assert model_client_module._presented_evidence([*base, result, clipped]) == frozenset({"shown"})
+
+
+def test_long_tool_exchange_is_dropped_without_reusing_its_receipt(review_request):
+    """Keep the required prompt and feedback when a full tool exchange cannot fit."""
+    execution, example, _, _ = review_request()
+    request = replace(example, preview_prompt=lambda _: example.prompt)
+    base = execution.client._messages(request)
+    feedback = {"role": "user", "content": "Correct one output port."}
+    assistant = {
+        "role": "assistant", "content": "", "reasoning_content": "x" * 5000,
+        "tool_calls": [_tool("oversized", "get_market_data")],
+    }
+    tool = {"role": "tool", "tool_call_id": "oversized", "content": '{"evidence_id":"gone","value":7}'}
+    limit = model_client_module._estimate(base + [feedback], [], 0).tokens
+    fitted = execution.client._fit_continuation(request, base + [assistant, tool, feedback], [], limit)
+    assert fitted == base + [feedback]
+    assert "gone" not in model_client_module._presented_evidence(fitted)
 
 
 def test_gap_text_cannot_spoof_a_cropped_evidence_preview():
