@@ -1059,6 +1059,11 @@ def test_chair_format_and_specific_correction_on_wire(review_request, mocked_tra
     def handler(req):
         body = json.loads(req.content)
         attempts.append(body)
+        system = body["messages"][0]["content"]
+        assert r"$420M.\nref: e17::data.rows[0].revenue" in system
+        assert "use only the required numeric ref lines for citations" in system
+        assert "the proposed_values array on proposed or judgment segments" in system
+        assert "list_path" in system and "Numeric backtest metrics always require" in system
         response_format = body.get("response_format")
         assert (response_format or {}).get("type") == kind
         requested = [port.name for port in node.outputs] if len(attempts) == 1 else [node.outputs[0].name]
@@ -2011,7 +2016,7 @@ def test_chair_dispatches_42810_byte_followup_after_clipping(review_request, moc
     limit = execution.call_budgets["chair"].input_bytes
     assert limit == 41_930
     required = "Task: issue a decision.\nAuthorized upstream review: liquidity is limited."
-    optional = "Evidence preview: " + "x" * 33_000
+    optional = "Evidence preview: " + "x" * 32_000
 
     def prompt_for(size):
         return f"{required}\n{optional[:size]}"

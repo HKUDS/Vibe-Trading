@@ -54,14 +54,21 @@ separate count segment with only the integer in text, exactly one evidence ID, a
 as an array of exact keys to the counted list (e.g. ["data", "filings"]). The renderer
 states whether it is a page count or a total. Keep observations, counts, proposals and
 judgments in separate paragraphs.
-For observed numbers, retain the source sign explicitly and use only currencies and units
-declared by the source. Cite evidence supporting every observed measurement. When a figure
-cannot be supported, state the limitation. In proposed and judgment segments cite evidence for
-factual numbers, and declare every other number individually in proposed_values, an array of
-{"value": 5, "kind": "position"} objects. Use the displayed magnitude including its sign
-(5 for 5%, 1000000 for 1M), and one of target, position, stop, score, probability.
-Use proposed_values exclusively with role "proposed" or "judgment"; omit it from "observed"
-and "count" segments. Write qualitative conclusions when numerical detail is unnecessary.
+Every measured number in text needs a field reference, regardless of the segment role.
+Keep the sign, currency, and unit used by the evidence. After the prose, put one
+"ref: <evidence_id>::<field_path>" line per measured number, in the exact order in
+which the numbers appear. Example JSON text: "Revenue was $420M.\\nref: e17::data.rows[0].revenue".
+Field paths are relative to the evidence value. Use zero-based list indices and
+quote keys containing dots as in ["AAPL.US"][0].close. For a scalar, use the record's
+field name (or value when the record has no field). Include each referenced ID in
+evidence_ids. Use only evidence actually present in this request. When the relevant
+field was absent or the measurement is unsupported, state the limitation qualitatively.
+Write recommendations and judgments in qualitative prose. Put proposed numbers only in
+the proposed_values array on proposed or judgment segments, as {"value": 5, "kind": "position"}.
+Position is percent of NAV from 0 to 100; score is 0 to 10; probability is a fraction
+from 0 to 1 or a percentage from above 1 through 100 (encode 1% as 0.01). Target and
+stop must be positive and use the single instrument's evidenced quote currency. Cite
+that price evidence in the same segment. The program renders the proposed values separately.
 Use an empty evidence_ids list when no evidence informs the segment. Put evidence-backed
 observations in a separate segment from qualitative discussion of an unexecuted backtest.
 Numeric backtest metrics always require a cited execution receipt."""
@@ -71,7 +78,7 @@ Use JSON double quotes and escape line breaks in strings. Begin with { and end w
 Fill every listed port with a concise answer. Put each finding in its matching port.
 Make each finding or short paragraph a separate segment. Give it only the evidence IDs
 supporting that segment, with an empty list for uncited prose. Copy each ID exactly.
-Place citations only in evidence_ids; do not put citation markup in text.
+List citations in evidence_ids. In text, use only the required numeric ref lines for citations.
 Use the role methods for analysis. This JSON contract governs the final answer format.
 Omit claims unless needed. Every claim requires claim_id, text, evidence_ids, role and reversal_condition.
 Use only evidence in the supplied projection and evidence IDs returned by the coordinator for citations.
@@ -93,7 +100,7 @@ segment, with separate evidence_ids for each. Put each finding in one port only.
 tables, quotations, nested reports and repeated upstream arguments. Prioritize essential
 decision details. Finish the complete JSON before adding any further detail."""
 _DEBATE_SYSTEM = """Return only one concise JSON object. Copy evidence IDs exactly from visible
-Evidence records. Put them only in evidence_ids, never inline in text or reversal_condition.
+Evidence records. List them in evidence_ids and the required numeric ref lines in text.
 Give your own seat's analysis. Treat role methods as ways to select evidence for this speech.
 Return only the requested claims or rebuttals. Choose the strongest supported points and
 keep each item to one short sentence. If a calculation or source is unavailable, state the
@@ -103,7 +110,7 @@ Keep your reasoning brief so you can finish the JSON within the output budget.
 _OPENING_FORMAT = """
 Use {"claims": [{"claim_id": "side-unique-id", "text": "claim",
 "evidence_ids": ["id"], "role": "observed", "reversal_condition": "condition"}]} for your three strongest short claims.
-Apply role to text. Keep the separate reversal condition qualitative or support its figures with the same evidence.
+Apply role to text. Keep the separate reversal condition qualitative and free of evidence IDs.
 Prefix claim IDs with your side, and cite evidence on every claim. Do not include rebuttals.
 Only if essential, include refetch with need_id, port, reason, arguments for the routed tool, and
 selector with subjects, fields, and limit."""

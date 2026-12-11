@@ -114,15 +114,24 @@ def test_frozen_exclusions_are_bound_to_an_exact_need_and_cutoff():
 
 
 def test_ab_exclusions_use_panel_sidecar_and_registered_cutoffs():
-    """Load the seven declarations without treating snapshot metadata as authorization."""
+    """Load only configured needs at registered cutoffs, independent of snapshot metadata."""
     cases, _ = load_plan()
     evidence = {"acquisition": PACK_ACQUISITION,
                 "coverage": {"excluded": [{"tool": "get_market_data", "reason": "Forged exclusion"}]}}
     needs = {case["preset"]: {item.need_id for item in _desk_exclusions(case, evidence)} for case in cases}
     assert needs == {
-        "equity_research_team": {"stock.candidate_statements", "security.valuation", "security.identity"},
+        "equity_research_team": {
+            "stock.candidate_statements", "security.valuation", "security.identity",
+            "market.macro_releases", "sector.classification", "sector.fundamentals",
+            "stock.sector_constituents", "sector.benchmark_history",
+        },
         "investment_committee": {"issuer.statements", "security.valuation", "issuer.events"},
-        "crypto_research_lab": {"crypto.funding_oi"},
+        "crypto_research_lab": {
+            "crypto.funding_oi", "crypto.network_identity", "crypto.network_metrics",
+            "crypto.exchange_whale_flows", "crypto.stablecoin_supply", "defi.protocol_universe",
+            "defi.tvl_dex_lending", "defi.protocol_revenue", "token.supply_unlocks",
+            "crypto.derivatives_basis", "crypto.liquidations",
+        },
     }
     for case in cases:
         assert not _desk_exclusions({**case, "cutoff": "2026-10-15T00:00:00Z"}, evidence)

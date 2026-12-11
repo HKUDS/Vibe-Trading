@@ -745,6 +745,11 @@ def test_recorded_pack_desk_role_replay(case, coverage_mode, tmp_path, monkeypat
     budget = json.loads((run_dir / "desk/budget.summary.json").read_text())
     assert budget["actual_token_limit"] == 600_000
     ledger = json.loads((run_dir / "desk/ledger.json").read_text())
+    collect_result = json.loads((run_dir / "desk/nodes/collect.json").read_text())["result"]
+    excluded = {item.need_id for item in client.frozen_replay.exclusions}
+    assert {gap["need_id"] for gap in collect_result["gaps"] if gap["declared"]} == excluded
+    for need in excluded:
+        assert f"Unavailable in the frozen pack as of {cutoff.isoformat()} for {need}" in markdown
     if coverage_mode == "all" and not book["filings"]:
         assert len(collection_rounds) == 1
         assert any(row["source"] == "get_fundamentals" and row["kind"] == "failure"
@@ -756,17 +761,18 @@ def test_recorded_pack_desk_role_replay(case, coverage_mode, tmp_path, monkeypat
         assert run.status.value == "failed" and run.report_is_partial
         assert "Frozen coverage missing for" in markdown
         assert "Status: incomplete**" in markdown
-        collect_result = json.loads((run_dir / "desk/nodes/collect.json").read_text())["result"]
         assert collect_result["status"] == "partial"
+        assert any(not gap["declared"] and gap["need_id"] == (
+            "crypto.price_history" if case["family"] == "crypto_research" else "security.price_history"
+        ) for gap in collect_result["gaps"])
         (price_page,) = [row["value"] for row in ledger["snapshots"][0]["records"]
                         if row["kind"] == "observation" and row["source"] == "get_market_data"]
         assert price_page["_paging"]["returned"] == price_page["_paging"]["total"] == 1
         return
+    assert collect_result["status"] == "complete"
     if committee_acceptance:
         assert run.status.value == "completed" and not run.report_is_partial
         assert "Status: complete**" in markdown
-        for need in ("issuer.statements", "security.valuation", "issuer.events"):
-            assert f"Unavailable in the frozen pack as of {cutoff.isoformat()} for {need}" in markdown
     collected = [row for row in ledger["snapshots"][0]["records"] if row["kind"] == "observation"]
     price_pages = sorted(
         (row for row in collected if row["source"] == "get_market_data"),

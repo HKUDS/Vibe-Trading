@@ -5,6 +5,27 @@ exclusions:
     need: stock.candidate_statements
     cutoffs: &registered_cutoffs ["2026-10-07T00:00:00Z", "2026-10-14T00:00:00Z"]
     reason: SEC tool merges later comparative values and has no as-of input.
+  # Verified against coverage.included in both ab-20261211b equity snapshots.
+  - preset: equity_research_team
+    need: market.macro_releases
+    cutoffs: *registered_cutoffs
+    reason: The frozen coverage contains no macroeconomic releases or release calendar.
+  - preset: equity_research_team
+    need: sector.classification
+    cutoffs: *registered_cutoffs
+    reason: The frozen coverage has instrument identity and no historical sector classification.
+  - preset: equity_research_team
+    need: sector.fundamentals
+    cutoffs: *registered_cutoffs
+    reason: The frozen coverage has AAPL primary SEC text and no sector fundamentals.
+  - preset: equity_research_team
+    need: stock.sector_constituents
+    cutoffs: *registered_cutoffs
+    reason: The frozen coverage has no point-in-time sector membership or constituent list.
+  - preset: equity_research_team
+    need: sector.benchmark_history
+    cutoffs: *registered_cutoffs
+    reason: The only frozen benchmark bars are for the broad-market SPY ETF. No sector benchmark was archived.
   - preset: equity_research_team
     need: security.valuation
     cutoffs: *registered_cutoffs
@@ -29,3 +50,44 @@ exclusions:
     need: crypto.funding_oi
     cutoffs: *registered_cutoffs
     reason: The frozen OKX spot tools supply neither timestamped funding nor historical open interest.
+  # Verified against coverage.included in both ab-20261211b crypto snapshots.
+  - preset: crypto_research_lab
+    need: crypto.network_identity
+    cutoffs: *registered_cutoffs
+    reason: The frozen identity entries identify OKX spot instruments. No chain or network identity was archived.
+  - preset: crypto_research_lab
+    need: crypto.network_metrics
+    cutoffs: *registered_cutoffs
+    reason: The frozen coverage contains spot bars and instrument identity only. No on-chain network metrics were archived.
+  - preset: crypto_research_lab
+    need: crypto.exchange_whale_flows
+    cutoffs: *registered_cutoffs
+    reason: The frozen coverage has no exchange wallet or whale flow series.
+  - preset: crypto_research_lab
+    need: crypto.stablecoin_supply
+    cutoffs: *registered_cutoffs
+    reason: The frozen coverage has no historical stablecoin supply series.
+  - preset: crypto_research_lab
+    need: defi.protocol_universe
+    cutoffs: *registered_cutoffs
+    reason: The frozen coverage has no point-in-time DeFi protocol universe.
+  - preset: crypto_research_lab
+    need: defi.tvl_dex_lending
+    cutoffs: *registered_cutoffs
+    reason: The frozen coverage has no DeFi TVL, DEX activity, or lending series.
+  - preset: crypto_research_lab
+    need: defi.protocol_revenue
+    cutoffs: *registered_cutoffs
+    reason: The frozen coverage has no historical DeFi protocol revenue.
+  - preset: crypto_research_lab
+    need: token.supply_unlocks
+    cutoffs: *registered_cutoffs
+    reason: The frozen coverage has no token supply or unlock schedule.
+  - preset: crypto_research_lab
+    need: crypto.derivatives_basis
+    cutoffs: *registered_cutoffs
+    reason: The frozen coverage has spot bars only. No derivatives prices or basis history were archived.
+  - preset: crypto_research_lab
+    need: crypto.liquidations
+    cutoffs: *registered_cutoffs
+    reason: The frozen coverage has no derivatives liquidation history.
