@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import json
 import os
 import stat
 import threading
@@ -168,6 +169,7 @@ def test_lock_failure_returns_an_explicit_cancel_error_and_leaves_state_retryabl
 
     with monkeypatch.context() as patch:
         patch.setattr(fcntl, "flock", refuse)
+        patch.setattr(store_mod, "_RUN_STATE_LOCK_TIMEOUT_SECONDS", 0.05)
         with pytest.raises(ValueError, match="Could not acquire swarm run state lock"):
             store.request_cancel(run.id)
         with pytest.raises(ValueError, match="Could not acquire swarm run state lock"):
@@ -177,6 +179,66 @@ def test_lock_failure_returns_an_explicit_cancel_error_and_leaves_state_retryabl
     assert store.request_cancel(run.id)
     store.update_run(terminal)
     assert store.load_run(run.id).status is RunStatus.cancelled
+
+
+@pytest.mark.parametrize("operation", ["cancel", "update", "reconcile"])
+def test_finalize_refuses_same_thread_state_lock_reentry(tmp_path, monkeypatch, operation):
+    owner = SwarmStore(tmp_path)
+    other = SwarmStore(tmp_path)
+    running = _running()
+    owner.create_run(running)
+    terminal = running.model_copy(update={"status": RunStatus.completed})
+    monkeypatch.setattr(store_mod, "_RUN_STATE_LOCK_TIMEOUT_SECONDS", 0.05)
+
+    def finalize(_snapshot):
+        # A callback may still read the preceding committed snapshot.
+        assert other.load_run(running.id) == running
+        if operation == "cancel":
+            other.request_cancel(running.id)
+        elif operation == "update":
+            other.update_run(terminal)
+        else:
+            other.reconcile_run(running, write=True)
+
+    with pytest.raises(ValueError, match="re-enter.*same thread"):
+        owner.update_run(terminal, finalize=finalize)
+    assert owner.load_run(running.id) == running
+    assert not owner.cancel_requested(running.id)
+    owner.update_run(terminal)
+    assert owner.load_run(running.id) == terminal
+
+
+def test_contended_state_lock_times_out_then_allows_retry(tmp_path, monkeypatch, capsys):
+    import mcp_server
+    from cli.commands import swarm_runtime
+
+    owner = SwarmStore(tmp_path)
+    other = SwarmStore(tmp_path)
+    running = _running()
+    run_dir = owner.create_run(running)
+    terminal = running.model_copy(update={"status": RunStatus.completed})
+    monkeypatch.setattr(store_mod, "_RUN_STATE_LOCK_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr(mcp_server, "_get_swarm_store", lambda: other)
+    monkeypatch.setattr(swarm_runtime.common, "SWARM_DIR", tmp_path)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        with store_mod._lock_run_state(run_dir):
+            cancel = pool.submit(other.request_cancel, running.id)
+            commit = pool.submit(other.update_run, terminal)
+            mcp_cancel = pool.submit(mcp_server.cancel_swarm, running.id)
+            cli_cancel = pool.submit(swarm_runtime.cmd_swarm_cancel, running.id)
+            for attempt in (cancel, commit):
+                with pytest.raises(ValueError, match="timed out; retry"):
+                    attempt.result(timeout=2)
+            reply = json.loads(mcp_cancel.result(timeout=2))
+            assert reply["status"] == "error" and "timed out; retry" in reply["error"]
+            assert cli_cancel.result(timeout=2) == 1
+            assert "timed out; retry" in capsys.readouterr().out
+            assert owner.load_run(running.id) == running
+            assert not owner.cancel_requested(running.id)
+    assert other.request_cancel(running.id)
+    owner.update_run(terminal)
+    assert owner.load_run(running.id).status is RunStatus.cancelled
 
 
 def test_terminal_snapshot_is_monotonic_and_accepts_late_usage(tmp_path):

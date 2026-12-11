@@ -23,7 +23,7 @@ import pytest
 from evals.desk_ab.snapshot import PACK_ACQUISITION, tool_result
 from src.config.limits import TOOL_RESULT_LIMIT, truncate_tool_result
 from src.tools import etf_holdings_tool, gildata_research_tools, institutional_holdings_tool
-from src.tools._result_paging import fit_records
+from src.tools._result_paging import MIN_RESULT_PAGE_LIMIT, fit_records
 from src.tools.etf_holdings_tool import EtfHoldingsTool
 from src.tools.financial_statements_tool import FinancialStatementsTool
 from src.tools.gildata_research_tools import GetCnMacroSeriesTool
@@ -130,6 +130,22 @@ class TestFitRecords:
 
     def test_an_oversized_empty_envelope_is_also_a_failure(self, oversized_field):
         _assert_oversized_page(fit_records([], 0, lambda *_: {"wide": oversized_field}))
+
+    def test_minimum_budget_fits_both_error_and_success(self, oversized_field):
+        records = [{"pad": oversized_field}]
+        default_error = fit_records(records, 0, self._build)
+        assert MIN_RESULT_PAGE_LIMIT == len(default_error)
+        assert fit_records(records, 0, self._build, limit=MIN_RESULT_PAGE_LIMIT) == default_error
+        small_page = fit_records([{"a": 1}], 0, lambda page, _: {"rows": page}, limit=MIN_RESULT_PAGE_LIMIT)
+        assert json.loads(small_page) == {"rows": [{"a": 1}]}
+
+    @pytest.mark.parametrize("limit", [25, MIN_RESULT_PAGE_LIMIT - 1])
+    def test_undersized_budget_is_a_call_error_before_build(self, limit):
+        def build(*_args):
+            pytest.fail("A paging builder was called with an unsupported budget")
+
+        with pytest.raises(ValueError, match=f"limit must be at least {MIN_RESULT_PAGE_LIMIT} characters"):
+            fit_records([], 0, build, limit=limit)
 
     def test_max_records_caps_a_page_below_the_budget(self):
         records = [{"i": i} for i in range(100)]

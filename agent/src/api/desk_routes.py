@@ -16,7 +16,6 @@ from typing import Annotated, Any
 
 import yaml
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Response
-from fastapi.responses import FileResponse
 
 from src.api.helpers import _validate_path_param
 from src.api.security import require_auth
@@ -310,13 +309,13 @@ def _plan(definition_id: str, as_of: str | None = None):
     }
 
 
-def _run_directory(run_id: str) -> Path:
+def _load_desk_run(run_id: str) -> tuple[SwarmStore, SwarmRun]:
     _validate_path_param(run_id, "run_id")
     store = SwarmStore(swarm_runs_root())
     run = store.load_run(run_id)
     if run is None or run.kind != "desk":
         raise HTTPException(404, "Desk run not found")
-    return store.run_dir(run_id)
+    return store, run
 
 
 def _read_artifact(path: Path) -> dict[str, Any]:
@@ -413,18 +412,28 @@ def _list_runs(limit: Annotated[int, Query(ge=1, le=100)] = 20):
 
 @router.get("/runs/{run_id}/evidence")
 def _evidence(run_id: str, node_id: str | None = None, snapshot_id: str | None = None):
-    run_dir = _run_directory(run_id)
+    store, run = _load_desk_run(run_id)
+    run_dir = store.run_dir(run_id)
     definition = _run_definition(run_dir)
     grants = dict.fromkeys((node.node_id for node in definition.nodes), True)
+    report_id = next(node.node_id for node in definition.nodes if node.kind is NodeKind.REPORT)
     if node_id is None:
-        node_id = next(node.node_id for node in definition.nodes if node.kind is NodeKind.REPORT)
+        node_id = report_id
     if node_id not in grants or not _NODE_ID.fullmatch(node_id):
         raise HTTPException(404, "Desk evidence consumer not found")
-    if snapshot_id is None:
-        artifact = _read_artifact(run_dir / "desk" / "nodes" / f"{node_id}.json")
-        snapshot_id = next(
+    if node_id == report_id or snapshot_id is None:
+        if node_id == report_id:
+            artifact = store.read_desk_report_node(run, node_id)
+            if artifact is None:
+                raise HTTPException(404, "Desk artifact is not available")
+        else:
+            artifact = _read_artifact(run_dir / "desk" / "nodes" / f"{node_id}.json")
+        artifact_snapshot = next(
             (item["snapshot_id"] for item in artifact["result"]["artifacts"] if item.get("snapshot_id")), None,
         )
+        if snapshot_id is not None and snapshot_id != artifact_snapshot:
+            raise HTTPException(404, "Desk evidence snapshot is not available")
+        snapshot_id = artifact_snapshot
     if snapshot_id is None:
         raise HTTPException(404, "Desk evidence snapshot is not available")
 
@@ -461,7 +470,8 @@ def _evidence(run_id: str, node_id: str | None = None, snapshot_id: str | None =
 
 @router.get("/runs/{run_id}/debates")
 def _debates(run_id: str):
-    run_dir = _run_directory(run_id)
+    store, run = _load_desk_run(run_id)
+    run_dir = store.run_dir(run_id)
     definition = _run_definition(run_dir)
     debates = []
     for node in definition.nodes:
@@ -480,7 +490,11 @@ def _debates(run_id: str):
 
 @router.get("/runs/{run_id}/report")
 def _report(run_id: str):
-    path = _run_directory(run_id) / "report.md"
-    if not path.is_file():
+    store, run = _load_desk_run(run_id)
+    markdown = store.committed_desk_report(run)
+    if not markdown:
         raise HTTPException(404, "Desk report is not available")
-    return FileResponse(path, media_type="text/markdown", filename="report.md")
+    return Response(
+        markdown, media_type="text/markdown",
+        headers={"Content-Disposition": 'attachment; filename="report.md"'},
+    )

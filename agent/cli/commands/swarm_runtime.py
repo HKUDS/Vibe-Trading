@@ -302,10 +302,11 @@ def _watch_swarm_run(store, runtime, run, dashboard: _SwarmDashboard) -> common.
     if tokens_in or tokens_out:
         token_str = f"\nTokens: ~{tokens_in + tokens_out:,} (in: {tokens_in:,} out: {tokens_out:,})"
 
-    if current.final_report:
+    report = store.committed_desk_report(current) if current.kind == "desk" else current.final_report
+    if report:
         label = "Partial results" if current.report_is_partial else "Final Report"
         common.console.print(f"\n[bold]── {label} ──[/bold]")
-        common.console.print(current.final_report, markup=False)
+        common.console.print(report, markup=False)
 
     common.console.print(f"\n[{status_color}]{current.status.value.upper()}[/{status_color}]  Time: {mins}m {secs}s{token_str}")
 
@@ -656,8 +657,9 @@ def cmd_swarm_show(run_id: str) -> None:
         if task.error:
             lines.append(f"    [red]{task.error[:100]}[/red]")
 
-    if run.final_report:
-        lines.append(f"\n[bold]Final Report:[/bold]\n{run.final_report[:800]}")
+    report = store.committed_desk_report(run) if run.kind == "desk" else run.final_report
+    if report:
+        lines.append(f"\n[bold]Final Report:[/bold]\n{report[:800]}")
 
     common.console.print(common.Panel("\n".join(lines), border_style=status_color, title=run_id))
 

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
+import re
 import stat
 import threading
 import time
@@ -11,6 +13,7 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -78,12 +81,39 @@ _REPLACE_BACKOFF = (0.025, 0.05, 0.1, 0.2, 0.4)  # seconds; len == attempts - 1
 # as an in-process one.
 CANCEL_REQUESTED_FILENAME = "cancel.request"
 _RUN_STATE_LOCK_FILENAME = ".run-state.lock"
+_RUN_STATE_LOCK_TIMEOUT_SECONDS = 5.0
+_RUN_STATE_LOCK_POLL_SECONDS = 0.025
+_RUN_STATE_LOCK_CONTENTION = {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK}
+_RUN_STATE_LOCK_OWNER = threading.local()
 _ACTIVE_RUN_STATUSES = (RunStatus.pending, RunStatus.running)
 _USAGE_TOTALS = ("total_input_tokens", "total_output_tokens", "cache_read_tokens", "cache_creation_tokens")
+_DESK_REPORT_ARTIFACT = "report.md"
+_DESK_REPORT_VERSIONS = "desk/report-versions"
 
 
 class _RunStateLockError(ValueError):
     """Report lock refusal through the existing cancellation error interface."""
+
+
+def _reject_run_state_reentry() -> None:
+    if getattr(_RUN_STATE_LOCK_OWNER, "held", False):
+        raise _RunStateLockError("Cannot re-enter a swarm run state lock on the same thread")
+
+
+def _wait_for_run_state_lock(acquire: Callable[[], None]) -> None:
+    deadline = time.monotonic() + _RUN_STATE_LOCK_TIMEOUT_SECONDS
+    while True:
+        try:
+            acquire()
+            return
+        except OSError as exc:
+            if exc.errno not in _RUN_STATE_LOCK_CONTENTION:
+                raise
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(remaining, _RUN_STATE_LOCK_POLL_SECONDS))
+        if time.monotonic() >= deadline:
+            raise _RunStateLockError("Could not acquire swarm run state lock: timed out; retry the operation")
 
 
 def _check_windows_lock_attributes(attributes: int, *, directory: bool) -> None:
@@ -171,6 +201,7 @@ def _open_posix_run_lock(run_dir: Path) -> Iterator[int]:
 @contextmanager
 def _lock_run_state(run_dir: Path) -> Iterator[None]:
     """Hold an exclusive lock on a stable file beside run.json."""
+    _reject_run_state_reentry()
     with ExitStack() as stack:
         try:
             if os.name == "nt":
@@ -178,17 +209,34 @@ def _lock_run_state(run_dir: Path) -> Iterator[None]:
 
                 fd = stack.enter_context(_open_windows_run_lock(run_dir))
                 # Windows can lock byte zero beyond EOF, so no sentinel is needed.
-                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+                _wait_for_run_state_lock(lambda: msvcrt.locking(fd, msvcrt.LK_NBLCK, 1))
             else:
                 import fcntl
 
                 fd = stack.enter_context(_open_posix_run_lock(run_dir))
-                fcntl.flock(fd, fcntl.LOCK_EX)
+                _wait_for_run_state_lock(lambda: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB))
         except FileNotFoundError:
             raise
         except OSError:
             raise _RunStateLockError("Could not acquire swarm run state lock") from None
-        yield
+        _RUN_STATE_LOCK_OWNER.held = True
+        try:
+            yield
+        finally:
+            _RUN_STATE_LOCK_OWNER.held = False
+
+
+def _read_matching_report_node(payload: str, node_id: str, markdown: str) -> dict | None:
+    from src.desk.nodes import CitedText
+
+    try:
+        node = json.loads(payload)
+        body = CitedText.from_payload(node["outputs"]["report_md"], stored=True).text
+        if node["result"]["node_id"] == node_id and body == markdown:
+            return node
+    except (KeyError, TypeError, ValueError):
+        pass
+    return None
 
 
 def _is_transient_windows_error(exc: OSError) -> bool:
@@ -310,6 +358,7 @@ class SwarmStore:
         Raises:
             ValueError: If the run ID, run record, or state lock is invalid, or locking fails.
         """
+        _reject_run_state_reentry()
         run_dir = self.run_dir(run_id)
         # Keep rejected requests read-only, including classic archives whose
         # terminal status is projected from tasks while run.json is still active.
@@ -357,7 +406,8 @@ class SwarmStore:
 
         Raises:
             FileNotFoundError: If the run record or directory does not exist.
-            ValueError: If the state lock is invalid or cannot be acquired.
+            ValueError: If the state lock is invalid, re-entered or unavailable
+                by the deadline, or the prepared Desk node differs from its report.
         """
         rd = self.run_dir(run.id)
         with _lock_run_state(rd):
@@ -401,12 +451,81 @@ class SwarmStore:
             committed.report_is_partial = True
         if terminal and finalize is not None:
             finalize(committed)
+            if committed.kind == "desk" and committed.final_report:
+                self._stage_desk_report_node(committed, run_file.parent)
         self._atomic_write(run_file, committed.model_dump_json(indent=2))
         if committed is not run:
             run.status = committed.status
             run.report_is_partial = committed.report_is_partial
             run.final_report = committed.final_report
             run.tasks = committed.tasks
+
+    def _stage_desk_report_node(self, run: SwarmRun, run_dir: Path) -> None:
+        """Pin the node written by the Desk callback to the terminal snapshot."""
+        report = next((task for task in run.tasks if _DESK_REPORT_ARTIFACT in task.artifacts), None)
+        if report is None or "/" in report.id or "\\" in report.id:
+            raise ValueError("Desk terminal report is missing its node")
+        payload = (run_dir / "desk" / "nodes" / f"{report.id}.json").read_text(encoding="utf-8")
+        if _read_matching_report_node(payload, report.id, run.final_report) is None:
+            raise ValueError("Desk report node does not match the terminal Markdown")
+        digest = sha256(payload.encode("utf-8")).hexdigest()
+        locator = f"{_DESK_REPORT_VERSIONS}/{digest}.json"
+        version = run_dir / locator
+        version.parent.mkdir(exist_ok=True)
+        self._atomic_write(version, payload)
+        report.artifacts.append(locator)
+
+    def read_desk_report_node(self, run: SwarmRun, node_id: str) -> dict | None:
+        """Read a report node paired with a persisted terminal Desk snapshot.
+
+        Args:
+            run: Snapshot loaded directly from the run record.
+            node_id: ID of the report node in the frozen definition.
+
+        Returns:
+            The matching node payload, or None if the report is uncommitted or
+            the node is missing or inconsistent with the record.
+
+        Raises:
+            OSError: If the node cannot be read for a reason other than absence.
+        """
+        markdown = self.committed_desk_report(run)
+        if not markdown or "/" in node_id or "\\" in node_id:
+            return None
+        run_dir = self.run_dir(run.id)
+        artifacts = next((task.artifacts for task in run.tasks if task.id == node_id), ())
+        version = next((path for path in artifacts if path.startswith(f"{_DESK_REPORT_VERSIONS}/")), None)
+        digest = None
+        if version is not None:
+            match = re.fullmatch(rf"{_DESK_REPORT_VERSIONS}/([0-9a-f]{{64}})\.json", version)
+            if match is None:
+                return None
+            digest = match[1]
+            path = run_dir / version
+        else:
+            # Older terminals did not pin the node's bytes in the run record.
+            path = run_dir / "desk" / "nodes" / f"{node_id}.json"
+        try:
+            payload = path.read_text(encoding="utf-8")
+        except (FileNotFoundError, UnicodeError):
+            return None
+        if digest is not None and sha256(payload.encode("utf-8")).hexdigest() != digest:
+            return None
+        return _read_matching_report_node(payload, node_id, markdown)
+
+    @staticmethod
+    def committed_desk_report(run: SwarmRun) -> str | None:
+        """Read the Markdown admitted by a terminal Desk record.
+
+        Args:
+            run: Snapshot loaded directly from the run record.
+
+        Returns:
+            Markdown for a committed Desk report, or None.
+        """
+        if run.kind == "desk" and run.status not in _ACTIVE_RUN_STATUSES:
+            return run.final_report
+        return None
 
     def cancel_requested(self, run_id: str) -> bool:
         """Check for a regular cancellation marker without following symlinks.
@@ -543,6 +662,11 @@ class SwarmStore:
             Copy with live task state and refreshed report information when task files exist, or the
             input run if none are available.
         """
+        # Desk publishes its task state and its report in the same run record.
+        if run.kind == "desk":
+            if run.status in _ACTIVE_RUN_STATUSES and run.final_report is not None:
+                return run.model_copy(update={"final_report": None})
+            return run
         # TaskStore creates its directory on construction. Archives may lack one.
         tasks_dir = self.run_dir(run.id) / "tasks"
         live = [
@@ -621,7 +745,12 @@ class SwarmStore:
         Returns:
             Run view with live task state, a recovered status if every task is terminal, or failure
             state if the run is stale and still running.
+
+        Raises:
+            ValueError: If writeback would re-enter the state lock or cannot acquire it.
         """
+        if write:
+            _reject_run_state_reentry()
         projected, event = self.project_run(run)
         if write and event is not None:
             return self._persist_recovery(run)
@@ -648,7 +777,7 @@ class SwarmStore:
         last_event = _last_event_timestamp(self.run_dir(run.id) / "events.jsonl")
         last_activity = last_event or _parse_iso(hydrated.created_at)
         all_terminal = bool(hydrated.tasks) and all(t.status in terminal_task for t in hydrated.tasks)
-        if all_terminal:
+        if all_terminal and hydrated.kind != "desk":
             finished = max((t for task in hydrated.tasks if (t := _parse_iso(task.completed_at))), default=None)
             completed_at = finished or last_activity or datetime.fromtimestamp(0, tz=timezone.utc)
             recovered = self._recover_terminal(hydrated, now=completed_at)
@@ -672,6 +801,12 @@ class SwarmStore:
     def _recover_terminal(self, run: SwarmRun, *, now: datetime) -> SwarmRun:
         """Pure: derive a terminal SwarmRun from already-terminal tasks."""
         from src.swarm.models import RunStatus, TaskStatus
+
+        if run.kind == "desk":
+            return run.model_copy(update={
+                "status": RunStatus.failed, "completed_at": now.isoformat(),
+                "final_report": None, "report_is_partial": True,
+            })
 
         statuses = {t.status for t in run.tasks}
         if statuses <= {TaskStatus.completed}:
@@ -747,6 +882,8 @@ class SwarmStore:
                 for task in run.tasks:
                     task_store.save_task(task)
                 self._commit_run_locked(run, rd / "run.json")
+        except _RunStateLockError:
+            raise
         except Exception:  # pragma: no cover — best-effort sweep
             logger = __import__("logging").getLogger(__name__)
             logger.warning("Failed to persist reconciliation for run %s", source.id, exc_info=True)

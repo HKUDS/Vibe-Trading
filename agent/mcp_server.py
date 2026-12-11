@@ -3111,7 +3111,9 @@ def _run_to_dict(run, *, timed_out: bool = False, is_stale: bool = False) -> dic
         public_reasoning_effort,
     )
     from src.swarm.serialization import run_level_error, serialize_task
+    from src.swarm.store import SwarmStore
 
+    report = SwarmStore.committed_desk_report(run) if run.kind == "desk" else run.final_report
     return {
         "run_id": run.id,
         "status": run.status.value,
@@ -3120,7 +3122,7 @@ def _run_to_dict(run, *, timed_out: bool = False, is_stale: bool = False) -> dic
         "completed_at": run.completed_at,
         "error": run_level_error(run),
         "tasks": [serialize_task(t) for t in run.tasks],
-        "final_report": run.final_report,
+        "final_report": report,
         "report_is_partial": run.report_is_partial,
         "total_input_tokens": run.total_input_tokens,
         "total_output_tokens": run.total_output_tokens,

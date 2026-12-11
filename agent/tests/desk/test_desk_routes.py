@@ -308,7 +308,8 @@ def test_run_projection_uses_frozen_snapshot_and_filters_node_visibility(client)
     as_of = datetime(2026, 1, 2, tzinfo=timezone.utc)
     definition = replace(load_definition(TEMPLATE), as_of=as_of)
     store.create_run(SwarmRun(id="classic", preset_name="legacy", created_at=as_of.isoformat()))
-    run_dir = store.create_run(SwarmRun(id="desk-run", preset_name=TEMPLATE, kind="desk", created_at=as_of.isoformat()))
+    run = SwarmRun(id="desk-run", preset_name=TEMPLATE, kind="desk", created_at=as_of.isoformat())
+    run_dir = store.create_run(run)
     desk = run_dir / "desk"
     _atomic_write_json(desk / "definition.json", asdict(definition))
     ledger = FileEvidenceLedger(desk, as_of=as_of, node_grants={"report": True, "bull_bear_debate": True})
@@ -323,11 +324,22 @@ def test_run_projection_uses_frozen_snapshot_and_filters_node_visibility(client)
 
     first = ledger.publish((record("shown", ["report"]), record("debate-only", ["bull_bear_debate"])), parent_snapshot_id=None)
     second = ledger.publish((record("later", ["report"]),), parent_snapshot_id=first.snapshot_id)
-    _atomic_write_json(desk / "nodes" / "report.json", {"result": {"artifacts": [{"snapshot_id": first.snapshot_id}]}})
+    markdown = "# Desk report\n\nA claim [evidence:shown]\n"
+    _atomic_write_json(desk / "nodes" / "report.json", {
+        "result": {"node_id": "report", "artifacts": [{"snapshot_id": first.snapshot_id}]},
+        "outputs": {"report_md": {"text": markdown, "evidence_ids": []}},
+    })
     _atomic_write_json(desk / "nodes" / "bull_bear_debate.json", {
         "debate": {"rounds": [{"number": 1, "snapshot_id": first.snapshot_id}], "unresolved": []},
     })
-    (run_dir / "report.md").write_text("# Desk report\n\nA claim [evidence:shown]\n", encoding="utf-8")
+    (run_dir / "report.md").write_text(markdown, encoding="utf-8")
+    assert client.get(f"{BASE}/runs/desk-run/report").status_code == 404
+    assert client.get(f"{BASE}/runs/desk-run/evidence").status_code == 404
+    assert client.get(f"{BASE}/runs/desk-run/evidence", params={"snapshot_id": first.snapshot_id}).status_code == 404
+
+    # Archives produced before report-node versioning have the Markdown in run.json.
+    store.update_run(run.model_copy(update={"status": RunStatus.completed, "final_report": markdown}))
+    (run_dir / "report.md").write_text("Uncommitted compatibility copy", encoding="utf-8")
 
     assert [item["id"] for item in client.get(f"{BASE}/runs").json()] == ["desk-run"]
     steps = client.get("/swarm/runs/desk-run").json()["desk_steps"]
@@ -338,6 +350,8 @@ def test_run_projection_uses_frozen_snapshot_and_filters_node_visibility(client)
     projection = client.get(f"{BASE}/runs/desk-run/evidence").json()
     assert projection["snapshot"]["evidence_ids"] == ["shown"]
     assert projection["projection"]["records"][0]["value"] == {"close": 10}
+    assert client.get(f"{BASE}/runs/desk-run/evidence", params={"snapshot_id": first.snapshot_id}).status_code == 200
+    assert client.get(f"{BASE}/runs/desk-run/evidence", params={"snapshot_id": second.snapshot_id}).status_code == 404
     other = client.get(f"{BASE}/runs/desk-run/evidence", params={"node_id": "bull_bear_debate", "snapshot_id": second.snapshot_id})
     assert other.json()["snapshot"]["evidence_ids"] == ["debate-only"]
     assert client.get(f"{BASE}/runs/desk-run/evidence?node_id=missing").status_code == 404
@@ -345,8 +359,14 @@ def test_run_projection_uses_frozen_snapshot_and_filters_node_visibility(client)
     debate = client.get(f"{BASE}/runs/desk-run/debates").json()[0]
     assert debate["rounds"][0]["snapshot_id"] == first.snapshot_id
     report = client.get(f"{BASE}/runs/desk-run/report")
+    assert report.status_code == 200
     assert "attachment" in report.headers["content-disposition"]
     assert report.text.endswith("A claim [evidence:shown]\n")
+    _atomic_write_json(desk / "nodes" / "report.json", {
+        "result": {"node_id": "report", "artifacts": [{"snapshot_id": second.snapshot_id}]},
+        "outputs": {"report_md": {"text": "Uncommitted node", "evidence_ids": []}},
+    })
+    assert client.get(f"{BASE}/runs/desk-run/evidence").status_code == 404
 
 
 def test_run_name_survives_definition_rename_and_deletion(client):
