@@ -302,11 +302,16 @@ def run_options_backtest(
     warmup_end = evaluation_start_index(config, pd.DatetimeIndex(full_dates))
     dates = full_dates[warmup_end:]
 
-    # Index signals by date
-    signal_by_date: Dict[str, List[Dict[str, Any]]] = {}
+    # Schedule every instruction on its own underlying's bars (#2532). The run
+    # walks the union calendar, but a date only another underlying traded
+    # holds no close for this one: deciding or filling there would price the
+    # leg off a stale close. A fill that lands in the warm-up never happens.
+    fills_by_bar: Dict[pd.Timestamp, List[Dict[str, Any]]] = {}
     for sig in signals:
-        d = sig.get("date", "")
-        signal_by_date.setdefault(d, []).append(sig)
+        underlying = sig.get("underlying", codes[0] if codes else "")
+        fill_bar = _fill_bar(data_map.get(underlying), sig.get("date", ""), same_day_fill)
+        if fill_bar is not None and dates and fill_bar >= dates[0]:
+            fills_by_bar.setdefault(fill_bar, []).append(sig)
 
     # Day-by-day simulation
     cash = float(initial_cash)
@@ -342,25 +347,9 @@ def run_options_backtest(
             ) * abs(pos.qty) * contract_multiplier
         return total
 
-    for idx, current_date in enumerate(dates):
-        full_idx = idx + warmup_end
+    for current_date in dates:
         ts = pd.Timestamp(current_date)
         date_str = str(ts.date()) if hasattr(ts, "date") else str(ts)
-        # Signals are dated the bar they were computed on and priced/filled on
-        # the next bar's close, executed end-of-day on the bar after the
-        # decision (#1293). Equity engines fill the next bar's open; the
-        # options engine deliberately fills the next close because signals are
-        # computed on end-of-day data. A signal dated the last warm-up bar
-        # fills on the first evaluated bar, matching the equity convention;
-        # only signals dated before the very first loaded bar can never fill.
-        # Set options_config.same_day_fill to price a signal on its own date.
-        if same_day_fill:
-            signal_date = date_str
-        elif full_idx > 0:
-            prev = pd.Timestamp(full_dates[full_idx - 1])
-            signal_date = str(prev.date()) if hasattr(prev, "date") else str(prev)
-        else:
-            signal_date = None
 
         # 1. Get underlying price and IV for the current day
         spot_prices: Dict[str, float] = {}
@@ -419,9 +408,8 @@ def run_options_backtest(
                     })
                     positions.remove(pos)
 
-        # 3. Execute the prior bar's signals at today's prices
-        day_signals = signal_by_date.get(signal_date, []) if signal_date else []
-        for sig in day_signals:
+        # 3. Execute the instructions whose underlying closes on this bar
+        for sig in fills_by_bar.get(ts, []):
             action = sig.get("action", "")
             legs = sig.get("legs", [])
             underlying = sig.get("underlying", codes[0] if codes else "")
@@ -444,6 +432,24 @@ def run_options_backtest(
 
                 adj_iv = leg_iv(spot, strike, iv_val, iv_skew, iv_curvature)
                 opt_price = bs_price(spot, strike, T, risk_free_rate, adj_iv, leg_type)
+
+                if action == "open" and _time_until_expiry(expiry_ts, ts, calendar_tz) < pd.Timedelta(0):
+                    # The underlying's next close came after expiry: the
+                    # contract no longer exists to be bought or written.
+                    trade_records.append({
+                        "timestamp": date_str,
+                        "code": underlying,
+                        "option_type": leg_type,
+                        "strike": strike,
+                        "expiry": expiry,
+                        "side": "reject",
+                        "price": 0.0,
+                        "qty": qty,
+                        "pnl": 0.0,
+                        "entry_date": date_str,
+                        "reason": "option expired before the fill bar",
+                    })
+                    continue
 
                 if action == "open":
                     # Open: long pays premium, short receives premium
@@ -701,6 +707,37 @@ def run_options_backtest(
 
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
+
+
+def _fill_bar(
+    frame: Optional[pd.DataFrame], decision_date: str, same_day_fill: bool,
+) -> Optional[pd.Timestamp]:
+    """Return the bar an instruction fills on, read off its underlying's bars.
+
+    Signals are dated the bar they were computed on and fill end-of-day on
+    the underlying's next close (#1293); ``same_day_fill`` fills on the
+    decision close itself. Both closes must be the underlying's own: the
+    run's union calendar contains dates only another underlying traded.
+
+    Args:
+        frame: The underlying's bars, or ``None`` when it was not loaded.
+        decision_date: The instruction's ``date`` (``YYYY-MM-DD``), read in
+            the underlying's own calendar zone.
+        same_day_fill: Fill on the decision bar instead of the next one.
+
+    Returns:
+        The fill bar's timestamp, or ``None`` when the underlying has no close
+        on the decision date or no bar after it.
+    """
+    if frame is None or frame.empty:
+        return None
+    index = frame.index.sort_values()
+    decided = [i for i, bar in enumerate(index) if str(bar.date()) == decision_date]
+    if not decided:
+        return None
+    # The last bar of the decision date carries that date's closing data.
+    fill = decided[-1] if same_day_fill else decided[-1] + 1
+    return pd.Timestamp(index[fill]) if fill < len(index) else None
 
 
 def _find_matching_position(
