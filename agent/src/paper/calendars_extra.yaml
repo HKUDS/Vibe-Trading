@@ -1,0 +1,37 @@
+# 2027 China holidays: State Council circular 国办发明电〔2026〕10号.
+# https://www.forestry.gov.cn/lyj/1/szxx/20261105/695102.html
+# Weekend makeup workdays remain closed on the exchange.
+commitment: "08:30"
+ready_delay_minutes: 30
+coverage_warning_days: 60
+manual_wait_sessions: 5
+settle_session_limit: 60
+markets:
+  cn_a:
+    exchange: XSHG
+    timezone: Asia/Shanghai
+    probe: 000300.SH
+    close_cutoff_minutes: 3
+    template: ["09:30", "11:30", "13:00", "15:00"]
+    coverage_start: 2027-01-01
+    coverage_end: 2027-12-31
+    holidays:
+      - [2027-01-01, 2027-01-03]
+      - [2027-02-05, 2027-02-13]
+      - [2027-04-03, 2027-04-05]
+      - [2027-05-01, 2027-05-05]
+      - [2027-06-09, 2027-06-09]
+      - [2027-09-15, 2027-09-15]
+      - [2027-10-01, 2027-10-07]
+  hk:
+    exchange: XHKG
+    timezone: Asia/Hong_Kong
+    probe: 02800.HK
+    close_cutoff_minutes: 0
+    template: ["09:30", "12:00", "13:00", "16:00"]
+  us:
+    exchange: XNYS
+    timezone: America/New_York
+    probe: SPY.US
+    close_cutoff_minutes: 10
+    template: ["09:30", "16:00"]

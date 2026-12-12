@@ -1,47 +1,10 @@
 """Bounded settled A-share minute chunks using the existing BaoStock transport."""
 
-from contextlib import contextmanager
 from functools import wraps
-from importlib import import_module
-import logging
 from datetime import date, datetime, timedelta
 import math
 import re
 import time
-
-
-@contextmanager
-def _sdk_output():
-    """Route SDK notices to logging under its session lock, never sys.stdout.
-
-    MCP uses stdout as its protocol transport. Module-local print hooks avoid
-    process-wide redirect_stdout, which would also capture unrelated threads.
-    The caller must hold the existing BaoStock session guard.
-    """
-    missing = object()
-    modules = [
-        import_module(name)
-        for name in (
-            "baostock.login.loginout",
-            "baostock.security.history",
-            "baostock.data.resultset",
-        )
-    ]
-    saved = [(module, getattr(module, "print", missing)) for module in modules]
-
-    def notice(*args, **kwargs):
-        logging.getLogger(__name__).debug("BaoStock: %s", " ".join(map(str, args))[:200])
-
-    try:
-        for module in modules:
-            module.print = notice
-        yield
-    finally:
-        for module, original in saved:
-            if original is missing:
-                del module.print
-            else:
-                module.print = original
 
 
 def _background_session(function):
@@ -102,44 +65,43 @@ def fetch_chunk(symbol: str, start: str, end: str, interval: str):
     with _baostock_socket_guard(_read_timeout()) as acquired:
         if not acquired:
             raise TimeoutError("BaoStock session busy")
-        with _sdk_output():
-            login = bs.login()
-            if login.error_code != "0":
-                raise ConnectionError("BaoStock login failed")
-            try:
-                calendar = rows(bs.query_trade_dates(start_date=start, end_date=end))
-                # Missing calendar dates themselves must not become missing sessions.
-                expected_dates = {
-                    str(date.fromisoformat(start) + timedelta(days=i))
-                    for i in range((date.fromisoformat(end) - date.fromisoformat(start)).days + 1)
-                }
-                if {row["calendar_date"] for row in calendar} != expected_dates:
-                    raise ValueError("Source calendar does not cover the chunk")
-                sessions = {row["calendar_date"] for row in calendar if row["is_trading_day"] == "1"}
-                daily = rows(
-                    bs.query_history_k_data_plus(
-                        native,
-                        "date,code,open,high,low,close,volume,tradestatus",
-                        start_date=start,
-                        end_date=end,
-                        frequency="d",
-                        adjustflag="3",
-                    )
+        login = bs.login()
+        if login.error_code != "0":
+            raise ConnectionError("BaoStock login failed")
+        try:
+            calendar = rows(bs.query_trade_dates(start_date=start, end_date=end))
+            # Missing calendar dates themselves must not become missing sessions.
+            expected_dates = {
+                str(date.fromisoformat(start) + timedelta(days=i))
+                for i in range((date.fromisoformat(end) - date.fromisoformat(start)).days + 1)
+            }
+            if {row["calendar_date"] for row in calendar} != expected_dates:
+                raise ValueError("Source calendar does not cover the chunk")
+            sessions = {row["calendar_date"] for row in calendar if row["is_trading_day"] == "1"}
+            daily = rows(
+                bs.query_history_k_data_plus(
+                    native,
+                    "date,code,open,high,low,close,volume,tradestatus",
+                    start_date=start,
+                    end_date=end,
+                    frequency="d",
+                    adjustflag="3",
                 )
-                if {row["date"] for row in daily} != sessions:
-                    raise ValueError("Missing daily status: cannot certify intraday coverage")
-                raw = rows(
-                    bs.query_history_k_data_plus(
-                        native,
-                        "date,time,code,open,high,low,close,volume,amount,adjustflag",
-                        start_date=start,
-                        end_date=end,
-                        frequency=str(frequency),
-                        adjustflag="3",
-                    )
+            )
+            if {row["date"] for row in daily} != sessions:
+                raise ValueError("Missing daily status: cannot certify intraday coverage")
+            raw = rows(
+                bs.query_history_k_data_plus(
+                    native,
+                    "date,time,code,open,high,low,close,volume,amount,adjustflag",
+                    start_date=start,
+                    end_date=end,
+                    frequency=str(frequency),
+                    adjustflag="3",
                 )
-            finally:
-                bs.logout()
+            )
+        finally:
+            bs.logout()
     expected = set()
     for row in daily:
         if row["code"] != native or row["tradestatus"] not in {"0", "1"}:

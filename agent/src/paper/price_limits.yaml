@@ -1,0 +1,52 @@
+version: r30-m1-1
+ticks: {cn_stock: "0.01", cn_etf: "0.001"}
+boards:
+  main:
+    - {from: 1996-12-16, band: "0.10"}
+  chinext:
+    - {from: 2009-10-30, band: "0.10"}
+    # https://www.szse.cn/aboutus/trends/news/t20200821_580924.html
+    - {from: 2020-08-24, band: "0.20"}
+  star:
+    # https://star.sse.com.cn/star/media/news/c/c_20190719_4866789.shtml
+    - {from: 2019-07-22, band: "0.20"}
+  etf:
+    - {from: 2004-12-30, band: "0.10"}
+  star_etf:
+    - {from: 2020-09-28, band: "0.20"}
+  chinext_etf:
+    - {from: 2004-12-30, band: "0.10"}
+    - {from: 2020-08-24, band: "0.20"}
+  main_st:
+    # https://www.sse.com.cn/aboutus/mediacenter/hotandd/c/c_20260424_10816474.shtml
+    - {from: 1998-04-22, band: "0.05"}
+    - {from: 2026-07-06, band: "0.10"}
+  chinext_st:
+    - {from: 2009-10-30, band: "0.05"}
+    - {from: 2020-08-24, band: "0.20"}
+ipo:
+  # The early exemptions concern the daily band. Intraday halts and quote
+  # ranges cannot be replayed from OHLC bars.
+  main_sh:
+    - {from: 2006-07-01, unrestricted_sessions: 1}
+    # https://www.sse.com.cn/aboutus/mediacenter/hotandd/c/c_20150912_3988713.shtml
+    - {from: 2013-12-13, first_up: "0.44", first_down: "0.36"}
+    - {from: 2023-04-10, unrestricted_sessions: 5}
+  main_sz:
+    - {from: 2006-07-01, unrestricted_sessions: 1}
+    # Auction controls applied before the whole-day 144%/64% band.
+    - {from: 2013-12-16}
+    # https://www.szse.cn/www/aboutus/trends/news/t20140613_518480.html
+    - {from: 2014-06-13, first_up: "0.44", first_down: "0.36"}
+    - {from: 2023-04-10, unrestricted_sessions: 5}
+  chinext:
+    - {from: 2009-10-30, unrestricted_sessions: 1}
+    - {from: 2013-12-16}
+    - {from: 2014-06-13, first_up: "0.44", first_down: "0.36"}
+    - {from: 2020-08-24, unrestricted_sessions: 5}
+  star:
+    - {from: 2019-07-22, unrestricted_sessions: 5}
+# SZSE's original 20% ETF list. New listings require periodic review.
+# https://docs.static.szse.cn/www/aboutus/trends/news/W020200821764606607644.pdf
+chinext_etfs: ["159804", "159810", "159814", "159908", "159915", "159948", "159949", "159952", "159955", "159956", "159957", "159958", "159964", "159966", "159967", "159971", "159977", "159991"]
+etf_gap_band: "0.20"

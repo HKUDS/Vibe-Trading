@@ -354,3 +354,70 @@ def test_mcp_stdio_projects_redacted_swarm_metadata(tmp_path: Path) -> None:
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5)
+
+
+def test_mcp_stdio_keeps_baostock_diagnostics_off_stdout() -> None:
+    """Run the real SDK metadata, dividend and connect-failure paths via MCP."""
+    script = """
+import baostock as bs
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+from mcp.server.fastmcp import FastMCP
+from backtest.loaders.baostock_loader import _baostock_socket_guard
+
+server = FastMCP("baostock-output-regression")
+
+@server.tool()
+def sdk_failures() -> dict:
+    with _baostock_socket_guard(5) as acquired:
+        assert acquired
+        metadata = bs.query_stock_basic(code="x")
+        dividend = bs.query_dividend_data(code="x")
+        fail = Mock(side_effect=OSError("offline"))
+        with patch.object(bs.util.socketutil, "socket", SimpleNamespace(
+                socket=fail, AF_INET=2, SOCK_STREAM=1)):
+            assert bs.util.socketutil.get_default_socket() is None
+            assert fail.called
+    return {"metadata": metadata.error_code, "dividend": dividend.error_code}
+
+server.run(transport="stdio")
+"""
+    proc = subprocess.Popen(
+        [sys.executable, "-u", "-c", script], cwd=str(AGENT_DIR),
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    )
+    messages: Queue = Queue()
+    threading.Thread(target=_reader, args=(proc.stdout, messages), daemon=True).start()
+
+    def response(expected, timeout):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            line = messages.get(timeout=max(0.01, deadline - time.monotonic()))
+            assert line is not None, "MCP server exited"
+            obj = json.loads(line)
+            assert obj["jsonrpc"] == "2.0"
+            if obj.get("id") == expected:
+                return obj
+        pytest.fail("MCP response timed out")
+
+    try:
+        _send(proc, {
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05", "capabilities": {},
+                "clientInfo": {"name": "baostock-output-test", "version": "1"},
+            },
+        })
+        assert "result" in response(1, INIT_TIMEOUT)
+        _send(proc, {"jsonrpc": "2.0", "method": "notifications/initialized"})
+        _send(proc, {
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": "sdk_failures", "arguments": {}},
+        })
+        result = _extract_tool_result(response(2, CALL_TIMEOUT))
+        assert result["metadata"] != "0"
+        assert result["dividend"] != "0"
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+        proc.wait(timeout=10)

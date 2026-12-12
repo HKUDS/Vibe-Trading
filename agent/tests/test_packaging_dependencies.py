@@ -153,3 +153,13 @@ def test_slack_markdown_dependency_uses_a_published_version_range() -> None:
     expected = "slackify-markdown>=0.2.4,<1"
     assert expected in extras["slack"]
     assert expected in extras["channels"]
+
+
+def test_baostock_is_a_base_install_dependency() -> None:
+    """Install BaoStock with the core wheel and both hashed runtime locks."""
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    assert "baostock==0.9.4" in pyproject["project"]["dependencies"]
+    assert "ashare" not in pyproject["project"]["optional-dependencies"]
+    assert "baostock==0.9.4" in (ROOT / "agent" / "requirements.txt").read_text().splitlines()
+    for lock in ("requirements-lock.txt", "desktop/electron/requirements-windows-lock.txt"):
+        assert "baostock==0.9.4" in (ROOT / lock).read_text()

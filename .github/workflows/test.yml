@@ -153,7 +153,7 @@ jobs:
         # tests skip without statsmodels/arch, and skipped is not tested.
         # BaoStock-backed history contract tests exercise the real SDK with
         # controlled replies, so install the existing optional source extra.
-        run: pip install -e ".[dev,openbb,stats,anthropic,matrix,ashare]"
+        run: pip install -e ".[dev,openbb,stats,anthropic,matrix]"
 
       - name: Verify optional extras under test are importable
         if: needs.change-scope.outputs.scope == 'full'

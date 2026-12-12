@@ -1,0 +1,29 @@
+# Current non-statutory baselines match the backtest and legacy paper engines.
+schedules:
+  engine:
+    cn_a: {commission_rate: "0.00025", commission_min: "5", stamp_tax: "0.0005", transfer_fee: "0.00001"}
+    hk: {hk_commission: "0.00015", hk_stamp_tax: "0.001", hk_levy: "0.0000565", hk_settlement: "0.00002"}
+    us: {commission_per_share: "0", commission_min: "0", sec_fee_rate: "0"}
+  legacy_v1:
+    cn_a: {commission_rate: "0.00025", commission_min: "5", stamp_tax: "0.0005", transfer_fee: "0.00001"}
+    hk: {hk_commission: "0.0003", commission_min: "3", hk_stamp_tax: "0.001", hk_levy: "0.00003", hk_settlement: "0"}
+    us: {commission_per_share: "0.0049", commission_min: "0.99", sec_fee_rate: "0"}
+history:
+  cn_a:
+    # MOF securities stamp duty notices, then ChinaClear transfer schedule.
+    # https://szs.mof.gov.cn/gongzuodongtai/200903/t20090304_118900.htm
+    # https://jiangsu.chinatax.gov.cn/art/2023/8/28/art_8349_432258.html
+    # https://jrj.wuhan.gov.cn/ynzx_57/xwzx/202204/t20220429_1964160.shtml
+    - {from: 0001-01-01, stamp_tax: "0.001", stamp_on_buy: true, transfer_fee: "0.00002"}
+    - {from: 2007-05-30, stamp_tax: "0.003"}
+    - {from: 2008-04-24, stamp_tax: "0.001"}
+    - {from: 2008-09-19, stamp_on_buy: false}
+    - {from: 2022-04-29, transfer_fee: "0.00001"}
+    - {from: 2023-08-28, stamp_tax: "0.0005"}
+  hk:
+    # https://www.hkex.com.hk/-/media/HKEX-Market/Services/Circulars-and-Notices/Participant-and-Members-Circulars/SEHK/2021/ce_SEHK_CT_080_2021.pdf
+    # https://www.ird.gov.hk/eng/pdf/sdo/gazette/es12023277029.pdf
+    - {from: 0001-01-01, hk_stamp_tax: "0.001"}
+    - {from: 2015-02-13, etf_stamp_exempt: true}
+    - {from: 2021-08-01, hk_stamp_tax: "0.0013"}
+    - {from: 2023-11-17, hk_stamp_tax: "0.001"}
