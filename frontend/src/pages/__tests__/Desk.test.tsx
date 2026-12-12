@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router";
-import i18n from "@/i18n";
+import i18n, { type SupportedLanguageCode } from "@/i18n";
 import { ApiError } from "@/lib/api";
 import { Desk } from "../Desk";
 import { DeskRun } from "../DeskRun";
@@ -11,6 +11,12 @@ const { desk, getSwarmRun, swarmSseUrl } = vi.hoisted(() => ({
   swarmSseUrl: vi.fn(),
 }));
 vi.mock("@/lib/api", async (original) => ({ ...await original<typeof import("@/lib/api")>(), api: { desk, getSwarmRun, swarmSseUrl } }));
+
+async function loadDeskLocale(language: SupportedLanguageCode) {
+  await i18n.changeLanguage(language);
+  // The languageChanged handler imports the bundle after changeLanguage resolves.
+  await waitFor(() => expect(i18n.hasResourceBundle(language, "translation")).toBe(true));
+}
 
 beforeEach(async () => {
   await i18n.changeLanguage("en");
@@ -86,7 +92,7 @@ it("submits the historical cutoff and keeps the plan visible when launch is reje
 });
 
 it("localizes the model configuration error next to the run button and links to Settings", async () => {
-  await i18n.changeLanguage("zh-CN");
+  await loadDeskLocale("zh-CN");
   desk.launch.mockRejectedValue(Object.assign(new Error("Use the model settings"), { code: "desk_model_key_missing" }));
   render(<MemoryRouter initialEntries={["/desk?definition=builtin%2Finvestment_committee"]}><Desk /></MemoryRouter>);
   const run = await screen.findByRole("button", { name: i18n.t("desk.run") });
@@ -103,7 +109,7 @@ it.each([
   ["desk_undeclared_user_vars", "当前流程未声明部分输入。请刷新计划后重试。"],
   ["desk_missing_user_vars", "请填写所有必填字段后重试。"],
 ])("localizes the %s launch error next to Run Desk", async (code, message) => {
-  await i18n.changeLanguage("zh-CN");
+  await loadDeskLocale("zh-CN");
   desk.launch.mockRejectedValue(new ApiError("Server input error", 422, code));
   render(<MemoryRouter initialEntries={["/desk?definition=builtin%2Finvestment_committee"]}><Desk /></MemoryRouter>);
   const run = await screen.findByRole("button", { name: i18n.t("desk.run") });
@@ -213,7 +219,7 @@ it("uses the frozen name and ID on the run page without the current definition",
 });
 
 it("uses the language of the run page for primary step labels and retains the identifiers", async () => {
-  await i18n.changeLanguage("zh-CN");
+  await loadDeskLocale("zh-CN");
   getSwarmRun.mockResolvedValue({
     id: "prior", kind: "desk", preset_name: "builtin/investment_committee", status: "completed",
     tasks: [
@@ -410,8 +416,7 @@ it.each(["/other", "/desk?definition=user%2Fsecond"])("keeps %s open when an ear
 });
 
 it("localizes a Desk API status without displaying its server message", async () => {
-  await i18n.changeLanguage("fa");
-  await waitFor(() => expect(i18n.hasResourceBundle("fa", "translation")).toBe(true));
+  await loadDeskLocale("fa");
   desk.plan.mockRejectedValueOnce(new ApiError("Internal details", 404));
   render(<MemoryRouter initialEntries={["/desk?definition=user%2Fmissing"]}><Desk /></MemoryRouter>);
   expect(await screen.findByRole("alert")).toHaveTextContent("منبع میز پیدا نشد.");
