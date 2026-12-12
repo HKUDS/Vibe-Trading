@@ -180,11 +180,12 @@ _BENIGN_TOKEN_FIELD_KEYS_FOLDED = frozenset(
 
 
 @lru_cache(maxsize=8)
-def _internal_roots_for_cwd(cwd: str) -> tuple[str, ...]:
+def _internal_roots_for_cwd(cwd: str, home: str) -> tuple[str, ...]:
     """Compute the internal root prefixes for one working directory.
 
     Args:
-        cwd: Working directory to include among the roots (the cache key).
+        cwd: Current working directory.
+        home: Current home directory, including a temporary Desk home.
 
     Returns:
         Root prefixes, longest first, in both separator spellings.
@@ -194,7 +195,7 @@ def _internal_roots_for_cwd(cwd: str) -> tuple[str, ...]:
     # so parents[2] == the agent/ dir. Anchor tracks layout, not hardcoded.
     agent_dir = Path(__file__).resolve().parents[2]
     cands = [
-        Path.home(),
+        Path(home),
         Path(cwd),
         agent_dir,
         agent_dir.parent,
@@ -216,17 +217,15 @@ def _internal_roots_for_cwd(cwd: str) -> tuple[str, ...]:
 def _internal_roots() -> list[str]:
     """Return the internal root prefixes to hide, longest first.
 
-    Memoized per working directory rather than globally: a set cached on first
-    call would capture the then-current ``Path.cwd()`` and silently stop
-    redacting after an ``os.chdir``, while recomputing unconditionally would
-    re-run ``sysconfig.get_paths()`` for every redacted string on a tool-result
-    hot path. Keying the cache on the live cwd keeps both properties.
+    Cache by working directory and home directory. Both can change between
+    runs in one process. This keeps the anchors current while avoiding
+    repeated sysconfig lookups on the tool-result path.
 
     Returns:
         Root prefixes sorted longest-first, so a nested root is replaced before
         its parent.
     """
-    return list(_internal_roots_for_cwd(str(Path.cwd())))
+    return list(_internal_roots_for_cwd(str(Path.cwd()), str(Path.home())))
 
 
 def redact_internal_paths(text: object) -> str:

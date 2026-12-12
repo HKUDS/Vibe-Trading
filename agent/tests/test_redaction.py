@@ -272,3 +272,15 @@ def test_redact_tool_result_scrubs_basic_authorization_in_stdout() -> None:
     out = red_mod.redact_tool_result(raw)
     assert "dXNlcjpwYXNz" not in out
     assert "Authorization: Basic [redacted]" in out
+
+
+def test_redaction_tracks_desk_home_changes_without_chdir(tmp_path, monkeypatch):
+    """Keep temporary Desk roots private when a worker changes home in place."""
+    for name in ("first", "second", "first"):
+        home = tmp_path / name
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("USERPROFILE", str(home))
+        path = home / "private" / "trace"
+        assert redact_internal_paths(str(path)) == "<redacted>" + os.sep + os.path.join("private", "trace")
+        sibling = str(home.with_name(name + "-public") / "trace")
+        assert redact_internal_paths(sibling) == sibling
