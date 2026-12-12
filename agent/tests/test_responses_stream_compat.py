@@ -57,14 +57,38 @@ class _MappingAsyncRootClient:
         self.responses = _MappingAsyncResponses(events)
 
 
-def _text_delta_event() -> dict[str, Any]:
-    return {
+def _text_stream_events() -> list[dict[str, Any]]:
+    """Return raw gateway mappings for a complete, single-delta response."""
+    delta = {
+        "sequence_number": 0,
         "type": "response.output_text.delta",
         "delta": "hello",
         "item_id": "msg_1",
         "output_index": 0,
         "content_index": 0,
     }
+    completed = {
+        "type": "response.completed",
+        "sequence_number": 1,
+        "response": {
+            "id": "resp_1",
+            "object": "response",
+            "created_at": 0,
+            "status": "completed",
+            "model": "gateway-reasoning-model",
+            "output": [{
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "status": "completed",
+                "content": [{"type": "output_text", "text": "hello", "annotations": []}],
+            }],
+            "parallel_tool_calls": True,
+            "tool_choice": "auto",
+            "tools": [],
+        },
+    }
+    return [delta, completed]
 
 
 @pytest.mark.skipif(
@@ -73,7 +97,7 @@ def _text_delta_event() -> dict[str, Any]:
 )
 def test_responses_stream_accepts_mapping_events() -> None:
     """OpenAI-compatible gateways may yield dicts instead of SDK event objects."""
-    events = [_text_delta_event()]
+    events = _text_stream_events()
     llm = ChatOpenAIWithReasoning(
         model="gateway-reasoning-model",
         api_key="sk-test",
@@ -104,7 +128,7 @@ def test_async_responses_stream_accepts_mapping_events() -> None:
         api_key="sk-test",
         use_responses_api=True,
     )
-    llm.root_async_client = _MappingAsyncRootClient([_text_delta_event()])
+    llm.root_async_client = _MappingAsyncRootClient(_text_stream_events())
     llm._get_request_payload = lambda *args, **kwargs: {
         "model": "gateway-reasoning-model",
         "input": [{"role": "user", "content": "hello"}],
