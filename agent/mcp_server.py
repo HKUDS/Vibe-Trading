@@ -925,7 +925,7 @@ def backtest(run_dir: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Paper-trading step tool (pt-v1.1/pt-v1.2/pt-v1.3/pt-v1.4, VD-12 hand-written wrapper)
+# Paper-trading step tool (versioned research contract, VD-12 hand-written wrapper)
 # ---------------------------------------------------------------------------
 
 
@@ -945,13 +945,14 @@ def paper_trade_step(
     fill_model: str | None = None,
     order_volume_ratio: float | None = None,
     cancel_schedule: _lenient_dict_list_opt = None,
+    commission_basis: str | None = None,
 ) -> str:
     """Run one step of the deterministic paper-trading matching engine; never places real orders.
 
     Matches the injected ``orders`` (or, in Step 7, a ``strategy_path``'s
     per-day orders) against bars under the market's frozen rules (T+1, price
     limits, board lots, fees) and returns ONE in-band JSON document on
-    ``result.content[0].text``: the pt-v1.1/pt-v1.2/pt-v1.3/pt-v1.4 success result, or an AM-5
+    ``result.content[0].text``: the versioned paper-trade success result, or an AM-5
     error envelope (``PAPER_DATA_NOT_READY`` retryable / ``INVALID_REQUEST``
     non-retryable) on the SAME channel — never a transport error. Research-only:
     it reads market data and the injected ledger, matches on paper, and writes
@@ -991,6 +992,9 @@ def paper_trade_step(
             in ``YYYY-MM-DDTHH:MM:00+08:00``. Cancels precede same-label matching,
             stop further fills as pending_cancel and settle at day end. Omitted
             or null keeps the legacy model; [] selects v1.4. No broker writes.
+        commission_basis: Charge the minimum commission per fill (default) or
+            per order. ``per_order`` selects pt-v1.5 for a single-day cn_a
+            five-minute volume-share orders replay.
     """
     from src.tools.paper_trade.tool import run_paper_trade_step
 
@@ -1005,6 +1009,8 @@ def paper_trade_step(
         payload["orders"] = orders
     if strategy_path is not None:
         payload["strategy_path"] = strategy_path
+    if commission_basis is not None:
+        payload["commission_basis"] = commission_basis
     if fee_model is not None:
         payload["fee_model"] = fee_model
     if interval is not None:

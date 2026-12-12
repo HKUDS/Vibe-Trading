@@ -8,6 +8,7 @@ pt-v1.2 adds optional interval/session/path/fill selectors and fingerprint,
 cancel and event outputs. Defaults keep v1.1 bytes and hashes unchanged
 (D4/D8). pt-v1.3 adds volume share and seven-field lifecycle rows. pt-v1.4
 adds caller ids and scheduled cancellation for orders-mode 5m research.
+pt-v1.5 applies an optional minimum commission per order in a volume-share replay.
 Every earlier version keeps its own field set and closed vocabularies;
 new cancel tokens never extend the frozen pt-v1.1 rejection table.
 
@@ -41,6 +42,8 @@ from .cancellation import (
 
 __all__ = [
     "CANCELED_REASON_CODE",
+    "COMMISSION_BASES",
+    "DEFAULT_COMMISSION_BASIS",
     "DEFAULT_FILL_MODEL",
     "DEFAULT_INTERVAL",
     "DEFAULT_ORDER_VOLUME_RATIO",
@@ -57,6 +60,7 @@ __all__ = [
     "SCHEMA_VERSION_V1_2",
     "SCHEMA_VERSION_V1_3",
     "SCHEMA_VERSION_V1_4",
+    "SCHEMA_VERSION_V1_5",
     "SESSION_EVENT_TYPES",
     "SESSIONS",
     "SIDES",
@@ -101,6 +105,7 @@ SCHEMA_VERSION_V1_2 = "pt-v1.2"
 #: registered below with the other resolvable versions.
 SCHEMA_VERSION_V1_3 = "pt-v1.3"
 SCHEMA_VERSION_V1_4 = "pt-v1.4"
+SCHEMA_VERSION_V1_5 = "pt-v1.5"
 
 #: Every version this loader can resolve, oldest first.
 SCHEMA_VERSIONS: tuple[str, ...] = (
@@ -108,6 +113,7 @@ SCHEMA_VERSIONS: tuple[str, ...] = (
     SCHEMA_VERSION_V1_2,
     SCHEMA_VERSION_V1_3,
     SCHEMA_VERSION_V1_4,
+    SCHEMA_VERSION_V1_5,
 )
 
 # ── pt-v1.2 additive request vocabularies (D1/D5/D8) ──
@@ -132,6 +138,9 @@ DEFAULT_PATH_MODEL = "bar_median"
 #: ``volume_share`` (pt-v1.3) caps each order by a share of bar volume.
 FILL_MODELS: tuple[str, ...] = ("all_or_none", "volume_share")
 DEFAULT_FILL_MODEL = "all_or_none"
+
+COMMISSION_BASES = ("per_fill", "per_order")
+DEFAULT_COMMISSION_BASIS = "per_fill"
 
 #: ``order_volume_ratio`` — pt-v1.3 per-order share of bar volume.  1.0 is
 #: the pt-v1.2 behaviour (an order may consume the whole tradable volume);
@@ -203,6 +212,7 @@ _CONTRACT_SCHEMA_PATHS: dict[str, Path] = {
     SCHEMA_VERSION_V1_2: _CONTRACT_SCHEMA_DIR / "paper_trade_step-v1.2.json",
     SCHEMA_VERSION_V1_3: _CONTRACT_SCHEMA_DIR / "paper_trade_step-v1.3.json",
     SCHEMA_VERSION_V1_4: _CONTRACT_SCHEMA_DIR / "paper_trade_step-v1.4.json",
+    SCHEMA_VERSION_V1_5: _CONTRACT_SCHEMA_DIR / "paper_trade_step-v1.5.json",
 }
 
 
@@ -276,22 +286,20 @@ class PaperTradeStepRequest:
     # (parse_request enforces it); the default keeps the v1.2 behaviour.
     order_volume_ratio: float = DEFAULT_ORDER_VOLUME_RATIO
     cancel_schedule: tuple[CancelRequest, ...] | None = None
+    commission_basis: str = DEFAULT_COMMISSION_BASIS
 
     @property
     def uses_v1_4(self) -> bool:
-        return self.cancel_schedule is not None or any(
-            order.order_id is not None for order in self.orders or ()
+        """Cancellation and order-based fees both require stable order IDs on the wire."""
+        return (
+            self.commission_basis == "per_order"
+            or self.cancel_schedule is not None
+            or any(order.order_id is not None for order in self.orders or ())
         )
 
     @property
     def uses_v1_2(self) -> bool:
-        """Whether this call selects the additive pt-v1.2 surface (D8).
-
-        True iff at least one new request field is non-default.  A False
-        request must keep the pt-v1.1 byte-identical output and hash (D4).
-        A pt-v1.3 call selects a non-default ``fill_model`` too, so it is
-        true there as well; :attr:`schema_version` still resolves to v1.3.
-        """
+        """Non-default execution selectors require the v1.2 fields and fingerprint."""
         return (
             self.interval != DEFAULT_INTERVAL
             or self.session != DEFAULT_SESSION
@@ -309,11 +317,9 @@ class PaperTradeStepRequest:
 
     @property
     def schema_version(self) -> str:
-        """The wire ``schema_version`` this request's result must carry.
-
-        Precedence is explicit: any pt-v1.3 field outranks every pt-v1.2
-        selector, so a request selecting both is never a pt-v1.2 document.
-        """
+        """Return the newest wire version required by the selected features."""
+        if self.commission_basis == "per_order":
+            return SCHEMA_VERSION_V1_5
         if self.uses_v1_4:
             return SCHEMA_VERSION_V1_4
         if self.uses_v1_3:
@@ -516,6 +522,12 @@ def parse_request(payload: dict[str, Any]) -> PaperTradeStepRequest:
         fill_model=fill_model,
         order_volume_ratio=order_volume_ratio,
         cancel_schedule=cancel_schedule,
+        commission_basis=_parse_choice(
+            payload.get("commission_basis"),
+            "commission_basis",
+            COMMISSION_BASES,
+            DEFAULT_COMMISSION_BASIS,
+        ),
     )
 
 
@@ -701,13 +713,9 @@ def load_contract_schema(
 ) -> dict[str, Any]:
     """Load one named jsonschema from a VD-13 contract file.
 
-    ``name`` is ``"result"`` (success out-param) or ``"error_envelope"``;
-    ``version`` is one of :data:`SCHEMA_VERSIONS` and defaults to the frozen
-    pt-v1.1 file, so every existing caller keeps reading the same document.
-    A v1.1 result validates ONLY against ``version="pt-v1.1"``; a v1.2 result
-    (``engine_fingerprint`` present) validates against ``version="pt-v1.2"``;
-    a v1.3 result additionally carries ``order_states`` and validates against
-    ``version="pt-v1.3"``.  Read-only.
+    Select the result's own ``schema_version`` to load its success or error
+    schema. Newer contracts also document request fields. The default
+    remains the frozen pt-v1.1 result.
     """
     try:
         path = _CONTRACT_SCHEMA_PATHS[version]

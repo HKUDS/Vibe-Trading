@@ -1,0 +1,746 @@
+{
+  "$comment": "Order-level minimum commission for a single-day cn_a 5m volume-share orders replay. The first execution pays the minimum or percentage commission on cumulative executed notional, whichever is higher. Later executions pay only the increase in that rounded commission. A cancellation retains charges already booked. Transfer fees and sell stamp tax accrue per fill. See the hand-calculated examples in the paper-trade README.",
+  "contract": "paper_trade_step",
+  "version": "pt-v1.5",
+  "status": "proposed",
+  "schemas": {
+    "result": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://vibe-trading.local/schemas/tool_contracts/paper_trade_step-v1.5/result.json",
+      "title": "paper_trade_step per-order commission result (pt-v1.5)",
+      "type": "object",
+      "required": [
+        "schema_version",
+        "tool",
+        "account_id",
+        "market",
+        "range",
+        "received_state_hash",
+        "effective_fee_model",
+        "fills",
+        "rejected_orders",
+        "end_state",
+        "nav_series",
+        "skipped_days",
+        "warnings",
+        "data_provenance",
+        "engine_fingerprint",
+        "canceled_orders",
+        "events",
+        "order_states",
+        "cancel_results",
+        "commission_basis"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "schema_version": {
+          "type": "string",
+          "const": "pt-v1.5"
+        },
+        "tool": {
+          "type": "string",
+          "const": "paper_trade_step"
+        },
+        "account_id": {
+          "type": "string",
+          "minLength": 1,
+          "$comment": "verbatim echo of the input (R4)"
+        },
+        "market": {
+          "type": "string",
+          "const": "cn_a"
+        },
+        "range": {
+          "type": "object",
+          "required": [
+            "from",
+            "to"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          }
+        },
+        "received_state_hash": {
+          "type": "string",
+          "$comment": "Covers commission_basis and the v1.4 non-order inputs, including the normalized cancellation schedule."
+        },
+        "effective_fee_model": {
+          "type": "object",
+          "required": [
+            "commission_rate",
+            "commission_min",
+            "transfer_fee",
+            "stamp_tax_sell"
+          ],
+          "additionalProperties": {
+            "type": "number",
+            "minimum": 0
+          },
+          "$comment": "Effective A-share rates, including defaults and caller overrides."
+        },
+        "fills": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "trade_date",
+              "symbol",
+              "side",
+              "qty",
+              "price",
+              "fee",
+              "reason",
+              "order_id"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "trade_date": {
+                "type": "string"
+              },
+              "symbol": {
+                "type": "string"
+              },
+              "side": {
+                "type": "string",
+                "enum": [
+                  "buy",
+                  "sell"
+                ]
+              },
+              "qty": {
+                "type": "number"
+              },
+              "price": {
+                "type": "number"
+              },
+              "fee": {
+                "type": "number",
+                "$comment": "Increment in cent-rounded cumulative order commission plus this fill's transfer fee and sell stamp tax, rounded HALF_UP to cents.",
+                "minimum": 0
+              },
+              "reason": {
+                "type": "string",
+                "$comment": "VD-15: orders mode = empty string; strategy_path mode = strategy reason text truncated to <=200 chars (UTF-8 safe)"
+              },
+              "order_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            }
+          }
+        },
+        "rejected_orders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "trade_date",
+              "symbol",
+              "side",
+              "qty",
+              "reason_code",
+              "detail",
+              "order_id"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "trade_date": {
+                "type": "string"
+              },
+              "symbol": {
+                "type": "string"
+              },
+              "side": {
+                "type": "string",
+                "enum": [
+                  "buy",
+                  "sell"
+                ]
+              },
+              "qty": {
+                "type": "number"
+              },
+              "reason_code": {
+                "type": "string",
+                "enum": [
+                  "insufficient_cash",
+                  "insufficient_position",
+                  "t_plus_1",
+                  "limit_up",
+                  "limit_down",
+                  "suspended",
+                  "lot_size",
+                  "non_trading_day",
+                  "unknown_symbol",
+                  "corporate_action_unresolved",
+                  "limit_not_marketable"
+                ],
+                "$comment": "AM-14 closed vocabulary (11) — FROZEN, unchanged by pt-v1.2 (D2): the emergency-cancel event lives in canceled_orders, never here"
+              },
+              "detail": {
+                "type": "string"
+              },
+              "order_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            }
+          }
+        },
+        "canceled_orders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "trade_date",
+              "symbol",
+              "side",
+              "qty",
+              "reason_code",
+              "detail",
+              "order_id"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "trade_date": {
+                "type": "string"
+              },
+              "symbol": {
+                "type": "string"
+              },
+              "side": {
+                "type": "string",
+                "enum": [
+                  "buy",
+                  "sell"
+                ]
+              },
+              "qty": {
+                "type": "number"
+              },
+              "reason_code": {
+                "type": "string",
+                "enum": [
+                  "canceled_after_failed_match",
+                  "canceled_after_volume_cap",
+                  "canceled_by_caller"
+                ],
+                "$comment": "v1.4 caller cancellation plus existing failed-match and volume-cap residual tokens; frozen rejection codes are not extended."
+              },
+              "detail": {
+                "type": "string"
+              },
+              "order_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              }
+            }
+          },
+          "$comment": "Canceled residuals, linked to their order and never including already executed quantity."
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "trade_date",
+              "symbol",
+              "event_type",
+              "detail"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "trade_date": {
+                "type": "string"
+              },
+              "symbol": {
+                "type": "string"
+              },
+              "event_type": {
+                "type": "string",
+                "enum": [
+                  "non_trading_day",
+                  "halted",
+                  "price_limit",
+                  "auction_window"
+                ],
+                "$comment": "Session facts (T4, D2). halted = calendar says open, the 5m fetch succeeded, another symbol has bars that day, and this symbol has zero bars for the session (D6)."
+              },
+              "detail": {
+                "type": "string"
+              }
+            }
+          },
+          "$comment": "Existing session facts and their vocabulary are unchanged."
+        },
+        "end_state": {
+          "type": "object",
+          "required": [
+            "cash",
+            "positions"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "cash": {
+              "type": "number"
+            },
+            "positions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "symbol",
+                  "qty",
+                  "avg_cost"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "symbol": {
+                    "type": "string"
+                  },
+                  "qty": {
+                    "type": "number"
+                  },
+                  "avg_cost": {
+                    "type": "number"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "nav_series": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "date",
+              "nav",
+              "cash",
+              "position_value"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "date": {
+                "type": "string"
+              },
+              "nav": {
+                "type": "number"
+              },
+              "cash": {
+                "type": "number"
+              },
+              "position_value": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        "skipped_days": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "date",
+              "reason"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "date": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "non_trading_day",
+                  "market_closed_inferred"
+                ],
+                "$comment": "AM-14 closed vocabulary (2): non_trading_day = cn_a only (CH calendar truth); market_closed_inferred = hk/us only, always accompanied by a warning (AM-6)"
+              }
+            }
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "$comment": "deterministic English strings, never contain timestamps (VD-7 / R1 hard semantics 1)"
+        },
+        "data_provenance": {
+          "type": "object",
+          "required": [
+            "source"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "source": {
+              "type": "string",
+              "$comment": "AM-9 merged-frame form for cn_a, e.g. 'clickhouse+tencent(merged)'"
+            },
+            "ch_as_of": {
+              "type": "string"
+            },
+            "network_as_of": {
+              "type": "string"
+            },
+            "bars_as_of": {
+              "type": "string"
+            },
+            "corporate_actions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "symbol",
+                  "date",
+                  "ratio",
+                  "detected"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "symbol": {
+                    "type": "string"
+                  },
+                  "date": {
+                    "type": "string"
+                  },
+                  "ratio": {
+                    "type": "string",
+                    "$comment": "clean hit = ratio label (e.g. '4:1'); unresolved = the observed close-to-close ratio as a decimal string (fail-closed fact, never a guess)"
+                  },
+                  "detected": {
+                    "type": "boolean",
+                    "$comment": "true = clean split applied; false = unresolved fail-closed rejection (corporate_action_unresolved). Typed to match the T4 emitter (corporate_actions.py); reconciled from the draft's string typing at G1 finalization as its module docstring assigned to T5"
+                  }
+                }
+              }
+            },
+            "limit_provenance": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "$comment": "VD-11 cn_a limit/ST/suspension path tokens, '<symbol>@<date>:<token>' — token set frozen (limits_cn_a.py): limits:stk_limit / limits:heuristic / limits:unavailable / st:stk_st_daily / st:stk_st_daily-no-row / suspend:stk_suspend / suspend:stk_suspend-no-row / limit_list:stk_limit_list_d. Present only for cn_a runs that consulted the band seam"
+            }
+          },
+          "$comment": "Extension set FINALIZED at G1 (was draft-open): AM-9 merge-state fields (ch_as_of/network_as_of/bars_as_of), T4 corporate_actions, VD-11 limit_provenance. Optional fields are omitted when unset, never null. Unchanged by pt-v1.2/pt-v1.3."
+        },
+        "engine_fingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "$comment": "Covers the commission basis, versioned matching rules, volume ratio, schedule and served bars."
+        },
+        "order_states": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "order_id",
+              "status",
+              "add_time",
+              "amount",
+              "filled",
+              "price",
+              "side"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "$comment": "Engine order id (e.g. 'pt-9'), reused verbatim so a caller can reconcile the row with its submitted order."
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "new",
+                  "open",
+                  "filled",
+                  "held",
+                  "pending_cancel",
+                  "canceled",
+                  "rejected"
+                ],
+                "$comment": "JoinQuant OrderStatus vocabulary: 'filled' = partially filled and still active; 'held' = fully filled and terminal; 'canceled'/'rejected' are terminal too. A residual canceled by the per-order volume cap reports 'canceled'."
+              },
+              "add_time": {
+                "type": "string",
+                "$comment": "Pinned to the cn_a session open: 'YYYY-MM-DDT09:30:00+08:00'."
+              },
+              "amount": {
+                "type": "number",
+                "$comment": "Requested order quantity (never the executed quantity)."
+              },
+              "filled": {
+                "type": "number",
+                "$comment": "Executed quantity so far; 0 when the order never filled and less than amount for a partial."
+              },
+              "price": {
+                "type": "number",
+                "$comment": "Average fill price; 0.0 when nothing filled."
+              },
+              "side": {
+                "type": "string",
+                "enum": [
+                  "buy",
+                  "sell"
+                ]
+              }
+            }
+          },
+          "$comment": "Final lifecycle states in caller submission order; exactly the existing seven fields, with caller ids honoured and pending cancellation settled by day end."
+        },
+        "cancel_results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "order_id",
+              "at",
+              "status",
+              "filled",
+              "remaining",
+              "reason"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "at": {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:00\\+08:00$"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pending_cancel",
+                  "rejected"
+                ]
+              },
+              "filled": {
+                "type": "number",
+                "minimum": 0
+              },
+              "remaining": {
+                "type": "number",
+                "minimum": 0
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "cancel_requested",
+                  "already_pending_cancel",
+                  "terminal_held",
+                  "terminal_canceled",
+                  "terminal_rejected"
+                ]
+              }
+            }
+          },
+          "$comment": "Chronological request receipts; ties preserve schedule input order. Pending is observed at request time, not confused with the final order state."
+        },
+        "commission_basis": {
+          "type": "string",
+          "const": "per_order"
+        }
+      }
+    },
+    "error_envelope": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://vibe-trading.local/schemas/tool_contracts/paper_trade_step-v1.5/error_envelope.json",
+      "title": "paper_trade_step in-band error envelope (pt-v1.5)",
+      "type": "object",
+      "required": [
+        "status",
+        "code",
+        "account_id",
+        "market",
+        "range",
+        "message"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "type": "string",
+          "const": "error"
+        },
+        "code": {
+          "type": "string",
+          "enum": [
+            "PAPER_DATA_NOT_READY",
+            "INVALID_REQUEST"
+          ],
+          "$comment": "AM-14 closed vocabulary (2 + transport reserved): PAPER_DATA_NOT_READY = retryable (RM 30min x 3); INVALID_REQUEST = non-retryable. Transport-level MCP errors are reserved for engine-internal faults. Unchanged by pt-v1.2."
+        },
+        "account_id": {
+          "type": "string",
+          "$comment": "verbatim echo even on the error path (AM-4-4/AM-5)"
+        },
+        "market": {
+          "type": "string",
+          "enum": [
+            "cn_a",
+            "hk",
+            "us"
+          ]
+        },
+        "range": {
+          "type": "object",
+          "required": [
+            "from",
+            "to"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          }
+        },
+        "received_state_hash": {
+          "type": "string",
+          "$comment": "present only when the received account_state was parseable (AM-4-4); omitted otherwise, never null — RM reads the absence as 'state unparseable' and must not burn its retry chain"
+        },
+        "message": {
+          "type": "string",
+          "$comment": "deterministic English, no timestamps (VD-7). Frozen formats include strategy_execution_timeout:{YYYY-MM-DD} and strategy_execution_error:{YYYY-MM-DD}:{exception class} (VD-8/B1, Step 7). pt-v1.2 adds 'interval 5m is cn_a-only in pt-v1.2' and the cn_a session gate; pt-v1.3 adds the volume_share 5m/cn_a gate and 'order_volume_ratio requires fill_model=volume_share'."
+        }
+      }
+    },
+    "request": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "$id": "https://vibe-trading.local/schemas/tool_contracts/paper_trade_step-v1.5/request.json",
+      "title": "paper_trade_step per-order commission request (pt-v1.5)",
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "fill_model": {
+          "const": "volume_share"
+        },
+        "order_volume_ratio": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "default": 1.0,
+          "$comment": "Opt-in pt-v1.3 per-order share of available volume, 0 < r <= 1. Each order is capped independently (never a shared bar budget). Accepted ONLY with fill_model='volume_share'; a supplied ratio without it is INVALID_REQUEST. Omitted or null means 1.0 (no reduction)."
+        },
+        "commission_basis": {
+          "const": "per_order"
+        },
+        "market": {
+          "const": "cn_a"
+        },
+        "interval": {
+          "const": "5m"
+        },
+        "orders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "symbol",
+              "side",
+              "qty"
+            ],
+            "properties": {
+              "symbol": {
+                "type": "string"
+              },
+              "side": {
+                "enum": [
+                  "buy",
+                  "sell"
+                ]
+              },
+              "qty": {
+                "type": "number"
+              },
+              "limit": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "order_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1,
+                "maxLength": 128
+              }
+            }
+          }
+        },
+        "strategy_path": {
+          "type": "null"
+        },
+        "fee_model": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "cancel_schedule": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "required": [
+              "order_id",
+              "at"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "order_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        }
+      },
+      "$comment": "Both dates must identify the same trading day. Orders use caller or positional ids. Explicit per_fill, missing or null commission_basis uses the previous version selected by the other fields.",
+      "required": [
+        "commission_basis",
+        "market",
+        "interval",
+        "fill_model",
+        "orders",
+        "account_id",
+        "account_state",
+        "from_date",
+        "to_date"
+      ]
+    }
+  }
+}
