@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from copy import copy, deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -140,6 +140,7 @@ class EvidenceCapture:
         self.presentations: dict[str, dict[str, frozenset[tuple]]] = {}
         self.origins: dict[str, tuple[str | None, int]] = {_LEAD: (None, 0)}
         self.provenance: dict[str, dict] = {}
+        self._market_intervals: dict[str, str] = {}
         self.closed = False
 
     def close(self) -> None:
@@ -221,8 +222,30 @@ class EvidenceCapture:
             record = replace(record, content_hash=evidence_content_hash(record))
             self.head = self.ledger.publish((record,), parent_snapshot_id=self.head).snapshot_id
             self._record_id(owner, short_id)
+            if record.kind is EvidenceKind.OBSERVATION and source == "get_market_data":
+                from src.tools.market_data_tool import _canonicalize_interval
+
+                interval = _canonicalize_interval(str(arguments.get("interval") or "1D").strip())
+                if interval is not None:
+                    self._market_intervals[short_id] = interval
             self._deliver(owner, f"[{short_id}]\n{result}", {short_id: {()}})
             return short_id
+
+    def market_inputs(self, records: Sequence[EvidenceRecord]) -> dict[str, tuple[str, Mapping]]:
+        """Bind captured bar intervals to observations in an authorized projection.
+
+        Args:
+            records: Evidence visible to the requesting Desk agent.
+
+        Returns:
+            Observed intervals and corresponding market payloads.
+        """
+        with self.lock:
+            return {
+                record.evidence_id: (self._market_intervals[record.evidence_id], record.value)
+                for record in records
+                if record.evidence_id in self._market_intervals and isinstance(record.value, Mapping)
+            }
 
     def _record_id(self, owner: str, short_id: str) -> str:
         self.count += 1

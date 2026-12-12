@@ -9,13 +9,14 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timezone
-from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
+from backtest.declarative import BacktestRequest, TOOL_NAME as DECLARATIVE_BACKTEST
+from backtest.declarative_process import run_isolated
 from backtest.frozen import frozen_benchmark_entry
-from backtest.metrics import _empty_metrics
+from backtest.metric_keys import METRIC_KEY_CONDITIONS
 from src.agent.tools import ToolRegistry
 from src.tools.backtest_tool import BacktestTool
 from src.tools.quantlib_tool import QuantlibCallTool
@@ -47,8 +48,6 @@ _METRIC_FIELDS = (
     (re.compile(r"win[ _-]+rate|胜率", re.I), "win_rate"),
     (re.compile(r"\bsortino\b", re.I), "sortino"),
 )
-# Canonical core keys are available even when there is no successful receipt.
-_BACKTEST_METRIC_KEYS = frozenset(_empty_metrics(0))
 _RATE_METRICS = frozenset({"annual_return", "total_return", "max_drawdown", "win_rate"})
 
 
@@ -129,7 +128,8 @@ def _receipt(
         status=result.get("status", "ok" if result.get("ok") is True else "error"),
         exit_code=result.get("exit_code"),
     )
-    _atomic_write_json(directory / "receipt.json", asdict(receipt))
+    extra = {key: result[key] for key in ("entry_point", "isolation", "metric_keys") if key in result}
+    _atomic_write_json(directory / "receipt.json", {**asdict(receipt), **extra})
     return directory
 
 
@@ -416,10 +416,52 @@ def _run_quantlib(
     return json.dumps(result), None if metrics is None else _Computation(directory, metrics, parent_ids)
 
 
+def _run_declarative(
+    root: Path, arguments: dict, records: Sequence[EvidenceRecord], parent_ids: frozenset[str],
+    as_of: datetime, market_inputs: Mapping[str, tuple[str, Mapping]], limits: Mapping,
+) -> tuple[str, _Computation | None]:
+    request = BacktestRequest.parse(arguments)
+    if not parent_ids:
+        raise ValueError("Declarative backtests require visible market evidence IDs")
+    if date.fromisoformat(request.end_date) > as_of.date():
+        raise ValueError("Backtest dates exceed the evidence cutoff")
+    config = request.model_dump(exclude_none=True)
+    manifest, used = _freeze_observations(root, config, records, as_of, market_inputs, parent_ids)
+    _atomic_write_json(manifest.with_name("request.json"), config)
+    inputs = _frozen_input_files(root, manifest)
+    inputs["request.json"] = manifest.with_name("request.json").read_bytes()
+    run_dir = _local(root, f"backtests/{uuid4().hex}")
+    run_dir.mkdir(parents=True)
+    started = datetime.now(timezone.utc)
+    result = run_isolated(
+        manifest.parent, run_dir,
+        timeout_seconds=limits["timeout_seconds"], memory_limit_mb=limits["memory_limit_mb"],
+    )
+    result["entry_point"] = DECLARATIVE_BACKTEST
+    finished = datetime.now(timezone.utc)
+    metrics = None
+    outputs = {}
+    if result["status"] == "ok":
+        outputs = {str(name): _local(run_dir, name).read_bytes() for name in _BACKTEST_OUTPUTS}
+        metrics = redact_payload(json.loads(outputs["run_card.json"])["metrics"], sink=RESULT_SINK)
+        keys = json.loads(_local(run_dir, "metric_keys.json").read_bytes())
+        if (
+            not isinstance(keys, list) or not all(isinstance(key, str) for key in keys)
+            or not METRIC_KEY_CONDITIONS.keys() >= set(keys) >= metrics.keys()
+        ):
+            raise ValueError("Backtest worker returned undeclared or inconsistent metric keys")
+        result["metric_keys"] = keys
+        result["metrics"] = metrics
+        outputs["metrics.json"] = json.dumps(metrics, allow_nan=False, indent=2).encode("utf-8")
+    directory = _receipt(root, "backtest", config, started, finished, result, inputs, outputs)
+    return json.dumps(result), None if metrics is None else _Computation(directory, metrics, used)
+
+
 def _execute(
     run_dir: Path, node_id: str, registry: ToolRegistry, name: str, arguments: dict,
     records: Sequence[EvidenceRecord], as_of: datetime,
     *, market_inputs: Mapping[str, tuple[str, Mapping]] | None = None,
+    backtest_limits: Mapping | None = None,
 ) -> tuple[str, _Computation | None]:
     try:
         root = _local(run_dir.resolve(), f"nodes/{node_id}/compute")
@@ -452,6 +494,12 @@ def _execute(
             return _run_backtest(
                 root, registry, {"run_dir": str(root)}, records, frozenset(parents), as_of, market_inputs or {},
             )
+        if name == DECLARATIVE_BACKTEST:
+            if backtest_limits is None:
+                raise ValueError("Declarative backtest limits must be configured")
+            return _run_declarative(
+                root, arguments, records, frozenset(parents), as_of, market_inputs or {}, backtest_limits,
+            )
         return _run_quantlib(root, registry, arguments, frozenset(parents))
     except (AttributeError, KeyError, OSError, TypeError, ValueError) as exc:
         return _error(f"Desk compute rejected the request: {exc}"), None
@@ -466,8 +514,7 @@ def _unmatched_backtest_figures(
         and record.source == "backtest" and isinstance(record.value, Mapping)
     ]
     unmatched = []
-    receipt_keys = frozenset(key for record in metrics for key in record)
-    for start, end, field, figure in _backtest_figures(text, receipt_keys=receipt_keys):
+    for start, end, field, figure in _backtest_figures(text):
         observations = (_observed_figure(record.get(field), None) for record in metrics)
         valid_unit = figure.unit not in _RATE_SCALES or field in _RATE_METRICS
         if not valid_unit or field is None or not any(
@@ -477,20 +524,22 @@ def _unmatched_backtest_figures(
     return unmatched
 
 
-@lru_cache(maxsize=32)
-def _metric_labels(keys: frozenset[str]) -> tuple[tuple[re.Pattern, str], ...]:
-    schema_labels = []
-    for key in sorted(keys):
-        words = map(re.escape, key.split("_"))
-        expression = r"[\s_-]+".join(words)
-        schema_labels.append((re.compile(rf"(?<!\w){expression}(?!\w)", re.I), key))
-    return (*_METRIC_FIELDS, *schema_labels)
+_METRIC_LABELS = (*_METRIC_FIELDS, *(
+    (re.compile(r"(?<!\w)" + r"[\s_-]+".join(map(re.escape, key.split("_"))) + r"(?!\w)", re.I), key)
+    for key in sorted(METRIC_KEY_CONDITIONS)
+))
+
+
+def _metric_row_key(cell: str) -> str | None:
+    key = re.sub(r"[-\s]+", "_", cell.strip().strip("*_`").casefold())
+    return key if key in METRIC_KEY_CONDITIONS else None
 
 
 def _backtest_figures(text: str, *, report: bool = False, receipt_keys: frozenset[str] = frozenset()):
-    """Locate backtest numbers and the metric each one purports to represent."""
-    metric_keys = _BACKTEST_METRIC_KEYS | receipt_keys
-    metric_labels = _metric_labels(metric_keys)
+    """Locate backtest figures using the engine contract for all runs.
+
+    The older Markdown call signature still supplies receipt_keys.
+    """
     backtest_section = False
     table_fields = ()
     offset = 0
@@ -505,31 +554,31 @@ def _backtest_figures(text: str, *, report: bool = False, receipt_keys: frozense
         is_table = "|" in line
         explicit = bool(_BACKTEST_EXPLICIT.search(line))
         cells = line.lstrip().removeprefix("|").removesuffix("|").split("|") if is_table else [line]
-        row_key = re.sub(r"[-\s]+", "_", cells[0].strip().strip("*_`").casefold()) if is_table else None
-        row_field = row_key if row_key in metric_keys else None
+        row_field = _metric_row_key(cells[0]) if is_table else None
+        if is_table and not tuple(_displayed_figures(line)):
+            header = tuple(
+                _metric_row_key(cell) or next((field for label, field in _METRIC_LABELS if label.search(cell)), None)
+                for cell in cells
+            )
+            if any(header) or any(char.isalpha() for char in line):
+                table_fields = header if any(header) else ()
+            continue
         if report and not (backtest_section or explicit or is_table and (table_fields or row_field)):
             if not is_table and line.strip():
                 table_fields = ()
             continue
         if not (row_field or backtest_section or _BACKTEST_CLAIM.search(line) or _DRAWDOWN_ALIAS.search(line)
-                or any(label.search(line) for label, _ in metric_labels) or is_table and table_fields):
+                or any(label.search(line) for label, _ in _METRIC_LABELS) or is_table and table_fields):
             continue
         if not is_table and line.strip():
             table_fields = ()
         if is_table:
             line_start += len(line) - len(line.lstrip()) + int(line.lstrip().startswith("|"))
-        if is_table and not tuple(_displayed_figures(line)):
-            header = tuple(
-                next((field for label, field in metric_labels if label.search(cell)), None) for cell in cells
-            )
-            if any(header) or any(char.isalpha() for char in line):
-                table_fields = header if any(header) else ()
-            continue
         previous_field = None
         for column, cell in enumerate(cells):
             # A phrase can match both a display alias and its canonical key.
             labels = sorted({
-                (match.start(), field) for label, field in metric_labels for match in label.finditer(cell)
+                (match.start(), field) for label, field in _METRIC_LABELS for match in label.finditer(cell)
             })
             if not any(field == "max_drawdown" for _, field in labels):
                 labels.extend((match.start(), "max_drawdown") for match in _DRAWDOWN_ALIAS.finditer(cell))

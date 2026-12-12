@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+from backtest.metric_keys import METRIC_KEY_CONDITIONS
 from src.desk.contracts import ArtifactRef, EvidenceKind, EvidenceRecord
 from src.desk.markdown import render_markdown, verify_markdown
 
@@ -533,6 +534,18 @@ def test_r6_backtest_metric_row_requires_current_receipt(metric):
     checked = verify_markdown(report, evidence, presented={"E1": {()}})
     assert checked.paragraphs[0].figures[0].removed
     assert "9.99" not in render_markdown(checked, labels=_LABELS, chinese=False)
+
+
+@pytest.mark.parametrize("key", METRIC_KEY_CONDITIONS)
+def test_every_contract_key_requires_a_backtest_receipt_in_a_neutral_table(key):
+    label = key.replace("_", " ").title()
+    observation = {"E1": _row("E1", {"close": 9.99})}
+    rows = f"| Measure | Value |\n|---|---|\n| {label} | 9.99 [E1] |"
+    columns = f"| Strategy | {label} |\n|---|---|\n| Baseline | 9.99 [E1] |"
+    for report in (rows, columns):
+        checked = verify_markdown(report, observation)
+        assert checked.paragraphs[0].figures[0].removed
+        assert "9.99" not in render_markdown(checked, labels=_LABELS, chinese=False)
 
 
 def test_r6_receipt_keys_drive_neutral_table_rows_with_optional_outer_pipes():

@@ -20,3 +20,8 @@ terminal_wait_seconds: 2
 step_share_factor: 0.95
 # Opening receipts in r3 ranged up to about 22K, including prompted context.
 min_step_tokens: 20000
+
+declarative_backtest:
+  enabled: true
+  timeout_seconds: 45
+  memory_limit_mb: 1024

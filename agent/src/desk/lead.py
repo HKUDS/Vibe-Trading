@@ -40,8 +40,8 @@ from .evidence_capture import (
 )
 from .lead_attempts import latest_attempts
 from .lead_budget import DeskModel, RunAccounting, RunBudget
-from .identity import _DeskRuntime, _run_identity
-from .lead_compute import ComputeTool
+from .identity import _DeskRuntime, _freeze_run_identity, _run_identity
+from .lead_compute import ComputeTool, DeclarativeBacktestSchema
 from .ledger import FileEvidenceLedger, _atomic_write_json, _json_value
 from .markdown import _literal, render_markdown, verify_markdown
 from .nodes import COMPUTE_TOOL_NAME, COMPUTE_TOOLS, _RESEARCH_MODULES
@@ -170,6 +170,7 @@ def start_desk_run(
     playbook: Playbook, *, as_of: str | None, budget: RunBudget,
     frozen: FrozenReplay | None = None, origin_session: str | None = None,
     provider: ProviderConfig | None = None, run_id: str | None = None,
+    identity_snapshot: dict[str, Any] | None = None,
 ) -> str:
     """Persist a new run and start its isolated background agent.
 
@@ -181,6 +182,7 @@ def start_desk_run(
         origin_session: Session to notify of start and finish.
         provider: Optional resolved provider snapshot shared by the lead and all children.
         run_id: Optional caller-assigned run identity.
+        identity_snapshot: Trusted host ledger export to freeze as input to this run.
 
     Returns:
         Durable run ID, without waiting for the provider or research tools.
@@ -249,12 +251,17 @@ def start_desk_run(
                      for key, step in steps.items()},
     }
     try:
+        run_identity, identity_conflicts = _freeze_run_identity(directory, playbook.identity_request, identity_snapshot)
+        if run_identity is not None:
+            meta["identity_snapshot"] = run_identity
         _atomic_write_json(directory / _METADATA, meta)
         account.persist_to(lambda usage: _atomic_write_json(directory / _USAGE, usage))
         worker = _LeadRun(
             store, run, directory, playbook, steps, cutoff, frozen, budget, account, config, lead_config, provider,
         )
         worker.emit("desk.started", {"title": meta["title"], "status": "pending", "as_of": meta["as_of"]})
+        if identity_conflicts:
+            worker.emit("desk.identity.conflict", {"keys": identity_conflicts, "selected_source": "host_snapshot"})
     except Exception:
         lease.close()
         store.recover_desk_run(run.id)
@@ -408,7 +415,8 @@ class _LeadRun:
         self.config = config
         self.lead_config = lead_config
         self.snapshot = provider
-        self.run_identity = _run_identity(directory, playbook.identity_request)
+        frozen_identity = _load_object(directory / _METADATA).get("identity_snapshot")
+        self.run_identity = _run_identity(directory, "", restored_state=frozen_identity)
         grants = {"lead": True}
         self.capture = EvidenceCapture(_ledger(directory, cutoff, grants), grants)
         self.stop = Event()
@@ -596,9 +604,8 @@ class _LeadRun:
                 capture=self.capture, frozen=None, observation=False, stopped=stop.is_set,
                 tools_blocked=model.tools_blocked,
             ))
-        if card and _effective(card, mode, "requires_compute"):
-            # The shared backtest engine requires authored Python. Keep it
-            # outside the lead runtime until it can enforce OS isolation.
+        requires_compute = card is not None and _effective(card, mode, "requires_compute")
+        if requires_compute:
             for name in (COMPUTE_TOOL_NAME,):
                 tool = self.registry.get(name)
                 if tool is not None and not registry.policy.denies(name) and child_exclusion(tool) is None:
@@ -606,6 +613,15 @@ class _LeadRun:
                         tool, work, owner=owner, capture=self.capture, registry=self.registry,
                         stopped=stop.is_set, tools_blocked=model.tools_blocked,
                     ))
+        backtest_limits = self.lead_config.get("declarative_backtest", {})
+        if (
+            (is_lead or requires_compute) and backtest_limits.get("enabled") is True
+            and not registry.policy.denies(DeclarativeBacktestSchema.name)
+        ):
+            registry.register(ComputeTool(
+                DeclarativeBacktestSchema(), work, owner=owner, capture=self.capture, registry=self.registry,
+                stopped=stop.is_set, tools_blocked=model.tools_blocked, backtest_limits=backtest_limits,
+            ))
         if is_lead and not registry.policy.denies("delegate"):
             # A paid Lead turn may cross its soft allowance while returning a
             # delegation. That handoff spends the child's separately admitted

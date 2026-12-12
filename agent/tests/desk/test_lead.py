@@ -8,22 +8,28 @@ from dataclasses import replace
 from functools import partial
 from threading import Barrier, Event
 from time import monotonic, sleep
+from types import SimpleNamespace
 
 import pytest
 
+from src.agent.runtime import AgentRuntime
 from src.agent.tools import BaseTool, ToolRegistry
 from src.api import state
-from src.desk import lead
+from src.config.accessor import get_env_config
+from src.desk import lead, playbook
 from src.desk.contracts import DEFAULT_BUDGET_PROFILE, Allocation
 from src.desk.definitions import load_definition_document
 from src.desk.frozen import _at
 from src.desk.lead_budget import DeskModel, RunAccounting
 from src.desk.playbook import Playbook, PlaybookStep, compile_playbook
 from src.kernel.contracts import LLMResponse, ToolCallRequest
+from src.product.identity.ledger import IdentityLedger
 from src.product.tool_policy import ToolPolicy
 from src.providers.settings import ModelOptions, ProviderConfig
+from src.session.thread import ThreadLog
 from src.swarm.models import RunStatus
 from src.swarm.store import SwarmStore
+from src.tools import swarm_tool
 from src.tools.market_data_tool import MarketDataTool
 from src.tools.read_file_tool import ReadFileTool
 
@@ -282,6 +288,8 @@ def test_frozen_replay_uses_cutoff_and_never_calls_the_live_binding(sandbox, mon
             return _answer("Source close was USD 42 {E1:close}.")
         assert {tool["function"]["name"] for tool in tools} <= {
             "delegate", "get_stock_news", "read_file", "read_evidence",
+            # Reads only captured evidence, so it never reaches the live binding.
+            "backtest_declarative",
         }
         return _call("get_stock_news")
 
@@ -349,6 +357,133 @@ def test_desk_seats_inherit_user_identity_but_cannot_seed_symbols_from_assignmen
     assert view.status == "complete", view
     assert view.missing_steps == ()
     assert replayed == ["AAPL.US"]
+
+
+@pytest.mark.parametrize("tool_type", [swarm_tool.RunDeskTool, swarm_tool.SwarmTool])
+def test_chat_desk_inherits_same_batch_identity(sandbox, monkeypatch, tmp_path, tool_type):
+    class Resolver(BaseTool):
+        name = "search_symbol"
+        is_readonly = True
+
+        def execute(self, **kwargs):
+            return json.dumps({"ok": True, "data": {"query": kwargs["query"], "candidates": [
+                {"symbol": "AAPL.US", "source": "fixture"},
+            ]}})
+
+    fetched = []
+
+    class Bars(MarketDataTool):
+        def execute(self, **kwargs):
+            symbol, = kwargs["codes"]
+            fetched.append(symbol)
+            return json.dumps({symbol: [{"trade_date": "2026-10-06", "close": 42}]})
+
+    build = lead._build_desk_registry
+
+    def build_registry(names, *, policy):
+        registry = build(names, policy=policy)
+        registry.register(Bars(roots=policy.file_roots))
+        return registry
+
+    monkeypatch.setattr(lead, "_build_desk_registry", build_registry)
+    monkeypatch.setattr("src.agent.runtime.SESSIONS_DIR", tmp_path / "sessions")
+
+    openings = []
+
+    def compile_opening(*args, **kwargs):
+        book = compile_playbook(*args, **kwargs)
+        openings.extend(book.steps[:2])
+        return replace(book, steps=tuple(openings))
+
+    monkeypatch.setattr(playbook, "compile_playbook", compile_opening)
+    checked = {}
+
+    def child_script(messages, tools):
+        result = _tool_message(messages)
+        if messages[0]["content"].startswith("You are the lead"):
+            if result is None:
+                return _call("delegate", steps=[step.step_id for step in openings], blind=True)
+            return _answer("Both researchers answered.")
+        request = json.loads(next(item["content"] for item in messages if item["role"] == "user"))
+        assert "MSFT.US" in request["objective"]
+        seat = request["assignment"]
+        symbol = "AAPL.US" if seat == openings[0].instruction else "MSFT.US"
+        if result is None:
+            return _call("get_market_data", codes=[symbol], start_date="2026-10-06", end_date="2026-10-06")
+        checked[symbol] = json.loads(result.split("\n", 1)[-1])
+        return _answer("Market request checked.")
+
+    _provider(monkeypatch, child_script)
+    receipt = {}
+
+    def host_chat(messages, **kwargs):
+        result = _tool_message(messages)
+        if result is not None:
+            receipt.update(json.loads(result))
+            return _answer("Desk started.")
+        return LLMResponse(tool_calls=[
+            ToolCallRequest("resolve-apple", "search_symbol", {"query": "Apple"}),
+            ToolCallRequest("start-desk", tool_type.name, {
+                "prompt": "Compare Apple with MSFT.US", "preset_name": "investment_committee",
+                "variables": {"target": "MSFT.US", "market": "US equities"},
+            }),
+        ], usage_metadata=_USAGE)
+
+    registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
+    registry.register(Resolver())
+    registry.register(tool_type())
+    host = AgentRuntime(registry=registry, llm=SimpleNamespace(stream_chat=host_chat), system_prompt="Chat host")
+    launch = swarm_tool.start_desk_from_request
+    received = []
+
+    def capture_launch(*args, identity_snapshot, **kwargs):
+        thread = ThreadLog(tmp_path / "sessions" / "chat-desk" / "thread.jsonl")
+        persisted = [item.data["identity"] for item in thread.read() if item.type == "state" and "identity" in item.data]
+        assert persisted and persisted[-1]["records"] == []
+        state = host.tool_env.identity.export_state()
+        assert identity_snapshot == state
+        received.append(state)
+        identity_snapshot["records"][0]["candidates"][0]["source"] = "changed by tool"
+        assert host.tool_env.identity.export_state() == state
+        identity_snapshot["records"][0]["candidates"][0]["source"] = "fixture"
+        return launch(*args, identity_snapshot=identity_snapshot, **kwargs)
+
+    monkeypatch.setattr(swarm_tool, "start_desk_from_request", capture_launch)
+    result = host.run("Research Apple", session_id="chat-desk")
+    assert result["status"] == "success", result
+    assert receipt["status"] == "pending", receipt
+    run_id = receipt["run_id"]
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "complete", view
+    assert view.origin_session == "chat-desk"
+    assert fetched == ["AAPL.US"]
+    assert checked["AAPL.US"]["AAPL.US"][0]["close"] == 42
+    assert checked["MSFT.US"]["error_code"] == "identity_mismatch"
+    frozen_input = json.loads((sandbox.run_dir(run_id) / "lead.json").read_text())
+    assert [frozen_input["identity_snapshot"]] == received
+    assert host.tool_env.identity.export_state() == received[0]
+
+
+def test_identity_input_merge_keeps_host_records_and_emits_single_conflict(sandbox, monkeypatch, tmp_path):
+    host = IdentityLedger(run_dir=tmp_path, user_message="Research AAPL.US")
+    host.ingest_tool_result(
+        tool_name="search_symbol", arguments={"query": "MSFT.US"}, call_id="resolve-msft", success=True,
+        result=json.dumps({"ok": True, "data": {"candidates": [{"symbol": "MSFT.NE"}]}}),
+    )
+    host_snapshot = host.export_state()
+    assert host_snapshot["records"][1]["status"] == "conflicting"
+    _provider(monkeypatch, lambda *_: _answer("Research complete."))
+    book = replace(_playbook(), identity_request="Compare AAPL.US and MSFT.US with NVDA.US")
+    run_id = lead.start_desk_run(book, as_of=None, budget=lead.RunBudget(), identity_snapshot=host_snapshot)
+    directory = sandbox.run_dir(run_id)
+    assert _await_finish(sandbox, run_id).status == "complete"
+    frozen_input = json.loads((directory / "lead.json").read_text())["identity_snapshot"]
+    assert frozen_input["records"][:2] == host_snapshot["records"]
+    assert [record["key"] for record in frozen_input["records"]] == ["explicit:AAPL.US", "msft.us", "explicit:NVDA.US"]
+    conflicts = [event.data for event in sandbox.read_events(run_id) if event.type == "desk.identity.conflict"]
+    assert conflicts == [{
+        "run_id": run_id, "keys": ["explicit:AAPL.US", "explicit:MSFT.US"], "selected_source": "host_snapshot",
+    }]
 
 
 @pytest.mark.parametrize("report", ["No verified basis.", "The close was USD 42."])
