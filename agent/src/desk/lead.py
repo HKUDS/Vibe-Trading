@@ -552,7 +552,10 @@ class _LeadRun:
         ], "report_sections": self.playbook.report_sections, "decision_sections": self.playbook.decision_sections}
         return (
             "You are the lead of an isolated research desk. Return a final Markdown report. "
-            "Start by assigning the required steps through delegate using their step IDs. "
+            "Start by assigning only the required steps through delegate using their step IDs. "
+            "The host assigns each step a share of the remaining run budget, including input and tool schemas. "
+            "Omit budget and step_budgets unless the user explicitly requests a tighter per-step limit. "
+
             "Use delegate to complete all required steps; work you do yourself is limited to synthesis "
             "and filling gaps after receiving child results. An empty shared_evidence list is valid: "
             "delegate the opening assignments immediately so each child can retrieve its own evidence. "
@@ -564,6 +567,9 @@ class _LeadRun:
             "Use the catalogs to dispatch the next required steps before collecting more data yourself, "
             "even when earlier answers are partial. Forward only relevant E IDs. "
             "Once the required steps and any essential supplemental work finish, use the answers already read. "
+            "Retrieve related answers and original observations together with read_evidence. "
+            "Follow any requested output format exactly in the final report, including required declarations. "
+
             "Make one grouped read of the chair and any remaining decision-critical fields if needed, then write "
             "the report immediately. Select the findings that change the conclusion and summarize other evidence "
             "briefly. Put missing evidence in an Evidence gaps (zh-CN: 证据缺口) section. "
@@ -790,6 +796,10 @@ class _LeadRun:
             system = (
                 f"You are {card.name_en}. Write a concise self-contained answer in {self.playbook.language}. "
                 "Prioritize the decisive evidence for this assignment and leave time to answer. "
+                "Your response is an intermediate research note. Give the lead a short brief with original "
+                "source IDs, exact field paths and the values needed for its calculations. "
+                "Leave full report formatting, headings and final declarations to the lead. "
+
                 f"{_EVIDENCE_GUIDE} {_READ_GUIDE}"
             )
             result, model = self._agent(

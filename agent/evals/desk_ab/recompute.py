@@ -132,6 +132,13 @@ def report_instruction(case: dict) -> str:
         declarations.append(
             f"NUMBER{suffix} | {role} | {operation} of {', '.join(metric['facts'])} | {identifier}"
         )
+    # Expose the identifiers of the operands, never the frozen answers.
+    inputs = {fact for metric in case["metrics"].values() for fact in metric["facts"]}
+    named = {metric["facts"][0] for metric in case["metrics"].values() if metric["operation"] == "value"}
+    for fact in sorted(inputs - named):
+        symbol, field = fact.rsplit(".", 1)
+        unit = next(m["unit"] for m in case["metrics"].values() if m["facts"] == [f"{symbol}.close"])
+        declarations.append(f"NUMBER {unit} | observed | {symbol} {field} | {fact}")
     template = "\n".join(declarations)
     return (
         f"{case['question']}\nHistorical session: {case['day']}. Evidence cutoff: {case['cutoff']}. "
@@ -146,11 +153,15 @@ def report_instruction(case: dict) -> str:
         "Replace NUMBER with the signed decimal value you established from evidence. Keep each metric ID, "
         "unit and role exactly as shown. Never invent a missing input.\n"
         f"```figures\n{template}\n```\n"
-        "Keep the report concise. Use the same precision in prose. Cite every additional measurement "
-        "in the block as well, including operands. Use its exact frozen fact ID for observed data, "
-        "or the proposed role for your own proposed thresholds. Distinguish assumptions from evidence. "
-        "Use qualitative explanations where there is no verifiable measurement. "
-        "Include a counterargument, actionable conditions, a falsifier and limitations."
+        "Use this as the report's numerical record. Quote the prices and difference consistently in the "
+        "decision and cite the underlying dated price bars. Show the arithmetic with the above operands. "
+        "Keep measurements to those requested here. The evidence register supports these fields only. "
+        "Every measurement anywhere in the report, including a table, comparison, or threshold, requires a "
+        "matching declaration. Never label observations as proposals. Express triggers in terms of the "
+        "observed levels and use qualitative scenarios for unsupported quantities. "
+        "State which evidence would reverse your decision. Preserve the opposing view and material gaps. "
+        "Prefer short paragraphs over long tables. Limit intermediate role briefs to key findings, sources "
+        "and caveats. Reuse retrieved observations and stop researching once the assignment is supported."
     )
 
 
