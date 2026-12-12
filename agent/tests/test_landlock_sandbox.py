@@ -8,8 +8,11 @@ backend is chosen, and that the launcher never starts a command it could not con
 from __future__ import annotations
 
 import json
+import runpy
+import struct
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -181,6 +184,15 @@ def test_a_runtime_root_outside_tmp_shares_tmp(tmp_path, linux, monkeypatch):
     spec = _node(tmp_path).landlock_spec(tmp_path)
 
     assert str(shared.resolve()) in spec["write"] and spec["env"] == {}
+
+
+def test_landlock_path_rule_is_packed_without_launcher_warnings():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        rule = runpy.run_path(str(LANDLOCK_EXEC))["_PathBeneath"]
+
+    access, fd = 0x0102030405060708, 42
+    assert bytes(rule(access, fd)) == struct.pack("=Qi", access, fd)
 
 
 def test_a_large_spec_travels_in_a_file_not_an_argument():
