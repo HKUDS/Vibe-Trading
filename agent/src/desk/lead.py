@@ -1,0 +1,956 @@
+"""Run an isolated Desk playbook through a lead agent and one level of delegates."""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from dataclasses import asdict, dataclass, replace
+from importlib import import_module
+from datetime import datetime, timezone
+from math import inf
+from pathlib import Path
+from threading import Condition, Event, Thread
+from time import monotonic
+from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+import yaml
+
+from src.agent.tools import BaseTool, FileBoundTool, ToolRegistry
+from src.config.accessor import get_env_config, get_env_value
+from src.kernel.contracts import PARTIAL_FINISH_REASONS
+from src.product.resources.memory import WorkspaceMemory
+from src.product.tool_policy import ToolPolicy
+from src.providers.settings import ProviderConfig, resolve_config
+from src.swarm.models import RunStatus, SwarmEvent, SwarmRun, public_model_metadata, public_provider_metadata
+from src.swarm.node import NodeStop
+from src.swarm.store import SwarmStore, swarm_runs_root
+from src.tools.background_tools import BackgroundScope, get_background_manager
+from src.tools.load_skill_tool import LoadSkillTool
+from src.tools.redaction import RESULT_SINK, redact_payload, redact_text
+from src.tools.spawn_agent_tool import child_exclusion
+
+from .contracts import DEFAULT_BUDGET_PROFILE, Allocation, EvidenceRecord, RoleCard, RoleMode
+from .definitions import _effective, _find_mode, load_role_card
+from .evidence_capture import (
+    EvidenceCapture, FrozenReplay, _CaptureTool, _ReadEvidenceTool, capture_registry, evidence_catalog,
+)
+from .lead_attempts import latest_attempts
+from .lead_budget import DeskModel, RunAccounting, RunBudget
+from .identity import _DeskRuntime, _freeze_run_identity, _run_identity
+from .lead_compute import ComputeTool, DeclarativeBacktestSchema
+from .ledger import FileEvidenceLedger, _atomic_write_json, _json_value
+from .markdown import _literal, render_markdown, verify_markdown
+from .nodes import COMPUTE_TOOL_NAME, COMPUTE_TOOLS, _RESEARCH_MODULES
+from .playbook import _role_binding
+
+if TYPE_CHECKING:
+    from .playbook import Playbook, PlaybookStep
+
+__all__ = ["DeskRunView", "FrozenReplay", "RunBudget", "cancel_desk_run", "read_desk_run", "start_desk_run"]
+_LOG = logging.getLogger(__name__)
+_CONFIG = Path(__file__).with_name("desk.yaml")
+_LEAD_CONFIG = Path(__file__).with_name("lead.yaml")
+_METADATA = "lead.json"
+_RESULT = "lead-result.json"
+_USAGE = "lead-usage.json"
+_REPORT = "lead-report.md"
+_WORKSPACES = "nodes"
+_EVIDENCE_GUIDE = (
+    "Cite independent tool results using their [E<n>] labels in the same sentence or table row. "
+    "Place {E<n>:field.path} immediately after a number to bind it to that field. "
+    "Use decision-relevant figures. Show the operands and the arithmetic for comparisons "
+    "that you compute (for example: 12.50 USD - 10.00 USD = 2.50 USD). "
+    "Cite the original sources of the operands. Repeat the citation when repeating a measurement. "
+    "Role checklist examples are not observations. Put uncited proposed quantities in a declared decision section. "
+    "In decision sections, attach original fields to factual measurements. "
+    "Keep calculations and observed facts clearly distinct from proposals."
+)
+_READ_GUIDE = (
+    "Catalog entries are references. If a delegate cites an original source and exact field, "
+    "preserve that reference. Use read_evidence(ids=[...], fields=[...]) to confirm additional fields. "
+    "Omit fields to read a delegate's answer. Cite original research or computation IDs for factual claims. "
+    "If a result contains next_offset, that source still has unread rows. Follow its pagination for the "
+    "window you need before reporting a coverage gap."
+)
+
+
+def _configured_tokens(key: str, default: int | None) -> int | None:
+    raw = get_env_value(key)
+    try:
+        value = int(raw) if raw else default
+    except ValueError:
+        raise ValueError(f"Invalid Desk token setting: {key}") from None
+    if value is not None and (type(value) is not int or value <= 0):
+        raise ValueError(f"Invalid Desk token setting: {key}")
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class DeskRunView:
+    """Read-only representation of a Desk lead run.
+
+    Attributes:
+        run_id: Durable run identifier.
+        status: Pending, running, or the complete/partial/failed verdict.
+        title: Playbook title.
+        summary: Short summary for the originating session.
+        report_markdown: Published report, if available.
+        evidence: Evidence available to the lead.
+        subtasks: Latest event-derived status for each delegated attempt.
+        usage: Provider usage and unconfirmed charges for this run.
+        missing_steps: Required steps whose latest attempt is absent or incomplete.
+        unverified_count: Figures, citations and suggestions needing verification.
+        proposed_count: Displayed proposed values.
+        derived_count: Displayed verified arithmetic results.
+        citations: Verified figure and citation positions and fields in the published report.
+        error: Failure or budget reason, when present.
+        origin_session: Optional session that requested the run.
+    """
+
+    run_id: str
+    status: str
+    title: str
+    summary: str
+    report_markdown: str | None
+    evidence: tuple[EvidenceRecord, ...]
+    subtasks: tuple[dict, ...]
+    usage: dict
+    missing_steps: tuple[str, ...]
+    unverified_count: int
+    error: str | None
+    origin_session: str | None
+    proposed_count: int = 0
+    derived_count: int = 0
+    citations: tuple[dict, ...] = ()
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _load_object(path: Path) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+
+
+def _store() -> SwarmStore:
+    return SwarmStore(swarm_runs_root())
+
+
+def _notify_session(session_id: str | None, event: SwarmEvent) -> None:
+    if session_id is None or event.type not in {"desk.started", "desk.finished"}:
+        return
+    from src.api import state
+
+    # The CLI and standalone runs do not create a session service. The live
+    # web service already owns the bus; never launch a service from this thread.
+    service = state._session_service or state._host_attr("_session_service", None)
+    if service is not None:
+        service.event_bus.emit(session_id, event.type, event.data)
+
+
+def _admit_cutoff(as_of: str | None, frozen: FrozenReplay | None) -> datetime | None:
+    if as_of is None and frozen is None:
+        return None
+    if as_of is None or frozen is None:
+        raise ValueError("Historical Desk runs require a cutoff and matching frozen replay")
+    cutoff = datetime.fromisoformat(as_of)
+    if cutoff.utcoffset() is None or cutoff != frozen.as_of:
+        raise ValueError("Desk cutoff must be timezone-aware and match the frozen replay")
+    return cutoff.astimezone(timezone.utc)
+
+
+def start_desk_run(
+    playbook: Playbook, *, as_of: str | None, budget: RunBudget,
+    frozen: FrozenReplay | None = None, origin_session: str | None = None,
+    provider: ProviderConfig | None = None, run_id: str | None = None,
+    identity_snapshot: dict[str, Any] | None = None,
+) -> str:
+    """Persist a new run and start its isolated background agent.
+
+    Args:
+        playbook: Compiled instructions and checklist.
+        as_of: ISO-8601 timestamp of the frozen snapshot, if historical.
+        budget: Definition budget and optional tighter spend cap.
+        frozen: Trusted frozen replay bindings.
+        origin_session: Session to notify of start and finish.
+        provider: Optional resolved provider snapshot shared by the lead and all children.
+        run_id: Optional caller-assigned run identity.
+        identity_snapshot: Trusted host ledger export to freeze as input to this run.
+
+    Returns:
+        Durable run ID, without waiting for the provider or research tools.
+
+    Raises:
+        ValueError: If the cutoff, budget or IDs are invalid, or the run ID is already in use.
+        OSError: If the run directory or initial state cannot be persisted.
+    """
+    cutoff = _admit_cutoff(as_of, frozen)
+    steps = {step.step_id: step for step in playbook.steps}
+    if len(steps) != len(playbook.steps) or any(not key or not isinstance(key, str) for key in steps):
+        raise ValueError("Playbook step IDs must be non-empty and unique")
+    for key, step in steps.items():
+        if step.role_binding is None:
+            card = load_role_card(step.role_id)
+            mode = _find_mode(card, step.mode, f"step {key}")
+            steps[key] = replace(step, role_binding=_role_binding(card, mode))
+    config = yaml.safe_load(_CONFIG.read_text(encoding="utf-8"))
+    lead_config = yaml.safe_load(_LEAD_CONFIG.read_text(encoding="utf-8"))
+    limits = lead_config["actual_token_limits"]
+    if frozen is None:
+        configured = _configured_tokens("VIBE_TRADING_DESK_LIVE_TOKEN_LIMIT", limits["live"])
+        ceiling = min(configured, limits["live"])
+    else:
+        frozen_limits = limits["frozen"]
+        ceiling = frozen_limits.get(playbook.definition_id, frozen_limits["default"])
+    if type(ceiling) is not int or ceiling <= 0:
+        raise ValueError("Invalid Desk actual token ceiling")
+    report_default = (lead_config["report_reserve_tokens"]
+                      if budget.profile.report_reserve == DEFAULT_BUDGET_PROFILE.report_reserve
+                      else budget.profile.report_reserve.tokens)
+    report_tokens = _configured_tokens("VIBE_TRADING_DESK_REPORT_RESERVE_TOKENS", None)
+    if report_tokens is None:
+        report_tokens = report_default
+    lead_fraction = lead_config["lead_research_fraction"]
+    share_factor = lead_config["step_share_factor"]
+    if not all(type(value) in (float, int) and 0 < value <= 1 for value in (lead_fraction, share_factor)):
+        raise ValueError("Invalid Desk budget allocation fraction")
+    actual_ceiling = min(value for value in (ceiling, budget.actual_token_limit, budget.profile.run.tokens)
+                         if value is not None)
+    account = RunAccounting(
+        budget, ceiling, report_tokens=report_tokens, lead_tokens=int(actual_ceiling * lead_fraction),
+        coordination_tokens=min(int(actual_ceiling * lead_fraction), lead_config["coordination_reserve_tokens"])
+        if any(step.required for step in steps.values()) else 0,
+    )
+    store = _store()
+    run = SwarmRun(
+        id=uuid4().hex if run_id is None else run_id, created_at=_now(), preset_name=playbook.definition_id,
+        kind="desk", session_id=origin_session, prefetch_grounding=False,
+    )
+    store.recover_desk_runs()
+    lease = ExitStack()
+    try:
+        directory = store.create_run(run, desk_lease=lease)
+    except FileExistsError as exc:
+        lease.close()
+        raise ValueError(f"Desk run ID already exists: {run.id}") from exc
+    except Exception:
+        lease.close()
+        raise
+    meta = {
+        "title": redact_text(playbook.title), "as_of": cutoff.isoformat() if cutoff else None,
+        "definition_id": run.preset_name, "revision": playbook.revision,
+        "required": [step.step_id for step in steps.values() if step.required],
+        "bindings": {key: {"role_id": step.role_id, "mode": step.mode, **asdict(step.role_binding)}
+                     for key, step in steps.items()},
+    }
+    try:
+        run_identity, identity_conflicts = _freeze_run_identity(directory, playbook.identity_request, identity_snapshot)
+        if run_identity is not None:
+            meta["identity_snapshot"] = run_identity
+        _atomic_write_json(directory / _METADATA, meta)
+        account.persist_to(lambda usage: _atomic_write_json(directory / _USAGE, usage))
+        worker = _LeadRun(
+            store, run, directory, playbook, steps, cutoff, frozen, budget, account, config, lead_config, provider,
+        )
+        worker.emit("desk.started", {"title": meta["title"], "status": "pending", "as_of": meta["as_of"]})
+        if identity_conflicts:
+            worker.emit("desk.identity.conflict", {"keys": identity_conflicts, "selected_source": "host_snapshot"})
+    except Exception:
+        lease.close()
+        store.recover_desk_run(run.id)
+        raise
+    # A real run owns the process until it has persisted a terminal state. In a
+    # standalone CLI process this also prevents silently losing submitted work.
+    def run_lead() -> None:
+        with lease:
+            worker.execute()
+
+    try:
+        Thread(target=run_lead, name=f"desk-lead-{run.id}", daemon=False).start()
+    except RuntimeError:
+        with lease:
+            worker.finish(None, "Could not start the Desk background thread")
+    return run.id
+
+
+def cancel_desk_run(run_id: str) -> bool:
+    """Queue cancellation of an active lead run, independently of its session.
+
+    Args:
+        run_id: Durable run identifier.
+
+    Returns:
+        Whether the run accepted the cancellation request.
+    """
+    store = _store()
+    if not (store.run_dir(run_id) / _METADATA).is_file():
+        return False
+    store.recover_desk_run(run_id)
+    return store.request_cancel(run_id)
+
+
+def read_desk_run(run_id: str) -> DeskRunView:
+    """Read a lead run and its committed report, journal and evidence.
+
+    Args:
+        run_id: Durable run identifier.
+
+    Returns:
+        Current Desk run view.
+
+    Raises:
+        LookupError: If no Desk lead run exists under this ID.
+        ValueError: If the ID or its stored data is invalid.
+    """
+    store = _store()
+    directory = store.run_dir(run_id)
+    meta = _load_object(directory / _METADATA)
+    run = store.recover_desk_run(run_id) if meta else None
+    if run is None:
+        raise LookupError(f"Unknown Desk run: {run_id}")
+    run, recovery = store.project_run(run)
+    terminal = run.status not in (RunStatus.pending, RunStatus.running)
+    result = _load_object(directory / _RESULT) if terminal else {}
+    report = None
+    if run.status is RunStatus.completed:
+        report = result.get("report_markdown") if "report_markdown" in result else (
+            (directory / _REPORT).read_text(encoding="utf-8")
+        )
+    events = store.read_events(run_id)
+    attempts = {}
+    for event in events:
+        if event.type in {"desk.step.started", "desk.step.finished"}:
+            attempts[event.data["attempt_id"]] = event.data
+    required = set(meta["required"])
+    succeeded = {step for step, attempt in latest_attempts(events).items() if attempt["status"] == "complete"}
+    cutoff = datetime.fromisoformat(meta["as_of"]) if meta["as_of"] else None
+    ledger = _ledger(directory, cutoff)
+    try:
+        snapshot = ledger.get_snapshot()
+    except LookupError:
+        evidence = ()
+    else:
+        evidence = ledger.project(snapshot.snapshot_id, node_id="lead").records
+    usage = _load_object(directory / _USAGE)
+    return DeskRunView(
+        run_id=run_id, title=meta["title"], report_markdown=report,
+        status=(result.get("status", "failed") if run.status is RunStatus.completed else
+                "failed" if terminal else run.status.value),
+        summary=result.get("summary", "") if report else "",
+        evidence=tuple(sorted(evidence, key=lambda entry: int(entry.evidence_id[1:]))),
+        subtasks=tuple(attempts.values()), usage=usage,
+        missing_steps=tuple(sorted(required - succeeded)), unverified_count=result.get("unverified_count", 0) if report else 0,
+        error=(result.get("error") or usage.get("stop_reason") or
+               (recovery.data.get("reason") if recovery is not None else None)),
+        origin_session=run.session_id,
+        proposed_count=result.get("proposed_count", 0) if report else 0,
+        derived_count=result.get("derived_count", 0) if report else 0,
+        citations=tuple(result.get("citations", ())) if report else (),
+    )
+
+
+def _ledger(directory: Path, cutoff: datetime | None, grants: dict[str, bool] | None = None) -> FileEvidenceLedger:
+    return FileEvidenceLedger(
+        directory / "desk", as_of=cutoff or datetime.max.replace(tzinfo=timezone.utc),
+        node_grants={"lead": True} if grants is None else grants, enforce_row_cutoff=cutoff is not None,
+    )
+
+
+def _role_tools(card: RoleCard, mode: RoleMode | None) -> set[str]:
+    return set(_role_binding(card, mode).tools)
+
+
+def _build_desk_registry(names: set[str], *, policy: ToolPolicy) -> ToolRegistry:
+    modules = {
+        **_RESEARCH_MODULES, "read_file": "read_file_tool", "search_symbol": "symbol_search_tool",
+        COMPUTE_TOOL_NAME: COMPUTE_TOOLS[COMPUTE_TOOL_NAME],
+    }
+    registry = ToolRegistry(policy=policy)
+    for name in sorted(names & modules.keys()):
+        if policy.denies(name):
+            continue
+        try:
+            module = import_module(f"src.tools.{modules[name]}")
+            cls = next(cls for cls in vars(module).values() if isinstance(cls, type)
+                       and issubclass(cls, BaseTool) and cls.name == name)
+            if cls.check_available():
+                kwargs = {"roots": policy.file_roots} if issubclass(cls, FileBoundTool) else {}
+                tool = cls(**kwargs)
+                if child_exclusion(tool) is None:
+                    registry.register(tool)
+        except Exception as exc:
+            _LOG.warning("Could not register Desk tool %s: %s", name, type(exc).__name__)
+            registry.record_registration_failure(name, type(exc).__name__)
+    return registry
+
+
+def _limit(base: Allocation, override: Allocation | None) -> Allocation:
+    values = {}
+    for name in ("tokens", "requests", "seconds"):
+        limits = [getattr(item, name) for item in (base, override) if item is not None and getattr(item, name) is not None]
+        values[name] = min(limits) if limits else None
+    return Allocation(**values)
+
+
+class _LeadRun:
+    def __init__(
+        self, store, run, directory, playbook, steps, cutoff, frozen, budget, account, config, lead_config, provider=None,
+    ) -> None:
+        self.store = store
+        self.run = run
+        self.directory = directory
+        self.playbook = playbook
+        self.steps = steps
+        self.cutoff = cutoff
+        self.frozen = frozen
+        self.budget = budget
+        self.account = account
+        self.config = config
+        self.lead_config = lead_config
+        self.snapshot = provider
+        frozen_identity = _load_object(directory / _METADATA).get("identity_snapshot")
+        self.run_identity = _run_identity(directory, "", restored_state=frozen_identity)
+        grants = {"lead": True}
+        self.capture = EvidenceCapture(_ledger(directory, cutoff, grants), grants)
+        self.stop = Event()
+        self.worker_stop = Event()
+        self.finished = Event()
+        self.lock = Condition()
+        self.draining = False
+        self.sealed = False
+        self.active_batches = 0
+        self.attempts: dict[str, dict] = {}
+        self.roles: dict[str, tuple[RoleCard, RoleMode | None]] = {}
+        self.coordination_ready: tuple[str, ...] = ()
+        self.generations: dict[str, int] = {}
+
+    def emit(self, name: str, data: dict, *, task_id: str | None = None) -> None:
+        event = SwarmEvent(
+            type=name, task_id=task_id, data=redact_payload({"run_id": self.run.id, **data}, sink=RESULT_SINK),
+            timestamp=_now(),
+        )
+        with self.lock:
+            if self.sealed and name != "desk.finished":
+                return
+            self.store.append_event(self.run.id, event)
+        if name != "desk.finished":
+            self._notify(event)
+
+    def _notify(self, event: SwarmEvent) -> None:
+        try:
+            _notify_session(self.run.session_id, event)
+        except Exception:
+            _LOG.warning("Desk session event delivery failed", exc_info=True)
+
+    def watch(self) -> None:
+        interval = get_env_config().swarm.swarm_heartbeat_interval_s
+        heartbeat = monotonic() + interval
+        while not self.finished.wait(min(interval, 0.2)):
+            if self.store.cancel_requested(self.run.id):
+                self.stop.set()
+                self.worker_stop.set()
+            if monotonic() >= heartbeat:
+                self.emit("heartbeat", {"phase": "desk"})
+                heartbeat = monotonic() + interval
+
+    def execute(self) -> None:
+        report = None
+        reason = None
+        truncated = False
+        watcher = Thread(target=self.watch, name=f"desk-watch-{self.run.id}", daemon=True)
+        watcher.start()
+        try:
+            self.run.status = RunStatus.running
+            self.store.update_run(self.run)
+            if self.store.cancel_requested(self.run.id):
+                self.stop.set()
+                return
+            if self.snapshot is None:
+                self.snapshot = resolve_config()
+            self.run.provider = public_provider_metadata(self.snapshot.provider)
+            self.run.model = public_model_metadata(self.snapshot.model)
+            self.store.update_run(self.run)
+            policy = ToolPolicy.from_config(get_env_config())
+            role_names = set()
+            extra_tools = set()
+            cards: dict[str, RoleCard] = {}
+            for step in self.steps.values():
+                if step.role_id not in cards:
+                    cards[step.role_id] = load_role_card(step.role_id)
+                card = cards[step.role_id]
+                mode = _find_mode(card, step.mode, f"step {step.step_id}")
+                binding = _role_binding(card, mode)
+                if step.role_binding != binding:
+                    raise ValueError(
+                        f"Desk role binding changed for {step.step_id} ({step.role_id}, "
+                        f"compiled={step.role_binding!r}, current={binding!r}); recompile the playbook"
+                    )
+                self.roles[step.step_id] = card, mode
+                role_names.update(binding.tools)
+                if binding.requires_compute:
+                    extra_tools.add(COMPUTE_TOOL_NAME)
+            names = role_names | {"search_symbol", "read_file", "get_market_data"}
+            if self.frozen is not None:
+                names &= self.frozen.handlers.keys() | {"read_file"}
+            self.registry = _build_desk_registry(names | extra_tools, policy=policy)
+            limit = Allocation(tokens=self.account.lead_tokens, requests=self.budget.profile.run.requests)
+            stop = NodeStop(self.stop, max(0, self.account.deadline - monotonic()))
+            work = self.directory / _WORKSPACES / "lead"
+            work.mkdir(parents=True)
+            system = self._lead_instructions()
+            result, model = self._agent("lead", work, names, stop, limit, system, self.playbook.goal)
+            report = str(result.get("content") or "").strip()
+            truncated = model.used_report_reserve
+            if model.finish_reason in PARTIAL_FINISH_REASONS:
+                truncated = True
+                reason = f"Provider output truncated ({model.finish_reason})"
+            elif result.get("status") != "success" or result.get("degraded"):
+                reason = model.reason or str(result.get("reason") or "Lead did not finish")
+            elif model.used_report_reserve:
+                reason = "Research budget reached; delivered with the protected report reserve"
+        except Exception as exc:
+            reason = f"{type(exc).__name__}: {redact_text(exc)}"
+            _LOG.warning("Desk lead failed for %s: %s", self.run.id, reason)
+        finally:
+            self.finished.set()
+            deadline = monotonic() + self.lead_config["terminal_wait_seconds"]
+            with self.lock:
+                self.draining = True
+                self.account.close_admission()
+                self.worker_stop.set()
+                drained = self.lock.wait_for(lambda: self.active_batches == 0, timeout=max(0, deadline - monotonic()))
+                self.sealed = True
+            self.capture.close()
+            self.account.close(timeout=max(0, deadline - monotonic()))
+            watcher.join(timeout=max(0, deadline - monotonic()))
+            if not drained:
+                reason = reason or "Desk delegate workers did not finish before the terminal boundary"
+            self.finish(report, reason, truncated=truncated)
+
+    def _lead_instructions(self) -> str:
+        handoff = {"objective": self.playbook.goal, "language": self.playbook.language, "steps": [
+            {
+                "step_id": step.step_id, "role_id": step.role_id,
+                "required": step.required, "mode": step.mode, "after": step.after, "parallel_group": step.parallel_group,
+                "blind_group": step.blind_group,
+            } for step in self.steps.values()
+        ], "report_sections": self.playbook.report_sections, "decision_sections": self.playbook.decision_sections}
+        return (
+            "You are the lead of an isolated research desk. Return a final Markdown report. "
+            "Start by assigning the required steps through delegate using their step IDs. "
+            "Use delegate to complete all required steps; work you do yourself is limited to synthesis "
+            "and filling gaps after receiving child results. An empty shared_evidence list is valid: "
+            "delegate the opening assignments immediately so each child can retrieve its own evidence. "
+            "Run compatible steps in one batch and follow the prerequisite order. "
+            "Do not request optional steps until required steps are complete. Steps with the same blind_group must be "
+            "submitted together with blind=true. Follow the returned task statuses. "
+            "If there are no required steps, delegate relevant optional steps before doing your own research. "
+            "With required steps, delegate an optional step only to close a specific gap needed for the objective. "
+            "Use the catalogs to dispatch the next required steps before collecting more data yourself, "
+            "even when earlier answers are partial. Forward only relevant E IDs. "
+            "Once the required steps and any essential supplemental work finish, use the answers already read. "
+            "Make one grouped read of the chair and any remaining decision-critical fields if needed, then write "
+            "the report immediately. Select the findings that change the conclusion and summarize other evidence "
+            "briefly. Put missing evidence in an Evidence gaps (zh-CN: 证据缺口) section. "
+            f"Read delegate answers and selected evidence via their catalog IDs. {_READ_GUIDE}\n\n"
+            f"As of: {self.cutoff.isoformat() if self.cutoff else 'live'}.\n{_EVIDENCE_GUIDE}\n\n"
+            f"Playbook:\n{json.dumps(handoff, ensure_ascii=False)}"
+        )
+
+    def _agent(self, owner, work, names, stop, limit, instructions, prompt, *, card=None, mode=None, step_tokens=None):
+        work = work.resolve()
+        is_lead = owner == "lead"
+        kind = "report" if is_lead else "role"
+        output = self.config["default_model_budgets"][kind]["output_tokens"]
+        model_budget = self.config.get("model_budgets", {}).get(self.snapshot.provider, {}).get(
+            self.snapshot.model, {},
+        )
+        output = model_budget.get(kind, {}).get("output_tokens", output)
+        model = DeskModel(
+            self.registry.policy, self.snapshot, self.account, owner, limit, output, stop,
+            lambda usage: self._record_usage(owner, usage),
+            evidence_label=lambda call_id: self.capture.evidence_id_for_call(owner, call_id),
+            present=lambda messages: self.capture.request_presentation(owner, messages),
+            accept_presentation=lambda fields: self.capture.record_presentation(owner, fields),
+            final_instructions=(
+                f"Write the final Markdown report in {self.playbook.language}, with sections "
+                f"{', '.join(self.playbook.report_sections)}. Decision headings: "
+                f"{', '.join(self.playbook.decision_sections) or 'none'}. {_EVIDENCE_GUIDE} "
+                "Write a concise report focused on the conclusion, strongest evidence and explicit gaps. "
+                "Use only the available research below, and state evidence gaps and incomplete work.\n"
+                f"{self.playbook.final_report_instruction}"
+            ) if is_lead else None,
+            step_tokens=step_tokens, required_steps=self._coordination_steps if is_lead else None,
+            input_reservation_margin=model_budget.get("input_reservation_margin", 0),
+        )
+        registry = capture_registry(
+            self.registry, work, names, owner=owner, capture=self.capture, frozen=self.frozen,
+            observations=set(_RESEARCH_MODULES), stopped=stop.is_set, tools_blocked=model.tools_blocked,
+            read_root=self.directory if is_lead else None,
+        )
+        if not registry.policy.denies("read_evidence"):
+            registry.register(_ReadEvidenceTool(owner, self.capture, lambda: stop.is_set() or model.tools_blocked()))
+        skills = _effective(card, mode, "skills") if card else ()
+        if skills and not registry.policy.denies("load_skill"):
+            registry.register(_CaptureTool(
+                LoadSkillTool(allowed_skills=frozenset(skills)), work, owner=owner,
+                capture=self.capture, frozen=None, observation=False, stopped=stop.is_set,
+                tools_blocked=model.tools_blocked,
+            ))
+        requires_compute = card is not None and _effective(card, mode, "requires_compute")
+        if requires_compute:
+            for name in (COMPUTE_TOOL_NAME,):
+                tool = self.registry.get(name)
+                if tool is not None and not registry.policy.denies(name) and child_exclusion(tool) is None:
+                    registry.register(ComputeTool(
+                        tool, work, owner=owner, capture=self.capture, registry=self.registry,
+                        stopped=stop.is_set, tools_blocked=model.tools_blocked,
+                    ))
+        backtest_limits = self.lead_config.get("declarative_backtest", {})
+        if (
+            (is_lead or requires_compute) and backtest_limits.get("enabled") is True
+            and not registry.policy.denies(DeclarativeBacktestSchema.name)
+        ):
+            registry.register(ComputeTool(
+                DeclarativeBacktestSchema(), work, owner=owner, capture=self.capture, registry=self.registry,
+                stopped=stop.is_set, tools_blocked=model.tools_blocked, backtest_limits=backtest_limits,
+            ))
+        if is_lead and not registry.policy.denies("delegate"):
+            # A paid Lead turn may cross its soft allowance while returning a
+            # delegation. That handoff spends the child's separately admitted
+            # share. Keep the global gate in place without reopening Lead tools.
+            registry.register(_CaptureTool(
+                _DelegateTool(self), work, owner=owner, capture=self.capture, frozen=None, observation=False,
+                stopped=stop.is_set, tools_blocked=lambda: self.account.phase() != "research",
+            ))
+        tuning = get_env_config().agent_tuning
+        iterations = tuning.vibe_trading_agent_max_iterations if is_lead else tuning.subagent_max_iter
+        runtime = _DeskRuntime(
+            registry=registry, llm=model, memory=WorkspaceMemory(run_dir=str(work)),
+            local_thread_path=work / "thread.jsonl", system_prompt=instructions,
+            max_iterations=iterations, cancel_event=stop,
+            background_manager=get_background_manager().for_scope(BackgroundScope(owner_id=f"desk:{self.run.id}:{owner}")),
+            run_identity=self.run_identity,
+        )
+        return runtime.run(prompt), model
+
+    def _record_usage(self, owner: str, usage: dict) -> None:
+        if owner != "lead":
+            self.emit("desk.subagent.usage", {"attempt_id": owner, **usage})
+
+    def _coordination_steps(self) -> tuple[str, ...]:
+        with self.lock:
+            attempted = self.attempts.keys()
+            complete = {key for key, value in self.attempts.items() if value["status"] == "complete"}
+            ready = {key for key, step in self.steps.items() if (
+                step.required and key not in complete and attempted >= set(step.after)
+            )}
+            # A blind group must fit in one delegation. Treat a partly
+            # completed group as unavailable for the restricted turn.
+            self.coordination_ready = tuple(key for key in self.steps if key in ready and (
+                (group := self.steps[key].blind_group) is None
+                or ready >= {step.step_id for step in self.steps.values() if step.blind_group == group}
+            ))
+            return self.coordination_ready
+
+    def delegate(self, ids: list[str], blind: bool, evidence_ids: list[str], budgets: Mapping[str, Allocation]) -> list[dict]:
+        with self.lock:
+            if self.draining or self.stop.is_set():
+                raise ValueError("Desk stopped admitting delegated work")
+            self.active_batches += 1
+        try:
+            return self._delegate(ids, blind, evidence_ids, budgets)
+        finally:
+            with self.lock:
+                self.active_batches -= 1
+                self.lock.notify_all()
+
+    def _delegate(
+        self, ids: list[str], blind: bool, evidence_ids: list[str], budgets: Mapping[str, Allocation],
+    ) -> list[dict]:
+        if not ids or len(set(ids)) != len(ids) or not all(key in self.steps for key in ids):
+            raise ValueError("delegate requires distinct playbook step IDs")
+        steps = [self.steps[key] for key in ids]
+        groups = {step.blind_group for step in steps if step.blind_group is not None}
+        if groups:
+            if not blind or len(groups) != 1 or set(ids) != {
+                step.step_id for step in self.steps.values() if step.blind_group in groups
+            }:
+                raise ValueError("Submit the complete blind group together with blind=true")
+        with self.lock:
+            if self.coordination_ready and not set(ids) <= set(self.coordination_ready):
+                raise ValueError("The coordination turn can only delegate ready, incomplete required steps")
+            if self.coordination_ready and not groups:
+                # The compiled handoff controls blindness during restricted coordination.
+                blind = False
+            previous = dict(self.attempts)
+        required = {
+            key for key, step in self.steps.items() if step.required and previous.get(key, {}).get("status") != "complete"
+        }
+        if required and any(not step.required for step in steps):
+            raise ValueError("Complete the required steps before using the remaining budget on optional steps")
+        evidence = self.capture.records()
+        permitted = self.capture.blind_observations(evidence) if blind else evidence.keys()
+        if not set(evidence_ids) <= (evidence.keys() & permitted):
+            raise ValueError("Shared evidence is unavailable for this batch")
+        shared = {key: evidence[key] for key in dict.fromkeys(evidence_ids)}
+        # Both the previous results and the shared evidence are snapshotted
+        # before any child starts, so a fast peer cannot leak into an opening.
+        attempts = tuple(uuid4().hex for _ in steps)
+        remaining = len(required | set(ids)) if required else sum(
+            key in ids or previous.get(key, {}).get("status") != "complete" for key in self.steps
+        )
+        shares = self.account.reserve_steps(
+            attempts, remaining=remaining, factor=self.lead_config["step_share_factor"],
+            minimum=min(self.lead_config["min_step_tokens"], self.account.report_tokens // 2),
+            report_on_shortfall=bool(required),
+        )
+        if not shares:
+            action = "use the protected report reserve" if self.account.phase() == "report" else "continue with available work"
+            raise ValueError(f"Desk research budget cannot fund this batch; {action}")
+        max_workers = max(1, get_env_config().swarm.swarm_max_workers)
+        with self.lock:
+            generations = []
+            for step in steps:
+                generation = self.generations.get(step.step_id, 0) + 1
+                self.generations[step.step_id] = generation
+                generations.append(generation)
+        try:
+            with ThreadPoolExecutor(max_workers=min(len(steps), max_workers), thread_name_prefix="desk-delegate") as workers:
+                futures = [workers.submit(self._child, attempt, step, blind, shared, previous, budgets[step.step_id],
+                                          shares[attempt], generation)
+                           for step, attempt, generation in zip(steps, attempts, generations)]
+                return [future.result() for future in futures]
+        finally:
+            self.account.release_batch(attempts)
+
+    def _child(
+        self, attempt: str, step: PlaybookStep, blind: bool, shared: Mapping, previous: Mapping, budget: Allocation,
+        step_tokens: int, generation: int,
+    ) -> dict:
+        details = {"step_id": step.step_id, "role_id": step.role_id, "attempt_id": attempt, "blind": blind,
+                   "token_budget": step_tokens, "generation": generation, "blind_group": step.blind_group}
+        if not self.capture.register_attempt(attempt, step.blind_group, generation):
+            return {**details, "status": "failed", "reason": "Desk evidence is sealed",
+                    "answer_id": None, "evidence_ids": []}
+        with self.lock:
+            current = self.attempts.get(step.step_id)
+            if not self.sealed and (current is None or generation >= current["generation"]):
+                self.attempts[step.step_id] = {**details, "status": "running"}
+            self.emit("desk.step.started", {**details, "status": "running"}, task_id=step.step_id)
+        content = ""
+        status = "failed"
+        error = finish_reason = None
+        try:
+            card, mode = self.roles[step.step_id]
+            default = self.budget.profile.review if step.role_id == "builtin/independent_review" else self.budget.profile.role
+            preferred = _limit(default, card.default_budget)
+            limit = _limit(preferred, budget)
+            seconds = min(
+                limit.seconds if limit.seconds is not None else inf,
+                max(0, self.account.research_deadline - monotonic()),
+            )
+            tuning = get_env_config().agent_tuning
+            if tuning.subagent_timeout > 0:
+                seconds = min(seconds, tuning.subagent_timeout)
+            if self.worker_stop.is_set():
+                raise ValueError("Desk stopped before the child started")
+            stop = NodeStop(self.worker_stop, seconds)
+            work = self.directory / _WORKSPACES / attempt
+            work.mkdir(parents=True)
+            prior = {key: previous[key]["answer_id"] for key in step.after
+                     if not blind and key in previous and previous[key]["answer_id"]}
+            available = self.capture.records() if prior else {}
+            prior_records = {key: available[key] for key in prior.values()}
+            catalog = evidence_catalog(shared)
+            earlier = evidence_catalog(prior_records)
+            self.capture.share(attempt, work, {item["id"]: item for item in [*catalog, *earlier]})
+            inputs = {
+                "objective": self.playbook.goal, "assignment": step.instruction,
+                "cutoff": self.cutoff.isoformat() if self.cutoff else None,
+                "shared_evidence": catalog,
+                **({"earlier_steps": earlier} if earlier else {}),
+            }
+            system = (
+                f"You are {card.name_en}. Write a concise self-contained answer in {self.playbook.language}. "
+                "Prioritize the decisive evidence for this assignment and leave time to answer. "
+                f"{_EVIDENCE_GUIDE} {_READ_GUIDE}"
+            )
+            result, model = self._agent(
+                attempt, work, set(step.role_binding.tools) | {"read_file", "search_symbol"}, stop, limit,
+                system, json.dumps(inputs, ensure_ascii=False, default=_json_value), card=card, mode=mode,
+                step_tokens=step_tokens,
+            )
+            content = str(result.get("content") or model.last_content or "").strip()
+            if model.finish_reason in PARTIAL_FINISH_REASONS:
+                status = "partial" if content else "failed"
+                finish_reason = model.finish_reason
+                error = f"Provider output truncated ({finish_reason})"
+            elif stop.is_set() or model.reason is not None or result.get("degraded"):
+                status = "partial"
+                error = model.reason or result.get("reason") or "Child timeout, cancellation or incomplete output"
+            elif result.get("status") == "success" and content:
+                status = "complete"
+            else:
+                error = result.get("reason") or "Child did not deliver an answer"
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {redact_text(exc)}"
+        evidence_ids = self.capture.ids(attempt)
+        answer = None
+        if content and not self.worker_stop.is_set():
+            answer = self.capture.capture(
+                attempt, "delegate_reply", {"symbol": step.step_id}, redact_text(content),
+                observation=False, available_at=None,
+            )
+        response = redact_payload({
+            **details, "status": status, "answer_id": answer, "reason": error, "evidence_ids": evidence_ids,
+            **({"finish_reason": finish_reason} if finish_reason else {}),
+        }, sink=RESULT_SINK)
+        with self.lock:
+            if not self.sealed and self.attempts.get(step.step_id, {}).get("attempt_id") == attempt:
+                self.attempts[step.step_id] = response
+            self.emit("desk.step.finished", response, task_id=step.step_id)
+        return response
+
+    def finish(self, report: str | None, reason: str | None, *, truncated: bool = False) -> None:
+        budget_reason = self.account.reason
+        if budget_reason and budget_reason != reason:
+            reason = f"{reason}. {budget_reason}" if reason else budget_reason
+        summary = ""
+        markdown = None
+        checked_count = proposed_count = derived_count = 0
+        citations = []
+        missing = [key for key, step in self.steps.items() if step.required and (
+            key not in self.attempts or self.attempts[key]["status"] != "complete"
+        )]
+        if reason is None and any(
+            self.attempts.get(key, {}).get("finish_reason") in PARTIAL_FINISH_REASONS for key in missing
+        ):
+            reason = "Required research output truncated"
+        status = "failed"
+        if report and not self.stop.is_set():
+            chinese = self.playbook.language.casefold() == "zh-cn"
+            labels = {key: pair.get("zh-cn" if chinese else "en", pair["en"])
+                      for key, pair in self.config["report_labels"].items()}
+            try:
+                presented = self.capture.report_presentation()
+                raw_report = redact_text(report)
+                checked = verify_markdown(
+                    raw_report, self.capture.records(), presented=presented,
+                    decision_sections=self.playbook.decision_sections,
+                )
+                _atomic_write_json(self.directory / "lead-verification.json", {
+                    "raw_report": raw_report, "decision_sections": self.playbook.decision_sections,
+                    "presented": {key: sorted(fields, key=repr) for key, fields in presented.items()},
+                    "paragraphs": [asdict(block) for block in checked.paragraphs if block.unverified],
+                })
+                checked_count = checked.unverified_count
+                proposed_count = checked.proposed_count
+                derived_count = checked.derived_count
+                markdown = render_markdown(checked, labels=labels, chinese=chinese, citations=citations)
+            except (OSError, ValueError, TypeError, RecursionError):
+                _LOG.warning("Desk report verification failed", exc_info=True)
+                # Keep HTML escaping and withhold citations if verification is unavailable.
+                citations.clear()
+                checked = verify_markdown(redact_text(report), {}, decision_sections=self.playbook.decision_sections)
+                checked_count = max(1, checked.unverified_count)
+                proposed_count = checked.proposed_count
+                derived_count = 0
+                markdown = render_markdown(checked, labels=labels, chinese=chinese)
+                reason = f"{reason}. Evidence verification unavailable" if reason else "Evidence verification unavailable"
+            if missing:
+                markdown += f"\n\n## {labels['gaps']}\n\n" + "\n".join(
+                    f"- {_literal(' '.join(redact_text(key).split()))}" for key in missing
+                )
+            status = "partial" if missing or truncated else "complete"
+            summary = next((line.strip() for line in markdown.splitlines()
+                            if line.strip() and not line.lstrip().startswith(("#", ">"))), "")[:400]
+        usage = self.account.usage()
+        self.run.status = (RunStatus.completed if status != "failed" else
+                           RunStatus.cancelled if self.stop.is_set() else RunStatus.failed)
+        self.run.report_is_partial = status != "complete"
+        self.run.completed_at = _now()
+        self.run.total_input_tokens = usage["input_tokens"]
+        self.run.total_output_tokens = usage["output_tokens"]
+        self.run.cache_read_tokens = usage["cache_read_tokens"]
+        self.run.cache_creation_tokens = usage["cache_creation_tokens"]
+        self.run.token_source = "unavailable" if usage["unavailable_requests"] else "provider" if usage["requests"] else None
+        staged = {
+            "report_markdown": markdown, "status": status, "summary": summary, "unverified_count": checked_count,
+            "missing_steps": missing, "error": redact_text(reason) if reason else None, "citations": citations,
+            "proposed_count": proposed_count, "derived_count": derived_count, "completed_at": self.run.completed_at,
+        }
+        _atomic_write_json(self.directory / _RESULT, staged)
+        title = redact_text(self.playbook.title)
+        result = {}
+
+        def finalize(committed: SwarmRun) -> None:
+            result.update(self.store._finalize_desk_lead(committed, self.directory, title, staged))
+
+        self.store.update_run(self.run, finalize=finalize)
+        self._notify(SwarmEvent(
+            type="desk.finished", timestamp=self.run.completed_at,
+            data={"run_id": self.run.id, "title": title, **result},
+        ))
+
+
+class _DelegateTool(BaseTool):
+    description = "Run a parallel batch of playbook steps and return statuses and evidence catalog references."
+    is_readonly = False
+    parameters = {
+        "type": "object",
+        "properties": {
+            "steps": {"type": "array", "items": {"type": "string"}, "minItems": 1,
+                      "description": "Distinct step IDs from the playbook."},
+            "blind": {"type": "boolean", "description": "Required for the playbook's blind groups."},
+            "step_budgets": {"type": "object", "description": "Optional ceilings indexed by step ID.",
+                             "additionalProperties": {"type": "object", "properties": {
+                                 "tokens": {"type": "integer", "minimum": 1},
+                                 "requests": {"type": "integer", "minimum": 1},
+                                 "seconds": {"type": "number", "exclusiveMinimum": 0}}}},
+            "shared_evidence": {"type": "array", "items": {"type": "string"},
+                                "description": "Short evidence IDs shared with each agent."},
+            "budget": {"type": "object", "description": "Optional ceilings for each child in the batch.",
+                       "properties": {"tokens": {"type": "integer", "minimum": 1},
+                                      "requests": {"type": "integer", "minimum": 1},
+                                      "seconds": {"type": "number", "exclusiveMinimum": 0}}},
+        },
+        "required": ["steps"],
+    }
+
+    def __init__(self, run: _LeadRun) -> None:
+        self.name = "delegate"
+        self._run = run
+
+    def execute(self, **kwargs: Any) -> str:
+        """Delegate the requested batch without exposing the lead conversation."""
+        ids = kwargs.get("steps")
+        evidence_ids = kwargs.get("shared_evidence", [])
+        blind = kwargs.get("blind", False)
+        if (not isinstance(ids, list) or not all(isinstance(key, str) for key in ids)
+                or not isinstance(evidence_ids, list) or not all(isinstance(key, str) for key in evidence_ids)
+                or type(blind) is not bool):
+            return json.dumps({"status": "error", "error": "Invalid delegate arguments"})
+        try:
+            budget = Allocation(**kwargs.get("budget", {}))
+            overrides = kwargs.get("step_budgets", {})
+            if not isinstance(overrides, dict) or overrides.keys() - set(ids):
+                raise ValueError("step_budgets must refer to the requested steps")
+            budgets = {key: _limit(budget, Allocation(**overrides.get(key, {}))) for key in ids}
+            results = self._run.delegate(ids, blind, evidence_ids, budgets)
+        except (TypeError, ValueError) as exc:
+            return json.dumps({"status": "error", "error": redact_text(exc)})
+        records = self._run.capture.records()
+        keys = dict.fromkeys(
+            key for result in results for key in (result["answer_id"], *result["evidence_ids"]) if key in records
+        )
+        catalog = evidence_catalog({key: records[key] for key in keys})
+        return json.dumps({"status": "ok", "results": results, "evidence_catalog": catalog},
+                          ensure_ascii=False, separators=(",", ":"))

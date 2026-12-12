@@ -16,7 +16,7 @@ export const TOOL_LABELS: Record<string, string> = {
   get_market_data: "Get market data",
   screen_market: "Screen market",
   factor_analysis: "Analyze factors",
-  run_swarm: "Run agent team",
+  run_swarm: "Start Desk",
   web_search: "Search the web",
   financial_rigor: "Verify financial analysis",
   render_shadow_report: "Create shadow report",

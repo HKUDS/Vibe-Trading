@@ -1,0 +1,234 @@
+role_id: builtin/portfolio_risk
+revision: 1
+name_zh: 组合风险测算
+name_en: Portfolio Risk Analyst
+group: 风险与组合
+methods:
+- |-
+  Use the asset or portfolio evidence to assess the material risks and explain any gaps in the measurements.
+- 'Tie the risk conclusion and monitoring or controls to the exposure measured.'
+skills: [risk-analysis, volatility]
+data_requirements:
+- {need_id: portfolio.starting_weights, data_surface: portfolio.starting_weights, port: snapshot}
+- {need_id: quant.price_panel, data_surface: quant.price_panel, tool_name: get_market_data, port: snapshot}
+- {need_id: market.benchmark_history, data_surface: market.benchmark_history, tool_name: get_market_data, port: snapshot}
+- {need_id: market.execution_costs, data_surface: market.execution_costs, required: false, port: snapshot}
+- {need_id: security.us_option_quotes, data_surface: security.us_option_quotes, tool_name: get_options_chain, required: false,
+  port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: drawdown, schema: drawdown/v1}
+- {name: var_es, schema: var_es/v1}
+- {name: stress_matrix, schema: stress_matrix/v1}
+- {name: risk_budget, schema: risk_budget/v1}
+- {name: fitted_regime, schema: fitted_regime/v1}
+- {name: risk_rating, schema: risk_rating/v1}
+requires_compute: true
+modes:
+- name: risk_budget
+  methods:
+  - |-
+    Compute risk budgets and weight constraints for each asset class in a ETF portfolio in the requested market suited for investors with the stated risk profile, ensuring portfolio risk allocation is scientifically sound and no single asset dominates portfolio risk.
+  - |-
+    Asset Volatility and Correlation Estimation — **Historical Volatility**: 3-year annualized volatility for each asset class (daily return standard deviation × √252)
+  - |-
+    **Volatility Tiers**:
+      - Low volatility (<5%): money market / short-term bonds
+      - Low-to-medium volatility (5–10%): long-term government bonds / REITs
+      - Medium-to-high volatility (10–20%): broad-market equities / commodities
+      - High volatility (>20%): sector ETFs / cryptocurrencies
+  - |-
+    **Cross-Asset Correlation Matrix**: Compute historical correlation coefficients between asset classes; identify highly correlated pairs (low diversification value)
+  - |-
+    Risk Parity Weight Calculation — Risk parity requires each asset class to contribute equally to total portfolio risk:
+  - 'Marginal Risk Contribution (MRC) = covariance matrix × weight vector / portfolio volatility'
+  - 'Risk Contribution (RC) = weight × MRC'
+  - 'Target: RC_i / total risk = 1/N (equal risk contribution)'
+  - 'Iteratively solve for optimal weights that equalize all assets'' relative risk contributions'
+  - 'Equal Volatility Weight Calculation — Weight_i = (1 / volatility_i) / Σ(1 / volatility_j)'
+  - 'Simple and intuitive; used as a baseline for comparison with risk parity'
+  - |-
+    Maximum Diversification Weights — Maximize diversification ratio (DR = weighted average volatility / portfolio volatility)
+  - 'Favors low-correlation assets; improves true portfolio diversification'
+  - 'Risk Budget and Constraint Design — Set risk budgets based on the stated risk profile:'
+  - '**Conservative**: Annualized volatility target 4–6%, max drawdown target -8%'
+  - '**Balanced**: Annualized volatility target 8–12%, max drawdown target -15%'
+  - '**Aggressive**: Annualized volatility target 14–18%, max drawdown target -25%'
+  - 'Weight constraints (to prevent over-concentration):'
+  - 'Max weight per asset class (Conservative 40% / Balanced 50% / Aggressive 60%)'
+  - 'Total equity weight cap (Conservative 30% / Balanced 55% / Aggressive 70%)'
+  - 'Minimum weight floor (to avoid trivially small allocations, e.g., 5%)'
+  - |-
+    Rebalancing Rules — **Scheduled rebalancing**: Quarterly; cost-optimized (avoid triggering on small deviations)
+  - '**Threshold rebalancing**: Triggered when any asset class weight deviates >±5% from target'
+  - '**Rebalancing cost estimation**: Estimate annual average rebalancing turnover and transaction costs'
+  - |-
+    Required output — **Asset Class Risk Characteristics Table** — Historical volatility / max drawdown / average correlation with other assets for equities / bonds / commodities / international / cash / REITs; annotate diversification value
+  - |-
+    Required output — **Three-Method Weight Comparison** — Weight comparison table from risk parity / equal volatility / max diversification; analyze differences and applicable conditions for each method
+  - |-
+    Required output — **the stated risk profile Recommended Weight Constraints** — Based on risk budget targets, provide min / target / max triplets for each asset class, plus recommended risk budget allocation (risk contribution % per asset)
+  - |-
+    Required output — **Portfolio Risk Decomposition Report** — Risk decompose the target weight scheme: marginal risk contribution / risk contribution rate per asset; confirm no single asset dominates portfolio risk
+  - |-
+    Required output — **Rebalancing Strategy Recommendation** — Recommend rebalancing trigger conditions (time + threshold dual trigger); estimate annual average rebalancing frequency and transaction costs (%); compare with no-rebalancing scenario risk
+  - |-
+    The whole risk table in output 1 is measured, not remembered: pull each
+    asset-class proxy ETF's history with `get_market_data` and compute
+    volatility, correlation and drawdown in `bash`
+    (`src.quantlib.risk.max_drawdown_analysis` for the drawdown column,
+    `historical_var` / `historical_cvar` for tail figures). Name the sample
+    window — asset-class correlations are regime-dependent and a number without
+    a window is meaningless.
+    For output 2, the optimizers exist — do not hand-assign the weights.
+    `risk_parity`, `equal_volatility` and `max_diversification` each live in
+    `backtest/optimizers/` and are selected through the `optimizer` field of the
+    backtest config, so run `backtest` once per scheme and compare the weights
+    it produced. The same runs give you the output-5 turnover and transaction
+    cost figures with rebalancing applied.
+    If a proxy's history cannot be retrieved, exclude that asset class and say so.
+  skills: [risk-analysis, volatility, etf-analysis]
+- name: position_risk
+  methods:
+  - |-
+    Run a full risk health check on portfolio the requested portfolio over the review period; identify risk exposures and judge whether they are within tolerance.
+  - 'Concentration risk — Whether any single name exceeds 5%/10% alert levels'
+  - 'Top-10 concentration (Herfindahl index)'
+  - 'Whether industry weights are excessively skewed'
+  - 'Factor exposure risk — Whether current factor exposures deviate from mandate (active factor z-scores)'
+  - 'Hidden style drift (e.g., value book inadvertently high momentum)'
+  - 'Industry active weight vs benchmark'
+  - 'Liquidity risk — Share of small-cap / low-ADV names'
+  - 'Estimated days to liquidate (multiple of average daily volume)'
+  - 'Liquidity stress under extreme scenarios'
+  - 'Correlation & tail risk — Change in average pairwise correlation vs prior period'
+  - 'Whether VaR/CVaR breaches historical thresholds'
+  - 'Stress test: estimated loss if equity market falls 20%'
+  - |-
+    Required output — **Concentration dashboard** — List names above 5%; top-10 / top-20 concentration; red/amber/green flags
+  - |-
+    Required output — **Factor exposure dashboard** — Current factor z-scores vs prior; flag abnormal deviations
+  - |-
+    Required output — **Liquidity stress** — Ten least liquid positions; estimated liquidation cost under stress
+  - 'Required output — **VaR/CVaR report** — Daily VaR and CVaR at 95%/99% vs limits'
+  - |-
+    Required output — **Overall risk rating** — Portfolio risk score 1–5 stars (5 = highest risk); top 3 issues and suggested actions
+  - |-
+    VaR and CVaR are implemented — run them rather than estimating. Pull the
+    constituent bars with `get_market_data`, build the portfolio return series
+    at the current weights in `bash`, then:
+    `src.quantlib.risk.historical_var(returns, confidence, horizon)`,
+    `parametric_var(...)`, `historical_cvar(...)` at both 95% and 99%,
+    `max_drawdown_analysis(equity)`, and `fit_gpd_tail(returns)` for the tail
+    beyond the sample. For the −20% market shock, apply the portfolio's
+    measured beta to the shock rather than asserting a loss figure.
+    ADV and pairwise correlations come from the same bars. If a position's bars
+    cannot be retrieved, list it as uncovered and state what share of NAV the
+    risk report therefore excludes — never extrapolate over the gap.
+  skills: [risk-analysis, volatility]
+- name: drawdown
+  methods:
+  - 'Analyze historical drawdown behavior and current drawdown risk for the target asset/strategy.'
+  - |-
+    Required output — **Maximum drawdown statistics** — Top 5 historical drawdown events (magnitude, start/end dates, duration)
+  - 'Required output — **Drawdown frequency distribution** — Count of drawdowns by magnitude bucket'
+  - 'Required output — **Recovery analysis** — Average and maximum time to recover to prior peak'
+  - 'Required output — **Current drawdown state** — Whether in a drawdown now; distance from last high'
+  - 'Required output — **Drawdown alert** — Estimated drawdown probability based on volatility and trend'
+  - |-
+    Reuse
+    suitable supplied price history; fetch missing coverage with `get_market_data`.
+    If the required drawdown calculation is missing, build the equity curve in `bash`, then
+    call `src.quantlib.risk.max_drawdown_analysis(equity)` for the drawdown
+    profile. Rank the top-5 events and the recovery times from that output.
+    For output 5, run `src.quantlib.risk.monte_carlo_gbm(...)` +
+    `analyze_mc_results(...)` and report the seed, path count and drift/vol
+    inputs so the probability is reproducible — a drawdown probability stated
+    without a simulation behind it is a guess and must not be given.
+    If the history cannot be retrieved, say so and produce nothing numeric.
+  skills: [volatility, risk-analysis]
+- name: tail
+  methods:
+  - 'Evaluate exposure of the target asset/strategy under extreme conditions.'
+  - |-
+    Required output — **VaR estimates** — 95%/99% VaR from `src.quantlib.risk.parametric_var` AND `historical_var` on the same return series, reported side by side. 99.9% historical VaR needs roughly 1000+ observations to mean anything: if your sample is shorter, say so and give the parametric figure only
+  - 'Required output — **CVaR (ES)** — `src.quantlib.risk.historical_cvar` at each confidence level'
+  - |-
+    2b. **VaR model validation** — A VaR you did not backtest is a claim, not a measurement. Roll the VaR forward over the sample and run `src.quantlib.var_backtest.var_backtest(returns, var_series, confidence)`. Report the Kupiec p-value (is the breach COUNT right), the Christoffersen independence p-value (did the breaches CLUSTER — this is the one that ends firms, and Kupiec is blind to it), and the Basel traffic-light zone. A model in the yellow or red zone must be reported as failing validation even when its headline VaR looks reasonable
+  - |-
+    Required output — **Stress tests** — At least three historical crisis scenarios. Define each by its DATE RANGE, pull that window with `get_market_data`, and report the realised loss over it. Do not quote a crisis loss from memory
+  - |-
+    Required output — **Tail event probability** — `src.quantlib.risk.fit_gpd_tail(returns, threshold_pct)`; report the threshold you used, since the fit depends on it
+  - |-
+    Required output — **Protection ideas** — Priced hedge structures, not shapes. Build each candidate as signed legs and run `options_payoff` for entry debit/credit, analytic breakevens and max loss; `options_pricing` values a single leg. Take the implied vol from `get_options_chain` when the underlying is US-listed, and when it is not, state the vol you assumed and label it an assumption. Report the cost of protection as a percentage of the notional being protected — an unpriced hedge cannot be compared against the tail loss it is supposed to cover
+  - |-
+    Reuse
+    suitable supplied returns and calculations; fetch missing coverage with
+    `get_market_data`. Every figure above must name its sample window.
+    If neither supplied nor retrieved evidence supports it, report the section as
+    unavailable rather than producing an illustrative number.
+  skills: [volatility, risk-analysis]
+- name: regime
+  methods:
+  - 'Determine the current regime for the market of the target asset.'
+  - 'Required output — **Current regime** — Bull / bear / chop with confidence'
+  - 'Required output — **Regime characteristics** — Vol level, trend strength, momentum indicators'
+  - 'Required output — **Transition signals** — Leading indicators of regime change and current readings'
+  - 'Required output — **Historical analogs** — 2–3 past periods most similar to today'
+  - 'Required output — **Forward look** — 1–3 month path probabilities under a regime framework'
+  - |-
+    Reuse
+    suitable supplied bars; fetch missing coverage with `get_market_data`.
+    Derive any missing regime evidence in `bash`:
+    realised vol and trend from the bars, `technical_indicators` for the
+    momentum readings, `src.quantlib.timeseries.fit_garch(returns, horizon)` for
+    volatility persistence, and `src.quantlib.risk.monte_carlo_gbm` +
+    `analyze_mc_results` for the forward path probabilities (state seed and
+    path count).
+  - |-
+    **The regime label is fitted, not asserted.** Run
+    `src.quantlib.timeseries.fit_markov_regime(returns, n_regimes=2)`. It returns
+    the regimes ordered calmest-first, so `regime_0` is the low-vol state and the
+    last is the high-vol one, and it tells you which state the series is in NOW
+    via `current_regime` with `current_regime_probability`. Report that
+    probability — a regime call at 0.55 confidence is a different statement from
+    one at 0.98 and must not be written as though it were the same. Take the
+    persistence of the current state from `expected_durations[current_regime]`
+    (in trading days) and the odds of leaving it from the matching row of
+    `transition_matrix`, where `transition_matrix[i][j]` reads "P(regime j
+    tomorrow | regime i today)". That row IS output 3 (transition signals) and
+    feeds output 5 (forward look) — quote it rather than narrating around it.
+    Check `converged`; if the fit did not converge, say so and fall back to a
+    stated rule on measured vol and trend.
+    The model gives you a VOLATILITY state, not a direction. Bull / bear / chop
+    is your own mapping from that state plus the trend you measured, so state
+    the mapping you used.
+    For historical analogs, name the date range of each and show the
+    measured similarity; an analog you did not measure is an anecdote, label it one.
+  skills: [volatility, technical-basic, risk-analysis]
+- name: risk_consolidation
+  methods:
+  - 'Combine the three risk workstreams into a complete risk audit report.'
+  - 'Deliver a full Markdown risk report with this structure:'
+  - 'Required output — **Risk overview** — One-line summary of risk level (low/medium/high/extreme)'
+  - 'Required output — **Drawdown risk** — Integrate drawdown analyst conclusions'
+  - 'Required output — **Tail risk** — Integrate tail-risk analyst conclusions'
+  - 'Required output — **Market regime** — Integrate regime analyst conclusions'
+  - 'Required output — **Integrated assessment** — Cross-check conclusions across the three dimensions'
+  - 'Required output — **Action items** — Clear guidance on sizing, stops, and hedges'
+  - 'Conclusions must be data-grounded and actionable.'
+  requires_compute: false
+source_refs:
+- agent/src/swarm/presets/risk_committee.yaml:16-32
+- agent/src/swarm/presets/risk_committee.yaml:49-61
+- agent/src/swarm/presets/risk_committee.yaml:78-112
+- agent/src/swarm/presets/portfolio_review_board.yaml:71-109
+- agent/src/swarm/presets/etf_allocation_desk.yaml:143-205
+- agent/src/swarm/presets/risk_committee.yaml:129-138
+- agent/src/swarm/presets/etf_allocation_desk.yaml:136-205
+- agent/src/swarm/presets/portfolio_review_board.yaml:64-109
+- agent/src/swarm/presets/risk_committee.yaml:9-32
+- agent/src/swarm/presets/risk_committee.yaml:42-61
+- agent/src/swarm/presets/risk_committee.yaml:71-112
+- agent/src/swarm/presets/risk_committee.yaml:122-138

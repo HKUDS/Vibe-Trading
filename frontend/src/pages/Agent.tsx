@@ -54,6 +54,7 @@ import { LlmUsageCounter } from "@/components/chat/LlmUsageCounter";
 import { MandateProposalCard } from "@/components/chat/MandateProposalCard";
 import { ScheduledResearchProposalCard } from "@/components/chat/ScheduledResearchProposalCard";
 import { SwarmStatusCard } from "@/components/chat/SwarmStatusCard";
+import { DeskLeadCard } from "@/components/desk/DeskLeadCard";
 import { PlanCard } from "@/components/chat/PlanCard";
 import { QuestionCard } from "@/components/chat/QuestionCard";
 import { ImageResult } from "@/components/chat/ImageResult";
@@ -70,25 +71,24 @@ import {
 } from "@/components/chat/LiveRuntimePanel";
 import {
   applySwarmEvent,
-  buildSwarmStatusFromRunDetail,
   buildSwarmStatusFromStarted,
   buildSwarmStatusFromToolResultPreview,
   mergeSwarmRunUsage,
   stopSwarmRun,
 } from "@/lib/swarmStatus";
+import { STATUS_TRANSLATION_KEYS } from "@/lib/swarmI18n";
 import { readThread } from "@/pages/agentHydration";
 
 import { groupMessages, type MsgGroup } from "@/pages/agentTranscript";
 
 const act = () => useAgentStore.getState();
 
-function hydrateSwarmRunUsage(runId: string): void {
-  void api.getSwarmRun(runId).then((payload) => {
-    const current = act().swarmRuns[runId]
-      ?? buildSwarmStatusFromRunDetail(payload, runId);
-    if (!current) return;
-    act().upsertSwarmStatus(mergeSwarmRunUsage(current, payload));
-  }).catch(() => undefined);
+async function hydrateSwarmRunDetail(runId: string): Promise<void> {
+  const payload = await api.getSwarmRun(encodeURIComponent(runId)).catch(() => null);
+  act().updateSwarmStatus(runId, (current) => {
+    const next = payload ? mergeSwarmRunUsage(current, payload) : current;
+    return next.definitionLoading ? { ...next, definitionLoading: false } : next;
+  });
 }
 
 interface RuntimeIdentity {
@@ -276,7 +276,7 @@ export function Agent() {
      before this stream connected), so a replayed one changes nothing. */
   const settledTurnsRef = useRef<Set<string>>(new Set());
 
-  const [swarmPreset, setSwarmPreset] = useState<{ name: string; title: string } | null>(null);
+  const [swarmMode, setSwarmMode] = useState(false);
   const [goalComposerActive, setGoalComposerActive] = useState(false);
   const [goalSnapshot, setGoalSnapshot] = useState<GoalSnapshot | null>(null);
 
@@ -614,6 +614,17 @@ export function Agent() {
         return { turnMeta };
       });
       act().updateThread((view) => mergeThreadPage(view, thread, Date.now()));
+      void Promise.resolve().then(() => api.desk.runs(sid)).then((runs) => {
+        if (genRef.current !== gen) return;
+        for (const run of runs.slice().reverse()) {
+          if (!run.lead || act().swarmRuns[run.id]) continue;
+          const card = buildSwarmStatusFromStarted({
+            run_id: run.id, kind: "desk", display_name: run.lead.title,
+            preset: run.definition_id, status: run.status, created_at: run.created_at,
+          });
+          if (card) act().upsertSwarmStatus({ ...card, deskLead: true });
+        }
+      }).catch(() => {});
       if (projectLines.length) setLiveItems((items) => withProjectLines(items, projectLines));
       if (pending) {
         act().updateThread((view) => withPendingInputs(view, pending.items ?? []));
@@ -853,11 +864,12 @@ export function Agent() {
           String(item.name || ""),
           { status: kind === "tool.completed" ? "ok" : "error" },
         );
-        if (item.name === "run_swarm") {
+        if (item.name === "run_swarm" || item.name === "run_desk") {
           const fallback = buildSwarmStatusFromToolResultPreview(contentText(item.content));
           if (fallback && !act().swarmRuns[fallback.runId]) {
-            act().upsertSwarmStatus(fallback);
-            hydrateSwarmRunUsage(fallback.runId);
+            const deskLead = fallback.deskLead || item.name === "run_desk";
+            act().upsertSwarmStatus({ ...fallback, deskLead });
+            if (!deskLead) void hydrateSwarmRunDetail(fallback.runId);
           }
         }
       }
@@ -944,7 +956,16 @@ export function Agent() {
         replayAttemptSeenRef.current = true;
         const status = buildSwarmStatusFromStarted(d);
         if (!status) return;
-        act().upsertSwarmStatus(status);
+        const definitionLoading = status.kind === "desk" && status.revision === undefined;
+        act().upsertSwarmStatus(definitionLoading ? { ...status, definitionLoading } : status);
+        if (definitionLoading) void hydrateSwarmRunDetail(status.runId);
+        scrollToBottom();
+      },
+
+      "desk.started": (d) => {
+        const card = buildSwarmStatusFromStarted({ ...d, kind: "desk", display_name: d.title });
+        if (!card || act().sessionId !== sid || act().swarmRuns[card.runId]) return;
+        act().upsertSwarmStatus({ ...card, deskLead: true });
         scrollToBottom();
       },
 
@@ -1270,13 +1291,13 @@ export function Agent() {
   ) => {
     const sid = act().sessionId;
     if (!sid) return;
-    const finalPrompt = buildChatPrompt(prompt, attachments, Boolean(swarmPreset));
+    const finalPrompt = buildChatPrompt(prompt, attachments, swarmMode);
     if (promptExceedsLimit(finalPrompt, MAX_MESSAGE_CHARS)) {
       toast.error(t('agent.messageTooLong', { limit: MAX_MESSAGE_CHARS.toLocaleString() }));
       composerRef.current?.fill(prompt);
       return;
     }
-    if (swarmPreset) setSwarmPreset(null);
+    if (swarmMode) setSwarmMode(false);
     try {
       const sent = await api.sendMessage(sid, finalPrompt);
       if (isQueuedMessage(sent)) {
@@ -1301,7 +1322,7 @@ export function Agent() {
       toast.error(message);
       composerRef.current?.fill(prompt);
     }
-  }, [forceScrollToBottom, swarmPreset, t]);
+  }, [forceScrollToBottom, swarmMode, t]);
 
   const runPrompt = useCallback(async (
     prompt: string,
@@ -1312,7 +1333,7 @@ export function Agent() {
       if (!goalComposerActive) void queuePrompt(prompt, attachments);
       return;
     }
-    const finalPrompt = buildChatPrompt(prompt, attachments, Boolean(swarmPreset));
+    const finalPrompt = buildChatPrompt(prompt, attachments, swarmMode);
     const limit = goalComposerActive ? MAX_GOAL_CHARS : MAX_MESSAGE_CHARS;
     if (promptExceedsLimit(goalComposerActive ? prompt : finalPrompt, limit)) {
       toast.error(t('agent.messageTooLong', { limit: limit.toLocaleString() }));
@@ -1355,9 +1376,9 @@ export function Agent() {
     const messageMeta: AgentMessageMeta = { ...displayPrompt.meta };
 
     // Swarm mode: let agent auto-select the right preset
-    if (swarmPreset) {
+    if (swarmMode) {
       messageMeta.swarmMode = true;
-      setSwarmPreset(null);
+      setSwarmMode(false);
     }
 
     if (attachments.length > 0) {
@@ -1406,7 +1427,7 @@ export function Agent() {
     sendTurn,
     setSearchParams,
     status,
-    swarmPreset,
+    swarmMode,
     t,
   ]);
 
@@ -1426,7 +1447,7 @@ export function Agent() {
       // and settle the cards locally, so the user sees "cancelled" immediately
       // instead of a card that stays "running" until the last worker notices.
       const activeSwarmRuns = Object.values(swarmRuns).filter(
-        (run) => run.status === "pending" || run.status === "running",
+        (run) => !run.deskLead && (run.status === "pending" || run.status === "running"),
       );
       for (const run of activeSwarmRuns) {
         act().updateSwarmStatus(run.runId, stopSwarmRun);
@@ -1535,7 +1556,7 @@ export function Agent() {
   }, []);
 
   const handleStartGoal = useCallback(() => {
-    setSwarmPreset(null);
+    setSwarmMode(false);
     setGoalComposerActive(true);
   }, []);
 
@@ -1545,11 +1566,11 @@ export function Agent() {
 
   const handleStartSwarm = useCallback(() => {
     setGoalComposerActive(false);
-    setSwarmPreset({ name: "auto", title: "Agent Swarm" });
+    setSwarmMode(true);
   }, []);
 
   const handleCancelSwarm = useCallback(() => {
-    setSwarmPreset(null);
+    setSwarmMode(false);
   }, []);
 
   const handleExport = useCallback(() => {
@@ -1569,7 +1590,13 @@ export function Agent() {
         lines.push(`> Tool call: ${msg.tool || "unknown"}`, ``);
       } else if (msg.type === "swarm_status") {
         const swarmStatus = msg.swarmRunId ? swarmRuns[msg.swarmRunId] : msg.swarmStatus;
-        lines.push(`> Swarm status: ${swarmStatus?.preset || "swarm"} ${swarmStatus?.status || ""}`, ``);
+        const preset = swarmStatus?.preset;
+        const summary = [
+          t("desk.title"),
+          preset !== "swarm" ? preset : undefined,
+          swarmStatus && t(STATUS_TRANSLATION_KEYS[swarmStatus.status]),
+        ].filter(Boolean).join(" · ");
+        lines.push(`> ${summary}`, ``);
       } else if (msg.type === "run_complete") {
         lines.push(`> Backtest complete: ${msg.runId || ""}`, ``);
       }
@@ -1581,7 +1608,7 @@ export function Agent() {
     a.download = `chat_${new Date().toISOString().slice(0, 10)}.md`;
     a.click();
     URL.revokeObjectURL(url);
-  }, [messages, swarmRuns]);
+  }, [messages, swarmRuns, t]);
 
   const groups = useMemo(() => groupMessages(messages), [messages]);
   const hasCompletedTurn = useMemo(() => {
@@ -1818,7 +1845,9 @@ export function Agent() {
                   data-msg-idx={g.msgIdx}
                   className={shouldAnimate ? "msg-enter" : undefined}
                 >
-                  <SwarmStatusCard status={swarmStatus} />
+                  {swarmStatus.deskLead
+                    ? <DeskLeadCard runId={swarmStatus.runId} title={swarmStatus.display_name} />
+                    : <SwarmStatusCard status={swarmStatus} />}
                 </div>
               );
             }
@@ -1901,7 +1930,7 @@ export function Agent() {
               showExport={sessionId != null}
               canExport={messages.length > 0}
               goalComposerActive={goalComposerActive}
-              swarmPreset={swarmPreset}
+              swarmMode={swarmMode}
               panels={
                 goalSnapshot && !goalComposerActive ? (
                   <GoalPanel

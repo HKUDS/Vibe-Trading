@@ -63,7 +63,10 @@ KNOWN_MUTATING_MCP_TOOLS = frozenset(
         # refresh_strategy_evidence (the project store and its disposable
         # regime-evidence cache; no broker or order path).
         "project_write",
+        # Starts or cooperatively cancels local Desk research.
+        "run_desk",
         "run_swarm",
+        "desk_runs",
         "start_research_goal",
         "trading_select_connection",
         "update_research_goal_status",

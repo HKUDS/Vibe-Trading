@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
 
+from backtest.metric_keys import DAILY_METRIC_DEFAULTS
 from backtest.models import FillRecord, TradeRecord
 
 # Return dispersion at or below this is float-error dust, not signal. It is the
@@ -872,16 +873,4 @@ def calc_metrics(
 
 def _empty_metrics(initial_cash: float) -> Dict[str, Any]:
     """Return zero-valued metrics when no data is available."""
-    return {
-        "final_value": initial_cash,
-        "total_return": 0, "annual_return": 0, "max_drawdown": 0,
-        "sharpe": 0, "calmar": 0, "sortino": 0,
-        "win_rate": 0, "profit_loss_ratio": 0, "profit_factor": 0,
-        "max_consecutive_loss": 0, "avg_holding_days": 0, "trade_count": 0,
-        "benchmark_return": 0, "excess_return": 0, "information_ratio": 0,
-        "tracking_error": 0.0, "benchmark_beta": 0.0,
-        "avg_turnover": 0.0, "total_turnover": 0.0,
-        # No return sample: the ratios are undefined, as in _tail_shape.
-        "omega_ratio": None, "tail_ratio": None,
-        "return_skew": 0.0, "return_kurtosis": 0.0,
-    }
+    return {**DAILY_METRIC_DEFAULTS, "final_value": initial_cash}

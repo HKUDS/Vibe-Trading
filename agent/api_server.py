@@ -135,6 +135,9 @@ async def _run_startup_preflight() -> None:
         _migrate.migrate_legacy_state()  # one-time pre-#904 state move; must never block startup
     except Exception:  # pragma: no cover — best-effort
         logging.getLogger(__name__).warning("Legacy state migration failed", exc_info=True)
+    from src.desk.entry import migrate_presets_best_effort
+
+    await asyncio.to_thread(migrate_presets_best_effort)
     run_preflight(console)
     # Sole scheduler start point (single-writer invariant, scheduler-unification
     # T12): this lifespan call is the only production site that starts the
@@ -253,6 +256,8 @@ from src.api.channels_routes import (  # noqa: F401, E402
 # --- Swarm ---
 from src.api.swarm_routes import register_swarm_routes  # noqa: E402
 register_swarm_routes(app)
+from src.api.desk_routes import register_desk_routes  # noqa: E402
+register_desk_routes(app)
 
 from src.api.swarm_routes import _get_swarm_runtime  # noqa: F401, E402
 

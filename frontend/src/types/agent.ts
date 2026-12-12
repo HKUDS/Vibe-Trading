@@ -41,6 +41,13 @@ export interface SwarmAgentStatus {
 export interface SwarmRunStatus {
   runId: string;
   preset: string;
+  kind?: "desk" | "classic";
+  preview?: boolean;
+  definition_id?: string;
+  revision?: number;
+  display_name?: string;
+  definitionLoading?: boolean;
+  deskLead?: boolean;
   status: "pending" | "running" | "completed" | "failed" | "cancelled" | "unknown";
   currentLayer: number;
   totalLayers: number;

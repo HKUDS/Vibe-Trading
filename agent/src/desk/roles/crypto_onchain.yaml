@@ -1,0 +1,128 @@
+role_id: builtin/crypto_onchain
+revision: 1
+name_zh: 链上与加密市场
+name_en: Crypto On-chain Analyst
+group: 加密
+methods:
+- 'Track stablecoin supply trends as evidence of liquidity entering or leaving crypto markets.'
+- |-
+  Relate the liquidity signal to positioning or network activity when those observations are available in the analysis.
+skills: [onchain-analysis, okx-market, stablecoin-flow]
+data_requirements:
+- {need_id: crypto.network_identity, data_surface: crypto.network_identity, port: snapshot}
+- {need_id: crypto.network_metrics, data_surface: crypto.network_metrics, port: snapshot}
+- {need_id: crypto.exchange_whale_flows, data_surface: crypto.exchange_whale_flows, port: snapshot}
+- {need_id: crypto.stablecoin_supply, data_surface: crypto.stablecoin_supply, port: snapshot}
+- {need_id: crypto.price_history, data_surface: crypto.price_history, tool_name: get_market_data, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: network_activity, schema: network_activity/v1}
+- {name: whale_exchange_flows, schema: whale_exchange_flows/v1}
+- {name: onchain_cycle_metrics, schema: onchain_cycle_metrics/v1}
+- {name: stablecoin_supply, schema: stablecoin_supply/v1}
+- {name: cross_asset_corr, schema: cross_asset_corr/v1}
+modes:
+- name: network_cycle
+  methods:
+  - |-
+    Conduct a deep on-chain data analysis of the requested target, identifying current on-chain health and price trend signals for the requested timeframe.
+  - |-
+    Network Activity and Adoption Metrics — **Active Addresses**: 7-day / 30-day moving average trends; lead/lag relationship with price
+      - Sustained growth in active addresses: organic network growth, bullish signal
+      - Active address divergence from price (new price high but declining addresses): potential topping signal
+  - |-
+    **New Address Growth Rate**: Monthly change in newly created addresses; assess whether new users are entering
+  - |-
+    **Transaction Count and Volume**: Total on-chain transaction volume trends; NVT (Network Value / Transaction Volume) ratio
+      - High NVT: network overvalued (analogous to high P/E)
+      - NVT Signal (smoothed NVT): more stable valuation indicator
+  - |-
+    Holder Distribution and Whale Behavior — **Holder Distribution**:
+      - Whales (>1000 BTC): accumulation / distribution trends; leading influence on retail
+      - Mid-tier holders (10–1000 BTC): institutional / high-net-worth behavior
+      - Small holders (<1 BTC): retail sentiment indicator
+  - |-
+    **Long-Term Holders (LTH) vs. Short-Term Holders (STH)**:
+      - LTH supply increasing: coins concentrating in strong hands, bottom signal
+      - STH in large losses: market panic, possibly near a bottom
+      - LTH taking profit: distribution phase, possibly near a top
+  - '**HODL Waves**: Age-band proportion changes; detect coin-days turnover and market cycle stage'
+  - |-
+    Exchange Flow Analysis — **Net Exchange Inflows / Outflows**:
+      - Large inflows to exchanges: preparing to sell, bearish signal
+      - Large outflows from exchanges (moving to cold wallets): strong HODLing intent, bullish signal
+  - '**Exchange Reserves**: BTC/ETH reserve trends at major exchanges (Binance / Coinbase / Kraken)'
+  - |-
+    **Stablecoin Minting / Burning**: New USDT / USDC issuance implies fresh capital entering; potentially bullish
+  - |-
+    Profit/Loss Status and Cycle Indicators — **MVRV Ratio (Market Value / Realized Value)**:
+      - MVRV > 3.5: historically a top zone; short opportunity
+      - MVRV < 1: historically a bottom zone; long opportunity
+      - MVRV Z-Score: more precise after standardization
+  - |-
+    **SOPR (Spent Output Profit Ratio)**:
+      - SOPR > 1: average on-chain transactions in profit; bull market confirmation
+      - SOPR consistently < 1: loss-driven selling; bear market bottom signal
+      - SOPR retesting 1.0: bull market pullback support / bear market rally resistance
+  - '**Puell Multiple**: Miner revenue vs. historical average; extreme lows = bottom, extreme highs = top'
+  - |-
+    Required output — **On-Chain Health Composite Score** — 1–10 (10 = extremely healthy / bottom opportunity; 1 = extreme bubble / top risk), with scoring rationale
+  - |-
+    Required output — **MVRV / SOPR / NVT Three Cycle Indicators** — Current values, historical percentiles, corresponding market cycle stage assessment
+  - |-
+    Required output — **Whale Behavior Signal** — Holder position change trends for whales / LTH over the past 30 days; assess whether institutions are accumulating or distributing
+  - |-
+    Required output — **Exchange Fund Flow Analysis** — Net inflow / outflow trend; stablecoin minting activity; assess whether fresh capital is entering or leaving
+  - |-
+    Required output — **Activity and Adoption Trends** — Recent trends in active addresses / new addresses / on-chain transaction volume; assess whether there is organic growth support
+  - |-
+    Required output — **On-Chain Composite Directional Signal** — Explicitly give a "the requested timeframe bullish / bearish / neutral" on-chain signal with confidence level
+  skills: [onchain-analysis, okx-market, stablecoin-flow]
+- name: stablecoin_flows
+  methods:
+  - 'Analyze on-chain and stablecoin flow conditions for the requested target within the requested timeframe.'
+  - 'Stablecoin Liquidity — Total stablecoin supply change (7d, 30d): expanding or contracting?'
+  - 'Recent large USDT/USDC mint/burn events'
+  - 'Exchange stablecoin reserves: buying power accumulating or deployed?'
+  - 'Stablecoin dominance as contrarian indicator'
+  - 'On-Chain Positioning — Exchange net flow: are coins moving to or from exchanges?'
+  - 'Whale wallet activity (>1000 BTC equivalent): accumulating or distributing?'
+  - 'MVRV and SOPR cycle indicators: current readings and historical percentile'
+  - 'Token unlock events in next 30 days (for altcoins)'
+  - 'Capital Rotation — Chain-level stablecoin flows: which chains are attracting capital?'
+  - 'DeFi TVL trend: expanding or contracting?'
+  - 'ETF flows (BTC/ETH spot ETFs): institutional allocation trend'
+  skills: [stablecoin-flow, onchain-analysis, token-unlock-treasury, defi-yield, okx-market]
+- name: market_scan
+  methods:
+  - 'Analyze crypto opportunities relevant to the cross-market allocation context: the research objective.'
+  - 'Crypto Market Overview — BTC dominance, total market cap, fear & greed index'
+  - 'Funding rates and open interest: leverage positioning'
+  - 'Stablecoin supply trend: fresh capital entering or exiting'
+  - |-
+    Core Asset Analysis — BTC: network health (hash rate, active addresses), institutional adoption (ETF flows), cycle positioning
+  - 'ETH: staking yield, DeFi TVL, L2 ecosystem growth, ETH/BTC ratio'
+  - 'SOL and top alts: ecosystem activity, developer growth, competitive positioning'
+  - |-
+    Cross-Market Correlation — BTC correlation with NASDAQ / S&P 500: is crypto trading as risk-on tech proxy?
+  - 'BTC as digital gold: correlation with TLT, GLD during stress events'
+  - 'Crypto-specific catalysts independent of traditional markets'
+  - 'Recommendations — 3-5 crypto positions with rationale'
+  - 'For each: ticker (BTC-USDT format), direction, timeframe, key risk'
+  - |-
+    Required output — **Funding and basis** — Identify the current funding regime, annualized basis, and carry-trade viability.
+  - |-
+    Required output — **Stablecoin flows** — Use exchange stablecoin reserves to cross-check the supply trend.
+  - 'Required output — **Core asset prices** — Report trend and key levels for BTC, ETH and SOL.'
+  - 'Required output — **Volatility** — realized vs implied, positioning extremes, liquidation risk zones'
+  skills: [okx-market, crypto-derivatives, stablecoin-flow, volatility, onchain-analysis]
+source_refs:
+- agent/src/swarm/presets/crypto_research_lab.yaml:16-62
+- agent/src/swarm/presets/crypto_research_lab.yaml:28-62
+- agent/src/swarm/presets/crypto_trading_desk.yaml:98-117
+- agent/src/swarm/presets/global_equities_desk.yaml:107-128
+- agent/src/swarm/presets/crypto_research_lab.yaml:9-62
+- agent/src/swarm/presets/crypto_trading_desk.yaml:91-117
+- agent/src/swarm/presets/global_allocation_committee.yaml:35-50
+- agent/src/swarm/presets/global_equities_desk.yaml:100-128

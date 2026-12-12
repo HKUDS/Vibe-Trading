@@ -24,6 +24,8 @@ interface Props {
   agents: SwarmRunStatus["agents"];
   emptyStatus?: string;
   isActive?: boolean;
+  identityColumn?: string;
+  stepLabels?: ReadonlyMap<string, string>;
 }
 
 const WIDE_GRID_COLUMNS =
@@ -122,6 +124,15 @@ function agentKey(agent: SwarmAgentStatus): string {
   return agent.taskId || agent.agentId;
 }
 
+function AgentIdentity({ agent, label }: { agent: SwarmAgentStatus; label?: string }) {
+  const primary = label || agent.agentId;
+  const secondary = label ? (label === agent.agentId ? undefined : agent.agentId) : agent.role;
+  return <>
+    <div className="truncate text-xs font-medium text-foreground" title={primary}><bdi>{primary}</bdi></div>
+    {secondary && <div className="truncate text-[10px] text-muted-foreground"><bdi>{secondary}</bdi></div>}
+  </>;
+}
+
 function agentTokenText(agent: SwarmAgentStatus): string | null {
   if (!agent.input_tokens && !agent.output_tokens) return null;
   const input = agent.input_tokens != null && Number.isFinite(agent.input_tokens) && agent.input_tokens >= 0
@@ -155,10 +166,12 @@ function AgentTokens({
 function WideAgentRow({
   agent,
   isActive,
+  label,
   t,
 }: {
   agent: SwarmAgentStatus;
   isActive: boolean;
+  label?: string;
   t: ManifestTranslation;
 }) {
   const output = agent.error || agent.lastText || "-";
@@ -173,14 +186,7 @@ function WideAgentRow({
       role="row"
     >
       <div className="min-w-0" role="cell">
-        <div className="truncate font-medium text-foreground">
-          {agent.agentId}
-        </div>
-        {agent.role && (
-          <div className="truncate text-[10px] text-muted-foreground">
-            {agent.role}
-          </div>
-        )}
+        <AgentIdentity agent={agent} label={label} />
       </div>
       <div className="min-w-0" role="cell">
         <StatusPill
@@ -233,10 +239,12 @@ function WideAgentRow({
 function NarrowAgentCard({
   agent,
   isActive,
+  label,
   t,
 }: {
   agent: SwarmAgentStatus;
   isActive: boolean;
+  label?: string;
   t: ManifestTranslation;
 }) {
   return (
@@ -248,14 +256,7 @@ function NarrowAgentCard({
     >
       <div className="flex min-w-0 items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="truncate text-xs font-medium text-foreground">
-            {agent.agentId}
-          </div>
-          {agent.role && (
-            <div className="truncate text-[10px] text-muted-foreground">
-              {agent.role}
-            </div>
-          )}
+          <AgentIdentity agent={agent} label={label} />
         </div>
         <StatusPill
           agentStatus={agent.status}
@@ -286,6 +287,8 @@ export const SwarmDashboard = memo(function SwarmDashboard({
   agents,
   emptyStatus,
   isActive = true,
+  identityColumn,
+  stepLabels,
 }: Props) {
   const { t: typedT } = useTranslation();
   const t = typedT as unknown as ManifestTranslation;
@@ -319,7 +322,7 @@ export const SwarmDashboard = memo(function SwarmDashboard({
               role="row"
             >
               <span className="truncate" role="columnheader">
-                {t("swarmStatus.agent")}
+                {identityColumn ?? t("swarmStatus.agent")}
               </span>
               <span className="truncate" role="columnheader">
                 {t("swarmStatus.status")}
@@ -339,6 +342,7 @@ export const SwarmDashboard = memo(function SwarmDashboard({
                 <WideAgentRow
                   agent={agent}
                   isActive={isActive}
+                  label={stepLabels?.get(agent.agentId)}
                   key={agentKey(agent)}
                   t={t}
                 />
@@ -351,6 +355,7 @@ export const SwarmDashboard = memo(function SwarmDashboard({
               <NarrowAgentCard
                 agent={agent}
                 isActive={isActive}
+                label={stepLabels?.get(agent.agentId)}
                 key={agentKey(agent)}
                 t={t}
               />

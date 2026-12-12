@@ -29,6 +29,7 @@ import numpy as np
 import pandas as pd
 
 from backtest.engines.base import evaluation_start_index
+from backtest.metric_keys import validate_metric_keys
 from backtest.metrics import effective_bars_per_year, period_returns
 from src.quantlib.options import bs_greeks, bs_price, normalise_option_type
 
@@ -704,6 +705,7 @@ def run_options_backtest(
         out / "trades.csv", index=False)
 
     pd.DataFrame(greeks_records).to_csv(out / "greeks.csv", index=False)
+    validate_metric_keys(metrics)
     pd.DataFrame([metrics]).to_csv(out / "metrics.csv", index=False)
 
     from backtest.frozen import serialize_calendar_timezone

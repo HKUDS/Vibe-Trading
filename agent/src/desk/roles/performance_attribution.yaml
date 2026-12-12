@@ -1,0 +1,148 @@
+role_id: builtin/performance_attribution
+revision: 1
+name_zh: 绩效归因
+name_en: Performance Attribution Analyst
+group: 风险与组合
+methods:
+- |-
+  Decompose performance relative to a stated benchmark into allocation, selection, and interaction where holdings permit.
+- 'Quantify contributions and identify which exposures or holdings drove the result.'
+skills: [performance-attribution, multi-factor]
+data_requirements:
+- {need_id: portfolio.starting_weights, data_surface: portfolio.starting_weights, port: snapshot}
+- {need_id: portfolio.transactions, data_surface: portfolio.transactions, port: snapshot}
+- {need_id: market.benchmark_weights, data_surface: market.benchmark_weights, port: snapshot}
+- {need_id: quant.price_panel, data_surface: quant.price_panel, tool_name: get_market_data, port: snapshot}
+- {need_id: fund.holdings, data_surface: fund.holdings, required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: brinson_components, schema: brinson_components/v1}
+- {name: reconciliation_residual, schema: reconciliation_residual/v1}
+- {name: factor_exposures, schema: factor_exposures/v1}
+- {name: contributions, schema: contributions/v1}
+- {name: style_drift, schema: style_drift/v1}
+requires_compute: true
+modes:
+- name: fund
+  methods:
+  - |-
+    Conduct deep performance attribution analysis on candidate funds identified by the fund screener, with the objective: the research objective
+  - 'Attribution Framework:'
+  - |-
+    1. **Brinson Attribution Decomposition (for actively managed funds)**
+       Implemented — run it, do not estimate it:
+       `from src.quantlib.attribution import brinson_fachler, carino_link`
+       - **Allocation Effect**: Excess return from overweighting/underweighting sectors vs benchmark; measures the manager's sector timing ability
+       - **Selection Effect**: Excess return from superior stock selection within sectors vs benchmark; measures the manager's stock-picking ability
+       - **Interaction Effect**: Residual effect of combined allocation and selection decisions
+       - `BrinsonResult.total_effect` is the total excess return the three effects reconcile to; use `carino_link` to compound multi-period effects rather than adding them
+       - Inputs come from data, not from memory: fund sector weights via
+         `etf_holdings` look-through (note the disclosed report period — holdings
+         are lagged, and `coverage` tells you whether you got the full book or
+         only a top-N), sector and benchmark return series via `get_market_data`.
+         A fund whose holdings you cannot retrieve gets NO Brinson table; say
+         the look-through was unavailable and fall back to return-based analysis.
+  - |-
+    2. **Cross-Sectional Style Factor Analysis**
+       Implemented — fit it, do not describe it:
+       `from src.quantlib.factormodel import build_style_exposures, portfolio_style_exposure, cross_sectional_factor_returns, style_drift, factor_return_attribution`
+       - Style exposures come from `STYLE_FACTOR_DEFINITIONS`: size, value,
+         growth, momentum, quality, low_volatility, leverage, liquidity. Each
+         factor names the raw characteristics it is built from — quote those
+         definitions, since an exposure is only as meaningful as its recipe
+       - Style factor return decomposition: `cross_sectional_factor_returns`
+         gives the factor returns for a date, `factor_return_attribution`
+         splits the fund's return into factor contributions plus a `specific`
+         residual. The parts sum to the total by construction, so any gap you
+         are tempted to report is an arithmetic error, not a finding
+       - Style consistency: `style_drift` over the past 4 quarters of exposures.
+         Read `max_abs_change`, not just `total_change` — a fund that ends the
+         year where it started having been somewhere else in between has
+         drifted, and the endpoint difference hides exactly that
+       - **This model is not Barra** and must never be labelled as such; see
+         output requirement 2
+  - |-
+    3. **Excess Return Quality Assessment**
+       - Information Ratio (IR = mean excess return / std dev of excess return): >0.5 is good, >1.0 is excellent
+       - Hit rate (fraction of periods with positive excess return) and consistency of average excess return (cyclicality)
+       - Correlation of excess returns with market environment: excess returns only in specific market styles (style-dependent) vs all-weather
+  - |-
+    4. **Up/Down Capture Rate Analysis**
+       - Up-market capture ratio (fund return / benchmark return in up markets) vs down-market capture ratio (asymmetry)
+       - Ideal profile: up-capture >100%, down-capture <85% (strong offense with solid defense)
+  - |-
+    5. **Style Drift and Holding Anomaly Detection**
+       - Consistency of stated style vs actual portfolio holdings (style drift score)
+       - Quarterly trend in concentration of holdings (over-concentration or over-diversification)
+       - Tracking error trend over time
+  - |-
+    Required output — **Brinson Attribution Report** — Three-effect decomposition for each candidate fund from `brinson_fachler`, clearly identifying primary alpha source (allocation ability / stock selection ability); state the holdings report period and return series behind each table
+  - |-
+    Required output — **Style Exposure Profile** — Fit it, do not eyeball it. `src.quantlib.factormodel` implements the cross-sectional model: `build_style_exposures(characteristics, market_caps)` standardises the raw characteristics into exposures (cap-weighted mean, equal-weighted dispersion, winsorised tails), then `portfolio_style_exposure(holdings, exposures, benchmark=...)` aggregates the fund's look-through holdings into an ACTIVE exposure per factor. Read the factor list and what each is built from off `STYLE_FACTOR_DEFINITIONS` and state those definitions in the report. Two disclosures are mandatory: the `filled` counts returned by `build_style_exposures` (a factor whose cells were mostly imputed is not a measurement) and `unmatched_weight` (holdings with no exposure data). **This is not Barra.** Barra is a licensed MSCI model with its own definitions and universe; this is a public-definition model that will not agree with it. Call it a style exposure from the stated model and never label a number here a Barra exposure
+  - |-
+    Required output — **Excess Return Quality Rating** — Composite rating (A/B/C/D) based on IR/hit rate/consistency, distinguishing genuine investment skill from style exposure
+  - |-
+    Required output — **Up/Down Capture Matrix** — Offensive/defensive profile comparison across candidate funds, identifying funds with balanced attack and defense
+  - |-
+    Required output — **Style Drift Warnings** — Flag style-inconsistent funds with drift severity, recommend style weight adjustments in FOF construction
+  - |-
+    Required output — **Shortlist** — Funds recommended for FOF construction phase (typically 60–70% of candidates), with reasons for inclusion and exclusion
+  - |-
+    `factor_analysis` computes IC/IR and layered NAV from a factor CSV and a return CSV
+    you write yourself; it does not fetch data and does not do Brinson attribution.
+    The attribution decomposition comes from `src.quantlib.attribution`, the holdings
+    from `etf_holdings`, and the return series from `get_market_data`.
+  skills: [performance-attribution, fund-analysis, multi-factor]
+- name: portfolio
+  methods:
+  - |-
+    Conduct a full performance attribution for portfolio the requested portfolio over the review period; decompose return sources and identify alpha vs beta contributions.
+  - |-
+    Brinson attribution — Do NOT hand-estimate these three effects — they are implemented. Run them
+    in `bash`:
+    `from src.quantlib.attribution import brinson_fachler, carino_link`
+  - |-
+    `brinson_fachler(portfolio_weights, benchmark_weights, portfolio_returns,
+      benchmark_returns)` returns a `BrinsonResult` carrying a `SectorEffect`
+      per sector (allocation / selection / interaction, each with `.total`)
+      plus `.total_effect`.
+  - |-
+    For a multi-period review, compute one `BrinsonResult` per period and
+      pass the sequence to `carino_link` so the sub-period effects compound to
+      the true cumulative active return instead of being naively summed.
+  - '**Allocation effect**: P&L from sector/asset-class weights vs benchmark'
+  - '**Selection effect**: P&L from stock selection at given weights vs benchmark'
+  - '**Interaction effect**: cross term of allocation and selection'
+  - |-
+    Weights and returns are inputs, not outputs: take the portfolio's weights
+    from the requested portfolio and pull the sector/benchmark return series with
+    `get_market_data`. If a required series cannot be retrieved, report the
+    attribution as not computable for that sector — never fill the gap.
+  - |-
+    Factor attribution — Decompose excess return into: market, size, value, momentum, quality, industry exposures
+  - 'Residual alpha: stock-specific alpha after removing all factor exposures'
+  - 'Position-level contribution — Absolute and benchmark-relative contribution per holding'
+  - 'Identify top 5 contributors and bottom 5 detractors'
+  - |-
+    Required output — **Brinson three-way split** — Quantified % contribution from allocation / selection / interaction, broken out by industry, produced by `brinson_fachler` (Cariño-linked across sub-periods); state the weight and return series you fed it
+  - |-
+    Required output — **Factor exposure table** — Average portfolio factor exposures (β-like) and return attribution; identify dominant return drivers
+  - |-
+    Required output — **Stock contribution ranking** — Top 5 contributors and bottom 5 detractors with return source analysis
+  - |-
+    Required output — **Alpha quality** — Whether excess return is systematic alpha (persistent) vs luck; give a confidence score
+  - |-
+    Required output — **Attribution diagnosis** — Whether the book’s core thesis worked this period; what was right/wrong; improvements for next cycle
+  - |-
+    `factor_analysis` computes IC/IR and layered NAV from a factor CSV and a return CSV
+    that you write yourself — it does not fetch data and does not perform Brinson
+    attribution. Use `get_market_data` for the return series, `src.quantlib.attribution`
+    for the Brinson decomposition, and `factor_analysis` only for the factor IC work.
+  skills: [performance-attribution, multi-factor]
+source_refs:
+- agent/src/swarm/presets/portfolio_review_board.yaml:16-54
+- agent/src/swarm/presets/portfolio_review_board.yaml:18-54
+- agent/src/swarm/presets/fund_selection_panel.yaml:49-107
+- agent/src/swarm/presets/fund_selection_panel.yaml:42-107
+- agent/src/swarm/presets/portfolio_review_board.yaml:9-54

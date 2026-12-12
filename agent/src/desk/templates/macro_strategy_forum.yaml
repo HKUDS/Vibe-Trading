@@ -1,0 +1,88 @@
+definition_id: builtin/macro_strategy_forum
+revision: 1
+schema_version: 1
+variables:
+  - {name: market, value_type: string, required: true}
+  - {name: horizon, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 210}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: global_economist
+    kind: role
+    role_ref: {role_id: builtin/macro_analysis, revision: 1}
+    mode: global
+    position: {x: 260, y: 60}
+  - node_id: domestic_economist
+    kind: role
+    role_ref: {role_id: builtin/macro_analysis, revision: 1}
+    mode: domestic
+    position: {x: 260, y: 210}
+  - node_id: policy_analyst
+    kind: role
+    role_ref: {role_id: builtin/policy_geopolitics, revision: 1}
+    mode: regulation
+    position: {x: 260, y: 360}
+  - node_id: chief_strategist
+    kind: chair
+    role_ref: {role_id: builtin/chair_decision, revision: 1}
+    mode: macro
+    position: {x: 520, y: 210}
+    additional_inputs:
+      - {name: global_macro, schema: market_transmission/v1}
+      - {name: domestic_macro, schema: market_transmission/v1}
+      - {name: policy_analysis, schema: scenario_matrix/v1}
+  - node_id: report
+    kind: report
+    mode: deliver_decision
+    position: {x: 780, y: 210}
+    inputs:
+      - {name: decision, schema: decision/v1}
+      - {name: rationale, schema: rationale/v1}
+      - {name: open_issues, schema: open_issues/v1}
+      - {name: review_triggers, schema: review_triggers/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: global_economist}
+  - {source: collect, target: domestic_economist}
+  - {source: collect, target: policy_analyst}
+  - {source: global_economist, target: chief_strategist}
+  - {source: domestic_economist, target: chief_strategist}
+  - {source: policy_analyst, target: chief_strategist}
+  - {source: chief_strategist, target: report}
+  - source: collect
+    target: global_economist
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: domestic_economist
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: policy_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: chief_strategist
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: global_economist
+    target: chief_strategist
+    binding: {output_port: market_transmission, input_port: global_macro}
+  - source: domestic_economist
+    target: chief_strategist
+    binding: {output_port: market_transmission, input_port: domestic_macro}
+  - source: policy_analyst
+    target: chief_strategist
+    binding: {output_port: scenario_matrix, input_port: policy_analysis}
+  - source: chief_strategist
+    target: report
+    binding: {output_port: decision, input_port: decision}
+  - source: chief_strategist
+    target: report
+    binding: {output_port: rationale, input_port: rationale}
+  - source: chief_strategist
+    target: report
+    binding: {output_port: open_issues, input_port: open_issues}
+  - source: chief_strategist
+    target: report
+    binding: {output_port: review_triggers, input_port: review_triggers}

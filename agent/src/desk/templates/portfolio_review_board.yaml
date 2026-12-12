@@ -1,0 +1,89 @@
+definition_id: builtin/portfolio_review_board
+revision: 1
+schema_version: 1
+variables:
+  - {name: portfolio, value_type: string, required: true}
+  - {name: review_period, value_type: string, required: true}
+  - {name: goal, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 210}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: attribution_analyst
+    kind: role
+    role_ref: {role_id: builtin/performance_attribution, revision: 1}
+    mode: portfolio
+    position: {x: 260, y: 60}
+  - node_id: risk_inspector
+    kind: role
+    role_ref: {role_id: builtin/portfolio_risk, revision: 1}
+    mode: position_risk
+    position: {x: 260, y: 210}
+  - node_id: execution_analyst
+    kind: role
+    role_ref: {role_id: builtin/execution_analysis, revision: 1}
+    mode: trade_review
+    position: {x: 260, y: 360}
+  - node_id: chief_investment_officer
+    kind: chair
+    role_ref: {role_id: builtin/chair_decision, revision: 1}
+    mode: cio
+    position: {x: 520, y: 210}
+    additional_inputs:
+      - {name: attribution_report, schema: brinson_components/v1}
+      - {name: risk_report, schema: stress_matrix/v1}
+      - {name: execution_report, schema: implementation_shortfall/v1}
+  - node_id: report
+    kind: report
+    mode: deliver_decision
+    position: {x: 780, y: 210}
+    inputs:
+      - {name: decision, schema: decision/v1}
+      - {name: rationale, schema: rationale/v1}
+      - {name: open_issues, schema: open_issues/v1}
+      - {name: review_triggers, schema: review_triggers/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: attribution_analyst}
+  - {source: collect, target: risk_inspector}
+  - {source: collect, target: execution_analyst}
+  - {source: attribution_analyst, target: chief_investment_officer}
+  - {source: risk_inspector, target: chief_investment_officer}
+  - {source: execution_analyst, target: chief_investment_officer}
+  - {source: chief_investment_officer, target: report}
+  - source: collect
+    target: attribution_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: risk_inspector
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: execution_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: chief_investment_officer
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: attribution_analyst
+    target: chief_investment_officer
+    binding: {output_port: brinson_components, input_port: attribution_report}
+  - source: risk_inspector
+    target: chief_investment_officer
+    binding: {output_port: stress_matrix, input_port: risk_report}
+  - source: execution_analyst
+    target: chief_investment_officer
+    binding: {output_port: implementation_shortfall, input_port: execution_report}
+  - source: chief_investment_officer
+    target: report
+    binding: {output_port: decision, input_port: decision}
+  - source: chief_investment_officer
+    target: report
+    binding: {output_port: rationale, input_port: rationale}
+  - source: chief_investment_officer
+    target: report
+    binding: {output_port: open_issues, input_port: open_issues}
+  - source: chief_investment_officer
+    target: report
+    binding: {output_port: review_triggers, input_port: review_triggers}

@@ -127,7 +127,7 @@ export function Layout() {
   };
 
   return (
-    <div className="flex h-screen bg-background rtl:flex-row-reverse">
+    <div className="flex h-screen bg-background">
       <a
         href="#main"
         className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-[70] focus:rounded-md focus:bg-background focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-foreground focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-primary/40"
@@ -260,12 +260,12 @@ export function Layout() {
                       </Link>
                     )}
                     {!isRenaming && isDeleting ? (
-                      <div className="absolute right-0.5 flex items-center gap-0.5">
+                      <div className="absolute end-0.5 flex items-center gap-0.5">
                         <button onClick={() => deleteSession(s.session_id)} className="p-1.5 text-danger hover:bg-danger/10 rounded text-[10px] font-medium">{t('layout.confirm')}</button>
                         <button onClick={() => setDeleteTarget(null)} className="p-1.5 text-muted-foreground hover:bg-muted rounded text-[10px]">{t('layout.cancel')}</button>
                       </div>
                     ) : !isRenaming ? (
-                      <div className="absolute right-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 flex items-center gap-0.5 transition-opacity">
+                      <div className="absolute end-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 flex items-center gap-0.5 transition-opacity">
                         <button
                           onClick={(e) => { e.preventDefault(); e.stopPropagation(); setRenameTarget(s.session_id); setRenameValue(s.title || ""); }}
                           className="p-1.5 text-muted-foreground hover:text-foreground rounded"
@@ -300,7 +300,7 @@ export function Layout() {
                 {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
               </button>
               <button onClick={() => setCollapsed(false)} className="p-1.5 text-muted-foreground hover:text-foreground rounded transition-colors" title={t('layout.expand')}>
-                <ChevronsRight className="h-3.5 w-3.5" />
+                <ChevronsRight className="h-3.5 w-3.5 rtl:rotate-180" />
               </button>
               <LanguageSwitcher compact />
             </>
@@ -320,7 +320,7 @@ export function Layout() {
                     className="p-1.5 text-muted-foreground hover:text-foreground rounded transition-colors"
                     title={t('layout.collapse')}
                   >
-                    <ChevronsLeft className="h-3.5 w-3.5" />
+                    <ChevronsLeft className="h-3.5 w-3.5 rtl:rotate-180" />
                   </button>
                 </div>
               </div>

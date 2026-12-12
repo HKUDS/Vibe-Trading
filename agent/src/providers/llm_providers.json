@@ -40,6 +40,7 @@
     "default_model": "gpt-5.5",
     "default_base_url": "https://api.openai.com/v1",
     "api_key_required": true,
+    "structured_output": {"type": "json_schema", "host": "api.openai.com"},
     "capabilities": {
       "top_level_reasoning_effort": true,
       "official_hosts": [
@@ -131,6 +132,7 @@
     "default_model": "deepseek-v4-pro",
     "default_base_url": "https://api.deepseek.com/v1",
     "api_key_required": true,
+    "structured_output": {"type": "json_object", "host": "api.deepseek.com"},
     "capabilities": {
       "capture_reasoning": true,
       "top_level_reasoning_effort": true,

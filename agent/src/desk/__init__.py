@@ -1,0 +1,1 @@
+"""Desk research workflow contracts."""

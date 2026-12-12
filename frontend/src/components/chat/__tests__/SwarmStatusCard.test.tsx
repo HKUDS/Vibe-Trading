@@ -1,6 +1,7 @@
 // @vitest-environment node
 
 import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router";
 import i18n from "../../../i18n";
 import { SwarmStatusCard } from "../SwarmStatusCard";
 import {
@@ -32,26 +33,6 @@ function makeStatus(overrides: Partial<SwarmRunStatus> = {}): SwarmRunStatus {
 
 describe("SwarmStatusCard", () => {
   beforeAll(async () => {
-    i18n.addResourceBundle(
-      "en",
-      "translation",
-      {
-        swarmStatus: {
-          detailsUnavailable: "details unavailable",
-          teamStarting:
-            "The team is spinning up — first updates in a few seconds…",
-        },
-        swarm: {
-          presets: {
-            investment_committee: "Investment Committee Review",
-            quant_strategy_desk: "Quant Strategy Desk",
-            value_investing_committee: "Value Investing Committee",
-          },
-        },
-      },
-      true,
-      true,
-    );
     await i18n.changeLanguage("en");
   });
 
@@ -69,12 +50,49 @@ describe("SwarmStatusCard", () => {
     expect(html).toContain("missing data");
   });
 
+  it("shows Desk preview metadata and a link to the Desk run", () => {
+    const html = renderToStaticMarkup(<MemoryRouter>
+      <SwarmStatusCard status={makeStatus({ runId: "r 1", preset: "etf_allocation_desk", kind: "desk", preview: true, status: "failed" })} />
+    </MemoryRouter>);
+    expect(html).toContain("Desk · Preview");
+    expect(html).toContain("ETF Allocation Desk");
+    expect(html).toContain("View in Desk");
+    expect(html).toContain('href="/desk/runs/r%201"');
+    expect(html).not.toContain("Continue");
+  });
+
+  it("shows the Desk link without a preview label on ordinary Desk runs", () => {
+    const html = renderToStaticMarkup(<MemoryRouter>
+      <SwarmStatusCard status={makeStatus({ kind: "desk", preview: false })} />
+    </MemoryRouter>);
+    expect(html).toContain('href="/desk/runs/r1"');
+    expect(html).not.toContain("Preview");
+  });
+
   it("shows empty state while waiting for events", () => {
     const html = renderToStaticMarkup(<SwarmStatusCard status={makeStatus({ agents: [] })} />);
 
     expect(html).toContain(
-      "The team is spinning up — first updates in a few seconds…",
+      "Desk is starting. The first updates will appear in a few seconds…",
     );
+  });
+
+  it.each([
+    ["ar", "مكتب الأبحاث", "جارٍ تشغيل مكتب الأبحاث"],
+    ["fa", "میز پژوهش", "میز پژوهش در حال راه‌اندازی است"],
+  ])("uses the localized Desk name for an unnamed run in %s", async (language, title, startup) => {
+    await i18n.changeLanguage(language);
+    try {
+      await vi.waitFor(() => expect(i18n.resolvedLanguage).toBe(language));
+      const html = renderToStaticMarkup(
+        <SwarmStatusCard status={makeStatus({ preset: "swarm", agents: [] })} />,
+      );
+      expect(html).toContain(`>${title}</span>`);
+      expect(html).toContain(startup);
+      expect(html).not.toContain(">Swarm</span>");
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 
   it("renders honest indeterminate progress while totals are unknown", () => {
@@ -221,4 +239,14 @@ it("shows the available report and an explicit continuation entry on failure", (
   expect(html).toContain("Revenue $26B; VaR unavailable.");
   expect(html).toContain("Partial results");
   expect(html).toContain("Continue unfinished work");
+});
+
+it("renders a Desk preview without loading report images or exposing raw HTML", () => {
+  const html = renderToStaticMarkup(<MemoryRouter><SwarmStatusCard status={makeStatus({
+    kind: "desk", status: "completed",
+    finalReport: '<div id="report-html">HTML marker</div>\n\n![Report image](/report-image.svg)',
+  })} /></MemoryRouter>);
+  expect(html).not.toContain("<img");
+  expect(html).not.toContain("HTML marker");
+  expect(html).toContain("Report image");
 });

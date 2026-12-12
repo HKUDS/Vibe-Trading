@@ -28,7 +28,7 @@ vibe-trading provider list    # shared provider catalog as JSON (no credentials)
 | `/history` | Browse and resume prior sessions |
 | `/goal` | Start / inspect a finance research goal |
 | `/search` | Full-text search across all sessions |
-| `/swarm` | Multi-agent presets (committee / quant / risk) |
+| `/swarm` | Desk (formerly swarm) presets for committee, quant, and risk (also `/desk`) |
 | `/skill` | List / load / unload skills |
 | `/show` | Show prior run by id |
 | `/clear` | Clear current conversation |
@@ -84,7 +84,10 @@ vibe-trading run -p "Re-test the idea on 2025 data" --project <project_id>   # w
 vibe-trading --upload report.pdf
 ```
 
-A Swarm layer timeout fails overdue tasks without cancelling the whole run. Later runnable layers can use the work that finished. Workers stop starting new work at their next cancellation check; a call already in progress may still finish.
+`--swarm-run` starts a Desk lead from a preset and prints its report when the run ends.
+In chat, `/desk run` returns a run ID immediately. MCP clients can use `run_desk` to start and `desk_runs` to list, inspect, read, or cancel runs.
+
+In classic Desk runs, a layer timeout fails overdue tasks without cancelling the whole run. Later runnable layers can use the work that finished. Workers stop starting new work at their next cancellation check; a call already in progress may still finish.
 
 ```bash
 vibe-trading alpha list --zoo gtja191 --limit 10
@@ -210,9 +213,11 @@ vibe-trading serve --port 8899
 | `POST` | `/sessions/{id}/messages` | Send message |
 | `GET` | `/sessions/{id}/events` | SSE event stream |
 | `POST` | `/upload` | Upload a document, data file, or image |
-| `GET` | `/swarm/presets` | List swarm presets |
-| `POST` | `/swarm/runs` | Start swarm run |
-| `GET` | `/swarm/runs/{id}/events` | Swarm SSE stream |
+| `GET` | `/swarm/presets` | List Desk presets |
+| `POST` | `/api/desk/runs` | Start Desk research from a saved definition and its revision |
+| `POST` | `/swarm/runs` | Start Desk research using the compatibility endpoint |
+| `GET` | `/api/desk/runs/{id}/report` | Download a committed Markdown report, including historical Desk runs |
+| `GET` | `/swarm/runs/{id}/events` | Desk SSE stream |
 | `GET` | `/alpha/list` | List alphas (filter by zoo/theme/universe) |
 | `GET` | `/alpha/{alpha_id}` | Alpha metadata + source code |
 | `POST` | `/alpha/bench` | Start a bench job (returns `job_id`) |
@@ -251,13 +256,13 @@ loopback development mode. When `API_AUTH_KEY` is configured, `/docs` and
 
 For localhost development, `vibe-trading serve` keeps the browser workflow simple. For any non-local client, sensitive API endpoints require `API_AUTH_KEY`; use `Authorization: Bearer <key>` for JSON/upload requests. Browser EventSource streams are handled by the Web UI after you enter the same key once in Settings.
 
-Shell-capable process tools (`bash` / `background_run` / `cancel_background`) are enabled only for the interactive local CLI. Every other surface — the HTTP/SSE API and the MCP server on **all** transports (stdio included) — keeps them off unless you explicitly opt in with `VIBE_TRADING_ENABLE_SHELL_TOOLS=1` (or pass `--enable-shell-tools` to `vibe-trading-mcp`). Transport type never implicitly grants shell access. `cancel_background` stops only the tracked task ID returned by `background_run`; broad Python process-name termination is refused because it could terminate Vibe-Trading itself. A background task and the notice that it finished belong to the session or swarm worker that started them: another conversation cannot list the task, read its output or cancel it, and only the owner is shown the result. Document and journal readers are limited to upload/import roots by default; place files under `~/.vibe-trading/uploads`, `~/.vibe-trading/runs`, `./uploads`, `./data` (or the legacy `agent/uploads` / `agent/runs`), or add a dedicated directory through `VIBE_TRADING_ALLOWED_FILE_ROOTS`. Sessions, runs, swarm runs, uploads, and the `sessions.db` index live under `~/.vibe-trading` (relocatable via the `VIBE_TRADING_HOME` shell environment variable); pre-existing history is moved there automatically on first run.
+Shell-capable process tools (`bash` / `background_run` / `cancel_background`) are enabled only for the interactive local CLI. Every other surface — the HTTP/SSE API and the MCP server on **all** transports (stdio included) — keeps them off unless you explicitly opt in with `VIBE_TRADING_ENABLE_SHELL_TOOLS=1` (or pass `--enable-shell-tools` to `vibe-trading-mcp`). Transport type never implicitly grants shell access. `cancel_background` stops only the tracked task ID returned by `background_run`; broad Python process-name termination is refused because it could terminate Vibe-Trading itself. A background task and the notice that it finished belong to the session or Desk worker that started them: another conversation cannot list the task, read its output or cancel it, and only the owner is shown the result. Document and journal readers are limited to upload/import roots by default; place files under `~/.vibe-trading/uploads`, `~/.vibe-trading/runs`, `./uploads`, `./data` (or the legacy `agent/uploads` / `agent/runs`), or add a dedicated directory through `VIBE_TRADING_ALLOWED_FILE_ROOTS`. Sessions, runs, Desk runs, uploads, and the `sessions.db` index live under `~/.vibe-trading` (relocatable via the `VIBE_TRADING_HOME` shell environment variable); pre-existing history is moved there automatically on first run.
 
 Generated backtest code runs as a local Python subprocess and can make network requests through the configured market-data loaders. Its environment is intentionally narrow: the runner keeps OS/Python basics, proxy/certificate settings, `VIBE_TRADING_ALLOWED_RUN_ROOTS`, and read-only market-data keys such as `TUSHARE_TOKEN`, `FMP_API_KEY`, `FRED_API_KEY`, and `VIBE_TRADING_IWENCAI_KEY`. It does not pass LLM provider keys, API auth tokens, shell-tool switches, broker trading secrets, or live/advisory toggles to generated strategy code by default.
 
 ### Web UI Settings
 
-The Web UI Settings page lets local users update the LLM provider/model, base URL, generation parameters, reasoning effort, and optional market data credentials such as the Tushare token. Settings are persisted to `~/.vibe-trading/.env` (with migration from the legacy `agent/.env`); provider defaults are loaded from `agent/src/providers/llm_providers.json`. The same registry supplies CLI setup, first-launch onboarding, runtime capabilities, adapter selection and public Swarm provider names. Electron derives its credential allowlist from the same catalog. Web Settings offers the registry's model candidates before online discovery. Existing environment variables, custom-provider vault storage and provider-specific compatibility behavior remain supported.
+The Web UI Settings page lets local users update the LLM provider/model, base URL, generation parameters, reasoning effort, and optional market data credentials such as the Tushare token. Settings are persisted to `~/.vibe-trading/.env` (with migration from the legacy `agent/.env`); provider defaults are loaded from `agent/src/providers/llm_providers.json`. The same registry supplies CLI setup, first-launch onboarding, runtime capabilities, adapter selection and public Desk provider names. Electron derives its credential allowlist from the same catalog. Web Settings offers the registry's model candidates before online discovery. Existing environment variables, custom-provider vault storage and provider-specific compatibility behavior remain supported.
 
 The LLM gateway runs inside the application process: `ChatLLM` → `llm.build_llm` → LangChain/provider adapter. `settings.py` supplies an immutable connection snapshot; `registry.py` reads connection defaults and protocol capabilities directly from the catalog, without loading credentials or SDKs. There is no separate gateway factory or HTTP service, and no automatic cross-provider fallback. `vibe-trading provider list` exposes the shared catalog; `provider doctor` includes the selected backend. Settings writes from CLI and Web share `SettingsStore`: confirmed CLI initialization replaces the file, while Web edits preserve unrelated settings; custom connection validation, testing and activation live in `providers/custom_profiles.py`; online model discovery lives in `providers/discovery.py`. Neither imports FastAPI. Each client keeps its resolved model, endpoint, credentials and generation options across later settings changes. `llm.py` owns construction, protocol compatibility and diagnostics directly; initialization never copies a provider key into `OPENAI_*`. Explicit legacy `OPENAI_*` fallbacks remain supported. OAuth/CLI stored credentials still refresh through their owning adapter. Learned request fallbacks are scoped to protocol, endpoint and model, and never replay an already-started stream. An ordinary OpenAI-compatible provider is declared in the catalog with its connection fields, optional capability flags, and setup/onboarding presentation metadata; a new protocol still needs an adapter and compatibility tests. Include `setup` and `onboarding` metadata to offer the provider in both CLI setup menus. Catalog edits take effect after restarting the backend/CLI; rebuild the Electron bundle so its credential allowlist includes the same catalog.
 

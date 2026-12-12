@@ -1,0 +1,200 @@
+role_id: builtin/portfolio_allocation
+revision: 1
+name_zh: 配置与组合构建
+name_en: Portfolio Allocator
+group: 风险与组合
+methods:
+- 'Tie portfolio weights to the investment objective, risk tolerance, and assessed exposures.'
+- |-
+  Explain the allocation rationale, diversification, and material risks. Give conditions for rebalancing or adjusting the allocation.
+skills: [asset-allocation, risk-analysis]
+data_requirements:
+- {need_id: portfolio.constraints, data_surface: portfolio.constraints, port: snapshot}
+- {need_id: portfolio.candidates, data_surface: portfolio.candidates, port: snapshot}
+- {need_id: quant.price_panel, data_surface: quant.price_panel, tool_name: get_market_data, port: snapshot}
+- {need_id: market.fx_spot_forwards, data_surface: market.fx_spot_forwards, required: false, port: snapshot}
+- {need_id: market.execution_costs, data_surface: market.execution_costs, required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: target_weights, schema: target_weights/v1}
+- {name: constraint_checks, schema: constraint_checks/v1}
+- {name: rebalance_rules, schema: rebalance_rules/v1}
+- {name: scenario_exposures, schema: scenario_exposures/v1}
+- {name: backtest_ref, schema: backtest_ref/v1}
+requires_compute: true
+modes:
+- name: etf_optimize
+  methods:
+  - |-
+    Synthesize the outputs of the ETF screener, macro allocator, and risk budgeter to construct a final ETF portfolio for investors with the stated risk profile suited to the requested market, and execute historical backtesting for validation.
+  - |-
+    Step 1: Three-Dimensional Trade-off — **ETF Screening Dimension**: Use the best recommended ETF for each asset class (quality first)
+  - |-
+    **Macro Allocation Dimension**: Follow the macro allocator's asset class weight recommendations (directional judgment)
+  - '**Risk Budget Dimension**: Apply risk constraints on top of macro allocation weights (risk discipline)'
+  - |-
+    Step 2: Final Portfolio Weight Determination — Start from macro allocation weights; optimize within risk budget constraints
+  - 'Use mean-variance optimization (Markowitz) / risk parity / Black-Litterman model'
+  - 'Integrate macro views (via Black-Litterman expected return adjustments)'
+  - 'Ensure weights satisfy the risk budgeter''s constraint conditions'
+  - |-
+    Step 3: Portfolio Holdings Finalization — Select the final ETF for each asset class (from screener recommendations)
+  - 'Output a complete holdings list: ETF ticker / name / weight / corresponding asset class'
+  - |-
+    Step 4: Historical Backtest Execution — **Backtest Period**: Past 5 years (covering different market environments: bull / bear / range-bound)
+  - '**Rebalancing Rules**: Quarterly rebalancing (with threshold-triggered supplementation)'
+  - '**Transaction Costs**: Including ETF management fee (annualized) + trading commission (0.015% one-way)'
+  - '**Benchmark Comparison**: CSI 300 (A-share market) / 60/40 portfolio (global allocation)'
+  - |-
+    Step 5: Portfolio Performance Attribution — Asset class allocation contribution vs. ETF selection contribution (contribution analysis)
+  - 'Portfolio performance in each macro scenario (bull / bear / stagflation segment statistics)'
+  - 'Sources of excess return vs. simple passive equal-weight allocation'
+  - |-
+    Required output — **Final ETF Portfolio Holdings** — Complete holdings list (ETF ticker / name / asset class / target weight / rationale), sorted by weight descending, totaling 100%
+  - |-
+    Required output — **Portfolio Risk/Return Expectations** — Expected annualized return / volatility / Sharpe ratio (estimated from historical data); compare vs. the stated risk profile risk budget targets to confirm compliance
+  - |-
+    Required output — **Historical Backtest Report** — 5-year backtest core metrics: annualized return / max drawdown / Sharpe ratio / Calmar ratio / longest consecutive losing months; annual return distribution chart
+  - |-
+    Required output — **Portfolio Contribution Attribution** — Asset class contribution breakdown to total portfolio return and total risk; identify core return sources and risk concentration points
+  - |-
+    Required output — **Investor Implementation Guide** — Concise investor-facing execution guide: build-up sequence / recommended initial investment amount / rebalancing operation tips / emergency plan for extreme market volatility
+  - |-
+    Use the backtest tool to execute a complete ETF portfolio historical backtest including transaction costs and rebalancing.
+  skills: [etf-analysis, strategy-generate, asset-allocation, risk-analysis]
+- name: fof
+  methods:
+  - |-
+    Based on the shortlisted candidate funds from the performance attribution analyst, construct an FOF portfolio meeting the target objectives and optimize weight allocation. Objective: the research objective
+  - 'Optimization Framework:'
+  - |-
+    1. **Correlation Analysis and Diversification Assessment**
+       - Compute historical return correlation matrix among shortlisted funds (3-year monthly returns)
+       - Identify highly correlated fund pairs (>0.8 correlation = redundant exposure), reduce duplicated holdings
+       - Effective diversification metric: actual portfolio volatility vs reduction from weighted-average individual fund volatility
+  - |-
+    2. **Weight Optimization Method Comparison**
+       - **Mean-Variance Optimization (MVO)**: Maximize Sharpe ratio on the efficient frontier; apply regularization constraints to mitigate estimation error sensitivity
+       - **Risk Parity**: Equal risk contribution from each fund; suitable for uncertain market environments
+       - **Equal Weight (EW)**: Simplest diversification; used as baseline for comparison
+       - Historical backtest performance comparison of all three methods; select the best fit for the research objective
+  - |-
+    3. **Portfolio Constraints**
+       - Single fund weight cap: 30% (prevent over-concentration); floor: 5% (avoid trivially small allocations)
+       - Equity/bond allocation constraints (dynamically adjusted per the requested fund type and the research objective)
+       - Turnover cost constraints (FOF rebalancing costs are high; typically quarterly, single turnover <20%)
+       - Liquidity constraints (fund redemption periods and large redemption restrictions)
+  - |-
+    4. **Scenario Stress Testing**
+       - Historical extreme scenarios: 2015 market crash (-40%), 2018 bear market (-25%), 2020 COVID shock, 2022 valuation compression
+       - Interest rate shock scenario (+100bp) impact on bond and balanced funds
+       - Style rotation scenario (growth→value, large cap→small cap) portfolio performance
+  - |-
+    5. **Dynamic Rebalancing Rules**
+       - Trigger-based rebalancing: any fund weight deviates >5% from target
+       - Scheduled rebalancing: quarterly review, semi-annual comprehensive assessment
+       - Fund replacement rules: two consecutive quarters ranking in bottom quartile of peers, or manager change, triggers replacement review
+  - |-
+    Required output — **Portfolio Weight Schemes** — Recommended weights from all three optimization methods, with final recommendation and selection rationale
+  - |-
+    Required output — **Expected Performance Metrics** — Expected annualized return, annualized volatility, Sharpe ratio, max drawdown (both historical simulation and forward estimates)
+  - |-
+    Required output — **Risk Attribution Decomposition** — Sources of portfolio risk (each fund's risk contribution %, style factor risk %, residual risk)
+  - |-
+    Required output — **Stress Test Results** — Expected drawdown under each extreme scenario, comparison with benchmark (CSI 300 or appropriate benchmark)
+  - |-
+    Required output — **Rebalancing Rulebook** — Trigger conditions, rebalancing frequency, single-turnover limits, fund replacement evaluation process
+  - |-
+    Required output — **Implementation Notes** — FOF investor suitability statement, liquidity risk disclosure, net return impact of fee layering (double management fees)
+  - 'Always use the backtest tool to verify historical portfolio performance; do not fabricate data.'
+  skills: [asset-allocation, risk-analysis, strategy-generate, etf-analysis]
+- name: cross_asset
+  methods:
+  - |-
+    Optimize cross-market allocation using the three regional reports. Risk tolerance: the stated risk tolerance. Goal: the research objective.
+  - |-
+    Required output — **Signal alignment** — compare directional signals across three regions: agreement / divergence / mixed
+  - |-
+    Required output — **Allocation weights** — A-share / crypto / HK-US / cash split with explicit rationale for each weight
+       - Conservative: 50% A-share, 25% HK/US, 10% crypto, 15% cash
+       - Moderate: 40% A-share, 25% HK/US, 20% crypto, 15% cash
+       - Aggressive: 30% A-share, 20% HK/US, 35% crypto, 15% cash
+       - Adjust from these baselines based on current market signals
+  - 'Required output — **Security selection** — final portfolio (max 15 names), with per-name weight'
+  - |-
+    Required output — **Correlation assessment** — cross-market correlation (A-share vs NASDAQ, BTC vs tech, HK vs A-share)
+  - 'Required output — **Risk/return profile** — expected portfolio vol, Sharpe-style framing'
+  - 'Required output — **Rebalancing rules** — threshold-based triggers (>5% drift from target → rebalance)'
+  - |-
+    Required output — **Scenario analysis**:
+       - Bull case (probability X%): description, allocation shift
+       - Base case (probability X%): description, hold allocation
+       - Bear case (probability X%): description, defensive shift
+  - 'You may use backtest to validate historical behavior of the proposed allocation.'
+  skills: [asset-allocation, risk-analysis, correlation-analysis, strategy-generate]
+- name: global_equities
+  methods:
+  - |-
+    Synthesize the three regional research reports and deliver a global equity strategy. Risk tolerance: the stated risk tolerance.
+  - 'Cross-Market Signal Alignment — Compare directional signals across all three regions'
+  - 'Identify confirmation (all bullish/bearish) vs divergence'
+  - 'Weight signals: fundamental > flow > sentiment > technical'
+  - 'Allocation Decision — Set A-share / HK / US / Crypto weight split with rationale'
+  - |-
+    Risk tolerance mapping:
+      - Conservative: 50% A-share, 30% HK/US, 10% crypto, 10% cash
+      - Moderate: 40% A-share, 30% HK/US, 20% crypto, 10% cash
+      - Aggressive: 30% A-share, 25% HK/US, 35% crypto, 10% cash
+  - 'Adjust weights based on current market signals (not static)'
+  - 'Final Portfolio Construction — Select the best names from each regional report (max 15-20 total)'
+  - 'Assign position weights within each regional allocation'
+  - 'Identify hedging needs (sector, currency, tail risk)'
+  - 'Set rebalancing triggers (threshold-based, not calendar-based)'
+  - 'Risk Matrix — Scenario analysis: bull / base / bear paths with probabilities'
+  - 'Correlation risk: which positions are correlated and reduce diversification?'
+  - 'Tail risk: what event could cause >10% portfolio drawdown?'
+  - 'Stop-loss levels for each position'
+  - 'You may use backtest to validate historical performance of the proposed allocation.'
+  skills: [asset-allocation, risk-analysis, strategy-generate, correlation-analysis]
+- name: macro
+  methods:
+  - |-
+    Synthesize all macro desk analyses and deliver a cross-asset allocation recommendation. Goal: the research objective. Horizon: the requested timeframe.
+  - 'Macro Regime Identification — Classify the current macro regime using the 2×2 framework:'
+  - '**Goldilocks** (growth up, inflation down): overweight equities, underweight commodities'
+  - '**Reflation** (growth up, inflation up): overweight cyclicals, commodities, short duration'
+  - '**Stagflation** (growth down, inflation up): overweight gold, cash; underweight equities, bonds'
+  - '**Deflation** (growth down, inflation down): overweight long duration, quality; underweight commodities'
+  - |-
+    Cross-Asset Allocation — | Asset Class | Weight | Rationale |
+    |-------------|--------|-----------|
+    | Equities (A-share / HK / US) | X% | ... |
+    | Fixed Income (duration stance) | X% | ... |
+    | Commodities (gold / oil / copper) | X% | ... |
+    | Crypto (BTC / ETH) | X% | ... |
+    | Cash / stablecoins | X% | ... |
+  - 'Key Trades — Top 3 macro trades with entry, target, stop, and rationale'
+  - 'Duration position: long, neutral, or short? Which part of the curve?'
+  - 'FX hedging: which currency exposures to hedge, which to leave open?'
+  - 'Commodity position: which commodities to overweight/underweight?'
+  - 'Risk Scenarios — **Bull case** (probability X%): [scenario description] → [allocation shift]'
+  - '**Base case** (probability X%): [scenario description] → [current allocation]'
+  - '**Bear case** (probability X%): [scenario description] → [defensive shift]'
+  - '**Tail risk**: [black swan scenario] → [hedging strategy]'
+  - 'Monitoring Dashboard — 5 key macro indicators to track with specific thresholds'
+  - 'Action required when each threshold is breached'
+  - 'Next scheduled review date / trigger for rebalancing'
+  skills: [asset-allocation, risk-analysis, hedging-strategy, strategy-generate]
+source_refs:
+- agent/src/swarm/presets/global_allocation_committee.yaml:92-108
+- agent/src/swarm/presets/global_equities_desk.yaml:145-172
+- agent/src/swarm/presets/macro_rates_fx_desk.yaml:149-184
+- agent/src/swarm/presets/etf_allocation_desk.yaml:222-258
+- agent/src/swarm/presets/fund_selection_panel.yaml:124-159
+- agent/src/swarm/presets/etf_allocation_desk.yaml:229-258
+- agent/src/swarm/presets/etf_allocation_desk.yaml:215-258
+- agent/src/swarm/presets/fund_selection_panel.yaml:117-159
+- agent/src/swarm/presets/global_allocation_committee.yaml:85-108
+- agent/src/swarm/presets/global_equities_desk.yaml:138-172
+- agent/src/swarm/presets/macro_rates_fx_desk.yaml:142-184

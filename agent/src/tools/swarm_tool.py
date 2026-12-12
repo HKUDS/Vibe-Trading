@@ -1,40 +1,17 @@
-"""SwarmTool: tool for the main agent to invoke a swarm multi-agent team.
-
-The user provides a natural-language prompt; the tool auto-selects the best preset and extracts variables.
-Blocks synchronously until the run completes and returns a JSON summary.
-"""
+"""Start an isolated Desk playbook from the conversation's research request."""
 
 from __future__ import annotations
 
-from src.product.tool_policy import ToolPolicy
-
 import json
-import logging
 import re
-import time
+from dataclasses import replace
 from typing import Any
 
 from src.agent.tools import BaseTool
+from src.projects.session import current
+from src.tools.redaction import RESULT_SINK, redact_payload, redact_text
 from src.tools.swarm_variables import build_variables as _build_variables
 from src.tools.swarm_variables import merge_variables as _merge_variables
-
-logger = logging.getLogger(__name__)
-
-_POLL_INTERVAL_SECONDS = 5
-
-# How long a user-cancelled run gets to reach a terminal state before the tool
-# reports "cancelling" instead of a settled result. Workers honour the cancel
-# flag between iterations, so this only covers one in-flight LLM call.
-_CANCEL_SETTLE_SECONDS = 20
-
-
-def _max_wait_seconds() -> int:
-    import sys as _sys
-    _mod = _sys.modules.get(__name__)
-    if _mod is not None and "_MAX_WAIT_SECONDS" in _mod.__dict__:
-        return _mod.__dict__["_MAX_WAIT_SECONDS"]
-    from src.config.accessor import get_env_config
-    return get_env_config().swarm.swarm_timeout
 
 # Preset matching: (preset_name, keyword_patterns, weight_boost). Patterns match user intent (EN + ZH).
 _PRESET_KEYWORDS: list[tuple[str, list[str], float]] = [
@@ -274,7 +251,8 @@ _PRESET_KEYWORDS: list[tuple[str, list[str], float]] = [
         "investment_committee",
         [
             r"investment\s+committee",
-            "投委会",
+            "投资委员会",
+            "投委",
             "投资决策",
         ],
         0.85,
@@ -445,7 +423,7 @@ def _resolve_preset(prompt: str, explicit_preset: str | None = None) -> tuple[st
             available = ", ".join(sorted(_PRESET_NAMES))
             return None, (
                 f"Unknown preset_name '{explicit_preset}'. Available presets: {available}. "
-                "User presets in ~/.vibe-trading/swarm/presets/ are also accepted by name."
+                "Use user/<id> for a saved Desk definition."
             )
         return preset, None
 
@@ -453,388 +431,164 @@ def _resolve_preset(prompt: str, explicit_preset: str | None = None) -> tuple[st
         return (
             None,
             "Ambiguous continuation swarm prompt. Reuse the previous swarm result, "
-            "or call run_swarm with preset_name and the original full request. "
+            "or call run_desk with preset_name and the original full request. "
             "Refusing to auto-route this continuation to equity_research_team.",
         )
 
     return _match_preset(prompt), None
 
 
-class SwarmTool(BaseTool):
-    """Launch a swarm multi-agent team to execute complex tasks.
+def start_desk_from_request(
+    prompt: str = "",
+    *,
+    preset_name: str | None = None,
+    variables: dict[str, str] | None = None,
+    language: str | None = None,
+    origin_session: str | None = None,
+    user_authored: bool = True,
+    identity_snapshot: dict[str, Any] | None = None,
+) -> dict:
+    """Compile a Desk authoring document and launch it in the current process.
 
-    Accepts a natural-language prompt, auto-selects the best preset,
-    and blocks synchronously until the swarm run completes or times out.
+    Args:
+        prompt: Research request used for routing and extracting inputs.
+        preset_name: Explicit preset name or namespaced definition ID.
+        variables: Values that override inferred definition inputs.
+        language: Report locale, inferred from the prompt when omitted.
+        origin_session: Trusted hosting conversation ID, never a tool argument.
+        user_authored: Whether the caller supplies direct user input that can seed identity.
+        identity_snapshot: Trusted current-turn ledger export supplied by the host.
+
+    Returns:
+        A launch acknowledgment with the durable run ID and panel URL, or an error.
+    """
+    from src.desk.contracts import DEFAULT_BUDGET_PROFILE
+    from src.desk.definitions import _compile_document, list_definition_ids, load_definition_document
+    from src.desk.lead import RunBudget, start_desk_run
+    from src.desk.model_client import _report_language
+    from src.desk.playbook import compile_playbook
+    from src.desk.runner import _overlay
+
+    try:
+        if not isinstance(prompt, str) or (preset_name is not None and not isinstance(preset_name, str)):
+            raise ValueError("Desk prompt and preset must be strings")
+        if not prompt.strip() and not preset_name:
+            raise ValueError("Provide a research request or Desk definition")
+        if preset_name and "/" in preset_name:
+            definition_id = preset_name.strip()
+        else:
+            requested = re.sub(r"[\s-]+", "_", preset_name.strip().lower()) if preset_name else None
+            saved_id = f"user/{requested}"
+            if requested and saved_id in list_definition_ids():
+                definition_id = saved_id
+            else:
+                preset, error = _resolve_preset(prompt, preset_name)
+                if error:
+                    raise ValueError(error)
+                definition_id = f"builtin/{preset}"
+
+        document = load_definition_document(definition_id)
+        definition, _ = _compile_document(document)
+        declared = {variable.name for variable in definition.variables}
+        extracted = _build_variables(definition_id.rsplit("/", 1)[-1], prompt) if prompt.strip() else {}
+        values, error = _merge_variables({k: v for k, v in extracted.items() if k in declared}, variables)
+        if error:
+            raise ValueError(error)
+        locale = _report_language(language or ("zh-CN" if re.search(r"[\u3400-\u9fff]", prompt) else "en"))
+        playbook = compile_playbook(document, values, locale, user_request=prompt if user_authored else None)
+        request = redact_text(prompt.strip())
+        if request and request not in playbook.goal:
+            playbook = replace(playbook, goal=f"{playbook.goal}\n\n{request}")
+        profile = DEFAULT_BUDGET_PROFILE
+        budget = RunBudget(replace(profile, run=_overlay(profile.run, definition.budget_override)))
+        run_id = start_desk_run(
+            playbook, as_of=None, budget=budget, origin_session=origin_session, identity_snapshot=identity_snapshot,
+        )
+    except (OSError, ValueError) as exc:
+        return {"status": "error", "error": redact_text(exc)}
+
+    return redact_payload({
+        "status": "pending", "kind": "desk", "implementation": "lead", "run_id": run_id,
+        "preset": playbook.definition_id, "display_name": playbook.title, "revision": playbook.revision,
+        "panel_url": f"/desk/runs/{run_id}",
+    }, sink=RESULT_SINK)
+
+
+class SwarmTool(BaseTool):
+    """Start a background Desk run under the historical agent tool name.
+
+    The Agent registry and the worker exclusion policy already recognize this
+    type. Both Desk operations inherit the parent-only boundary.
     """
 
     name = "run_swarm"
     description = (
-        "Run a multi-agent swarm team for complex analysis tasks. "
-        "Provide a natural language prompt and, when known, an explicit preset_name from agent/src/swarm/presets "
-        "(e.g. equity_research_team, quant_strategy_desk, global_allocation_committee, risk_committee) "
-        "so follow-up/continuation prompts do not lose routing context. "
-        "Example: run_swarm(prompt='Analyze A-share new energy opportunities for Q2 2026', preset_name='equity_research_team')"
+        "Start a background Desk research team from the original natural-language request. "
+        "Returns its run ID and Desk link immediately. Use desk_runs for results and cancellation."
     )
-    catalog_summary = (
-        "Run a preset multi-agent swarm team (e.g. equity research, risk committee) for complex "
-        "analysis; one task: spawn_agent."
-    )
+    catalog_summary = "Compatibility alias for run_desk; starts a background research run."
     parameters = {
         "type": "object",
         "properties": {
-            "prompt": {
-                "type": "string",
-                "description": "Natural language description of the analysis task.",
-            },
-            "resume_run_id": {
-                "type": "string",
-                "description": "Continue a failed/cancelled run, retaining completed roles and saved work. Do not use for a different research question.",
-            },
-            "preset_name": {
-                "type": "string",
-                "description": "Optional explicit swarm preset name when the user named one or this is a continuation.",
-            },
+            "prompt": {"type": "string", "description": "Original research request in natural language."},
+            "preset_name": {"type": "string", "description": "Optional preset name or builtin/<id> or user/<id>."},
             "variables": {
                 "type": "object",
-                "description": (
-                    "Optional explicit values for the preset's template variables, e.g. "
-                    '{"commodity": "copper", "horizon": "6 months"}. They override values '
-                    "extracted from the prompt."
-                ),
+                "description": "Explicit definition inputs that override values extracted from the request.",
                 "additionalProperties": {"type": "string"},
             },
+            "language": {"type": "string", "description": "Optional report locale, e.g. zh-CN."},
         },
         "required": ["prompt"],
     }
     is_readonly = False
-    repeatable = True  # loop.py dedups by tool name; each prompt is a distinct run (#42)
+    repeatable = True
 
     def __init__(
-        self,
-        *,
-        policy: ToolPolicy,
-        include_shell_tools: bool = False,
-        event_callback: Any | None = None,
-        session_id: str | None = None,
-        cancel_event: Any | None = None,
+        self, *, policy=None, include_shell_tools=False, event_callback=None,
+        session_id=None, cancel_event=None,
     ) -> None:
-        """Initialize the swarm launcher.
+        """Accept the registry's existing launch bindings.
 
         Args:
-            include_shell_tools: Whether worker registries may include shell
-                execution tools requested by presets.
-            event_callback: Optional session event bridge used by the web chat.
-            session_id: Session that owns this call. The run is indexed by ID
-                for explicit cancellation after the tool returns.
-            cancel_event: Cancellation flag shared with the hosting AgentRuntime.
-                Polled while waiting on the run so a user stop ends the wait
-                instead of leaving the tool blocked for the whole budget.
+            policy: Existing host policy binding.
+            include_shell_tools: Legacy registry argument; the lead owns tool policy.
+            event_callback: Legacy event binding; the lead publishes session events.
+            session_id: Host-assigned session if there is no active turn context.
+            cancel_event: Legacy turn cancellation argument; the lead owns its lifecycle.
         """
-        self.policy = policy
-        self.include_shell_tools = include_shell_tools
-        self._event_callback = event_callback
         self._session_id = session_id
-        self._cancel_event = cancel_event
-        self._capture_usage = None
 
-    def bind_turn_cancel(self, cancel_event: Any) -> None:
-        """Share the host's cancellation signal for the duration of the tool wait."""
-        self._cancel_event = cancel_event
-
-    def bind_turn_usage(self, capture_usage: Any) -> None:
-        """Capture the originating turn's usage sink at launch."""
-        self._capture_usage = capture_usage
-
-    def _emit_session_event(self, event_type: str, data: dict[str, Any]) -> None:
-        """Forward swarm status to the hosting session SSE channel if present."""
-        if self._event_callback is None:
-            return
-        try:
-            self._event_callback(event_type, data)
-        except Exception:
-            logger.warning("Failed to forward %s to session event stream", event_type, exc_info=True)
-
-    def execute(self, **kwargs: Any) -> str:
-        """Start a swarm run: auto-match preset, extract variables, wait for completion.
-
-        Args:
-            **kwargs: Must include prompt (str). Optional preset_name (str) and
-                variables (dict) overrides for the preset's template variables.
-                resume_run_id continues the original run's question and inputs.
+    def origin_session(self) -> str | None:
+        """Resolve the active turn or host's session binding.
 
         Returns:
-            JSON string with status, preset, variables, final_report, tasks, token_usage.
+            The originating session ID, if present.
         """
-        prompt = kwargs.get("prompt", "")
+        project = current()
+        return project.session_id if project is not None else self._session_id
 
-        if not prompt:
-            return json.dumps(
-                {"status": "error", "error": "Missing 'prompt' parameter"},
-                ensure_ascii=False,
-            )
+    def execute(self, **kwargs: Any) -> str:
+        """Start background research using the current session binding.
 
-        from src.config import load_swarm_agent_config
-        from src.swarm.runtime import SwarmRuntime
-        from src.swarm.store import SwarmStore, swarm_runs_root
+        Args:
+            **kwargs: The research request and definition inputs from the tool schema.
 
-        swarm_base_dir = swarm_runs_root()
-        swarm_base_dir.mkdir(parents=True, exist_ok=True)
-        store = SwarmStore(base_dir=swarm_base_dir)
-        # Boot-time / operator-trusted: even when reached via the in-process
-        # agent tool, the config path is resolved from disk / env, never from
-        # the calling LLM's prompt (R-06).
-        agent_config = load_swarm_agent_config()
-        from src.config.accessor import get_env_config
-
-        runtime = SwarmRuntime(
-            policy=self.policy,
-            store=store,
-            max_workers=get_env_config().swarm.swarm_max_workers,
-            agent_config=agent_config,
-        )
-
-        resume_from = None
-        resume_run_id = kwargs.get("resume_run_id")
-        if resume_run_id:
-            from src.swarm.models import RunStatus
-            try:
-                resume_from = store.load_run(resume_run_id)
-                if resume_from is not None:
-                    resume_from = store.reconcile_run(resume_from, write=True)
-            except (ValueError, OSError):
-                resume_from = None
-            if resume_from is None or resume_from.status not in (RunStatus.failed, RunStatus.cancelled):
-                return json.dumps({"status": "error", "error": "Continuation requires an existing failed or cancelled run."})
-            preset, variables = resume_from.preset_name, resume_from.user_vars
-        else:
-            preset, preset_error = _resolve_preset(prompt, kwargs.get("preset_name"))
-            if preset_error:
-                return json.dumps(
-                    {"status": "error", "error": preset_error},
-                    ensure_ascii=False,
-                )
-            assert preset is not None
-            variables, variables_error = _merge_variables(_build_variables(preset, prompt), kwargs.get("variables"))
-            if variables_error:
-                return json.dumps(
-                    {"status": "error", "error": variables_error},
-                    ensure_ascii=False,
-                )
-
-            logger.info(
-                "SwarmTool: resolved preset=%s, variables=%s from prompt: %s",
-                preset,
-                variables,
-                prompt[:100],
-            )
-
-
-        pending_live_events: list[dict[str, Any]] = []
-        run_id_holder: dict[str, str | None] = {"run_id": None}
-
-        try:
-            def _live_callback(event: Any) -> None:
-                payload = event.model_dump()
-                current_run_id = run_id_holder["run_id"]
-                if current_run_id is None:
-                    pending_live_events.append(payload)
-                    return
-                self._emit_session_event(
-                    "swarm.event",
-                    {"run_id": current_run_id, "event": payload},
-                )
-
-            record_usage = self._capture_usage() if self._capture_usage is not None else None
-            run = runtime.start_run(
-                preset,
-                variables,
-                live_callback=_live_callback if self._event_callback is not None else None,
-                include_shell_tools=self.include_shell_tools,
-                **({"resume_from": resume_from} if resume_from is not None else {}),
-                **({"session_id": self._session_id} if self._session_id is not None else {}),
-                **({"record_usage": record_usage} if record_usage is not None else {}),
-            )
-        except FileNotFoundError as exc:
-            return json.dumps(
-                {"status": "error", "error": f"Preset not found: {exc}"},
-                ensure_ascii=False,
-            )
-        except ValueError as exc:
-            return json.dumps(
-                {"status": "error", "error_code": "invalid_swarm_request", "error": f"Cannot start the swarm: {exc}"},
-                ensure_ascii=False,
-            )
-        except Exception as exc:
-            return json.dumps(
-                {"status": "error", "error": f"Failed to start swarm: {exc}"},
-                ensure_ascii=False,
-            )
-
-        run_id = run.id
-        run_id_holder["run_id"] = run_id
-        logger.info("SwarmTool: started run %s (preset=%s)", run_id, preset)
-        self._emit_session_event(
-            "swarm.started",
-            {
-                "run_id": run_id,
-                "preset": preset,
-                "variables": variables,
-                "status": run.status.value,
-                "agents": [agent.model_dump() for agent in run.agents],
-                "tasks": [task.model_dump() for task in run.tasks],
-            },
-        )
-        for event_payload in pending_live_events:
-            self._emit_session_event(
-                "swarm.event",
-                {"run_id": run_id, "event": event_payload},
-            )
-        pending_live_events.clear()
-
-        t0 = time.monotonic()
-        max_wait = _max_wait_seconds()
-        while time.monotonic() - t0 < max_wait:
-            if self._cancel_event is not None:
-                # A stop does not have to sit out the poll interval.
-                if self._cancel_event.wait(_POLL_INTERVAL_SECONDS):
-                    return self._stop_cancelled_run(
-                        runtime, store, run_id, preset, variables
-                    )
-            else:
-                time.sleep(_POLL_INTERVAL_SECONDS)
-
-            loaded = store.load_run(run_id)
-            if loaded is None:
-                return json.dumps(
-                    {"status": "error", "error": f"Run {run_id} disappeared"},
-                    ensure_ascii=False,
-                )
-
-            reconciled = store.reconcile_run(loaded, write=True)
-            if reconciled.status.value in ("completed", "failed", "cancelled"):
-                return _format_result(reconciled, preset, variables)
-
-        # Honor a parent stop through the end of the wait budget.
-        if self._cancel_event is not None and self._cancel_event.is_set():
-            return self._stop_cancelled_run(runtime, store, run_id, preset, variables)
-
-        # Wait budget elapsed. Return the run ID without cancelling the run.
-        loaded = store.load_run(run_id)
-        if loaded is not None:
-            return _format_result(
-                store.reconcile_run(loaded, write=True), preset, variables, timed_out=True
-            )
-
-        return json.dumps(
-            {"status": "timeout", "error": f"Swarm run {run_id} timed out after {max_wait}s"},
-            ensure_ascii=False,
-        )
-
-    def _stop_cancelled_run(
-        self,
-        runtime: Any,
-        store: Any,
-        run_id: str,
-        preset: str,
-        variables: dict[str, str],
-    ) -> str:
-        """Stop a run after a user cancel and report its terminal state.
-
-        The runtime owns the per-run cancel event; signalling it makes workers
-        mark their tasks ``cancelled`` instead of failing, so the persisted run
-        stays internally consistent (and resumable) rather than looking crashed.
+        Returns:
+            JSON acknowledgment containing the run ID and panel link.
         """
-        runtime.cancel_run(run_id)
-        self._emit_session_event(
-            "swarm.cancelled",
-            {"run_id": run_id, "reason": "user_cancelled"},
-        )
-
-        deadline = time.monotonic() + _CANCEL_SETTLE_SECONDS
-        loaded = store.load_run(run_id)
-        while loaded is not None and loaded.status.value not in (
-            "completed",
-            "failed",
-            "cancelled",
-        ):
-            if time.monotonic() >= deadline:
-                break
-            time.sleep(_POLL_INTERVAL_SECONDS)
-            loaded = store.load_run(run_id)
-
-        if loaded is None:
-            return json.dumps(
-                {"status": "cancelled", "cancelled_by_user": True, "run_id": run_id},
-                ensure_ascii=False,
-            )
-
-        settled = store.reconcile_run(loaded, write=True)
-        if settled.status.value in ("completed", "failed", "cancelled"):
-            return _format_result(settled, preset, variables, cancelled_by_user=True)
-
-        # The cancel flag is set but a worker was mid-LLM-call when the settle
-        # window closed. Report what we know instead of claiming a terminal
-        # state the store does not have.
-        return json.dumps(
-            {
-                "status": "cancelling",
-                "cancelled_by_user": True,
-                "run_id": run_id,
-                "preset": preset,
-                "auto_variables": variables,
-            },
-            ensure_ascii=False,
-        )
+        if kwargs.get("resume_run_id"):
+            return json.dumps({"status": "error", "error": "Desk runs cannot be resumed. Read the previous run or start a new one."})
+        project = current()
+        return json.dumps(start_desk_from_request(
+            kwargs.get("prompt", ""), preset_name=kwargs.get("preset_name"),
+            variables=kwargs.get("variables"), language=kwargs.get("language"), origin_session=self.origin_session(),
+            user_authored=False, identity_snapshot=project.identity_snapshot if project is not None else None,
+        ), ensure_ascii=False)
 
 
-def _format_result(
-    run: Any,
-    preset: str,
-    variables: dict[str, str],
-    timed_out: bool = False,
-    cancelled_by_user: bool = False,
-) -> str:
-    """Format a SwarmRun into a JSON result string.
+class RunDeskTool(SwarmTool):
+    """Expose the Desk launcher under its current name."""
 
-    Args:
-        run: SwarmRun instance.
-        preset: Matched preset name.
-        variables: Extracted variables.
-        timed_out: Whether the run was terminated due to timeout.
-        cancelled_by_user: Whether the user stopped the run before it finished.
-
-    Returns:
-        JSON string with run status, report, task summaries, and token usage.
-    """
-    from src.swarm.serialization import run_level_error, serialize_task
-
-    task_summaries = [serialize_task(task) for task in run.tasks]
-
-    # ``timed_out`` only means the SwarmTool's wait budget elapsed — the run
-    # itself is still progressing in the background. Surface the run's real
-    # status so a downstream agent can re-invoke with the run_id (or end its
-    # turn with a "still working" message) instead of treating it as failure.
-    result = {
-        "status": run.status.value,
-        "wait_budget_exhausted": timed_out,
-        "cancelled_by_user": cancelled_by_user,
-        "run_id": run.id,
-        "preset": preset,
-        "auto_variables": variables,
-        "final_report": run.final_report or "",
-        "report_is_partial": run.report_is_partial,
-        "error": run_level_error(run),
-        "tasks": task_summaries,
-        "token_usage": {
-            "total_input_tokens": run.total_input_tokens,
-            "total_output_tokens": run.total_output_tokens,
-            "token_source": run.token_source,
-        },
-    }
-    return json.dumps(result, ensure_ascii=False, indent=2)
-
-
-def __getattr__(name: str):
-    if name == "_MAX_WAIT_SECONDS":
-        return _max_wait_seconds()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    name = "run_desk"
+    catalog_summary = "Start background committee or multi-agent Desk research; returns a run ID and link."

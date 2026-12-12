@@ -300,15 +300,16 @@ def test_tool_refuses_a_single_oversized_row_instead_of_truncating_json():
     from src.config.limits import TOOL_RESULT_LIMIT
     from src.tools.history_data_tool import row_page
 
-    with pytest.raises(ValueError, match="API or CLI"):
-        row_page(
-            {
-                "offset": 0,
-                "total_rows": 1,
-                "rows": [{"symbol": "AAPL.US", "note": "x" * TOOL_RESULT_LIMIT}],
-                "provenance": {},
-            }
-        )
+    raw = row_page({
+        "offset": 0,
+        "total_rows": 1,
+        "rows": [{"symbol": "AAPL.US", "note": "x" * TOOL_RESULT_LIMIT}],
+        "provenance": {},
+    })
+    assert len(raw) <= TOOL_RESULT_LIMIT
+    error = json.loads(raw)
+    assert error["ok"] is False and error["code"] == "page_too_large"
+    assert "Narrow the query" in error["error"]
 
 
 def test_two_process_style_stores_share_disk_reservations(store):

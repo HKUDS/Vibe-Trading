@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
-from dataclasses import replace
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, NamedTuple, Protocol
@@ -15,7 +17,7 @@ from src.config.schema import AgentConfig
 from src.config.accessor import get_env_config
 from src.data_gateway.guidance import DATA_ACCESS_POLICY
 from src.kernel.contracts import LLMResponse, RunLimits, Stop
-from src.agent.tools import BaseTool
+from src.agent.tools import BaseTool, ToolRegistry
 from src.kernel.progress import HeartbeatTimer
 from src.product.pacing import TurnPacing
 from src.product.identity.ledger import _RESOLVER_TOOL, agent_authored_request
@@ -23,11 +25,12 @@ from src.product.resources.instructions import build_instruction_block
 from src.product.resources.memory import WorkspaceMemory
 from src.product.resources.skills import SkillsLoader
 from src.product.tool_policy import ToolPolicy
-from src.product.tool_results import _looks_like_tool_call_syntax
+from src.product.tool_results import _is_tool_success, _looks_like_tool_call_syntax, parse_tool_payload
 from src.product.usage import _normalize_llm_usage
 from src.providers.chat import ChatLLM
-from src.providers.response import ProviderStreamError
 from src.providers.content_filter import MAX_CONSECUTIVE_CONTENT_FILTER_SKIPS
+from src.providers.response import ProviderStreamError
+from src.providers.settings import ProviderConfig
 from src.session.replay import STOPPED_TURN_NOTES, replay, replay_with_seqs
 from src.session.thread import ThreadLog
 from src.session.thread_schema import ThreadItemError
@@ -37,9 +40,10 @@ from src.swarm.evidence_handoff import _produced_files, prepare_handoff, selecte
 from src.swarm.models import SwarmAgentSpec, SwarmEvent, SwarmTask, WorkerResult
 from src.tools import build_swarm_registry
 from src.tools.mcp import MCPRemoteTool
-from src.tools.redaction import redact_payload, redact_text
+from src.tools.redaction import redact_payload, redact_text, redact_tool_result
 from src.tools.spawn_agent_tool import _WorkspaceTool
 from src.tools.workspace_writes import WorkspaceWrites, workspace_write_receipt
+from src.tools.write_file_tool import WriteFileTool
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +52,83 @@ class _CancellationSignal(Protocol):
     def is_set(self) -> bool: ...
 
     def wait(self, timeout: float | None = None) -> bool: ...
+
+
+_EXPLICIT_FROZEN_REPLAYS = frozenset({"get_sec_filings", "get_stock_news"})
+
+
+@dataclass(frozen=True)
+class FrozenTools:
+    """Run-local bindings supplied by the trusted frozen-evidence caller.
+
+    Attributes:
+        tools: Read-only replay tools keyed by their registered names.
+        grounding: Dated market observations from the same evidence package.
+        prompt: Common user input to place before the preset instructions.
+        replay_grants: Explicit SEC and news replay names keyed by Classic task ID.
+    """
+
+    tools: Mapping[str, BaseTool]
+    grounding: dict[str, list[dict]]
+    prompt: str
+    replay_grants: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+
+
+def _frozen_registry(registry: ToolRegistry, bindings: FrozenTools, task_id: str) -> ToolRegistry:
+    frozen = ToolRegistry(policy=registry.policy)
+    grants = bindings.replay_grants.get(task_id, ())
+    if set(grants) - _EXPLICIT_FROZEN_REPLAYS or set(grants) - bindings.tools.keys():
+        raise ValueError(f"Invalid frozen replay grants for {task_id}")
+    names = [name for name in registry.tool_names if name not in _EXPLICIT_FROZEN_REPLAYS]
+    names.extend(grants)
+    for name in names:
+        if registry.policy.denies(name):
+            continue
+        if name == "write_file":
+            writer = registry.get(name)
+            if not isinstance(writer, WriteFileTool):
+                raise ValueError("Invalid frozen write_file tool")
+            frozen.register(WriteFileTool(roots=writer.roots, publish_reports=False))
+        elif name not in {"bash", "read_url"} and (tool := bindings.tools.get(name)) is not None:
+            if tool.name != name or not tool.is_readonly:
+                raise ValueError(f"Invalid frozen tool binding: {name}")
+            frozen.register(tool)
+    return frozen
+
+
+_CaptureEvidence = Callable[[str, dict[str, Any], str], str | None]
+
+
+class _EvidenceTool(_WorkspaceTool):
+    def __init__(self, tool, workspace, *, writes, capture: _CaptureEvidence):
+        super().__init__(tool, workspace, pin_undeclared=True, writes=writes)
+        self._capture = capture
+
+    def execute(self, **kwargs: Any) -> str:
+        """Capture a successful result before handing it to the shared agent loop.
+
+        Args:
+            **kwargs: Arguments already admitted by the tool registry.
+
+        Returns:
+            The tool result, annotated with the short ledger ID when assigned.
+        """
+        result = super().execute(**kwargs)
+        if not result.strip() or not _is_tool_success(result):
+            return result
+        payload = parse_tool_payload(result)
+        if payload is not None and payload.get("error"):
+            return result
+        arguments = {key: value for key, value in kwargs.items() if key != "run_dir"}
+        short_id = self._capture(self.name, redact_payload(arguments), redact_tool_result(result, preserve_format=True))
+        if short_id is None:
+            return result
+        if re.fullmatch(r"E[1-9][0-9]*", short_id) is None:
+            raise ValueError("Evidence capture must return a valid short ID")
+        if payload is None:
+            return f"[{short_id}]\n{result}"
+        payload.pop("_desk_evidence", None)
+        return json.dumps({"_desk_evidence": short_id, **payload}, ensure_ascii=False)
 
 
 def _default_max_iterations() -> int:
@@ -373,8 +454,8 @@ class NodeModel:
         llm: Provider client used for chat requests.
         stop: Node cancellation signal and deadline.
         emit: Callback accepting an event kind and payload.
-        record_usage: Optional callback accepting a usage measurement and raw or estimated token
-            counts.
+        record_usage: Optional callback accepting a usage measurement and a provider receipt.
+            None in the receipt slot marks an attempt of unknown usage.
     """
 
     def __init__(self, llm, stop: NodeStop, emit, record_usage):
@@ -411,10 +492,7 @@ class NodeModel:
         measure = _measure_usage(messages, response)
         self.measures.append(measure)
         if self.record_usage is not None:
-            raw = response.usage_metadata if measure.token_source == "provider" else {
-                "input_tokens": measure.input_tokens, "output_tokens": measure.output_tokens,
-            }
-            self.record_usage(measure, raw)
+            self.record_usage(measure, response.usage_metadata)
 
     def stream_chat(self, messages, *, timeout, idle_timeout_s, on_text_chunk, **kwargs):
         """Stream a provider request and record its text, usage, and filter state.
@@ -460,8 +538,14 @@ class NodeModel:
                     "iteration": self.iteration, "usage": exc.usage_metadata, "status": "failed_stream",
                 })
                 raise
+            except Exception:
+                if self.record_usage is not None:
+                    self.record_usage(None, None)
+                raise
         if not self.stop.is_set() or _normalize_llm_usage(result.usage_metadata):
             self.account(messages, result)
+        elif self.record_usage is not None:
+            self.record_usage(None, result.usage_metadata)
         if result.content:
             self.last_content = result.content
         if result.content_filter_triggered:
@@ -485,7 +569,12 @@ class NodeModel:
         Returns:
             Provider response.
         """
-        response = self.llm.chat(messages, **kwargs)
+        try:
+            response = self.llm.chat(messages, **kwargs)
+        except Exception:
+            if self.record_usage is not None:
+                self.record_usage(None, None)
+            raise
         self.account(messages, response)
         return response
 
@@ -828,6 +917,9 @@ def run_node(
     agent_config: AgentConfig | None = None, cancel_event: _CancellationSignal | None = None,
     record_usage=None, resume: bool = False, *, policy: ToolPolicy,
     successful_reads: dict[tuple[str, str], str] | None = None,
+    frozen_tools: FrozenTools | None = None,
+    capture_evidence: _CaptureEvidence | None = None,
+    provider: ProviderConfig | None = None,
 ) -> WorkerResult:
     """Run one child turn and publish its task result.
 
@@ -842,10 +934,14 @@ def run_node(
         grounding_block: Optional Markdown market snapshot included in the system prompt.
         agent_config: Optional configuration for worker tool assembly.
         cancel_event: Optional parent cancellation signal.
-        record_usage: Optional callback accepting a usage measurement and its raw token counts.
+        record_usage: Optional callback accepting a usage measurement and a receipt or unknown marker.
         resume: Whether to replay the task's saved thread before running.
         policy: Tool policy applied when assembling the registry and model.
         successful_reads: Optional cache of successful read results that can be reused on retry.
+        frozen_tools: Optional offline evidence bindings scoped to this run.
+        capture_evidence: Optional callback accepting tool name, redacted arguments and redacted
+            result, and returning a ledger short ID if the result was captured.
+        provider: Optional pinned provider snapshot for the worker.
 
     Returns:
         Worker result with status, available summary and artifacts, and any collected usage or error
@@ -905,15 +1001,23 @@ def run_node(
     # A task's own tool list narrows its agent's whitelist (validated when the run was built).
     tool_names = task.effective_tools(agent_spec)
     registry = build_swarm_registry(
-        tool_names, policy=shell_policy, agent_config=agent_config,
-        include_shell_tools=include_shell_tools, skill_allowlist=agent_spec.skills or None,
+        tool_names, policy=shell_policy, agent_config=None if frozen_tools is not None else agent_config,
+        include_shell_tools=include_shell_tools and frozen_tools is None, skill_allowlist=agent_spec.skills or None,
         background_manager=background, background_scope=background.scope,
     )
+    if frozen_tools is not None:
+        registry = _frozen_registry(registry, frozen_tools, task.id)
+        tool_names = registry.tool_names
+        emit("worker_frozen_tools", {"tools": tool_names})
     available = {name for name in tool_names if registry.get(name) is not None}
     for name in available:
         tool = registry.get(name)
         if isinstance(tool, BaseTool):
-            registry.register(_WorkspaceTool(tool, workspace.resolve(), pin_undeclared=True, writes=writes))
+            registry.register(
+                _WorkspaceTool(tool, workspace.resolve(), pin_undeclared=True, writes=writes)
+                if capture_evidence is None
+                else _EvidenceTool(tool, workspace.resolve(), writes=writes, capture=capture_evidence)
+            )
     # The registry may add the identity resolver the whitelist's data tools need.
     if registry.get(_RESOLVER_TOOL) is not None:
         available.add(_RESOLVER_TOOL)
@@ -940,13 +1044,19 @@ def run_node(
     reports = {key: summary for key, summary in upstream_summaries.items()
                if not isinstance(task.input_from.get(key), dict)}
     data = upstream_data_message(reports, note, selected)
+    if frozen_tools is not None:
+        if data:
+            data["content"] = f"{frozen_tools.prompt}\n\n{data['content']}"
+        else:
+            prompt = f"{frozen_tools.prompt}\n\n{prompt}"
 
     resumed = _node_history(previous, run_dir)
     if resumed:
         emit("worker_resumed", {"messages": len(resumed) + 1})
     # Like the system prompt, the data message is rebuilt per attempt; the thread records the task prompt.
     history = [data, *(resumed or [{"role": "user", "content": prompt}])] if data else resumed
-    llm = ChatLLM(model_name=agent_spec.model_name, policy=policy)
+    llm = (ChatLLM(policy=policy, snapshot=provider) if provider is not None
+           else ChatLLM(model_name=agent_spec.model_name, policy=policy))
     stop = NodeStop(cancel_event, agent_spec.timeout_seconds or get_env_config().swarm.swarm_worker_timeout)
     model = NodeModel(llm, stop, emit, record_usage)
     try:

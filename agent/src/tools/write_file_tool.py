@@ -6,8 +6,7 @@ import json
 from typing import Any
 
 from src.agent.tools import BaseTool, FileBoundTool
-from src.tools.path_utils import allowed_write_roots
-from src.tools.path_utils import resolve_safe_path
+from src.tools.path_utils import FileRoots, allowed_write_roots, resolve_safe_path
 from src.tools.redaction import redact_internal_paths
 
 
@@ -15,12 +14,12 @@ class WriteFileTool(FileBoundTool, BaseTool):
     """Create or overwrite a workspace file, creating parent directories as needed."""
 
     name = "write_file"
-    description = (
+    _workspace_description = (
         "Write content to a file in the workspace or configured write roots. "
         "A .pdf path renders Markdown/text to a real PDF; other paths write UTF-8 text. "
-        "Creates parent directories automatically. Use the returned success/error as "
-        "the authoritative outcome; include the returned download URL for PDF reports."
+        "Creates parent directories automatically. Use the returned success/error as the authoritative outcome."
     )
+    description = _workspace_description + " Include the returned download URL for PDF reports."
     catalog_summary = (
         "Write a text file in the workspace, or a PDF when the path ends in .pdf; edit_file "
         "changes part of an existing file."
@@ -35,6 +34,18 @@ class WriteFileTool(FileBoundTool, BaseTool):
         "required": ["path", "content"],
     }
     repeatable = True
+
+    def __init__(self, *, roots: FileRoots, publish_reports: bool = True) -> None:
+        """Bind write roots and decide whether to stage downloadable PDFs.
+
+        Args:
+            roots: File roots authorized by the host.
+            publish_reports: Whether successful PDF writes stage a global download.
+        """
+        super().__init__(roots=roots)
+        self._publish_reports = publish_reports
+        if not publish_reports:
+            self.description = self._workspace_description
 
     def execute(self, **kwargs: Any) -> str:
         """Write content to a file.
@@ -100,14 +111,15 @@ class WriteFileTool(FileBoundTool, BaseTool):
             artifact = {}
             if resolved.suffix.lower() == ".pdf":
                 from src.tools.pdf_report import render_markdown_pdf
-                from src.tools.report_artifacts import publish_pdf
                 render_markdown_pdf(content, resolved)
-                try:
-                    artifact = publish_pdf(resolved)
-                except OSError as exc:
-                    # The requested file exists: a staging failure must not
-                    # falsely report that the user's write was refused.
-                    artifact = {"media_type": "application/pdf", "download_error": redact_internal_paths(str(exc))}
+                artifact = {"media_type": "application/pdf"}
+                if self._publish_reports:
+                    from src.tools.report_artifacts import publish_pdf
+                    try:
+                        artifact = publish_pdf(resolved)
+                    except OSError as exc:
+                        # The requested file exists even if staging fails.
+                        artifact["download_error"] = redact_internal_paths(str(exc))
             else:
                 resolved.write_text(content, encoding="utf-8")
             return json.dumps(

@@ -1,0 +1,88 @@
+definition_id: builtin/crypto_trading_desk
+revision: 1
+schema_version: 1
+variables:
+  - {name: target, value_type: string, required: true}
+  - {name: timeframe, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 210}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: funding_basis_analyst
+    kind: role
+    role_ref: {role_id: builtin/crypto_derivatives, revision: 1}
+    mode: carry
+    position: {x: 260, y: 60}
+  - node_id: liquidation_analyst
+    kind: role
+    role_ref: {role_id: builtin/execution_analysis, revision: 1}
+    mode: crypto_liquidations
+    position: {x: 260, y: 210}
+  - node_id: flow_analyst
+    kind: role
+    role_ref: {role_id: builtin/crypto_onchain, revision: 1}
+    mode: stablecoin_flows
+    position: {x: 260, y: 360}
+  - node_id: desk_risk_manager
+    kind: chair
+    role_ref: {role_id: builtin/chair_decision, revision: 1}
+    mode: crypto_risk_decision
+    position: {x: 520, y: 210}
+    additional_inputs:
+      - {name: funding_basis, schema: basis_carry/v1}
+      - {name: liquidation_micro, schema: liquidation_clusters/v1}
+      - {name: flow_analysis, schema: stablecoin_supply/v1}
+  - node_id: report
+    kind: report
+    mode: deliver_decision
+    position: {x: 780, y: 210}
+    inputs:
+      - {name: decision, schema: decision/v1}
+      - {name: rationale, schema: rationale/v1}
+      - {name: open_issues, schema: open_issues/v1}
+      - {name: review_triggers, schema: review_triggers/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: funding_basis_analyst}
+  - {source: collect, target: liquidation_analyst}
+  - {source: collect, target: flow_analyst}
+  - {source: funding_basis_analyst, target: desk_risk_manager}
+  - {source: liquidation_analyst, target: desk_risk_manager}
+  - {source: flow_analyst, target: desk_risk_manager}
+  - {source: desk_risk_manager, target: report}
+  - source: collect
+    target: funding_basis_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: liquidation_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: flow_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: desk_risk_manager
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: funding_basis_analyst
+    target: desk_risk_manager
+    binding: {output_port: basis_carry, input_port: funding_basis}
+  - source: liquidation_analyst
+    target: desk_risk_manager
+    binding: {output_port: liquidation_clusters, input_port: liquidation_micro}
+  - source: flow_analyst
+    target: desk_risk_manager
+    binding: {output_port: stablecoin_supply, input_port: flow_analysis}
+  - source: desk_risk_manager
+    target: report
+    binding: {output_port: decision, input_port: decision}
+  - source: desk_risk_manager
+    target: report
+    binding: {output_port: rationale, input_port: rationale}
+  - source: desk_risk_manager
+    target: report
+    binding: {output_port: open_issues, input_port: open_issues}
+  - source: desk_risk_manager
+    target: report
+    binding: {output_port: review_triggers, input_port: review_triggers}

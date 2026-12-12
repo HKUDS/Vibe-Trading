@@ -218,9 +218,9 @@ Paper-vs-live is a **structural per-broker runtime guard** (account-id format, h
 </details>
 
 <details>
-<summary><b>Preset Trading Teams</b> <sub>31 swarm presets</sub></summary>
+<summary><b>Desk (formerly swarm)</b> <sub>31 presets</sub></summary>
 
-- 🏢 31 ready-to-use agent teams
+- 🏢 31 ready-to-use Desk workflows
 - ⚡ Pre-configured finance workflows
 - 🎯 Investment, trading & risk management presets
 
@@ -418,8 +418,8 @@ in either.
 Vibe-Trading/
 ├── agent/                          # Backend (Python)
 │   ├── cli/                        # CLI package — interactive TUI + subcommands
-│   ├── api_server.py               # FastAPI server — runs, sessions, upload, swarm, SSE
-│   ├── mcp_server.py               # MCP server — 83 tools for OpenClaw / Claude Desktop
+│   ├── api_server.py               # FastAPI server — runs, sessions, upload, Desk, SSE
+│   ├── mcp_server.py               # MCP server — 85 tools for OpenClaw / Claude Desktop
 │   │
 │   ├── src/
 │   │   ├── agent/                  # ReAct agent core
@@ -443,12 +443,12 @@ Vibe-Trading/
 │   │   │   ├── decay_scan.py       #   decay scan over active / monitoring ideas
 │   │   │   └── importer.py         #   one-time import of the pre-#2518 research stores
 │   │   │
-│   │   ├── tools/                  # 107 auto-discovered agent tools
+│   │   ├── tools/                  # 109 auto-discovered agent tools
 │   │   │   ├── backtest_tool.py    #   run backtests
 │   │   │   ├── remember_tool.py    #   memory: save/recall/forget notes, open/review theses
 │   │   │   ├── skill_writer_tool.py #  skill CRUD (save/patch/delete/file)
 │   │   │   ├── session_search_tool.py # FTS5 cross-session search
-│   │   │   ├── swarm_tool.py       #   launch swarm teams
+│   │   │   ├── swarm_tool.py       #   launch Desk workflows
 │   │   │   ├── web_search_tool.py  #   DuckDuckGo web search
 │   │   │   └── ...                 #   bash, file I/O, factor analysis, options, alpha browser + bench, etc.
 │   │   │
@@ -462,8 +462,8 @@ Vibe-Trading/
 │   │   │   └── alpha_routes.py     #   /alpha/list, /alpha/{id}, /alpha/bench, SSE stream
 │   │   │
 │   │   ├── skills/                 # 86 finance skills in 9 categories (SKILL.md each)
-│   │   ├── swarm/                  # Swarm DAG execution engine
-│   │   │   └── presets/            #   31 swarm preset YAML definitions
+│   │   ├── swarm/                  # Classic DAG engine for Desk presets
+│   │   │   └── presets/            #   31 classic preset YAML definitions
 │   │   ├── session/                # Multi-turn chat + FTS5 session search
 │   │   └── providers/              # LLM provider abstraction
 │   │

@@ -1,0 +1,87 @@
+definition_id: builtin/earnings_research_desk
+revision: 1
+schema_version: 1
+variables:
+  - {name: target, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 210}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: fundamental_analyst
+    kind: role
+    role_ref: {role_id: builtin/company_fundamentals, revision: 1}
+    mode: filing_earnings
+    position: {x: 260, y: 60}
+  - node_id: revision_tracker
+    kind: role
+    role_ref: {role_id: builtin/earnings_revision, revision: 1}
+    mode: consensus
+    position: {x: 260, y: 210}
+  - node_id: event_options_analyst
+    kind: role
+    role_ref: {role_id: builtin/options_analysis, revision: 1}
+    mode: earnings_event
+    position: {x: 260, y: 360}
+  - node_id: earnings_strategist
+    kind: chair
+    role_ref: {role_id: builtin/chair_decision, revision: 1}
+    mode: earnings
+    position: {x: 520, y: 210}
+    additional_inputs:
+      - {name: fundamentals, schema: earnings_quality/v1}
+      - {name: revisions, schema: revision_momentum/v1}
+      - {name: options_event, schema: implied_move/v1}
+  - node_id: report
+    kind: report
+    mode: deliver_decision
+    position: {x: 780, y: 210}
+    inputs:
+      - {name: decision, schema: decision/v1}
+      - {name: rationale, schema: rationale/v1}
+      - {name: open_issues, schema: open_issues/v1}
+      - {name: review_triggers, schema: review_triggers/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: fundamental_analyst}
+  - {source: collect, target: revision_tracker}
+  - {source: collect, target: event_options_analyst}
+  - {source: fundamental_analyst, target: earnings_strategist}
+  - {source: revision_tracker, target: earnings_strategist}
+  - {source: event_options_analyst, target: earnings_strategist}
+  - {source: earnings_strategist, target: report}
+  - source: collect
+    target: fundamental_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: revision_tracker
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: event_options_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: earnings_strategist
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: fundamental_analyst
+    target: earnings_strategist
+    binding: {output_port: earnings_quality, input_port: fundamentals}
+  - source: revision_tracker
+    target: earnings_strategist
+    binding: {output_port: revision_momentum, input_port: revisions}
+  - source: event_options_analyst
+    target: earnings_strategist
+    binding: {output_port: implied_move, input_port: options_event}
+  - source: earnings_strategist
+    target: report
+    binding: {output_port: decision, input_port: decision}
+  - source: earnings_strategist
+    target: report
+    binding: {output_port: rationale, input_port: rationale}
+  - source: earnings_strategist
+    target: report
+    binding: {output_port: open_issues, input_port: open_issues}
+  - source: earnings_strategist
+    target: report
+    binding: {output_port: review_triggers, input_port: review_triggers}

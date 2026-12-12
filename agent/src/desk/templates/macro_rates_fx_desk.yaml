@@ -1,0 +1,84 @@
+definition_id: builtin/macro_rates_fx_desk
+revision: 1
+schema_version: 1
+variables:
+  - {name: goal, value_type: string, required: true}
+  - {name: timeframe, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 210}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: rates_analyst
+    kind: role
+    role_ref: {role_id: builtin/rates_fx, revision: 1}
+    mode: global_rates
+    position: {x: 260, y: 60}
+  - node_id: fx_strategist
+    kind: role
+    role_ref: {role_id: builtin/rates_fx, revision: 1}
+    mode: fx
+    position: {x: 260, y: 210}
+  - node_id: commodity_inflation_analyst
+    kind: role
+    role_ref: {role_id: builtin/commodity_analysis, revision: 1}
+    mode: inflation
+    position: {x: 260, y: 360}
+  - node_id: macro_pm
+    kind: role
+    role_ref: {role_id: builtin/portfolio_allocation, revision: 1}
+    mode: macro
+    position: {x: 520, y: 210}
+    additional_inputs:
+      - {name: rates, schema: yield_curve/v1}
+      - {name: fx, schema: currency_scenarios/v1}
+      - {name: commodity_inflation, schema: price_inflation_scenarios/v1}
+  - node_id: report
+    kind: report
+    mode: macro_rates_fx_desk
+    position: {x: 780, y: 210}
+    inputs:
+      - {name: target_weights, schema: target_weights/v1}
+      - {name: scenario_exposures, schema: scenario_exposures/v1}
+      - {name: rebalance_rules, schema: rebalance_rules/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: rates_analyst}
+  - {source: collect, target: fx_strategist}
+  - {source: collect, target: commodity_inflation_analyst}
+  - {source: rates_analyst, target: macro_pm}
+  - {source: fx_strategist, target: macro_pm}
+  - {source: commodity_inflation_analyst, target: macro_pm}
+  - {source: macro_pm, target: report}
+  - source: collect
+    target: rates_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: fx_strategist
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: commodity_inflation_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: macro_pm
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: rates_analyst
+    target: macro_pm
+    binding: {output_port: yield_curve, input_port: rates}
+  - source: fx_strategist
+    target: macro_pm
+    binding: {output_port: currency_scenarios, input_port: fx}
+  - source: commodity_inflation_analyst
+    target: macro_pm
+    binding: {output_port: price_inflation_scenarios, input_port: commodity_inflation}
+  - source: macro_pm
+    target: report
+    binding: {output_port: target_weights, input_port: target_weights}
+  - source: macro_pm
+    target: report
+    binding: {output_port: scenario_exposures, input_port: scenario_exposures}
+  - source: macro_pm
+    target: report
+    binding: {output_port: rebalance_rules, input_port: rebalance_rules}

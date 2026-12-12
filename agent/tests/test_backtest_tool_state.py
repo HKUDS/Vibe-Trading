@@ -50,9 +50,13 @@ def _run_with_result(run_dir: Path, result: _FakeRunResult) -> dict:
 
 
 def test_successful_run_records_state_success(tool_run_dir):
-    envelope = _run_with_result(tool_run_dir, _FakeRunResult(success=True, exit_code=0))
+    envelope = _run_with_result(tool_run_dir, _FakeRunResult(
+        success=True, exit_code=0, stdout="ordinary result\n", stderr="ordinary diagnostic\n",
+    ))
 
     assert envelope["status"] == "ok"
+    assert envelope["stdout"] == "ordinary result\n"
+    assert envelope["stderr"] == "ordinary diagnostic\n"
     state = json.loads((tool_run_dir / "state.json").read_text(encoding="utf-8"))
     assert state == {"status": "success"}
 
@@ -130,3 +134,23 @@ def test_timeout_persists_partial_runner_output(tool_run_dir):
     assert envelope["stderr"] == "partial stderr"
     assert (tool_run_dir / "logs" / "runner_stdout.txt").read_text() == "partial stdout"
     assert (tool_run_dir / "logs" / "runner_stderr.txt").read_text() == "partial stderr"
+
+
+def test_timeout_redacts_credential_values_before_persisting_runner_output(tool_run_dir):
+    marker = "fixture_backtest_timeout_credential"
+    timeout = subprocess.TimeoutExpired(
+        cmd="runner.py", timeout=300,
+        output=f"loading data\napi_key={marker}\n".encode(),
+        stderr=f"Authorization: Bearer {marker}\nengine stalled\n".encode(),
+    )
+    with patch("src.tools.backtest_tool.emit_progress"), patch("src.tools.backtest_tool.Runner") as runner_cls:
+        runner_cls.return_value.timeout = 300
+        runner_cls.return_value.execute.side_effect = timeout
+        response = run_backtest(str(tool_run_dir), roots=FileRoots.from_config(get_env_config().api))
+
+    assert marker not in response
+    stdout = (tool_run_dir / "logs" / "runner_stdout.txt").read_text(encoding="utf-8")
+    stderr = (tool_run_dir / "logs" / "runner_stderr.txt").read_text(encoding="utf-8")
+    assert marker not in stdout + stderr
+    assert stdout == "loading data\napi_key=[redacted]\n"
+    assert stderr == "Authorization: Bearer [redacted]\nengine stalled\n"

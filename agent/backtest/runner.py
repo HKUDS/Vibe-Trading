@@ -18,6 +18,7 @@ import json
 import logging
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -1564,9 +1565,6 @@ def main(run_dir: Path) -> None:
     config = raw_config
     if keys_warning := _unrecognized_config_warning(config):
         config["_run_card_unrecognized_config_warning"] = keys_warning
-    source = config.get("source", "tushare")
-    codes = config.get("codes", [])
-
     # Load signal engine
     signal_path = run_dir / "code" / "signal_engine.py"
     if not signal_path.exists():
@@ -1597,6 +1595,21 @@ def main(run_dir: Path) -> None:
         print(json.dumps({"error": f"SignalEngine interface error: {exc}"}))
         sys.exit(1)
 
+    def make_signal():
+        parameters = config.get("signal_parameters", {})
+        try:
+            inspect.signature(engine_cls).bind(**parameters)
+        except TypeError as exc:
+            raise ValueError(f"SignalEngine parameters do not match its constructor: {exc}") from exc
+        return engine_cls(**parameters)
+
+    _run_with_signal(config, run_dir, roots, make_signal)
+
+
+def _run_with_signal(
+    config: dict, run_dir: Path, roots: FileRoots, make_signal: Callable[[], Any],
+) -> dict:
+    """Run the canonical data, annualisation, and market-engine path."""
     fetch_result = fetch_data_map(config, roots=roots)
     data_map = fetch_result.data_map
     codes = fetch_result.codes
@@ -1612,15 +1625,7 @@ def main(run_dir: Path) -> None:
         sys.exit(1)
     if not config.get("frozen_data_manifest"):
         data_map = _maybe_inject_fundamentals_for_factor_panel(data_map, config)
-
-    # Engine
-    engine_type = config.get("engine", "daily")
-    parameters = config.get("signal_parameters", {})
-    try:
-        inspect.signature(engine_cls).bind(**parameters)
-    except TypeError as exc:
-        raise ValueError(f"SignalEngine parameters do not match its constructor: {exc}") from exc
-    signal_engine = engine_cls(**parameters)
+    signal_engine = make_signal()
 
     # Annualization bars
     effective_source = _detect_primary_source(codes, source)
@@ -1655,12 +1660,11 @@ def main(run_dir: Path) -> None:
         else:
             loader = _AutoLoader(data_map)
 
-    if engine_type == "options":
+    if config.get("engine", "daily") == "options":
         from backtest.engines.options_portfolio import run_options_backtest
-        run_options_backtest(config, loader, signal_engine, run_dir, bars_per_year=bars_per_year)
-    else:
-        market_engine = _create_market_engine(effective_source, config, codes)
-        market_engine.run_backtest(config, loader, signal_engine, run_dir, bars_per_year=bars_per_year)
+        return run_options_backtest(config, loader, signal_engine, run_dir, bars_per_year=bars_per_year)
+    market_engine = _create_market_engine(effective_source, config, codes)
+    return market_engine.run_backtest(config, loader, signal_engine, run_dir, bars_per_year=bars_per_year)
 
 
 #: Bar spacing, in seconds, of every interval the runner accepts

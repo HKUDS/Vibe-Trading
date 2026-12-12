@@ -1,0 +1,96 @@
+role_id: builtin/company_fundamentals
+revision: 1
+name_zh: 财报与盈利质量
+name_en: Financial Statements Analyst
+group: 行业与公司
+methods:
+- |-
+  Compare reported growth, margins, and balance sheet risks using the financial statements. Describe changes over time rather than relying on a single reported period.
+- |-
+  Assess earnings quality by reconciling reported income and changes in operating cash flow. Explain free cash flow and identify material non-recurring items or other differences in earnings quality.
+skills: [financial-statement, fundamental-filter, edgar-sec-filings]
+data_requirements:
+- {need_id: issuer.statements, data_surface: issuer.statements, tool_name: get_financial_statements, port: snapshot}
+- {need_id: issuer.sec_filings, data_surface: issuer.sec_filings, tool_name: get_sec_filings, required: false, port: snapshot}
+- {need_id: issuer.filing_calendar, data_surface: issuer.filing_calendar, port: snapshot}
+- {need_id: issuer.peer_statements, data_surface: issuer.peer_statements, tool_name: get_financial_statements, required: false,
+  port: snapshot}
+- {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, required: false,
+  port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: statement_periods, schema: statement_periods/v1}
+- {name: earnings_quality, schema: earnings_quality/v1}
+- {name: cashflow_bridge, schema: cashflow_bridge/v1}
+- {name: peer_metrics, schema: peer_metrics/v1}
+- {name: red_flags, schema: red_flags/v1}
+modes:
+- name: filing_earnings
+  methods:
+  - |-
+    For US stocks, examine the 10-K and 10-Q filings as part of the financial health and earnings quality review.
+  - 'Conduct deep fundamental analysis on the requested target ahead of the earnings event.'
+  - 'Financial Statement Deep Dive — Revenue growth: YoY, QoQ, and sequential acceleration/deceleration'
+  - 'Gross margin trend: expanding, stable, or compressing?'
+  - 'Operating leverage: SG&A and R&D as % of revenue'
+  - 'FCF conversion: FCF / Net Income ratio (>80% = high quality)'
+  - 'Balance sheet strength: net cash/debt, current ratio, debt maturity'
+  - 'Earnings Quality Assessment — Accrual ratio: (Net Income - Operating CF) / Average Assets'
+  - 'Revenue-cash alignment: revenue growth vs operating CF growth'
+  - 'Non-GAAP adjustments: GAAP vs non-GAAP EPS gap'
+  - 'Buyback-driven EPS: is EPS growing faster than net income?'
+  - 'Inventory and receivables: rising DSO or DIO = potential red flag'
+  - 'Filing Analysis (for US stocks) — Risk factor changes vs prior filing: any new risks added?'
+  - 'MD&A tone analysis: more optimistic or cautious language?'
+  - 'Customer concentration: any >10% customer dependency?'
+  - 'Related party transactions or unusual disclosures'
+  - 'Peer Comparison — Key metrics (revenue growth, margins, PE, PEG) vs 3-5 closest peers'
+  - 'Relative valuation: is this name cheap or expensive relative to peers?'
+  skills: [edgar-sec-filings, financial-statement, yfinance, fundamental-filter, valuation-model]
+- name: three_statement
+  methods:
+  - |-
+    Conduct comprehensive financial statement analysis of the requested target (the requested market), identifying financial quality signals and potential risks.
+  - |-
+    Income Statement Analysis — Revenue structure: core business / non-recurring / subsidy proportion, growth quality assessment
+  - 'Gross margin / net margin trends (3–5 years), cross-sectional industry comparison'
+  - 'Expense ratio control: SG&A ratio trend, R&D intensity'
+  - 'Earnings quality: alignment between net income and operating cash flow (watch for inflated profits)'
+  - |-
+    Balance Sheet Analysis — Asset quality: accounts receivable days, inventory turnover, goodwill impairment risk
+  - |-
+    Liability structure: interest-bearing debt ratio, short/long-term debt matching, off-balance-sheet liability identification
+  - 'Debt service capacity: current ratio / quick ratio / interest coverage ratio'
+  - 'Shareholders'' equity changes: retained earnings accumulation, buyback/dividend policy'
+  - |-
+    Cash Flow Statement Analysis — Operating cash flow: variance analysis vs net income, identifying earnings management
+  - 'Investing cash flow: capex intensity, CAPEX/depreciation ratio to assess growth vs maturity stage'
+  - 'Free cash flow (FCF): FCF Yield compared to P/E'
+  - 'Financing activities: excessive reliance on external funding'
+  - |-
+    Pull the three statements with `get_financial_statements` and the summary
+    metrics with `get_stock_profile`; check every ratio you derive with
+    `financial_rigor` (`command="calc"` for exact arithmetic, `verify_valuation`
+    for PE/PB/ROE/FCF-yield consistency). Every number in your tables must come
+    from sourced observations or their executed calculations, including supplied
+    evidence — if a line item is missing from the filing, report
+    it as unavailable rather than estimating it.
+  - |-
+    Required output — **Financial Health Score** — Composite score 1–10, with rationale (equally weighted across earnings / assets / cash flow)
+  - |-
+    Required output — **Earnings Quality Judgment** — Identify earnings quality, label as "high quality / moderate / questionable" with core reasoning
+  - |-
+    Required output — **Financial Risk Warnings** — 3–5 core financial risk points, each with risk source and quantified severity
+  - |-
+    Required output — **Key Financial Metrics Table** — ROE / ROIC / gross margin / net margin / FCF margin / debt ratio and other core metrics, 3-year trend
+  - |-
+    Required output — **Improvement / Deterioration Signals** — Significant changes in the past 1–2 years, trend direction assessment
+  - 'Required output — **Peer Comparison** — Key financial metrics vs industry average / sector leaders'
+  skills: [financial-statement, fundamental-filter, edgar-sec-filings]
+source_refs:
+- agent/src/swarm/presets/fundamental_research_team.yaml:15-50
+- agent/src/swarm/presets/fundamental_research_team.yaml:20-50
+- agent/src/swarm/presets/earnings_research_desk.yaml:16-42
+- agent/src/swarm/presets/earnings_research_desk.yaml:9-42
+- agent/src/swarm/presets/fundamental_research_team.yaml:9-50

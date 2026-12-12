@@ -1,0 +1,79 @@
+definition_id: builtin/risk_committee
+revision: 1
+schema_version: 1
+variables:
+  - {name: goal, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 210}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: drawdown_analyst
+    kind: role
+    role_ref: {role_id: builtin/portfolio_risk, revision: 1}
+    mode: drawdown
+    position: {x: 260, y: 60}
+  - node_id: tail_risk_analyst
+    kind: role
+    role_ref: {role_id: builtin/portfolio_risk, revision: 1}
+    mode: tail
+    position: {x: 260, y: 210}
+  - node_id: regime_detector
+    kind: role
+    role_ref: {role_id: builtin/portfolio_risk, revision: 1}
+    mode: regime
+    position: {x: 260, y: 360}
+  - node_id: aggregator
+    kind: role
+    role_ref: {role_id: builtin/portfolio_risk, revision: 1}
+    mode: risk_consolidation
+    position: {x: 520, y: 210}
+    additional_inputs:
+      - {name: drawdown, schema: drawdown/v1}
+      - {name: tail_risk, schema: var_es/v1}
+      - {name: regime, schema: fitted_regime/v1}
+  - node_id: report
+    kind: report
+    mode: risk_committee
+    position: {x: 780, y: 210}
+    inputs:
+      - {name: risk_rating, schema: risk_rating/v1}
+      - {name: stress_matrix, schema: stress_matrix/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: drawdown_analyst}
+  - {source: collect, target: tail_risk_analyst}
+  - {source: collect, target: regime_detector}
+  - {source: drawdown_analyst, target: aggregator}
+  - {source: tail_risk_analyst, target: aggregator}
+  - {source: regime_detector, target: aggregator}
+  - {source: aggregator, target: report}
+  - source: collect
+    target: drawdown_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: tail_risk_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: regime_detector
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: aggregator
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: drawdown_analyst
+    target: aggregator
+    binding: {output_port: drawdown, input_port: drawdown}
+  - source: tail_risk_analyst
+    target: aggregator
+    binding: {output_port: var_es, input_port: tail_risk}
+  - source: regime_detector
+    target: aggregator
+    binding: {output_port: fitted_regime, input_port: regime}
+  - source: aggregator
+    target: report
+    binding: {output_port: risk_rating, input_port: risk_rating}
+  - source: aggregator
+    target: report
+    binding: {output_port: stress_matrix, input_port: stress_matrix}

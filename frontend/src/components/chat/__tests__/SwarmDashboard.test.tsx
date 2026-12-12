@@ -28,19 +28,6 @@ function makeAgents(): SwarmAgentStatus[] {
 
 describe("SwarmDashboard", () => {
   beforeAll(async () => {
-    i18n.addResourceBundle(
-      "en",
-      "translation",
-      {
-        swarmStatus: {
-          detailsUnavailable: "details unavailable",
-          teamStarting:
-            "The team is spinning up — first updates in a few seconds…",
-        },
-      },
-      true,
-      true,
-    );
     await i18n.changeLanguage("en");
   });
 
@@ -87,7 +74,7 @@ describe("SwarmDashboard", () => {
     const html = renderToStaticMarkup(<SwarmDashboard agents={[]} />);
 
     expect(html).toContain(
-      "The team is spinning up — first updates in a few seconds…",
+      "Desk is starting. The first updates will appear in a few seconds…",
     );
     expect(html).not.toContain('data-agent-layout="wide"');
     expect(html).not.toContain('data-agent-layout="narrow"');
@@ -103,7 +90,7 @@ describe("SwarmDashboard", () => {
     );
 
     expect(html).toContain("Completed — details unavailable");
-    expect(html).not.toContain("The team is spinning up");
+    expect(html).not.toContain("Desk is starting");
     expect(html).not.toContain("animate-pulse");
     expect(html).not.toContain("animate-spin");
   });

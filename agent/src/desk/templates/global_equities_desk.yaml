@@ -1,0 +1,84 @@
+definition_id: builtin/global_equities_desk
+revision: 1
+schema_version: 1
+variables:
+  - {name: goal, value_type: string, required: true}
+  - {name: risk_tolerance, value_type: string, required: false}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 210}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: a_share_researcher
+    kind: role
+    role_ref: {role_id: builtin/equity_research, revision: 1}
+    mode: china_a
+    position: {x: 260, y: 60}
+  - node_id: us_hk_researcher
+    kind: role
+    role_ref: {role_id: builtin/equity_research, revision: 1}
+    mode: us_hk
+    position: {x: 260, y: 210}
+  - node_id: crypto_researcher
+    kind: role
+    role_ref: {role_id: builtin/crypto_onchain, revision: 1}
+    mode: market_scan
+    position: {x: 260, y: 360}
+  - node_id: global_strategist
+    kind: role
+    role_ref: {role_id: builtin/portfolio_allocation, revision: 1}
+    mode: global_equities
+    position: {x: 520, y: 210}
+    additional_inputs:
+      - {name: a_share_research, schema: ranked_candidates/v1}
+      - {name: us_hk_research, schema: ranked_candidates/v1}
+      - {name: crypto_research, schema: cross_asset_corr/v1}
+  - node_id: report
+    kind: report
+    mode: global_equities_desk
+    position: {x: 780, y: 210}
+    inputs:
+      - {name: target_weights, schema: target_weights/v1}
+      - {name: scenario_exposures, schema: scenario_exposures/v1}
+      - {name: rebalance_rules, schema: rebalance_rules/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: a_share_researcher}
+  - {source: collect, target: us_hk_researcher}
+  - {source: collect, target: crypto_researcher}
+  - {source: a_share_researcher, target: global_strategist}
+  - {source: us_hk_researcher, target: global_strategist}
+  - {source: crypto_researcher, target: global_strategist}
+  - {source: global_strategist, target: report}
+  - source: collect
+    target: a_share_researcher
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: us_hk_researcher
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: crypto_researcher
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: global_strategist
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: a_share_researcher
+    target: global_strategist
+    binding: {output_port: ranked_candidates, input_port: a_share_research}
+  - source: us_hk_researcher
+    target: global_strategist
+    binding: {output_port: ranked_candidates, input_port: us_hk_research}
+  - source: crypto_researcher
+    target: global_strategist
+    binding: {output_port: cross_asset_corr, input_port: crypto_research}
+  - source: global_strategist
+    target: report
+    binding: {output_port: target_weights, input_port: target_weights}
+  - source: global_strategist
+    target: report
+    binding: {output_port: scenario_exposures, input_port: scenario_exposures}
+  - source: global_strategist
+    target: report
+    binding: {output_port: rebalance_rules, input_port: rebalance_rules}

@@ -70,7 +70,7 @@ interface Props {
   showExport: boolean;
   canExport: boolean;
   goalComposerActive: boolean;
-  swarmPreset: { name: string; title: string } | null;
+  swarmMode: boolean;
   panels?: ReactNode;
   onSubmit: (prompt: string, attachments: ComposerAttachment[]) => void;
   onCancel: () => void;
@@ -89,7 +89,7 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
   showExport,
   canExport,
   goalComposerActive,
-  swarmPreset,
+  swarmMode,
   panels,
   onSubmit,
   onCancel,
@@ -123,7 +123,7 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
     if ((!prompt.trim() && attachments.length === 0) || inputLocked || uploading) return;
     const submitted = prompt.trim();
     const limit = goalComposerActive ? MAX_GOAL_CHARS : MAX_MESSAGE_CHARS;
-    const requestText = goalComposerActive ? submitted : buildChatPrompt(submitted, attachments, Boolean(swarmPreset));
+    const requestText = goalComposerActive ? submitted : buildChatPrompt(submitted, attachments, swarmMode);
     if (promptExceedsLimit(requestText, limit)) {
       toast.error(t('agent.messageTooLong', { limit: limit.toLocaleString() }));
       return;
@@ -134,7 +134,7 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
     if (!goalComposerActive) setAttachments([]);
     onSubmit(submitted, submittedAttachments);
     inputRef.current?.focus();
-  }, [attachments, goalComposerActive, inputLocked, onSubmit, swarmPreset, t, uploading]);
+  }, [attachments, goalComposerActive, inputLocked, onSubmit, swarmMode, t, uploading]);
 
   useImperativeHandle(ref, () => ({
     fill(prompt: string) {
@@ -277,12 +277,12 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
           {t("agent.dropFiles")}
         </div>
       )}
-      {swarmPreset && (
+      {swarmMode && (
         <div className="flex items-center gap-1">
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-primary/10 text-primary text-xs font-medium">
             <Users className="h-3 w-3" />
-            {swarmPreset.title}
-            <button type="button" onClick={onCancelSwarm} className="hover:text-destructive transition-colors">
+            {t("desk.title")}
+            <button type="button" onClick={onCancelSwarm} aria-label={t("desk.closeMode")} className="hover:text-destructive transition-colors">
               <X className="h-3 w-3" />
             </button>
           </span>

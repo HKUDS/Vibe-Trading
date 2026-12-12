@@ -1,0 +1,121 @@
+role_id: builtin/rates_fx
+revision: 1
+name_zh: 利率与外汇
+name_en: Rates and FX Analyst
+group: 固收与信用
+methods:
+- |-
+  Assess how rates or central-bank policy transmit to prices through yield curves, rate differentials, or relative carry as applicable.
+- 'State the directional view, relevant horizon, and risks.'
+skills: [global-macro, credit-analysis]
+data_requirements:
+- {need_id: market.yield_curves, data_surface: market.yield_curves, port: snapshot}
+- {need_id: market.fx_spot_forwards, data_surface: market.fx_spot_forwards, port: snapshot}
+- {need_id: market.policy_releases, data_surface: market.policy_releases, port: snapshot}
+- {need_id: market.credit_spreads, data_surface: market.credit_spreads, required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: yield_curve, schema: yield_curve/v1}
+- {name: term_spreads, schema: term_spreads/v1}
+- {name: currency_scenarios, schema: currency_scenarios/v1}
+- {name: duration_fx_exposure, schema: duration_fx_exposure/v1}
+modes:
+- name: credit_rates
+  methods:
+  - |-
+    Analyze the current the requested market interest rate environment, assess yield curve shape dynamics and credit spread trends, and evaluate the impact of rate moves on bond prices and duration management for "the requested target"-related portfolios.
+  - |-
+    Yield Curve Shape Analysis — **Curve Shape**: Normal / flat / inverted / butterfly; current shape's historical percentile
+  - |-
+    **Key Term Spreads**:
+      - 10Y–2Y spread (economic cycle signal)
+      - 10Y–1Y spread (monetary policy sensitivity)
+      - 30Y–10Y spread (ultra-long supply/demand dynamics)
+  - |-
+    **Real vs. Nominal Rates**: TIPS-implied inflation expectations (US) / inflation compensation (China CPI minus real government bond yield)
+  - |-
+    Central Bank Policy Analysis — **Monetary Policy Stance**: Current cycle position (hiking / pause / cutting) and historical duration of similar cycles
+  - |-
+    **Forward Guidance Interpretation**: Analysis of central bank language changes; market-priced rate path for the next 12 months
+  - '**Quantitative Policy**: Impact of QE / QT on the rate curve (term premium compression / expansion)'
+  - |-
+    **China-Specific Factors**: LPR / MLF / DR007 / benchmark deposit rate linkage; monetary policy transmission efficiency
+  - |-
+    Credit Spread Environment — **AA / A-Grade Spreads**: Current level, historical percentile (5-year / 10-year), directional trend
+  - |-
+    **Local Government Financing Vehicle (LGFV) Spreads**: Spread differentiation by provincial / city / district tier; spread pricing of policy support intensity
+  - '**Spread Compression / Widening Drivers**: Decomposition of liquidity premium vs. default risk premium'
+  - '**Cross-Market Spreads**: China-US spread; Chinese bond vs. high-yield spread'
+  - 'Interest Rate Risk Quantification — Modified duration and convexity of target bonds / portfolio'
+  - 'DV01 (price change per bp): P&L impact of ±100 bp rate moves'
+  - 'Key Rate Duration (KRD): exposure to segmented rate curve changes'
+  - |-
+    Required output — **Yield Curve Snapshot** — Current curve shape (key tenor yields), comparison vs. 1 month ago / 1 year ago; annotated interpretation of shape change signals
+  - |-
+    Required output — **Central Bank Policy Path Assessment** — 12-month forward rate trend base forecast (rising / falling / stable) with magnitude; three-scenario probability distribution (dovish / base / hawkish)
+  - |-
+    Required output — **Credit Spread Environment Assessment** — Target credit grade spread current level (percentile), trend judgment (compression / widening / range-bound), and driver analysis
+  - |-
+    Required output — **Interest Rate Risk Exposure Quantification** — For target bonds / duration portfolio, compute price change (%) under ±50 / 100 bp parallel shifts; identify maximum rate risk exposure
+  - |-
+    Required output — **Duration Management Recommendations** — Based on rate trend outlook, provide optimal duration range for the target portfolio; assess carry-and-roll-down (riding the yield curve) return enhancement potential
+  - |-
+    Use the read_url tool to access the latest rate data from China Central Depository & Clearing, the PBOC, Bloomberg, and other sources.
+  skills: [credit-analysis, global-macro]
+- name: global_rates
+  methods:
+  - |-
+    Analyze the global rates environment and yield curve signals relevant to: the research objective. Horizon: the requested timeframe.
+  - 'US Rates — Current Fed Funds rate and market-implied path (fed funds futures)'
+  - '2Y/10Y yield spread: inversion status, steepening/flattening trend'
+  - '10Y nominal yield level and 30-day direction'
+  - '10Y TIPS yield (real rate): key driver of gold and growth stock valuation'
+  - 'Term premium estimate: is the long end pricing in fiscal risk?'
+  - 'China Rates — PBOC policy stance: LPR, MLF rate, RRR level'
+  - 'China 10Y CGB yield: level and trend'
+  - 'China-US rate differential: impact on CNY and capital flows'
+  - 'PBOC liquidity operations: net injection/withdrawal trend'
+  - 'Other Major Rates — ECB: deposit rate, rate path, quantitative tightening status'
+  - 'BOJ: YCC policy, intervention risk, JGB 10Y yield'
+  - 'BOE: rate stance, gilt market dynamics'
+  - 'Yield Curve Signals — US 2s10s: current spread, inversion duration if inverted, steepening signal'
+  - '3m10Y: recession probability model'
+  - 'Rate volatility (MOVE index): high vol = uncertainty, low vol = complacency'
+  - 'Credit spreads: IG and HY OAS trends (widening = risk-off)'
+  - |-
+    Rates → Asset Class Implications — Equities: earnings yield gap (E/P - 10Y yield) — narrow = equities expensive
+  - 'Gold: real rate direction is the primary driver'
+  - 'Crypto: historically rallies when real rates decline'
+  - 'EM assets: US rate direction drives EM capital flows'
+  skills: [global-macro, credit-analysis]
+- name: fx
+  methods:
+  - |-
+    Analyze the FX landscape and its cross-asset implications for: the research objective. Horizon: the requested timeframe.
+  - 'US Dollar Assessment — DXY index level and 30-day trend'
+  - 'Dollar smile framework: is USD strengthening from risk-off fear or US growth outperformance?'
+  - 'Dollar positioning: CFTC COT data — net long/short extremes'
+  - 'CNY Analysis — USD/CNY level and trend (onshore vs offshore USDCNH spread)'
+  - 'PBOC daily fix: consistently setting fix stronger/weaker than market?'
+  - 'CNY drivers: trade surplus, capital account flows, rate differential'
+  - 'CNY impact on A-shares: strong CNY = Northbound inflow support'
+  - 'HKD Peg Dynamics — USD/HKD within the 7.75-7.85 band: where exactly?'
+  - 'HKMA intervention risk: near strong-side or weak-side of peg'
+  - 'HKD HIBOR-LIBOR spread: pressure on the peg'
+  - 'Other Key Pairs — EUR/USD: ECB vs Fed divergence'
+  - 'USD/JPY: BOJ intervention risk, carry trade dynamics'
+  - 'Crypto exposure: BTC is implicitly a "short USD" trade → dollar strength is headwind'
+  - 'FX → Portfolio Implications — Currency hedging needs for cross-market portfolio'
+  - 'FX carry trade opportunities (high-yield vs low-yield currencies)'
+  - 'EM FX risk assessment: which EM currencies are vulnerable to USD strength?'
+  skills: [global-macro, yfinance, credit-analysis]
+source_refs:
+- agent/src/swarm/presets/macro_rates_fx_desk.yaml:16-48
+- agent/src/swarm/presets/credit_research_team.yaml:98-131
+- agent/src/swarm/presets/macro_rates_fx_desk.yaml:65-93
+- agent/src/swarm/presets/macro_rates_fx_desk.yaml:36-48
+- agent/src/swarm/presets/macro_rates_fx_desk.yaml:79-93
+- agent/src/swarm/presets/credit_research_team.yaml:91-131
+- agent/src/swarm/presets/macro_rates_fx_desk.yaml:9-48
+- agent/src/swarm/presets/macro_rates_fx_desk.yaml:58-93

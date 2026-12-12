@@ -1,0 +1,116 @@
+definition_id: builtin/technical_analysis_panel
+revision: 1
+schema_version: 1
+variables:
+  - {name: target, value_type: string, required: true}
+  - {name: timeframe, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 360}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: classic_ta_analyst
+    kind: role
+    role_ref: {role_id: builtin/technical_analysis, revision: 1}
+    mode: classic
+    position: {x: 260, y: 60}
+  - node_id: ichimoku_analyst
+    kind: role
+    role_ref: {role_id: builtin/technical_analysis, revision: 1}
+    mode: ichimoku
+    position: {x: 260, y: 210}
+  - node_id: harmonic_analyst
+    kind: role
+    role_ref: {role_id: builtin/technical_analysis, revision: 1}
+    mode: harmonic
+    position: {x: 260, y: 360}
+  - node_id: wave_analyst
+    kind: role
+    role_ref: {role_id: builtin/technical_analysis, revision: 1}
+    mode: wave
+    position: {x: 260, y: 510}
+  - node_id: smc_analyst
+    kind: role
+    role_ref: {role_id: builtin/technical_analysis, revision: 1}
+    mode: smc
+    position: {x: 260, y: 660}
+  - node_id: signal_aggregator
+    kind: chair
+    role_ref: {role_id: builtin/chair_decision, revision: 1}
+    mode: technical_panel
+    position: {x: 520, y: 360}
+    additional_inputs:
+      - {name: classic_ta, schema: indicator_series/v1}
+      - {name: ichimoku, schema: indicator_series/v1}
+      - {name: harmonic, schema: pattern_levels/v1}
+      - {name: wave, schema: pattern_levels/v1}
+      - {name: smc, schema: ranked_signals/v1}
+  - node_id: report
+    kind: report
+    mode: deliver_decision
+    position: {x: 780, y: 360}
+    inputs:
+      - {name: decision, schema: decision/v1}
+      - {name: rationale, schema: rationale/v1}
+      - {name: open_issues, schema: open_issues/v1}
+      - {name: review_triggers, schema: review_triggers/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: classic_ta_analyst}
+  - {source: collect, target: ichimoku_analyst}
+  - {source: collect, target: harmonic_analyst}
+  - {source: collect, target: wave_analyst}
+  - {source: collect, target: smc_analyst}
+  - {source: classic_ta_analyst, target: signal_aggregator}
+  - {source: ichimoku_analyst, target: signal_aggregator}
+  - {source: harmonic_analyst, target: signal_aggregator}
+  - {source: wave_analyst, target: signal_aggregator}
+  - {source: smc_analyst, target: signal_aggregator}
+  - {source: signal_aggregator, target: report}
+  - source: collect
+    target: classic_ta_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: ichimoku_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: harmonic_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: wave_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: smc_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: signal_aggregator
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: classic_ta_analyst
+    target: signal_aggregator
+    binding: {output_port: indicator_series, input_port: classic_ta}
+  - source: ichimoku_analyst
+    target: signal_aggregator
+    binding: {output_port: indicator_series, input_port: ichimoku}
+  - source: harmonic_analyst
+    target: signal_aggregator
+    binding: {output_port: pattern_levels, input_port: harmonic}
+  - source: wave_analyst
+    target: signal_aggregator
+    binding: {output_port: pattern_levels, input_port: wave}
+  - source: smc_analyst
+    target: signal_aggregator
+    binding: {output_port: ranked_signals, input_port: smc}
+  - source: signal_aggregator
+    target: report
+    binding: {output_port: decision, input_port: decision}
+  - source: signal_aggregator
+    target: report
+    binding: {output_port: rationale, input_port: rationale}
+  - source: signal_aggregator
+    target: report
+    binding: {output_port: open_issues, input_port: open_issues}
+  - source: signal_aggregator
+    target: report
+    binding: {output_port: review_triggers, input_port: review_triggers}

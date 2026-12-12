@@ -525,9 +525,11 @@ def test_unknown_adjustment_is_refused(chain):
         _direct(adjustment="qfq")
 
 
-# Captured on the unmodified code (8a28fd0a0) for this exact request.
+# Captured on the unmodified code (8a28fd0a0) for this exact request. The tool
+# hash was re-captured when the bar summary started carrying each symbol's last
+# two bars (feat/desk, FIX-EVIDENCE-r2); every other field compared equal.
 _DEFAULT_JSON_SHA256 = "44eac17a28fa5d5e6a013f8348a55329cdb3685fac6109b78161ea0b2720b7f9"
-_DEFAULT_TOOL_SHA256 = "b4e923c48c863108110a920995fcef4e19224e9de09ff3b0d6519f9b854cb849"
+_DEFAULT_TOOL_SHA256 = "0ccb399dbbe7bff08aa968ebf2f7aaa9cc17061d4c24858904bcaafaec905e0c"
 
 
 def test_default_json_is_byte_identical_to_before(chain):

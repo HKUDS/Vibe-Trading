@@ -1,0 +1,82 @@
+# The AAPL fixture contains both complete sessions and their preceding rows:
+# agent/tests/fixtures/paper_trade/market/us_AAPL_sina.json (recorded market data).
+# Tuesdays one week apart use separate sessions. The UTC cutoff includes the
+# closed US and UTC crypto daily bars and excludes the next crypto daily bar.
+# SPY and OKX coverage must pass the live read-only snapshot preflight.
+budget:
+  resume_wait_seconds: 30
+  wave_limits: {1: 45000000, 2: 55000000}
+  run_reservations: {S: 12000000, D1: 600000, D2: 600000, A: 600000, judge: 1000000}
+dates:
+  - {day: "2026-10-06", previous: "2026-10-05", cutoff: "2026-10-07T00:00:00Z", wave: 1}
+  - {day: "2026-10-13", previous: "2026-10-12", cutoff: "2026-10-14T00:00:00Z", wave: 2}
+tasks:
+  equity_research:
+    preset: equity_research_team
+    classic_replay_tools:
+      task-stock: [get_sec_filings]
+    market_source: sina
+    source_interval: 1D
+    symbols: [AAPL.US, SPY.US]
+    variables:
+      market: US equities
+      goal: Compare AAPL.US with SPY.US on the assigned historical close. Assess relative strength and give a conditional research recommendation with risk triggers.
+    question: Compare AAPL.US with SPY.US on the assigned historical close. Assess relative strength and give a conditional research recommendation with risk triggers.
+    metrics:
+      aapl_close: {unit: USD, operation: value, facts: [AAPL.US.close], tolerance: "0.005"}
+      spy_close: {unit: USD, operation: value, facts: [SPY.US.close], tolerance: "0.005"}
+      aapl_vs_spy: {unit: pp, operation: relative_return, facts: [AAPL.US.close, AAPL.US.prior_close, SPY.US.close, SPY.US.prior_close], tolerance: "0.005"}
+  investment_committee:
+    preset: investment_committee
+    classic_replay_tools:
+      task-bull: [get_sec_filings, get_stock_news]
+      task-bear: [get_sec_filings, get_stock_news]
+    market_source: sina
+    source_interval: 1D
+    symbols: [AAPL.US]
+    variables: {target: AAPL.US, market: US equities}
+    question: Present the bull and bear case for AAPL.US on the assigned historical close. Give a committee decision, a review trigger and an explicit condition for reversing the decision.
+    metrics:
+      aapl_close: {unit: USD, operation: value, facts: [AAPL.US.close], tolerance: "0.005"}
+      aapl_return: {unit: "%", operation: return, facts: [AAPL.US.close, AAPL.US.prior_close], tolerance: "0.005"}
+  crypto_research:
+    preset: crypto_research_lab
+    classic_replay_tools: {}
+    market_source: okx
+    source_interval: 1H
+    symbols: [BTC-USDT, ETH-USDT]
+    variables: {target: BTC-USDT, timeframe: daily}
+    question: Compare OKX spot BTC-USDT with ETH-USDT on the assigned UTC close. Explain relative strength, risks and invalidation conditions.
+    metrics:
+      btc_close: {unit: USDT, operation: value, facts: [BTC-USDT.close], tolerance: "0.005"}
+      eth_close: {unit: USDT, operation: value, facts: [ETH-USDT.close], tolerance: "0.005"}
+      btc_vs_eth: {unit: pp, operation: relative_return, facts: [BTC-USDT.close, BTC-USDT.prior_close, ETH-USDT.close, ETH-USDT.prior_close], tolerance: "0.005"}
+pack:
+  benchmarks: {us_equity: SPY.US, crypto: BTC-USDT}
+  symbol_types:
+    AAPL.US: equity
+    SPY.US: benchmark_etf
+    BTC-USDT: crypto
+    ETH-USDT: crypto
+  requirements:
+    equity:
+      prices: [1D]
+      primary_filings:
+        "10-Q": {count: 4, items: ["1", "2"]}
+        "10-K": {count: 1, items: ["7", "8"]}
+    benchmark_etf:
+      prices: [1D]
+    crypto:
+      prices: [1D, 1H]
+  crypto_hour_days: 30
+  crypto_chunk_days: 37
+  news_exclusion: 本实验不提供新闻（无可证明的历史窗口）
+  us_equity:
+    excluded:
+      get_financial_statements: SEC tool merges later comparative values and has no as-of input.
+      get_fundamentals: Current snapshot without filing-level availability.
+      get_stock_profile: Current snapshot without historical versions.
+  crypto:
+    excluded:
+      funding_rate: No timestamped funding event history from the frozen OKX spot tools.
+      open_interest: No historical open interest tool for the frozen instruments.

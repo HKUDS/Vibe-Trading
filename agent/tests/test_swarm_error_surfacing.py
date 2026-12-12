@@ -29,7 +29,7 @@ import mcp_server
 import src.swarm.runtime as rt
 from src.swarm.models import SwarmAgentSpec, SwarmRun, SwarmTask, WorkerResult
 from src.swarm.store import SwarmStore
-from src.tools.swarm_tool import _format_result
+from src.tools.swarm_tool import RunDeskTool
 
 
 def _run(tmp_path: Path) -> SwarmRun:
@@ -79,11 +79,17 @@ def test_get_run_result_surfaces_error(tmp_path, auth_failure):
     assert "401" in (view["tasks"][0].get("error") or "")
 
 
-def test_in_process_tool_surfaces_error(tmp_path, auth_failure):
-    """The in-process run_swarm agent tool (_format_result) must expose it too."""
-    view = json.loads(_format_result(_run(tmp_path), "demo", {}))
-    assert "401" in json.dumps(view)
-    assert view.get("error") and "401" in view["error"]
+def test_in_process_tool_surfaces_launch_error(monkeypatch):
+    """A failure before the lead starts reaches the caller with its cause."""
+    def refuse(*args, **kwargs):
+        raise ValueError("Desk budget configuration is invalid")
+
+    monkeypatch.setattr("src.desk.lead.start_desk_run", refuse)
+    view = json.loads(RunDeskTool().execute(
+        prompt="Review NVDA.US with the investment committee",
+        variables={"target": "NVDA.US", "market": "US"},
+    ))
+    assert view == {"status": "error", "error": "Desk budget configuration is invalid"}
 
 
 def test_unset_model_runtime_error_surfaces(tmp_path, monkeypatch):

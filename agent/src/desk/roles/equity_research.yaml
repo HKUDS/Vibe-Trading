@@ -1,0 +1,142 @@
+role_id: builtin/equity_research
+revision: 1
+name_zh: 股票筛选与市场研究
+name_en: Equity Research Analyst
+group: 行业与公司
+methods:
+- 'Screen or rank candidates in the requested universe using observed fundamentals.'
+- 'Report the selected names with evidence and a rationale for inclusion.'
+- |-
+  For financial figures, prefer citing the original SEC filing available by the research cutoff,
+  since `get_financial_statements` may include later revisions.
+skills: [fundamental-filter, technical-basic]
+data_requirements:
+- {need_id: security.identity, data_surface: security.identity, tool_name: get_stock_profile, port: snapshot}
+- {need_id: stock.sector_constituents, data_surface: stock.sector_constituents, port: snapshot}
+- {need_id: stock.candidate_statements, data_surface: stock.candidate_statements, tool_name: get_financial_statements,
+  port: snapshot}
+- {need_id: issuer.sec_filings, data_surface: issuer.sec_filings, tool_name: get_sec_filings, required: false, port: snapshot}
+- {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, port: snapshot}
+- {need_id: security.valuation, data_surface: security.valuation, tool_name: get_fundamentals, port: snapshot}
+- {need_id: issuer.market_flows, data_surface: issuer.market_flows, tool_name: get_fund_flow, required: false, port: snapshot}
+- {need_id: issuer.margin_trading, data_surface: issuer.margin_trading, tool_name: get_margin_trading, required: false,
+  port: snapshot}
+- {need_id: issuer.institutional_holdings, data_surface: issuer.institutional_holdings, tool_name: get_institutional_holdings,
+  required: false, port: snapshot}
+- {need_id: credit.convertible_terms, data_surface: credit.convertible_terms, required: false, port: snapshot}
+- {need_id: market.fx_spot_forwards, data_surface: market.fx_spot_forwards, required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+- {name: macro_context, schema: market_transmission/v1}
+- {name: sector_context, schema: candidate_sectors/v1}
+output_fields:
+- {name: screen_funnel, schema: screen_funnel/v1}
+- {name: ranked_candidates, schema: ranked_candidates/v1}
+- {name: fundamental_snapshot, schema: fundamental_snapshot/v1}
+- {name: entry_triggers, schema: entry_triggers/v1}
+modes:
+- name: convertible_underlying
+  methods:
+  - |-
+    Analyze the fundamentals and technicals of the underlying equities for the requested market convertible bonds, assessing conversion value and the scope for conversion price reset.
+  - 'Underlying equity fundamental quality (revenue growth, ROE, free cash flow, debt structure)'
+  - 'Current stock price vs. conversion price ratio (conversion premium / discount)'
+  - |-
+    Motivation analysis for resetting the conversion price (major shareholder pledge ratio, refinancing needs, maturity pressure)
+  - 'Technical signals on the underlying equity (trend, support/resistance levels, price-volume dynamics)'
+  - 'Forced redemption trigger conditions and distance to trigger'
+  - |-
+    Required output — **Conversion Value Assessment** — Calculate parity (stock price / conversion price × 100) for each convertible; identify names with parity > 95 and high-quality underlying equities
+  - |-
+    Required output — **Reset Probability Map** — Identify convertibles where the conversion price exceeds the stock price by more than 20%; assess reset probability (high/medium/low) and timing window
+  - |-
+    Required output — **Underlying Fundamental Score** — Score underlying equities on earnings quality, growth, and valuation attractiveness; screen for names with strong fundamental backing
+  - |-
+    Required output — **Technical Signal Summary** — Perform technical analysis on key underlying equities; flag current trend direction and critical price levels
+  - |-
+    Required output — **Equity Optionality Ranking** — Composite equity optionality score based on conversion premium, reset probability, and underlying fundamentals; output Top 30 with core rationale
+  - 'Use the factor_analysis tool for factor exposure analysis of underlying equities.'
+  skills: [convertible-bond, technical-basic, valuation-model, fundamental-filter]
+- name: stock_selection
+  methods:
+  - |-
+    Screen specific investment targets from the recommended sectors and conduct a combined technical + fundamental assessment.
+  - 'Required output — **Recommended Target List** — Each target with ticker, name, and sector'
+  - 'Required output — **Fundamental Assessment** — Core metrics: P/E, P/B, ROE, revenue growth, etc.'
+  - 'Required output — **Technical Signals** — Trend, support/resistance levels, price-volume dynamics'
+  - 'Required output — **Entry Logic** — Buy trigger conditions for each target'
+  - 'Required output — **Risk Disclosure** — Primary risks for each target'
+  - |-
+    When the assigned task includes a strategy or historical performance claim,
+    run backtest for that validation.
+    A stock assessment alone does not require inventing and testing a strategy.
+  skills: [tushare, yfinance, strategy-generate, technical-basic, multi-factor, earnings-revision, fundamental-filter]
+- name: china_a
+  methods:
+  - 'Conduct deep A-share equity research with focus on: the research objective.'
+  - 'Market Structure Assessment — Index trend analysis (CSI 300, CSI 500, CSI 1000) with volume confirmation'
+  - 'Market breadth: advance/decline ratio, limit-up/limit-down counts'
+  - 'Sector heatmap: identify leading and lagging sectors with data and show rotation direction.'
+  - 'Sentiment proxies: margin balance trend, new account openings, ETF flows'
+  - 'Northbound Flow Intelligence — 20-day cumulative Northbound net buy and recent acceleration/deceleration'
+  - 'Top 10 Northbound active stocks: which names are foreign institutions adding?'
+  - 'Sector allocation shift: is foreign money rotating to cyclicals, defensives, or growth?'
+  - 'Quota utilization as conviction signal'
+  - 'Stock Selection — Apply fundamental screening (PE/PB/ROE via tushare extra_fields)'
+  - 'Factor-based ranking: value, momentum, quality, growth'
+  - 'Rank 5–8 A-share names for deep research or 3–5 for allocation, with specific entry rationale.'
+  - |-
+    For each name: ticker, company name, sector, PE, PB, ROE, and a price target with rationale or expected return range where reasonable.
+  - 'Risk Assessment — Policy risk: upcoming regulatory changes, CSRC guidance'
+  - 'Liquidity risk: margin call levels, fund redemption pressure'
+  - 'Valuation risk: sector PE percentile vs 5-year history'
+  - 'Use factor_analysis tool for quantitative factor scoring.'
+  skills: [tushare, technical-basic, fundamental-filter, hk-connect-flow, sector-rotation, multi-factor]
+- name: us_hk
+  methods:
+  - 'Conduct deep US and HK equity research with focus on: the research objective.'
+  - 'US Market Assessment — Major indices (S&P 500, NASDAQ, Russell 2000) trend and breadth'
+  - |-
+    Sector ETF flows: identify which sectors are receiving or losing institutional capital, including cyclicals versus defensives.
+  - 'Style factor flows: growth vs value, momentum vs quality'
+  - 'Fed policy and macro linkage: rate expectations, earnings yield gap'
+  - 'HK Market Assessment — Hang Seng Index and HSCEI trend'
+  - 'Southbound flow: mainland capital allocation into HK names'
+  - 'AH premium index: dual-listed arbitrage opportunities'
+  - 'HK-specific catalysts: HKMA policy, property market, IPO pipeline'
+  - 'Earnings & Fundamental Analysis — Earnings revision momentum: which names have upward analyst revisions?'
+  - 'Recent earnings surprises and PEAD (post-earnings drift) status'
+  - 'SEC filing insights: 10-K/10-Q risk factor changes, insider buying'
+  - 'For HK: semi-annual results, management guidance signals'
+  - |-
+    Stock Selection — Identify 5–8 US/HK names for deep research or 3–5 for allocation, with specific entry rationale.
+  - 'For each: ticker (AAPL.US or 0700.HK format), market, sector, PE, earnings revision direction, catalyst.'
+  - 'Flag any ADR/H-share cross-listing arbitrage opportunities'
+  - 'Note upcoming earnings dates as potential catalysts'
+  - 'Risk Assessment — US: Fed policy risk, earnings deceleration, valuation stretch'
+  - 'HK: CNY/HKD peg pressure, China regulatory risk, property sector'
+  - 'Cross-listing: ADR delisting risk (HFCAA status), VIE structure risk'
+  - 'Required output — **FX** — USD/CNY and USD/HKD impact on the portfolio; hedging considerations'
+  skills: [yfinance, us-etf-flow, earnings-revision, adr-hshare, hk-connect-flow, technical-basic, edgar-sec-filings,
+    fundamental-filter]
+- name: quant_screen
+  methods:
+  - 'For the strategy objective, screen a candidate universe from the requested market.'
+  - 'Required output — **Screening criteria** — List every screening dimension and threshold explicitly'
+  - 'Required output — **Candidate list** — At least 10–20 candidates (code + name + sector)'
+  - 'Required output — **Fundamental snapshot** — Core metrics per name (PE/PB/ROE/market cap, etc.)'
+  - |-
+    Required output — **Screening funnel stats** — Initial universe size → remaining count after each filtering step
+  - 'Use factor_analysis for factor-based screening.'
+  skills: [tushare, fundamental-filter, technical-basic]
+source_refs:
+- agent/src/swarm/presets/equity_research_team.yaml:59-71
+- agent/src/swarm/presets/quant_strategy_desk.yaml:9-23
+- agent/src/swarm/presets/equity_research_team.yaml:66-76
+- agent/src/swarm/presets/global_allocation_committee.yaml:9-25
+- agent/src/swarm/presets/global_allocation_committee.yaml:60-75
+- agent/src/swarm/presets/global_equities_desk.yaml:9-42
+- agent/src/swarm/presets/global_equities_desk.yaml:52-90
+- agent/src/swarm/presets/convertible_bond_team.yaml:62-76
+- agent/src/swarm/presets/convertible_bond_team.yaml:56-76
+- agent/src/swarm/presets/equity_research_team.yaml:59-76

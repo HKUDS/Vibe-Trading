@@ -45,6 +45,34 @@ class TestSlashRouter:
         cmd = find_exact("q")
         assert cmd is not None and cmd.name == "quit"
 
+    def test_desk_alias_resolves_to_the_swarm_command(self) -> None:
+        from cli.commands.slash_router import find_exact, match_commands
+
+        swarm = find_exact("/swarm")
+        assert swarm is not None
+        assert find_exact("/desk") is swarm
+        assert match_commands("/desk")[0] is swarm
+
+    def test_help_advertises_desk_alias(self, capsys: pytest.CaptureFixture[str]) -> None:
+        from cli.commands import help as help_cmd
+
+        assert help_cmd.run() == 0
+        desk_row = next(line for line in capsys.readouterr().out.splitlines() if "/swarm" in line)
+        assert "Desk presets" in desk_row
+        assert "/desk" in desk_row
+
+    @pytest.mark.parametrize("name", ["/swarm", "/desk"])
+    def test_dispatch_inspects_the_bundled_preset(
+        self, name: str, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from cli.main import InteractiveContext, _dispatch_slash
+
+        assert _dispatch_slash(f"{name} inspect investment_committee", InteractiveContext()) == 0
+        output = capsys.readouterr().out
+        assert "investment_committee" in output
+        assert "Desk Playbook" in output
+        assert "Variables: target, market" in output
+
     def test_find_exact_unknown_returns_none(self) -> None:
         from cli.commands.slash_router import find_exact
 

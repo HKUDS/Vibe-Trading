@@ -1,0 +1,94 @@
+definition_id: builtin/investment_committee
+revision: 1
+schema_version: 1
+variables:
+  - {name: target, value_type: instrument, required: true}
+  - {name: market, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 100}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: bull_bear_debate
+    kind: debate
+    role_ref: {role_id: builtin/bull_bear_debate, revision: 1}
+    position: {x: 260, y: 100}
+    parameters:
+      rounds: 2
+      seats:
+        - side: bull
+          mode: bull
+          lenses: [{ref: buffett-quality-franchise}]
+        - side: bear
+          mode: bear
+          lenses: [{ref: munger-inversion}]
+  - node_id: independent_review
+    kind: review
+    role_ref: {role_id: builtin/independent_review, revision: 1}
+    mode: committee_risk
+    position: {x: 520, y: 100}
+  - node_id: chair_decision
+    kind: chair
+    role_ref: {role_id: builtin/chair_decision, revision: 1}
+    mode: investment
+    position: {x: 780, y: 100}
+  - node_id: report
+    kind: report
+    mode: deliver_decision
+    position: {x: 1040, y: 100}
+    inputs:
+      - {name: main_result, schema: decision/v1}
+      - {name: remaining_issues, schema: open_issues/v1}
+      - {name: review_triggers, schema: review_triggers/v1}
+      - {name: debate_record, schema: rebuttals/v1}
+      - {name: risk_findings, schema: audit_findings/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: bull_bear_debate}
+  - {source: bull_bear_debate, target: independent_review}
+  - {source: independent_review, target: chair_decision}
+  - {source: chair_decision, target: report}
+  - source: collect
+    target: bull_bear_debate
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: independent_review
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: chair_decision
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: bull_bear_debate
+    target: independent_review
+    binding: {output_port: blind_openings, input_port: openings}
+  - source: bull_bear_debate
+    target: independent_review
+    binding: {output_port: unresolved_issues, input_port: issues}
+  - source: bull_bear_debate
+    target: independent_review
+    binding: {output_port: rebuttals, input_port: rebuttals, required: false}
+  - source: bull_bear_debate
+    target: chair_decision
+    binding: {output_port: unresolved_issues, input_port: issues}
+  - source: independent_review
+    target: chair_decision
+    binding: {output_port: audit_findings, input_port: risk_findings}
+  - source: independent_review
+    target: chair_decision
+    binding: {output_port: review_verdict, input_port: risk_verdict}
+  - source: chair_decision
+    target: report
+    binding: {output_port: decision, input_port: main_result}
+  - source: chair_decision
+    target: report
+    binding: {output_port: open_issues, input_port: remaining_issues}
+  - source: chair_decision
+    target: report
+    binding: {output_port: review_triggers, input_port: review_triggers}
+  - source: bull_bear_debate
+    target: report
+    binding: {output_port: rebuttals, input_port: debate_record, required: false}
+  - source: independent_review
+    target: report
+    binding: {output_port: audit_findings, input_port: risk_findings, required: false}

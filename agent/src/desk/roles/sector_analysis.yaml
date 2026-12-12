@@ -1,0 +1,77 @@
+role_id: builtin/sector_analysis
+revision: 1
+name_zh: 行业与景气
+name_en: Sector Analyst
+group: 行业与公司
+methods:
+- |-
+  Rank promising sectors using evidence on industry prosperity, growth drivers, and industry-chain transmission.
+- 'Explain the ranking and identify the sectors that present actionable opportunities.'
+skills: [sector-rotation, fundamental-filter]
+data_requirements:
+- {need_id: sector.classification, data_surface: sector.classification, port: snapshot}
+- {need_id: sector.fundamentals, data_surface: sector.fundamentals, port: snapshot}
+- {need_id: sector.benchmark_history, data_surface: sector.benchmark_history, tool_name: get_market_data, port: snapshot}
+- {need_id: sector.etf_flows, data_surface: sector.etf_flows, required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+- {name: macro_context, schema: market_transmission/v1}
+output_fields:
+- {name: sector_ranking, schema: sector_ranking/v1}
+- {name: value_chain, schema: value_chain/v1}
+- {name: growth_drivers, schema: growth_drivers/v1}
+- {name: candidate_sectors, schema: candidate_sectors/v1}
+modes:
+- name: opportunity
+  methods:
+  - 'Based on the macroeconomic analysis, identify the most promising sectors in the requested market.'
+  - 'Required output — **Sector Prosperity Ranking** — Top 5 sectors with scoring rationale'
+  - 'Required output — **Core Growth Drivers** — The growth logic for each recommended sector'
+  - |-
+    Required output — **Industry Chain Analysis** — Degree of benefit across upstream, midstream, and downstream
+  - 'Required output — **Competitive Landscape** — Concentration, entry barriers, leading companies'
+  - |-
+    Required output — **Recommended Sectors and Rationale** — Explicitly recommend 2–3 sectors with suggested allocation weights
+  - 'Use the factor_analysis tool for factor-based analysis to support judgments.'
+  skills: [tushare, yfinance, fundamental-filter, multi-factor, us-etf-flow, sector-rotation]
+  output_fields:
+  - {name: sector_ranking, schema: sector_ranking/v1}
+  - {name: value_chain, schema: value_chain/v1}
+  - {name: growth_drivers, schema: growth_drivers/v1}
+  - {name: candidate_sectors, schema: candidate_sectors/v1}
+- name: prosperity
+  methods:
+  - 'Rank major industries in the requested market by current prosperity. Focus: the research objective.'
+  - 'Earnings prosperity — Revenue growth: last 3 quarters y/y trend'
+  - 'Net profit: adjusted earnings growth'
+  - 'Gross margin: pricing power vs cost pressure'
+  - 'ROE decomposition: margin, turnover, leverage'
+  - 'Guidance / flash: beat/meet/miss mix'
+  - 'High-frequency prosperity — factor_analysis for multi-factor prosperity scores'
+  - 'Manufacturing: sub-PMI, utilization'
+  - 'Consumer: retail sub-indices, mobility, online sales'
+  - 'Tech: semi shipments, servers, smartphone sales'
+  - 'Financials: credit, premium growth, margin trading'
+  - 'Energy/chemical: crack/spreads, inventory days'
+  - 'Property/build: 30-city sales, steel/cement prices'
+  - 'Analyst revisions — Consensus EPS direction; FY1/FY2 revision speed and size'
+  - 'Dispersion across analysts'
+  - 'Historical beat propensity by sector'
+  - 'Valuation vs prosperity — PE/PB percentile vs prosperity score'
+  - '“High prosperity + cheap” vs “low prosperity + dear” matrix'
+  - 'PEG reasonableness'
+  - 'Required output — **Prosperity rank table** — all sectors with 0–100 score and sub-scores'
+  - 'Required output — **Top 3 improving** — data evidence and sustainability'
+  - 'Required output — **Bottom 3 deteriorating** — causes; priced in?'
+  - 'Required output — **HF highlights** — biggest surprises last month and implication'
+  - 'Required output — **Revision direction** — collective FY1/FY2 skew by sector'
+  - 'Required output — **Prosperity × valuation matrix** — “best pocket” high prosperity + cheap'
+  - |-
+    Required output — **the research objective deep dive** — prosperity read on the research objective sectors
+  - 'Must output a quantitative score table.'
+  skills: [sector-rotation, fundamental-filter, multi-factor]
+source_refs:
+- agent/src/swarm/presets/equity_research_team.yaml:34-49
+- agent/src/swarm/presets/sector_rotation_team.yaml:70-107
+- agent/src/swarm/presets/equity_research_team.yaml:42-49
+- agent/src/swarm/presets/sector_rotation_team.yaml:63-107

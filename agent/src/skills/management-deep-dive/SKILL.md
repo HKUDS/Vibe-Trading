@@ -35,7 +35,7 @@ Use `web_search` / `get_stock_profile` / `get_sec_filings`:
 
 **Distinguish "who decides" from "whose name is on the title"** — some founders remain the soul even after stepping down.
 
-Then gather four data categories (sequentially via `web_search` + `get_stock_news` + `get_financial_statements` + `get_sec_filings`, or `run_swarm`): ① CEO public statements and prediction record; ② capital-allocation decisions (M&A / buybacks / dividends / new business); ③ governance and compensation; ④ side validation (employee / customer / industry reputation).
+Then gather four data categories (sequentially via `web_search` + `get_stock_news` + `get_financial_statements` + `get_sec_filings`, or through Desk (formerly Swarm) via `run_swarm`): ① CEO public statements and prediction record; ② capital-allocation decisions (M&A / buybacks / dividends / new business); ③ governance and compensation; ④ side validation (employee / customer / industry reputation).
 
 ## Step 2: CEO Circle of Competence
 

@@ -1,0 +1,116 @@
+role_id: builtin/crypto_derivatives
+revision: 1
+name_zh: 加密衍生品与情绪
+name_en: Crypto Derivatives Analyst
+group: 加密
+methods:
+- |-
+  Compare perpetual funding and open interest with recent and historical readings to identify leverage, crowded positioning, and reversal or liquidation risk.
+- |-
+  Distinguish ordinary readings from persistent or extreme positioning and explain the directional implications.
+skills: [crypto-derivatives, okx-market, liquidation-heatmap]
+data_requirements:
+- {need_id: crypto.funding_oi, data_surface: crypto.funding_oi, port: snapshot}
+- {need_id: crypto.derivatives_basis, data_surface: crypto.derivatives_basis, port: snapshot}
+- {need_id: crypto.liquidations, data_surface: crypto.liquidations, port: snapshot}
+- {need_id: crypto.options_published_metrics, data_surface: crypto.options_published_metrics, required: false, port: snapshot}
+- {need_id: sentiment.social_history, data_surface: sentiment.social_history, required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: funding_curve, schema: funding_curve/v1}
+- {name: basis_carry, schema: basis_carry/v1}
+- {name: positioning, schema: positioning/v1}
+- {name: options_sentiment, schema: options_sentiment/v1}
+- {name: extremes, schema: extremes/v1}
+modes:
+- name: sentiment
+  methods:
+  - |-
+    Conduct multi-dimensional market sentiment analysis on the requested target, providing sentiment-based timing evidence for the requested timeframe.
+  - |-
+    Derivatives Market Structure — **Funding Rate**: Persistent sentiment indicator for perpetual contracts
+      - Sustained high positive funding (>0.1%/8h): overcrowded longs, local top risk
+      - Sustained negative funding (<-0.05%/8h): overcrowded shorts, mean-reversion opportunity
+      - Funding rate divergence from price: stronger reversal signal
+  - |-
+    **Open Interest (OI)**:
+      - OI rapidly increasing + price rising: new capital chasing highs, momentum strong but risk rising
+      - OI rapidly decreasing + price falling: long liquidations / deleveraging; may form a stage bottom
+      - OI increasing + price not rising: shorts building, bearish signal
+  - |-
+    **Long/Short Ratio**:
+      - Retail long/short ratio: contrarian indicator — extreme retail bullishness often marks a top
+  - |-
+    Options Market Sentiment — RETRIEVED ONLY, NEVER ESTIMATED — For crypto options sentiment, use published figures retrieved with `read_url`.
+    The Yahoo-backed options chain covers US-listed equities only and cannot
+    supply crypto PCR, risk reversal, or IV percentile.
+    Retrieve a published figure
+    (e.g. a CoinGlass or Deribit metrics page) and quote it with its source URL
+    and retrieval timestamp. Interpretation thresholds, for a figure you
+    actually retrieved:
+  - '**Put/Call Ratio (PCR)**: >0.7 protective buying dominant; <0.4 excessive optimism'
+  - '**25-Delta Risk Reversal**: positive = paying up for upside; negative = steep put skew, downside fear'
+  - '**IV Percentile**: extremely low IV often precedes a large move'
+  - |-
+    If the retrieval fails or you did not run it, write "options sentiment
+    unavailable — no crypto options source" and score the composite sentiment
+    index without this component, saying which component is missing. Do not
+    infer a PCR or a risk reversal from funding rates, price action, or memory.
+  - |-
+    Social Media and News Sentiment — **Twitter/X Sentiment Index**: Sentiment direction of crypto-related tweets (positive / negative / neutral share)
+  - |-
+    **Google Trends**: Search volume trend ("Bitcoin" search volume vs. price historical relationship)
+      - Extremely high search volume: retail FOMO, likely near a top
+      - Extremely low search volume: public disinterest, possibly near a bottom
+  - '**Media Coverage Sentiment**: Positive/negative article ratio from mainstream financial media'
+  - |-
+    Fear & Greed Index and Whale Movements — **Fear & Greed Index (0–100)**:
+      - < 20 (Extreme Fear): historically a buy zone (contrarian indicator)
+      - > 80 (Extreme Greed): historically a sell zone (contrarian indicator)
+  - '**Whale Large Transfers**: On-chain large transfers (>1000 BTC) to exchanges — abnormal signals'
+  - '**Stablecoin Flows**: Large USDT minting by Tether/Circle implies fresh capital waiting to buy'
+  - |-
+    Use the read_url tool to access real-time sentiment data from CoinGlass, CoinGecko Fear & Greed, and similar sources.
+  - |-
+    Required output — **Composite Sentiment Index** — Custom composite sentiment score (0 = extreme fear, 100 = extreme greed), with sub-component contributions
+  - |-
+    Required output — **Funding Rate and OI Analysis** — Current funding rate level and trend, OI directional change, bull/bear force balance assessment
+  - |-
+    Required output — **Options Market Sentiment Signal** — PCR value, risk reversal status, options market directional implied view, each with the source URL and retrieval time it came from; state "unavailable — no crypto options source" if nothing was retrieved
+  - |-
+    Required output — **Fear & Greed Index vs. Historical Comparison** — Current index value, historical zone positioning, price performance statistics following similar past sentiment readings
+  - |-
+    Required output — **Extreme Sentiment Warning** — Whether extreme greed or extreme fear signals are present; historical average returns following similar signals
+  - |-
+    Required output — **Sentiment Directional Signal** — Provide the requested timeframe timing guidance from a sentiment perspective; explicitly state whether the view is "momentum-following" or "contrarian"
+  skills: [sentiment-analysis, okx-market, crypto-derivatives, liquidation-heatmap]
+- name: carry
+  methods:
+  - |-
+    Analyze the current funding rate and basis environment for the requested target within the requested timeframe.
+  - 'Funding Rate Regime — Current 8h funding rate on OKX, Binance, and Bybit'
+  - '7-day average and trend (rising / stable / declining)'
+  - |-
+    Annualized funding rate and regime classification (overheated / bullish carry / neutral / bearish / oversold)
+  - 'Funding rate divergence from price action (key reversal signal)'
+  - 'Basis Structure — Spot vs perpetual premium/discount'
+  - 'Quarterly futures annualized basis (if available)'
+  - 'Basis term structure: contango / flat / backwardation'
+  - 'Basis changes over 7d and 30d'
+  - 'Carry Trade Opportunity — Best cash-carry setup: which exchange, expected annualized yield'
+  - 'Cross-exchange funding arbitrage spreads'
+  - 'Risk: funding flip probability, liquidation buffer required'
+  - 'Positioning Signal — Open interest level and 24h change'
+  - 'OI × Funding rate matrix signal (leveraged build-up / liquidation / quiet)'
+  - 'Long/short ratio (retail contrarian indicator)'
+  skills: [crypto-derivatives, okx-market, liquidation-heatmap]
+  requires_compute: true
+source_refs:
+- agent/src/swarm/presets/crypto_trading_desk.yaml:16-40
+- agent/src/swarm/presets/crypto_research_lab.yaml:130-147
+- agent/src/swarm/presets/crypto_trading_desk.yaml:22-40
+- agent/src/swarm/presets/crypto_research_lab.yaml:145-160
+- agent/src/swarm/presets/crypto_research_lab.yaml:160-183
+- agent/src/swarm/presets/crypto_research_lab.yaml:123-183
+- agent/src/swarm/presets/crypto_trading_desk.yaml:9-40

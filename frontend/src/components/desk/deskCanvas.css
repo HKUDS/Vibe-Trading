@@ -1,0 +1,83 @@
+.desk-canvas {
+  min-inline-size: 0;
+  overflow: auto;
+}
+
+.desk-stage {
+  display: flex;
+  align-items: stretch;
+  inline-size: max-content;
+  min-inline-size: 100%;
+  padding: 1rem;
+}
+
+.desk-stage-column {
+  display: flex;
+  flex: 1 0 9rem;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-inline-size: 9rem;
+  max-inline-size: 12rem;
+  padding: 0.625rem;
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.5rem;
+  background: hsl(var(--background) / 0.65);
+}
+
+.desk-stage-endpoint {
+  flex: 0 0 6.25rem;
+  min-inline-size: 0;
+  padding: 2rem 0 0;
+  background: none;
+  border-color: transparent;
+}
+
+.desk-stage-connector {
+  display: flex;
+  flex: 0 0 1.5rem;
+  align-items: flex-start;
+  justify-content: center;
+  padding-block-start: 2.875rem;
+  color: hsl(var(--muted-foreground));
+}
+
+.desk-stage-column[data-drop-active="true"],
+.desk-stage-connector[data-drop-active="true"] {
+  outline: 2px dashed hsl(var(--primary));
+  outline-offset: -2px;
+  background: hsl(var(--accent));
+}
+
+.desk-step {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0.25rem;
+  inline-size: 100%;
+  min-block-size: 3rem;
+  padding: 0.5rem 0.625rem;
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.375rem;
+  background: hsl(var(--card));
+  color: hsl(var(--foreground));
+  text-align: start;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.desk-step[draggable="true"] {
+  cursor: grab;
+}
+
+.desk-step[aria-pressed="true"],
+.desk-step:hover {
+  border-color: hsl(var(--primary));
+  background: hsl(var(--accent));
+}
+
+.desk-step:focus-visible {
+  outline: 2px solid hsl(var(--primary));
+  outline-offset: 2px;
+}

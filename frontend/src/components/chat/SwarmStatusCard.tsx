@@ -1,11 +1,16 @@
 import { useTranslation } from "react-i18next";
 import { memo, useEffect, useState } from "react";
+import { Link } from "react-router";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "@/lib/api";
 import { buildSwarmStatusFromRunDetail, mergeSwarmRunUsage } from "@/lib/swarmStatus";
 import { Clock, Users } from "lucide-react";
 import { SwarmDashboard } from "@/components/chat/SwarmDashboard";
+import { deskDefinitionIdClass, deskTemplateCopy } from "@/components/desk/ui";
+import { deskDisplayName } from "@/components/desk/labels";
+import { deskDefinitionRef, useDeskDisplayName } from "@/components/desk/useDeskDisplayNames";
+import { DeskMarkdown } from "@/components/desk/DeskMarkdown";
 import { abbreviateNum } from "@/lib/formatters";
 import {
   localizePreset,
@@ -224,6 +229,12 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
   };
   const { t: typedT } = useTranslation();
   const t = typedT as unknown as ManifestTranslation;
+  const definitionId = status.definition_id ?? status.preset;
+  const template = status.kind === "desk" ? deskTemplateCopy(definitionId, typedT) : undefined;
+  const currentName = useDeskDisplayName(
+    status.kind === "desk" && status.revision === undefined && !status.definitionLoading ? definitionId : undefined,
+  );
+  const displayName = status.kind === "desk" ? deskDisplayName(status) ?? currentName : undefined;
   const done = status.agents.filter((agent) =>
     ["done", "failed", "blocked", "cancelled"].includes(agent.status),
   ).length;
@@ -239,8 +250,8 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
       <div className="min-w-0 flex-1 rounded-lg border bg-background p-3 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
-            <span className="truncate text-sm font-semibold text-foreground">
-              {localizePreset(status.preset, t)}
+            <span className={`${displayName ? "min-w-0 break-words" : "truncate"} text-sm font-semibold text-foreground`}>
+              {displayName ? <bdi>{displayName}</bdi> : template?.title ?? localizePreset(definitionId, t)}
             </span>
             <span
               className={[
@@ -269,6 +280,16 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
           )}
         </div>
 
+        {displayName && <bdi className={deskDefinitionIdClass}>{deskDefinitionRef(definitionId)}</bdi>}
+        {status.kind === "desk" && <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          <span className="rounded bg-primary/10 px-1.5 py-0.5 font-medium text-primary">
+            {typedT(status.preview ? "desk.previewRun" : "desk.title")}
+          </span>
+          <Link to={`/desk/runs/${encodeURIComponent(status.runId)}`} className="text-primary underline underline-offset-4">
+            {typedT("desk.viewRun")}
+          </Link>
+        </div>}
+
         {(status.totalLayers > 0 || isActive) && (
           <div className="mt-3">
             <LayerStepper status={status} t={t} />
@@ -281,11 +302,13 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
           <details className="mt-3" open={status.reportIsPartial}>
             <summary className="cursor-pointer text-sm font-medium">{t(status.reportIsPartial ? "swarmStatus.partialResults" : "swarmStatus.report")}</summary>
             <div className="prose prose-sm dark:prose-invert mt-2 max-w-none overflow-x-auto">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>{status.finalReport}</ReactMarkdown>
+              {status.kind === "desk"
+                ? <DeskMarkdown>{status.finalReport}</DeskMarkdown>
+                : <ReactMarkdown remarkPlugins={[remarkGfm]}>{status.finalReport}</ReactMarkdown>}
             </div>
           </details>
         )}
-        {["failed", "cancelled"].includes(status.status) && (
+        {status.kind !== "desk" && ["failed", "cancelled"].includes(status.status) && (
           <button type="button" className="mt-3 rounded border px-3 py-1 text-xs" disabled={resuming} onClick={() => void resume()}>
             {t("swarmStatus.continueWork")}
           </button>

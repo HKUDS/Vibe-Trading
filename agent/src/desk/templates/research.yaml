@@ -1,0 +1,39 @@
+definition_id: builtin/research
+revision: 1
+schema_version: 1
+variables:
+  - {name: data_request, value_type: string, required: true}
+  - {name: analysis_request, value_type: string, required: true}
+  - {name: report_request, value_type: string, required: true}
+nodes:
+  - node_id: data
+    kind: collect
+    position: {x: 0, y: 60}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: analyst
+    kind: role
+    role_ref: {role_id: builtin/statistical_research, revision: 1}
+    mode: requested_calculation
+    position: {x: 260, y: 60}
+  - node_id: editor
+    kind: report
+    mode: research
+    position: {x: 520, y: 60}
+    inputs:
+      - {name: results, schema: metrics_json/v1}
+      - {name: compute_script, schema: compute_script/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: data, target: analyst}
+  - {source: analyst, target: editor}
+  - source: data
+    target: analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: analyst
+    target: editor
+    binding: {output_port: metrics_json, input_port: results}
+  - source: analyst
+    target: editor
+    binding: {output_port: compute_script, input_port: compute_script}

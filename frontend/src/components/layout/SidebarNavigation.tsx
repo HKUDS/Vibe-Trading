@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Menu, X } from "lucide-react";
+import { Menu, Workflow, X } from "lucide-react";
 import { Link, useLocation } from "react-router";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
@@ -41,12 +41,13 @@ export function SidebarNavigation({ collapsed }: { collapsed: boolean }) {
     <section key={id} aria-label={t(`navigation.groups.${id}`)} className={cn(id !== "research" && "border-t border-border/60 pt-2")}>
       {!compact && <p className={cn("mb-1 px-3 text-[10px] font-medium text-muted-foreground/70", !drawer && "max-md:hidden")}>{t(`navigation.groups.${id}`)}</p>}
       <div className="space-y-0.5">
-        {items.map(({ id: itemId, to, icon: Icon }) => {
-          const label = t(`layout.${itemId}`);
+        {(id === "research" ? [items[0], { id: "desk", to: "/desk", icon: Workflow } as const, ...items.slice(1)] : items)
+          .map(({ id: itemId, to, icon: Icon }) => {
+          const label = itemId === "desk" ? t("desk.title") : t(`layout.${itemId}`);
           const active = isNavigationActive(to, pathname);
           return (
             <Link key={to} to={to} aria-label={label} aria-current={active ? "page" : undefined}
-              title={`${label} — ${t(`navigation.descriptions.${itemId}`)}`}
+              title={`${label} — ${itemId === "desk" ? t("desk.description") : t(`navigation.descriptions.${itemId}`)}`}
               onClick={() => setMenuOpen(false)}
               className={cn("flex items-center rounded-md text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                 compact ? "justify-center px-2 py-1.5" : "gap-3 px-3 py-1.5",

@@ -10,6 +10,9 @@ import type {
   VolatilitySurfaceResponse,
 } from "@/lib/options";
 import type { SurfaceDiagnosticsRequest, SurfaceDiagnosticsResponse } from "@/lib/surfaceDiagnostics";
+import type {
+  DeskCatalog, DeskDebate, DeskDefinition, DeskEvidence, DeskPlan, DeskRoleLibrary, DeskRunSummary,
+} from "@/components/desk/types";
 
 const BASE = "";
 const configuredTimeout = Number(import.meta.env.VITE_API_TIMEOUT_MS);
@@ -1013,16 +1016,68 @@ export const api = {
     return url;
   },
 
+  // Desk API
+  desk: {
+    catalog: () => request<DeskCatalog>("/api/desk/catalog"),
+    roles: () => request<DeskRoleLibrary>("/api/desk/roles"),
+    definition: (id: string, signal?: AbortSignal) =>
+      request<DeskDefinition>(`/api/desk/definitions/${encodeURIComponent(id)}`, { signal }),
+    copy: (source: string, id: string) =>
+      request<DeskDefinition>(`/api/desk/definitions/copy?${new URLSearchParams({ source_id: source, definition_id: id })}`, {
+        method: "POST",
+      }),
+    save: (document: DeskDefinition) =>
+      request<DeskDefinition>(`/api/desk/definitions/${encodeURIComponent(document.definition_id)}`, {
+        method: "PUT", body: JSON.stringify(document),
+      }),
+    remove: (id: string, revision: number) =>
+      request<void>(`/api/desk/definitions/${encodeURIComponent(id)}?revision=${revision}`, { method: "DELETE" }),
+    validate: (document: DeskDefinition, signal: AbortSignal) =>
+      request<{ valid: boolean }>("/api/desk/validate", { method: "POST", body: JSON.stringify(document), signal }),
+    plan: (id: string, asOf?: string) => {
+      const params = new URLSearchParams({ definition_id: id });
+      if (asOf) params.set("as_of", asOf);
+      return request<DeskPlan>(`/api/desk/plan?${params}`);
+    },
+    launch: (body: { definition_id: string; revision: number; as_of?: string; language?: string; user_vars: Record<string, string> }) =>
+      request<{ id: string; status: string }>("/api/desk/runs", {
+        method: "POST", body: JSON.stringify(body),
+      }),
+    runs: (sessionId?: string) => request<DeskRunSummary[]>(
+      `/api/desk/runs${sessionId ? `?${new URLSearchParams({ session_id: sessionId })}` : ""}`,
+    ),
+    evidence: (id: string, nodeId?: string, snapshotId?: string) => {
+      const params = new URLSearchParams();
+      if (nodeId) params.set("node_id", nodeId);
+      if (snapshotId) params.set("snapshot_id", snapshotId);
+      return request<DeskEvidence>(`/api/desk/runs/${encodeURIComponent(id)}/evidence?${params}`);
+    },
+    debates: (id: string) => request<DeskDebate[]>(`/api/desk/runs/${encodeURIComponent(id)}/debates`),
+    download: async (id: string) => {
+      const blob = await performRequest(`/api/desk/runs/${encodeURIComponent(id)}/report`, { headers: authHeaders() },
+        (response) => response.blob());
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "report.md";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    },
+  },
+
   // Swarm API
   listSwarmPresets: () => request<SwarmPreset[]>("/swarm/presets"),
   createSwarmRun: (preset_name: string, user_vars: Record<string, string>) =>
     request<{ id: string; status: string }>("/swarm/runs", {
       method: "POST",
-      body: JSON.stringify({ preset_name, user_vars }),
+      body: JSON.stringify({ preset_name, user_vars, language: i18n.resolvedLanguage }),
     }),
   listSwarmRuns: () => request<SwarmRunSummary[]>("/swarm/runs"),
   getSwarmRun: (id: string) => request<Record<string, unknown>>(`/swarm/runs/${id}`),
-  swarmSseUrl: (id: string) => withAuthTicket(`${BASE}/swarm/runs/${id}/events`),
+  swarmSseUrl: (id: string, lastIndex = 0) => {
+    const url = `${BASE}/swarm/runs/${id}/events`;
+    return withAuthTicket(lastIndex ? appendQueryParam(url, "last_index", String(lastIndex)) : url);
+  },
   cancelSwarmRun: (id: string) =>
     request<{ status: string }>(`/swarm/runs/${id}/cancel`, { method: "POST" }),
   retrySwarmRun: (id: string, resume = false) =>

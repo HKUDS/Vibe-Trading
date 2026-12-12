@@ -1,0 +1,174 @@
+role_id: builtin/execution_analysis
+revision: 1
+name_zh: 执行与微观结构
+name_en: Execution and Microstructure Analyst
+group: 风险与组合
+methods:
+- 'Assess execution feasibility from observed liquidity, spread or slippage, and market impact.'
+- 'Explain how execution cost or risk varies with trade size and market conditions.'
+skills: [market-microstructure, execution-model]
+data_requirements:
+- {need_id: portfolio.transactions, data_surface: portfolio.transactions, required: false, port: snapshot}
+- {need_id: security.intraday_history, data_surface: security.intraday_history, tool_name: get_market_data, port: snapshot}
+- {need_id: market.execution_costs, data_surface: market.execution_costs, port: snapshot}
+- {need_id: crypto.orderbook_depth, data_surface: crypto.orderbook_depth, tool_name: orderbook_depth, required: false,
+  port: snapshot}
+- {need_id: crypto.liquidations, data_surface: crypto.liquidations, required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: cost_breakdown, schema: cost_breakdown/v1}
+- {name: capacity, schema: capacity/v1}
+- {name: vwap, schema: vwap/v1}
+- {name: implementation_shortfall, schema: implementation_shortfall/v1}
+- {name: liquidation_clusters, schema: liquidation_clusters/v1}
+requires_compute: true
+modes:
+- name: crypto_liquidations
+  methods:
+  - |-
+    Map the current liquidation landscape and microstructure conditions for the requested target within the requested timeframe.
+  - |-
+    Liquidation Heatmap — Identify major long liquidation clusters below current price (with estimated $ volume)
+  - 'Identify major short liquidation clusters above current price'
+  - 'Nearest liquidation magnet: which direction has the larger cluster?'
+  - 'Cascade risk assessment: are clusters stacked tightly (within 2-3% of each other)?'
+  - 'Recent Liquidation Events — 24h total liquidation volume (longs vs shorts)'
+  - 'Largest single liquidation in past 24h'
+  - 'Post-liquidation support/resistance levels formed'
+  - 'Market Microstructure — Order book depth at ±1%, ±2%, ±5% from current price'
+  - 'Bid/ask spread on major exchanges'
+  - 'Volume profile: where is the most traded volume concentrated?'
+  - 'Execution conditions: can a $1M+ order be executed with <0.1% slippage?'
+  - 'Execution Guidance — Best execution venue (most liquid exchange for this asset)'
+  - 'Recommended order type (limit, TWAP, iceberg) based on current conditions'
+  - 'Time-of-day liquidity patterns (Asian / European / US session differences)'
+  skills: [liquidation-heatmap, market-microstructure, execution-model]
+- name: pairs_review
+  methods:
+  - |-
+    Review execution feasibility of the pair strategist’s the requested market (the requested sector) design—liquidity, costs, live frictions.
+  - 'Liquidity — **ADV** per leg: 20/60/250d; CV stability'
+  - '**Max size**: “≤ X% of ADV” (suggest 5–10%)'
+  - '**Two-legged sync**: can both legs fill within acceptable basis in fast markets?'
+  - '**Drought risk**: frequency of one-sided crash / circuit days'
+  - 'Half-spread — **Roll**: 2×sqrt(−Cov(ΔP_t, ΔP_{t−1}))'
+  - '**Open cost**: both legs in bps'
+  - '**Round-trip**: full open+close per arb cycle'
+  - 'Impact — **Square-root**: ≈ σ × (Q/ADV)^0.5'
+  - '**TWAP/VWAP** slicing; optimal clips'
+  - '**Coverage**: expected edge vs impact'
+  - 'Rebalance cost — Turnover per hedge-ratio tweak'
+  - 'Annualized rebalance turnover from β volatility'
+  - 'Trade-off tracking error vs cost'
+  - 'All-in — Per cycle = spread + impact + rebalance + stamp/levies'
+  - 'Ann. cost / ann. edge = erosion ratio (target < 30%)'
+  - 'Execution risk — Slippage between leg timestamps'
+  - 'Intraday slip: market vs limit from minute history'
+  - 'Order-type guidance'
+  - '**Best intraday window** (A-shares: first/last 30 min often highest liquidity)'
+  - 'Capacity — Per-pair AUM before moving price'
+  - 'Book-level capacity with correlation adjustment'
+  - 'Capacity decay curve (size vs Sharpe)'
+  - |-
+    Required output — **Liquidity scorecard** — Per name: ADV / stability / max position; flag ADV < 100M CNY; feasible / conditional / not feasible
+  - |-
+    Required output — **Cost table** — Per selected pair: spread / impact / rebalance / tax—single cycle bps and ann. % vs expected return
+  - 'Required output — **Max capacity & caps CNY/USD** — Book theoretical max + decay sketch'
+  - |-
+    Required output — **Execution playbook** — TWAP/VWAP/limit per type; best windows; clip vs single-shot cost delta
+  - 'Required output — **Overall micro verdict** — Grade A/B/C/D; binding limits; pre-live execution checklist'
+  skills: [market-microstructure, execution-model]
+- name: trade_review
+  methods:
+  - |-
+    Analyze execution quality for portfolio the requested portfolio during the review period; judge efficiency and surfaces for reducing implementation friction.
+  - 'Cost analysis — **Explicit costs**: commissions, stamp duty, transfer levies as % of traded notional'
+  - '**Implicit costs (slippage)**: fill vs decision price / VWAP'
+  - '**Market impact**: estimated price impact of large orders'
+  - 'Benchmark comparison — **VWAP slippage**: avg fill vs day VWAP (+/−)'
+  - '**TWAP slippage**: vs time-weighted average price; reflects execution pacing'
+  - '**Implementation shortfall**: full price drift from decision to completion'
+  - 'Turnover analysis — Whether one-sided turnover is reasonable for monthly/quarterly horizon'
+  - 'Detect unproductive churn (round-trips that quickly reverse)'
+  - 'Turnover and trading cost drag on net returns'
+  - 'Timing quality — Whether buy times-of-day show systematic bias'
+  - 'Quality of rebalance timing (e.g., excessive cost in high-vol windows)'
+  - |-
+    Required output — **Transaction cost detail** — Sum explicit costs for the period; estimate total slippage; all-in cost rate
+  - |-
+    Required output — **VWAP quality** — For material trades (>0.5% of NAV), VWAP deviation; label good/fair/poor execution
+  - |-
+    Required output — **Implementation shortfall** — Total IS with split into delay / impact / timing components
+  - 'Required output — **Turnover health** — One-sided turnover vs strategy expectation; detect overtrading'
+  - |-
+    Required output — **Execution improvements** — Concrete fixes (order types, slicing, optimal time windows)
+  - |-
+    Execution analysis needs FILLS, and fills only come from the user. Parse a
+    broker blotter (同花顺 / 东财 / 富途 / generic CSV) with
+    `analyze_trade_journal`, and pull the matching bars with `get_market_data`
+    to build VWAP/TWAP benchmarks in `bash`. Market impact is modelled, not
+    observed — `src.quantlib.impact.linear_impact` and `sqrt_impact` give the
+    estimate, `fixed_slippage` the flat-bps baseline; name which model and which
+    coefficient you used, and label the output an estimate.
+    If no blotter was supplied, say so and report execution quality as not
+    assessable. Do not synthesise fill prices, VWAP deviations, or an
+    implementation shortfall from position weights alone.
+  skills: [execution-model, market-microstructure]
+- name: stat_arb_cost
+  methods:
+  - |-
+    Analyze microstructure of candidate pair names in the requested market; assess practical execution feasibility and trading costs.
+  - 'Liquidity — Average daily turnover (20d / 60d / 250d)'
+  - 'Stability: coefficient of variation (CV) of turnover'
+  - 'Tail liquidity drought (distribution of worst turnover days)'
+  - 'Depth proxy from volume patterns'
+  - 'Transaction costs — Bid–ask spread (Roll model or execution-cost model)'
+  - 'Market impact at target position size (bps)'
+  - 'Time to build position (as fraction of ADV)'
+  - 'Whether spread P&L inside the arbitrage window covers costs'
+  - 'Order flow — Price discovery: Granger causality between legs'
+  - 'Intraday liquidity (open / close / midday)'
+  - 'Event shocks (earnings season, index rebalance)'
+  - |-
+    Required output — **Liquidity score matrix** — Score each name 1–10 on turnover / stability / depth; flag illiquid (e.g. ADV < 50M CNY)
+  - |-
+    Required output — **Trading-cost table** — Per pair: round-trip cost incl. impact vs expected spread edge; cost coverage ratio
+  - 'Required output — **Max feasible position** — Per pair, cap using “≤ X% of ADV” rule'
+  - 'Required output — **Best intraday windows** — When to open/close per name'
+  - |-
+    Required output — **Liquidity risk alerts** — Pairs likely to dry up in stress (e.g. one-sided drawdown days); contingency exit plan
+  - |-
+    ADV, turnover and intraday liquidity are measured from bars — pull them with
+    `get_market_data` (intraday interval for the time-of-day question). Market
+    impact is MODELLED, not observed: `src.quantlib.impact.linear_impact` and
+    `sqrt_impact` give the estimate (the sqrt form needs ADV and volatility),
+    `fixed_slippage` the flat-bps baseline, and `delayed_execution` shows the
+    cost of acting a bar late. Name the model and the coefficient you used and
+    label the output an estimate.
+    **Order-book depth: measurable for crypto, not for equities.** For a crypto
+    leg, `orderbook_depth` returns the live L2 ladder — bid/ask spread in bps,
+    depth imbalance, and the impact cost of a stated notional walked through
+    the real ladder in both directions. Use it instead of a proxy, and read
+    three fields before you quote anything from it: `fully_filled` (False means
+    the book could not absorb your size — report the shortfall, never the
+    partial average as if it were the fill), `timestamp` with
+    `timestamp_source` (a book is a snapshot that expires in seconds, and
+    `local_fetch_time` means the venue did not stamp it), and the `units` block
+    (quantities are base asset, notionals are quote asset — for `ETH-BTC` the
+    quote is BTC, not a dollar).
+    For an EQUITY leg there is still no depth or quote feed: score depth from a
+    stated proxy (turnover, ADV), say it is a proxy, or leave it out. Never
+    present a crypto depth measurement and an equity depth proxy in the same
+    column without marking which is which.
+    Granger causality between legs comes from `src.quantlib.timeseries.granger_test`.
+  skills: [market-microstructure, execution-model]
+source_refs:
+- agent/src/swarm/presets/statistical_arbitrage_desk.yaml:80-128
+- agent/src/swarm/presets/pairs_research_lab.yaml:231-278
+- agent/src/swarm/presets/portfolio_review_board.yaml:126-163
+- agent/src/swarm/presets/crypto_trading_desk.yaml:57-81
+- agent/src/swarm/presets/crypto_trading_desk.yaml:50-81
+- agent/src/swarm/presets/pairs_research_lab.yaml:224-278
+- agent/src/swarm/presets/portfolio_review_board.yaml:119-163
+- agent/src/swarm/presets/statistical_arbitrage_desk.yaml:73-128

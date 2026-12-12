@@ -1,0 +1,22 @@
+{
+  "as_of": "2025-02-05T00:00:00+00:00",
+  "variables": {"market": "DEMO-EQUITY", "goal": "Replay a frozen revenue-ranked example"},
+  "observations": {
+    "security.identity": {"subject": "DEMO-A", "field": "point-in-time listing identity", "value": "Demo Foundry"},
+    "stock.sector_constituents": {"subject": "DEMO-EQUITY", "field": "frozen sector constituents", "value": ["DEMO-A", "DEMO-B"]},
+    "stock.candidate_statements": {"subject": "DEMO-A", "field": "last published quarterly revenue", "value": 82, "unit": "million USD"},
+    "security.price_history": {"subject": "DEMO-A", "field": "unadjusted closes", "value": [100, 105], "unit": "USD"},
+    "security.valuation": {"subject": "DEMO-A", "field": "trailing earnings multiple", "value": 16.5},
+    "quant.pit_universe": {"subject": "DEMO-EQUITY", "field": "eligible names known on the entry date", "value": ["DEMO-A", "DEMO-B"]},
+    "quant.price_panel": {
+      "subject": "DEMO-EQUITY",
+      "field": "adjusted research prices at entry and exit",
+      "value": {"DEMO-A": [100, 105], "DEMO-B": [80, 79]},
+      "unit": "USD"
+    },
+    "quant.statement_panel": {"subject": "DEMO-EQUITY", "field": "point-in-time quarterly revenue", "value": {"DEMO-A": 82, "DEMO-B": 65}, "unit": "million USD"},
+    "market.benchmark_history": {"subject": "DEMO-INDEX", "field": "benchmark levels at entry and exit", "value": [100, 101]},
+    "market.execution_costs": {"subject": "DEMO-EQUITY", "field": "fixture round-trip cost", "value": 10, "unit": "bps"},
+    "market.trading_calendar": {"subject": "DEMO-EQUITY", "field": "entry and exit sessions", "value": ["2025-02-03", "2025-02-04"]}
+  }
+}

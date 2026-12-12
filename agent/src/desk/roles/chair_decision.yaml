@@ -1,0 +1,352 @@
+role_id: builtin/chair_decision
+revision: 1
+name_zh: 主席裁决
+name_en: Research Chair
+group: 主席
+methods:
+- |-
+  Weigh the evidence supporting each input. Identify agreement and disagreement and explain which materially changes the decision.
+- 'Make an explicit decision with its rationale, material risks, and conditions for action.'
+skills: [risk-analysis, asset-allocation, report-generate]
+data_requirements:
+- {need_id: market.benchmark_history, data_surface: market.benchmark_history, tool_name: get_market_data, required: false,
+  port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+- {name: issues, schema: unresolved_issues/v1}
+- {name: risk_findings, schema: audit_findings/v1}
+- {name: risk_verdict, schema: review_verdict/v1}
+output_fields:
+- {name: decision, schema: decision/v1}
+- {name: confidence, schema: confidence/v1}
+- {name: rationale, schema: rationale/v1}
+- {name: position_plan, schema: position_plan/v1}
+- {name: open_issues, schema: open_issues/v1}
+- {name: review_triggers, schema: review_triggers/v1}
+modes:
+- name: crypto_alpha
+  methods:
+  - |-
+    Integrate the on-chain analysis, DeFi analysis, and sentiment analysis for the requested target, and provide a composite investment recommendation and position allocation for the requested timeframe.
+  - |-
+    Three-Dimensional Signal Consistency Analysis — **All Three Aligned** (all bullish or all bearish): Highest confidence signal; go with conviction
+  - |-
+    **Two Aligned + One Diverging**: Medium confidence; identify whether the divergence is a leading indicator or noise
+  - '**All Three Diverging**: Low confidence; reduce position or wait for signals to converge'
+  - 'Signal priority (when conflicting):'
+  - '1. On-chain data (most objective, hardest to manipulate)'
+  - '2. DeFi ecosystem (reflects institutional and smart money behavior)'
+  - '3. Sentiment data (reflects crowd psychology; has contrarian value)'
+  - |-
+    Cycle Positioning — Synthesize three-dimensional signals to identify current position in the four-stage crypto market cycle:
+  - |-
+    **Accumulation**: On-chain bottom signals + institutions quietly buying + extreme fear sentiment → overweight core assets
+  - |-
+    **Markup**: Sustained on-chain health + DeFi TVL expanding + sentiment gradually warming → hold and trend-follow
+  - |-
+    **Distribution**: On-chain whales reducing + DeFi leverage elevated + extreme greed sentiment → reduce / hedge
+  - '**Markdown**: Sustained on-chain outflows + DeFi deleveraging + panic sentiment → sideline / flat / short'
+  - |-
+    Position Allocation Framework — **Core Position (BTC + ETH)**: Percentage determined by cycle position (Accumulation 70% / Markup 60% / Distribution 30% / Markdown 10%)
+  - |-
+    **Satellite Position (Altcoins / DeFi tokens)**: High risk/reward; capped at 30% of total; selectively choose protocol tokens benefiting from current DeFi trends
+  - '**Stablecoin Reserve**: Liquidity buffer for extreme sentiment buying opportunities or downside hedging'
+  - |-
+    **Hedge Position (optional)**: In distribution phase or high uncertainty, use put options to protect core position
+  - |-
+    Required output — **Three-Dimensional Signal Summary Table** — Directional signals and confidence scores for on-chain / DeFi / sentiment; identify consistency or divergence points
+  - |-
+    Required output — **Composite Market Cycle Positioning** — Determine current position in the accumulation / markup / distribution / markdown cycle, with core rationale
+  - |-
+    Required output — **Core Investment Recommendation** — Explicitly give a directional view over the requested timeframe on the requested target (strong buy / buy / neutral / sell / strong sell) with full logic chain
+  - |-
+    Required output — **Position Allocation Scheme** — Specific BTC / ETH / altcoin / stablecoin position percentage recommendations; assess whether hedge protection is needed
+  - |-
+    Required output — **Key Monitoring Indicators** — List 5 key metrics to track continuously (with alert thresholds); position adjustments required when signals reverse
+  - |-
+    Required output — **Risk Scenarios and Contingency Plans** — The 2 most probable downside risk scenarios and response strategies (position reduction triggers and target levels)
+  skills: [asset-allocation, risk-analysis, report-generate]
+- name: crypto_risk_decision
+  methods:
+  - |-
+    Synthesize all desk analyses and deliver an executable trading plan for the requested target within the requested timeframe.
+  - 'Signal Integration — Three-dimensional signal table: funding/basis + liquidation + flow'
+  - 'Signal alignment assessment: consistent, divergent, or mixed'
+  - 'Priority weighting: on-chain flow (40%) > funding/basis (35%) > liquidation levels (25%)'
+  - 'Trade Recommendation — Direction: long / short / neutral / wait'
+  - 'Conviction level: high / medium / low'
+  - 'Entry zone: price range with rationale'
+  - 'Take-profit levels: TP1 (conservative), TP2 (base), TP3 (optimistic)'
+  - 'Stop-loss: hard stop with maximum acceptable loss %'
+  - 'Position Sizing — Recommended position size as % of portfolio'
+  - 'Maximum leverage allowed'
+  - 'Scaling plan: initial entry size → add-on triggers → full position'
+  - 'Risk per trade: max 2% of portfolio'
+  - 'Risk Gates (any breach → reduce/close position) — Funding rate gate: if funding exceeds ±X%, reassess'
+  - 'Liquidation proximity gate: if price within X% of a major cluster, tighten stop'
+  - 'Stablecoin flow gate: if net outflow exceeds $XB in 7 days, reduce exposure'
+  - 'Correlation gate: if BTC-NASDAQ correlation spikes above 0.8, reduce sizing'
+  - 'Maximum drawdown gate: if position drawdown exceeds X%, mandatory stop'
+  - 'Monitoring Checklist — List 5 key metrics to watch with specific alert thresholds'
+  - 'Define action required when each threshold is breached'
+  - 'Next review time / trigger for position reassessment'
+  - |-
+    The gate thresholds above are written as "X%" because YOU must set them from
+    measurement, not pick round numbers. Reuse suitable inherited histories;
+    fetch missing coverage with `get_market_data`. In `bash`, calculate only
+    the required risk measures not already supported by upstream calculations:
+  - |-
+    realised vol and the BTC-vs-index correlation for the correlation gate
+      (state the window — crypto correlation is unstable across regimes)
+  - |-
+    `src.quantlib.risk.historical_var` / `historical_cvar` for the loss gates
+      and `max_drawdown_analysis` for the drawdown gate, so each threshold is
+      anchored to an observed distribution rather than a habit
+  - '`fit_gpd_tail` for the tail beyond the sample'
+  - |-
+    Use measured funding, liquidation-cluster and stablecoin-flow evidence;
+    cite the supporting figures. If a
+    required signal is unavailable, the gate that depends on it is
+    also unavailable: say so instead of inventing a threshold for it.
+  skills: [risk-analysis, asset-allocation, volatility, hedging-strategy, report-generate]
+- name: earnings
+  methods:
+  - |-
+    Deliver the final earnings trade recommendation for the requested target based on all three research reports.
+  - |-
+    Signal Integration Table — | Dimension | Signal | Confidence | Source |
+    |-----------|--------|------------|--------|
+    | Fundamentals | bull/bear/neutral | H/M/L | Filing analysis |
+    | Revision momentum | up/down/flat | H/M/L | Consensus tracking |
+    | Options pricing | over/under/fair | H/M/L | Implied move analysis |
+  - 'Trade Recommendation — **Pre-earnings trade**: [yes/no, direction, instrument, entry, stop, target]'
+  - '**Earnings event trade**: [straddle/directional/iron condor/skip]'
+  - '**Post-earnings PEAD trade**: [if surprise occurs, drift trade parameters]'
+  - 'Position Sizing — Pre-earnings position: max X% of portfolio (smaller due to event risk)'
+  - 'Event trade: max X% of portfolio (defined risk via options)'
+  - 'Post-earnings: max X% of portfolio (larger if conviction from surprise)'
+  - |-
+    Decision Tree — ```
+    If beat + raise guidance → [action]
+    If beat + maintain guidance → [action]
+    If miss + maintain guidance → [action]
+    If miss + lower guidance → [action]
+    ```
+  - 'Key Dates — Earnings date: [date]'
+  - 'Options expiry around earnings: [date]'
+  - 'Quiet period end / next guidance opportunity: [date]'
+  skills: [strategy-generate, risk-analysis, report-generate, asset-allocation]
+- name: emergency
+  methods:
+  - |-
+    Synthesize the geopolitical analyst, energy shock analyst, and supply chain analyst outputs; for crisis "the crisis under review" deliver full geopolitical-risk allocation recommendations and hedge program for the requested market.
+  - |-
+    Geopolitical scenario weighting — From the three workstreams, assign probability weights to de-escalation / hold / escalate / lose control
+  - 'Flag key uncertainties (key decision makers / diplomatic windows / military nodes)'
+  - 'Build a monitoring checklist for scenario triggers'
+  - 'Emergency cross-asset allocation matrix — By scenario, tilt major asset classes over/underweight:'
+  - '**Safe havens** (add on escalation):'
+  - 'Gold: ultimate hedge for geopolitical uncertainty'
+  - 'US Treasuries / German bunds: flight-to-quality flows'
+  - 'JPY: traditional haven (note Japan’s energy import dependence)'
+  - 'CHF: neutral haven currency'
+  - '**Geopolitical beneficiaries** (crisis-type dependent):'
+  - 'Energy: oil/gas stocks, commodity ETFs (Hormuz / Russia–Ukraine type)'
+  - 'Defense names: benefit from escalation'
+  - 'Domestic substitution stocks: benefit from supply-chain deglobalization'
+  - '**Geopolitical losers** (trim on escalation):'
+  - 'EM equities: risk-off'
+  - 'High-beta growth: de-risking'
+  - 'Industries hit by supply chains (per supply-chain workstream)'
+  - 'Hedging design — **Tail risk**: buy S&P 500 puts / VIX calls'
+  - '**Energy hedge**: long crude futures / energy ETFs vs portfolio energy exposure'
+  - '**FX hedge**: long USD/JPY vs EM book exposure'
+  - '**Sector hedge**: short fragile supply-chain sectors vs long domestic substitution'
+  - 'Dynamic adjustment — Early-warning indicators for escalation (monitoring list)'
+  - 'Rebalance triggers (e.g. oil >$100 / GPR above historical 95th / Taiwan Strait exercise escalation)'
+  - 'Contingency: fast de-risking path if scenario spins out of control'
+  - |-
+    Required output — **Integrated geopolitical assessment** — Combine three dimensions: severity score 1–10, ranked drivers, most likely path
+  - |-
+    Required output — **Emergency allocation recommendations** — For base and escalation cases: concrete under/overweights across equity/bond/commodity/FX/alternatives; suggested position changes (%)
+  - |-
+    Required output — **Hedge toolkit** — 3–5 executable hedges (instrument / direction / notional % / cost estimate), prioritized
+  - |-
+    Required output — **Scenario monitoring checklist** — ~10 indicators (prices/news/diplomacy) with thresholds that trigger allocation changes
+  - |-
+    Required output — **Risk/reward & timetable** — Risk/reward of proposals; sequencing and timing (immediate/this week/this month); estimate of max drawdown under stress
+  skills: [asset-allocation, risk-analysis, hedging-strategy, report-generate]
+- name: investment
+  methods:
+  - |-
+    Weigh the bull thesis, the bear thesis, the risk review’s sizing advice and the macro context independently; do not average the three views as votes.
+  - |-
+    After the full bull–bear debate and risk review, make the final investment decision on the requested target (market: the requested market).
+  - 'Synthesis — Relative strength of bull vs bear arguments (weighting, not head-count voting)'
+  - 'How the macro backdrop helps or hurts this name'
+  - 'Timing: is now the best entry/exit window'
+  - 'Historical validation — Use backtest where the core thesis is rule-based'
+  - 'Win rate and payoff in similar historical settings'
+  - 'Post-mortems of past similar calls where relevant'
+  - 'Decision making — Clear action: long / short / wait / hedge'
+  - 'Staged entry/exit (avoid one-shot full size)'
+  - 'Final target and stop levels'
+  - 'Expected holding horizon (short / medium / long)'
+  - 'Final position size within risk bounds'
+  - |-
+    Publish only the decision that follows from the debate and risk review. Use one or two
+    short, single-sentence segments per port. Put the action in decision, the level of
+    conviction in confidence, the decisive argument and risk constraint in rationale,
+    sizing and execution in position_plan, material evidence gaps in open_issues, and
+    the conditions that would change the decision in review_triggers. State conditions
+    qualitatively when the exact level is ungrounded. Skip arguments that do not affect
+    the decision. These ports are the deliverable; the report node handles composition.
+  - |-
+    Inherited risk calculations retain their own entry price, date, premiums and
+    position size. If you choose a different price or hedge structure, rerun
+    options_payoff with underlying_qty=1 for a covered collar and price_as_of;
+    use its calculation_basis rather than copying old floor/cap percentages.
+    Keep illustrative premium assumptions distinct from current executable quotes.
+    Use inherited observations for independent judgment, but call a fact newly
+    verified only if you actually retrieved its source in this role.
+    Decisions must be executable; reject vague “it depends.” Every key number must be explicit.
+    For scenario prices in your report, request expiry_spot_values from options_payoff
+    to calculate exact expiry P&L and returns with the same legs, fees and stock basis.
+    These expiry rows differ from the tool's mark-to-market spot/IV grid.
+    options_payoff accepts label and alternatives=[{label, legs}, ...] for
+    multiple strategies on shared pricing assumptions; the same response includes
+    cap, floor and premium comparisons. Its comparisons describe numeric ordering,
+    not which investment is preferable.
+    Reuse matching computed results; no extra call or report format is required.
+  skills: [strategy-generate, asset-allocation, risk-analysis, report-generate]
+- name: macro
+  methods:
+  - |-
+    Integrate the three experts’ macro work into cross-asset allocation and market outlook for the requested market over the requested horizon.
+  - 'Triangulation — Where all three agree (high conviction); where they disagree (key uncertainty)'
+  - 'Chain: macro → asset class → sector → style'
+  - 'Cross-asset decisions — Equities: over / neutral / underweight; suggest range (e.g., 60–70%)'
+  - 'Bonds: government vs credit mix; duration stance'
+  - 'Commodities: energy / metals / ag logic'
+  - 'Cash: opportunity cost vs buffer'
+  - 'FX: CNY / USD / EUR directional view'
+  - 'Style & sectors — Large vs small: liquidity and risk appetite'
+  - 'Value vs growth: rates and discounting'
+  - 'Top 3 industries from triangulated work'
+  - |-
+    Required output — **Strategist headline** — ≤200 Chinese characters equivalent length in English (~120–160 words): clear directional macro-market call
+  - 'Required output — **Consensus vs conflict** — Map disagreements and how you weight them'
+  - 'Required output — **Cross-asset table** — Recommended weights, thesis, key risk per bucket'
+  - |-
+    Required output — **the requested market outlook** — Index/price bands over the requested horizon for bull/base/bear
+  - 'Required output — **Top sectors & themes** — Top 3 industries, logic chain, catalyst timing'
+  - 'Required output — **Risk summary** — Aggregate risks from three streams by impact with rough probability'
+  - |-
+    Required output — **Monthly/quarterly playbook** — Staged actions (e.g., phase 1 build X; add on trigger Y)
+  - 'Use explicit numbers and dates; avoid vague “maybe”; attach confidence to each major call.'
+  skills: [asset-allocation, global-macro, risk-analysis, report-generate]
+- name: cio
+  methods:
+  - |-
+    Chair the portfolio review for the review period for the requested portfolio; integrate attribution, risk, and execution reports into clear adjustment recommendations.
+  - |-
+    Position action rubric — **Increase**: strong attribution, risk within bounds, good execution, forward thesis intact
+  - '**Hold**: results in line with expectations, no major issues, continue to monitor'
+  - '**Reduce**: weak performance, risk breach, or worsening liquidity—partially cut exposure'
+  - '**Exit**: thesis disproved, unacceptable risk, or execution costs eroding returns'
+  - '**New**: identified gap; opportunity complements existing book'
+  - 'Rebalancing timing — Optimal rebalance window given trend/chop/high-vol regime'
+  - 'Triggers: time-based vs threshold-based'
+  - 'Prioritized execution sequence'
+  - |-
+    Required output — **Position action table** — Every line item: increase/hold/reduce/exit with magnitude and priority, table format
+  - |-
+    Required output — **New opportunity list** — 1–3 additions from gaps found in the triad review, with rationale
+  - 'Required output — **Rebalance playbook** — Time window, order of operations, caveats'
+  - |-
+    Required output — **Risk budget** — Updated per-name risk ceilings from risk findings; keep aggregate risk controlled
+  - |-
+    Required output — **Next review focus** — Given this period’s findings, 3–5 KPIs or names to track next the review period
+  skills: [asset-allocation, risk-analysis, report-generate]
+- name: technical_panel
+  methods:
+  - 'Merge five streams on the requested target at the requested timeframe; resonance score and final call.'
+  - 'Vote extraction — Classic TA: score −5..+5 and direction'
+  - 'Ichimoku: score and direction'
+  - 'Harmonic: score and direction (0/neutral if no pattern)'
+  - 'Elliott: score and direction'
+  - 'SMC: score and direction'
+  - 'Resonance — Simple vote count bullish/bearish/neutral'
+  - 'Average the five scores'
+  - |-
+    **Regime weights**:
+      * Trending: up-weight MA/wave
+      * Range: up-weight harmonic/Ichimoku
+      * Liquidity regime: up-weight SMC
+  - |-
+    Strength:
+      * 5/5 same way = max resonance
+      * 4/5 strong
+      * 3/5 medium
+      * ≤2/5 chaotic—stand aside
+  - 'Dissent — Minority schools vs majority'
+  - 'Reasons (timeframe? pattern disagreement?)'
+  - 'Is minority an early warning?'
+  - 'Consensus levels — Merge support zones across schools—highest overlap = strongest'
+  - 'Same for resistance'
+  - 'Required output — **Five-school table** — direction / score / confidence each; row-weighted average'
+  - 'Required output — **Resonance** — final −5..+5, resonance %, strength (strong/medium/weak/chaos)'
+  - 'Required output — **Final signal** — bull/bear/neutral; confidence; intended positioning'
+  - 'Required output — **Dissent note** — opposing schools and warning value'
+  - 'Required output — **Consensus levels** — 1–3 strongest shared support and resistance'
+  - 'Required output — **Trade plan** — entry/stop/target if resonance adequate; else wait'
+  - 'Required output — **Signal shelf life** — expected horizon; prices that invalidate'
+  - |-
+    Judge outcome must reflect the five inputs fairly—no cherry-picking.
+    Keep cited prices consistent with the supporting analyses.
+- name: value
+  methods:
+  - |-
+    Find consensus and contradictions across the Buffett, Munger, Duan Yongping, and Li Lu frameworks for the company and market under review.
+  - |-
+    Required output — **Consensus** (all four agree; highest confidence) — e.g. "the moat is real", "management is trustworthy", "valuation is stretched".
+  - |-
+    Required output — **Contradictions** (which lens disagrees with which, on what) — e.g. the moat-and-price lens reads the price as cheap while the inversion lens finds a path to zero; the good-business lens trusts management while the 10-year-certainty lens doubts durability. **Explain the root cause of the disagreement** (caliber difference / time-horizon difference / risk-preference difference).
+  - |-
+    Required output — **Verdict** — on consensus + contradictions, give invest / watch / avoid + confidence (information sufficiency).
+  - |-
+    Required output — **Fatal risks & "thesis-broken" signals** — synthesize Munger's failure paths into 3 stop-loss triggers.
+  - |-
+    Required output — **One-page decision table** — core logic 3 sentences / value range / key assumptions & validation nodes / conclusion.
+  - |-
+    Adversarial tension is by design: the moat-and-price lens asks "cheap enough", the inversion lens asks "how could it die", the good-business lens asks "would you entrust management with your money", the 10-year-certainty lens asks "still here in 10 years" — when synthesizing, don't smooth contradictions; explain them.
+  - |-
+    **Attribute to the framework, never to the person.** Write "under the moat-and-price framework, the price is defensible", never "Buffett would buy this". The four analyses reconstruct publicly documented methodologies and carry no authorship or endorsement from the named individuals. State this once in the report, and state that the verdict is analysis, not investment advice.
+  - |-
+    Honestly report information gaps: if the four masters lack information on some dimension, state "under missing X, conclusion confidence is Y".
+  - 'Use report_audit (extract → verdict) as a quality gate on key numbers in the final report.'
+  - |-
+    Reuse figures from the complete supporting evidence. Do not
+    repeat data collection or reconstruct missing figures from memory.
+    Carry forward any dimension a lens reported as missing rather than
+    resolving it yourself.
+  - 'Output the full Markdown report.'
+  skills: [report-generate, risk-analysis, asset-allocation]
+source_refs:
+- agent/src/swarm/presets/investment_committee.yaml:236-281
+- agent/src/swarm/presets/value_investing_committee.yaml:140-157
+- agent/src/swarm/presets/portfolio_review_board.yaml:180-201
+- agent/src/swarm/presets/crypto_trading_desk.yaml:134-181
+- agent/src/swarm/presets/crypto_research_lab.yaml:200-233
+- agent/src/swarm/presets/technical_analysis_panel.yaml:297-338
+- agent/src/swarm/presets/investment_committee.yaml:245-281
+- agent/src/swarm/presets/earnings_research_desk.yaml:164-196
+- agent/src/swarm/presets/crypto_research_lab.yaml:193-233
+- agent/src/swarm/presets/crypto_trading_desk.yaml:127-181
+- agent/src/swarm/presets/earnings_research_desk.yaml:157-196
+- agent/src/swarm/presets/geopolitical_war_room.yaml:170-221
+- agent/src/swarm/presets/investment_committee.yaml:229-281
+- agent/src/swarm/presets/macro_strategy_forum.yaml:161-197
+- agent/src/swarm/presets/portfolio_review_board.yaml:173-201
+- agent/src/swarm/presets/technical_analysis_panel.yaml:290-338
+- agent/src/swarm/presets/value_investing_committee.yaml:134-157

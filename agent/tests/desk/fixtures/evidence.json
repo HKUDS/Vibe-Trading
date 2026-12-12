@@ -1,0 +1,20 @@
+{
+  "as_of": "2026-12-10T00:00:00+00:00",
+  "initial": {
+    "security.price_history": ["fixture-close", "DEMO", "close", 42.5, "USD"],
+    "issuer.statements": ["fixture-margin", "DEMO", "operating margin", 17, "%"],
+    "security.valuation": ["fixture-multiple", "DEMO", "enterprise multiple", 9.2, "x"],
+    "issuer.events": ["fixture-event", "DEMO", "earnings status", "released", null],
+    "market.benchmark_history": ["fixture-index", "DEMO-MARKET", "index return", 3.1, "%"],
+    "market.macro_releases": ["fixture-inflation", "DEMO-MARKET", "inflation", 2.7, "%"],
+    "sector.classification": ["fixture-sector", "DEMO-MARKET", "classification", "Semiconductors", null],
+    "sector.fundamentals": ["fixture-sector-sales", "Semiconductors", "sales growth", 8.4, "%"],
+    "sector.benchmark_history": ["fixture-sector-return", "Semiconductors", "index return", 5.6, "%"],
+    "security.identity": ["fixture-identity", "DEMO-A", "issuer", "Demo Foundry", null],
+    "stock.sector_constituents": ["fixture-constituent", "Semiconductors", "member", "DEMO-A", null],
+    "issuer.capital_structure": ["fixture-leverage", "DEMO", "leverage", 1.2, "x"],
+    "issuer.peer_statements": ["fixture-peer", "DEMO-PEER", "enterprise multiple", 8.3, "x"],
+    "market.yield_curves": ["fixture-yield", "DEMO-MARKET", "yield", 4.3, "%"]
+  },
+  "late": ["fixture-candidate-sales", "DEMO-A", "revenue growth", 12.4, "%"]
+}

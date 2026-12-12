@@ -1,0 +1,62 @@
+definition_id: builtin/fundamental_research_team
+revision: 1
+schema_version: 1
+variables:
+  - {name: target, value_type: string, required: true}
+  - {name: market, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 210}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: financial_analyst
+    kind: role
+    role_ref: {role_id: builtin/company_fundamentals, revision: 1}
+    mode: three_statement
+    position: {x: 260, y: 60}
+  - node_id: valuation_analyst
+    kind: role
+    role_ref: {role_id: builtin/valuation, revision: 1}
+    mode: multimodel
+    position: {x: 260, y: 210}
+  - node_id: quality_analyst
+    kind: role
+    role_ref: {role_id: builtin/business_quality, revision: 1}
+    mode: moat_governance
+    position: {x: 260, y: 360}
+  - node_id: report_editor
+    kind: report
+    mode: fundamental
+    position: {x: 520, y: 210}
+    inputs:
+      - {name: financial, schema: earnings_quality/v1}
+      - {name: valuation, schema: valuation_range/v1}
+      - {name: quality, schema: moat_ratings/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: financial_analyst}
+  - {source: collect, target: valuation_analyst}
+  - {source: collect, target: quality_analyst}
+  - {source: financial_analyst, target: report_editor}
+  - {source: valuation_analyst, target: report_editor}
+  - {source: quality_analyst, target: report_editor}
+  - source: collect
+    target: financial_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: valuation_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: quality_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: financial_analyst
+    target: report_editor
+    binding: {output_port: earnings_quality, input_port: financial}
+  - source: valuation_analyst
+    target: report_editor
+    binding: {output_port: valuation_range, input_port: valuation}
+  - source: quality_analyst
+    target: report_editor
+    binding: {output_port: moat_ratings, input_port: quality}

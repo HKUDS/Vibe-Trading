@@ -39,6 +39,7 @@ from backtest.loaders.tushare_fundamentals import (
     TushareFundamentalProvider,
     enrich_price_frames_with_fundamentals,
 )
+from backtest.metric_keys import validate_metric_keys
 from backtest.metrics import (
     bar_returns,
     by_exit_reason_stats,
@@ -1319,6 +1320,7 @@ class BaseEngine(ABC):
             run_dir, source_map, dates, equity_series, bench_equity, bench_ret,
             target_pos, m, valid_codes,
         )
+        validate_metric_keys(m)
 
         benchmark_input = None
         if benchmark_to_save is not None:
@@ -2521,6 +2523,7 @@ class BaseEngine(ABC):
             metrics: Run metrics.
             codes: Traded symbols.
         """
+        validate_metric_keys(metrics)
         out = run_dir / "artifacts"
         out.mkdir(parents=True, exist_ok=True)
 

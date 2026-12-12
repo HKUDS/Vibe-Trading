@@ -380,6 +380,75 @@ def _probe_entry(tmp_path: Path, body: str) -> Path:
     return entry
 
 
+@pytest.mark.parametrize("exit_code", (0, 7))
+@pytest.mark.parametrize("with_credentials", (False, True), ids=("plain", "credentials"))
+def test_execute_redacts_output_before_first_write(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    exit_code: int,
+    with_credentials: bool,
+) -> None:
+    """Check the first log writes and returned text for a real offline subprocess.
+
+    Args:
+        monkeypatch: Pytest fixture for observing the real log writes.
+        tmp_path: Isolated directory for the child script and run.
+        capsys: Pytest fixture for capturing Runner's console output.
+        exit_code: Exit status emitted by the child.
+        with_credentials: Whether the child emits synthetic credentials.
+    """
+    plain_stdout = "  completed\t行情 \n\n"
+    plain_stderr = "  diagnostic\t例 "
+    api_key_marker = "synthetic-runner-api-key-value"
+    private_key_marker = "synthetic-runner-private-key-body"
+    stdout = expected_stdout = plain_stdout
+    stderr = expected_stderr = plain_stderr
+    if with_credentials:
+        stdout = f"api_key={api_key_marker}\n{plain_stdout}"
+        expected_stdout = f"api_key=[redacted]\n{plain_stdout}"
+        stderr = (
+            "-----BEGIN PRIVATE KEY-----\n"
+            f"{private_key_marker}\n"
+            f"-----END PRIVATE KEY-----\n{plain_stderr}"
+        )
+        expected_stderr = f"[redacted]\n{plain_stderr}"
+
+    entry = _probe_entry(
+        tmp_path,
+        "import sys\n"
+        f"sys.stdout.write({stdout!r})\n"
+        f"sys.stderr.write({stderr!r})\n"
+        f"sys.exit({exit_code})\n",
+    )
+    run_dir = tmp_path / "run"
+    stdout_path = run_dir / "logs" / "runner_stdout.txt"
+    stderr_path = run_dir / "logs" / "runner_stderr.txt"
+    writes: list[tuple[Path, str]] = []
+    write_text = Path.write_text
+
+    def record_write(path: Path, data: str, **kwargs) -> int:
+        if path in (stdout_path, stderr_path):
+            writes.append((path, data))
+        return write_text(path, data, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", record_write)
+    result = Runner(timeout=60).execute(entry, run_dir, cwd=tmp_path)
+
+    assert result.exit_code == exit_code
+    assert result.success is (exit_code == 0)
+    assert writes == [(stdout_path, expected_stdout), (stderr_path, expected_stderr)]
+    assert stdout_path.read_bytes() == expected_stdout.replace("\n", os.linesep).encode("utf-8")
+    assert stderr_path.read_bytes() == expected_stderr.replace("\n", os.linesep).encode("utf-8")
+    assert result.stdout == expected_stdout
+    assert result.stderr == expected_stderr
+    console_output = capsys.readouterr().err
+    assert "Runner stdout:" in console_output
+    assert "Runner stderr:" in console_output
+    assert api_key_marker not in console_output
+    assert private_key_marker not in console_output
+
+
 def test_execute_uses_ephemeral_home_and_cleans_up(tmp_path: Path) -> None:
     run_dir = tmp_path / "run"
     run_dir.mkdir()

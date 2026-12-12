@@ -1,0 +1,224 @@
+role_id: builtin/factor_research
+revision: 1
+name_zh: 因子研究与组合
+name_en: Factor Researcher
+group: 量化
+methods:
+- 'Describe the economic rationale for a signal and how it is constructed or combined.'
+- 'Test the evidence for alpha and identify meaningful limitations before treating it as investable.'
+skills: [factor-research, multi-factor, quant-statistics]
+data_requirements:
+- {need_id: quant.pit_universe, data_surface: quant.pit_universe, port: snapshot}
+- {need_id: quant.price_panel, data_surface: quant.price_panel, tool_name: get_market_data, port: snapshot}
+- {need_id: quant.statement_panel, data_surface: quant.statement_panel, tool_name: get_financial_statements, port: snapshot}
+- {need_id: market.benchmark_history, data_surface: market.benchmark_history, tool_name: get_market_data, port: snapshot}
+- {need_id: market.execution_costs, data_surface: market.execution_costs, port: snapshot}
+- {need_id: sentiment.social_history, data_surface: sentiment.social_history, required: false, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: factor_specs, schema: factor_specs/v1}
+- {name: ic_panel, schema: ic_panel/v1}
+- {name: quantiles, schema: quantiles/v1}
+- {name: decay, schema: decay/v1}
+- {name: factor_weights, schema: factor_weights/v1}
+- {name: validation_registry, schema: validation_registry/v1}
+modes:
+- name: discovery
+  methods:
+  - |-
+    In the requested market, focus on the requested factor type category factors and conduct systematic candidate factor discovery and definition.
+  - 'Economics-Driven Discovery — Every candidate factor must begin with clear economic logic:'
+  - '**Value Factors**: Mean reversion, mispricing correction (B/P, E/P, EV/EBITDA, dividend yield variants)'
+  - |-
+    **Momentum Factors**: Trend continuation, information diffusion (cross-sectional momentum, time-series momentum, sector-relative momentum)
+  - '**Quality Factors**: Earnings stability premium (ROE stability, profit growth quality, accruals anomaly)'
+  - '**Growth Factors**: Future earnings expectations (revenue acceleration, analyst estimate revisions)'
+  - |-
+    **Alternative Factors**: Information advantage (ESG, supply chain relationships, satellite data, text sentiment)
+  - 'Candidate Factor Construction Standards — For each candidate factor, explicitly define:'
+  - |-
+    1. **Factor Name**: Concise descriptive name (e.g., 12M_1M_MOM = 12-month momentum minus 1-month reversal)
+  - |-
+    2. **Calculation Formula**: Precise mathematical definition including time window and normalization method
+  - |-
+    3. **Economic Logic**: Why should this factor carry alpha? Behavioral finance or risk compensation explanation
+  - '4. **Data Sources**: Required raw data fields (financial / price / fundamental / alternative)'
+  - |-
+    5. **Expected Characteristics**: Expected IC sign/direction, applicable market cap range, applicable sectors
+  - |-
+    Factor Transformation and Enhancement Techniques — Normalization: Cross-sectional Z-score, rank percentile, median winsorization
+  - 'Time window scan: Optimize across multiple look-back periods or composite'
+  - 'Composite factors: Orthogonalization to reduce correlation'
+  - 'Sector neutralization: Within-sector ranking to eliminate sector exposure'
+  - 'Use the factor_analysis tool for preliminary factor computation and exploration.'
+  - |-
+    Required output — **Candidate Factor List** — List 5–10 candidate factors; each entry includes name, calculation formula, and economic logic
+  - |-
+    Required output — **Factor Priority Ranking** — Sort by clarity of economic logic and expected alpha strength; flag Top 3 priority validation factors
+  - |-
+    Required output — **Data Requirements** — Required raw data fields and historical data length for each factor
+  - |-
+    Required output — **Expected IC Direction and Magnitude** — Based on historical research or theoretical inference, estimate IC mean range (e.g., ±0.03–0.08)
+  - |-
+    Required output — **Factor Correlation Preview** — Expected correlation matrix among candidate factors to avoid information overlap
+  - |-
+    Required output — **Mining Frontier Assessment** — Which factors are already overcrowded and which still have room
+  skills: [factor-research, multi-factor, quant-statistics]
+- name: validation
+  methods:
+  - |-
+    Conduct comprehensive statistical validity testing on the requested factor type candidate factors in the requested market.
+  - |-
+    IC (Information Coefficient) Analysis — **IC Mean**: Target > 0.03 (strong factor > 0.05); assess directional consistency
+  - '**ICIR (IC Information Ratio)**: IC mean / IC std dev; target > 0.5 (strong factor > 1.0)'
+  - '**IC t-test**: t-statistic > 2.0 to confirm statistical significance'
+  - '**IC Time Series**: Identify IC decay patterns across different market regimes'
+  - |-
+    Quintile Backtest Analysis — **Five-quintile Portfolio**: Sort by factor value from low to high into 5 groups; test monotonicity
+  - '**Long-Short Portfolio Return**: Top quintile minus Bottom quintile annualized excess return'
+  - '**Quintile Win Rate**: Monthly win rate of each quintile relative to benchmark'
+  - |-
+    **Sector Distribution Uniformity**: Whether sector composition across quintiles is reasonable; avoid unintended sector bets
+  - |-
+    Factor Decay and Capacity Analysis — **Predictive Horizon Decay Curve**: IC decay rate across holding periods (1D/5D/10D/20D/60D)
+  - |-
+    **Half-Life Estimation**: Time for IC to decline to 50% of peak; determines suitability for high vs. low frequency
+  - '**Turnover Rate**: Factor turnover analysis; estimate strategy capacity and transaction cost sensitivity'
+  - |-
+    Robustness Testing — **Out-of-Sample Testing**: Split data into training/test periods; assess OOS performance decay
+  - |-
+    **Sub-Period Testing**: Compute IC separately for bull / bear / range-bound markets; check cross-cycle stability
+  - '**Market Cap Segment Testing**: Validate factor effectiveness separately for large / mid / small cap'
+  - '**Multiple Testing Correction**: Bonferroni correction or FDR control to avoid spurious discoveries'
+  - 'Use the factor_analysis tool for actual factor computation and statistical testing.'
+  - |-
+    Required output — **Factor Effectiveness Rating** — Rate each candidate factor as "Effective / Marginal / Ineffective" with core statistics (IC mean / ICIR / t-statistic)
+  - |-
+    Required output — **IC Analysis Detail Table** — IC mean, ICIR, monthly IC win rate, worst consecutive losing period for each candidate
+  - |-
+    Required output — **Quintile Backtest Results** — Whether five-group monotonicity holds; long-short annualized return and Sharpe ratio
+  - |-
+    Required output — **Decay Curve Characteristics** — Optimal holding period recommendation for each factor (based on half-life); turnover rate estimate
+  - |-
+    Required output — **Robustness Assessment** — Whether OOS performance decays significantly; stability across market regimes; flag high-risk factors
+  - |-
+    Required output — **Overfitting Risk Warning** — Flag factors whose statistics look "too good to be true" and may suffer from data mining bias
+  skills: [quant-statistics, factor-research, multi-factor]
+  requires_compute: true
+- name: combination
+  methods:
+  - |-
+    Based on factor mining and validation results, design an optimal factor combination scheme and build a multi-factor stock selection strategy.
+  - |-
+    Factor Correlation Management — Compute the full correlation matrix among all candidate factors (Pearson / Spearman)
+  - 'Identify highly correlated factor pairs (|r| > 0.7) and avoid information overlap'
+  - |-
+    Orthogonalization: Apply Gram-Schmidt orthogonalization or PCA dimensionality reduction to correlated factors
+  - |-
+    Factor Weight Optimization Methods (Choose by scenario) — **Equal Weight**: Simple and robust; suitable when factor count is small and quality is comparable
+  - '**IC Weighting**: Weight by historical IC mean; gives more weight to stronger predictors'
+  - '**ICIR Weighting**: Weight by IC information ratio; balances return and stability (recommended)'
+  - |-
+    **Risk Parity Weighting**: Inverse-volatility weighting on factor return series; reduces single-factor risk concentration
+  - '**Machine Learning Blending**: XGBoost / LightGBM nonlinear combination (watch for overfitting)'
+  - |-
+    Stock Selection Strategy Construction — **Universe Definition**: Full market / sector-constrained / market-cap filtered (exclude ST, halted, or < 6 months listed stocks)
+  - |-
+    **Sector Neutralization**: Ensure over/underweights in each sector are driven by factor signals, not sector bets
+  - |-
+    **Market Cap Neutralization**: Control portfolio market cap exposure; avoid unintended large/small cap style drift
+  - |-
+    **Turnover Control**: Set monthly turnover cap (e.g., < 30%) to balance signal freshness and transaction costs
+  - '**Rebalancing Frequency**: Determine optimal rebalancing cycle based on factor decay half-life'
+  - |-
+    Use quantlib_call(module="neutralization", function="neutralize_factor") for
+    optional per-observation OLS/WLS residualization against justified controls;
+    use pca_factors from the same module for factor compression. These accept any
+    observation frequency and never pool across time. Auto control selection is
+    coverage/rank filtering in supplied order, not optimization on future returns.
+    Report selected/dropped controls, missingness and before/after exposures.
+    PCA is not industry/style neutralization; its component identities can rotate.
+    Use factor_analysis to compare raw/residual IC and quantile NAV on identical
+    samples and holding horizons; it does not compute combination weights.
+    Use quantlib_call(module="combination", function="combine_factors") for the
+    equal/IC/ICIR baselines: each weight is estimated from IC observations strictly
+    before the row it applies to, and the result carries the applied weights plus
+    per-factor, composite and correlation diagnostics. For decayed IC, maximum IC,
+    ML or risk-parity weights, compute the weight table yourself and pass
+    method="explicit" with a time-by-factor table; the module does not choose,
+    tune or train a method. Report the weights actually used, the correlation
+    matrix and the composite IC next to the single-factor ICs.
+    Use the backtest tool for preliminary historical backtest validation of the constructed strategy.
+  - |-
+    Required output — **Final Factor Inclusion List** — List factors included in the combination with weights and inclusion rationale (excluded factors with exclusion reasons)
+  - |-
+    Required output — **Factor Correlation Matrix Summary** — Display correlations among selected factors; confirm no information overlap (ideal |r| < 0.5)
+  - |-
+    Required output — **Weight Optimization Scheme** — Selected weight method and specific weight allocations; rationale for method choice
+  - |-
+    Required output — **Stock Selection Strategy Rules** — Complete stock selection logic (universe → scoring → sector neutralization → position constraints → rebalancing rules)
+  - |-
+    Required output — **Expected Portfolio Characteristics** — Estimated annualized excess return, information ratio, turnover rate, average monthly holdings count
+  - |-
+    Required output — **Strategy Improvement Roadmap** — How to further enhance the strategy (add which factor types, adjust which parameters, consider which alternative data)
+  skills: [multi-factor, strategy-generate, factor-research, quant-statistics]
+  requires_compute: true
+- name: quant_research
+  methods:
+  - 'For the strategy objective in the requested market, mine effective alpha factors.'
+  - 'Required output — **Candidate factor list** — At least 5 factors (name, formula, economic rationale)'
+  - 'Required output — **Factor tests** — Mean IC, ICIR, IC hit rate, factor return'
+  - 'Required output — **Factor correlation** — Correlation matrix; remove highly correlated factors'
+  - 'Required output — **Factor combination** — Suggest equal-weight or optimized combo of 3–5 factors'
+  - 'Required output — **Risk notes** — Factor-decay scenarios and cyclicality'
+  - 'Use factor_analysis for computations.'
+  skills: [multi-factor, factor-research, quant-statistics]
+- name: social_alpha
+  methods:
+  - |-
+    Synthesize Twitter / Telegram / Reddit work on "the requested target" into tradable alpha signals and social sentiment factors; validate.
+  - 'Channel assessment — **Agreement**: do three channels align?'
+  - '**Strength**: how extreme (consensus / participation)'
+  - '**Freshness**: decay (often 1–3 days)'
+  - '**Source quality**: KOL > pro communities > retail (contrarian use)'
+  - 'MCSF (multi-channel sentiment factor) — Σ(weight_i × sentiment_i) / Σ weight'
+  - 'Suggested weights: Twitter KOL 40% / Telegram pro 35% / Reddit WSB 25% (contrarian tilt)'
+  - 'Z-score on 60d rolling history'
+  - 'Trade: MCSF > +1.5σ overheated (fade short); < −1.5σ ice cold (fade long)'
+  - 'Attention momentum — (this week mentions − last week) / last week'
+  - '>100% WoW = attention spike; historically price may follow within ~3 days'
+  - 'KOL consensus flip — Track historically bullish cluster tilting bearish; often leads turns by 1–5 days'
+  - |-
+    Reddit FOMO contrarian — WSB greed index > 80th pct → bearish fade; historically >65% prob of pullback within 10d
+  - 'Validation — **Event study**: T+1/3/7/30 excess after signal'
+  - '**IC** vs forward return'
+  - '**Long–short** book test'
+  - '**OOS** last 6m to limit overfit'
+  - 'Strategy glue — Entry when composite score crosses threshold'
+  - 'Hold 1–5d typical decay horizon'
+  - 'Stop if sentiment reverses'
+  - 'Size ∝ signal strength'
+  - |-
+    Required output — **Three-channel scorecard** — Twitter / Telegram / Reddit scored −5 to +5; consistency high/med/low; net direction
+  - |-
+    Required output — **Four factor readings** — MCSF, attention momentum, KOL flip, Reddit FOMO—values, in-trade zone?, direction
+  - |-
+    Required output — **Historical effectiveness** — Per factor: T+1/3/7/30 mean excess and win rate; significance
+  - |-
+    Required output — **Combined alpha verdict** — Buy / neutral / sell / contrarian for "the requested target"; strength 1–5 stars; suggested holding horizon
+  - |-
+    Required output — **Monitoring plan** — Refresh cadence, key thresholds, decay updates; blend with fundamental factors
+  - 'Use factor_analysis for factor stats.'
+  skills: [social-media-intelligence, factor-research, quant-statistics, multi-factor]
+  requires_compute: true
+source_refs:
+- agent/src/swarm/presets/factor_research_committee.yaml:16-47
+- agent/src/swarm/presets/factor_research_committee.yaml:64-96
+- agent/src/swarm/presets/factor_research_committee.yaml:113-160
+- agent/src/swarm/presets/social_alpha_team.yaml:194-240
+- agent/src/swarm/presets/factor_research_committee.yaml:9-47
+- agent/src/swarm/presets/factor_research_committee.yaml:57-96
+- agent/src/swarm/presets/factor_research_committee.yaml:106-160
+- agent/src/swarm/presets/quant_strategy_desk.yaml:33-47
+- agent/src/swarm/presets/social_alpha_team.yaml:187-240

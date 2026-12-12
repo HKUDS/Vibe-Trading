@@ -2,7 +2,7 @@
 name: private-company-research
 category: analysis
 tools: [run_swarm, web_search, report_audit]
-description: "Valuation research on unlisted or pre-IPO companies: confidence-labelled evidence, six parallel lenses via run_swarm, fair-value range and exit paths. Use only for private companies."
+description: "Valuation research on unlisted or pre-IPO companies: confidence-labelled evidence, six parallel Desk lenses, fair-value range and exit paths. Use only for private companies."
 ---
 
 # Private-Company Research: Multi-Lens Deep Framework
@@ -30,7 +30,7 @@ Private companies are where AI bias is worst. Watch for:
 
 ## Execution
 
-Six lenses, best run **in parallel** (via `run_swarm`, one worker per lens; or sequentially via `web_search`):
+Six lenses, best run **in parallel** (in Desk (formerly Swarm) via `run_swarm`, one worker per lens; or sequentially via `web_search`):
 
 | Role | Lens |
 |------|------|
@@ -149,7 +149,7 @@ Save via `write_file` to `reports/{company}/{company}-private-{YYYYMMDD}.md`. Ru
 
 ## Key Principles
 
-1. **6 lenses in parallel** (`run_swarm`, or sequential).
+1. **6 lenses in parallel** (in Desk via `run_swarm`, or sequential).
 2. **Transparent derivation** — show the math and assumptions; don't hand-wave numbers.
 3. **Cross-validate** — key data ≥2 sources; conflicts all listed.
 4. **Signal-consistency check** — mandatory cross-lens check at synthesis.

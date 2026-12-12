@@ -397,13 +397,6 @@ class AgentRuntime:
         trace.prepare_workspace(run_dir)
 
         session_bound = self._local_thread_path is None and bool(session_id)
-        self._session_project = SessionProject(
-            session_id if session_bound else None, trace.turn_id,
-            policy=attach_policy(session_id, SESSIONS_DIR) if session_bound else DEFAULT_ATTACH_POLICY,
-            state=getattr(trace, "project_state", None) if session_bound else None,
-        )
-        self._session_project_token = bind_session_project(self._session_project)
-
         self.tool_env.data_window = UserDataWindow.parse(user_message)
         # History only narrows constraints and cannot carry authorization.
         self.tool_env.identity = IdentityLedger(
@@ -416,6 +409,13 @@ class AgentRuntime:
             seed_prompt_symbols=trace.queued_input_id is None and trace.answer_to_question_id is None,
             restored_state=(trace.identity_state if self._local_thread_path is None else None),
         )
+        self._session_project = SessionProject(
+            session_id if session_bound else None, trace.turn_id,
+            policy=attach_policy(session_id, SESSIONS_DIR) if session_bound else DEFAULT_ATTACH_POLICY,
+            state=getattr(trace, "project_state", None) if session_bound else None,
+            export_identity=self.tool_env.identity.export_state,
+        )
+        self._session_project_token = bind_session_project(self._session_project)
 
         context = ContextBuilder(self.registry, self.memory,
                                   persistent_memory=self._persistent_memory,

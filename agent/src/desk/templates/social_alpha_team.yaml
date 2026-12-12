@@ -1,0 +1,84 @@
+definition_id: builtin/social_alpha_team
+revision: 1
+schema_version: 1
+variables:
+  - {name: target, value_type: string, required: true}
+  - {name: timeframe, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 210}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: twitter_analyst
+    kind: role
+    role_ref: {role_id: builtin/sentiment_analysis, revision: 1}
+    mode: twitter
+    position: {x: 260, y: 60}
+  - node_id: telegram_analyst
+    kind: role
+    role_ref: {role_id: builtin/sentiment_analysis, revision: 1}
+    mode: telegram
+    position: {x: 260, y: 210}
+  - node_id: reddit_analyst
+    kind: role
+    role_ref: {role_id: builtin/sentiment_analysis, revision: 1}
+    mode: reddit
+    position: {x: 260, y: 360}
+  - node_id: alpha_synthesizer
+    kind: role
+    role_ref: {role_id: builtin/factor_research, revision: 1}
+    mode: social_alpha
+    position: {x: 520, y: 210}
+    additional_inputs:
+      - {name: twitter_report, schema: sentiment_percentiles/v1}
+      - {name: telegram_report, schema: sentiment_percentiles/v1}
+      - {name: reddit_report, schema: sentiment_percentiles/v1}
+  - node_id: report
+    kind: report
+    mode: social_alpha_team
+    position: {x: 780, y: 210}
+    inputs:
+      - {name: factor_specs, schema: factor_specs/v1}
+      - {name: ic_panel, schema: ic_panel/v1}
+      - {name: validation_registry, schema: validation_registry/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: twitter_analyst}
+  - {source: collect, target: telegram_analyst}
+  - {source: collect, target: reddit_analyst}
+  - {source: twitter_analyst, target: alpha_synthesizer}
+  - {source: telegram_analyst, target: alpha_synthesizer}
+  - {source: reddit_analyst, target: alpha_synthesizer}
+  - {source: alpha_synthesizer, target: report}
+  - source: collect
+    target: twitter_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: telegram_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: reddit_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: alpha_synthesizer
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: twitter_analyst
+    target: alpha_synthesizer
+    binding: {output_port: sentiment_percentiles, input_port: twitter_report}
+  - source: telegram_analyst
+    target: alpha_synthesizer
+    binding: {output_port: sentiment_percentiles, input_port: telegram_report}
+  - source: reddit_analyst
+    target: alpha_synthesizer
+    binding: {output_port: sentiment_percentiles, input_port: reddit_report}
+  - source: alpha_synthesizer
+    target: report
+    binding: {output_port: factor_specs, input_port: factor_specs}
+  - source: alpha_synthesizer
+    target: report
+    binding: {output_port: ic_panel, input_port: ic_panel}
+  - source: alpha_synthesizer
+    target: report
+    binding: {output_port: validation_registry, input_port: validation_registry}

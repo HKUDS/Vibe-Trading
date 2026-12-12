@@ -1,0 +1,101 @@
+definition_id: builtin/pairs_research_lab
+revision: 1
+schema_version: 1
+variables:
+  - {name: market, value_type: string, required: true}
+  - {name: sector, value_type: string, required: false}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 60}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: correlation_scanner
+    kind: role
+    role_ref: {role_id: builtin/statistical_research, revision: 1}
+    mode: pair_correlation
+    position: {x: 260, y: 60}
+  - node_id: cointegration_tester
+    kind: role
+    role_ref: {role_id: builtin/statistical_research, revision: 1}
+    mode: pair_cointegration
+    position: {x: 520, y: 60}
+    additional_inputs:
+      - {name: correlation_candidates, schema: correlation/v1}
+  - node_id: pair_strategist
+    kind: role
+    role_ref: {role_id: builtin/strategy_backtest, revision: 1}
+    mode: pairs
+    position: {x: 780, y: 60}
+    additional_inputs:
+      - {name: correlation_report, schema: correlation/v1}
+      - {name: cointegration_report, schema: cointegration/v1}
+  - node_id: microstructure_reviewer
+    kind: review
+    role_ref: {role_id: builtin/execution_analysis, revision: 1}
+    mode: pairs_review
+    position: {x: 1040, y: 60}
+    additional_inputs:
+      - {name: strategy_report, schema: run_card/v1}
+      - {name: correlation_report, schema: correlation/v1}
+      - {name: cointegration_report, schema: cointegration/v1}
+  - node_id: report
+    kind: report
+    mode: pairs_research_lab
+    position: {x: 1300, y: 60}
+    inputs:
+      - {name: cost_breakdown, schema: cost_breakdown/v1}
+      - {name: capacity, schema: capacity/v1}
+      - {name: cointegration, schema: cointegration/v1}
+      - {name: pair_strategy, schema: run_card/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: correlation_scanner}
+  - {source: correlation_scanner, target: cointegration_tester}
+  - {source: correlation_scanner, target: pair_strategist}
+  - {source: cointegration_tester, target: pair_strategist}
+  - {source: pair_strategist, target: microstructure_reviewer}
+  - {source: microstructure_reviewer, target: report}
+  - source: collect
+    target: correlation_scanner
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: cointegration_tester
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: pair_strategist
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: microstructure_reviewer
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: correlation_scanner
+    target: cointegration_tester
+    binding: {output_port: correlation, input_port: correlation_candidates}
+  - source: correlation_scanner
+    target: pair_strategist
+    binding: {output_port: correlation, input_port: correlation_report}
+  - source: cointegration_tester
+    target: pair_strategist
+    binding: {output_port: cointegration, input_port: cointegration_report}
+  - source: pair_strategist
+    target: microstructure_reviewer
+    binding: {output_port: run_card, input_port: strategy_report}
+  - source: correlation_scanner
+    target: microstructure_reviewer
+    binding: {output_port: correlation, input_port: correlation_report}
+  - source: cointegration_tester
+    target: microstructure_reviewer
+    binding: {output_port: cointegration, input_port: cointegration_report}
+  - source: microstructure_reviewer
+    target: report
+    binding: {output_port: cost_breakdown, input_port: cost_breakdown}
+  - source: microstructure_reviewer
+    target: report
+    binding: {output_port: capacity, input_port: capacity}
+  - source: cointegration_tester
+    target: report
+    binding: {output_port: cointegration, input_port: cointegration}
+  - source: pair_strategist
+    target: report
+    binding: {output_port: run_card, input_port: pair_strategy}

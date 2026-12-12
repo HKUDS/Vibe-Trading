@@ -29,7 +29,7 @@ the wall-clock activity watchdog.
 
 | Layer | What happens |
 |-------|--------------|
-| **Plan** | Selects the relevant finance skills, tools, data sources, and swarm preset when useful. |
+| **Plan** | Selects the relevant finance skills, tools, data sources, and a Desk (formerly swarm) preset when useful. |
 | **Ground** | Pulls A-shares, HK/US/Canada/UK equities, crypto, futures, forex, documents, or web context through the available loaders. |
 | **Execute** | Generates testable strategy code, runs tools, and uses the matching backtest engine or analysis workflow. |
 | **Validate** | Adds metrics, benchmark comparison, Monte Carlo, Bootstrap, Walk-Forward, run cards, and warnings where applicable. |
@@ -55,7 +55,7 @@ Projects replace the hypothesis registry, the strategy store (SDM), strategy dis
 - In an IM group chat the session is shared, so an attached project applies to everyone in the chat.
 - A run is linked to a project only when its `config.json` carries an `idea_id` (the backtest then records a bench for that idea), when a save or link names it (the agent may link only runs its own session produced), or when it is a Research Lab study of a linked run. The agent treats saved records as earlier work, not as evidence for the current answer, and never recommends a stored strategy whose regime evidence is missing or insufficient (the `research-projects` skill).
 
-**Agent tools.** `project` reads (search, get, compare, export, decay_check) and `project_write` writes (save, link, attach, detach, adapt, refresh_evidence, enable, disable, scan). Child agents and swarm nodes get only `project`.
+**Agent tools.** `project` reads (search, get, compare, export, decay_check) and `project_write` writes (save, link, attach, detach, adapt, refresh_evidence, enable, disable, scan). Child agents and Desk steps get only `project`.
 
 **CLI.** `vibe-trading project list | show | search | create | archive | note | link | refresh | adapt | scan | enable | disable | attach | detach`; run `vibe-trading project --help` for the arguments. A CLI write is yours: the agent can read it but not overwrite it.
 
@@ -269,7 +269,9 @@ vibe-trading run -p "Analyze the current Fed rate path, USD strength, and impact
 vibe-trading run -p "Deep dive BTC on-chain: whale flows, exchange balances, miner activity, and funding rates"
 ```
 
-### Swarm Workflows
+<a name="swarm-workflows"></a>
+
+### Desk Workflows
 
 ```bash
 # Bull/bear debate on a stock
@@ -288,7 +290,7 @@ vibe-trading --swarm-run macro_rates_fx_desk '{"focus": "Fed pivot impact on EM 
 vibe-trading --swarm-retry <run_id> --swarm-resume
 ```
 
-Each Swarm task keeps its reports, summary and message log under
+Each Desk task on the classic runner keeps its reports, summary and message log under
 `artifacts/<agent_id>/<task_id>/`, so tasks assigned to the same agent retain
 their own output during sequential or parallel execution. Retrying a task clears
 only that task's output; completed task artifacts remain available to downstream

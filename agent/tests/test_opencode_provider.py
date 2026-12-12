@@ -99,6 +99,7 @@ def test_swarm_public_provider_allowlist_includes_opencode() -> None:
     from src.swarm.models import _PUBLIC_PROVIDERS
 
     assert "opencode" in _PUBLIC_PROVIDERS
+    assert "custom" in _PUBLIC_PROVIDERS
 
 
 def test_cli_onboarding_surfaces_agree() -> None:

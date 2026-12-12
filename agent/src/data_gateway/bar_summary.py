@@ -13,7 +13,7 @@ def summarize_bars(payload, interval):
 
     Returns:
         Counts, endpoints, sequence checks and existing provenance per symbol.
-        Sampled series are explicitly identified; spacing is not calendar coverage.
+        The ending bars include the last two source bars if available.
     """
     summaries = {}
     seconds = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800, "1H": 3600, "4H": 14400}.get(interval)
@@ -25,12 +25,14 @@ def summarize_bars(payload, interval):
         if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
             continue
         first, last = rows[0], rows[-1]
+        last_rows = value.get("last_rows", rows[-1:]) if sampled else rows[-2:]
         def stamp(row):
             return row.get("trade_date", row.get("time"))
         summary = {
             "returned_rows": len(rows), "source_rows": value.get("rows") if sampled else len(rows),
             "sampled": sampled, "first_time": stamp(first), "last_time": stamp(last),
             "first_close": first.get("close"), "last_close": last.get("close"),
+            "last_row": last, "last_rows": last_rows,
             "provenance": payload.get("_provenance", {}).get(symbol, {}),
             "coverage": payload.get("_coverage", {}).get(symbol, {"coverage_verified": False, "reason": "calendar_not_checked_on_this_path"}),
         }
@@ -51,7 +53,6 @@ def summarize_bars(payload, interval):
             change = ((closing / opening - 1) * 100
                       if numeric(opening) and numeric(closing) and opening > 0 else None)
             summary["first_row"] = first
-            summary["last_row"] = last
             summary["statistics"] = {
                 "high": aggregate("high", max), "low": aggregate("low", min),
                 "volume_sum": aggregate("volume", math.fsum),

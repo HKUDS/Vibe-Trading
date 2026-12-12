@@ -1,0 +1,81 @@
+definition_id: builtin/derivatives_strategy_desk
+revision: 1
+schema_version: 1
+playbook:
+  required:
+    strategy_designer: true
+variables:
+  - {name: target, value_type: string, required: true}
+  - {name: view, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 60}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: vol_analyst
+    kind: role
+    role_ref: {role_id: builtin/options_analysis, revision: 1}
+    mode: volatility
+    position: {x: 260, y: 60}
+  - node_id: strategy_designer
+    kind: role
+    role_ref: {role_id: builtin/options_analysis, revision: 1}
+    mode: strategy
+    position: {x: 520, y: 60}
+    additional_inputs:
+      - {name: vol_context, schema: vol_surface/v1}
+  - node_id: greeks_manager
+    kind: review
+    role_ref: {role_id: builtin/options_analysis, revision: 1}
+    mode: greeks_review
+    position: {x: 780, y: 60}
+    additional_inputs:
+      - {name: strategy_context, schema: leg_specs/v1}
+      - {name: vol_context, schema: vol_surface/v1}
+  - node_id: report
+    kind: report
+    mode: derivatives_strategy_desk
+    position: {x: 1040, y: 60}
+    inputs:
+      - {name: greeks_table, schema: greeks_table/v1}
+      - {name: option_stress, schema: option_stress/v1}
+      - {name: leg_specs, schema: leg_specs/v1}
+      - {name: payoff, schema: payoff/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: vol_analyst}
+  - {source: vol_analyst, target: strategy_designer}
+  - {source: strategy_designer, target: greeks_manager}
+  - {source: greeks_manager, target: report}
+  - source: collect
+    target: vol_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: strategy_designer
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: greeks_manager
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: vol_analyst
+    target: strategy_designer
+    binding: {output_port: vol_surface, input_port: vol_context}
+  - source: strategy_designer
+    target: greeks_manager
+    binding: {output_port: leg_specs, input_port: strategy_context}
+  - source: vol_analyst
+    target: greeks_manager
+    binding: {output_port: vol_surface, input_port: vol_context}
+  - source: greeks_manager
+    target: report
+    binding: {output_port: greeks_table, input_port: greeks_table}
+  - source: greeks_manager
+    target: report
+    binding: {output_port: option_stress, input_port: option_stress}
+  - source: strategy_designer
+    target: report
+    binding: {output_port: leg_specs, input_port: leg_specs}
+  - source: strategy_designer
+    target: report
+    binding: {output_port: payoff, input_port: payoff}

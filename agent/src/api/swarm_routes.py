@@ -9,7 +9,9 @@ from src.config.accessor import get_env_config
 
 from src.product.tool_policy import ToolPolicy
 
+import asyncio
 import json
+from contextlib import asynccontextmanager
 from typing import Any, Awaitable, Callable
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
@@ -20,6 +22,12 @@ from fastapi.responses import StreamingResponse
 # ---------------------------------------------------------------------------
 
 _swarm_runtime = None
+
+
+def _recover_lead_archives() -> None:
+    from src.swarm.store import SwarmStore, swarm_runs_root
+
+    SwarmStore(swarm_runs_root()).recover_desk_runs()
 
 
 def _get_swarm_runtime():
@@ -70,6 +78,16 @@ def register_swarm_routes(
     if require_event_stream_auth is None:
         require_event_stream_auth = host.require_event_stream_auth
 
+    host_lifespan = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def lifespan_with_desk_recovery(application):
+        async with host_lifespan(application) as state:
+            await asyncio.to_thread(_recover_lead_archives)
+            yield state
+
+    app.router.lifespan_context = lifespan_with_desk_recovery
+
     def _host_validate_path_param(value: str, kind: str) -> None:
         h = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
         h._validate_path_param(value, kind)
@@ -93,33 +111,22 @@ def register_swarm_routes(
         return list_presets()
 
     @app.post("/swarm/runs", dependencies=[Depends(require_auth)])
-    async def create_swarm_run(payload: dict, http_request: Request):
-        """Start a swarm run: body must include preset_name and user_vars."""
-        runtime = _get_swarm_runtime()
-        preset_name = payload.get("preset_name", "")
-        user_vars = payload.get("user_vars", {})
-        try:
-            run = runtime.start_run(
-                preset_name,
-                user_vars,
-                include_shell_tools=_host_shell_tools_enabled_for_request(http_request, runtime.policy),
-            )
-            return {"id": run.id, "status": run.status.value, "preset_name": run.preset_name}
-        except FileNotFoundError as e:
-            raise HTTPException(status_code=404, detail=str(e))
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e))
+    def create_swarm_run(payload: dict):
+        """Start a lead Desk run using the historical Swarm URL."""
+        from src.api.desk_routes import launch_from_payload
+
+        return launch_from_payload(payload, compatibility=True)
 
     @app.get("/swarm/runs", dependencies=[Depends(require_auth)])
     async def list_swarm_runs(limit: int = Query(20, ge=1, le=100)):
-        """List swarm runs (newest first), reconciled."""
+        """List swarm runs newest first with projected status."""
+        from src.desk.entry import desk_card_fields
+
         runtime = _get_swarm_runtime()
         runs = runtime._store.list_runs(limit=limit)
         items = []
         for r in runs:
-            # Reconcile each row: a zombie running run will be auto-finalized so
-            # the dashboard never shows a "running" stuck row.
-            reconciled = runtime._store.reconcile_run(r, write=True)
+            reconciled = runtime._store.reconcile_run(r, write=False)
             items.append(
                 {
                     "id": reconciled.id,
@@ -129,6 +136,7 @@ def register_swarm_routes(
                     "created_at": reconciled.created_at,
                     "completed_at": reconciled.completed_at,
                     "task_count": len(reconciled.tasks),
+                    **desk_card_fields(runtime._store, reconciled),
                     "completed_count": sum(
                         1 for t in reconciled.tasks if t.status.value == "completed"
                     ),
@@ -138,18 +146,34 @@ def register_swarm_routes(
 
     @app.get("/swarm/runs/{run_id}", dependencies=[Depends(require_auth)])
     async def get_swarm_run(run_id: str):
-        """Swarm run detail including task statuses (reconciled)."""
+        """Return swarm run detail with projected run and task statuses."""
         _host_validate_path_param(run_id, "run_id")
         runtime = _get_swarm_runtime()
         loaded = runtime._store.load_run(run_id)
         if not loaded:
             raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
 
-        run = runtime._store.reconcile_run(loaded, write=True)
+        if loaded.kind == "desk":
+            loaded = runtime._store.recover_desk_run(run_id) or loaded
+        run = runtime._store.reconcile_run(loaded, write=False)
 
+        from src.api.desk_routes import _read_run_definition_snapshot, _run_definition_metadata, _run_step_labels
+        from src.desk.entry import desk_card_fields
         from src.swarm.models import public_model_metadata, public_provider_metadata
         from src.swarm.serialization import serialize_task
+        from src.tools.desk_runs_tool import desk_run_payload, read_lead_view
 
+        desk_fields: dict[str, Any] = {**desk_card_fields(runtime._store, run)}
+        lead = read_lead_view(run_id) if run.kind == "desk" else None
+        if lead is not None:
+            desk_fields.update(
+                kind="desk", definition_id=run.preset_name, display_name=lead.title,
+                lead={**desk_run_payload(lead, runtime._store), "report_markdown": lead.report_markdown},
+            )
+        elif run.kind == "desk":
+            definition_snapshot = _read_run_definition_snapshot(runtime._store, run_id)
+            desk_fields.update(_run_definition_metadata(definition_snapshot))
+            desk_fields["desk_steps"] = _run_step_labels(definition_snapshot, run)
         return {
             "id": run.id,
             "preset_name": run.preset_name,
@@ -170,6 +194,7 @@ def register_swarm_routes(
             "completed_at": run.completed_at,
             "final_report": run.final_report,
             "report_is_partial": run.report_is_partial,
+            **desk_fields,
             # Key names AND value policy mirror the MCP run payload
             # (mcp_server._run_to_dict): provider/model pass through the same
             # public-metadata gate on read, so a run.json written before that
@@ -194,8 +219,6 @@ def register_swarm_routes(
         last_event_id: int | None = Header(None, alias="Last-Event-ID", ge=0),
     ):
         """SSE stream for a swarm run."""
-        import asyncio
-
         _host_validate_path_param(run_id, "run_id")
         runtime = _get_swarm_runtime()
         if not runtime._store.load_run(run_id):
@@ -208,18 +231,23 @@ def register_swarm_routes(
             while True:
                 if await request.is_disconnected():
                     break
-                events = runtime._store.read_events(run_id, after_index=idx)
-                for evt in events:
-                    idx += 1
-                    yield f"id: {idx}\nevent: {evt.type}\ndata: {json.dumps(evt.model_dump(), ensure_ascii=False)}\n\n"
                 run = runtime._store.load_run(run_id)
                 if not run:
                     yield 'event: done\ndata: {"status": "missing"}\n\n'
                     break
-                # Reconcile so a zombie running run can still close this SSE
-                # stream cleanly — without it, a dead host would keep the
-                # stream open forever and block the dashboard's "done" state.
-                reconciled = runtime._store.reconcile_run(run, write=True)
+                if run.kind == "desk":
+                    run = runtime._store.recover_desk_run(run_id) or run
+                reconciled, recovery = runtime._store.project_run(run)
+                if recovery is not None:
+                    journal = runtime._store.read_events(run_id)
+                    if all(evt.type != recovery.type for evt in journal):
+                        journal.append(recovery)
+                    events = journal[idx:]
+                else:
+                    events = runtime._store.read_events(run_id, after_index=idx)
+                for evt in events:
+                    idx += 1
+                    yield f"id: {idx}\nevent: {evt.type}\ndata: {json.dumps(evt.model_dump(), ensure_ascii=False)}\n\n"
                 if reconciled.status.value in ("completed", "failed", "cancelled"):
                     yield f'event: done\ndata: {{"status": "{reconciled.status.value}"}}\n\n'
                     break
@@ -231,15 +259,27 @@ def register_swarm_routes(
     async def cancel_swarm_run(run_id: str):
         """Cancel an active swarm run."""
         _host_validate_path_param(run_id, "run_id")
-        runtime = _get_swarm_runtime()
-        ok = runtime.cancel_run(run_id)
-        if not ok:
-            # Runs started by the agent are owned by a runtime created inside the
-            # tool call; the module index is the only handle that reaches them.
-            from src.swarm.runtime import cancel_indexed_run
+        from src.desk.entry import cancel_swarm_run as cancel_run
+        from src.swarm.store import _RunStateLockError
 
-            ok = cancel_indexed_run(run_id)
-        if not ok:
+        runtime = _get_swarm_runtime()
+        try:
+            cancelled = cancel_run(runtime, runtime._store, run_id, raise_lock_errors=True)
+        except _RunStateLockError as exc:
+            # The store currently uses one exception class for timeout, reentry and open failures.
+            if str(exc) == "Could not acquire swarm run state lock: timed out; retry the operation":
+                raise HTTPException(503, detail={
+                    "code": "swarm_cancel_lock_retry", "message": "Swarm run state lock is busy. Retry cancellation.",
+                }) from exc
+            if str(exc) == "Cannot re-enter a swarm run state lock on the same thread":
+                detail = {"code": "swarm_cancel_lock_reentry", "message": str(exc)}
+            else:
+                detail = {
+                    "code": "swarm_cancel_lock_unavailable",
+                    "message": "Swarm run state lock could not be opened or was invalid.",
+                }
+            raise HTTPException(500, detail=detail) from exc
+        if not cancelled:
             raise HTTPException(status_code=404, detail=f"No active run {run_id}")
         return {"status": "cancelled"}
 
@@ -262,11 +302,15 @@ def register_swarm_routes(
         # before we gate on status; only a genuinely active run blocks retry.
         from src.swarm.models import RunStatus
 
-        reconciled = runtime._store.reconcile_run(loaded, write=True)
+        reconciled = runtime._store.reconcile_run(loaded, write=False)
         if reconciled.status == RunStatus.running:
             raise HTTPException(
                 status_code=409, detail="Cannot retry a running run. Cancel it first."
             )
+        if getattr(reconciled, "kind", None) == "desk":
+            from src.desk.entry import DESK_RETRY_ERROR
+
+            raise HTTPException(status_code=409, detail=DESK_RETRY_ERROR)
         if resume and reconciled.status not in (RunStatus.failed, RunStatus.cancelled):
             raise HTTPException(
                 status_code=409,
@@ -282,6 +326,7 @@ def register_swarm_routes(
                 reconciled.user_vars or {},
                 include_shell_tools=_host_shell_tools_enabled_for_request(http_request, runtime.policy),
                 resume_from=reconciled if resume else None,
+                retry_source_id=run_id,
             )
             return {
                 "id": new_run.id,

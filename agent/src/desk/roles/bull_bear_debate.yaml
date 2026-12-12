@@ -1,0 +1,151 @@
+role_id: builtin/bull_bear_debate
+revision: 1
+name_zh: 多空辩论
+name_en: Bull–Bear Debate
+group: 辩论
+methods:
+- |-
+  Ground the case in technical levels and price–volume action, relative valuation, and evidence about earnings quality and positioning. Assess the case independently.
+- |-
+  State 3–5 strongest points with their confidence or severity, a scenario-based price range, and evidence that would invalidate the case.
+- |-
+  For financial figures, prefer citing the original SEC filing available by the research cutoff,
+  since `get_financial_statements` may include later revisions.
+skills: [technical-basic, fundamental-filter, valuation-model, risk-analysis, investor-lenses]
+data_requirements:
+- {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, port: snapshot}
+- {need_id: issuer.statements, data_surface: issuer.statements, tool_name: get_financial_statements, port: snapshot}
+- {need_id: issuer.sec_filings, data_surface: issuer.sec_filings, tool_name: get_sec_filings, required: false, port: snapshot}
+- {need_id: security.valuation, data_surface: security.valuation, tool_name: get_fundamentals, port: snapshot}
+- {need_id: issuer.events, data_surface: issuer.events, tool_name: get_stock_news, port: snapshot}
+- {need_id: issuer.market_flows, data_surface: issuer.market_flows, tool_name: get_fund_flow, required: false, port: snapshot}
+- {need_id: issuer.margin_trading, data_surface: issuer.margin_trading, tool_name: get_margin_trading, required: false,
+  port: snapshot}
+- {need_id: market.fred_series, data_surface: market.fred_series, tool_name: get_macro_series, required: false,
+  port: snapshot}
+- {need_id: market.risk_history, data_surface: market.risk_history, tool_name: get_market_data, required: false,
+  port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: blind_openings, schema: blind_openings/v1}
+- {name: claim_ids, schema: claim_ids/v1}
+- {name: rebuttals, schema: rebuttals/v1}
+- {name: concessions, schema: concessions/v1}
+- {name: unresolved_issues, schema: unresolved_issues/v1}
+modes:
+- name: bull
+  methods:
+  - 'Ground every bullish point in data and stay objective.'
+  - |-
+    For the requested target (market: the requested market), produce a full bull argument and a coherent long framework.
+  - 'Technical analysis — Focus: trend direction, key supports, breakout signals, price–volume alignment'
+  - 'Check MA stack (MA5/20/60/250)'
+  - 'MACD golden cross / histogram compression; RSI regime'
+  - 'Whether volume expands on rallies (bullish volume confirmation)'
+  - 'Fundamental analysis — Valuation margin of safety: PE/PB vs historical percentile and industry discount'
+  - 'Earnings quality: ROE/ROIC trends, FCF conversion, operating leverage'
+  - 'Growth: revenue/earnings growth, industry ceiling, share-gain logic'
+  - 'Catalysts: orders, capacity, policy, M&A and other near-term positives'
+  - 'Sentiment & positioning — Institutional positioning: fund reports, 13F changes'
+  - 'Margin balance, northbound net inflows (where applicable)'
+  - 'Analyst upgrades and target-price lifts'
+  - 'Retail sentiment (fear/greed, buzz): whether levels are low (contrarian)'
+  - |-
+    Required output — **Bull thesis bullets** — 3–5 one-line strongest bull points, each with confidence (high/medium)
+  - 'Required output — **Technical detail** — All bullish technical signals, with key levels (support, target)'
+  - 'Required output — **Fundamental upside** — Quantified valuation room, earnings leverage, core catalysts'
+  - |-
+    Required output — **Sentiment & flow support** — Capital flows, institutional stance, sentiment cycle stage
+  - |-
+    Required output — **Catalyst calendar** — Specific events over the next 1–3 months that could drive upside, with timing
+  - |-
+    Required output — **Bull target prices** — Range from three angles: valuation re-rating, earnings growth, technical objectives
+  - |-
+    Required output — **Main risk to the bull case** — Honestly list 2–3 scenarios that would invalidate the bull thesis
+  - 'Use factor_analysis for quantitative support.'
+  skills: [technical-basic, fundamental-filter, yfinance, earnings-revision, sentiment-analysis, valuation-model,
+    risk-analysis, investor-lenses]
+- name: bear
+  methods:
+  - |-
+    Challenge consensus and assess downside independently across technical breakdown, valuation, fundamentals, and overheated sentiment.
+  - |-
+    For the requested target (market: the requested market), produce a full bear / risk argument and a complete risk identification framework.
+  - 'Technical risk — Key resistance, topping patterns (head-and-shoulders, double top, triple top)'
+  - 'Divergence: price new highs but MACD/RSI not (bearish divergence)'
+  - 'Price–volume divergence: price up on shrinking volume'
+  - 'Death cross, break of critical support—risk assessment'
+  - 'Valuation bubble — PE/PB/PS vs historical percentile and industry premium'
+  - |-
+    Gap between price and fair value — report a DCF intrinsic value only from
+      an executed `quantlib_call` `valuation.dcf` `run_dcf` with sourced inputs.
+      Otherwise anchor fair value on something you can
+      source: historical multiple percentiles, or a mean-reversion target from
+      a stated multiple and earnings assumption, with the assumption labelled
+  - 'Promised vs delivered earnings track record'
+  - 'Red flags in goodwill, deferred revenue, receivables, etc.'
+  - 'Fundamental deterioration — Structural drivers of falling gross/net margins'
+  - 'Intensifying competition: entrants, price war, substitutes'
+  - 'Debt load: leverage, interest coverage, refinancing risk'
+  - 'Management issues: insider selling, unlock pressure from incentive plans'
+  - 'Risk & volatility analysis — Historical max drawdown; tail metrics (VaR/CVaR)'
+  - 'Correlation and beta vs market/industry'
+  - 'Macro headwinds: rates, FX, regulation'
+  - |-
+    Compute the risk numbers, do not assert them. From bars pulled with
+    `get_market_data`, using `quantlib_call` (action=describe first, then action=call):
+    `src.quantlib.risk.historical_var` / `parametric_var` / `historical_cvar`
+    (confidence and horizon are arguments — state which you used),
+    `max_drawdown_analysis(equity)` for the drawdown profile, and
+    `fit_gpd_tail(returns)` for the tail beyond the empirical sample.
+    Option-implied vol is retrievable, not assumable: pull the chain with
+    `get_options_chain`, read ATM implied vol off the strike ladder for the
+    nearest expiration beyond your horizon, and compare it with the realised
+    vol you computed from the bars. A wide IV-over-HV premium is a bear point
+    in its own right. The chain is Yahoo-backed and **US-listed only** — if
+    The requested target is not US-listed, say so and omit the IV section rather than
+    substituting a guess. Borrow / short-lending cost has no data source in
+    this system: do not report a borrow fee.
+  - 'Required output — **Bear risk bullets** — 3–5 one-line top bear points, each with severity (high/medium)'
+  - |-
+    Required output — **Technical breakdown risk** — All topping patterns and divergences, with resistance and stop levels
+  - |-
+    Required output — **Valuation bubble assessment** — Quantify premium vs fair value; state the fair-value method (historical percentile or stated-multiple mean reversion) and its assumptions, not a DCF
+  - 'Required output — **Fundamental deterioration evidence** — Concrete data for weakening quality'
+  - |-
+    Required output — **Risk metrics** — VaR and CVaR from `src.quantlib.risk` (name the confidence level and horizon), max drawdown from `max_drawdown_analysis`, tail downside from `fit_gpd_tail`; state the sample window every figure came from
+  - 'Required output — **Bear target prices** — Downside range from multiple mean reversion and earnings cuts'
+  - |-
+    Required output — **What would disprove the bear case** — Signals that would invalidate the bear thesis (i.e., bull-side rebuttal points)
+  - |-
+    Prefer portfolio_risk_xray for full-history VaR/ES, drawdown, volatility and
+    correlation; it fetches the complete sample without transcribing returns.
+    A single-symbol long-only basket is normalized to 100%, so its risk is
+    asset-level, not a 3% or 4% NAV position. State the basis explicitly.
+    Use technical_indicators for RSI, moving averages and volume statistics.
+    Use factor_analysis for risk-factor views.
+  skills: [technical-basic, fundamental-filter, yfinance, risk-analysis, volatility, valuation-model, investor-lenses]
+  data_requirements:
+  - {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, port: snapshot}
+  - {need_id: issuer.statements, data_surface: issuer.statements, tool_name: get_financial_statements, port: snapshot}
+  - {need_id: issuer.sec_filings, data_surface: issuer.sec_filings, tool_name: get_sec_filings, required: false, port: snapshot}
+  - {need_id: security.valuation, data_surface: security.valuation, tool_name: get_fundamentals, port: snapshot}
+  - {need_id: issuer.events, data_surface: issuer.events, tool_name: get_stock_news, port: snapshot}
+  - {need_id: issuer.market_flows, data_surface: issuer.market_flows, tool_name: get_fund_flow, required: false,
+    port: snapshot}
+  - {need_id: issuer.margin_trading, data_surface: issuer.margin_trading, tool_name: get_margin_trading, required: false,
+    port: snapshot}
+  - {need_id: market.fred_series, data_surface: market.fred_series, tool_name: get_macro_series, required: false,
+    port: snapshot}
+  - {need_id: market.risk_history, data_surface: market.risk_history, tool_name: get_market_data, required: false,
+    port: snapshot}
+  - {need_id: security.us_option_quotes, data_surface: security.us_option_quotes, tool_name: get_options_chain,
+    required: false, port: snapshot}
+source_refs:
+- agent/src/swarm/presets/investment_committee.yaml:16-46
+- agent/src/swarm/presets/investment_committee.yaml:65-123
+- agent/src/swarm/presets/investment_committee.yaml:33-46
+- agent/src/swarm/presets/investment_committee.yaml:100-123
+- agent/src/swarm/presets/investment_committee.yaml:9-46
+- agent/src/swarm/presets/investment_committee.yaml:58-123

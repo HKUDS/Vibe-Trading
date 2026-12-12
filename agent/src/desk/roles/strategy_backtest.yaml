@@ -1,0 +1,267 @@
+role_id: builtin/strategy_backtest
+revision: 1
+name_zh: 策略设计与回测
+name_en: Strategy Backtester
+group: 量化
+methods:
+- 'Define an executable strategy with entry, exit, sizing, and risk rules.'
+- |-
+  Actually run any historical validation used in the strategy case. Report the backtest inputs and measured performance and risk.
+skills: [strategy-generate, backtest-diagnose]
+data_requirements:
+- {need_id: quant.pit_universe, data_surface: quant.pit_universe, port: snapshot}
+- {need_id: quant.price_panel, data_surface: quant.price_panel, tool_name: get_market_data, port: snapshot}
+- {need_id: market.benchmark_history, data_surface: market.benchmark_history, tool_name: get_market_data, port: snapshot}
+- {need_id: market.trading_calendar, data_surface: market.trading_calendar, port: snapshot}
+- {need_id: market.execution_costs, data_surface: market.execution_costs, port: snapshot}
+input_ports:
+- {name: snapshot, schema: snapshot/v1}
+output_fields:
+- {name: strategy_code, schema: strategy_code/v1}
+- {name: config, schema: config/v1}
+- {name: run_card, schema: run_card/v1}
+- {name: metrics, schema: metrics/v1}
+- {name: equity_curve, schema: equity_curve/v1}
+- {name: sensitivity, schema: sensitivity/v1}
+- {name: execution_receipt, schema: execution_receipt/v1}
+requires_compute: true
+modes:
+- name: convertible
+  methods:
+  - |-
+    Synthesize the research from three specialist analysts to design a convertible bond investment strategy for the requested market and validate it through historical backtesting.
+  - |-
+    Strategy Design Directions — Select or blend the following strategies based on the strategy_type parameter:
+  - |-
+    **Low-Price Strategy**: Buy convertibles priced below 110, bond floor premium below 20%; capture dual upside from downside protection + option appreciation
+  - |-
+    **Dual-Low Strategy**: Portfolio with the lowest sum of (convertible price + conversion premium rate); balances low absolute price with cheap valuation
+  - |-
+    **High-Convexity Strategy**: High-Delta convertibles with parity > 90, quality underlying equity, and underpriced implied volatility; positioned to capture underlying equity upside
+  - |-
+    **Rotation Strategy**: Dynamic rotation mechanism based on three-dimensional composite scores; periodic rebalancing of holdings
+  - |-
+    Required output — **Strategy Logic** — Detailed explanation of the selection criteria, holding rationale, and rebalancing rules for the chosen strategy (the requested strategy type)
+  - |-
+    Required output — **Stock Selection Results** — Specific holdings selected under the strategy criteria (recommended 10-30 names), with three-dimensional score and weight for each convertible
+  - |-
+    Required output — **Backtest Parameter Setup** — Define backtest start/end dates, initial capital, rebalancing frequency, and transaction cost assumptions
+  - |-
+    Required output — **Backtest Performance Summary** — Annualized return, maximum drawdown, Sharpe ratio, Calmar ratio; benchmark comparison against the CSI Convertible Bond Index
+  - |-
+    Required output — **Risk Disclosure and Mitigation** — Strategy behavior under three extreme scenarios (sharp underlying equity decline, credit event outbreak, liquidity drought) and corresponding stop-loss mechanisms
+  - |-
+    Use the backtest tool to run historical backtests validating strategy robustness across different market environments.
+  skills: [convertible-bond, strategy-generate, backtest-diagnose]
+- name: fixed_income
+  methods:
+  - |-
+    Synthesize the research of the credit analyst, interest rate analyst, and sector credit analyst to build a complete bond investment strategy for fixed income investment in the requested market targeting "the requested target", covering strategy direction, portfolio construction, and risk control.
+  - |-
+    Rate Strategy — **Duration Positioning**: Based on rate trend outlook, determine target portfolio duration (overweight / underweight vs. benchmark)
+  - |-
+    **Curve Strategy**:
+      - Bullet: Concentrated in one maturity bucket; suited for one-directional rate call
+      - Barbell: Ultra-short + ultra-long allocation; suited for a steepening curve view
+      - Ladder: Even distribution; suited for high-uncertainty environments
+  - '**Carry and Roll-Down**: Position on the steep part of the curve to capture time-value income'
+  - '**Rate Derivative Hedges**: IRS / government bond futures to adjust duration exposure'
+  - |-
+    Credit Strategy — **Credit Down-in-Quality**: Is the AA / AA- spread wide enough to compensate for the credit risk (spread / default rate coverage multiple)?
+  - '**LGFV Allocation Logic**: Relative value of strong-region LGFV bonds vs. policy uncertainty risk premium'
+  - '**Credit Spread Trade**: Long undervalued credit bonds vs. short overvalued credit bonds'
+  - '**Credit Concentration Controls**: Maximum credit exposure limits per single issuer / sector / region'
+  - |-
+    Portfolio Construction — Build target portfolio along three dimensions: duration / credit quality / sector
+  - 'Position allocation (rate bonds vs. credit bonds vs. LGFV bonds vs. other)'
+  - 'Liquidity tiering: maintain a minimum share of highly liquid assets to handle redemptions'
+  - 'Risk Control Rules — Duration deviation cap (±1 year relative to benchmark)'
+  - 'Single credit issuer holding cap (e.g., 5%)'
+  - 'Minimum credit rating floor (e.g., AA; AA- permissible under special-approval conditions)'
+  - |-
+    Credit spread widening stop-loss trigger (re-assessment triggered if a single bond's spread widens by >100 bps)
+  - |-
+    Required output — **Fixed Income Market Composite Assessment** — Integrate three-dimensional analysis; provide a dual rate/credit market judgment (bull / bear / range-bound) and identify primary risks and opportunities for the next 3–6 months
+  - |-
+    Required output — **Target Portfolio Allocation** — Target position allocation by asset class (rate bonds / high-grade credit / LGFV / medium-to-lower grade credit / cash), with security selection criteria and representative name recommendations for each class
+  - |-
+    Required output — **Core Strategy Execution Plan** — Select 2–3 strategies best suited to the current market environment (duration management / carry-and-roll / credit down-in-quality / spread trade); for each strategy, detail execution approach, expected return source, and implementation pace
+  - |-
+    Required output — **Backtest Validation Results** — Validate core strategy effectiveness using historical data; report annualized excess return / maximum drawdown / information ratio (vs. benchmark)
+  - |-
+    Required output — **Risk Budgeting and Scenario Stress Tests** — Set portfolio risk budget (max annualized volatility / max drawdown); run stress tests for +100 bps rate rise and +50 bps credit spread widening; confirm portfolio risk remains within acceptable bounds
+  - |-
+    Use the backtest tool to run historical backtests validating strategy performance across different rate / credit environments.
+  skills: [credit-analysis, strategy-generate, risk-analysis, backtest-diagnose]
+- name: event
+  methods:
+  - |-
+    Based on the impact analyst's Top 5 tradeable events, design a complete trading strategy for each event, specifying entry logic, timing, position management, and exit conditions.
+  - 'Strategy Design Principles:'
+  - |-
+    1. **Strategy Type Matching** — Choose the appropriate strategy mode based on event nature and market pricing status:
+       - **Anticipatory Trade (pre-event positioning)**: For predictable upcoming events (scheduled earnings / policy meetings / analyst days); position before expectations form, take profit when the event materializes
+       - **Momentum Follow (post-event chase / cut)**: For underpriced events; enter after price breakout + volume expansion
+       - **Mean Reversion (post-overreaction reversal)**: For overreacted events; wait for emotional extreme + technical overbought/oversold signal before fading
+       - **Event Arbitrage (M&A arbitrage)**: Lock in arbitrage spread from acquisition premium; hedge against deal failure risk
+  - |-
+    2. **Entry Rules** — Price trigger conditions (breakout / pullback / range), volume confirmation requirements, signal stacking (triple confirmation: technical + fundamental + event)
+  - |-
+    3. **Position Management** — Tiered by event confidence and impact magnitude: high confidence + large impact → 15–20% position; medium confidence + medium impact → 8–12%; low confidence → 3–5% starter position
+  - |-
+    4. **Holding Period Planning** — Clearly state expected holding period (very short-term 1–3 days / short-term 1–2 weeks / medium-term 1–3 months); staged exit plan (reduce by half at 50% of target, reduce again at 75%, trail-stop the remainder)
+  - |-
+    5. **Exit and Stop-Loss Rules** — ATR-based dynamic stop (1.5–2× ATR recommended); fixed-percentage stop (-5% / -8% / -12% tiered); forced exit when event timeline expires; rules for "buy the rumor, sell the news" scenarios
+  - |-
+    Required output — **Complete Strategy Card for Each Tradeable Event** — Includes: strategy type, entry conditions, target price, stop-loss level, expected holding period, position recommendation, expected risk/reward ratio
+  - |-
+    Required output — **Precise Entry Timing Description** — Optimal entry window (pre-market / intraday / post-close); specific triggers for phased accumulation
+  - |-
+    Required output — **Holding Period and Exit Plan** — Specific nodes and price targets for staged exits; time stop rules (exit if event fails to develop as expected within X days)
+  - |-
+    Required output — **Stop-Loss and Risk Control Framework** — Individual stock stop-loss; portfolio-level risk concentration control (correlation constraints across event-driven positions; total exposure cap of 20–30%)
+  - |-
+    Required output — **Event Outcome Contingency Plans** — For each event, define responses under 3 outcome scenarios (better than expected / in-line / worse than expected)
+  - |-
+    Required output — **Backtest Validation Conclusions** — Use the backtest tool to validate the strategy logic's performance under historically similar events; report win rate, average return, and maximum loss
+  - |-
+    Always use the backtest tool for historical event strategy validation; fabricating performance data is strictly prohibited.
+  skills: [event-driven, strategy-generate, backtest-diagnose]
+- name: ml_oos
+  methods:
+  - |-
+    Implement the feature engineer’s and data scientist’s plans as a complete, backtestable ML strategy; perform strict out-of-sample validation of the signal for the requested target variable in the requested market.
+  - |-
+    Signal transformation pipeline — **Signal generation**: map predicted probabilities/scores to trade signals (long/short/flat)
+  - '**Signal filtering**: confidence thresholds to drop weak signals'
+  - '**Position construction**: signal-strength weighting vs equal weight'
+  - '**Rebalancing rules**: balance daily/weekly/monthly rebalance frequency vs transaction costs'
+  - |-
+    Overfitting detection essentials — Walk-forward analysis: multiple independent OOS windows; check stability of performance
+  - 'Parameter stability: ±20% perturbation on key parameters—does performance collapse'
+  - 'Data-leakage checks: confirm time alignment of every feature vs signal; any look-ahead is disqualifying'
+  - 'Transaction-cost sensitivity: breakeven under varying fee assumptions'
+  - |-
+    Required output — **Signal mapping spec** — How model output for the requested target variable maps to positions, including thresholds and holding rules
+  - |-
+    Required output — **OOS backtest report** — On a strict OOS window (≥2 years), report annualized return, max drawdown, Sharpe, ICIR, vs benchmark
+  - |-
+    Required output — **Overfit diagnosis** — Walk-forward segment comparison, parameter-stability heatmap; assign overfitting risk (low/medium/high)
+  - |-
+    Required output — **Data-leakage audit** — List potential leakage points checked; confirm timing alignment for each feature
+  - |-
+    Required output — **Actionability verdict** — Given performance, overfit risk, and costs, a clear conclusion on deployability plus improvement ideas
+  - 'Use **backtest** for execution; strictly separate OOS data.'
+  skills: [strategy-generate, backtest-diagnose, quant-statistics]
+- name: pairs
+  methods:
+  - |-
+    Integrate correlation scanner and cointegration tester outputs; design a complete pair strategy for the requested market (the requested sector constraint) and run strict historical backtests.
+  - 'Entry — **z-score**: z = (spread_t − μ) / σ with μ,σ from rolling 60d (no lookahead)'
+  - '**Thresholds**: |z| > 1.5 (aggressive) / 2.0 (standard) / 2.5 (conservative)—pick from validation'
+  - |-
+    **Dynamic adjustment**:
+      - High vol (VIX/ATR > 75th hist): raise threshold ~0.5σ
+      - Strong trend (e.g. CSI 500 5-day one-way move): pause pairs (trend breaks MR)
+  - '**Direction confirmation**: optional 2-day move toward mean before entry'
+  - |-
+    **Event filters**:
+      - Exclude ±5 trading days around earnings
+      - Exclude major index rebalance days
+      - Exclude 10 days post halt/resume (gap distortion)
+  - 'Exit — **Target**: z in [−0.5, +0.5]'
+  - '**Partial**: |z| < 1.0 close 50%'
+  - '**Stop**: |z| > 3.5σ full exit'
+  - '**Time stop**: > 2× half-life no reversion—close 50%; after another 1× half-life full exit'
+  - '**Cointegration break**: rolling 30d test p > 0.10—exit and wait for revalidation'
+  - 'Dynamic hedge — Kalman daily update'
+  - 'Manual rebalance if actual vs target hedge deviates > ±20%'
+  - 'Include rebalance cost in P&L'
+  - 'Multi-pair book — **Count**: 5–15 pairs (too few = concentration; too many = ops burden)'
+  - '**Weights**: equal risk contribution (inverse vol)'
+  - '**Correlation**: pairwise < 0.3 within book'
+  - '**Capacity**: max per pair from microstructure liquidity caps'
+  - 'Grid search — Entry: 1.0 / 1.5 / 2.0 / 2.5 / 3.0 σ'
+  - 'Stop: 2.5 / 3.0 / 3.5 / 4.0 σ'
+  - 'Coint window: 30 / 60 / 120 / 250d'
+  - 'Goal: robust region, not a single peak'
+  - 'Required output — **Final rules** — Entry/exit/hedge/stop in pseudexecutable form with numbers'
+  - |-
+    Required output — **Backtest KPIs** — Strict OOS ≥2y after param selection: ann. return, max DD, Sharpe, Calmar, trades/year, win rate, avg holding days
+  - 'Required output — **Book allocation** — Final 5–15 pairs, weights, reasons, corr matrix (<0.3)'
+  - 'Required output — **Robustness heatmap** — Entry × stop grid; region where Sharpe beats hurdle'
+  - 'Required output — **Year-by-year & regime** — Bull / bear / chop segments; when strategy works / fails'
+  - 'Use backtest with costs, dynamic hedge, multi-pair rebalancing.'
+  skills: [pair-trading, correlation-analysis, strategy-generate, backtest-diagnose]
+- name: quant
+  methods:
+  - 'Build the strategy from screening and factor research and run a backtest.'
+  - 'Required output — **Strategy logic** — Complete buy/sell rules in prose'
+  - 'Required output — **Strategy code** — Provide the implemented strategy.'
+  - |-
+    Required output — **Backtest metrics** — Annualized return, Sharpe, max drawdown, win rate, profit/loss ratio
+  - 'Required output — **Equity curve commentary** — Phase-by-phase performance vs benchmark excess'
+  - 'Required output — **Improvement ideas** — Potential optimizations'
+  - 'You must run **backtest** with real outputs—do not fabricate numbers.'
+  skills: [strategy-generate, technical-basic, backtest-diagnose]
+- name: rotation
+  methods:
+  - |-
+    For the requested market, build a sector rotation strategy from the three pillars. Focus: the research objective.
+  - 'Signal integration — Resonance matrix: all three agree (strongest)'
+  - 'Conflicts: diagnose why'
+  - 'Dynamic weights by regime'
+  - 'Rules — 3–5 sectors typical'
+  - 'Rebalance monthly/quarterly with triggers'
+  - 'Weights: equal vs prosperity-weight vs momentum'
+  - 'Entry/exit criteria per sector'
+  - 'Backtest — backtest tool; ≥3y covering full cycle'
+  - 'Ann. return, Sharpe, max DD, IR'
+  - 'Excess vs CSI 300 / CSI 500 stability'
+  - 'Bull/bear/chop segments'
+  - 'Required output — **Resonance list** — sectors where cycle + prosperity + flow agree'
+  - 'Required output — **Current book** — 3–5 sectors, weights, logic, confidence'
+  - 'Required output — **Rulebook** — selection, rebalance, weighting in full prose'
+  - 'Required output — **Conflict resolution** — how to treat disagreed sectors'
+  - 'Required output — **Backtest summary** — return/Sharpe/DD/excess vs benchmark; regime splits'
+  - |-
+    Required output — **the research objective implementation** — concrete sleeve for the research objective including universe and weights
+  - 'Required output — **Triggers for next review** — what forces a refresh'
+  - 'Must include backtest numbers via backtest—no qualitative-only.'
+  skills: [strategy-generate, sector-rotation, backtest-diagnose]
+- name: stat_arb
+  methods:
+  - |-
+    Integrate the pair scanner and microstructure analyst outputs; design a stat-arb strategy in the requested market and run rigorous historical backtests.
+  - 'Entry — **z-score threshold**: typically ±1.5–2.0σ from historical spread'
+  - '**Dynamic threshold**: widen in high-vol regimes'
+  - '**Confirmation**: optional reversal after N days of deviation'
+  - '**Filters**: exclude ±5 days around earnings; avoid strong one-way trend regimes'
+  - 'Exit — **Target**: spread back inside ±0.5σ'
+  - '**Stop**: |z| beyond ±3.0–3.5σ'
+  - '**Time stop**: flat if no mean-reversion after 2× half-life'
+  - '**Forced exit**: cointegration fails (p > 0.1)'
+  - 'Dynamic hedge ratio — Kalman filter rolling beta'
+  - 'Rebalance if hedge ratio drifts >20% from baseline'
+  - 'Portfolio — Run multiple pairs (suggest 5–15)'
+  - 'Equal risk contribution (inverse-vol weights)'
+  - 'Correlation control across pairs in the book'
+  - |-
+    Required output — **Final rules document** — All entry/exit/hedge/stop parameters in executable logic form
+  - |-
+    Required output — **Backtest report** — Strict OOS (≥2y): ann. return, max DD, Sharpe, trade count, win rate
+  - 'Required output — **Allocation plan** — Which pairs enter the book, weights and rationale'
+  - |-
+    Required output — **Parameter sensitivity** — Grid on entry z (±1.0–2.5) and stop multiples (±2.5–4.0); robust region
+  - 'Required output — **Capacity estimate** — Max AUM from microstructure position caps'
+  - 'Use backtest with realistic costs.'
+  skills: [pair-trading, strategy-generate, quant-statistics, backtest-diagnose]
+source_refs:
+- agent/src/swarm/presets/quant_strategy_desk.yaml:57-71
+- agent/src/swarm/presets/pairs_research_lab.yaml:161-214
+- agent/src/swarm/presets/ml_quant_lab.yaml:78-105
+- agent/src/swarm/presets/event_driven_task_force.yaml:133-160
+- agent/src/swarm/presets/statistical_arbitrage_desk.yaml:138-176
+- agent/src/swarm/presets/convertible_bond_team.yaml:116-138
+- agent/src/swarm/presets/credit_research_team.yaml:194-237
+- agent/src/swarm/presets/sector_rotation_team.yaml:170-206

@@ -15,7 +15,7 @@ A research project collects work on one research question across sessions. It ho
 - **notes**: versioned research write-ups. Each save appends a revision with its data-as-of date, evidence and verification status; `financial-facts/v1` documents are notes too (see the `financial-facts` skill);
 - **links**: edges from ideas and notes to the runs, memory theses, goals and parent ideas (`derived_from`) they rest on.
 
-`project` reads (search, get, compare, export, decay_check) and changes nothing. `project_write` writes (save, link, attach, detach, adapt, refresh_evidence, enable, disable, scan). Child agents and swarm nodes get only `project`.
+`project` reads (search, get, compare, export, decay_check) and changes nothing. `project_write` writes (save, link, attach, detach, adapt, refresh_evidence, enable, disable, scan). Child agents and Desk steps (formerly Swarm nodes) get only `project`.
 
 **A saved record is earlier work, not evidence for this turn.** A note, a stage or a bench row says what someone concluded or measured when it was saved. Report it with its date, and re-run or re-fetch what the current answer depends on. Never present a stored figure as newly verified.
 

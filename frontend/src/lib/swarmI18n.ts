@@ -33,6 +33,8 @@ export function localizePreset(
   preset: string,
   t: ManifestTranslation,
 ): string {
+  if (preset === "swarm") return t("desk.title");
+
   const humanized = preset
     .replace(/_/g, " ")
     .replace(/^\p{L}/u, (letter) => letter.toLocaleUpperCase());

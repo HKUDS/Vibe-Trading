@@ -1,0 +1,105 @@
+definition_id: builtin/factor_research_committee
+revision: 1
+schema_version: 1
+variables:
+  - {name: market, value_type: string, required: true}
+  - {name: factor_type, value_type: string, required: true}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 60}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: factor_miner
+    kind: role
+    role_ref: {role_id: builtin/factor_research, revision: 1}
+    mode: discovery
+    position: {x: 260, y: 60}
+  - node_id: factor_validator
+    kind: role
+    role_ref: {role_id: builtin/factor_research, revision: 1}
+    mode: validation
+    position: {x: 520, y: 60}
+    additional_inputs:
+      - {name: candidate_factors, schema: factor_specs/v1}
+  - node_id: factor_combiner
+    kind: role
+    role_ref: {role_id: builtin/factor_research, revision: 1}
+    mode: combination
+    position: {x: 780, y: 60}
+    additional_inputs:
+      - {name: mine_result, schema: factor_specs/v1}
+      - {name: validate_result, schema: validation_registry/v1}
+  - node_id: backtest_reviewer
+    kind: review
+    role_ref: {role_id: builtin/independent_review, revision: 1}
+    mode: backtest_bias
+    position: {x: 1040, y: 60}
+    additional_inputs:
+      - {name: combine_result, schema: factor_weights/v1}
+      - {name: mine_result, schema: factor_specs/v1}
+      - {name: validate_result, schema: validation_registry/v1}
+  - node_id: report
+    kind: report
+    mode: factor_research_committee
+    position: {x: 1300, y: 60}
+    inputs:
+      - {name: audit_findings, schema: audit_findings/v1}
+      - {name: review_verdict, schema: review_verdict/v1}
+      - {name: candidate_factors, schema: factor_specs/v1}
+      - {name: validation_registry, schema: validation_registry/v1}
+      - {name: factor_weights, schema: factor_weights/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: factor_miner}
+  - {source: factor_miner, target: factor_validator}
+  - {source: factor_miner, target: factor_combiner}
+  - {source: factor_validator, target: factor_combiner}
+  - {source: factor_combiner, target: backtest_reviewer}
+  - {source: backtest_reviewer, target: report}
+  - source: collect
+    target: factor_miner
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: factor_validator
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: factor_combiner
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: backtest_reviewer
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: factor_miner
+    target: factor_validator
+    binding: {output_port: factor_specs, input_port: candidate_factors}
+  - source: factor_miner
+    target: factor_combiner
+    binding: {output_port: factor_specs, input_port: mine_result}
+  - source: factor_validator
+    target: factor_combiner
+    binding: {output_port: validation_registry, input_port: validate_result}
+  - source: factor_combiner
+    target: backtest_reviewer
+    binding: {output_port: factor_weights, input_port: combine_result}
+  - source: factor_miner
+    target: backtest_reviewer
+    binding: {output_port: factor_specs, input_port: mine_result}
+  - source: factor_validator
+    target: backtest_reviewer
+    binding: {output_port: validation_registry, input_port: validate_result}
+  - source: backtest_reviewer
+    target: report
+    binding: {output_port: audit_findings, input_port: audit_findings}
+  - source: backtest_reviewer
+    target: report
+    binding: {output_port: review_verdict, input_port: review_verdict}
+  - source: factor_miner
+    target: report
+    binding: {output_port: factor_specs, input_port: candidate_factors}
+  - source: factor_validator
+    target: report
+    binding: {output_port: validation_registry, input_port: validation_registry}
+  - source: factor_combiner
+    target: report
+    binding: {output_port: factor_weights, input_port: factor_weights}

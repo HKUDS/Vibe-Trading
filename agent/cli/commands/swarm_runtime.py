@@ -1,7 +1,6 @@
 """CLI swarm runtime commands and their helpers."""
 from __future__ import annotations
 
-import json
 
 from src.config.accessor import get_env_config
 
@@ -269,7 +268,9 @@ def _watch_swarm_run(store, runtime, run, dashboard: _SwarmDashboard) -> common.
                     break
         except KeyboardInterrupt:
             common.console.print("\n[yellow]Cancelling...[/yellow]")
-            runtime.cancel_run(run.id)
+            from src.desk.entry import cancel_swarm_run
+
+            cancel_swarm_run(runtime, store, run.id)
             common.time.sleep(1)
             current = store.load_run(run.id)
 
@@ -300,63 +301,51 @@ def _watch_swarm_run(store, runtime, run, dashboard: _SwarmDashboard) -> common.
     if tokens_in or tokens_out:
         token_str = f"\nTokens: ~{tokens_in + tokens_out:,} (in: {tokens_in:,} out: {tokens_out:,})"
 
-    if current.final_report:
+    report = store.committed_desk_report(current) if current.kind == "desk" else current.final_report
+    if report:
         label = "Partial results" if current.report_is_partial else "Final Report"
         common.console.print(f"\n[bold]── {label} ──[/bold]")
-        common.console.print(current.final_report, markup=False)
+        common.console.print(report, markup=False)
 
     common.console.print(f"\n[{status_color}]{current.status.value.upper()}[/{status_color}]  Time: {mins}m {secs}s{token_str}")
 
 
 def cmd_swarm_run_live(preset: str, vars_json: common.Optional[str] = None) -> common.Optional[int]:
-    """Run a swarm preset with a live terminal dashboard.
+    """Launch a Desk playbook and print its report when the lead finishes.
 
     Args:
-        preset: Name of the swarm preset.
-        vars_json: Optional JSON object mapping template variable names to values.
+        preset: Desk preset or namespaced definition ID.
+        vars_json: Optional JSON object mapping input names to values.
 
     Returns:
-        Usage error exit code for malformed JSON. Returns None after monitoring the run or reporting
-        a missing or invalid preset.
+        An exit code on failure or interruption, otherwise None.
     """
-    from src.config import load_swarm_agent_config
-    from src.swarm.runtime import SwarmRuntime
-    from src.swarm.store import SwarmStore
-
-    user_vars: common.Dict[str, str] = {}
-    if vars_json:
-        try:
-            user_vars = common.json.loads(vars_json)
-        except common.json.JSONDecodeError as exc:
-            _print_swarm_vars_json_error(vars_json, exc)
-            return common.EXIT_USAGE_ERROR
-
-    store = SwarmStore(base_dir=common.SWARM_DIR)
-    agent_config = load_swarm_agent_config()
-    runtime = SwarmRuntime(policy=ToolPolicy.from_config(get_env_config()), store=store, agent_config=agent_config)
-    common._agent_color_map.clear()
-
-    common.console.print(f"\n[dim]Starting swarm:[/dim] [cyan]{preset}[/cyan]")
-    if user_vars:
-        common.console.print(f"[dim]Variables:[/dim] {common.json.dumps(user_vars, ensure_ascii=False)}")
-
-    dashboard = _SwarmDashboard(preset, "")
+    from src.desk.entry import start_desk_run
+    from src.desk.lead import cancel_desk_run, read_desk_run
 
     try:
-        run = runtime.start_run(
-            preset,
-            user_vars,
-            live_callback=dashboard.handle_event,
-            include_shell_tools=True,
-        )
-    except FileNotFoundError as exc:
-        common.console.print(f"[red]{exc}[/red]")
-        return
-    except ValueError as exc:
-        common.console.print(f"[red]DAG validation failed: {exc}[/red]")
-        return
+        user_vars = common.json.loads(vars_json) if vars_json else {}
+    except common.json.JSONDecodeError as exc:
+        _print_swarm_vars_json_error(vars_json, exc)
+        return common.EXIT_USAGE_ERROR
 
-    return _watch_swarm_run(store, runtime, run, dashboard)
+    try:
+        run_id = start_desk_run(preset, user_vars)
+    except (OSError, ValueError) as exc:
+        common.console.print(f"Desk launch failed: {exc}", markup=False)
+        return common.EXIT_USAGE_ERROR
+
+    common.console.print(f"{run_id}  /desk/runs/{run_id}", markup=False)
+    try:
+        while (view := read_desk_run(run_id)).status in {"pending", "running"}:
+            common.time.sleep(0.25)
+    except KeyboardInterrupt:
+        cancel_desk_run(run_id)
+        return 130
+    if view.report_markdown:
+        common.console.print(view.report_markdown, markup=False)
+    common.console.print(f"Desk {view.status}" + (f" — {view.error}" if view.error else ""), markup=False)
+    return common.EXIT_RUN_FAILED if view.status == "failed" else None
 
 
 def cmd_swarm_retry_live(run_id: str, resume: bool = False) -> common.Optional[int]:
@@ -386,9 +375,14 @@ def cmd_swarm_retry_live(run_id: str, resume: bool = False) -> common.Optional[i
         common.console.print(f"[red]Run {run_id} not found[/red]")
         return common.EXIT_USAGE_ERROR
 
-    reconciled = store.reconcile_run(loaded, write=True)
+    reconciled = store.reconcile_run(loaded, write=False)
     if reconciled.status == RunStatus.running:
         common.console.print("[red]Cannot retry a running run. Cancel or reap it first.[/red]")
+        return common.EXIT_USAGE_ERROR
+    if getattr(reconciled, "kind", None) == "desk":
+        from src.desk.entry import DESK_RETRY_ERROR
+
+        common.console.print(f"[red]{DESK_RETRY_ERROR}[/red]")
         return common.EXIT_USAGE_ERROR
     if resume and reconciled.status not in (RunStatus.failed, RunStatus.cancelled):
         common.console.print(
@@ -411,6 +405,7 @@ def cmd_swarm_retry_live(run_id: str, resume: bool = False) -> common.Optional[i
             live_callback=dashboard.handle_event,
             include_shell_tools=True,
             resume_from=reconciled if resume else None,
+            retry_source_id=run_id,
         )
     except FileNotFoundError as exc:
         common.console.print(f"[red]{exc}[/red]")
@@ -456,88 +451,39 @@ def cmd_swarm_presets() -> None:
 
 
 def cmd_swarm_inspect(preset: str) -> int:
-    """Inspect a swarm preset and print its dry-run execution plan.
+    """Show the steps from the current Desk playbook.
 
     Args:
-        preset: Name of the swarm preset.
+        preset: Desk preset or namespaced definition ID.
 
     Returns:
-        Success for a valid preset, a usage error if missing, or failure if inspection or validation
-        fails.
+        The exit code for the inspection.
     """
-    from src.swarm.presets import inspect_preset
+    from src.desk.definitions import _compile_document, load_definition_document
+    from src.desk.entry import resolve_desk_definition
+    from src.desk.playbook import compile_playbook
 
     try:
-        report = inspect_preset(preset)
-    except FileNotFoundError as exc:
-        common.console.print(f"[red]{exc}[/red]")
+        document = load_definition_document(resolve_desk_definition(preset))
+        definition, _ = _compile_document(document)
+        placeholders = {
+            item.name: f"{{{{{item.name}}}}}"
+            for item in definition.variables if item.required and not item.default
+        }
+        playbook = compile_playbook(document, placeholders, "en")
+    except (OSError, ValueError) as exc:
+        common.console.print(f"Desk inspection failed: {exc}", markup=False)
         return common.EXIT_USAGE_ERROR
-    except Exception as exc:
-        common.console.print(f"[red]Failed to inspect preset:[/red] {exc}")
-        return common.EXIT_RUN_FAILED
 
-    status = "OK" if report["valid"] else "INVALID"
-    status_color = "green" if report["valid"] else "red"
-    lines = [
-        f"[bold]Preset:[/bold] {report['name']}",
-        f"[bold]Title:[/bold] {report.get('title') or '-'}",
-        f"[bold]Status:[/bold] [{status_color}]{status}[/{status_color}]",
-        f"[bold]Agents:[/bold] {len(report['agents'])}",
-        f"[bold]Tasks:[/bold] {len(report['tasks'])}",
-        f"[bold]Variables:[/bold] {', '.join(report['variables']) or '-'}",
-        f"[bold]Recent-price prefetch:[/bold] {report['prefetch_grounding']}",
-    ]
-    if report.get("description"):
-        lines.append(f"[bold]Description:[/bold] {report['description']}")
-    common.console.print(common.Panel("\n".join(lines), border_style=status_color, title="Swarm Preset Inspect"))
-
-    agent_table = common.Table(title="Agents", show_lines=False)
-    agent_table.add_column("ID", style="cyan", no_wrap=True)
-    agent_table.add_column("Role")
-    agent_table.add_column("Tools", max_width=40)
-    for agent in report["agents"]:
-        agent_table.add_row(
-            agent["id"],
-            agent.get("role", ""),
-            ", ".join(agent.get("tools", [])),
-        )
-    common.console.print(agent_table)
-
-    dag_table = common.Table(title="DAG Execution Plan", show_lines=False)
-    dag_table.add_column("Layer", justify="right", width=6)
-    dag_table.add_column("Task", style="cyan")
-    dag_table.add_column("Agent")
-    dag_table.add_column("Depends On")
-    dag_table.add_column("Tools")
-    dag_table.add_column("Inputs")
-    task_details = {task["id"]: task for task in report["tasks"]}
-    for idx, layer in enumerate(report["layers"], start=1):
-        for item in layer:
-            task = task_details[item["task_id"]]
-            dag_table.add_row(
-                str(idx),
-                item["task_id"],
-                item["agent_id"],
-                ", ".join(task.get("depends_on", [])) or "-",
-                "inherit" if task.get("tools") is None else ", ".join(task["tools"]) or "none",
-                json.dumps(task.get("input_from", {}), ensure_ascii=False) if task.get("input_from") else "-",
-            )
-    common.console.print(dag_table)
-
-    validation_table = common.Table(title="Validation", show_lines=False)
-    validation_table.add_column("Level", width=8)
-    validation_table.add_column("Message")
-    if report["errors"]:
-        for error in report["errors"]:
-            validation_table.add_row("[red]ERROR[/red]", error)
-    if report["warnings"]:
-        for warning in report["warnings"]:
-            validation_table.add_row("[yellow]WARN[/yellow]", warning)
-    if not report["errors"] and not report["warnings"]:
-        validation_table.add_row("[green]OK[/green]", "No issues found")
-    common.console.print(validation_table)
-
-    return common.EXIT_SUCCESS if report["valid"] else common.EXIT_RUN_FAILED
+    common.console.print(f"Desk definition {playbook.definition_id} (revision {playbook.revision})", markup=False)
+    common.console.print("Variables: " + (", ".join(item.name for item in definition.variables) or "-"), markup=False)
+    plan = common.Table(title="Desk Playbook")
+    for title in ("Step", "Role", "Parallel group", "Recommended after"):
+        plan.add_column(title)
+    for step in playbook.steps:
+        plan.add_row(step.step_id, step.role_id, step.parallel_group or "-", ", ".join(step.after) or "-")
+    common.console.print(plan)
+    return common.EXIT_SUCCESS
 
 
 def cmd_swarm_list() -> None:
@@ -625,8 +571,9 @@ def cmd_swarm_show(run_id: str) -> None:
         if task.error:
             lines.append(f"    [red]{task.error[:100]}[/red]")
 
-    if run.final_report:
-        lines.append(f"\n[bold]Final Report:[/bold]\n{run.final_report[:800]}")
+    report = store.committed_desk_report(run) if run.kind == "desk" else run.final_report
+    if report:
+        lines.append(f"\n[bold]Final Report:[/bold]\n{report[:800]}")
 
     common.console.print(common.Panel("\n".join(lines), border_style=status_color, title=run_id))
 
@@ -640,12 +587,17 @@ def cmd_swarm_cancel(run_id: str) -> int:
     Returns:
         Zero if the request is recorded or already queued, or one if it cannot be requested.
     """
+    from src.desk.entry import cancel_desk_run_in_store
     from src.swarm.runtime import cancel_indexed_run
     from src.swarm.store import SwarmStore
 
     store = SwarmStore(base_dir=common.SWARM_DIR)
     try:
-        accepted = store.request_cancel(run_id)
+        run = store.load_run(run_id)
+        if run is not None and run.kind == "desk":
+            accepted = cancel_desk_run_in_store(store, run_id)
+        else:
+            accepted = store.request_cancel(run_id)
     except ValueError as exc:
         common.console.print(f"[red]{common.rich_escape(str(exc))}[/red]")
         return 1

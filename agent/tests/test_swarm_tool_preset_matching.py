@@ -11,6 +11,21 @@ import json
 import src.tools.swarm_tool as swarm_tool
 
 
+def test_chinese_investment_committee_full_name() -> None:
+    assert swarm_tool._resolve_preset("用投资委员会分析 NVDA") == ("investment_committee", None)
+
+
+def test_chinese_value_investing_committee_wins_over_shorter_keyword() -> None:
+    assert swarm_tool._resolve_preset("用价值投资委员会分析 NVDA") == (
+        "value_investing_committee",
+        None,
+    )
+
+
+def test_chinese_investment_committee_short_name() -> None:
+    assert swarm_tool._resolve_preset("投委会分析NVDA") == ("investment_committee", None)
+
+
 def test_explicit_preset_name_wins_over_keyword_scoring() -> None:
     prompt = (
         "[Swarm Team Mode] Use the investment_committee preset to evaluate "

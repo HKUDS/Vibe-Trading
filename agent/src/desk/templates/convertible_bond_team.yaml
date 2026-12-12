@@ -1,0 +1,85 @@
+definition_id: builtin/convertible_bond_team
+revision: 1
+schema_version: 1
+variables:
+  - {name: market, value_type: string, required: true}
+  - {name: goal, value_type: string, required: true}
+  - {name: strategy_type, value_type: string, required: false}
+nodes:
+  - node_id: collect
+    kind: collect
+    position: {x: 0, y: 210}
+    outputs:
+      - {name: snapshot, schema: snapshot/v1}
+  - node_id: bond_analyst
+    kind: role
+    role_ref: {role_id: builtin/credit_analysis, revision: 1}
+    mode: bond_floor
+    position: {x: 260, y: 60}
+  - node_id: equity_analyst
+    kind: role
+    role_ref: {role_id: builtin/equity_research, revision: 1}
+    mode: convertible_underlying
+    position: {x: 260, y: 210}
+  - node_id: option_analyst
+    kind: role
+    role_ref: {role_id: builtin/options_analysis, revision: 1}
+    mode: embedded
+    position: {x: 260, y: 360}
+  - node_id: cb_strategist
+    kind: role
+    role_ref: {role_id: builtin/strategy_backtest, revision: 1}
+    mode: convertible
+    position: {x: 520, y: 210}
+    additional_inputs:
+      - {name: bond_analysis, schema: bond_floor/v1}
+      - {name: equity_analysis, schema: fundamental_snapshot/v1}
+      - {name: option_analysis, schema: payoff/v1}
+  - node_id: report
+    kind: report
+    mode: convertible_bond_team
+    position: {x: 780, y: 210}
+    inputs:
+      - {name: strategy_code, schema: strategy_code/v1}
+      - {name: metrics, schema: metrics/v1}
+      - {name: execution_receipt, schema: execution_receipt/v1}
+    outputs:
+      - {name: report_md, schema: report_md/v1}
+edges:
+  - {source: collect, target: bond_analyst}
+  - {source: collect, target: equity_analyst}
+  - {source: collect, target: option_analyst}
+  - {source: bond_analyst, target: cb_strategist}
+  - {source: equity_analyst, target: cb_strategist}
+  - {source: option_analyst, target: cb_strategist}
+  - {source: cb_strategist, target: report}
+  - source: collect
+    target: bond_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: equity_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: option_analyst
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: collect
+    target: cb_strategist
+    binding: {output_port: snapshot, input_port: snapshot}
+  - source: bond_analyst
+    target: cb_strategist
+    binding: {output_port: bond_floor, input_port: bond_analysis}
+  - source: equity_analyst
+    target: cb_strategist
+    binding: {output_port: fundamental_snapshot, input_port: equity_analysis}
+  - source: option_analyst
+    target: cb_strategist
+    binding: {output_port: payoff, input_port: option_analysis}
+  - source: cb_strategist
+    target: report
+    binding: {output_port: strategy_code, input_port: strategy_code}
+  - source: cb_strategist
+    target: report
+    binding: {output_port: metrics, input_port: metrics}
+  - source: cb_strategist
+    target: report
+    binding: {output_port: execution_receipt, input_port: execution_receipt}
