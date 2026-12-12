@@ -61,7 +61,8 @@ def _wait_for_terminal(store, run_id):
 def test_agent_alias_and_canonical_tool_launch_the_same_playbook(monkeypatch, registry):
     starts = []
 
-    def start(playbook, *, as_of, budget, origin_session):
+    def start(playbook, *, as_of, budget, origin_session, identity_snapshot):
+        assert identity_snapshot is None
         starts.append((playbook, origin_session))
         return "lead-run"
 

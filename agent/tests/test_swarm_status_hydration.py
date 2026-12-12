@@ -302,10 +302,11 @@ def test_list_runs_surfaces_llm_request_metadata(tmp_path, monkeypatch):
 @pytest.mark.parametrize("wait_seconds,start_only", [(3600, False), (0, False), (3600, True)])
 def test_mcp_alias_returns_the_desk_acknowledgment_without_waiting(monkeypatch, wait_seconds, start_only):
     """Legacy wait inputs never keep the MCP call open or poll the run."""
-    def kickoff(playbook, *, as_of, budget, origin_session):
+    def kickoff(playbook, *, as_of, budget, origin_session, identity_snapshot):
         assert playbook.definition_id == "builtin/investment_committee"
         assert "NVDA.US" in playbook.goal
         assert as_of is None and origin_session is None
+        assert identity_snapshot is None
         return "r-desk"
 
     class Context:

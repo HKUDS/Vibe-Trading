@@ -1,6 +1,7 @@
 """Offline checks for the Desk entry points and market result delivery."""
 
 import asyncio
+import csv
 import json
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -38,11 +39,13 @@ def test_model_prompt_and_variables_can_never_seed_identity(launches, tmp_path, 
         prompt="Research MSFT.US", preset_name="equity_research_team",
         variables={"market": "US", "goal": "Compare TSLA.US"},
         user_authored=True, origin_session="model-injected-session",
+        identity_snapshot={"identity_required": True, "records": [{"symbol": "MSFT.US"}]},
     ))
     assert response["status"] == "pending"
     (playbook, bindings), = launches
     assert "MSFT.US" in playbook.goal and "TSLA.US" in playbook.goal
     assert bindings["origin_session"] == "trusted-host-session"
+    assert bindings["identity_snapshot"] is None
     assert playbook.identity_request == ""
     assert _run_identity(tmp_path, playbook.identity_request) is None
 
@@ -79,9 +82,9 @@ def permitted_roots(tmp_path):
     return replace(FileRoots.from_config(get_env_config().api), runs=str(tmp_path))
 
 
-def _market_result(tmp_path, permitted_roots, codes, max_rows):
-    dates = pd.date_range("2024-01-01", periods=1000, freq="D", name="trade_date")
-    prices = list(range(1, 1001))
+def _market_result(tmp_path, permitted_roots, codes, max_rows, *, count=1000):
+    dates = pd.date_range("2024-01-01", periods=count, freq="D", name="trade_date")
+    prices = list(range(1, count + 1))
     frame = pd.DataFrame({"open": prices, "high": prices, "low": prices,
                           "close": prices, "volume": prices}, index=dates)
 
@@ -100,13 +103,13 @@ def _market_result(tmp_path, permitted_roots, codes, max_rows):
     return receipt, saved
 
 
-@pytest.mark.parametrize("max_rows,closes", [(0, [999, 1000]), (4, [1000])])
-def test_real_market_summary_delivers_only_verified_ending_bars(tmp_path, permitted_roots, max_rows, closes):
+@pytest.mark.parametrize("max_rows", [0, 4])
+def test_real_market_summary_delivers_source_ending_bars(tmp_path, permitted_roots, max_rows):
     receipt, saved = _market_result(tmp_path, permitted_roots, ["AAA.US"], max_rows)
     assert "_summary_omitted" not in receipt
     summary = receipt["_summary"]["AAA.US"]
     assert summary == saved["_summary"]["AAA.US"]
-    assert [row["close"] for row in summary["last_rows"]] == closes
+    assert [row["close"] for row in summary["last_rows"]] == [999, 1000]
     assert summary["last_row"] == summary["last_rows"][-1]
     assert summary["last_row"]["trade_date"].startswith("2026-09-26")
     assert set(summary["last_row"]) >= {"open", "high", "low", "close", "volume", "trade_date"}
@@ -117,8 +120,53 @@ def test_real_market_summary_delivers_only_verified_ending_bars(tmp_path, permit
         assert saved["AAA.US"]["data"][-2]["close"] == 751
 
 
-@pytest.mark.parametrize("max_rows,expected", [(0, [999, 1000]), (4, [1000])])
-def test_real_market_shape_receipt_truncates_by_symbol(tmp_path, permitted_roots, max_rows, expected):
+def test_sampled_market_summary_retains_source_rows_10_and_11(tmp_path, permitted_roots):
+    _, saved = _market_result(tmp_path, permitted_roots, ["AAA.US"], 4, count=12)
+    symbol = saved["AAA.US"]
+    summary = saved["_summary"]["AAA.US"]
+    assert [row["close"] - 1 for row in symbol["data"]] == [0, 3, 6, 9, 11]
+    assert [row["close"] - 1 for row in summary["last_rows"]] == [10, 11]
+    assert summary["last_rows"] == symbol["last_rows"]
+    assert summary["returned_rows"] == symbol["returned"] == 5
+    assert summary["source_rows"] == symbol["rows"] == 12
+    assert "sequence" not in summary
+
+
+def test_gateway_sampled_market_tail_does_not_add_csv_rows(tmp_path, permitted_roots, monkeypatch):
+    from backtest.loaders import registry
+    from src import data_gateway
+    from src.data_gateway.config import Config
+    from src.data_gateway.service import MarketDataGateway
+
+    class Loader:
+        def is_available(self):
+            return True
+
+        def fetch(self, codes, start, end, interval="1D"):
+            dates = pd.date_range("2026-01-01", periods=12, name="trade_date")
+            return {code: pd.DataFrame({"close": range(12)}, index=dates) for code in codes}
+
+    monkeypatch.setattr(registry, "_ensure_registered", lambda: None)
+    monkeypatch.setattr(registry, "LOADER_REGISTRY", {"yahoo": Loader})
+    gateway = MarketDataGateway(Config(cache_dir=tmp_path / "gateway"))
+    monkeypatch.setattr(data_gateway, "_instance", gateway)
+    try:
+        receipt = json.loads(MarketDataTool(roots=permitted_roots).execute(
+            codes=["AAPL.US"], start_date="2026-01-01", end_date="2026-01-12",
+            source="yahoo", max_rows=4, run_dir=str(tmp_path), export_csv=True,
+        ))
+    finally:
+        gateway.close()
+    summary = receipt["_summary"]["AAPL.US"]
+    assert [row["close"] for row in summary["last_rows"]] == [10, 11]
+    assert summary["coverage"]["sampled"] and summary["coverage"]["status"] == "unverified"
+    assert summary["returned_rows"] == receipt["_csv_file"]["rows"] == 5
+    with Path(receipt["_csv_file"]["path"]).open(newline="") as handle:
+        assert [int(row["close"]) for row in csv.DictReader(handle)] == [0, 3, 6, 9, 11]
+
+
+@pytest.mark.parametrize("max_rows", [0, 4])
+def test_real_market_shape_receipt_truncates_by_symbol(tmp_path, permitted_roots, max_rows):
     codes = [f"S{i:03}.US" for i in range(128)]
     receipt, saved = _market_result(tmp_path, permitted_roots, codes, max_rows)
     assert "_summary_omitted" in receipt
@@ -129,7 +177,7 @@ def test_real_market_shape_receipt_truncates_by_symbol(tmp_path, permitted_roots
     assert receipt["_last_rows_omitted"] == len(codes) - len(shown)
     for symbol, item in shown.items():
         assert item == {"last_rows": saved["_summary"][symbol]["last_rows"]}
-        assert [row["close"] for row in item["last_rows"]] == expected
+        assert [row["close"] for row in item["last_rows"]] == [999, 1000]
     assert set(saved["_summary"]) == set(codes)
 
 

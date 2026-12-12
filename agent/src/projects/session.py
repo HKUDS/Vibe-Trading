@@ -19,6 +19,7 @@ and finishes late cannot change a later turn.
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from contextvars import ContextVar, Token
 from pathlib import Path
 from typing import Any, Optional
@@ -42,13 +43,15 @@ class SessionProject:
         turn_id: The turn.
         policy: ``auto`` (the first research save attaches) or ``explicit``.
         state: The session's ``project`` state value at turn start.
+        export_identity: The turn ledger's snapshot exporter for tools.
     """
 
     def __init__(self, session_id: str | None, turn_id: str | None, *, policy: str = DEFAULT_ATTACH_POLICY,
-                 state: Any = None) -> None:
+                 state: Any = None, export_identity: Callable[[], dict[str, Any]] | None = None) -> None:
         """Restore the attach from the session state."""
         self.session_id = session_id or None
         self.turn_id = turn_id or None
+        self._export_identity = export_identity
         self.policy = policy if policy in ATTACH_POLICIES else DEFAULT_ATTACH_POLICY
         state = state if isinstance(state, dict) else {}
         project_id = state.get("id")
@@ -64,6 +67,15 @@ class SessionProject:
         self.switches: list[dict[str, Any]] = []
         self._sealed = False
         self._lock = threading.Lock()
+
+    @property
+    def identity_snapshot(self) -> dict[str, Any] | None:
+        """Export the current turn's identity ledger when a tool needs it.
+
+        Returns:
+            A detached snapshot, or None if no ledger was bound.
+        """
+        return self._export_identity() if self._export_identity is not None else None
 
     @property
     def attached(self) -> bool:

@@ -446,6 +446,7 @@ def start_desk_from_request(
     language: str | None = None,
     origin_session: str | None = None,
     user_authored: bool = True,
+    identity_snapshot: dict[str, Any] | None = None,
 ) -> dict:
     """Compile a Desk authoring document and launch it in the current process.
 
@@ -456,6 +457,7 @@ def start_desk_from_request(
         language: Report locale, inferred from the prompt when omitted.
         origin_session: Trusted hosting conversation ID, never a tool argument.
         user_authored: Whether the caller supplies direct user input that can seed identity.
+        identity_snapshot: Trusted current-turn ledger export supplied by the host.
 
     Returns:
         A launch acknowledgment with the durable run ID and panel URL, or an error.
@@ -499,7 +501,9 @@ def start_desk_from_request(
             playbook = replace(playbook, goal=f"{playbook.goal}\n\n{request}")
         profile = DEFAULT_BUDGET_PROFILE
         budget = RunBudget(replace(profile, run=_overlay(profile.run, definition.budget_override)))
-        run_id = start_desk_run(playbook, as_of=None, budget=budget, origin_session=origin_session)
+        run_id = start_desk_run(
+            playbook, as_of=None, budget=budget, origin_session=origin_session, identity_snapshot=identity_snapshot,
+        )
     except (OSError, ValueError) as exc:
         return {"status": "error", "error": redact_text(exc)}
 
@@ -575,10 +579,11 @@ class SwarmTool(BaseTool):
         """
         if kwargs.get("resume_run_id"):
             return json.dumps({"status": "error", "error": "Desk runs cannot be resumed. Read the previous run or start a new one."})
+        project = current()
         return json.dumps(start_desk_from_request(
             kwargs.get("prompt", ""), preset_name=kwargs.get("preset_name"),
             variables=kwargs.get("variables"), language=kwargs.get("language"), origin_session=self.origin_session(),
-            user_authored=False,
+            user_authored=False, identity_snapshot=project.identity_snapshot if project is not None else None,
         ), ensure_ascii=False)
 
 

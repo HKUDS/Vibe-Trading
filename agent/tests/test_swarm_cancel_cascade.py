@@ -70,7 +70,8 @@ def _clean_index():
 def test_desk_launch_does_not_bind_the_conversation_cancel_flag(monkeypatch):
     seen = []
 
-    def start(playbook, *, as_of, budget, origin_session):
+    def start(playbook, *, as_of, budget, origin_session, identity_snapshot):
+        assert identity_snapshot is None
         seen.append((playbook.definition_id, origin_session))
         return "desk-independent"
 
