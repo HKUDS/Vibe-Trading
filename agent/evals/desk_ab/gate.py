@@ -6,6 +6,7 @@ import argparse
 from decimal import Decimal
 from pathlib import Path
 
+from .accounting import _budget_input_audit
 from .judge_pack import ERROR_SEVERITIES, FAILED_SCORE, JUDGES, _failed, score_reports
 from .recompute import _required_steps, audit, coverage
 from .run_arms import ARMS, JUDGABLE_STATUSES, _batch_accounting
@@ -58,6 +59,9 @@ def evaluate(root, cases, state, key=None, scores=None):
     usage = {}
     for receipt in state["usage"]:
         usage.setdefault(receipt["job"], []).append(receipt)
+    budget_input_audit = _budget_input_audit(state["usage"])
+    if budget_input_audit["violations"]:
+        issues.append("Provider usage exceeded one or more Desk request bounds")
     if state["mode"] == "confirmed" and scores is not None and scores != state.get("judge_scores"):
         issues.append("Scores differ from the two recorded judge responses")
     if state["mode"] == "confirmed" and any(not _failed(job) for job in state["jobs"].values()) and any(
@@ -199,6 +203,7 @@ def evaluate(root, cases, state, key=None, scores=None):
         "selected_arm_gate": {"complete": selected_complete, "passed": selected_passed,
                               "arms": {arm: arm_results[arm] for arm in selected_arms}},
         "batch_budget": _batch_accounting(state),
+        "budget_input_audit": budget_input_audit,
         "mode": state["mode"], "currency": state["identity"][2], "issues": issues, "tasks": families, "cases": days,
         "tokens": sum(receipt.get("tokens", receipt.get("observed", {}).get("llm_usage", {}).get("total_tokens", 0))
                       for receipt in state["usage"]),

@@ -14,6 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from .scripted_wire import ScriptedWire
+
 from src.agent.runtime import AgentRuntime
 from src.agent.tools import BaseTool, ToolRegistry
 from src.api import state
@@ -23,6 +25,7 @@ from src.desk.contracts import DEFAULT_BUDGET_PROFILE, Allocation
 from src.desk.definitions import load_definition_document
 from src.desk.frozen import _at
 from src.desk.lead_budget import DeskModel, RunAccounting
+from src.desk.model_client import _InputCalibration
 from src.desk.playbook import Playbook, PlaybookStep, compile_playbook
 from src.kernel.contracts import LLMResponse, ToolCallRequest
 from src.product.identity.ledger import IdentityLedger
@@ -87,9 +90,10 @@ def sandbox(tmp_path, monkeypatch):
     return store
 
 
-def _provider(monkeypatch, script, *, models=None, options=None):
-    class Client:
+def _provider(monkeypatch, script, *, models=None, options=None, wire_context=""):
+    class Client(ScriptedWire):
         def __init__(self, *, snapshot, **kwargs):
+            super().__init__(snapshot=snapshot)
             assert snapshot.options.max_retries == 0
             assert snapshot.options.langchain_max_tokens > 0
             if models is not None:
@@ -97,13 +101,17 @@ def _provider(monkeypatch, script, *, models=None, options=None):
             if options is not None:
                 options.append(snapshot.options)
 
-        def chat(self, messages, *, tools, timeout):
+        def _reply(self, messages, *, tools, timeout):
             return script(messages, tools or [])
 
-        def close(self):
-            pass
-
+    Client.wire_context = wire_context
     monkeypatch.setattr(lead, "DeskModel", partial(DeskModel, provider=Client))
+
+
+def _limit_scripted_output(monkeypatch, limit):
+    snapshot = lead.resolve_config()
+    options = snapshot.options.model_copy(update={"langchain_max_tokens": limit})
+    monkeypatch.setattr(lead, "resolve_config", lambda: replace(snapshot, options=options))
 
 
 def _await_finish(store, run_id):
@@ -167,24 +175,23 @@ def test_provider_input_buffer_covers_observed_review_drift_without_raising_outp
     account.reserve_steps(("review",), remaining=1, factor=1, minimum=1)
     provider = lead.resolve_config()
 
-    class Client:
+    class Client(ScriptedWire):
         def __init__(self, *, snapshot, **_):
+            super().__init__(snapshot=snapshot)
             assert snapshot.options.langchain_max_tokens == 15_842
 
-        def chat(self, messages, **kwargs):
+        def _reply(self, messages, **kwargs):
             return LLMResponse(content="Review findings.", usage_metadata={
                 "input_tokens": 20_005, "output_tokens": receipt_output, "total_tokens": 20_005 + receipt_output,
             })
-
-        def close(self):
-            pass
 
     policy = ToolPolicy.from_config(lead.get_env_config())
     model = DeskModel(
         policy, provider, account, "review", Allocation(), 15_842, lead.NodeStop(Event(), 30),
         lambda _: None, evidence_label=lambda _: None, input_reservation_margin=0.10, provider=Client,
+        input_calibration=_InputCalibration(0),
     )
-    model.stream_chat([{"role": "user", "content": "Complete the review."}])
+    model.stream_chat([{"role": "user", "content": "Complete the review. " * 2_000}])
     receipt, = account.usage()["request_ledger"].values()
     assert receipt["estimated_input"] == 20_864
     assert receipt["charged_tokens"] == 20_005 + receipt_output
@@ -239,6 +246,12 @@ def test_parallel_blind_batch_capture_ledger_verification_and_session_isolation(
     assert sum(entry.source == "delegate_reply" for entry in view.evidence) == 2
     assert len(view.evidence) == 5
     assert view.usage["total_tokens"] == 140
+    assert view.usage["requests"] == 7
+    calibration, = [
+        event.data for event in sandbox.read_events(run_id) if event.type == "desk.budget.input_calibration"
+    ]
+    assert calibration["calibrated"] is False and calibration["calibration_id"] is None
+    assert calibration["input_overhead"] == 1_024
     assert view.missing_steps == ()
     assert all("independent child finding" not in prompt for prompt in child_prompts)
     assert all(sum(f"Assignment: {name}" in prompt for name in ("up", "down")) == 1 for prompt in child_prompts)
@@ -546,9 +559,11 @@ def test_delegation_budget_exhaustion_returns_partial_child_after_one_text_only_
     assert not any(entry.source == "read_file" for entry in view.evidence)
 
 
-def _admit(account, owner="lead", *, input_tokens=1, output_tokens=100_000, report=False):
+def _admit(account, owner="lead", *, input_tokens=1, output_tokens=100_000, report=False, request_bytes=None):
+    offer = dict(owner=owner, input_tokens=input_tokens, report=report)
+    maximum = account._quote_output(**offer, output_tokens=output_tokens)
     return account.begin_request(
-        owner=owner, input_tokens=input_tokens, output_tokens=output_tokens, report=report,
+        **offer, output_tokens=maximum, request_bytes=request_bytes or input_tokens, calibration=_InputCalibration(0),
     )
 
 
@@ -558,7 +573,7 @@ def test_run_guard_charges_each_receipt_once_and_stops_at_the_ceiling():
     regular = _admit(account)
     assert regular.output_tokens == 4_999
     assert not _admit(account)
-    actual = _reply_usage(_answer(""), 5_000).usage_metadata
+    actual = {"input_tokens": 1, "output_tokens": 4_999, "total_tokens": 5_000}
     assert account.settle(regular, actual)["charged_tokens"] == 5_000
     assert account.settle(regular, actual) == {}
     assert account.phase() == "report"
@@ -625,12 +640,12 @@ def test_child_reservations_admit_batch_atomically_and_hold_inflight_capacity():
     assert first.output_tokens == second.output_tokens == 86
     assert not _admit(account, "b")
     assert not reserve("c", remaining=1, minimum=2)
-    account.settle(first, _reply_usage(_answer(""), 70).usage_metadata)
+    account.settle(first, {"input_tokens": 1, "output_tokens": 69, "total_tokens": 70})
     assert not reserve("c", remaining=1, minimum=2)
     third = _admit(account, "a")
     assert third.output_tokens == 16
-    account.settle(second, _reply_usage(_answer(""), 25).usage_metadata)
-    account.settle(third, _reply_usage(_answer(""), 17).usage_metadata)
+    account.settle(second, {"input_tokens": 1, "output_tokens": 24, "total_tokens": 25})
+    account.settle(third, {"input_tokens": 1, "output_tokens": 16, "total_tokens": 17})
     assert not _admit(account, "a")
     account.release_batch(("a", "b"))
     assert account.spent() == (112, 3)
@@ -638,7 +653,7 @@ def test_child_reservations_admit_batch_atomically_and_hold_inflight_capacity():
     fourth = _admit(account, "c")
     account.release_batch(("c",))
     assert not reserve("d", remaining=1, minimum=1)
-    account.settle(fourth, _reply_usage(_answer(""), 10).usage_metadata)
+    account.settle(fourth, {"input_tokens": 1, "output_tokens": 9, "total_tokens": 10})
     assert not _admit(account, "c")
     assert reserve("d", remaining=1, minimum=1) == {"d": 53}
     report = _admit(account, report=True)
@@ -725,6 +740,7 @@ def test_bad_provider_receipt_stops_new_model_and_tool_calls(sandbox, monkeypatc
         return _reply_usage(_call("delegate", steps=["review"]), 20_001)
 
     _provider(monkeypatch, script)
+    _limit_scripted_output(monkeypatch, 512)
     run_id = lead.start_desk_run(
         _playbook(_step("review")), as_of=None, budget=lead.RunBudget(profile, actual_token_limit=cap),
     )
@@ -782,7 +798,8 @@ def test_lead_input_not_fitting_research_switches_to_report_without_submitting_r
 
     options = []
     _provider(monkeypatch, script, options=options)
-    playbook = replace(_playbook(), goal="long topic " * 1_000)
+    _limit_scripted_output(monkeypatch, 1_024)
+    playbook = replace(_playbook(), goal="long topic " * 400)
     run_id = lead.start_desk_run(playbook, as_of=None, budget=lead.RunBudget(profile))
     view = _await_finish(sandbox, run_id)
     assert view.status == "partial", view
@@ -821,7 +838,9 @@ def test_committee_budget_funds_required_steps_before_optional_work(sandbox, mon
         if ceiling == 90_000:
             assert not tools
             assert "protected report reserve" in _tool_message(messages)
-            return _reply_usage(_answer("## Findings\n\nThe committee could not convene."), 12_000)
+            return LLMResponse(content="## Findings\n\nThe committee could not convene.", usage_metadata={
+                "input_tokens": 3_000, "output_tokens": 9_000, "total_tokens": 12_000,
+            })
         assert lead_calls == 6
         return _reply_usage(_answer("## Findings\n\nThe committee considered the evidence."), 12_000)
 
@@ -910,7 +929,8 @@ def test_nvda_wire_receipts_replay_chair_handoff_across_lead_soft_line(sandbox, 
             "total_tokens": input_tokens + output_tokens,
         })
 
-    _provider(monkeypatch, script)
+    # The replay has archived receipts but omits the original prompt and schemas.
+    _provider(monkeypatch, script, wire_context="Synthetic archived context. " * 1_000)
     run_id = lead.start_desk_run(playbook, as_of=None, budget=lead.RunBudget())
     view = _await_finish(sandbox, run_id)
 
@@ -1225,7 +1245,8 @@ def test_frozen_committee_wire_receipts_replay_missing_chair(sandbox, monkeypatc
             "input_tokens": tokens_in, "output_tokens": tokens_out, "total_tokens": tokens_in + tokens_out,
         })
 
-    _provider(monkeypatch, script)
+    # Supply synthetic wire context for receipts replayed with shortened prompts.
+    _provider(monkeypatch, script, wire_context="Synthetic archived context. " * 1_000)
     replay = lead.FrozenReplay(_at(_AS_OF), {"get_stock_news": lambda _: '{"status":"ok"}'})
     run_id = lead.start_desk_run(playbook, as_of=_AS_OF, budget=lead.RunBudget(), frozen=replay)
     view = _await_finish(sandbox, run_id)
@@ -1376,15 +1397,9 @@ def test_failed_request_presentation_is_never_committed(sandbox):
     from src.config.accessor import get_env_config
     from src.swarm.node import NodeStop
 
-    class Broken:
-        def __init__(self, **kwargs):
-            pass
-
-        def chat(self, *args, **kwargs):
+    class Broken(ScriptedWire):
+        def _reply(self, *args, **kwargs):
             raise RuntimeError("Failed after submission")
-
-        def close(self):
-            pass
 
     accepted = []
     inspected = []
@@ -1392,6 +1407,7 @@ def test_failed_request_presentation_is_never_committed(sandbox):
         ToolPolicy.from_config(get_env_config()), lead.resolve_config(),
         RunAccounting(lead.RunBudget(), ceiling=100_000), "lead", Allocation(), 16_000, NodeStop(None, 10),
         lambda receipt: None, evidence_label=lambda _: None,
+        input_calibration=_InputCalibration(0),
         present=lambda messages: inspected.append(messages) or {"E1": frozenset({("close",)})},
         accept_presentation=accepted.append, provider=Broken,
     )
@@ -1493,7 +1509,9 @@ def test_blind_retries_exclude_same_group_observations_and_allow_lead_data(sandb
     assert origins[ids["old"]]["generation"] == 1
 
 
-@pytest.mark.parametrize("state", ["pending", "running", "staged", "staged_partial", "finished", "staged_cancelled"])
+@pytest.mark.parametrize("state", [
+    "pending", "running", "running_legacy", "staged", "staged_partial", "finished", "staged_cancelled",
+])
 def test_desk_recovers_orphaned_process_leases_and_preserves_known_usage(sandbox, monkeypatch, state):
     import os
     import subprocess
@@ -1507,6 +1525,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from src.desk import lead
 from src.desk.lead_budget import RunAccounting, RunBudget
+from src.desk.model_client import _InputCalibration
 from src.swarm.models import RunStatus, SwarmRun
 from src.swarm.store import SwarmStore
 
@@ -1521,10 +1540,18 @@ account.persist_to(lambda usage: lead._atomic_write_json(directory / "lead-usage
 if state != "pending":
     run.status = RunStatus.running
     store.update_run(run)
-    ticket = account.begin_request(report=False, input_tokens=20, output_tokens=20)
+    ticket = account.begin_request(report=False, input_tokens=20, output_tokens=20,
+                                   request_bytes=20, calibration=_InputCalibration(0))
     account.settle(ticket, {"input_tokens": 13, "output_tokens": 7, "total_tokens": 20})
-if state == "running":
-    assert account.begin_request(report=False, input_tokens=20, output_tokens=20)
+if state.startswith("running"):
+    assert account.begin_request(report=False, input_tokens=20, output_tokens=20,
+                                 request_bytes=20, calibration=_InputCalibration(15, "fixture"))
+if state == "running_legacy":
+    usage = account.usage()
+    for entry in usage["request_ledger"].values():
+        for key in ("request_bytes", "input_upper_bound", "calibration_id"):
+            del entry[key]
+    lead._atomic_write_json(directory / "lead-usage.json", usage)
 if state.startswith("staged") or state == "finished":
     staged = {
         "report_markdown": "Verified report.", "completed_at": lead._now(),
@@ -1554,18 +1581,19 @@ os._exit(0)
     assert [event.type for event in events] == ["desk.finished"]
     assert started.load_run("orphan").completed_at == events[-1].timestamp
     assert view.status == {
-        "pending": "failed", "running": "failed", "staged": "complete",
+        "pending": "failed", "running": "failed", "running_legacy": "failed", "staged": "complete",
         "staged_partial": "partial", "finished": "complete", "staged_cancelled": "failed",
     }[state]
     assert view.usage["total_tokens"] == (0 if state == "pending" else 20)
-    assert view.usage["unavailable_requests"] == int(state == "running")
+    assert view.usage["unavailable_requests"] == int(state.startswith("running"))
     assert not started.request_cancel("orphan")
-    if state == "running":
+    if state.startswith("running"):
         assert "charges may be unknown" in view.error
         assert view.report_markdown is None
         assert not (started.run_dir("orphan") / "lead-report.md").exists()
-        assert view.usage["charged_tokens"] == 60
-        assert view.usage["unknown_tokens"] == 40
+        expected_reserve = 55 if state == "running" else 40
+        assert view.usage["charged_tokens"] == 20 + expected_reserve
+        assert view.usage["unknown_tokens"] == expected_reserve
         assert sorted(row["status"] for row in view.usage["request_ledger"].values()) == ["settled", "unknown"]
         assert view.usage["requests"] == 2
     if state in {"staged", "staged_partial", "finished"}:
@@ -1828,7 +1856,8 @@ def test_r6_recovery_requires_atomic_staging_and_honors_cancel(sandbox, cancelle
 @pytest.mark.parametrize("content", ["Brief surviving research text.", ""])
 def test_r6_provider_length_verdict_uses_content_and_stop_signal(sandbox, monkeypatch, reserve, content):
     if reserve:
-        monkeypatch.setattr(lead, "_configured_tokens", lambda _key, _default: 3_000)
+        monkeypatch.setattr(lead, "_configured_tokens", lambda _key, _default: 7_000)
+        _limit_scripted_output(monkeypatch, 512)
     _provider(monkeypatch, lambda *_: LLMResponse(
         content=content, usage_metadata=_USAGE, finish_reason="length",
     ))
@@ -1844,7 +1873,7 @@ def test_r6_late_receipt_reconciles_by_id_once_and_preserves_the_unknown_version
     account = RunAccounting(lead.RunBudget(), ceiling=100_000)
     journal = sandbox.base_dir / "usage.json"
     account.persist_to(lambda usage: lead._atomic_write_json(journal, usage))
-    ticket = account.begin_request(report=False, input_tokens=20, output_tokens=20)
+    ticket = _admit(account, input_tokens=20, output_tokens=20)
     account.close(timeout=0)
     before = json.loads(journal.read_text())["request_ledger"][ticket.request_id]
     assert before["status"] == "unknown"
@@ -1895,17 +1924,17 @@ def test_r6_failed_retry_replaces_previous_success(sandbox, monkeypatch):
     assert _required_progress(sandbox, run_id, sandbox.read_events(run_id)) == {"completed": 0, "total": 1}
 
 
-def test_r5_soft_budget_stops_admission_but_settles_in_flight_overage():
+def test_hard_bound_rejects_second_child_in_the_r5_120_over_100_scenario():
     account = RunAccounting(lead.RunBudget(), ceiling=100, report_tokens=40)
     assert account.reserve_steps(("a", "b"), remaining=2, factor=1.0, minimum=1) == {"a": 30, "b": 30}
-    tickets = [account.begin_request(report=False, owner=owner, input_tokens=20, output_tokens=20)
-               for owner in ("a", "b")]
-    assert [ticket.output_tokens for ticket in tickets] == [10, 10]
+    first = _admit(account, "a", input_tokens=20, output_tokens=20, request_bytes=50)
+    assert first.output_tokens == 10
+    assert account._quote_output(report=False, owner="b", input_tokens=20, output_tokens=20) == 10
+    assert _admit(account, "b", input_tokens=20, output_tokens=20, request_bytes=50) is None
+    assert _admit(account, report=True, input_tokens=1, output_tokens=1, request_bytes=40) is None
     receipt = {"input_tokens": 50, "output_tokens": 10, "total_tokens": 60}
-    account.settle(tickets[0], receipt)
-    assert account.begin_request(report=True, input_tokens=1, output_tokens=1) is None
-    account.settle(tickets[1], receipt)
-    assert account.usage()["total_tokens"] == 120
+    account.settle(first, receipt)
+    assert account.usage()["total_tokens"] == 60 <= 100
 
 
 def test_r6_attempt_projection_ignores_an_old_worker_finishing_after_retry():

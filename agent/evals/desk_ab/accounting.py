@@ -6,6 +6,13 @@ from src.desk.lead_receipts import _measured_usage
 
 
 _COUNTS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
+_IDENTITY = ("owner", "phase", "estimated_input", "max_tokens",
+             "input_upper_bound", "request_bytes", "calibration_id")
+
+
+def _reserved_tokens(row):
+    reserved_input = row["input_upper_bound"] if "input_upper_bound" in row else row["estimated_input"]
+    return reserved_input + row["max_tokens"]
 
 
 def _request_counts(receipts, unknown):
@@ -15,8 +22,7 @@ def _request_counts(receipts, unknown):
 def _extends_request(old, new):
     if old == new:
         return True
-    identity = ("owner", "phase", "estimated_input", "max_tokens")
-    if any(old.get(key) != new.get(key) for key in identity):
+    if any((key in old, old.get(key)) != (key in new, new.get(key)) for key in _IDENTITY):
         return False
     if new.get("version") == 3 and new.get("status") == "settled" and new.get("token_source") == "provider":
         previous = new.get("previous")
@@ -38,10 +44,17 @@ def _journal_counts(ledger):
         ):
             raise ValueError("Invalid request identity or version")
         status, source, version = row.get("status"), row.get("token_source"), row.get("version")
+        if "input_upper_bound" in row:
+            size, bound = row.get("request_bytes"), row["input_upper_bound"]
+            calibration_id = row.get("calibration_id")
+            if (type(size) is not int or type(bound) is not int or not 0 < size <= bound
+                    or "calibration_id" not in row
+                    or calibration_id is not None and (type(calibration_id) is not str or not calibration_id)):
+                raise ValueError("Invalid Desk request input bound")
         if (status, source, version) == ("pending", None, 1):
             continue
         if (status, source, version) == ("unknown", "unavailable", 2):
-            reserved = row["estimated_input"] + row["max_tokens"]
+            reserved = _reserved_tokens(row)
             if reserved <= 0 or row.get("charged_tokens") != reserved:
                 raise ValueError("Invalid conservative charge")
             totals["unknown_tokens"] += reserved
@@ -55,15 +68,36 @@ def _journal_counts(ledger):
             if version == 3:
                 previous = row.get("previous")
                 if (not isinstance(previous, dict) or not _extends_request(previous, row)
-                        or any(previous.get(key) != row.get(key)
-                               for key in ("owner", "phase", "estimated_input", "max_tokens"))
-                        or previous.get("charged_tokens") != row["estimated_input"] + row["max_tokens"]):
+                        or previous.get("charged_tokens") != _reserved_tokens(row)):
                     raise ValueError("Invalid previous request version")
             totals.update({key: row.get(key, 0) for key in (*_COUNTS, "total_tokens")})
         else:
             raise ValueError("Invalid request event")
         count[source] += 1
     return count, totals
+
+
+def _budget_input_audit(receipts):
+    checked = historical = 0
+    failures = []
+    for receipt in receipts:
+        usage = receipt.get("llm_usage", receipt.get("observed", {}).get("llm_usage", {}))
+        for request_id, row in usage.get("request_ledger", {}).items():
+            if row.get("token_source") != "provider":
+                continue
+            if "input_upper_bound" not in row:
+                historical += 1
+                continue
+            checked += 1
+            if row["input_tokens"] > row["input_upper_bound"] or row["output_tokens"] > row["max_tokens"]:
+                failures.append({
+                    "job": receipt["job"], "request_id": request_id,
+                    **{key: row[key] for key in (
+                        "input_tokens", "input_upper_bound", "output_tokens", "max_tokens",
+                        "request_bytes", "calibration_id",
+                    )},
+                })
+    return {"checked": checked, "historical_without_bound": historical, "violations": failures}
 
 
 def _desk_usage(raw, identity, prior=None):

@@ -8,6 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from .scripted_wire import ScriptedWire
+
 from evals.desk_ab import live, run_arms, single
 from evals.desk_ab.run_arms import _run
 from evals.desk_ab.snapshot import _read, _write, freeze, tool_result
@@ -85,11 +87,12 @@ def test_pair_launches_from_bound_ledger_and_uses_d2_tool_surface(tmp_path, monk
         report_markdown="Desk report.", status="complete", unverified_count=0, proposed_count=0, derived_count=0, subtasks=(),
     ))
 
-    class Transport:
+    class Transport(ScriptedWire):
         def __init__(self, *, snapshot, **kwargs):
+            super().__init__(snapshot=snapshot)
             assert snapshot == replace(config, options=snapshot.options)
 
-        def chat(self, messages, *, tools=None, timeout=None):
+        def _reply(self, messages, *, tools=None, timeout=None):
             solo_surfaces.append({tool["function"]["name"] for tool in tools or []})
             prompt = next(message["content"] for message in messages if message["role"] == "user")
             assert prompt == launches[0][0].goal
@@ -111,9 +114,6 @@ def test_pair_launches_from_bound_ledger_and_uses_d2_tool_surface(tmp_path, monk
                 f"The archived filing was reviewed {label}.\n\n"
                 "## Evidence gaps\n\nThe claimed close of 1234.56 USD lacked a market observation."
             ), usage_metadata=receipt)
-
-        def close(self):
-            pass
 
     def desk_model(policy, snapshot, accounting, *args, **kwargs):
         assert snapshot is config

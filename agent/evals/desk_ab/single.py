@@ -16,6 +16,7 @@ from src.desk.identity import _DeskRuntime, _run_identity
 from src.desk.lead import _CONFIG, _EVIDENCE_GUIDE, _READ_GUIDE, _WORKSPACES, _ledger, _limit
 from src.desk.lead_compute import ComputeTool, DeclarativeBacktestSchema
 from src.desk.lead_budget import DeskModel, RunAccounting
+from src.desk.model_client import _input_calibration
 from src.desk.markdown import render_markdown, verify_markdown
 from src.desk.nodes import COMPUTE_TOOL_NAME, _RESEARCH_MODULES
 from src.kernel.contracts import PARTIAL_FINISH_REASONS
@@ -85,6 +86,7 @@ def run_single(root, playbook, budget, frozen, snapshot, policy, meter, *,
         accept_presentation=lambda fields: capture.record_presentation("lead", fields),
         final_instructions=f"{report_instructions}\n{playbook.final_report_instruction}",
         input_reservation_margin=model_budget.get("input_reservation_margin", 0),
+        input_calibration=_input_calibration(config, snapshot),
     )
     if paired:
         base, _, names, skills = _desk_tool_surface(playbook, frozen.tools, policy)

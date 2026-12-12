@@ -9,6 +9,8 @@ from threading import Event
 
 import httpx
 
+from .scripted_wire import ScriptedWire
+
 from src.desk import lead
 from src.desk.lead_budget import DeskModel
 from src.kernel.contracts import LLMResponse, ToolCallRequest
@@ -52,11 +54,8 @@ def test_main_chat_replies_while_desk_runs_then_sees_completion_once(tmp_path, m
 
     started, release = Event(), Event()
 
-    class SlowDesk:
-        def __init__(self, **kwargs):
-            pass
-
-        def chat(self, messages, **kwargs):
+    class SlowDesk(ScriptedWire):
+        def _reply(self, messages, **kwargs):
             if messages[0]["content"].startswith("You are the lead"):
                 tool_result = next((item["content"] for item in messages if item["role"] == "tool"), None)
                 if tool_result is None:

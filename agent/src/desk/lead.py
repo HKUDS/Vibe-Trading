@@ -44,6 +44,7 @@ from .identity import _DeskRuntime, _freeze_run_identity, _run_identity
 from .lead_compute import ComputeTool, DeclarativeBacktestSchema
 from .ledger import FileEvidenceLedger, _atomic_write_json, _json_value
 from .markdown import _literal, render_markdown, verify_markdown
+from .model_client import _input_calibration
 from .nodes import COMPUTE_TOOL_NAME, COMPUTE_TOOLS, _RESEARCH_MODULES
 from .playbook import _role_binding
 
@@ -477,6 +478,13 @@ class _LeadRun:
             self.run.provider = public_provider_metadata(self.snapshot.provider)
             self.run.model = public_model_metadata(self.snapshot.model)
             self.store.update_run(self.run)
+            self.input_calibration = _input_calibration(self.config, self.snapshot)
+            self.emit("desk.budget.input_calibration", {
+                "provider": self.run.provider, "model": self.run.model,
+                "calibrated": self.input_calibration.calibration_id is not None,
+                "calibration_id": self.input_calibration.calibration_id,
+                "input_overhead": self.input_calibration.overhead,
+            })
             policy = ToolPolicy.from_config(get_env_config())
             role_names = set()
             extra_tools = set()
@@ -589,6 +597,7 @@ class _LeadRun:
             ) if is_lead else None,
             step_tokens=step_tokens, required_steps=self._coordination_steps if is_lead else None,
             input_reservation_margin=model_budget.get("input_reservation_margin", 0),
+            input_calibration=self.input_calibration,
         )
         registry = capture_registry(
             self.registry, work, names, owner=owner, capture=self.capture, frozen=self.frozen,

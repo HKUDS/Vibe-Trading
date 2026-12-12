@@ -821,7 +821,8 @@ class SwarmStore:
         unknown = [entry for entry in journal.values() if entry["status"] == "pending"]
         unknown_tokens = usage.get("unknown_tokens", 0)
         for entry in unknown:
-            reserved = entry["estimated_input"] + entry["max_tokens"]
+            reserved_input = entry["input_upper_bound"] if "input_upper_bound" in entry else entry["estimated_input"]
+            reserved = reserved_input + entry["max_tokens"]
             entry.update(status="unknown", token_source="unavailable", charged_tokens=reserved,
                          version=entry.get("version", 1) + 1)
             unknown_tokens += reserved

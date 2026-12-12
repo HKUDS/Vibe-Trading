@@ -12,12 +12,21 @@ market_price_units:
   "^TNX": percent
 
 default_model_budgets:
+  # Per-request overhead for deployments without a matching calibration.
+  input_overhead: 1024
   role: {output_tokens: 8000}
   report: {output_tokens: 16000}
 
 model_budgets:
   custom:
     deepseek-v4-1-flash-261017:
+      # 2026-12-12 UTC: 60 requests, min(bytes - input_tokens) = 204,
+      # max(input_tokens / bytes) = 0.534635, max input = 18,929.
+      # Data: docs/fleet/desk/ab-final/budget_calibration.jsonl
+      input_calibration:
+        id: deepseek-v4-1-flash-261017-20261212
+        endpoint_sha256: cf241555f7ba3b0018801f05de0dc172e875406cbb8085336d201ce2ccb1759e
+        overhead: 379
       # A growing review prompt in r3 used 1,038 more input tokens than estimated.
       input_reservation_margin: 0.10
       role: {output_tokens: 15842}

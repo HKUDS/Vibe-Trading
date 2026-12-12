@@ -11,6 +11,8 @@ from decimal import Decimal
 
 import pytest
 
+from .scripted_wire import ScriptedWire
+
 from evals.desk_ab.gate import evaluate
 from evals.desk_ab.judge_pack import JUDGES, RUBRIC, build_packets
 from evals.desk_ab.recompute import audit
@@ -165,6 +167,28 @@ def test_gate_exact_and_just_outside_boundaries(experiment, penalty, paid, score
     result = evaluate(root, cases, state, key, scores)
     assert result["passed"] is (score_ok and paid_ok)
     assert all(row["score_ok"] is score_ok and row["paid_ok"] is paid_ok for row in result["tasks"].values())
+
+
+def test_gate_reports_overbound_provider_receipts_by_request_id(experiment):
+    root, cases = experiment
+    state = run_wave(root, cases, {1: 100, 2: 100}, _runner([]), **IDENTITY)
+    receipt = next(row for row in state["usage"] if row["job"].endswith("/D2"))
+    good = {"token_source": "provider", "input_tokens": 20, "input_upper_bound": 20, "output_tokens": 1,
+            "max_tokens": 5, "request_bytes": 16, "calibration_id": "fixture"}
+    receipt["llm_usage"]["request_ledger"] = {
+        "historical": {"token_source": "provider"},
+        "good": good,
+        "over": {**good, "input_tokens": 21},
+    }
+    _, key, scores = _blind_scores(root, cases, state)
+    result = evaluate(root, cases, state, key, scores)
+    assert not result["passed"]
+    assert result["budget_input_audit"] == {
+        "checked": 2, "historical_without_bound": 1, "violations": [{
+            "job": receipt["job"], "request_id": "over", "input_tokens": 21, "input_upper_bound": 20,
+            "output_tokens": 1, "max_tokens": 5, "request_bytes": 16, "calibration_id": "fixture",
+        }],
+    }
 
 
 def test_gate_requires_clean_desk_audits_and_two_complete_judges(experiment):
@@ -834,11 +858,8 @@ def test_d2_and_solo_use_real_frozen_runtime_with_common_prompt(tmp_path, monkey
 
     monkeypatch.setattr(SecFilingsTool, "execute", forbidden)
 
-    class Transport:
-        def __init__(self, **kwargs):
-            pass
-
-        def chat(self, messages, *, tools=None, timeout=None):
+    class Transport(ScriptedWire):
+        def _reply(self, messages, *, tools=None, timeout=None):
             system = messages[0]["content"]
             if system.startswith("You are Equity Research"):
                 inputs = json.loads(next(message["content"] for message in messages if message["role"] == "user"))
@@ -865,9 +886,6 @@ def test_d2_and_solo_use_real_frozen_runtime_with_common_prompt(tmp_path, monkey
                     usage_metadata=receipts,
                 )
             return LLMResponse(content="The archived filing was reviewed [E1].", usage_metadata=receipts)
-
-        def close(self):
-            pass
 
     def desk_model(policy, snapshot, *args, **kwargs):
         assert snapshot is config

@@ -24,7 +24,8 @@ from src.swarm.node import NodeStop
 
 from .contracts import Allocation, BudgetProfile, DEFAULT_BUDGET_PROFILE
 from .evidence_capture import evidence_messages
-from .lead_receipts import _chat_with_usage, _measured_usage
+from .lead_receipts import _measured_usage
+from .model_client import _InputCalibration, _submit_bounded_chat
 
 _BOUNDED_BACKENDS = frozenset({"openai_compatible", "anthropic", "deepseek"})
 _UNBOUNDED_PROVIDERS = frozenset({"openai_codex", "copilot", "claude_cli"})
@@ -59,10 +60,21 @@ class _Reservation:
     input_tokens: int
     output_tokens: int
     phase: str
+    request_bytes: int
+    input_upper_bound: int
+    calibration_id: str | None
 
     @property
-    def tokens(self) -> int:
+    def soft_tokens(self) -> int:
         return self.input_tokens + self.output_tokens
+
+    @property
+    def hard_tokens(self) -> int:
+        return self.input_upper_bound + self.output_tokens
+
+
+class _AdmissionRefused(Exception):
+    """The serialized request cannot be sent within the run budget."""
 
 
 class RunAccounting:
@@ -204,7 +216,7 @@ class RunAccounting:
         return max(0, self.coordination_tokens - self._coordination_spent)
 
     def _available_research(self) -> int:
-        pending = sum(request.tokens for request in self._pending.values() if request.owner == "lead")
+        pending = sum(request.soft_tokens for request in self._pending.values() if request.owner == "lead")
         return self.research_tokens - self._charged_tokens() - sum(self._child_reserves.values()) - pending
 
     def persist_to(self, write: Callable[[dict], None]) -> None:
@@ -221,46 +233,70 @@ class RunAccounting:
         if self._persist is not None:
             self._persist(self.usage())
 
-    def begin_request(
+    def _soft_offer(
         self, *, report: bool, input_tokens: int, output_tokens: int, owner: str = "lead",
         coordinate: bool = False,
+    ) -> tuple[str, int]:
+        phase = self._phase()
+        if phase == "stopped" or (phase == "report" and not report) or (
+            report and (owner != "lead" or self._report_count >= max(1, self.report_requests))
+        ):
+            return phase, 0
+        pending = sum(request.soft_tokens for request in self._pending.values())
+        available = self.ceiling - self._charged_tokens() - pending
+        if report:
+            available = min(available, self.report_tokens)
+            phase = "report"
+        elif owner != "lead":
+            if owner in self._active_children or owner not in self._child_reserves:
+                return phase, 0
+            available = min(available, self._child_reserves[owner])
+        elif coordinate:
+            available = min(available, self._available_research(), self._coordination_remaining())
+            phase = "coordination"
+        else:
+            available = min(available, self._available_research() - self._coordination_remaining())
+        return phase, max(0, min(output_tokens, available - input_tokens))
+
+    def _quote_output(self, **offer) -> int:
+        with self._lock:
+            return self._soft_offer(**offer)[1]
+
+    def begin_request(
+        self, *, report: bool, input_tokens: int, output_tokens: int, request_bytes: int,
+        calibration: _InputCalibration, owner: str = "lead", coordinate: bool = False,
     ) -> _Reservation | None:
-        """Reserve estimated input, capped output and a request slot atomically.
+        """Reserve the serialized request and a slot before transport.
 
         Args:
             report: Whether the lead can draw on the protected report reserve.
-            input_tokens: Estimated size of the exact outgoing messages and tools.
-            output_tokens: Requested maximum output before applying the remaining ceiling.
+            input_tokens: Soft estimate of the outgoing messages and tools.
+            output_tokens: Maximum output already encoded in the request.
+            request_bytes: Size of the serialized request body in UTF-8 bytes.
+            calibration: Overhead and identity for the deployment's input bound.
             owner: Lead or child attempt charged for this request.
             coordinate: Whether this turn spends the lead's required dispatch reserve.
 
         Returns:
-            Durable request reservation, or None when input and one output token cannot fit.
+            Durable reservation, or None when the serialized request cannot fit.
         """
+        if any(type(n) is not int or n < 0 for n in (input_tokens, output_tokens, request_bytes)):
+            raise ValueError("Invalid Desk request byte or token count")
         with self._lock:
-            phase = self._phase()
-            if phase == "stopped" or (phase == "report" and not report) or (
-                report and (owner != "lead" or self._report_count >= max(1, self.report_requests))
-            ):
+            phase, maximum = self._soft_offer(
+                report=report, input_tokens=input_tokens, output_tokens=output_tokens,
+                owner=owner, coordinate=coordinate,
+            )
+            if maximum < 1 or maximum != output_tokens:
                 return None
-            pending = sum(request.tokens for request in self._pending.values())
-            available = self.ceiling - self._charged_tokens() - pending
-            if report:
-                available = min(available, self.report_tokens)
-                phase = "report"
-            elif owner != "lead":
-                if owner in self._active_children or owner not in self._child_reserves:
-                    return None
-                available = min(available, self._child_reserves[owner])
-            elif coordinate:
-                available = min(available, self._available_research(), self._coordination_remaining())
-                phase = "coordination"
-            else:
-                available = min(available, self._available_research() - self._coordination_remaining())
-            maximum = min(output_tokens, available - input_tokens)
-            if maximum < 1:
+            pending = sum(request.hard_tokens for request in self._pending.values())
+            input_upper_bound = request_bytes + calibration.overhead
+            if self._charged_tokens() + pending + input_upper_bound + output_tokens > self.ceiling:
                 return None
-            request = _Reservation(uuid4().hex, owner, input_tokens, maximum, phase)
+            request = _Reservation(
+                uuid4().hex, owner, input_tokens, output_tokens, phase,
+                request_bytes, input_upper_bound, calibration.calibration_id,
+            )
             self._pending[request.request_id] = request
             if owner != "lead":
                 self._active_children.add(owner)
@@ -306,13 +342,13 @@ class RunAccounting:
         measured = _measured_usage(raw)
         source = "provider" if measured is not None else "no_response" if no_response else "unavailable"
         tokens = measured["total_tokens"] if measured is not None else (
-            0 if no_response else request.tokens
+            0 if no_response else request.hard_tokens
         )
         with self._lock:
             if self._pending.get(request.request_id) != request:
                 previous = self._receipts.get(request.request_id)
                 if measured is None or previous is None or previous["status"] != "unknown" or previous != (
-                    self._journal_entry(request, "unknown", token_source="unavailable", charged_tokens=request.tokens)
+                    self._journal_entry(request, "unknown", token_source="unavailable", charged_tokens=request.hard_tokens)
                 ):
                     return {}
                 return self._settle_late(request, previous, measured)
@@ -333,7 +369,7 @@ class RunAccounting:
                 self._totals.update({name: measured.get(name, 0) for name in (
                     "input_tokens", "output_tokens", "total_tokens", "cache_read_tokens", "cache_creation_tokens",
                 )})
-                if tokens > request.tokens or measured["output_tokens"] > request.output_tokens:
+                if self._exceeds_reservation(request, measured):
                     self._reason = "Provider usage exceeded the Desk request reservation"
             elif not no_response:
                 self._totals["unavailable_requests"] += 1
@@ -364,7 +400,7 @@ class RunAccounting:
             self._coordination_spent += delta
         if old_child_reserve is not None:
             self._child_reserves[request.owner] = max(0, old_child_reserve - delta)
-        if actual > reserved or measured["output_tokens"] > request.output_tokens:
+        if self._exceeds_reservation(request, measured):
             self._reason = "Provider usage exceeded the Desk request reservation"
         if self._charged_tokens() >= self.ceiling:
             self._reason = "Desk run reached the actual token limit"
@@ -387,11 +423,18 @@ class RunAccounting:
         return receipt
 
     @staticmethod
+    def _exceeds_reservation(request: _Reservation, measured: dict) -> bool:
+        return (measured["input_tokens"] > request.input_upper_bound
+                or measured["output_tokens"] > request.output_tokens)
+
+    @staticmethod
     def _journal_entry(request: _Reservation, state: str, **receipt) -> dict:
         return {
             "owner": request.owner, "status": state, "phase": request.phase,
             "version": 1 if state == "pending" else 2,
-            "estimated_input": request.input_tokens, "max_tokens": request.output_tokens, **receipt,
+            "estimated_input": request.input_tokens, "max_tokens": request.output_tokens,
+            "request_bytes": request.request_bytes, "input_upper_bound": request.input_upper_bound,
+            "calibration_id": request.calibration_id, **receipt,
         }
 
     def usage(self) -> dict:
@@ -430,13 +473,14 @@ class DeskModel:
         step_tokens: Allocated child share, including the closing answer.
         required_steps: Ready, incomplete steps that can use the lead's coordination reserve.
         input_reservation_margin: Fractional input buffer for provider token-count variance.
+        input_calibration: Deployment overhead used to bound serialized requests.
         provider: Bound provider factory, injectable in offline tests.
     """
 
     def __init__(
         self, policy: ToolPolicy, snapshot: ProviderConfig, account: RunAccounting, owner: str,
         budget: Allocation, output_tokens: int, stop: NodeStop, usage_event: Callable[[dict], None],
-        *, evidence_label: Callable[[str], str | None],
+        *, evidence_label: Callable[[str], str | None], input_calibration: _InputCalibration,
         present: Callable[[list[dict]], dict] | None = None,
         accept_presentation: Callable[[dict], None] | None = None,
         final_instructions: str | None = None, step_tokens: int | None = None,
@@ -464,6 +508,7 @@ class DeskModel:
         self._step_tokens = step_tokens
         self._required_steps = required_steps
         self._input_reservation_margin = input_reservation_margin
+        self._input_calibration = input_calibration
         self._coordination_attempts: set[tuple[str, ...]] = set()
         self._last_input: tuple[int, int] | None = None
         self._final_attempted = False
@@ -553,82 +598,102 @@ class DeskModel:
             messages = self._closing_messages(original_messages, report=self._owner == "lead")
             tools = None
 
-        size, estimated = self._estimate(messages, tools)
-        request = None if self._stop.is_set() else self._account.begin_request(
-            report=self._owner == "lead" and final, owner=self._owner, input_tokens=estimated,
-            output_tokens=output, coordinate=coordinate,
-        )
-        if request is None and turn and self._owner == "lead" and not final and not self._stop.is_set():
+        response = self._submit(messages, tools, timeout, remaining, output, turn=turn,
+                                final=final, exhausted=exhausted, coordinate=coordinate)
+        if response is None and turn and self._owner == "lead" and not final and not self._stop.is_set():
             final = True
-            tools = None
+            coordinate = False
             messages = self._closing_messages(original_messages, report=True)
-            size, estimated = self._estimate(messages, tools)
-            request = self._account.begin_request(report=True, input_tokens=estimated, output_tokens=output)
-        if request is None:
+            response = self._submit(messages, None, timeout, remaining, output, turn=True,
+                                    final=True, exhausted=exhausted, coordinate=False)
+        if response is None:
             if not turn:
                 raise SummaryUnavailable("Desk stopped before context compaction")
             self.reason = self._account.reason or "Desk request input or slot does not fit within the remaining budget"
             self._stop.set()
             return LLMResponse()
+        if coordinate and response.has_tool_calls:
+            response = replace(response, tool_calls=[call for call in response.tool_calls if call.name == "delegate"],
+                               provider_items=[])
+        if response.content and response.content.strip():
+            self.last_content = response.content
+        if self._step_tokens is not None and self._account.spent(self._owner)[0] > self._step_tokens:
+            self.reason = "Desk step exceeded its allocated tokens"
         if final:
-            self._final_attempted = True
-            self.used_report_reserve = self._owner == "lead"
-            self.reason = "Desk agent soft budget exhausted" if exhausted and self._owner != "lead" else None
+            if not (response.content or "").strip():
+                self.reason = self.reason or "Desk report request returned no final text"
+            if response.has_tool_calls:
+                return replace(response, tool_calls=[], provider_items=[])
+        return response
+
+    def _submit(self, messages, tools, timeout, remaining, output, *, turn, final, exhausted, coordinate):
+        size, estimated = self._estimate(messages, tools)
+        report = self._owner == "lead" and final
+        offer = dict(report=report, owner=self._owner, input_tokens=estimated, coordinate=coordinate)
+        maximum = self._account._quote_output(**offer, output_tokens=output)
+        if maximum == 0 or self._stop.is_set():
+            return None
+
         configured = self._snapshot.options.timeout_seconds
         seconds = ceil(min(configured, remaining, timeout or configured))
         updates = {
             "max_retries": 0, "timeout_seconds": seconds,
-            "langchain_max_tokens": request.output_tokens, "anthropic_max_tokens": request.output_tokens,
+            "langchain_max_tokens": maximum, "anthropic_max_tokens": maximum,
         }
-        if request.phase == "report" and self._snapshot.backend == "openai_compatible":
+        if report and self._snapshot.backend == "openai_compatible":
             snapshot = self._snapshot
             caps = get_provider_capabilities(snapshot.provider, snapshot.model)
             if caps.openrouter_reasoning_body or _sends_top_level_reasoning_effort(caps, snapshot.model, snapshot.base_url):
                 updates["langchain_reasoning_effort"] = "low"
         options = self._snapshot.options.model_copy(update=updates)
-        client = None
-        try:
-            raw = None
-            no_response = True
-            try:
-                client = self._provider(policy=self._policy, snapshot=replace(self._snapshot, options=options))
-                presentation = self._present(messages) if turn and self._present is not None else None
-                if self._stop.is_set():
-                    return LLMResponse()
-                no_response = False
-                response = _chat_with_usage(client, messages, tools=tools, timeout=seconds)
-                if turn:
-                    self.finish_reason = response.finish_reason
-                raw = response.usage_metadata
-                if (presentation is not None and self._accept_presentation is not None
-                        and not self._stop.is_set() and response.content and response.content.strip()
-                        and not response.has_tool_calls):
-                    self._accept_presentation(presentation)
-            except Exception as exc:
-                raw = getattr(exc, "usage_metadata", None)
-                no_response = no_response or getattr(exc, "desk_no_response", False)
-                raise
-            finally:
-                receipt = self._account.settle(request, raw, no_response=no_response)
-                if receipt:
-                    if turn and receipt.get("input_tokens") is not None:
-                        self._last_input = size, receipt["input_tokens"]
-                    self._usage(receipt)
-            if coordinate and response.has_tool_calls:
-                response = replace(response, tool_calls=[call for call in response.tool_calls if call.name == "delegate"],
-                                   provider_items=[])
-            if response.content and response.content.strip():
-                self.last_content = response.content
-            if self._step_tokens is not None and self._account.spent(self._owner)[0] > self._step_tokens:
-                self.reason = "Desk step exceeded its allocated tokens"
+
+        request = None
+
+        def admit(request_bytes, output_tokens):
+            nonlocal request
+            if output_tokens != maximum:
+                raise ValueError("Desk provider altered the quoted output limit")
+            if not self._stop.is_set():
+                request = self._account.begin_request(
+                    **offer, output_tokens=output_tokens, request_bytes=request_bytes,
+                    calibration=self._input_calibration,
+                )
+            if request is None:
+                raise _AdmissionRefused()
             if final:
-                if not (response.content or "").strip():
-                    self.reason = self.reason or "Desk report request returned no final text"
-                if response.has_tool_calls:
-                    return replace(response, tool_calls=[], provider_items=[])
+                self._final_attempted = True
+                self.used_report_reserve = report
+                self.reason = "Desk agent soft budget exhausted" if exhausted and not report else None
+
+        client = self._provider(policy=self._policy, snapshot=replace(self._snapshot, options=options))
+        raw = None
+        no_response = False
+        try:
+            presentation = self._present(messages) if turn and self._present is not None else None
+            response = _submit_bounded_chat(client, messages, tools=tools, timeout=seconds, admit=admit)
+            raw = response.usage_metadata
+            if turn:
+                self.finish_reason = response.finish_reason
+            if (presentation is not None and self._accept_presentation is not None
+                    and not self._stop.is_set() and response.content and response.content.strip()
+                    and not response.has_tool_calls):
+                self._accept_presentation(presentation)
             return response
+        except _AdmissionRefused:
+            return None
+        except Exception as exc:
+            raw = getattr(exc, "usage_metadata", raw)
+            no_response = getattr(exc, "desk_no_response", False)
+            raise
         finally:
-            if client is not None:
+            try:
+                if request is not None:
+                    receipt = self._account.settle(request, raw, no_response=no_response)
+                    if receipt:
+                        if turn and receipt.get("input_tokens") is not None:
+                            self._last_input = size, receipt["input_tokens"]
+                        self._usage(receipt)
+            finally:
                 client.close()
 
     def _estimate(self, messages, tools) -> tuple[int, int]:

@@ -7,7 +7,11 @@ import json
 
 import pytest
 
+from .scripted_wire import ScriptedWire
+
 from evals.desk_ab import live, single
+from src.desk.model_client import _InputCalibration
+
 from evals.desk_ab.accounting import _desk_usage
 from evals.desk_ab.binding import provider_binding
 from evals.desk_ab.gate import evaluate
@@ -140,11 +144,12 @@ def test_budgeted_final_turn_keeps_shared_protocol_and_space_to_write(desk_live,
                 {"role": "tool", "content": "Older filing page. " * 12_000, "tool_call_id": "old"},
                 {"role": "tool", "content": "The newest observation.", "tool_call_id": "latest"}]
 
-    class Provider:
+    class Provider(ScriptedWire):
         def __init__(self, *, snapshot, **kwargs):
+            super().__init__(snapshot=snapshot)
             assert snapshot.options.langchain_max_tokens >= 16_000
 
-        def chat(self, messages, *, tools, **kwargs):
+        def _reply(self, messages, *, tools, **kwargs):
             assert tools is None
             assert report_instruction(case) in messages[0]["content"]
             by_call = {m["tool_call_id"]: m["content"] for m in messages if m["role"] == "tool"}
@@ -153,9 +158,6 @@ def test_budgeted_final_turn_keeps_shared_protocol_and_space_to_write(desk_live,
             return LLMResponse(content="A report from the protected request.", usage_metadata={
                 "input_tokens": 13, "output_tokens": 7, "total_tokens": 20,
             })
-
-        def close(self):
-            pass
 
     def model(*args, **kwargs):
         return DeskModel(*args, provider=Provider, **kwargs)
@@ -183,8 +185,9 @@ def test_bounded_desk_usage_keeps_report_and_conservative_charge(
     receipt = None if unknown else {"input_tokens": 13, "output_tokens": 7, "total_tokens": 20}
     published = []
 
-    class Provider:
+    class Provider(ScriptedWire):
         def __init__(self, *, snapshot, **kwargs):
+            super().__init__(snapshot=snapshot)
             if arm == "D2":
                 saved = _read(root / "state.json")
                 run_id = saved["usage"][0]["run_id"]
@@ -193,11 +196,8 @@ def test_bounded_desk_usage_keeps_report_and_conservative_charge(
                 assert snapshot.api_key not in json.dumps(card)
             published.append(snapshot)
 
-        def chat(self, messages, **kwargs):
+        def _reply(self, messages, **kwargs):
             return LLMResponse(content="The report preserves the evidence gap.", usage_metadata=receipt)
-
-        def close(self):
-            pass
 
     def model(*args, **kwargs):
         return DeskModel(*args, provider=Provider, **kwargs)
@@ -240,7 +240,8 @@ def test_d2_resume_reaps_only_the_free_lease_and_prices_the_original_run(desk_li
             _write(directory / lead._METADATA, {"title": "Fixture", "required": [], "as_of": None})
             account.persist_to(lambda usage: _write(directory / live._USAGE, usage))
         if stage == "receipt":
-            ticket = account.begin_request(report=False, input_tokens=10, output_tokens=10)
+            ticket = account.begin_request(report=False, input_tokens=10, output_tokens=10,
+                                           request_bytes=13, calibration=_InputCalibration(0))
             assert ticket is not None
             account.settle(ticket, {"input_tokens": 13, "output_tokens": 7, "total_tokens": 20})
         desk_live.wait_seconds = 0
@@ -253,7 +254,7 @@ def test_d2_resume_reaps_only_the_free_lease_and_prices_the_original_run(desk_li
     assert state["usage"][0]["paid"] == ("0.000047" if stage == "receipt" else "0")
 
 
-@pytest.mark.parametrize("change", [None, "wrong_id", "wrong_version", "wrong_previous"])
+@pytest.mark.parametrize("change", [None, "wrong_id", "wrong_version", "wrong_previous", "wrong_bound"])
 def test_d2_resume_retires_only_the_matching_versioned_unknown(desk_live, change):
     store = lead._store()
     now = datetime.now(timezone.utc).isoformat()
@@ -269,14 +270,15 @@ def test_d2_resume_retires_only_the_matching_versioned_unknown(desk_live, change
         _write(directory / lead._METADATA, {"title": "Fixture", "required": [], "as_of": None})
         journal = directory / live._USAGE
         account.persist_to(lambda usage: _write(journal, usage))
-        ticket = account.begin_request(report=False, input_tokens=20, output_tokens=20)
+        ticket = account.begin_request(report=False, input_tokens=20, output_tokens=20,
+                                       request_bytes=25, calibration=_InputCalibration(5, "fixture"))
         assert ticket is not None
         account.close()
         desk_live.wait_seconds = 0
         with pytest.raises(UnsettledUsage):
             desk_live.recover_d2(state["usage"][0], index, meter)
         before = state["usage"][0]["observed"]["llm_usage"]
-        assert before["charged_tokens"] == 40 and before["request_counts"]["unknown"] == 1
+        assert before["charged_tokens"] == 50 and before["request_counts"]["unknown"] == 1
         account.settle(ticket, {"input_tokens": 13, "output_tokens": 7, "total_tokens": 20})
         raw = _read(journal)
         ledger = raw["request_ledger"]
@@ -286,6 +288,8 @@ def test_d2_resume_retires_only_the_matching_versioned_unknown(desk_live, change
             ledger[ticket.request_id]["version"] = 2
         elif change == "wrong_previous":
             ledger[ticket.request_id]["previous"]["owner"] = "different"
+        elif change == "wrong_bound":
+            ledger[ticket.request_id]["input_upper_bound"] += 1
         _write(journal, raw)
     if change:
         with pytest.raises(UnsettledUsage):

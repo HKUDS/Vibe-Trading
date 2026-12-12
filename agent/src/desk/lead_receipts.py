@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from contextvars import ContextVar
+from collections.abc import Callable
 from dataclasses import dataclass
+import json
 from threading import Lock
 
 import httpx
@@ -17,12 +19,37 @@ from src.providers.response import usage_metadata
 @dataclass(slots=True)
 class _WireReceipt:
     anthropic: bool
+    admit: Callable[[int, int], None] | None = None
+    admitted: bool = False
+    rejection: Exception | None = None
     received: bool = False
     usage: dict | None = None
 
 
 _WIRE_RECEIPT: ContextVar[_WireReceipt | None] = ContextVar("desk_wire_receipt", default=None)
 _WIRE_HOOK_LOCK = Lock()
+
+
+def _admit_wire_request(request) -> None:
+    receipt = _WIRE_RECEIPT.get()
+    if receipt is None or receipt.admit is None:
+        return
+    try:
+        if receipt.admitted or receipt.rejection is not None:
+            raise RuntimeError("Desk provider attempted an additional HTTP request")
+        # HTTPX runs this hook after SDK serialization and before handing the
+        # same request to its transport. Reading content leaves it unchanged.
+        body = request.content
+        payload = json.loads(body.decode("utf-8"))
+        caps = [payload[key] for key in ("max_tokens", "max_completion_tokens", "max_output_tokens")
+                if key in payload]
+        if len(caps) != 1 or type(caps[0]) is not int or caps[0] <= 0:
+            raise ValueError("Desk HTTP request has no single positive output limit")
+        receipt.admit(len(body), caps[0])
+        receipt.admitted = True
+    except Exception as exc:
+        receipt.rejection = exc
+        raise
 
 
 def _wire_usage(body: dict, *, anthropic: bool) -> dict | None:
@@ -101,22 +128,31 @@ def _transport_failure(exc: Exception, *, anthropic: bool) -> str | None:
     return None
 
 
-def _chat_with_usage(model: ChatLLM, messages: list[dict], *, tools: list[dict] | None = None, timeout: float | None = None) -> LLMResponse:
+def _chat_with_usage(
+    model: ChatLLM, messages: list[dict], *, tools: list[dict] | None = None,
+    timeout: float | None = None, admit: Callable[[int, int], None] | None = None,
+) -> LLMResponse:
     # The SDK transports can be shared across clients. Keep the hook stateless
     # outside this call and isolate its receipt in the submitting thread.
     llm = getattr(model, "_llm", None)
     sdk = getattr(llm, "root_client", None) or getattr(llm, "_client", None)
     hooks = getattr(getattr(sdk, "_client", None), "event_hooks", None)
+    if admit is not None and (hooks is None or "request" not in hooks):
+        raise RuntimeError("Desk provider transport does not expose a pre-send request hook")
     if hooks is not None:
         with _WIRE_HOOK_LOCK:
+            if admit is not None and _admit_wire_request not in hooks["request"]:
+                hooks["request"].append(_admit_wire_request)
             if _capture_wire_receipt not in hooks["response"]:
                 hooks["response"].append(_capture_wire_receipt)
     config = getattr(model, "config", None)
-    receipt = _WireReceipt(anthropic=getattr(config, "backend", None) == "anthropic")
+    receipt = _WireReceipt(anthropic=getattr(config, "backend", None) == "anthropic", admit=admit)
     token = _WIRE_RECEIPT.set(receipt)
     try:
         response = model.chat(messages, tools=tools, timeout=timeout)
     except Exception as exc:
+        if receipt.rejection is not None and receipt.rejection is not exc:
+            raise receipt.rejection from None
         if receipt.usage is not None:
             exc.usage_metadata = receipt.usage
         elif getattr(exc, "usage_metadata", None) is None:
@@ -128,6 +164,8 @@ def _chat_with_usage(model: ChatLLM, messages: list[dict], *, tools: list[dict] 
         raise
     finally:
         _WIRE_RECEIPT.reset(token)
+    if admit is not None and not receipt.admitted:
+        raise RuntimeError("Desk output returned without pre-send admission")
     # The SDK can coerce missing or invalid counters into a valid-looking
     # receipt. The wire counters are authoritative when a response was seen.
     if receipt.received:
