@@ -4,7 +4,7 @@ from datetime import timedelta
 import json
 
 from src.paper.binding import Binding, _store
-from src.paper.calendar import MARKETS, PROBES, session, READY_DELAY
+from src.paper.calendar import MARKETS, PROBES, session, next_session, READY_DELAY
 from src.paper.fees import decimal
 from src.paper.ledger import Ledger, encode
 from src.paper.personal import SOURCE, observations
@@ -35,7 +35,7 @@ def strategy_for(model, start, end, amount):
     return Strategy(SOURCE, encode(config))
 
 
-def replay(study: Study, model, begin, end, *, instruments=None):
+def replay(study: Study, model, begin, end, *, instruments=None, matched=False):
     """Run a frozen validation window on the same execution path as future simulation.
 
     Args:
@@ -43,6 +43,7 @@ def replay(study: Study, model, begin, end, *, instruments=None):
         model: Rules learned before the window.
         begin: First validation session.
         end: Exclusive last validation boundary.
+        matched: Seed historical review from actual inventory and external flows.
         instruments: Verified production metadata, or fixture metadata for offline tests.
 
     Returns:
@@ -79,10 +80,22 @@ def replay(study: Study, model, begin, end, *, instruments=None):
     with Ledger.open(":memory:") as ledger:
         opening = Binding(strategy, "validation", tuple(instruments[s] for s in symbols),
                           "builtin", days[0], observed[days[0]])
+        if matched:
+            from .comparison import _inventory, _Mirror
+
+            anchor = study.dates[begin-1].date().isoformat()
+            marks = study.ledger[anchor]
+            held = _inventory(model,{d:r for d,r in study.ledger.items() if d<=anchor},marks)
+            row = {"market":market,"through":anchor,"source_id":"validation","version":strategy.digest}
+            opening = _Mirror(row,opening,marks,held,row)
+            amount = marks["cash"]
         aid = ledger.create("validation", ccy, amount, start, request_id="validation", opening=opening)
         account = ledger.account(aid)
         with ledger.transaction() as db:
             for day in days:
+                if matched and (flow:=study.ledger[day.isoformat()]["flow"]):
+                    db.execute("INSERT INTO shadow_flows(account_id,day,amount) VALUES(?,?,?)",
+                               (aid,day.isoformat(),str(flow)))
                 _store(db, account, strategy.digest, day, observed[day], "builtin", start)
             targets = {d: r for d,r in zip(days, db.execute("SELECT * FROM strategy_targets ORDER BY session_date"),
                                              strict=True)}
@@ -115,7 +128,10 @@ def learn(study: Study, *, instruments=None) -> dict:
     periods = study.dates.to_period("Q")
     reports = []
     model = None
-    for quarter in (periods[-1] - 1, periods[-1]):
+    latest = periods[-1]
+    if next_session(study.market,study.dates[-1].date()+timedelta(days=1)).day <= latest.end_time.date():
+        latest -= 1
+    for quarter in (latest - 1, latest):
         end = int((periods <= quarter).sum())
         report = {"quarter": str(quarter), "passed": False}
         try:

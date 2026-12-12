@@ -437,6 +437,7 @@ export function Portfolio() {
             <section>
               <div className="mb-3 flex items-end justify-between gap-3">
                 <div><h2 className="font-semibold">{t("portfolio.accounts.title")}</h2><p className="mt-1 text-xs text-muted-foreground">{t("portfolio.accounts.hint")}</p></div>
+                {sourceFilter !== "all" && <a className="text-xs text-primary" href="/paper-trading?personal">{t("paper.track")}</a>}
                 {sourceFilter !== "all" ? <button className="text-xs text-primary" onClick={() => setSourceFilter("all")}>{t("portfolio.accounts.clearFilter")}</button> : null}
               </div>
               <div className="grid gap-3 lg:grid-cols-3">

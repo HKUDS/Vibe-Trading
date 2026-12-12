@@ -1,6 +1,8 @@
 """Reproduce a learned rule in the canonical backtest and explicit transfer variants."""
 
 from copy import deepcopy
+import json
+import math
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -31,8 +33,14 @@ def _metrics(config, frames, destination):
     engine = _create_market_engine(config["source"], config, codes)
     signal = _Signal(config["signal_parameters"]["model"])
     result = engine.run_backtest(config, _AutoLoader(frames), signal, destination, emit_metrics=False)
-    return {key: float(result[key]) for key in
-            ("total_return", "max_drawdown", "sharpe", "total_trades", "turnover") if key in result}
+    metrics = {key: float(result[key]) for key in
+               ("total_return","max_drawdown","sharpe","rebalance_realized_turnover")
+               if key in result and result[key] is not None and math.isfinite(float(result[key]))}
+    with (destination/"artifacts/fills.jsonl").open(encoding="utf-8") as stream:
+        fills = [json.loads(line) for line in stream if line.strip()]
+    metrics.update(total_trades=len(fills), fees=sum(f["fee"] for f in fills),
+                   gross_turnover=sum(abs(f["notional"]) for f in fills)/config["initial_cash"])
+    return metrics
 
 
 def experiment(model, frames, start, end, amount, *, target=None, robustness=False) -> dict:
@@ -71,7 +79,7 @@ def experiment(model, frames, start, end, amount, *, target=None, robustness=Fal
         raise ValueError("missing_target_inputs")
     data = {s: frames[s].loc[:end].copy() for s in sorted(codes)}
     dates = data[model["benchmark"]].index
-    i = dates.searchsorted(pd.Timestamp(start))
+    i = int(dates.searchsorted(pd.Timestamp(start)))
     if len(dates)-i < 2 or any(len(frame[frame.index < start]) < 260 for frame in data.values()):
         raise ValueError("insufficient_target_history")
     model["signal_start"] = dates[i-1].date().isoformat()
@@ -86,7 +94,7 @@ def experiment(model, frames, start, end, amount, *, target=None, robustness=Fal
     (destination / "code/signal_engine.py").write_text(strategy.source, encoding="utf-8")
     (destination / "config.json").write_text(encode(config), encoding="utf-8")
     results = _metrics(deepcopy(config), data, destination)
-    report = {"run_id": run_id, "parent": parent, "derived": target is not None, "market": market,
+    report = {"run_id": run_id, "parent": parent, "benchmark":model["benchmark"], "derived": target is not None, "market": market,
               "start": start, "end": end, "sessions": len(dates)-i, "metrics": results,
               "configuration": sha256(encode(config).encode()).hexdigest(), "variants": []}
     if robustness:

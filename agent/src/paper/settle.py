@@ -82,11 +82,17 @@ def settle(ledger: Ledger, prices: Prices, account_id: str, as_of: datetime,
     Returns:
         Updated cursor and a stable settled, pending_settlement, or retry_later status.
     """
+    from src.personal.comparison import sync
+
     as_of = utc(as_of)
     db = ledger.connection
+    sync(ledger, account_id, as_of)
     for _ in range(2):
         account = ledger.account(account_id)
         cursor = datetime.fromisoformat(account["cursor_utc"])
+        if db.execute("SELECT 1 FROM shadow_links WHERE account_id=? AND ended IS NOT NULL",
+                      (account_id,)).fetchone():
+            return Settlement(cursor, "stopped")
         if as_of < cursor:
             return Settlement(cursor, "settled")
         symbols = _symbols(db, account_id)
@@ -162,6 +168,19 @@ def _process(ledger, account, markets, timeline, data, cursor, as_of, partial, d
             if availability == "not_ready":
                 pending = Settlement(instant, "pending_settlement", market, "not_ready")
                 break
+            flow = db.execute("SELECT amount FROM shadow_flows WHERE account_id=? AND day=? AND applied=0",
+                              (account_id,current.day.isoformat())).fetchone()
+            if flow:
+                currency = account["base_currency"]
+                amount = ledger.cash(account_id,currency) + Decimal(flow[0])
+                if amount < 0:
+                    pending = Settlement(instant, "pending_settlement", market, "cashflow_shortfall")
+                    break
+                ledger.set_cash(account_id,currency,amount)
+                db.execute("UPDATE shadow_flows SET applied=1 WHERE account_id=? AND day=?",
+                           (account_id,current.day.isoformat()))
+                ledger.event(account_id,instant,"shadow","external_flow",{"amount":flow[0]})
+                progress = True
             target = targets[current.day]
             if account["strategy_interface"] == "personal":
                 payload = json.loads(target["targets"])

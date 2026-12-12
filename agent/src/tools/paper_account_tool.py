@@ -3,7 +3,8 @@
 import json
 from subprocess import SubprocessError
 
-from src.agent.tools import BaseTool
+from src.agent.tools import BaseTool, FileBoundTool
+from src.personal.service import PersonalAction, execute, strategies
 from src.paper.service import PaperAction, read, write
 
 
@@ -34,7 +35,7 @@ class PaperAccountTool(BaseTool):
     parameters = {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["list", "show", "history"]},
+            "action": {"type": "string", "enum": ["list", "show", "history", "strategies", "compare"]},
             "account_id": {"type": "string", "description": "Simulation ID for show or history."},
             "include_hidden": {"type": "boolean", "description": "Include hidden accounts in list."},
             "offset": {"type": "integer", "description": "Rows to skip."},
@@ -53,25 +54,35 @@ class PaperAccountTool(BaseTool):
         Returns:
             JSON account data or a diagnostic.
         """
+        if kwargs.get("action") == "strategies":
+            return _result(lambda: strategies()[kwargs.get("offset",0):][:kwargs.get("limit",5)])
+        if kwargs.get("action") == "compare":
+            return _result(lambda: read("show",kwargs["account_id"])["comparison"])
         kwargs.setdefault("limit", 20)
         return _result(read, **kwargs)
 
 
-class PaperTradeTool(BaseTool):
+class PaperTradeTool(FileBoundTool, BaseTool):
     """Mutate a local simulation without a broker connection."""
 
+    def __init__(self, *, roots=None):
+        self.roots = roots
+
     name = "paper_trade"
-    catalog_summary = "Create or settle simulated accounts, bind a backtest strategy, or place and cancel simulated orders."
+    catalog_summary = "Learn personal strategies, backtest, review, track a shadow or manage simulated accounts and orders."
     description = (
         "Simulated funds only. Create with label, base_currency and cash. Use the same request_id on retries "
-        "of create/order/attach/detach. Settle explicitly after completed daily bars. Never sends broker orders."
+        "of create/order/attach/detach. Settle explicitly after completed daily bars. Never sends broker orders. "
+        "Import a complete journal with opening cash and through. Refresh with source_id. "
+        "Backtest/review with source_id and version. Track adds label and request_id and starts from the "
+        "latest real snapshot. Switch with account_id and version or stop with account_id."
     )
     is_readonly = False
     repeatable = True
     parameters = {
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": list(PaperAction.model_fields["action"].annotation.__args__)},
+            "action": {"type": "string", "enum": [*PaperAction.model_fields["action"].annotation.__args__, *PersonalAction.model_fields["action"].annotation.__args__]},
             "account_id": {"type": "string", "description": "Paper account ID except for create."},
             "request_id": {"type": "string", "description": "Unique stable request ID."},
             "label": {"type": "string", "description": "New account label."},
@@ -85,6 +96,13 @@ class PaperTradeTool(BaseTool):
             "lot_size": {"type": "integer", "description": "Hong Kong board lot."},
             "limit_price": {"type": "number", "description": "Optional limit price."},
             "order_id": {"type": "string", "description": "Simulated order to cancel."},
+            "source_id": {"type":"string","description":"Local journal source identifier."},
+            "version": {"type":"string","description":"Accepted personal strategy digest."},
+            "journal_path": {"type":"string","description":"Authorized full trade export."},
+            "through": {"type":"string","description":"Last covered session YYYY-MM-DD."},
+            "flows": {"type":"object","description":"Signed external cash by session date."},
+            "target": {"type":"array","description":"Explicit target universe. Supply cash in target currency.","items":{"type":"string","description":"Qualified symbol."}},
+            "robustness": {"type":"boolean","description":"Run sensitivity tests and period breakdown."},
             "hidden": {"type": "boolean", "description": "Hide or restore in the account list."},
         },
         "required": ["action"],
@@ -100,4 +118,6 @@ class PaperTradeTool(BaseTool):
         Returns:
             JSON command status or a diagnostic.
         """
+        if kwargs.get("action") in PersonalAction.model_fields["action"].annotation.__args__:
+            return _result(lambda: execute(PersonalAction.model_validate(kwargs),roots=self.roots))
         return _result(lambda: write(PaperAction.model_validate(kwargs), timeout=300))

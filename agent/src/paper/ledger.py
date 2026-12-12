@@ -32,6 +32,15 @@ CREATE TABLE IF NOT EXISTS strategy_versions (
     sha256 TEXT NOT NULL, source TEXT NOT NULL, effective_from_utc TEXT NOT NULL,
     stored_at_utc TEXT NOT NULL, PRIMARY KEY (account_id, binding_id, effective_from_utc)
 );
+CREATE TABLE IF NOT EXISTS shadow_links (
+    account_id TEXT PRIMARY KEY REFERENCES accounts(id), source_id TEXT NOT NULL,
+    version TEXT NOT NULL, anchor TEXT NOT NULL, opened TEXT NOT NULL, last_source TEXT NOT NULL,
+    ended TEXT, boundary TEXT
+);
+CREATE TABLE IF NOT EXISTS shadow_flows (
+    account_id TEXT REFERENCES accounts(id), day TEXT, amount TEXT NOT NULL, applied INTEGER DEFAULT 0,
+    PRIMARY KEY(account_id,day)
+);
 CREATE TABLE IF NOT EXISTS personal_state (
     account_id TEXT NOT NULL REFERENCES accounts(id), binding_id TEXT NOT NULL,
     state TEXT NOT NULL, PRIMARY KEY(account_id,binding_id)
@@ -133,18 +142,21 @@ def timestamp(instant: datetime) -> str:
 class Ledger:
     """Ledger tables on one SQLite connection, owned by the caller."""
 
-    def __init__(self, connection: sqlite3.Connection):
+    def __init__(self, connection: sqlite3.Connection, *, readonly=False):
         """Initialize an idle, caller-owned connection.
 
         Raises:
             ValueError: The connection has an active transaction.
             RuntimeError: The schema version is unsupported.
         """
-        if connection.in_transaction:
+        if connection.in_transaction and not readonly:
             raise ValueError("Paper ledger requires an idle connection")
         self.connection = connection
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA busy_timeout = 5000")
+        if readonly:
+            connection.execute("PRAGMA query_only=ON")
+            return
         connection.execute("PRAGMA journal_mode = WAL")
         connection.execute("PRAGMA foreign_keys = ON")
         with self.transaction():

@@ -1,3 +1,4 @@
+import {PersonalStrategy} from "./PersonalStrategy";
 import { useEffect, useState, useRef, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, Trash2 } from "lucide-react";
@@ -31,6 +32,7 @@ const percent = (n: number | null) =>
 export function PaperTrading() {
   const { t } = useTranslation();
   const [accounts, setAccounts] = useState<PaperSummary[]>([]);
+  const [personal,setPersonal]=useState(()=>new URLSearchParams(location.search).has("personal"));
   const [selected, select] = useState("");
   const [hidden, showHidden] = useState(false);
   const [account, setAccount] = useState<PaperAccount>();
@@ -207,6 +209,11 @@ export function PaperTrading() {
           {t("paper.description")}
         </p>
       </header>
+      <div className="flex gap-2">
+        <button className={!personal?primary:button} onClick={()=>setPersonal(false)}>{t("paper.accounts")}</button>
+        <button className={personal?primary:button} onClick={()=>setPersonal(true)}>{t("paper.personal")}</button>
+      </div>
+      {personal?<PersonalStrategy openAccount={id=>{choose(id);refresh(v=>v+1);setPersonal(false)}} simulate={id=>{choose("");setRun(id);setPersonal(false)}}/>:<>
       <fieldset
         disabled={busy}
         className="flex flex-wrap items-end gap-3 border-b border-border pb-4"
@@ -221,7 +228,7 @@ export function PaperTrading() {
             <option value="">{t("paper.newAccount")}</option>
             {accounts.map((a) => (
               <option key={a.id} value={a.id}>
-                {a.label} · {a.base_currency}
+                {a.shadow?t("paper.shadow")+" · ":""}{a.label} · {a.base_currency}
               </option>
             ))}
           </select>
@@ -245,7 +252,7 @@ export function PaperTrading() {
             >
               {t(account.hidden ? "paper.unhide" : "paper.hide")}
             </button>
-            <button className={primary} onClick={() => perform("settle")}>
+            <button className={primary} disabled={account.comparison?.stopped} onClick={() => perform("settle")}>
               {t("paper.advance")}
             </button>
           </>
@@ -409,6 +416,7 @@ export function PaperTrading() {
               {last?.date ?? t("paper.pending")} · {account.base_currency}
             </p>
           </section>
+          {account.comparison?<PersonalStrategy comparison={account.comparison} accountId={account.id} openAccount={()=>refresh(v=>v+1)} simulate={()=>{}}/>:
           <div className="space-y-3 border-y border-border py-4">
             {account.mode === "manual" ? (
               <form
@@ -485,7 +493,7 @@ export function PaperTrading() {
                 </button>
               </div>
             </details>
-          </div>
+          </div>}
           <section className="overflow-auto">
             <h2 className="font-semibold">{t("paper.positions")}</h2>
             <table className={table}>
@@ -594,6 +602,7 @@ export function PaperTrading() {
           </details>
         </fieldset>
       )}
+    </>}
     </main>
   );
 }

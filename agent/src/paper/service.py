@@ -1,5 +1,7 @@
 """Shared, sandbox-only service for user-facing paper account operations."""
 
+from contextlib import closing
+import sqlite3
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -82,7 +84,7 @@ class PaperAction(BaseModel):
     hidden: bool | None = None
 
 
-def _performance(rows):
+def _performance(rows, flows=None):
     wealth = peak = Decimal(1)
     drawdown = Decimal(0)
     previous = None
@@ -92,6 +94,8 @@ def _performance(rows):
             previous = None
             continue
         value = Decimal(row["nav_base"])
+        if previous is not None:
+            previous += (flows or {}).get(row["date"],0)
         if previous and previous > 0:
             wealth *= value / previous
             peak = max(peak, wealth)
@@ -125,7 +129,12 @@ def _detail(ledger, aid):
         "SELECT binding_id,sha256,stored_at_utc FROM strategy_versions WHERE account_id=? ORDER BY stored_at_utc",
         (aid,))]
     nav = [dict(r) for r in db.execute("SELECT * FROM nav WHERE account_id=? ORDER BY date", (aid,))]
-    account["report"] = _performance(nav)
+    from src.personal.comparison import compare
+
+    account["comparison"] = compare(ledger, aid)
+    flows = {r[0]: Decimal(r[1]) for r in db.execute(
+        "SELECT day,amount FROM shadow_flows WHERE account_id=? AND applied=1",(aid,))}
+    account["report"] = _performance(nav,flows)
     account["nav"] = nav[-250:]
     return account
 
@@ -134,7 +143,8 @@ def _query(ledger, action, aid, include_hidden, offset, limit):
     db = ledger.connection
     if action == "list":
         return [dict(r) for r in db.execute(
-            """SELECT id,label,base_currency,mode,hidden,created_at,cursor_utc,legacy_market,ledger_seq
+            """SELECT id,label,base_currency,mode,hidden,created_at,cursor_utc,legacy_market,ledger_seq,
+               EXISTS(SELECT 1 FROM shadow_links WHERE account_id=accounts.id) AS shadow
                FROM accounts WHERE hidden=0 OR ? ORDER BY created_at DESC LIMIT ? OFFSET ?""",
             (include_hidden, limit, offset))]
     if not aid:
@@ -170,11 +180,19 @@ def read(action: str, account_id=None, *, include_hidden=False, offset=0, limit=
         if action == "list":
             return []
         raise KeyError(account_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with Ledger.open(path) as ledger:
-        migrate(ledger, old, datetime.now(UTC))
-        ledger.connection.execute("BEGIN")
-        return _query(ledger, action, account_id, include_hidden, offset, limit)
+    # Older stores are upgraded on the first write. Preview the upgrade in memory.
+    with closing(sqlite3.connect(":memory:")) as preview:
+        if path.exists():
+            with closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True)) as db:
+                db.execute("BEGIN")
+                if not old.is_file() and db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='shadow_links'"
+                ).fetchone():
+                    return _query(Ledger(db,readonly=True),action,account_id,include_hidden,offset,limit)
+                db.backup(preview)
+        ledger = Ledger(preview)
+        migrate(ledger,old,datetime.now(UTC))
+        return _query(ledger,action,account_id,include_hidden,offset,limit)
 
 
 def _check(req):
@@ -218,6 +236,10 @@ def _apply(ledger, req, now, deadline):
                             request_id=req.request_id, opening=opening)
         return _detail(ledger, aid)
     account = ledger.account(aid)
+    if action not in ("settle", "hide") and ledger.connection.execute(
+        "SELECT 1 FROM shadow_links WHERE account_id=?", (aid,)
+    ).fetchone():
+        raise ValueError("managed_shadow_account")
     if action in ("settle", "order"):
         status = settle(ledger, prices, aid, now, deadline=deadline)
         if action == "settle" or status.status != "settled":

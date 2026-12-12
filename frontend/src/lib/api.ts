@@ -2791,6 +2791,7 @@ export interface ToolTrailItem {
 
 export interface PaperPosition { symbol: string; qty: number; avg_cost: number | string }
 export interface PaperSummary {
+  shadow?:number;
   id: string; label: string; base_currency: string; mode: "manual" | "strategy";
   cursor_utc: string; hidden: number; legacy_market: string | null;
 }
@@ -2799,6 +2800,7 @@ export interface PaperPoint {
   hindsight: number; isolation_level: string | null;
 }
 export interface PaperAccount extends PaperSummary {
+  comparison?:Comparison|null;
   cash: Record<string, string>; positions: PaperPosition[]; nav: PaperPoint[];
   report: { total_return: number | null; max_drawdown: number | null };
   orders: {id: string; symbol: string; side: string; qty: number; status: string; reason_code?: string}[];
@@ -2818,3 +2820,33 @@ export const paperApi = {
     request<{id?: string; status?: string; reason?: string; market?: string}>("/api/paper-accounts",
       { method: "POST", body: JSON.stringify(body) }, 35000),
 };
+
+export interface PersonalVersion {
+  version: string; source_id: string; through: string; market: string; run_id: string | null
+  quarters: {quarter:string; passed:boolean; reason?:string; matched?:number; actual?:number; p?:number}[]
+  model: null | { hold:number; stop:number; weight:number; train_end:string; benchmark:string;
+    leaves:{id:number; conditions:[string,boolean,number][]; positives:number;total:number}[] }
+}
+export interface Comparison {
+  source_id:string;version:string;anchor:string; real_through:string; paper_through:string|null
+  through:string|null; stopped:boolean; reason:string|null; difference_pp:number|null
+  curve:{date:string;real:number;paper:number}[]
+  risk?:Record<"real"|"paper",{max_drawdown:number}>
+  attribution?:{currency:string;fees_saved:number;unexplained:number}
+  activity?:{real:number;paper:number}
+  exposure?:{real:number|null;paper:number|null}
+  segments?:{version?:string;effective?:string;anchor?:string}[]
+  deviations?:{real_only:number;paper_only:number;same_day:number}
+}
+export interface PersonalResult {
+  account_id?:string;version?:string;run_id?:string;start?:string;end?:string
+  sessions?:number;benchmark?:string;metrics?:{total_return:number;max_drawdown:number;gross_turnover:number;fees:number;total_trades:number}
+  variants?:{hold:number;metrics:{total_return:number}}[]
+  periods?:{quarter:string;return:number;market_return:number}[]
+  windows?:{test_start:string;test_end:string;real_return:number;paper_return:number}[]
+}
+export const personalApi = {
+  list: () => request<PersonalVersion[]>("/api/personal-strategies"),
+  execute: (body: Record<string,unknown>) => request<PersonalResult>("/api/personal-strategies",
+    {method:"POST",body:JSON.stringify(body)},310000)
+}

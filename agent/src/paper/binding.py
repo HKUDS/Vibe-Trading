@@ -88,7 +88,7 @@ class Binding:
         ledger.event(account_id, as_of, "strategy", "attach",
                      {"version": self.strategy.digest, "binding_id": key, "source": "paper_raw",
                       "differences": self.differences})
-        if self.first_day == next_session(market, last_completed_day(market, as_of) + timedelta(days=1)).day:
+        if self.targets and self.first_day == next_session(market, last_completed_day(market, as_of) + timedelta(days=1)).day:
             _store(db, ledger.account(account_id), self.strategy.digest, self.first_day,
                    self.targets, self.level, as_of)
         ledger.bump(account_id)
@@ -178,7 +178,13 @@ def prepare(prices: Prices, run_dir: str | Path, as_of: datetime, *, deadline=No
         Verified source, execution metadata and a trial decision.
     """
     strategy = load_run(run_dir)
-    instruments = tuple(metadata(*normalize(symbol), deadline) for symbol in strategy.symbols.values())
+    from .prices import instrument_from_row
+
+    def resolve(symbol):
+        row = prices.ledger.connection.execute("SELECT * FROM symbols WHERE symbol=?", (symbol,)).fetchone()
+        return instrument_from_row(row) if row else metadata(*normalize(symbol), deadline)
+
+    instruments = tuple(resolve(symbol) for symbol in strategy.symbols.values())
     market = instruments[0].market
     day = next_session(market, local_day(market, as_of))
     if as_of >= day.commitment:

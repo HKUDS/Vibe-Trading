@@ -43,6 +43,27 @@ def add_parser(subparsers):
             cmd.add_argument("--order-id", required=True)
         elif name == "hide":
             cmd.add_argument("--unhide", action="store_true")
+    commands.add_parser("strategies",help="List local personal strategy versions")
+    for name in ("import","backtest","review","track","switch","stop","compare"):
+        cmd = commands.add_parser(name)
+        if name in ("switch","stop","compare"):
+            cmd.add_argument("account_id")
+        else:
+            cmd.add_argument("--source-id",required=name!="import")
+        if name not in ("import","stop","compare"):
+            cmd.add_argument("--version",required=True)
+        if name=="import":
+            cmd.add_argument("--journal-path",required=True)
+            cmd.add_argument("--through",required=True)
+            cmd.add_argument("--cash",required=True)
+            cmd.add_argument("--flows",type=json.loads)
+        if name=="backtest":
+            cmd.add_argument("--target",nargs="+")
+            cmd.add_argument("--cash")
+            cmd.add_argument("--robustness",action="store_true")
+        if name=="track":
+            cmd.add_argument("--label",required=True)
+            cmd.add_argument("--request-id")
     commands.add_parser("step", help="Run a pure step from a caller-owned JSON payload").add_argument("payload")
 
 
@@ -59,7 +80,17 @@ def dispatch(args):
 
     action = args.paper_command
     try:
-        if action == "step":
+        from src.personal.service import PersonalAction, execute, strategies
+        if action=="strategies":
+            result = strategies()
+        elif action=="compare":
+            result = read("show",args.account_id)["comparison"]
+        elif action in PersonalAction.model_fields["action"].annotation.__args__:
+            params = {k:v for k,v in vars(args).items() if k in PersonalAction.model_fields and v is not None}
+            if action=="track":
+                params.setdefault("request_id",uuid4().hex)
+            result = execute(PersonalAction(action=action,**params),timeout=None)
+        elif action == "step":
             from src.tools.paper_trade.tool import run_paper_trade_step
 
             result = json.loads(run_paper_trade_step(json.loads(Path(args.payload).read_text())))

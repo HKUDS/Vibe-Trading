@@ -93,7 +93,7 @@ def fit(study: Study, end: int) -> tuple[dict, int]:
         if i >= next_available.get(c, 0):
             next_available[c] = i + hold + 1
             count += min(hold, train - i)
-        prices = study.frames[c].close.reindex(dates[i:i+hold]).dropna()
+        prices = study.frames[c].close.reindex(dates[i:min(i+hold,train)]).dropna()
         if len(prices):
             stops.append(float((1 - prices / prices.cummax()).max()))
     active = {}

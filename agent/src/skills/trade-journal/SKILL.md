@@ -6,6 +6,8 @@ tools: [analyze_trade_journal]
 ---
 # Trade Journal Analysis
 
+For personal strategy extraction, historical validation or future tracking, load the shadow-account skill after the journal analysis. Include both winning and losing trades.
+
 ## Purpose
 
 Users upload broker exports (交割单) and get an honest, data-grounded portrait

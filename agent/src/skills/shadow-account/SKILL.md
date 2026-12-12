@@ -1,19 +1,22 @@
 ---
 name: shadow-account
-description: "Extracts the user's profitable rules from their trade records, backtests them across markets and explains the gap, with an 8-section PDF. Use when the user asks how their own rules would do without emotion."
+description: "Learn personal entry habits, validate a frozen strategy or track future shadow performance in Paper Trading."
 category: analysis
-tools: [analyze_trade_journal, extract_shadow_strategy, run_shadow_backtest, render_shadow_report, scan_shadow_signals]
+tools: [paper_account, paper_trade, analyze_trade_journal, extract_shadow_strategy, run_shadow_backtest, render_shadow_report, scan_shadow_signals]
 ---
 
 # Shadow Account — 影子账户
 
-## 何时触发
+## 个人策略与未来跟踪
 
-当用户说 "提炼我的策略" / "训练影子" / "我的打法回测一下" / "我能多赚多少" / "我的盈利模式" 时，加载此 skill。
+1. 查看已有版本用 `paper_account(action="strategies")`。导入时用 `paper_trade(action="import", journal_path=..., cash=..., through=...)`。需要同一来源的完整导出、首笔之前的现金、最后覆盖的收盘日及所有外部资金流水（flows 按交易日汇总）。向用户核对缺项。更新提供原 source_id 和完整新文件。原始明细留在本地。
+2. 区分学得的入场条件与离场、仓位假设。两期检验衡量行为模仿，不能证明未来收益。未通过时说明原因，不启动跟踪。
+3. 可选历史检验用 `paper_trade` 的 backtest 或 review，传 source_id 和 version。robustness 检验持有期和分段表现。跨市场另传当时已知的 target 列表和目标币种 cash。只在用户要求模拟时用 run_id 作 create 的 strategy_ref。
+4. 用户明确选择后，track 用 source_id、version、label 和稳定的 request_id 从最新余额和持仓开始。使用 settle 显式结算，读取用 `paper_account(action="compare", account_id=...)`。独立执行，仅比较共同有效收盘，差异不能直接解读为纪律损失。switch 需要 account_id 和新版本，stop 停止跟踪并保留历史。
 
-**前提**：用户已上传交割单且 `analyze_trade_journal` 已跑过。若没有，先跑 Phase 4a 工具。
+## 旧版历史报告兼容
 
-## 工作流（四步）
+以下工具仅用于旧版研究和报告。旧版筛选盈利交易的规则不能作为新策略使用，历史差额也不能视为前向业绩。
 
 1. `extract_shadow_strategy(journal_path=...)`
    - 返回 `shadow_id` + 3-5 条人话规则

@@ -11,7 +11,7 @@ import yaml
 from src.paper.fees import decimal
 from src.paper.prices import normalize
 from src.quantlib.personal import features
-from src.tools.trade_journal_parsers import parse_file
+from src.tools.trade_journal_parsers import parse_file, load_dataframe
 
 RULES = yaml.safe_load(Path(__file__).with_name("learning.yaml").read_text())
 
@@ -45,6 +45,8 @@ def journal(path: Path) -> list[dict]:
         ValueError: Empty, unsupported or invalid records.
     """
     _, records = parse_file(path)
+    if len(records) != len(load_dataframe(path)):
+        raise ValueError("unmapped_journal_rows")
     output = []
     for trade in records:
         symbol, _ = normalize(trade.symbol)

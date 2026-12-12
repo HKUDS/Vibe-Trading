@@ -935,7 +935,7 @@ def paper_account(action: str, account_id: str | None = None, include_hidden: bo
     """List local simulated accounts, show one or retrieve paged NAV history.
 
     Args:
-        action: list, show or history.
+        action: list, show, history, strategies or compare.
         account_id: Required for show and history.
         include_hidden: Include hidden simulations.
         offset: Number of rows to skip.
@@ -955,18 +955,20 @@ def paper_trade(action: str, params: dict) -> str:
     """Update a local paper account. Never sends real broker orders.
 
     Args:
-        action: create, order, cancel, settle, attach, detach or hide.
+        action: create, order, cancel, settle, attach, detach, hide, import, backtest, review, track, switch or stop.
         params: Supply account_id except on create. Create with label, base_currency, cash and optional
             strategy_ref (backtest run ID). Use request_id for create, order, attach and detach.
+            Import uses journal_path, cash, through and optional source_id and flows. Backtest/review use
+            source_id and version, optional target, cash and robustness. Track adds label and request_id.
+            Switch uses account_id and version. Stop uses account_id.
             Order uses symbol, side, qty and optional limit_price. Cancel uses order_id. Hide uses hidden.
 
     Returns:
         Account state or order and settlement status as JSON.
     """
-    from src.paper.service import PaperAction, write
-    from src.tools.paper_account_tool import _result
+    from src.tools.paper_account_tool import PaperTradeTool
 
-    return _result(lambda: write(PaperAction.model_validate(dict(params, action=action))))
+    return PaperTradeTool().execute(**dict(params,action=action))
 
 
 @mcp.tool
