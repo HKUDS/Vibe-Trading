@@ -23,6 +23,10 @@ CREATE TABLE IF NOT EXISTS accounts (
     benchmark TEXT, binding_id TEXT, strategy_path TEXT, strategy_interface TEXT,
     strategy_config TEXT, ledger_seq INTEGER NOT NULL DEFAULT 0, rules_version TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS legacy_steps (
+    account_id TEXT NOT NULL REFERENCES accounts(id), revision INTEGER NOT NULL,
+    document TEXT NOT NULL, PRIMARY KEY (account_id,revision)
+);
 CREATE TABLE IF NOT EXISTS strategy_versions (
     account_id TEXT NOT NULL REFERENCES accounts(id), binding_id TEXT NOT NULL,
     sha256 TEXT NOT NULL, source TEXT NOT NULL, effective_from_utc TEXT NOT NULL,

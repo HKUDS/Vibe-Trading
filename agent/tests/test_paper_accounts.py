@@ -311,3 +311,27 @@ def test_account_cannot_skip_over_an_unverified_split(service):
     assert not result["committed"]
     assert result["result"]["code"] == "PAPER_DATA_NOT_READY"
     assert service.get(account["id"]) == account
+
+
+def test_import_into_daily_ledger_is_read_only_and_idempotent(service, tmp_path):
+    from src.paper.ledger import Ledger
+    from src.paper.migration import migrate
+
+    account = create(service)
+    aid = account["id"]
+    service.advance(
+        aid, expected_revision=0, to_date="2026-10-20",
+        orders=[{"symbol": "AAPL.US", "side": "buy", "qty": 10}],
+    )
+    original = service.path.read_bytes()
+    with Ledger.open(tmp_path / "paper.db") as ledger:
+        migrate(ledger, service.path, service.clock())
+        migrate(ledger, service.path, service.clock())
+        assert ledger.account(aid)["fee_schedule"] == "legacy_v1"
+        assert str(ledger.cash(aid, "USD")) == "889.01"
+        db = ledger.connection
+        assert [tuple(r) for r in db.execute("SELECT qty,fee,hindsight FROM fills")] == [(10, "0.99", 1)]
+        assert db.execute("SELECT count(*) FROM orders").fetchone()[0] == 1
+        assert db.execute("SELECT isolation_level FROM nav").fetchone()[0] == "legacy"
+        assert not db.execute("SELECT * FROM events WHERE code='legacy_reconciliation'").fetchall()
+    assert service.path.read_bytes() == original
