@@ -300,6 +300,9 @@ The lead and its children share one token limit. Set
 live limit of 1,000,000 tokens. Tighter playbook limits still apply. Before sending
 each model request, Desk reserves the serialized input size in bytes plus provider
 overhead and the maximum output. Pending requests count against the limit.
+If the final report would exceed the limit, Desk can reduce its output allowance
+once before sending it. The new request must pass the same budget check.
+Desk keeps the evidence in that request and never resends a submitted report.
 A missing receipt keeps its reservation unless the request was demonstrably
 unsent. If the provider reports more tokens than reserved, Desk stops admitting
 requests. Provider-side formatting can change, so this limit cannot guarantee a

@@ -70,6 +70,45 @@ def test_exact_wire_body_is_journaled_before_transport(monkeypatch, mode, fits):
     assert account.usage()["total_tokens"] == (20 if fits else 0)
 
 
+def test_report_resizes_unsent_output_to_fit_wire_budget(monkeypatch):
+    """Preserve the evidence, admit one smaller report and account for it once."""
+    profile = replace(DEFAULT_BUDGET_PROFILE, run=Allocation(requests=1),
+                      report_reserve=Allocation(requests=1))
+    account = RunAccounting(RunBudget(profile), 3_000, report_tokens=3_000)
+    sent = []
+
+    def handle(request):
+        body = json.loads(request.content)
+        cap = body["max_completion_tokens"]
+        assert 0 < cap < 2_000
+        assert len(request.content) + 379 + cap <= account.ceiling
+        assert body["messages"][0]["content"] == evidence
+        sent.append(cap)
+        return httpx.Response(200, json={
+            "object": "chat.completion", "id": "fixture", "model": "gpt-4o-mini",
+            "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "done"}}],
+            "usage": {"prompt_tokens": 350, "completion_tokens": 3, "total_tokens": 353},
+        })
+
+    transport = httpx.MockTransport(handle)
+    monkeypatch.setattr(request_guards, "_build_http_clients", lambda: (
+        httpx.Client(transport=transport), httpx.AsyncClient(transport=transport),
+    ))
+    snapshot = ProviderConfig("openai", "gpt-4o-mini", "openai_compatible", "https://test.invalid/v1",
+                              ModelOptions(vibe_trading_disable_http_proxy=True), "sk-fixture")
+    model = DeskModel(
+        ToolPolicy.from_config(get_env_config()), snapshot, account, "lead", Allocation(), 2_000,
+        NodeStop(Event(), 15), lambda usage: None, evidence_label=lambda call_id: None,
+        input_calibration=_InputCalibration(379, "fixture"), final_instructions="Report the findings.",
+    )
+    evidence = "原始记录" * 100
+    assert model.stream_chat([{"role": "user", "content": evidence}]).content == "done"
+    assert model.used_report_reserve
+    receipt, = account.usage()["request_ledger"].values()
+    assert sent == [receipt["max_tokens"]]
+    assert account.spent() == (353, 1)
+
+
 def test_receipt_with_input_overrun_stops_even_when_total_fits():
     account = RunAccounting(RunBudget(), 1_000, report_tokens=0)
     ticket = account.begin_request(report=False, input_tokens=15, output_tokens=30,

@@ -76,6 +76,10 @@ class _Reservation:
 class _AdmissionRefused(Exception):
     """The serialized request cannot be sent within the run budget."""
 
+    def __init__(self, capacity: int = 0) -> None:
+        super().__init__("Desk request exceeds the available budget")
+        self.capacity = capacity
+
 
 class RunAccounting:
     """Track settled usage across the lead and its parallel children.
@@ -262,6 +266,11 @@ class RunAccounting:
         with self._lock:
             return self._soft_offer(**offer)[1]
 
+    def _output_capacity(self, input_upper_bound: int) -> int:
+        with self._lock:
+            pending = sum(request.hard_tokens for request in self._pending.values())
+            return self.ceiling - self._charged_tokens() - pending - input_upper_bound
+
     def begin_request(
         self, *, report: bool, input_tokens: int, output_tokens: int, request_bytes: int,
         calibration: _InputCalibration, owner: str = "lead", coordinate: bool = False,
@@ -289,9 +298,8 @@ class RunAccounting:
             )
             if maximum < 1 or maximum != output_tokens:
                 return None
-            pending = sum(request.hard_tokens for request in self._pending.values())
             input_upper_bound = request_bytes + calibration.overhead
-            if self._charged_tokens() + pending + input_upper_bound + output_tokens > self.ceiling:
+            if output_tokens > self._output_capacity(input_upper_bound):
                 return None
             request = _Reservation(
                 uuid4().hex, owner, input_tokens, output_tokens, phase,
@@ -627,6 +635,20 @@ class DeskModel:
         return response
 
     def _submit(self, messages, tools, timeout, remaining, output, *, turn, final, exhausted, coordinate):
+        # A refused preflight has sent no bytes and consumed no slot. Let
+        # the SDK serialize a smaller report once, then recheck the exact
+        # body under the accounting lock. Never replay a submitted request.
+        for attempt in range(2):
+            try:
+                return self._send(messages, tools, timeout, remaining, output, turn=turn,
+                                  final=final, exhausted=exhausted, coordinate=coordinate)
+            except _AdmissionRefused as exc:
+                remaining = self._stop.deadline - monotonic()
+                if attempt or not final or self._owner != "lead" or remaining < 1 or exc.capacity <= 0:
+                    return None
+                output = exc.capacity
+
+    def _send(self, messages, tools, timeout, remaining, output, *, turn, final, exhausted, coordinate):
         size, estimated = self._estimate(messages, tools)
         report = self._owner == "lead" and final
         offer = dict(report=report, owner=self._owner, input_tokens=estimated, coordinate=coordinate)
@@ -659,7 +681,8 @@ class DeskModel:
                     calibration=self._input_calibration,
                 )
             if request is None:
-                raise _AdmissionRefused()
+                capacity = self._account._output_capacity(request_bytes + self._input_calibration.overhead)
+                raise _AdmissionRefused(capacity if capacity < maximum else 0)
             if final:
                 self._final_attempted = True
                 self.used_report_reserve = report
@@ -679,8 +702,6 @@ class DeskModel:
                     and not response.has_tool_calls):
                 self._accept_presentation(presentation)
             return response
-        except _AdmissionRefused:
-            return None
         except Exception as exc:
             raw = getattr(exc, "usage_metadata", raw)
             no_response = getattr(exc, "desk_no_response", False)
