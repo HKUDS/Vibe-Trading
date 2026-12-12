@@ -929,6 +929,46 @@ def backtest(run_dir: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+@mcp.tool(annotations={"readOnlyHint": True})
+def paper_account(action: str, account_id: str | None = None, include_hidden: bool = False,
+                  offset: int = 0, limit: int = 20) -> str:
+    """List local simulated accounts, show one or retrieve paged NAV history.
+
+    Args:
+        action: list, show or history.
+        account_id: Required for show and history.
+        include_hidden: Include hidden simulations.
+        offset: Number of rows to skip.
+        limit: Rows per page, from 1 to 500.
+
+    Returns:
+        The local account data as JSON.
+    """
+    from src.tools.paper_account_tool import PaperAccountTool
+
+    return PaperAccountTool().execute(action=action, account_id=account_id, include_hidden=include_hidden,
+                                      offset=offset, limit=limit)
+
+
+@mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": False})
+def paper_trade(action: str, params: dict) -> str:
+    """Update a local paper account. Never sends real broker orders.
+
+    Args:
+        action: create, order, cancel, settle, attach, detach or hide.
+        params: Supply account_id except on create. Create with label, base_currency, cash and optional
+            strategy_ref (backtest run ID). Use request_id for create, order, attach and detach.
+            Order uses symbol, side, qty and optional limit_price. Cancel uses order_id. Hide uses hidden.
+
+    Returns:
+        Account state or order and settlement status as JSON.
+    """
+    from src.paper.service import PaperAction, write
+    from src.tools.paper_account_tool import _result
+
+    return _result(lambda: write(PaperAction.model_validate(dict(params, action=action))))
+
+
 @mcp.tool
 def paper_trade_step(
     account_id: str,

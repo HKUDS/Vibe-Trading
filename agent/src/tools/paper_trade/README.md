@@ -1,59 +1,37 @@
 # Daily paper trading
 
-Open **Paper trading** in the Web sidebar (`/paper-trading`). Create an account
-with initial cash and positions, choose today or the next session, then settle
-completed daily bars with explicit orders or a strategy file. The page displays
-cash, positions, fills, rejections, data provenance, warnings and NAV history.
-It supports every registered UI language. No broker order is sent.
+Choose **Simulate this strategy** in a daily backtest report, or open **Paper trading** to start with cash and optional positions. Review the execution assumptions. Paper uses raw prices and whole shares. Backtests can include slippage and fractional US shares. Daily strategies receive prior bars and target the next eligible open.
 
-Saved accounts start no earlier than creation in the market's time zone.
-“Next session” sets the earliest eligible date after today; weekends are skipped
-and holidays wait for available session data. Settlement waits until 30 minutes
-after the regular local close (conservative on early-close days). There is no
-background scheduler. Failure leaves the ledger unchanged. Revision checks
-prevent concurrent requests from committing the same step. Ledger and history
-live in `<runtime_root>/paper-trading/accounts.db`.
+Settlement is explicit. Wait for completed daily data, normally 30 minutes after the local close. No broker receives orders. The database lives under `<runtime_root>/paper/paper.db`. Existing paper accounts are copied from the old database on first open. Their historical NAV stays separate from forward performance.
 
 ## CLI
 
-Create `initial-state.json` with your simulated ledger:
-
-```json
-{"cash": 100000, "positions": [{"symbol": "AAPL.US", "qty": 10, "avg_cost": 330}]}
-```
-
 ```bash
-vibe-trading paper create --label 'US research' --market us --state initial-state.json --start today
+vibe-trading paper create --label 'US research' --base-currency USD --cash 100000
 vibe-trading paper list
 vibe-trading paper show ACCOUNT_ID
-vibe-trading paper advance ACCOUNT_ID --revision 0 --to-date YYYY-MM-DD --orders orders.json
+vibe-trading paper order ACCOUNT_ID --symbol AAPL.US --side buy --qty 10 --request-id example-1
+vibe-trading paper settle ACCOUNT_ID
 vibe-trading paper history ACCOUNT_ID
+vibe-trading paper create --label 'Strategy' --cash 100000 --base-currency USD --strategy-ref RUN_ID
 ```
-
-`orders.json` is an array, e.g. `[{"symbol":"AAPL.US","side":"buy","qty":10}]`.
-Use `[]` for valuation only. Replace `--orders` with `--strategy-path PATH` to run
-a strategy. Explicit orders execute on `--to-date`; all intervening dates are
-checked and valued. The revision is returned by `show` and changes on commit.
-A nonzero CLI exit indicates an error or a step that did not commit.
 
 ## API
 
-All routes require the existing API authentication policy. POST routes also use
-the browser-origin and local/authenticated write gate.
+Read with `GET /api/paper-accounts`, `GET /api/paper-accounts/{id}` or
+`GET /api/paper-accounts/{id}/history`. Preview a daily run with
+`GET /api/paper-strategy?run_id=RUN_ID`. Submit commands to
+`POST /api/paper-accounts` under the settings write gate.
 
-| Method and path | Purpose |
-| --- | --- |
-| `GET /api/paper-accounts` | List accounts |
-| `POST /api/paper-accounts` | Create: `label`, `market`, `account_state`, optional `start` (`today` / `next_session`) and `fee_model` |
-| `GET /api/paper-accounts/{id}` | Read ledger and revision |
-| `GET /api/paper-accounts/{id}/history` | Read committed results |
-| `POST /api/paper-accounts/{id}/advance` | `expected_revision`, `to_date`, and exactly one of `orders` / `strategy_path` |
-| `POST /api/paper-trade/step` | Pure caller-owned payload; no saved account |
+```json
+{"action":"create","label":"US research","base_currency":"USD","cash":100000,"request_id":"example-1"}
+```
 
-Advance returns `{account, result, committed}`. Data/strategy errors return
-`committed: false`; HTTP 409 means the account changed and must be reloaded.
-After a network timeout, read the account before retrying: the server may have
-committed. The Web client reloads it automatically on a request error.
+Use `account_id` on subsequent requests. Actions include `order`, `cancel`,
+`settle`, `attach`, `detach` and `hide`. Reuse the request ID on retries of
+create, order, attach and detach. A conflicting payload returns HTTP 409 on
+account creation. The server supplies the time. The old advance endpoint has
+been retired. Read the account before retrying an interrupted settlement.
 
 The pure `paper_trade_step` agent/MCP tool and `vibe-trading paper step payload.json`
 remain stateless and accept historical dates for reproducible research. Their

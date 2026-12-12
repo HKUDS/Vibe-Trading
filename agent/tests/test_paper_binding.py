@@ -124,3 +124,28 @@ def test_gross_normalization_and_cash_fit(run):
         settle(ledger, prices, aid, datetime(2026, 12, 7, 22, tzinfo=UTC))
         assert [r["qty"] for r in ledger.connection.execute("SELECT qty FROM positions")] == [49, 49]
         assert ledger.cash(aid, "USD") == Decimal("18.02")
+
+
+def test_agent_and_mcp_share_the_simulation(tmp_path, monkeypatch):
+    import asyncio
+    from fastmcp import Client
+    import mcp_server
+    from src.tools.paper_account_tool import PaperAccountTool, PaperTradeTool
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    writer = PaperTradeTool()
+    assert not writer.is_readonly
+    aid = json.loads(writer.execute(action="create", request_id="agent-test", label="Agent",
+                                   base_currency="USD", cash=1500))["id"]
+
+    async def exercise():
+        async with Client(mcp_server.mcp) as client:
+            tools = {t.name: t for t in await client.list_tools()}
+            assert tools["paper_trade"].annotations.readOnlyHint is False
+            assert tools["paper_account"].annotations.readOnlyHint is True
+            result = await client.call_tool("paper_account", {"action": "show", "account_id": aid})
+            assert json.loads(result.content[0].text)["cash"] == {"USD": "1500.00"}
+            await client.call_tool("paper_trade", {"action": "hide", "params": {"account_id": aid, "hidden": True}})
+
+    asyncio.run(exercise())
+    assert json.loads(PaperAccountTool().execute(action="list")) == []

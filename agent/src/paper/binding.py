@@ -34,17 +34,7 @@ class Binding:
     @property
     def differences(self) -> dict:
         """Describe the simulation conventions that differ from the source run."""
-        config = self.strategy.config
-        market = self.instruments[0].market
-        return {
-            "source": config.get("source", "tushare"),
-            "paper_source": "raw",
-            "paper_slippage": 0,
-            "backtest_slippage": config.get("slippage_" + market, 0.0005 if market == "us" else 0.001)
-            if market != "cn_a" else config.get("slippage", 0.001),
-            "whole_shares": market == "us",
-            "long_only": True,
-        }
+        return self.strategy.differences
 
     def apply(self, ledger: Ledger, account_id: str, as_of: datetime):
         """Persist the source and its first decision inside the account transaction.

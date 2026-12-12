@@ -2789,28 +2789,32 @@ export interface ToolTrailItem {
   timestamp?: number;
 }
 
-export interface PaperPosition { symbol: string; qty: number; avg_cost: number }
-export interface PaperOrder { symbol: string; side: "buy" | "sell"; qty: number; limit?: number }
-export interface PaperResult {
-  code?: string; message?: string;
-  end_state?: { cash: number; positions: PaperPosition[] };
-  fills?: { trade_date: string; symbol: string; side: string; qty: number; price: number; fee: number }[];
-  rejected_orders?: { trade_date: string; symbol: string; reason_code: string }[];
-  nav_series?: { date: string; nav: number; cash: number }[];
-  warnings?: string[];
-  data_provenance?: { source: string; bars_as_of: string | null };
+export interface PaperPosition { symbol: string; qty: number; avg_cost: number | string }
+export interface PaperSummary {
+  id: string; label: string; base_currency: string; mode: "manual" | "strategy";
+  cursor_utc: string; hidden: number; legacy_market: string | null;
 }
-export interface PaperAccount {
-  id: string; label: string; market: "cn_a" | "hk" | "us"; currency: string;
-  start_on: string; last_date: string | null; revision: number;
-  account_state: { cash: number; positions: PaperPosition[] };
-  last_result: PaperResult | null;
+export interface PaperPoint {
+  date: string; nav_base: string; cash_base: string; provisional: number;
+  hindsight: number; isolation_level: string | null;
+}
+export interface PaperAccount extends PaperSummary {
+  cash: Record<string, string>; positions: PaperPosition[]; nav: PaperPoint[];
+  report: { total_return: number | null; max_drawdown: number | null };
+  orders: {id: string; symbol: string; side: string; qty: number; status: string; reason_code?: string}[];
+  fills: {id: string; session_date: string; symbol: string; side: string; qty: number; price: string; fee: string}[];
+  events: {id: number; instant: string; code: string; detail: Record<string,unknown>}[];
+  versions: {binding_id: string; sha256: string; stored_at_utc: string}[];
+}
+export interface PaperPreview {
+  version: string; symbols: string[];
+  differences: {market: "us" | "hk" | "cn_a"; backtest_slippage: number; whole_shares: boolean};
 }
 export const paperApi = {
-  list: () => request<PaperAccount[]>("/api/paper-accounts"),
-  create: (body: { label: string; market: string; start: string; account_state: { cash: number; positions: PaperPosition[] } }) =>
-    request<PaperAccount>("/api/paper-accounts", { method: "POST", body: JSON.stringify(body) }),
-  advance: (id: string, body: { expected_revision: number; to_date: string; orders?: PaperOrder[]; strategy_path?: string }) =>
-    request<{ account: PaperAccount; result: PaperResult; committed: boolean }>(`/api/paper-accounts/${encodeURIComponent(id)}/advance`, { method: "POST", body: JSON.stringify(body) }),
-  history: (id: string) => request<PaperResult[]>(`/api/paper-accounts/${encodeURIComponent(id)}/history`),
+  list: (hidden = false) => request<PaperSummary[]>(`/api/paper-accounts?include_hidden=${hidden}&limit=500`),
+  get: (id: string) => request<PaperAccount>(`/api/paper-accounts/${encodeURIComponent(id)}`),
+  preview: (id: string) => request<PaperPreview>(`/api/paper-strategy?run_id=${encodeURIComponent(id)}`),
+  write: (body: Record<string,unknown>) =>
+    request<{id?: string; status?: string; reason?: string; market?: string}>("/api/paper-accounts",
+      { method: "POST", body: JSON.stringify(body) }, 35000),
 };

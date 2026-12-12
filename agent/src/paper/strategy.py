@@ -42,6 +42,23 @@ class Strategy:
         return {code: normalize(code.removeprefix("local:"))[0] for code in self.config["codes"]}
 
 
+    @property
+    def differences(self) -> dict:
+        """Explain execution differences before the account is created."""
+        cfg = self.config
+        market = normalize(next(iter(self.symbols.values())))[1]
+        return {
+            "source": cfg.get("source", "tushare"),
+            "paper_source": "raw",
+            "paper_slippage": 0,
+            "backtest_slippage": cfg.get("slippage" if market == "cn_a" else f"slippage_{market}",
+                                         0.0005 if market == "us" else 0.001),
+            "whole_shares": market == "us",
+            "long_only": True,
+            "market": market,
+        }
+
+
 def _validate_source(source):
     from backtest.runner import _validate_signal_engine_source
     from backtest.signal_timing import validate_signal_timing
@@ -101,7 +118,8 @@ def load_run(run_dir: str | Path) -> Strategy:
     """
     from backtest.runner import BacktestConfigSchema
 
-    root = Path(run_dir).expanduser().resolve()
+    candidate = Path(run_dir).expanduser()
+    root = (candidate if candidate.is_absolute() else get_runs_dir() / candidate).resolve()
     if not any(base.resolve() in root.parents for base in (get_runs_dir(), get_swarm_runs_dir())):
         raise ValueError("outside_run_roots")
 

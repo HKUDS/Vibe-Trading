@@ -396,6 +396,12 @@ export function RunDetail() {
             </button>
           </div>
         )}
+        {runId && run.metrics && (
+          <button type="button" className="text-sm font-medium text-primary hover:underline"
+            onClick={() => navigate(`/paper-trading?run=${encodeURIComponent(runId)}`)}>
+            {t("paper.fromRun")}
+          </button>
+        )}
         {runId && <LinkedProjects runId={runId} />}
         {run.metrics && <MetricsCard metrics={run.metrics as Record<string, number>} />}
 
