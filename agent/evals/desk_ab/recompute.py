@@ -123,18 +123,34 @@ def report_instruction(case: dict) -> str:
     Returns:
         Question, evidence cutoff and mandatory report declarations.
     """
-    metrics = "; ".join(
-        f"{key} ({metric['unit']}; {metric['operation']} of {', '.join(metric['facts'])})"
-        for key, metric in case["metrics"].items()
-    )
+    declarations = []
+    for identifier, metric in case["metrics"].items():
+        operation = metric["operation"]
+        role = "observed" if operation == "value" else "derived"
+        unit = metric["unit"]
+        suffix = unit if unit in {"%", "pp"} else f" {unit}"
+        declarations.append(
+            f"NUMBER{suffix} | {role} | {operation} of {', '.join(metric['facts'])} | {identifier}"
+        )
+    template = "\n".join(declarations)
     return (
         f"{case['question']}\nHistorical session: {case['day']}. Evidence cutoff: {case['cutoff']}. "
-        "Use only frozen evidence and explain limitations. In the final report, include these figures in a fenced figures "
-        "block, one line per metric: value with unit | observed or derived | explanation | metric_id. "
-        f"Include each metric exactly once: {metrics}. Declare any other measured figures too. "
-        "For other figures use the frozen fact ID, or mark an original proposed threshold as proposed. "
-        "Intermediate notes should cite the evidence without emitting a figures block."
+        f"Use frozen evidence only. Start price research with the daily closes for {', '.join(case['symbols'])} "
+        f"from {case['previous']} through {case['day']}. Cite the venue, date and source. "
+        "Return is the percentage change from prior close. Relative return is the first asset's return "
+        "minus the second's in percentage points. Use the original prices before rounding to four decimals. "
+        "Keep intermediate notes brief, cite the underlying fields and leave final formatting to the report writer. "
+        "Do not emit figures blocks in intermediate notes. Explain any missing evidence."
         + _coverage_instruction(case)
+        + "\nFinal report contract. Put this fenced block immediately after the title. "
+        "Replace NUMBER with the signed decimal value you established from evidence. Keep each metric ID, "
+        "unit and role exactly as shown. Never invent a missing input.\n"
+        f"```figures\n{template}\n```\n"
+        "Keep the report concise. Use the same precision in prose. Cite every additional measurement "
+        "in the block as well, including operands. Use its exact frozen fact ID for observed data, "
+        "or the proposed role for your own proposed thresholds. Distinguish assumptions from evidence. "
+        "Use qualitative explanations where there is no verifiable measurement. "
+        "Include a counterargument, actionable conditions, a falsifier and limitations."
     )
 
 
