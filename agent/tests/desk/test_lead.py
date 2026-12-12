@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import replace
 
+from datetime import date, timedelta
 from functools import partial
 from threading import Barrier, Event
 from time import monotonic, sleep
@@ -1920,3 +1922,70 @@ def test_r6_attempt_projection_ignores_an_old_worker_finishing_after_retry():
     events = [event("first", 1, "running"), event("second", 2, "running"),
               event("second", 2, "failed"), event("first", 1, "complete")]
     assert latest_attempts(events)["stock"] == events[2].data
+
+
+@pytest.mark.skipif(sys.platform not in {"linux", "darwin"}, reason="Requires OS filesystem isolation")
+def test_lead_and_compute_child_each_receive_a_real_isolated_backtest_receipt(sandbox, monkeypatch):
+    backtest_request = {
+        "codes": ["AAPL.US"], "start_date": "2025-01-06", "end_date": "2025-02-14",
+        "strategy": {"kind": "buy_and_hold"},
+    }
+
+    class Market(BaseTool):
+        name = "get_market_data"
+
+        def __init__(self, rows):
+            self.rows = rows
+
+        def execute(self, **_):
+            rows = [
+                {"trade_date": str(date(2025, 1, 6) + timedelta(days=i)), "open": 100 + i,
+                 "high": 102 + i, "low": 99 + i, "close": 101 + i, "volume": 100000}
+                for i in range(self.rows)
+            ]
+            return json.dumps({"AAPL.US": rows})
+
+    seen = set()
+
+    def registry(names, *, policy):
+        result = ToolRegistry(policy=policy)
+        result.register(Market(40))
+        return result
+
+    monkeypatch.setattr(lead, "_build_desk_registry", registry)
+
+    def script(messages, tools):
+        chair = messages[0]["content"].startswith("You are the lead")
+        seen.add("lead" if chair else "child")
+        names = {tool["function"]["name"] for tool in tools}
+        assert "backtest_declarative" in names
+        assert "backtest" not in names
+        raw = _tool_message(messages)
+        if not raw:
+            return _call("delegate", steps=["test"]) if chair else _call(
+                "get_market_data", codes=backtest_request["codes"], start_date=backtest_request["start_date"],
+                end_date=backtest_request["end_date"], interval="1D",
+            )
+        if raw.startswith("[E"):
+            tag, body = raw.split("\n", 1)
+            payload = json.loads(body)
+            if "metrics" in payload:
+                assert payload["metrics"]["trade_count"] > 0
+                return _answer(f"Backtest trade count {payload['metrics']['trade_count']} {tag}.")
+            return _call("backtest_declarative", **backtest_request, evidence_ids=["E1"])
+        raise AssertionError(raw)
+
+    _provider(monkeypatch, script)
+    step = PlaybookStep("test", "builtin/strategy_backtest", "Run the fixture strategy.", None, None, True, ())
+    book = replace(_playbook(step), identity_request="Backtest AAPL.US from 2025-01-06 through 2025-02-14.")
+    run_id = lead.start_desk_run(book, as_of=None, budget=lead.RunBudget())
+    # This harness performs two real worker launches, each with the configured 45s wall ceiling.
+    deadline = monotonic() + 90
+    while monotonic() < deadline:
+        view = lead.read_desk_run(run_id)
+        if view.status not in {"pending", "running"}:
+            break
+        sleep(0.05)
+    assert view.status == "complete", view
+    assert seen == {"lead", "child"}
+    assert len([item for item in view.evidence if item.source == "backtest" and item.execution_receipt]) == 2

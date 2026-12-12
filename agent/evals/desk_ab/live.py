@@ -21,6 +21,7 @@ from src.desk.definitions import _compile_document, load_definition_document, lo
 from src.desk.evidence_capture import FrozenReplay
 from src.desk.lead import _LEAD_CONFIG, _METADATA, _USAGE, _build_desk_registry, _configured_tokens
 from src.desk.lead import RunBudget, cancel_desk_run, read_desk_run, start_desk_run
+from src.desk.lead_compute import DeclarativeBacktestSchema
 from src.desk.nodes import COMPUTE_TOOL_NAME
 from src.desk.lead_receipts import _chat_with_usage, _measured_usage
 from src.desk.playbook import compile_playbook
@@ -390,13 +391,17 @@ def _desk_tool_surface(playbook, replay, policy):
     lead_names &= local
     shared_read = set() if policy.denies("read_evidence") else {"read_evidence"}
     lead_orchestration = set() if policy.denies("delegate") else {"delegate"}
-    tools = {"lead": sorted(lead_names | shared_read | lead_orchestration)}
-    paired = lead_names | shared_read
+    limits = yaml.safe_load(_LEAD_CONFIG.read_text(encoding="utf-8")).get("declarative_backtest", {})
+    backtest = set()
+    if limits.get("enabled") is True and not policy.denies(DeclarativeBacktestSchema.name):
+        backtest.add(DeclarativeBacktestSchema.name)
+    tools = {"lead": sorted(lead_names | shared_read | lead_orchestration | backtest)}
+    paired = lead_names | shared_read | backtest
     paired_skills = set()
     for step_id, binding in roles.items():
         data = (set(binding.tools) | {"read_file", "search_symbol"}) & lead_names
         if binding.requires_compute:
-            data |= compute & local
+            data |= (compute & local) | backtest
         paired.update(data)
         skill = {"load_skill"} if binding.skills and not policy.denies("load_skill") else set()
         if skill:

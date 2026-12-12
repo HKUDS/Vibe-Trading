@@ -14,7 +14,7 @@ from src.desk.contracts import Allocation
 from src.desk.evidence_capture import EvidenceCapture, _CaptureTool, _ReadEvidenceTool, capture_registry
 from src.desk.identity import _DeskRuntime, _run_identity
 from src.desk.lead import _CONFIG, _EVIDENCE_GUIDE, _READ_GUIDE, _WORKSPACES, _ledger, _limit
-from src.desk.lead_compute import ComputeTool
+from src.desk.lead_compute import ComputeTool, DeclarativeBacktestSchema
 from src.desk.lead_budget import DeskModel, RunAccounting
 from src.desk.markdown import render_markdown, verify_markdown
 from src.desk.nodes import COMPUTE_TOOL_NAME, _RESEARCH_MODULES
@@ -62,7 +62,7 @@ def run_single(root, playbook, budget, frozen, snapshot, policy, meter, *,
     work.mkdir(parents=True)
     grants = {"lead": True}
     capture = EvidenceCapture(_ledger(directory, frozen.as_of, grants), grants)
-    _, ceiling, report_reserve = _desk_limits(playbook.definition_id, paired)
+    lead_config, ceiling, report_reserve = _desk_limits(playbook.definition_id, paired)
     accounting = RunAccounting(budget, ceiling, report_tokens=report_reserve)
     accounting.persist_to(lambda usage: _write(directory / "lead-usage.json", usage))
     cancelled = Event()
@@ -95,11 +95,17 @@ def run_single(root, playbook, budget, frozen, snapshot, policy, meter, *,
         names = set(frozen.tools)
         skills = set()
     registry = capture_registry(
-        base, work, names - {COMPUTE_TOOL_NAME, "read_evidence"}, owner="lead", capture=capture, frozen=frozen,
+        base, work, names - {COMPUTE_TOOL_NAME, DeclarativeBacktestSchema.name, "read_evidence"}, owner="lead", capture=capture, frozen=frozen,
         observations=set(_RESEARCH_MODULES) if paired else names - {"search_symbol"},
         read_root=directory if paired else None,
         stopped=stop.is_set, tools_blocked=model.tools_blocked,
     )
+    if paired and DeclarativeBacktestSchema.name in names:
+        registry.register(ComputeTool(
+            DeclarativeBacktestSchema(), work, owner="lead", capture=capture, registry=base,
+            stopped=stop.is_set, tools_blocked=model.tools_blocked,
+            backtest_limits=lead_config["declarative_backtest"],
+        ))
     if COMPUTE_TOOL_NAME in names:
         registry.register(ComputeTool(
             base.get(COMPUTE_TOOL_NAME), work, owner="lead", capture=capture, registry=base,

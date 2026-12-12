@@ -78,6 +78,7 @@ def test_pair_arm_is_listed_and_requires_registered_coverage(experiment, monkeyp
         assert "read_evidence" in rows["A="]["pairing"]
         assert rows["A="]["actual_token_ceiling"] == rows["D2"]["actual_token_ceiling"]
         assert rows["A="]["report_reserve_tokens"] == rows["D2"]["report_reserve_tokens"]
+        assert "backtest_declarative" in rows["D2"]["tools"]["lead"]
         d2_tools = {name for names in rows["D2"]["tools"].values() for name in names}
         assert set(rows["A="]["tools"]["solo"]) == d2_tools - {"delegate"}
         assert rows["A="]["skills"]["solo"]

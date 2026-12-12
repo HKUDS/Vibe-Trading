@@ -154,6 +154,8 @@ def test_main_chat_replies_while_desk_runs_then_sees_completion_once(tmp_path, m
 
                 release.set()
                 await wait_for(lambda: any(event.type == "desk.finished" for event in store.read_events(run.id)))
+                # The journal commits before the asynchronous session notification.
+                await wait_for(lambda: "desk.finished" in desk_events)
                 assert desk_events == ["desk.started", "desk.finished"]
                 raw = desk_runs("read", run.id, origin_session=sid)
                 read = json.loads(raw)
