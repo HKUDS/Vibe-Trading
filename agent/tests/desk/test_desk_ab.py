@@ -867,6 +867,8 @@ def test_d2_and_solo_use_real_frozen_runtime_with_common_prompt(tmp_path, monkey
                 assert [item["id"] for item in inputs["shared_evidence"]] == ["E1"]
                 return LLMResponse(content="The stock review considered the shared filing.", usage_metadata=receipts)
             arm = "D2" if system.startswith("You are the lead") else "A"
+            assert "Historical session:" not in system
+            assert sum((m.get("content") or "").count(prompt) for m in messages) == 1
             assert any(message["content"].startswith(prompt + "\n\n") for message in messages if message["role"] == "user")
             schemas = {row["function"]["name"]: row["function"]["parameters"] for row in tools or []}
             assert "get_sec_filings" in schemas

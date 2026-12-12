@@ -543,7 +543,7 @@ class _LeadRun:
             self.finish(report, reason, truncated=truncated)
 
     def _lead_instructions(self) -> str:
-        handoff = {"objective": self.playbook.goal, "language": self.playbook.language, "steps": [
+        handoff = {"language": self.playbook.language, "steps": [
             {
                 "step_id": step.step_id, "role_id": step.role_id,
                 "required": step.required, "mode": step.mode, "after": step.after, "parallel_group": step.parallel_group,
@@ -593,14 +593,15 @@ class _LeadRun:
             evidence_label=lambda call_id: self.capture.evidence_id_for_call(owner, call_id),
             present=lambda messages: self.capture.request_presentation(owner, messages),
             accept_presentation=lambda fields: self.capture.record_presentation(owner, fields),
+            objective=prompt if is_lead else None,
             final_instructions=(
                 f"Write the final Markdown report in {self.playbook.language}, with sections "
                 f"{', '.join(self.playbook.report_sections)}. Decision headings: "
                 f"{', '.join(self.playbook.decision_sections) or 'none'}. {_EVIDENCE_GUIDE} "
                 "Write a concise report focused on the conclusion, strongest evidence and explicit gaps. "
-                "Use only the available research below, and state evidence gaps and incomplete work.\n"
-                f"{self.playbook.final_report_instruction}"
+                "Use only the available research below, and state evidence gaps and incomplete work."
             ) if is_lead else None,
+            report_protocol=self.playbook.final_report_instruction if is_lead else "",
             step_tokens=step_tokens, required_steps=self._coordination_steps if is_lead else None,
             input_reservation_margin=model_budget.get("input_reservation_margin", 0),
             input_calibration=self.input_calibration,

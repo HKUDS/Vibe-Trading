@@ -84,7 +84,9 @@ def run_single(root, playbook, budget, frozen, snapshot, policy, meter, *,
         evidence_label=lambda call_id: capture.evidence_id_for_call("lead", call_id),
         present=lambda messages: capture.request_presentation("lead", messages),
         accept_presentation=lambda fields: capture.record_presentation("lead", fields),
-        final_instructions=f"{report_instructions}\n{playbook.final_report_instruction}",
+        objective=playbook.goal,
+        final_instructions=report_instructions,
+        report_protocol=playbook.final_report_instruction,
         input_reservation_margin=model_budget.get("input_reservation_margin", 0),
         input_calibration=_input_calibration(config, snapshot),
     )
@@ -127,6 +129,8 @@ def run_single(root, playbook, budget, frozen, snapshot, policy, meter, *,
     )
     instructions = asdict(playbook)
     instructions.pop("identity_request")
+    instructions.pop("goal")
+    instructions.pop("final_report_instruction")
     system = (
         "You are a solo researcher. Work through all required steps yourself and use the available evidence tools. "
         "Follow the same recommended order and cover both sides of each debate. Explain evidence gaps. "

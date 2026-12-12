@@ -198,6 +198,32 @@ def test_provider_input_buffer_covers_observed_review_drift_without_raising_outp
     assert (account.phase() == "stopped") is stopped
 
 
+@pytest.mark.parametrize("compacted", [False, True])
+def test_lead_preserves_original_user_goal_once_after_compaction(sandbox, compacted):
+    goal = "Compare two companies using the original research window."
+    messages = [
+        {"role": "system", "content": "Follow the playbook."},
+        {"role": "user", "content": "Earlier research summary" if compacted else goal},
+    ]
+    original = list(messages)
+    seen = []
+
+    class Client(ScriptedWire):
+        def _reply(self, messages, **kwargs):
+            seen.extend(messages)
+            return _answer("Research complete.")
+
+    model = DeskModel(
+        ToolPolicy.from_config(lead.get_env_config()), lead.resolve_config(),
+        RunAccounting(lead.RunBudget(), ceiling=100_000), "lead", Allocation(), 500,
+        lead.NodeStop(Event(), 30), lambda _: None, evidence_label=lambda _: None,
+        input_calibration=_InputCalibration(0), objective=goal, provider=Client,
+    )
+    model.stream_chat(messages)
+    assert seen == [original[0], {"role": "user", "content": goal}, *original[1 if compacted else 2:]]
+    assert messages == original
+
+
 def test_parallel_blind_batch_capture_ledger_verification_and_session_isolation(sandbox, monkeypatch):
     children_ready = Barrier(2)
     child_prompts = []

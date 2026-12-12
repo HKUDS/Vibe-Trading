@@ -151,7 +151,10 @@ def test_budgeted_final_turn_keeps_shared_protocol_and_space_to_write(desk_live,
 
         def _reply(self, messages, *, tools, **kwargs):
             assert tools is None
-            assert report_instruction(case) in messages[0]["content"]
+            protocol = report_instruction(case)
+            assert protocol in messages[0]["content"]
+            assert sum((m.get("content") or "").count(protocol) for m in messages) == 1
+            assert any("Desk objective:" in m["content"] for m in messages if m["role"] == "user")
             by_call = {m["tool_call_id"]: m["content"] for m in messages if m["role"] == "tool"}
             assert "omitted to preserve report output" in by_call["old"]
             assert by_call["latest"] == "The newest observation."

@@ -477,7 +477,9 @@ class DeskModel:
         evidence_label: Resolve a capture marker after tool result offload.
         present: Freeze evidence in a single request.
         accept_presentation: Commit that evidence for a successful turn response.
+        objective: Original user request to retain if compaction replaces it.
         final_instructions: Lead report instructions for a text-only request, or None for a child.
+        report_protocol: Caller requirements for the closing system message.
         step_tokens: Allocated child share, including the closing answer.
         required_steps: Ready, incomplete steps that can use the lead's coordination reserve.
         input_reservation_margin: Fractional input buffer for provider token-count variance.
@@ -491,7 +493,8 @@ class DeskModel:
         *, evidence_label: Callable[[str], str | None], input_calibration: _InputCalibration,
         present: Callable[[list[dict]], dict] | None = None,
         accept_presentation: Callable[[dict], None] | None = None,
-        final_instructions: str | None = None, step_tokens: int | None = None,
+        objective: str | None = None, final_instructions: str | None = None,
+        report_protocol: str = "", step_tokens: int | None = None,
         required_steps: Callable[[], tuple[str, ...]] | None = None,
         input_reservation_margin: float = 0,
         provider: Callable[..., ChatLLM] = ChatLLM,
@@ -512,7 +515,9 @@ class DeskModel:
         self._evidence_label = evidence_label
         self._present = present
         self._accept_presentation = accept_presentation
+        self._objective = objective
         self._final_instructions = final_instructions
+        self._report_protocol = report_protocol
         self._step_tokens = step_tokens
         self._required_steps = required_steps
         self._input_reservation_margin = input_reservation_margin
@@ -566,6 +571,14 @@ class DeskModel:
             self._stop.set()
             return LLMResponse()
         messages = evidence_messages(messages, self._evidence_label)
+        # The objective belongs to the user turn. Restore it only when a
+        # conversation summary replaced that turn, before sizing the request.
+        if turn and self._objective and not any(
+            m["role"] == "user" and isinstance(m.get("content"), str) and self._objective in m["content"]
+            for m in messages
+        ):
+            index = 1 if messages and messages[0]["role"] == "system" else 0
+            messages.insert(index, {"role": "user", "content": self._objective})
         output = self._output
         close_step = False
         if self._step_tokens is not None:
@@ -727,6 +740,19 @@ class DeskModel:
 
     def _closing_messages(self, messages, *, report: bool) -> list[dict]:
         instructions = self._final_instructions or "Write your final answer using the evidence already available."
+        if report and self._report_protocol:
+            instructions = f"{instructions}\n{self._report_protocol}"
+            # A frozen trial embeds its protocol at the start of the user
+            # objective. Move only this known prefix to the closing directive.
+            prefix = self._report_protocol + "\n\n"
+            if self._objective and self._objective.startswith(prefix):
+                for index, message in enumerate(messages):
+                    content = message.get("content")
+                    if message["role"] == "user" and isinstance(content, str) and self._objective in content:
+                        goal = self._objective.removeprefix(prefix)
+                        messages = messages.copy()
+                        messages[index] = {**message, "content": content.replace(self._objective, goal, 1)}
+                        break
         directive = f"Research is closing. {instructions} Use plain prose with no tool calls."
         if self._final_instructions and messages and messages[0]["role"] == "system":
             # Replace the lead's earlier instruction to dispatch work. A final
