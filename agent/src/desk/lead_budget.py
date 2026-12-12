@@ -712,18 +712,24 @@ class DeskModel:
             # user message alone cannot override that system instruction.
             system = f"You are the lead of an isolated research desk. {directive}"
             messages = [{"role": "system", "content": system}, *messages[1:]]
+            # The system message already carries the full contract. Repeating
+            # it here can evict the very observations the writer needs.
+            directive = "Write the final Markdown report now. Use plain prose with no tool calls."
         closing = [*messages, {"role": "user", "content": f"<system>{directive}</system>"}]
         if not report:
             return closing
         available = min(self._account.report_tokens, self._account.ceiling - self._account.spent()[0])
         input_target = available - min(self._output, available // 2)
-        # Keep the objective, conversation structure and newest source payloads.
+        # Discard long transcripts before short observations. Break ties
+        # oldest first and keep the tool-call pairs structurally intact.
         # Capture/verification sees these exact messages after the omissions.
         omitted = "[Earlier tool result omitted to preserve report output.]"
-        for index, message in enumerate(closing):
-            payload = message.get("content")
-            if message["role"] != "tool" or not isinstance(payload, str) or len(payload) <= len(omitted):
-                continue
+        candidates = [
+            (index, message) for index, message in enumerate(closing)
+            if message["role"] == "tool" and isinstance(message.get("content"), str)
+            and len(message["content"]) > len(omitted)
+        ]
+        for index, message in sorted(candidates, key=lambda item: len(item[1]["content"]), reverse=True):
             if self._estimate(closing, None)[1] <= input_target:
                 break
             closing[index] = {**message, "content": omitted}

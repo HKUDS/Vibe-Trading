@@ -286,11 +286,26 @@ vibe-trading --swarm-run crypto_trading_desk '{"asset": "ETH-USDT", "timeframe":
 # Global macro portfolio allocation
 vibe-trading --swarm-run macro_rates_fx_desk '{"focus": "Fed pivot impact on EM bonds"}'
 
-# Resume a failed or cancelled run while keeping its completed tasks
+# Classic runs only. Resume a failed or cancelled run and reuse completed tasks.
 vibe-trading --swarm-retry <run_id> --swarm-resume
 ```
 
-Each Desk task on the classic runner keeps its reports, summary and message log under
+Start a new run to repeat a Desk playbook. The lead and roles with compute access
+can use `backtest_declarative` for long-only buy-and-hold or moving-average
+crossovers on complete price observations they can read. The isolated worker
+returns a receipt for the calculated metrics.
+
+The lead and its children share one token limit. Set
+`VIBE_TRADING_DESK_LIVE_TOKEN_LIMIT` to a positive integer to lower the default
+live limit of 1,000,000 tokens. Tighter playbook limits still apply. Before sending
+each model request, Desk reserves the serialized input size in bytes plus provider
+overhead and the maximum output. Pending requests count against the limit.
+A missing receipt keeps its reservation unless the request was demonstrably
+unsent. If the provider reports more tokens than reserved, Desk stops admitting
+requests. Provider-side formatting can change, so this limit cannot guarantee a
+particular invoice. Using the protected report reserve yields a partial report.
+
+Each task on the classic runner keeps its reports, summary and message log under
 `artifacts/<agent_id>/<task_id>/`, so tasks assigned to the same agent retain
 their own output during sequential or parallel execution. Retrying a task clears
 only that task's output; completed task artifacts remain available to downstream

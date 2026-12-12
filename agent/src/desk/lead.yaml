@@ -1,7 +1,8 @@
 # Fleet r4 cost gate: Desk must spend no more than 30% of the Classic run.
 # Trial Classic committee 3,525,034 tokens, frozen equity 1,347,418, crypto 684,056.
-# 软上限：估计预留 + 回执越额即关准入。
-# 最大超出 = 已在途请求的实际输入减去估计（逐请求合计）。
+# Before transport, reserve serialized input bytes + deployment overhead
+# + the enforced output cap. A provider overrun closes further admission.
+# Phase and step estimates schedule work within the shared run limit.
 actual_token_limits:
   live: 1000000
   frozen:

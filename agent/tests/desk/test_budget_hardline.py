@@ -80,3 +80,28 @@ def test_receipt_with_input_overrun_stops_even_when_total_fits():
     assert account.phase() == "stopped"
     assert account.begin_request(report=False, input_tokens=15, output_tokens=30,
                                  request_bytes=20, calibration=_InputCalibration(0)) is None
+
+
+def test_report_keeps_short_source_data_ahead_of_longer_commentary():
+    account = RunAccounting(RunBudget(), 20_000, report_tokens=2_000)
+    snapshot = ProviderConfig("openai", "gpt-4o-mini", "openai_compatible", "https://test.invalid/v1",
+                              ModelOptions(), "sk-fixture")
+    contract = "Cite the observed fields. " * 60
+    model = DeskModel(
+        ToolPolicy.from_config(get_env_config()), snapshot, account, "lead", Allocation(), 1_000,
+        NodeStop(Event(), 15), lambda usage: None, evidence_label=lambda call_id: None,
+        input_calibration=_InputCalibration(379, "fixture"), final_instructions=contract,
+    )
+    bars = json.dumps({"prices": [{"close": "23.70"}, {"close": "24.50"}]})
+    messages = [
+        {"role": "system", "content": "Start by assigning work."},
+        {"role": "user", "content": "Review the evidence."},
+        {"role": "tool", "tool_call_id": "early", "content": bars},
+        {"role": "tool", "tool_call_id": "later", "content": "Narrative " * 500},
+    ]
+    closing = model._closing_messages(messages, report=True)
+    assert contract in closing[0]["content"] and contract not in closing[-1]["content"]
+    assert closing[2] == messages[2]
+    assert closing[3]["tool_call_id"] == "later" and "omitted" in closing[3]["content"]
+    assert model._estimate(closing, None)[1] <= 1_000
+    assert "Narrative" in messages[3]["content"]

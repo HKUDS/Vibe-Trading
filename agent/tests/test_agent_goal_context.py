@@ -161,6 +161,7 @@ def test_desk_usage_stays_out_of_the_originating_goal(tmp_path, monkeypatch):
 
     from src.desk import lead
     from src.desk.lead_budget import DeskModel
+    from tests.desk.scripted_wire import ScriptedWire
     from src.kernel.contracts import LLMResponse
     from src.providers.settings import ModelOptions, ProviderConfig
     from src.swarm.store import SwarmStore
@@ -174,14 +175,8 @@ def test_desk_usage_stays_out_of_the_originating_goal(tmp_path, monkeypatch):
 
     release = threading.Event()
 
-    class DeskLLM:
-        def __init__(self, **kwargs):
-            pass
-
-        def close(self):
-            pass
-
-        def chat(self, *_args, **_kwargs):
+    class DeskLLM(ScriptedWire):
+        def _reply(self, *_args, **_kwargs):
             assert release.wait(5)
             return LLMResponse(
                 content="The scripted momentum review is available.",
