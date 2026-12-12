@@ -189,7 +189,7 @@ class Ledger:
 
     def create(self, label: str, currency: str, amount, as_of: datetime, *, request_id: str,
                fee_schedule: str = "engine", fee_overrides: dict | None = None,
-               hk_lot_sizes: dict | None = None) -> str:
+               hk_lot_sizes: dict | None = None, opening=None) -> str:
         """Open an idempotent manual account with starting cash.
 
         Args:
@@ -201,6 +201,7 @@ class Ledger:
             fee_schedule: Fee schedule name.
             fee_overrides: Fee overrides by market.
             hk_lot_sizes: HK board-lot overrides by normalized symbol.
+            opening: Optional prevalidated account setup applied in the same transaction.
 
         Returns:
             Account ID.
@@ -222,7 +223,10 @@ class Ledger:
             snapshot(fee_schedule, market, overrides.get(market, {}))
         created = timestamp(as_of)
         state = {"cash": {currency: str(amount)}, "positions": []}
-        request = encode([label, currency, amount, fee_schedule, overrides, lots])
+        inputs = [label, currency, amount, fee_schedule, overrides, lots]
+        if opening is not None:
+            inputs.append(opening.identity)
+        request = encode(inputs)
         with self.transaction() as db:
             prior = db.execute(
                 "SELECT result_ref, request_hash FROM requests WHERE kind='create' AND request_id=?",
@@ -243,6 +247,8 @@ class Ledger:
                        (account_id, request_id, request, account_id))
             self.set_cash(account_id, currency, amount)
             self.event(account_id, as_of, "lifecycle", "create", state)
+            if opening is not None:
+                opening.apply(self, account_id, as_of)
         return account_id
 
     def cash(self, account_id: str, currency: str) -> Decimal:

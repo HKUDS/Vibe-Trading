@@ -70,7 +70,7 @@ def _main():
     os.write(protocol_fd, b"isolated\n" if isolated else b"none\n")
     site.main()
     sys.path.insert(0, spec["agent"])
-    sys.path.insert(0, str(Path(script).parent))
+    sys.path.insert(0, str(Path.cwd()))
     sys.argv[:] = [script]
     runpy.run_path(script, run_name="__main__", init_globals={"sandbox_stdout_fd": protocol_fd})
 

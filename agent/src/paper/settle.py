@@ -1,4 +1,4 @@
-"""Settle a manual account along one causal, cross-market timeline."""
+"""Settle a paper account along one causal, cross-market timeline."""
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -13,7 +13,9 @@ from .fees import calculate, money
 from .fill import decide
 from .ledger import Ledger, encode, timestamp
 from .orders import LOOKBACK, available, positions_for
-from .prices import Prices, instrument_from_row, previous_close
+from .prices import Prices, instrument_from_row, previous_close, normalize
+from .binding import decisions
+from .rebalance import enqueue
 
 _DAY = timedelta(days=1)
 
@@ -84,11 +86,14 @@ def settle(ledger: Ledger, prices: Prices, account_id: str, as_of: datetime,
     for _ in range(2):
         account = ledger.account(account_id)
         cursor = datetime.fromisoformat(account["cursor_utc"])
-        if account["mode"] != "manual":
-            return Settlement(cursor, "pending_settlement", reason="strategy_targets")
         if as_of < cursor:
             return Settlement(cursor, "settled")
         symbols = _symbols(db, account_id)
+        original_symbols = symbols.copy()
+        if account["mode"] == "strategy":
+            for code in json.loads(account["strategy_config"])["codes"]:
+                symbol, market = normalize(code.removeprefix("local:"))
+                symbols[symbol] = market
         markets = [market for market in MARKETS if market in symbols.values()]
         pending_nav = db.execute(
             "SELECT date,positions FROM nav_pending WHERE account_id=? AND ready_at_utc<=? ORDER BY date LIMIT ?",
@@ -127,16 +132,19 @@ def settle(ledger: Ledger, prices: Prices, account_id: str, as_of: datetime,
                                deadline=deadline, required=required)
         if deadline is not None and monotonic() >= deadline:
             return Settlement(cursor, "pending_settlement", reason="time_budget")
+        targets = {}
+        if account["mode"] == "strategy":
+            targets = decisions(ledger, account, prices, as_of, timeline, deadline)
         with ledger.transaction():
             if (ledger.account(account_id)["ledger_seq"] != account["ledger_seq"]
-                    or _symbols(db, account_id) != symbols):
+                    or _symbols(db, account_id) != original_symbols):
                 continue
-            result = _process(ledger, account, markets, timeline, data, cursor, as_of, partial, deadline)
+            result = _process(ledger, account, markets, timeline, data, cursor, as_of, partial, deadline, targets)
             return result
     return Settlement(datetime.fromisoformat(ledger.account(account_id)["cursor_utc"]), "retry_later")
 
 
-def _process(ledger, account, markets, timeline, data, cursor, as_of, partial, deadline):
+def _process(ledger, account, markets, timeline, data, cursor, as_of, partial, deadline, targets):
     db = ledger.connection
     account_id = account["id"]
     progress = False
@@ -148,6 +156,15 @@ def _process(ledger, account, markets, timeline, data, cursor, as_of, partial, d
         market = MARKETS[index]
         probe = data.get(PROBES[market], {})
         availability = probe_status(market, current, set(probe), as_of)
+        if phase == "open" and current.day in targets and availability != "closed":
+            if availability == "not_ready":
+                pending = Settlement(instant, "pending_settlement", market, "not_ready")
+                break
+            reason = enqueue(ledger, account, current, data, targets[current.day])
+            if reason:
+                pending = Settlement(instant, "pending_settlement", market, reason)
+                break
+            progress = True
         orders = db.execute(
             """SELECT o.*,s.market,s.currency,s.listing_date,s.is_etf FROM orders o
             JOIN symbols s USING(symbol) WHERE account_id=? AND s.market=? AND next_fill_instant=?
@@ -360,6 +377,20 @@ def _write_nav(ledger, account, data, as_of):
             changed |= bool(written.rowcount)
             if not provisional:
                 db.execute("DELETE FROM nav_pending WHERE account_id=? AND date=?", (account_id, row["date"]))
+    if account["mode"] == "strategy":
+        for target in db.execute(
+            "SELECT * FROM strategy_targets WHERE account_id=? AND binding_id=? AND session_date<=?",
+            (account_id, account["binding_id"], as_of.date().isoformat()),
+        ):
+            level = json.loads(target["targets"])["isolation"]
+            day = date.fromisoformat(target["session_date"])
+            market = normalize(next(iter(json.loads(target["targets"])["weights"])))[1]
+            late = level == "none" and target["computed_at_utc"] >= timestamp(session(market, day).commitment)
+            db.execute("UPDATE nav SET isolation_level=?,hindsight=? WHERE account_id=? AND date=?",
+                       (level, int(late), account_id, day.isoformat()))
+            if late:
+                db.execute("UPDATE fills SET hindsight=1 WHERE account_id=? AND session_date=?",
+                           (account_id, day.isoformat()))
     return changed
 
 

@@ -43,13 +43,26 @@ class Fee:
     breakdown: dict[str, Decimal]
 
 
+def schedule_defaults(schedule: str, market: str) -> dict:
+    """Return the default fee parameters for a market.
+
+    Args:
+        schedule: Schedule identifier.
+        market: Paper execution market.
+
+    Returns:
+        A copy of the configured fees.
+    """
+    return dict(_CONFIG["schedules"][schedule][market])
+
+
 def snapshot(schedule: str, market: str, overrides: dict) -> dict:
     """Validate and capture the fee schedule and one market's overrides.
 
     Raises:
         ValueError: An override is unknown or negative.
     """
-    baseline = _CONFIG["schedules"][schedule][market]
+    baseline = schedule_defaults(schedule, market)
     values = {key: decimal(value) for key, value in overrides.items()}
     if values.keys() - baseline.keys() or any(value < 0 for value in values.values()):
         raise ValueError("Invalid paper fee override")

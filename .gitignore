@@ -187,6 +187,8 @@ agent/tests/artifacts/
 
 # Local simulated account ledgers
 /paper-trading/
+/paper/
+/shadow/
 
 # Runtime background command previews and restart outcomes
 /background-tasks/
