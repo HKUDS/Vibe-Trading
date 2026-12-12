@@ -3324,7 +3324,8 @@
     "benchmark": "벤치마크",
     "dayReturn": "일일 수익률",
     "fx": "모의 환전",
-    "convert": "환전"
+    "convert": "환전",
+    "lots": "홍콩 주식 거래 단위"
   },
   "shannon": {
     "regionLabel": "Shannon 포트폴리오 진단",

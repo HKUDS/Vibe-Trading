@@ -1,4 +1,4 @@
-import {PersonalStrategy} from "./PersonalStrategy";
+import { PersonalStrategy } from "./PersonalStrategy";
 import { useEffect, useState, useRef, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, Trash2 } from "lucide-react";
@@ -32,7 +32,9 @@ const percent = (n: number | null) =>
 export function PaperTrading() {
   const { t } = useTranslation();
   const [accounts, setAccounts] = useState<PaperSummary[]>([]);
-  const [personal,setPersonal]=useState(()=>new URLSearchParams(location.search).has("personal"));
+  const [personal, setPersonal] = useState(() =>
+    new URLSearchParams(location.search).has("personal"),
+  );
   const [selected, select] = useState("");
   const [hidden, showHidden] = useState(false);
   const [account, setAccount] = useState<PaperAccount>();
@@ -120,7 +122,9 @@ export function PaperTrading() {
     const key = JSON.stringify(payload);
     if (request.current.payload !== key)
       request.current = { payload: key, id: crypto.randomUUID() };
-    const identified = ["order", "attach", "create", "detach"].includes(action);
+    const identified = ["order", "attach", "create", "detach", "fx"].includes(
+      action,
+    );
     setBusy(true);
     setError("");
     setNotice("");
@@ -200,7 +204,7 @@ export function PaperTrading() {
     </div>
   );
   const nav = account?.nav ?? [];
-  const last = nav[nav.length-1];
+  const last = nav[nav.length - 1];
   return (
     <main className="mx-auto max-w-5xl space-y-6 p-4 pb-16 text-sm sm:p-8">
       <header className="space-y-2">
@@ -210,399 +214,538 @@ export function PaperTrading() {
         </p>
       </header>
       <div className="flex gap-2">
-        <button className={!personal?primary:button} onClick={()=>setPersonal(false)}>{t("paper.accounts")}</button>
-        <button className={personal?primary:button} onClick={()=>setPersonal(true)}>{t("paper.personal")}</button>
-      </div>
-      {personal?<PersonalStrategy openAccount={id=>{choose(id);refresh(v=>v+1);setPersonal(false)}} simulate={id=>{choose("");setRun(id);setPersonal(false)}}/>:<>
-      <fieldset
-        disabled={busy}
-        className="flex flex-wrap items-end gap-3 border-b border-border pb-4"
-      >
-        <label className="min-w-48 flex-1">
+        <button
+          className={!personal ? primary : button}
+          onClick={() => setPersonal(false)}
+        >
           {t("paper.accounts")}
-          <select
-            className={field}
-            value={selected}
-            onChange={(e) => choose(e.target.value)}
+        </button>
+        <button
+          className={personal ? primary : button}
+          onClick={() => setPersonal(true)}
+        >
+          {t("paper.personal")}
+        </button>
+      </div>
+      {personal ? (
+        <PersonalStrategy
+          openAccount={(id) => {
+            choose(id);
+            refresh((v) => v + 1);
+            setPersonal(false);
+          }}
+          simulate={(id) => {
+            choose("");
+            setRun(id);
+            setPersonal(false);
+          }}
+        />
+      ) : (
+        <>
+          <fieldset
+            disabled={busy}
+            className="flex flex-wrap items-end gap-3 border-b border-border pb-4"
           >
-            <option value="">{t("paper.newAccount")}</option>
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.shadow?t("paper.shadow")+" · ":""}{a.label} · {a.base_currency}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex items-center gap-2 py-2">
-          <input
-            type="checkbox"
-            checked={hidden}
-            onChange={(e) => {
-              showHidden(e.target.checked);
-              if (account?.hidden) choose("");
-            }}
-          />
-          {t("paper.showHidden")}
-        </label>
-        {account && (
-          <>
-            <button
-              className={button}
-              onClick={() => perform("hide", { hidden: !account.hidden })}
-            >
-              {t(account.hidden ? "paper.unhide" : "paper.hide")}
-            </button>
-            <button className={primary} disabled={account.comparison?.stopped} onClick={() => perform("settle")}>
-              {t("paper.advance")}
-            </button>
-          </>
-        )}
-      </fieldset>
-      {error && (
-        <p className="break-words text-destructive" role="alert">
-          {error}
-        </p>
-      )}
-      {(busy || notice) && (
-        <p role="status">{busy ? t("paper.working") : notice}</p>
-      )}
-      {!selected && (
-        <form onSubmit={create}>
-          <fieldset disabled={busy} className="max-w-3xl space-y-5">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label>
-                {t("paper.label")}
-                <input
-                  name="label"
-                  className={field}
-                  required
-                  maxLength={80}
-                  defaultValue={run}
-                />
-              </label>
-              <label>
-                {t("paper.start")}
-                <select name="start" className={field}>
-                  <option value="today">{t("paper.today")}</option>
-                  <option value="next_session">{t("paper.nextSession")}</option>
-                </select>
-              </label>
-              <label>
-                {t("paper.market")}
-                <select
-                  className={field}
-                  disabled={!!preview}
-                  value={market}
-                  onChange={(e) =>
-                    setMarket(e.target.value as keyof typeof currencies)
-                  }
+            <label className="min-w-48 flex-1">
+              {t("paper.accounts")}
+              <select
+                className={field}
+                value={selected}
+                onChange={(e) => choose(e.target.value)}
+              >
+                <option value="">{t("paper.newAccount")}</option>
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.shadow ? t("paper.shadow") + " · " : ""}
+                    {a.label} · {a.base_currency}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex items-center gap-2 py-2">
+              <input
+                type="checkbox"
+                checked={hidden}
+                onChange={(e) => {
+                  showHidden(e.target.checked);
+                  if (account?.hidden) choose("");
+                }}
+              />
+              {t("paper.showHidden")}
+            </label>
+            {account && (
+              <>
+                <button
+                  className={button}
+                  onClick={() => perform("hide", { hidden: !account.hidden })}
                 >
-                  {(Object.keys(currencies) as (keyof typeof currencies)[]).map((m) => (
-                    <option key={m} value={m}>
-                      {t(`paper.${m}`)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                {t("paper.cash")} · {currencies[market]}
-                <input
-                  name="cash"
-                  className={field}
-                  type="number"
-                  step=".01"
-                  min="0"
-                  defaultValue="100000"
-                  required
-                />
-              </label>
-            </div>
-            {strategyInput}
-            <div className="space-y-3">
-              <p>{t("paper.initialPositions")}</p>
-              {positions.map((pos, i) => (
-                <div key={i} className="flex items-end gap-2">
-                  {(["symbol", "qty", "avg_cost"] as const).map((key, j) => (
-                    <label key={key} className="min-w-0 flex-1">
-                      {t((["paper.symbol", "paper.quantity", "paper.cost"] as const)[j])}
-                      <input
-                        required
-                        className={field}
-                        type={j ? "number" : "text"}
-                        min={j === 1 ? 1 : 0.0001}
-                        step={j === 1 ? 1 : 0.0001}
-                        value={pos[key]}
-                        onChange={(e) =>
-                          setPositions(
-                            positions.map((row, index) =>
-                              index === i
-                                ? { ...row, [key]: e.target.value }
-                                : row,
-                            ),
-                          )
+                  {t(account.hidden ? "paper.unhide" : "paper.hide")}
+                </button>
+                <button
+                  className={primary}
+                  disabled={account.comparison?.stopped}
+                  onClick={() => perform("settle")}
+                >
+                  {t("paper.advance")}
+                </button>
+              </>
+            )}
+          </fieldset>
+          {error && (
+            <p className="break-words text-destructive" role="alert">
+              {error}
+            </p>
+          )}
+          {(busy || notice) && (
+            <p role="status">{busy ? t("paper.working") : notice}</p>
+          )}
+          {!selected && (
+            <form onSubmit={create}>
+              <fieldset disabled={busy} className="max-w-3xl space-y-5">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <label>
+                    {t("paper.label")}
+                    <input
+                      name="label"
+                      className={field}
+                      required
+                      maxLength={80}
+                      defaultValue={run}
+                    />
+                  </label>
+                  <label>
+                    {t("paper.start")}
+                    <select name="start" className={field}>
+                      <option value="today">{t("paper.today")}</option>
+                      <option value="next_session">
+                        {t("paper.nextSession")}
+                      </option>
+                    </select>
+                  </label>
+                  <label>
+                    {t("paper.market")}
+                    <select
+                      className={field}
+                      disabled={!!preview}
+                      value={market}
+                      onChange={(e) =>
+                        setMarket(e.target.value as keyof typeof currencies)
+                      }
+                    >
+                      {(
+                        Object.keys(currencies) as (keyof typeof currencies)[]
+                      ).map((m) => (
+                        <option key={m} value={m}>
+                          {t(`paper.${m}`)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    {t("paper.cash")} · {currencies[market]}
+                    <input
+                      name="cash"
+                      className={field}
+                      type="number"
+                      step=".01"
+                      min="0"
+                      defaultValue="100000"
+                      required
+                    />
+                  </label>
+                </div>
+                {strategyInput}
+                <div className="space-y-3">
+                  <p>{t("paper.initialPositions")}</p>
+                  {positions.map((pos, i) => (
+                    <div key={i} className="flex items-end gap-2">
+                      {(["symbol", "qty", "avg_cost"] as const).map(
+                        (key, j) => (
+                          <label key={key} className="min-w-0 flex-1">
+                            {t(
+                              (
+                                [
+                                  "paper.symbol",
+                                  "paper.quantity",
+                                  "paper.cost",
+                                ] as const
+                              )[j],
+                            )}
+                            <input
+                              required
+                              className={field}
+                              type={j ? "number" : "text"}
+                              min={j === 1 ? 1 : 0.0001}
+                              step={j === 1 ? 1 : 0.0001}
+                              value={pos[key]}
+                              onChange={(e) =>
+                                setPositions(
+                                  positions.map((row, index) =>
+                                    index === i
+                                      ? { ...row, [key]: e.target.value }
+                                      : row,
+                                  ),
+                                )
+                              }
+                            />
+                          </label>
+                        ),
+                      )}
+                      <button
+                        type="button"
+                        aria-label={t("paper.remove")}
+                        className={button}
+                        onClick={() =>
+                          setPositions(positions.filter((_, k) => i !== k))
                         }
-                      />
-                    </label>
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
                   ))}
                   <button
                     type="button"
-                    aria-label={t("paper.remove")}
-                    className={button}
+                    className="flex items-center gap-1 text-primary"
                     onClick={() =>
-                      setPositions(positions.filter((_, k) => i !== k))
+                      setPositions([
+                        ...positions,
+                        { symbol: "", qty: "", avg_cost: "" },
+                      ])
                     }
                   >
-                    <Trash2 size={16} />
+                    <Plus size={15} />
+                    {t("paper.addPosition")}
                   </button>
                 </div>
-              ))}
-              <button
-                type="button"
-                className="flex items-center gap-1 text-primary"
-                onClick={() =>
-                  setPositions([
-                    ...positions,
-                    { symbol: "", qty: "", avg_cost: "" },
-                  ])
-                }
-              >
-                <Plus size={15} />
-                {t("paper.addPosition")}
-              </button>
-            </div>
-            <button
-              type="submit"
-              className={primary}
-              disabled={!!run.trim() && !preview}
-            >
-              {t("paper.create")}
-            </button>
-          </fieldset>
-        </form>
-      )}
-      {account && (
-        <fieldset
-          key={account.id}
-          disabled={busy}
-          className="min-w-0 space-y-6"
-        >
-          <section className="space-y-4">
-            <div className="grid grid-cols-2 gap-4 tabular-nums sm:grid-cols-4">
-              {[
-                [t("paper.nav"), last ? fmt(last.nav_base) : "—"],
-                [t("paper.cash"), fmt(account.cash[account.base_currency])],
-                [
-                  t("runDashboard.kpiTotalReturn"),
-                  percent(account.report.total_return),
-                ],
-                [
-                  t("runDashboard.kpiMaxDrawdown"),
-                  percent(account.report.max_drawdown),
-                ],
-              ].map(([label, value]) => (
-                <div key={label}>
-                  <p className="text-muted-foreground">{label}</p>
-                  <p className="mt-1 text-xl font-medium">{value}</p>
-                </div>
-              ))}
-            </div>
-            {nav.length > 1 && (
-              <MiniEquityChart
-                data={nav.map((r) => ({ time: r.date, equity: r.nav_base }))}
-                height={124}
-              />
-            )}
-            <p className="text-muted-foreground">
-              {last?.date ?? t("paper.pending")} · {account.base_currency}
-            </p>
-          </section>
-          {account.comparison?<PersonalStrategy comparison={account.comparison} accountId={account.id} openAccount={()=>refresh(v=>v+1)} simulate={()=>{}}/>:
-          <div className="space-y-3 border-y border-border py-4">
-            {account.mode === "manual" ? (
-              <form
-                className="flex flex-wrap items-end gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const f = new FormData(e.currentTarget);
-                  void perform("order", {
-                    symbol: f.get("symbol"),
-                    side: f.get("side"),
-                    qty: Number(f.get("qty")),
-                    ...(f.get("limit") ? { limit_price: f.get("limit") } : {}),
-                  });
-                }}
-              >
-                <label className="min-w-32 flex-1">
-                  {t("paper.symbol")}
-                  <input name="symbol" className={field} required />
-                </label>
-                <label>
-                  {t("paper.side")}
-                  <select name="side" className={field}>
-                    <option value="buy">{t("paper.buy")}</option>
-                    <option value="sell">{t("paper.sell")}</option>
-                  </select>
-                </label>
-                <label className="w-24">
-                  {t("paper.quantity")}
-                  <input
-                    className={field}
-                    name="qty"
-                    type="number"
-                    min="1"
-                    required
-                  />
-                </label>
-                <label className="w-32">
-                  {t("paper.limit")}
-                  <input
-                    className={field}
-                    name="limit"
-                    type="number"
-                    step="any"
-                    min="0"
-                  />
-                </label>
-                <button className={primary}>{t("paper.addOrder")}</button>
-              </form>
-            ) : (
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span>
-                  {t("projects.kind_strategy")} ·{" "}
-                  <code>{account.versions[account.versions.length-1]?.sha256.slice(0, 12)}</code>
-                </span>
-                <button className={button} onClick={() => perform("detach")}>
-                  {t("paper.detach")}
-                </button>
-              </div>
-            )}
-            <details>
-              <summary className="cursor-pointer text-primary">
-                {t("paper.attach")}
-              </summary>
-              <div className="mt-3 space-y-3">
-                {strategyInput}
                 <button
-                  className={button}
-                  disabled={!preview}
-                  onClick={() =>
-                    perform("attach", { strategy_ref: run.trim() })
-                  }
+                  type="submit"
+                  className={primary}
+                  disabled={!!run.trim() && !preview}
                 >
-                  {t("paper.attach")}
+                  {t("paper.create")}
                 </button>
-              </div>
-            </details>
-          </div>}
-          <section className="overflow-auto">
-            <h2 className="font-semibold">{t("paper.positions")}</h2>
-            <table className={table}>
-              <thead>
-                <tr>
-                  <th>{t("paper.symbol")}</th>
-                  <th>{t("paper.quantity")}</th>
-                  <th>{t("paper.cost")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {account.positions.map((p, i) => (
-                  <tr key={i}>
-                    <td>{p.symbol}</td>
-                    <td>{fmt(p.qty)}</td>
-                    <td>{fmt(p.avg_cost)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
-          <section className="overflow-auto">
-            <h2 className="font-semibold">{t("paper.orders")}</h2>
-            <table className={table}>
-              <tbody>
-                {account.orders.map((o) => (
-                  <tr key={o.id}>
-                    <td>{o.symbol}</td>
-                    <td>{t(o.side==="buy"?"paper.buy":"paper.sell")}</td>
-                    <td>{fmt(o.qty)}</td>
-                    <td>{o.reason_code || o.status}</td>
-                    <td>
-                      {o.status === "open" && (
-                        <button
-                          className="text-primary"
-                          onClick={() => perform("cancel", { order_id: o.id })}
-                        >
-                          {t("layout.cancel")}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
-          <section className="overflow-auto">
-            <h2 className="font-semibold">{t("paper.fills")}</h2>
-            <table className={table}>
-              <thead>
-                <tr>
-                  {(["date", "symbol", "side", "quantity", "price", "fee"] as const).map(
-                    (k) => (
-                      <th key={k}>{t(`paper.${k}`)}</th>
-                    ),
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                {account.fills.map((f) => (
-                  <tr key={f.id}>
-                    <td>{f.session_date}</td>
-                    <td>{f.symbol}</td>
-                    <td>{t(f.side==="buy"?"paper.buy":"paper.sell")}</td>
-                    <td>{fmt(f.qty)}</td>
-                    <td>{fmt(f.price)}</td>
-                    <td>{fmt(f.fee)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
-          <details>
-            <summary className="cursor-pointer font-semibold">
-              {t("paper.history")}
-            </summary>
-            {nav
-              .slice()
-              .reverse()
-              .map((r) => (
-                <p
-                  className="flex justify-between border-b border-border py-2 tabular-nums"
-                  key={r.date}
-                >
-                  <span>{r.date}</span>
-                  <span>
-                    {r.isolation_level === "legacy"
-                      ? t("paper.legacy")
-                      : r.hindsight || r.provisional
-                        ? t("paper.excluded")
-                        : ""}
-                  </span>
-                  {fmt(r.nav_base)}
+              </fieldset>
+            </form>
+          )}
+          {account && (
+            <fieldset
+              key={account.id}
+              disabled={busy}
+              className="min-w-0 space-y-6"
+            >
+              <section className="space-y-4">
+                <div className="grid grid-cols-2 gap-4 tabular-nums sm:grid-cols-4">
+                  {[
+                    [t("paper.nav"), last ? fmt(last.nav_base) : "—"],
+                    [t("paper.cash"), fmt(account.cash[account.base_currency])],
+                    [
+                      t("runDashboard.kpiTotalReturn"),
+                      percent(account.report.total_return),
+                    ],
+                    [
+                      t("runDashboard.kpiMaxDrawdown"),
+                      percent(account.report.max_drawdown),
+                    ],
+                  ].map(([label, value]) => (
+                    <div key={label}>
+                      <p className="text-muted-foreground">{label}</p>
+                      <p className="mt-1 text-xl font-medium">{value}</p>
+                    </div>
+                  ))}
+                </div>
+                {nav.length > 1 && (
+                  <MiniEquityChart
+                    data={nav.map((r) => ({
+                      time: r.date,
+                      equity: r.nav_base,
+                    }))}
+                    height={124}
+                  />
+                )}
+                <p className="text-muted-foreground">
+                  {last?.date ?? t("paper.pending")} · {account.base_currency}
                 </p>
-              ))}
-          </details>
-          <details>
-            <summary className="cursor-pointer font-semibold">
-              {t("paper.events")}
-            </summary>
-            {account.events.map((e) => (
-              <p className="border-b border-border py-2" key={e.id}>
-                {e.instant.slice(0, 10)} · {e.code}
-              </p>
-            ))}
-          </details>
-        </fieldset>
+              </section>
+              {account.comparison ? (
+                <PersonalStrategy
+                  comparison={account.comparison}
+                  accountId={account.id}
+                  openAccount={() => refresh((v) => v + 1)}
+                  simulate={() => {}}
+                />
+              ) : (
+                <div className="space-y-3 border-y border-border py-4">
+                  {account.mode === "manual" && (
+                    <details>
+                      <summary className="cursor-pointer text-primary">
+                        {t("paper.fx")} ·{" "}
+                        {Object.entries(account.cash)
+                          .map(([c, v]) => c + " " + fmt(v))
+                          .join(" / ")}
+                      </summary>
+                      <form
+                        className="mt-3 flex flex-wrap items-end gap-2"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const fields = new FormData(e.currentTarget);
+                          void perform("fx", Object.fromEntries(fields));
+                        }}
+                      >
+                        <label>
+                          {t("paper.cash")}
+                          <input
+                            className={field}
+                            type="number"
+                            name="cash"
+                            min=".01"
+                            step=".01"
+                            required
+                          />
+                        </label>
+                        <select
+                          className={button}
+                          name="from_ccy"
+                          defaultValue={account.base_currency}
+                          aria-label={t("paper.cash")}
+                        >
+                          {Object.keys(account.cash).map((c) => (
+                            <option key={c}>{c}</option>
+                          ))}
+                        </select>
+                        <span className="py-2">→</span>
+                        <select
+                          className={button}
+                          name="to_ccy"
+                          aria-label={t("paper.fx")}
+                          defaultValue={
+                            account.base_currency === "USD" ? "HKD" : "USD"
+                          }
+                        >
+                          {Object.values(currencies).map((c) => (
+                            <option key={c}>{c}</option>
+                          ))}
+                        </select>
+                        <button className={primary}>
+                          {t("paper.convert")}
+                        </button>
+                      </form>
+                      {account.fx_orders?.map((o) => (
+                        <p key={o.id}>
+                          {o.from_amount} {o.from_ccy} →{" "}
+                          {o.to_amount ?? t("paper.pending")} {o.to_ccy}
+                        </p>
+                      ))}
+                    </details>
+                  )}
+                  {account.mode === "manual" ? (
+                    <form
+                      className="flex flex-wrap items-end gap-2"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const f = new FormData(e.currentTarget);
+                        void perform("order", {
+                          symbol: f.get("symbol"),
+                          side: f.get("side"),
+                          qty: Number(f.get("qty")),
+                          ...(f.get("limit")
+                            ? { limit_price: f.get("limit") }
+                            : {}),
+                        });
+                      }}
+                    >
+                      <label className="min-w-32 flex-1">
+                        {t("paper.symbol")}
+                        <input name="symbol" className={field} required />
+                      </label>
+                      <label>
+                        {t("paper.side")}
+                        <select name="side" className={field}>
+                          <option value="buy">{t("paper.buy")}</option>
+                          <option value="sell">{t("paper.sell")}</option>
+                        </select>
+                      </label>
+                      <label className="w-24">
+                        {t("paper.quantity")}
+                        <input
+                          className={field}
+                          name="qty"
+                          type="number"
+                          min="1"
+                          required
+                        />
+                      </label>
+                      <label className="w-32">
+                        {t("paper.limit")}
+                        <input
+                          className={field}
+                          name="limit"
+                          type="number"
+                          step="any"
+                          min="0"
+                        />
+                      </label>
+                      <button className={primary}>{t("paper.addOrder")}</button>
+                    </form>
+                  ) : (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        {t("projects.kind_strategy")} ·{" "}
+                        <code>
+                          {account.versions[
+                            account.versions.length - 1
+                          ]?.sha256.slice(0, 12)}
+                        </code>
+                      </span>
+                      <button
+                        className={button}
+                        onClick={() => perform("detach")}
+                      >
+                        {t("paper.detach")}
+                      </button>
+                    </div>
+                  )}
+                  <details>
+                    <summary className="cursor-pointer text-primary">
+                      {t("paper.attach")}
+                    </summary>
+                    <div className="mt-3 space-y-3">
+                      {strategyInput}
+                      <button
+                        className={button}
+                        disabled={!preview}
+                        onClick={() =>
+                          perform("attach", { strategy_ref: run.trim() })
+                        }
+                      >
+                        {t("paper.attach")}
+                      </button>
+                    </div>
+                  </details>
+                </div>
+              )}
+              <section className="overflow-auto">
+                <h2 className="font-semibold">{t("paper.positions")}</h2>
+                <table className={table}>
+                  <thead>
+                    <tr>
+                      <th>{t("paper.symbol")}</th>
+                      <th>{t("paper.quantity")}</th>
+                      <th>{t("paper.cost")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {account.positions.map((p, i) => (
+                      <tr key={i}>
+                        <td>{p.symbol}</td>
+                        <td>{fmt(p.qty)}</td>
+                        <td>{fmt(p.avg_cost)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+              <section className="overflow-auto">
+                <h2 className="font-semibold">{t("paper.orders")}</h2>
+                <table className={table}>
+                  <tbody>
+                    {account.orders.map((o) => (
+                      <tr key={o.id}>
+                        <td>{o.symbol}</td>
+                        <td>
+                          {t(o.side === "buy" ? "paper.buy" : "paper.sell")}
+                        </td>
+                        <td>{fmt(o.qty)}</td>
+                        <td>{o.reason_code || o.status}</td>
+                        <td>
+                          {o.status === "open" && (
+                            <button
+                              className="text-primary"
+                              onClick={() =>
+                                perform("cancel", { order_id: o.id })
+                              }
+                            >
+                              {t("layout.cancel")}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+              <section className="overflow-auto">
+                <h2 className="font-semibold">{t("paper.fills")}</h2>
+                <table className={table}>
+                  <thead>
+                    <tr>
+                      {(
+                        [
+                          "date",
+                          "symbol",
+                          "side",
+                          "quantity",
+                          "price",
+                          "fee",
+                        ] as const
+                      ).map((k) => (
+                        <th key={k}>{t(`paper.${k}`)}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {account.fills.map((f) => (
+                      <tr key={f.id}>
+                        <td>{f.session_date}</td>
+                        <td>{f.symbol}</td>
+                        <td>
+                          {t(f.side === "buy" ? "paper.buy" : "paper.sell")}
+                        </td>
+                        <td>{fmt(f.qty)}</td>
+                        <td>{fmt(f.price)}</td>
+                        <td>{fmt(f.fee)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+              <details>
+                <summary className="cursor-pointer font-semibold">
+                  {t("paper.history")}
+                </summary>
+                {nav
+                  .slice()
+                  .reverse()
+                  .map((r) => (
+                    <p
+                      className="flex justify-between border-b border-border py-2 tabular-nums"
+                      key={r.date}
+                    >
+                      <span>{r.date}</span>
+                      <span>
+                        {r.isolation_level === "legacy"
+                          ? t("paper.legacy")
+                          : r.hindsight || r.provisional
+                            ? t("paper.excluded")
+                            : ""}
+                      </span>
+                      {fmt(r.nav_base)}
+                    </p>
+                  ))}
+              </details>
+              <details>
+                <summary className="cursor-pointer font-semibold">
+                  {t("paper.events")}
+                </summary>
+                {account.events.map((e) => (
+                  <p className="border-b border-border py-2" key={e.id}>
+                    {e.instant.slice(0, 10)} · {e.code}
+                  </p>
+                ))}
+              </details>
+            </fieldset>
+          )}
+        </>
       )}
-    </>}
     </main>
   );
 }

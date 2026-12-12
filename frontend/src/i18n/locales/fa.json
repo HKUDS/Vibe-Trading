@@ -3324,7 +3324,8 @@
     "benchmark": "معیار",
     "dayReturn": "بازده روزانه",
     "fx": "تبادل ارز",
-    "convert": "تبدیل"
+    "convert": "تبدیل",
+    "lots": "تعداد سهام هر دسته در هنگ کنگ"
   },
   "shannon": {
     "regionLabel": "ارزیابی سبد سهام با Shannon",

@@ -3324,7 +3324,8 @@
     "benchmark": "Benchmark",
     "dayReturn": "Daily return",
     "fx": "Exchange currency",
-    "convert": "Convert"
+    "convert": "Convert",
+    "lots": "HK shares per lot"
   },
   "shannon": {
     "regionLabel": "Shannon portfolio diagnosis",

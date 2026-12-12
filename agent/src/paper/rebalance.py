@@ -7,6 +7,7 @@ from uuid import uuid4
 from backtest.engines.base import fit_basket, within_rebalance_band
 from backtest.engines.china_a import _order_grid
 
+from .corporate import reference_close
 from .fees import calculate, decimal
 from .fill import HK_DEFAULT_LOT, decide
 from .ledger import encode, timestamp
@@ -44,10 +45,53 @@ def enqueue(ledger, account, current, data, target):
         return None
     config = json.loads(account["strategy_config"])
     lots = json.loads(account["hk_lot_sizes"])
-    weights = json.loads(target["targets"])["weights"]
+    payload = json.loads(target["targets"])
+    if "orders" in payload:
+        from .fill import size_allowed
+
+        for index, row in enumerate(payload["orders"]):
+            symbol, side, qty = row["symbol"], row["side"], row["qty"]
+            item = instrument_from_row(
+                db.execute("SELECT * FROM symbols WHERE symbol=?", (symbol,)).fetchone()
+            )
+            held = db.execute(
+                "SELECT COALESCE(sum(qty),0) FROM positions WHERE account_id=? AND symbol=?", (aid, symbol)
+            ).fetchone()[0]
+            if not size_allowed(item, side, qty, held, lots.get(symbol, HK_DEFAULT_LOT)):
+                raise ValueError("invalid_strategy_order_size")
+            limit = row["limit"]
+            db.execute(
+                """INSERT INTO orders(fee_params,id,account_id,client_order_id,request_hash,symbol,side,qty,
+                       type,limit_price,submitted_at,next_fill_instant,session_date,phase,commitment_utc,status,source,note)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'open',?,'open','strategy',?)""",
+                (
+                    target["fee_params"],
+                    uuid4().hex,
+                    aid,
+                    key[-1] + ":" + str(index),
+                    encode(row),
+                    symbol,
+                    side,
+                    qty,
+                    "limit" if limit is not None else "market",
+                    limit,
+                    target["computed_at_utc"],
+                    stamp,
+                    current.day.isoformat(),
+                    timestamp(current.commitment),
+                    row["reason"],
+                ),
+            )
+        db.execute("INSERT INTO requests VALUES(?,?,?,?,?)", (*key, target["version_sha256"], stamp))
+        return None
+    weights = payload["weights"]
     fees = json.loads(target["fee_params"])
-    held = {r["symbol"]: r["qty"] for r in db.execute(
-        "SELECT symbol,sum(qty) qty FROM positions WHERE account_id=? GROUP BY symbol", (aid,))}
+    held = {
+        r["symbol"]: r["qty"]
+        for r in db.execute(
+            "SELECT symbol,sum(qty) qty FROM positions WHERE account_id=? GROUP BY symbol", (aid,)
+        )
+    }
     cash = ledger.cash(aid, account["base_currency"])
     equity = cash
     items = {}
@@ -80,15 +124,25 @@ def enqueue(ledger, account, current, data, target):
             qty = _round(item, qty, lots)
         if not qty:
             continue
-        decision = decide(item, side, "open", None, bar, prior)
+        decision = decide(
+            item,
+            side,
+            "open",
+            None,
+            bar,
+            prior,
+            reference_close=reference_close(db, symbol, current.day, prior),
+        )
         if decision.reason == "not_ready":
             return "not_ready"
         if decision.reason:
             blocked[symbol] = (side, qty)
         elif side == "sell":
             sells[symbol] = qty
-            cash += qty * bar.open - calculate(fees, item.market, current.day, side, qty, bar.open,
-                                                is_etf=item.is_etf).total
+            cash += (
+                qty * bar.open
+                - calculate(fees, item.market, current.day, side, qty, bar.open, is_etf=item.is_etf).total
+            )
         else:
             buys[symbol] = qty
 
@@ -96,24 +150,46 @@ def enqueue(ledger, account, current, data, target):
         total = Decimal(0)
         for symbol, qty in basket.items():
             item, bar, _ = items[symbol]
-            total += qty * bar.open + calculate(fees, item.market, current.day, "buy", qty, bar.open,
-                                                is_etf=item.is_etf).total
+            total += (
+                qty * bar.open
+                + calculate(fees, item.market, current.day, "buy", qty, bar.open, is_etf=item.is_etf).total
+            )
         return total <= cash
 
     if not fits(buys):
+
         def scale(fraction):
-            return {s: n for s, qty in buys.items() if (n := _round(items[s][0], qty * decimal(fraction), lots))}
+            return {
+                s: n for s, qty in buys.items() if (n := _round(items[s][0], qty * decimal(fraction), lots))
+            }
 
         fitted = fit_basket(scale, fits) or {}
         ledger.event(aid, current.opens, "strategy", "scaled_for_cash", {"planned": buys, "fitted": fitted})
         buys = fitted
-    orders = {**blocked, **{s: ("sell", q) for s, q in sells.items()}, **{s: ("buy", q) for s, q in buys.items()}}
+    orders = {
+        **blocked,
+        **{s: ("sell", q) for s, q in sells.items()},
+        **{s: ("buy", q) for s, q in buys.items()},
+    }
     for symbol, (side, qty) in orders.items():
-        db.execute("""INSERT INTO orders(fee_params,id,account_id,client_order_id,request_hash,symbol,side,qty,
+        db.execute(
+            """INSERT INTO orders(fee_params,id,account_id,client_order_id,request_hash,symbol,side,qty,
                       type,submitted_at,next_fill_instant,session_date,phase,commitment_utc,status,source)
                       VALUES (?,?,?,?,?,?,?,?,'market',?,?,?,'open',?,'open','strategy')""",
-                   (target["fee_params"], uuid4().hex, aid, key[-1] + ":" + symbol,
-                    encode([symbol, side, qty]), symbol, side, qty, target["computed_at_utc"], stamp,
-                    current.day.isoformat(), timestamp(current.commitment)))
+            (
+                target["fee_params"],
+                uuid4().hex,
+                aid,
+                key[-1] + ":" + symbol,
+                encode([symbol, side, qty]),
+                symbol,
+                side,
+                qty,
+                target["computed_at_utc"],
+                stamp,
+                current.day.isoformat(),
+                timestamp(current.commitment),
+            ),
+        )
     db.execute("INSERT INTO requests VALUES (?,?,?,?,?)", (*key, target["version_sha256"], stamp))
     return None

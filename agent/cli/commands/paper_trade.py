@@ -43,28 +43,41 @@ def add_parser(subparsers):
             cmd.add_argument("--order-id", required=True)
         elif name == "hide":
             cmd.add_argument("--unhide", action="store_true")
-    commands.add_parser("strategies",help="List local personal strategy versions")
-    for name in ("import","backtest","review","track","switch","stop","compare"):
+    fx = commands.add_parser("fx", help="Queue a simulated currency conversion")
+    fx.add_argument("account_id")
+    for arg in ("--from-ccy", "--to-ccy"):
+        fx.add_argument(arg, required=True, choices=["CNY", "USD", "HKD"])
+    fx.add_argument("--cash", required=True)
+    fx.add_argument("--request-id")
+    commands.add_parser("strategies", help="List local personal strategy versions")
+    for name in ("import", "backtest", "review", "track", "switch", "stop", "compare"):
         cmd = commands.add_parser(name)
-        if name in ("switch","stop","compare"):
+        if name in ("switch", "stop", "compare"):
             cmd.add_argument("account_id")
         else:
-            cmd.add_argument("--source-id",required=name!="import")
-        if name not in ("import","stop","compare"):
-            cmd.add_argument("--version",required=True)
-        if name=="import":
-            cmd.add_argument("--journal-path",required=True)
-            cmd.add_argument("--through",required=True)
-            cmd.add_argument("--cash",required=True)
-            cmd.add_argument("--flows",type=json.loads)
-        if name=="backtest":
-            cmd.add_argument("--target",nargs="+")
+            cmd.add_argument("--source-id", required=name != "import")
+        if name not in ("import", "stop", "compare"):
+            cmd.add_argument("--version", required=True)
+        if name in ("import", "backtest"):
+            cmd.add_argument("--hk-lot-sizes", type=json.loads)
+        if name == "import":
+            cmd.add_argument("--journal-path", required=True)
+            cmd.add_argument("--through", required=True)
+            cmd.add_argument("--cash", required=True)
+            cmd.add_argument("--flows", type=json.loads)
+            cmd.add_argument("--initial", type=json.loads)
+        if name == "backtest":
+            cmd.add_argument("--target", nargs="+")
             cmd.add_argument("--cash")
-            cmd.add_argument("--robustness",action="store_true")
-        if name=="track":
-            cmd.add_argument("--label",required=True)
+            cmd.add_argument("--robustness", action="store_true")
+        if name == "track":
+            cmd.add_argument("--snapshot-id")
+            cmd.add_argument("--portfolio-source")
+            cmd.add_argument("--label", required=True)
             cmd.add_argument("--request-id")
-    commands.add_parser("step", help="Run a pure step from a caller-owned JSON payload").add_argument("payload")
+    commands.add_parser("step", help="Run a pure step from a caller-owned JSON payload").add_argument(
+        "payload"
+    )
 
 
 def dispatch(args):
@@ -81,25 +94,33 @@ def dispatch(args):
     action = args.paper_command
     try:
         from src.personal.service import PersonalAction, execute, strategies
-        if action=="strategies":
+
+        if action == "strategies":
             result = strategies()
-        elif action=="compare":
-            result = read("show",args.account_id)["comparison"]
+        elif action == "compare":
+            result = read("show", args.account_id)["comparison"]
         elif action in PersonalAction.model_fields["action"].annotation.__args__:
-            params = {k:v for k,v in vars(args).items() if k in PersonalAction.model_fields and v is not None}
-            if action=="track":
-                params.setdefault("request_id",uuid4().hex)
-            result = execute(PersonalAction(action=action,**params),timeout=None)
+            params = {
+                k: v for k, v in vars(args).items() if k in PersonalAction.model_fields and v is not None
+            }
+            if action == "track":
+                params.setdefault("request_id", uuid4().hex)
+            result = execute(PersonalAction(action=action, **params), timeout=None)
         elif action == "step":
             from src.tools.paper_trade.tool import run_paper_trade_step
 
             result = json.loads(run_paper_trade_step(json.loads(Path(args.payload).read_text())))
         elif action in ("list", "history", "show"):
-            result = read(action, getattr(args, "account_id", None), include_hidden=getattr(args, "include_hidden", False),
-                          offset=getattr(args, "offset", 0), limit=getattr(args, "limit", 100))
+            result = read(
+                action,
+                getattr(args, "account_id", None),
+                include_hidden=getattr(args, "include_hidden", False),
+                offset=getattr(args, "offset", 0),
+                limit=getattr(args, "limit", 100),
+            )
         else:
             params = {k: v for k, v in vars(args).items() if k in PaperAction.model_fields and v is not None}
-            if action in ("create", "order", "attach", "detach"):
+            if action in ("create", "order", "attach", "detach", "fx"):
                 params.setdefault("request_id", uuid4().hex)
             if action == "hide":
                 params["hidden"] = not args.unhide

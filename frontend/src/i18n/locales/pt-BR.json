@@ -3324,7 +3324,8 @@
     "benchmark": "Referência",
     "dayReturn": "Retorno diário",
     "fx": "Câmbio",
-    "convert": "Converter"
+    "convert": "Converter",
+    "lots": "Ações por lote de Hong Kong"
   },
   "shannon": {
     "regionLabel": "Diagnóstico de carteira Shannon",

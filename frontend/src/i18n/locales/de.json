@@ -3324,7 +3324,8 @@
     "benchmark": "Vergleichsindex",
     "dayReturn": "Tagesrendite",
     "fx": "Währungswechsel",
-    "convert": "Umtauschen"
+    "convert": "Umtauschen",
+    "lots": "Aktien je HK-Los"
   },
   "shannon": {
     "regionLabel": "Shannon-Portfoliodiagnose",

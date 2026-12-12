@@ -2801,6 +2801,7 @@ export interface PaperPoint {
 }
 export interface PaperAccount extends PaperSummary {
   comparison?:Comparison|null;
+  fx_orders?:{id:string;from_ccy:string;to_ccy:string;from_amount:string;to_amount:string|null;status:string}[];
   cash: Record<string, string>; positions: PaperPosition[]; nav: PaperPoint[];
   report: { total_return: number | null; max_drawdown: number | null };
   orders: {id: string; symbol: string; side: string; qty: number; status: string; reason_code?: string}[];
@@ -2822,6 +2823,7 @@ export const paperApi = {
 };
 
 export interface PersonalVersion {
+  opening?:{cash:string;nav:number;holdings:Record<string,number>;costs?:Record<string,string>}
   version: string; source_id: string; through: string; market: string; run_id: string | null
   quarters: {quarter:string; passed:boolean; reason?:string; matched?:number; actual?:number; p?:number}[]
   model: null | { hold:number; stop:number; weight:number; train_end:string; benchmark:string;

@@ -3324,7 +3324,8 @@
     "benchmark": "ベンチマーク",
     "dayReturn": "日次収益率",
     "fx": "外貨両替",
-    "convert": "両替"
+    "convert": "両替",
+    "lots": "香港株の売買単位"
   },
   "shannon": {
     "regionLabel": "Shannon 保有銘柄診断",

@@ -64,14 +64,12 @@ Core research MCP tools work with zero API keys for HK/US/Canada/crypto. After `
 
 ## What You Can Do
 
-### Shadow Account — flagship loop
+### Personal strategies and forward shadow accounts
 
-Feed a CSV broker export (同花顺 / 东财 / 富途 / generic), and the agent will:
-1. `analyze_trade_journal` — profile your behavior (holding period, win rate, disposition effect, chasing, overtrading, anchoring).
-2. `extract_shadow_strategy` — distill 3-5 if-then rules that describe your profitable roundtrips.
-3. `run_shadow_backtest` — backtest those rules across A/HK/US/crypto and compute delta-PnL vs your realized trades.
-4. `render_shadow_report` — produce an HTML/PDF report (8 sections + charts) with today's matching signals.
-5. `scan_shadow_signals` — list today's symbols that match your shadow's entry cadence (research only).
+1. Import a complete trade journal, opening cash, external flows and coverage date with `paper_trade(action="import")`. Inspect `paper_account(action="strategies")` for learned entry rules, exit and sizing assumptions and two holdout checks.
+2. With the selected source and version, request `review` for historical discipline replay or `backtest` for original-market, transfer and robustness experiments. Neither is required to start a simulation.
+3. Use `create` for ordinary simulation or `track` to start from reconciled current holdings. Settle explicitly and use `paper_account(action="compare")` for common closes. Real trades never trigger simulated orders.
+4. Use `extract_shadow_strategy`, `run_shadow_backtest`, `render_shadow_report` and `scan_shadow_signals` only for legacy historical research.
 
 ### Backtesting
 Create and run quantitative strategies across 13 engines (ChinaA, GlobalEquity, IndiaEquity, KoreaEquity, VietnamEquity, BrazilEquity, ArgentinaEquity, TaiwanEquity, Crypto, ChinaFutures, GlobalFutures, Forex, cross-market Composite) plus an options portfolio engine, with 25 market-data sources (auto-detect + ordered fallback):
@@ -199,8 +197,8 @@ A research project keeps ideas (hypotheses, strategies, factors), versioned note
 | `update_research_goal_status` | Update goal lifecycle status | None |
 | `research_lab` | Frozen-input cost scenarios, training-only parameter selection and OOS/holdout, factor contracts and offline task replay | None |
 | `backtest` | Run vectorized backtest engine | None* |
-| `paper_account` | List, inspect or read NAV history for saved simulation accounts | None |
-| `paper_trade` | Create a simulated account, bind a backtest, settle daily bars or manage simulated orders | None* |
+| `paper_account` | Inspect personal strategies, simulations, NAV history and forward comparisons | None |
+| `paper_trade` | Import journals, review or test strategies, manage simulations and settle forward shadow accounts | None* |
 | `paper_trade_step` | Deterministic paper matching; optional caller IDs and scheduled cancellation for single-day cn_a 5m orders-mode research; never places real orders | None* |
 | `paper_trade_reconcile` | Independently replay paper fills, fees, positions and NAV continuity | None* |
 | `factor_analysis` | IC/IR analysis + layered backtest | None* |
@@ -473,7 +471,7 @@ Without `ALLOW_SESSION_MCP_SERVERS=1`, any `mcpServers` key in `session.config` 
 > Backtest AAPL with MACD crossover strategy (fast=12, slow=26, signal=9) for 2024
 
 **Analyze my trade journal and build a Shadow Account:**
-> Call analyze_trade_journal on ~/Downloads/tonghuashun.csv, then extract_shadow_strategy with min_support=3, then run_shadow_backtest for the last year, then render_shadow_report.
+> Learn from uploads/trades.csv with 100000 USD opening cash, no external flows and coverage through 2026-09-30. Show me the holdout diagnostics and the opening balances before starting any forward tracking.
 
 **Run an investment committee review:**
 > Use run_desk with investment_committee preset to evaluate NVDA. Variables: target=NVDA.US, market=US

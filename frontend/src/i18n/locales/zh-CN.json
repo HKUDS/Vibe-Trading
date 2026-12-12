@@ -3324,7 +3324,8 @@
     "benchmark": "基准",
     "dayReturn": "单日涨跌幅",
     "fx": "模拟换汇",
-    "convert": "兑换"
+    "convert": "兑换",
+    "lots": "港股每手股数"
   },
   "shannon": {
     "regionLabel": "香农持仓诊断",

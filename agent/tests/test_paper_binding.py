@@ -32,21 +32,40 @@ def run(tmp_path, monkeypatch):
     path = tmp_path / "runs" / "test"
     (path / "code").mkdir(parents=True)
     (path / "code/signal_engine.py").write_text(SOURCE)
-    (path / "config.json").write_text(json.dumps({
-        "start_date": "2026-11-01", "end_date": "2026-12-04", "codes": ["AAPL"],
-        "signal_parameters": {"fraction": 0.5},
-    }))
+    (path / "config.json").write_text(
+        json.dumps(
+            {
+                "start_date": "2026-11-01",
+                "end_date": "2026-12-04",
+                "codes": ["AAPL"],
+                "signal_parameters": {"fraction": 0.5},
+            }
+        )
+    )
     return path
 
 
 def _fetch(**kwargs):
     response = {"_provenance": {}}
     for code in kwargs["codes"]:
-        df = pd.DataFrame([
-            dict(date=day, open=price, high=max(price, close), low=min(price, close), close=close, volume=10000)
-            for day, price, close in [("2026-12-04", 11, 12), ("2026-12-07", 10, 8), ("2026-12-08", 9, 12)]
-            if kwargs["start_date"] <= day <= kwargs["end_date"]
-        ])
+        df = pd.DataFrame(
+            [
+                dict(
+                    date=day,
+                    open=price,
+                    high=max(price, close),
+                    low=min(price, close),
+                    close=close,
+                    volume=10000,
+                )
+                for day, price, close in [
+                    ("2026-12-04", 11, 12),
+                    ("2026-12-07", 10, 8),
+                    ("2026-12-08", 9, 12),
+                ]
+                if kwargs["start_date"] <= day <= kwargs["end_date"]
+            ]
+        )
         df.attrs["adjustment"] = "raw"
         response[code] = df
         response["_provenance"][code] = {"source": "yfinance"}
@@ -119,8 +138,9 @@ def test_gross_normalization_and_cash_fit(run):
         assert opening.targets == {"AAPL.US": 0.5, "MSFT.US": 0.5}
         assert opening.differences["whole_shares"]
         assert opening.differences["backtest_slippage"] == 0.0005
-        aid = ledger.create("Basket", "USD", 1000, START, request_id="basket", opening=opening,
-                            fee_schedule="legacy_v1")
+        aid = ledger.create(
+            "Basket", "USD", 1000, START, request_id="basket", opening=opening, fee_schedule="legacy_v1"
+        )
         settle(ledger, prices, aid, datetime(2026, 12, 7, 22, tzinfo=UTC))
         assert [r["qty"] for r in ledger.connection.execute("SELECT qty FROM positions")] == [49, 49]
         assert ledger.cash(aid, "USD") == Decimal("18.02")
@@ -135,8 +155,11 @@ def test_agent_and_mcp_share_the_simulation(tmp_path, monkeypatch):
     monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
     writer = PaperTradeTool()
     assert not writer.is_readonly
-    aid = json.loads(writer.execute(action="create", request_id="agent-test", label="Agent",
-                                   base_currency="USD", cash=1500))["id"]
+    aid = json.loads(
+        writer.execute(
+            action="create", request_id="agent-test", label="Agent", base_currency="USD", cash=1500
+        )
+    )["id"]
 
     async def exercise():
         async with Client(mcp_server.mcp) as client:
@@ -145,7 +168,33 @@ def test_agent_and_mcp_share_the_simulation(tmp_path, monkeypatch):
             assert tools["paper_account"].annotations.readOnlyHint is True
             result = await client.call_tool("paper_account", {"action": "show", "account_id": aid})
             assert json.loads(result.content[0].text)["cash"] == {"USD": "1500.00"}
-            await client.call_tool("paper_trade", {"action": "hide", "params": {"account_id": aid, "hidden": True}})
+            await client.call_tool(
+                "paper_trade", {"action": "hide", "params": {"account_id": aid, "hidden": True}}
+            )
 
     asyncio.run(exercise())
     assert json.loads(PaperAccountTool().execute(action="list")) == []
+
+
+def test_legacy_orders_use_previous_inventory_and_declared_spelling(tmp_path, monkeypatch):
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    path = tmp_path / "strategies" / "old.py"
+    path.parent.mkdir()
+    path.write_text("""UNIVERSE = ["AAPL"]
+class SignalEngine:
+    def generate_signals(self,ctx,trade_date):
+        symbol=ctx.symbols[0]
+        if symbol!="AAPL" or ctx.trade_date!=trade_date or ctx.history(symbol).empty:
+            return []
+        if any(p.symbol==symbol for p in ctx.account_state.positions):
+            return []
+        return [{"symbol":symbol,"side":"buy","qty":3}]
+""")
+    with Ledger.open(":memory:") as ledger:
+        prices = Prices(ledger, _fetch)
+        opening = prepare(prices, "old.py", START, metadata=_metadata)
+        aid = ledger.create("old", "USD", 1000, START, request_id="old", opening=opening)
+        assert settle(ledger, prices, aid, END).status == "pending_settlement"
+        assert settle(ledger, prices, aid, END).status == "settled"
+        rows = ledger.connection.execute("SELECT symbol,qty FROM positions").fetchall()
+        assert list(map(tuple, rows)) == [("AAPL.US", 3)]

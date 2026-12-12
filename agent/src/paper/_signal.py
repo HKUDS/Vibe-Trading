@@ -10,12 +10,24 @@ import pandas as pd
 def _main(fd):
     from signal_engine import SignalEngine
 
-    parameters, rows = json.loads(Path("inputs.json").read_text(encoding="utf-8"))
+    parameters, rows, *legacy = json.loads(Path("inputs.json").read_text(encoding="utf-8"))
     frames = {}
     for code, bars in rows.items():
         frame = pd.DataFrame(bars, columns=["date", "open", "high", "low", "close", "volume"])
         frame["date"] = pd.to_datetime(frame["date"])
         frames[code] = frame.set_index("date")
+    if legacy:
+        from src.tools.paper_trade.strategy_exec import StrategyContext
+        from src.tools.paper_trade.schema import AccountState, Position
+
+        day = legacy[0]["day"]
+        state = legacy[0]["state"]
+        account = AccountState(state["cash"], tuple(Position(**p) for p in state["positions"]))
+        ctx = StrategyContext(account, day, tuple(frames), frames)
+        orders = SignalEngine().generate_signals(ctx, day)
+        with os.fdopen(fd, "wb") as output:
+            output.write(json.dumps(orders, allow_nan=False).encode())
+        return
     dates = {code: frame.index[-1] for code, frame in frames.items()}
     signals = SignalEngine(**parameters).generate(frames)
     if not isinstance(signals, dict) or set(signals) != set(dates):

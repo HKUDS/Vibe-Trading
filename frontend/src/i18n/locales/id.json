@@ -3324,7 +3324,8 @@
     "benchmark": "Acuan",
     "dayReturn": "Imbal hasil harian",
     "fx": "Tukar valuta",
-    "convert": "Tukar"
+    "convert": "Tukar",
+    "lots": "Saham per lot HK"
   },
   "shannon": {
     "regionLabel": "Diagnosis portofolio Shannon",

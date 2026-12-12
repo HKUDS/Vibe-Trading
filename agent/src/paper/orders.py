@@ -30,20 +30,39 @@ def positions_for(db, account_id, symbol):
     """Read the security's acquisition batches in debit order."""
     return db.execute(
         """SELECT * FROM positions WHERE account_id=? AND symbol=?
-        ORDER BY lot_gap_date='', lot_gap_date""", (account_id, symbol),
+        ORDER BY lot_gap_date='', lot_gap_date""",
+        (account_id, symbol),
     ).fetchall()
 
 
 def available(position, fill_day: date) -> int:
     """Return sellable shares on a market session, releasing earlier purchases."""
     restricted = position["restricted_on"]
-    return position["qty"] if restricted is None or restricted < fill_day.isoformat() else position["available_qty"]
+    return (
+        position["qty"]
+        if restricted is None or restricted < fill_day.isoformat()
+        else position["available_qty"]
+    )
 
 
-def submit(ledger: Ledger, prices: Prices, account_id: str, *, symbol: str, side: str,
-           qty: int, client_order_id: str, as_of: datetime, order_type: str = "market",
-           limit_price=None, lot_size: int | None = None, note: str | None = None,
-           source: str = "user", deadline: float | None = None, metadata=lookup) -> OrderResult:
+def submit(
+    ledger: Ledger,
+    prices: Prices,
+    account_id: str,
+    *,
+    symbol: str,
+    side: str,
+    qty: int,
+    client_order_id: str,
+    as_of: datetime,
+    order_type: str = "market",
+    limit_price=None,
+    lot_size: int | None = None,
+    note: str | None = None,
+    source: str = "user",
+    deadline: float | None = None,
+    metadata=lookup,
+) -> OrderResult:
     """Submit one manual order for exactly one future execution opportunity.
 
     Args:
@@ -88,27 +107,36 @@ def submit(ledger: Ledger, prices: Prices, account_id: str, *, symbol: str, side
         return reject_transaction("lot_size")
     try:
         limit = decimal(limit_price) if limit_price is not None else None
-        valid_price = (order_type == "market" and limit is None or
-                       order_type == "limit" and limit is not None and limit > 0)
+        valid_price = (
+            order_type == "market"
+            and limit is None
+            or order_type == "limit"
+            and limit is not None
+            and limit > 0
+        )
     except (InvalidOperation, ValueError):
         valid_price = False
     if not valid_price:
         return reject_transaction("invalid_price_tick")
     if not isinstance(client_order_id, str) or not client_order_id.strip():
         return reject_transaction("invalid_client_order_id")
-    request = encode([normalized, side, qty, order_type, str(limit.normalize()) if limit else None, lot_size, note])
+    request = encode(
+        [normalized, side, qty, order_type, str(limit.normalize()) if limit else None, lot_size, note]
+    )
 
     def prior_result():
-        prior = db.execute("SELECT * FROM orders WHERE account_id=? AND client_order_id=?",
-                           (account_id, client_order_id)).fetchone()
+        prior = db.execute(
+            "SELECT * FROM orders WHERE account_id=? AND client_order_id=?", (account_id, client_order_id)
+        ).fetchone()
         if prior and prior["request_hash"] == request:
             return OrderResult(prior["id"], prior["status"], prior["reason_code"], True)
         if prior:
             return reject("client_order_id_conflict")
         return None
 
-    if db.execute("SELECT 1 FROM orders WHERE account_id=? AND client_order_id=?",
-                  (account_id, client_order_id)).fetchone():
+    if db.execute(
+        "SELECT 1 FROM orders WHERE account_id=? AND client_order_id=?", (account_id, client_order_id)
+    ).fetchone():
         with ledger.transaction():
             return prior_result()
     if ledger.account(account_id)["mode"] != "manual":
@@ -126,7 +154,11 @@ def submit(ledger: Ledger, prices: Prices, account_id: str, *, symbol: str, side
     if instrument.listing_date and time.session.day < instrument.listing_date:
         return reject_transaction("unsupported_instrument")
     end = last_completed_day(market, as_of)
-    bars = prices.read({normalized: market}, end - LOOKBACK, end, as_of, deadline=deadline)[normalized] if side == "buy" else {}
+    bars = (
+        prices.read({normalized: market}, end - LOOKBACK, end, as_of, deadline=deadline)[normalized]
+        if side == "buy"
+        else {}
+    )
     latest = bars[max(bars)] if bars else None
     if side == "buy" and latest is None and limit is None and instrument.listing_date != time.session.day:
         return reject_transaction("data_unavailable")
@@ -156,16 +188,24 @@ def submit(ledger: Ledger, prices: Prices, account_id: str, *, symbol: str, side
             if qty + pending > sum(available(row, time.session.day) for row in positions):
                 return reject("t_plus_1")
 
-        params = snapshot(account["fee_schedule"], market, json.loads(account["fee_overrides"]).get(market, {}))
+        params = snapshot(
+            account["fee_schedule"], market, json.loads(account["fee_overrides"]).get(market, {})
+        )
         if side == "buy":
             estimate = latest.close if latest else limit
             estimate = min(limit, estimate) if limit is not None else estimate
-            cash = ledger.cash(account_id, instrument.currency)
+            from .fx import spendable
+
+            cash = spendable(ledger, account_id, instrument.currency)
             if estimate is None:
                 required = decimal("0.01")
             else:
-                required = estimate * qty + calculate(params, market, time.session.day, side, qty, estimate,
-                                                      is_etf=instrument.is_etf).total
+                required = (
+                    estimate * qty
+                    + calculate(
+                        params, market, time.session.day, side, qty, estimate, is_etf=instrument.is_etf
+                    ).total
+                )
             if cash < required:
                 return reject("insufficient_cash")
 
@@ -173,23 +213,48 @@ def submit(ledger: Ledger, prices: Prices, account_id: str, *, symbol: str, side
             if lot_size is not None and lots.get(normalized) != lot_size:
                 lots[normalized] = lot_size
                 db.execute("UPDATE accounts SET hk_lot_sizes=? WHERE id=?", (encode(lots), account_id))
-                ledger.event(account_id, as_of, "lifecycle", "lot_size", {"symbol": normalized, "size": hk_lot})
+                ledger.event(
+                    account_id, as_of, "lifecycle", "lot_size", {"symbol": normalized, "size": hk_lot}
+                )
             elif normalized not in lots:
-                ledger.event(account_id, as_of, "warning", "lot_assumption", {"symbol": normalized, "size": hk_lot})
+                ledger.event(
+                    account_id, as_of, "warning", "lot_assumption", {"symbol": normalized, "size": hk_lot}
+                )
         db.execute(
             """INSERT OR IGNORE INTO symbols(symbol, market, currency, listing_date, is_etf)
             VALUES (?, ?, ?, ?, ?)""",
-            (normalized, market, instrument.currency, instrument.listing_date.isoformat() if instrument.listing_date
-             else None, int(instrument.is_etf)),
+            (
+                normalized,
+                market,
+                instrument.currency,
+                instrument.listing_date.isoformat() if instrument.listing_date else None,
+                int(instrument.is_etf),
+            ),
         )
         order_id = uuid4().hex
         db.execute(
             """INSERT INTO orders(fee_params,id,account_id,client_order_id,request_hash,symbol,side,qty,type,
             limit_price,submitted_at,next_fill_instant,session_date,phase,commitment_utc,status,note,source)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'open',?,?)""",
-            (encode(params), order_id, account_id, client_order_id, request, normalized, side, qty, order_type,
-             str(limit) if limit is not None else None, stamp, timestamp(time.instant), time.session.day.isoformat(),
-             time.phase, timestamp(time.commitment), note, source),
+            (
+                encode(params),
+                order_id,
+                account_id,
+                client_order_id,
+                request,
+                normalized,
+                side,
+                qty,
+                order_type,
+                str(limit) if limit is not None else None,
+                stamp,
+                timestamp(time.instant),
+                time.session.day.isoformat(),
+                time.phase,
+                timestamp(time.commitment),
+                note,
+                source,
+            ),
         )
         ledger.bump(account_id)
         return OrderResult(order_id, "open")
@@ -199,7 +264,9 @@ def cancel(ledger: Ledger, account_id: str, order_id: str, as_of: datetime) -> O
     """Cancel an uncommitted order or record the first late cancellation request."""
     stamp = timestamp(as_of)
     with ledger.transaction() as db:
-        order = db.execute("SELECT * FROM orders WHERE account_id=? AND id=?", (account_id, order_id)).fetchone()
+        order = db.execute(
+            "SELECT * FROM orders WHERE account_id=? AND id=?", (account_id, order_id)
+        ).fetchone()
         if order is None:
             return OrderResult(reason="order_not_found")
         if order["status"] != "open":

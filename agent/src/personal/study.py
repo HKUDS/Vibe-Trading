@@ -11,7 +11,7 @@ import yaml
 from src.paper.fees import decimal
 from src.paper.prices import normalize
 from src.quantlib.personal import features
-from src.tools.trade_journal_parsers import parse_file, load_dataframe
+from src.tools.trade_journal_parsers import parse_file, load_dataframe, _to_float
 
 RULES = yaml.safe_load(Path(__file__).with_name("learning.yaml").read_text())
 
@@ -30,6 +30,8 @@ class Study:
     ledger: dict
     spans: list
     records: list
+    actions: dict
+    signals: dict
 
 
 def journal(path: Path) -> list[dict]:
@@ -45,12 +47,25 @@ def journal(path: Path) -> list[dict]:
         ValueError: Empty, unsupported or invalid records.
     """
     _, records = parse_file(path)
-    if len(records) != len(load_dataframe(path)):
+    raw = load_dataframe(path)
+    fee_cols = [
+        k
+        for k in raw
+        if k.strip().lower()
+        in {"fee", "commission", "fees", "platform fee", "手续费", "印花税", "佣金", "过户费"}
+    ]
+    if not fee_cols or any(pd.isna(_to_float(v, float("nan"))) for k in fee_cols for v in raw[k]):
+        raise ValueError("explicit_fees_required")
+    if len(records) != len(raw):
         raise ValueError("unmapped_journal_rows")
     output = []
     for trade in records:
-        symbol, _ = normalize(trade.symbol)
+        symbol, market = normalize(trade.symbol)
         stamp = pd.Timestamp(trade.datetime)
+        if stamp.tz is not None:
+            from src.paper.calendar import _CONFIG
+
+            stamp = stamp.tz_convert(_CONFIG["markets"][market]["timezone"]).tz_localize(None)
         if pd.isna(stamp) or trade.side not in {"buy", "sell", "dividend"}:
             raise ValueError("invalid_trade_record")
         qty = decimal(trade.quantity)
@@ -58,15 +73,60 @@ def journal(path: Path) -> list[dict]:
             raise ValueError("invalid_trade_quantity_or_price")
         if decimal(trade.fee) < 0:
             raise ValueError("invalid_trade_fee")
-        output.append({"when": stamp.isoformat(), "symbol": symbol, "side": trade.side,
-                       "qty": int(qty), "price": str(trade.price), "fee": str(trade.fee),
-                       "amount": str(trade.amount)})
+        output.append(
+            {
+                "when": stamp.isoformat(),
+                "symbol": symbol,
+                "side": trade.side,
+                "qty": int(qty),
+                "price": str(trade.price),
+                "fee": str(trade.fee),
+                "amount": str(trade.amount),
+            }
+        )
     if not output:
         raise ValueError("empty_journal")
     return sorted(output, key=lambda row: row["when"])
 
 
-def reconstruct(records, frames, cash, *, flows=None, initial=None) -> Study:
+def adjusted(frames, actions, *, anchor_end=False):
+    """Build scale-invariant signal inputs using only actions known by each close.
+
+    Args:
+        frames: Native share units per session.
+        actions: Ex-date terms grouped by date.
+        anchor_end: Scale only earlier bars into final units for pre-test warmup.
+
+    Returns:
+        Forward-scaled OHLC frames and share-volume histories.
+    """
+    if not actions:
+        return frames
+    data = {c: f.copy() for c, f in frames.items()}
+    for day, events in sorted(actions.items()):
+        for c, terms in events.items():
+            if c not in data:
+                continue
+            frame = data[c]
+            mask = frame.index >= pd.Timestamp(day)
+            if not mask.any() or mask.all():
+                continue
+            prior = float(frames[c].close.loc[~mask].iloc[-1])
+            ratio, cash = float(terms["ratio"]), float(terms["cash"])
+            if prior <= cash or ratio <= 0:
+                raise ValueError("invalid_corporate_action")
+            multiplier = ratio * prior / (prior - cash)
+            if anchor_end:
+                mask = ~mask
+                multiplier = 1 / multiplier
+                ratio = 1 / ratio
+            frame.loc[mask, ["open", "high", "low", "close"]] *= multiplier
+            frame["volume"] = frame.volume.astype(float)
+            frame.loc[mask, "volume"] /= ratio
+    return data
+
+
+def reconstruct(records, frames, cash, *, flows=None, initial=None, actions=None) -> Study:
     """Fold actual trades, retaining opening labels independent of future profit.
 
     Args:
@@ -74,6 +134,7 @@ def reconstruct(records, frames, cash, *, flows=None, initial=None) -> Study:
         frames: Daily OHLCV DataFrames keyed by symbol, with prehistory.
         cash: Reconciled opening cash in the market currency.
         flows: Signed external cash changes aligned to session opens.
+        actions: Verified per-share event terms. Actual dividend receipts come from the export.
         initial: Optional opening positions keyed by symbol with qty and avg_cost.
 
     Returns:
@@ -99,10 +160,12 @@ def reconstruct(records, frames, cash, *, flows=None, initial=None) -> Study:
         if day not in ref.index or day not in frames[r["symbol"]].index:
             raise ValueError(f"outside_price_coverage: {day.date()}")
         by_day[day].append(r)
-    dates = ref.loc[min(by_day):].index
+    dates = ref.loc[min(by_day) :].index
     if any(pd.Timestamp(d) not in dates for d in flows):
         raise ValueError("cashflow_outside_coverage")
-    panels = {c: features(frames[c], ref).shift(1) for c in symbols}
+    actions = actions or {}
+    signals = adjusted(frames, actions)
+    panels = {c: features(signals[c], signals[benchmark].close).shift(1) for c in symbols}
     balance = decimal(cash)
     qty = defaultdict(int)
     basis = defaultdict(Decimal)
@@ -113,6 +176,12 @@ def reconstruct(records, frames, cash, *, flows=None, initial=None) -> Study:
         series[symbol] = dates[0].date().isoformat()
     for i, day in enumerate(dates):
         label = day.date().isoformat()
+        for c, terms in actions.get(label, {}).items():
+            if qty[c]:
+                new = decimal(terms["ratio"]) * qty[c]
+                if new != int(new):
+                    raise ValueError("fractional_entitlement_requires_reconciliation")
+                qty[c] = int(new)
         eligible = {s for s in series if not qty[s] and series[s] < label}
         flow = decimal(flows.get(label, 0))
         balance += flow
@@ -152,14 +221,24 @@ def reconstruct(records, frames, cash, *, flows=None, initial=None) -> Study:
             if day not in frames[c].index:
                 raise ValueError(f"missing_mark: {c} {label}")
             mark = decimal(frames[c].at[day, "close"])
-            positions[c] = {"qty": qty[c], "avg_cost": str(basis[c] / qty[c]), "value": float(mark * qty[c]),
-                            "opened": dates[opened[c]].date().isoformat() if c in opened else None}
+            positions[c] = {
+                "qty": qty[c],
+                "avg_cost": str(basis[c] / qty[c]),
+                "value": float(mark * qty[c]),
+                "opened": dates[opened[c]].date().isoformat() if c in opened else None,
+            }
         value = sum(p["value"] for p in positions.values())
-        ledger[label] = {"cash": str(balance), "nav": float(balance) + value, "value": value,
-                         "positions": positions, "entries": entries, "flow": float(flow)}
+        ledger[label] = {
+            "cash": str(balance),
+            "nav": float(balance) + value,
+            "value": value,
+            "positions": positions,
+            "entries": entries,
+            "flow": float(flow),
+        }
     spans.extend((c, start, None) for c, start in opened.items())
     x = pd.DataFrame(rows).dropna()
     if x.empty:
         raise ValueError("insufficient_history")
     y = pd.Series([labels[idx] for idx in x.index], index=x.index, dtype=int)
-    return Study(market, benchmark, frames, x, y, dates, series, ledger, spans, records)
+    return Study(market, benchmark, frames, x, y, dates, series, ledger, spans, records, actions, signals)

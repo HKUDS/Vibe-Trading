@@ -168,6 +168,7 @@ def get_chart(
     period2: Optional[int] = None,
     range_: Optional[str] = None,
     meta_out: Optional[Dict[str, Any]] = None,
+    native_quotes: bool = False,
 ) -> List[Dict[str, Any]]:
     """Fetch OHLCV bars from the v8 chart endpoint as ascending rows.
 
@@ -183,6 +184,7 @@ def get_chart(
         period1: Inclusive start as epoch seconds, or ``None``.
         period2: Exclusive end as epoch seconds, or ``None``.
         range_: Relative range string; takes precedence over period1/period2.
+        native_quotes: Keep split-adjusted quotes without applying dividend factors. Return events in meta_out.
         meta_out: When given, receives ``exchange_timezone``: the IANA zone
             the chart meta declares for the instrument's exchange.
 
@@ -217,6 +219,13 @@ def get_chart(
         min_interval=_min_interval(),
         params=params,
     )
+    if native_quotes:
+        if meta_out is None:
+            raise ValueError("Native quotes require event metadata")
+        result = ((payload.get("chart") or {}).get("result") or [{}])[0]
+        meta_out["events"] = result.get("events") or {}
+        meta_out["symbol"] = (result.get("meta") or {}).get("symbol")
+        (result.get("indicators") or {}).pop("adjclose",None)
     return _parse_chart(payload, yahoo_symbol, meta_out)
 
 

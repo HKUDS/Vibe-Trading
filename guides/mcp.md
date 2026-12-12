@@ -85,7 +85,7 @@ disposable per-regime evidence cache from local runs; `evidence_scope` defaults
 to `all`). Both write only the research-project store; their entries are marked `source: mcp` and record no session. MCP has no save, link, attach or detach: create projects, ideas and
 notes from the Web UI, the CLI or a chat session.
 
-`paper_account` reads saved simulations. `paper_trade` writes to the local simulation ledger. Use a stable `request_id` when retrying a creation or order. Settle explicitly after the daily bar is available.
+`paper_account` reads saved simulations, personal versions (`strategies`) and forward comparisons (`compare`). Use `paper_trade` to import a complete journal, run a historical review or backtest, or start independent tracking with `track`. See the [paper workflow](../agent/src/tools/paper_trade/README.md) for inputs and limits. `paper_trade` writes to the local simulation ledger. Use a stable `request_id` when retrying a creation or order. Settle explicitly after the daily bar is available.
 
 `paper_trade_step` accepts optional caller order IDs and a `cancel_schedule` for single-day cn_a 5m orders-mode research. A cancellation stops future model fills as `pending_cancel` and settles at day end; it does not cancel broker orders or open an interactive session. See the [paper cancellation contract and timing](../agent/src/tools/paper_trade/README.md#caller-cancellation-pt-v14). Missing/null fields retain earlier result versions.
 

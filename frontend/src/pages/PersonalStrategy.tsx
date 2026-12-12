@@ -35,6 +35,7 @@ export function PersonalStrategy({
   const [result, show] = useState<PersonalResult>();
   const [busy, wait] = useState(false);
   const [error, fail] = useState("");
+  const [lots, setLots] = useState("");
   const [pool, setPool] = useState("");
   const [amount, setAmount] = useState("");
   const [label, setLabel] = useState("");
@@ -42,6 +43,8 @@ export function PersonalStrategy({
   const retry = useRef({ id: "", key: "" });
   const current = rows.find((r) => r.version === version);
   const model = current?.model;
+  const latest = rows.find((r) => r.source_id === current?.source_id);
+  const opening = latest?.opening;
   useEffect(() => {
     let valid = true;
     personalApi
@@ -78,19 +81,29 @@ export function PersonalStrategy({
           through: form.get("through"),
           cash: form.get("cash"),
           flows,
+          initial: JSON.parse(String(form.get("initial") || "[]")),
+          hk_lot_sizes: JSON.parse(String(form.get("lots") || "{}")),
           source_id: current?.source_id,
         };
       } else if (action === "track") {
-        const key = version + label;
+        const key = JSON.stringify([version, latest?.version, label]);
         if (retry.current.key !== key)
           retry.current = { key, id: crypto.randomUUID() };
-        Object.assign(body, { request_id: retry.current.id, label });
+        const query = new URLSearchParams(location.search);
+        Object.assign(body, {
+          anchor_version: latest?.version,
+          request_id: retry.current.id,
+          label,
+          snapshot_id: query.get("snapshot"),
+          portfolio_source: query.get("source"),
+        });
       } else if (action === "backtest") {
         body.robustness = robustness;
         if (pool.trim())
           Object.assign(body, {
             target: pool.trim().split(/[\s,，]+/),
             cash: amount,
+            hk_lot_sizes: JSON.parse(lots || "{}"),
           });
       } else if (action === "switch" || action === "stop") {
         body = {
@@ -193,6 +206,22 @@ export function PersonalStrategy({
                   placeholder='{"2026-01-02":100}'
                 />
               </label>
+              <label>
+                {t("paper.lots")}
+                <input
+                  className={field}
+                  name="lots"
+                  placeholder='{"00700.HK":100}'
+                />
+              </label>
+              <label>
+                {t("paper.initialPositions")}
+                <input
+                  className={field}
+                  name="initial"
+                  placeholder='[{"symbol":"AAPL.US","qty":10,"avg_cost":100}]'
+                />
+              </label>
               <button className={primary}>{t("paper.personal")}</button>
             </form>
           </details>
@@ -243,7 +272,9 @@ export function PersonalStrategy({
                         {leaf.conditions
                           .map(
                             ([k, l, v]) =>
-                              (k==="r1"?t("paper.dayReturn"):k) + (l ? " ≤ " : " > ") + (k==="r1"?pct(v):v.toPrecision(4)),
+                              (k === "r1" ? t("paper.dayReturn") : k) +
+                              (l ? " ≤ " : " > ") +
+                              (k === "r1" ? pct(v) : v.toPrecision(4)),
                           )
                           .join(" ∧ ")}{" "}
                         · {leaf.positives}/{leaf.total}
@@ -269,6 +300,17 @@ export function PersonalStrategy({
                       placeholder="00700.HK, 00005.HK"
                     />
                   </label>
+                  {/\.hk/i.test(pool) && (
+                    <label>
+                      {t("paper.lots")}
+                      <input
+                        className={field}
+                        value={lots}
+                        onChange={(e) => setLots(e.target.value)}
+                        placeholder='{"00700.HK":100}'
+                      />
+                    </label>
+                  )}
                   {pool.trim() && (
                     <label>
                       {t("paper.opening")}
@@ -308,14 +350,23 @@ export function PersonalStrategy({
                       {t("runDashboard.kpiMaxDrawdown")}{" "}
                       {pct(result.metrics.max_drawdown)}
                     </p>
-                    <p>{t("paper.fills")} {result.metrics.total_trades} · {t("paper.turnover")} {pct(result.metrics.gross_turnover)} · {t("paper.fee")} {result.metrics.fees.toFixed(2)}</p>
+                    <p>
+                      {t("paper.fills")} {result.metrics.total_trades} ·{" "}
+                      {t("paper.turnover")} {pct(result.metrics.gross_turnover)}{" "}
+                      · {t("paper.fee")} {result.metrics.fees.toFixed(2)}
+                    </p>
                     {result.variants?.map((v) => (
                       <p key={v.hold}>
                         {t("paper.hold")} {v.hold} ·{" "}
                         {pct(v.metrics.total_return)}
                       </p>
                     ))}
-                    {result.periods&&<p>{t("runDashboard.kpiTotalReturn")} / {t("paper.benchmark")} · {result.benchmark}</p>}
+                    {result.periods && (
+                      <p>
+                        {t("runDashboard.kpiTotalReturn")} /{" "}
+                        {t("paper.benchmark")} · {result.benchmark}
+                      </p>
+                    )}
                     {result.periods?.map((v) => (
                       <p key={v.quarter}>
                         {v.quarter} · {pct(v.return)} / {pct(v.market_return)}
@@ -335,13 +386,40 @@ export function PersonalStrategy({
                     {result.windows.map((w) => (
                       <p key={w.test_end}>
                         {w.test_start} – {w.test_end} · {t("paper.real")}{" "}
-                        {pct(w.real_return)} · {t("paper.nav")}{" "}
+                        {pct(w.real_return)} · {t("paper.title")}{" "}
                         {pct(w.paper_return)}
                       </p>
                     ))}
                   </div>
                 )}
-                <div className="flex flex-wrap items-end gap-3 border-t border-border pt-4">
+                {opening && (
+                  <section className="border-t border-border pt-4">
+                    <h3 className="font-semibold">
+                      {t("paper.track")} · {latest?.through}
+                    </h3>
+                    <p>
+                      {t(latest?.market === "us" ? "paper.us" : latest?.market === "hk" ? "paper.hk" : "paper.cn_a")} · {t("paper.cash")}{" "}
+                      {Number(opening.cash).toFixed(2)} · {t("paper.nav")}{" "}
+                      {opening.nav.toFixed(2)} · {t("paper.positions")}{" "}
+                      {Object.entries(opening.holdings)
+                        .map(
+                          ([c, n]) =>
+                            c +
+                            " × " +
+                            n +
+                            (opening.costs?.[c]
+                              ? " (" +
+                                t("paper.cost") +
+                                " " +
+                                Number(opening.costs[c]).toFixed(2) +
+                                ")"
+                              : ""),
+                        )
+                        .join(", ") || "—"}
+                    </p>
+                  </section>
+                )}
+                <div className="flex flex-wrap items-end gap-3">
                   <button
                     className={button}
                     onClick={() => simulate(current.run_id!)}
@@ -358,7 +436,7 @@ export function PersonalStrategy({
                   </label>
                   <button
                     className={primary}
-                    disabled={!label.trim()}
+                    disabled={!label.trim() || !opening}
                     onClick={() => act("track")}
                   >
                     {t("paper.track")}
@@ -436,10 +514,32 @@ function Curve({ data: c }: { data: Comparison }) {
             </span>{" "}
             · {t("paper.gap")} {c.difference_pp.toFixed(2)}
           </p>
-          {c.attribution&&<p>{t("paper.feesSaved")} {c.attribution.fees_saved.toFixed(2)} · {t("paper.residual")} {c.attribution.unexplained.toFixed(2)} {c.attribution.currency}</p>}
-          {c.activity&&<p>{t("paper.fills")} · {c.activity.real} / {c.activity.paper}</p>}
-          {c.exposure?.real!=null&&c.exposure?.paper!=null&&<p>{t("paper.positions")} · {pct(c.exposure.real)} / {pct(c.exposure.paper)}</p>}
-          {c.segments?.map(s=>s.effective&&<p key={s.effective}>{s.effective} · {s.version?.slice(0,10)}</p>)}
+          {c.attribution && (
+            <p>
+              {t("paper.feesSaved")} {c.attribution.fees_saved.toFixed(2)} ·{" "}
+              {t("paper.residual")} {c.attribution.unexplained.toFixed(2)}{" "}
+              {c.attribution.currency}
+            </p>
+          )}
+          {c.activity && (
+            <p>
+              {t("paper.fills")} · {c.activity.real} / {c.activity.paper}
+            </p>
+          )}
+          {c.exposure?.real != null && c.exposure?.paper != null && (
+            <p>
+              {t("paper.positions")} · {pct(c.exposure.real)} /{" "}
+              {pct(c.exposure.paper)}
+            </p>
+          )}
+          {c.segments?.map(
+            (s) =>
+              s.effective && (
+                <p key={s.effective}>
+                  {s.effective} · {s.version?.slice(0, 10)}
+                </p>
+              ),
+          )}
           {c.risk && (
             <p>
               {t("runDashboard.kpiMaxDrawdown")} ·{" "}

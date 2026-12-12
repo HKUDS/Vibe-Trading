@@ -8,7 +8,7 @@ from src.quantlib.personal import features, score
 
 from .ledger import encode
 
-SOURCE = '''from src.quantlib.personal import generate
+SOURCE = """from src.quantlib.personal import generate
 
 
 class SignalEngine:
@@ -17,7 +17,7 @@ class SignalEngine:
 
     def generate(self, data_map):
         return generate(data_map, self.model)
-'''
+"""
 
 
 def observations(model, frames, days):
@@ -32,8 +32,7 @@ def observations(model, frames, days):
         Per-day ranked matches and preceding marks, independent of positions.
     """
     reference = frames[model["benchmark"]]["close"]
-    ranks = {code: score(features(frames[code], reference), model["leaves"])
-             for code in model["universe"]}
+    ranks = {code: score(features(frames[code], reference), model["leaves"]) for code in model["universe"]}
     output = {}
     for day in days:
         index = reference.index.searchsorted(pd.Timestamp(day)) - 1
@@ -68,7 +67,9 @@ def plan(ledger, account, day, observation):
     db = ledger.connection
     model = json.loads(account["strategy_config"])["signal_parameters"]["model"]
     key = (account["id"], account["binding_id"])
-    row = db.execute("""SELECT state FROM personal_state WHERE account_id=? AND binding_id=?""", key).fetchone()
+    row = db.execute(
+        """SELECT state FROM personal_state WHERE account_id=? AND binding_id=?""", key
+    ).fetchone()
     state = json.loads(row[0]) if row else {"tokens": 0, "active": {}}
     held = {p[0] for p in db.execute("SELECT symbol FROM positions WHERE account_id=?", (key[0],))}
     pool = sorted(set(observation["pool"]) - held)
@@ -79,6 +80,12 @@ def plan(ledger, account, day, observation):
         if lot is None:
             raise ValueError("missing_inherited_position_history")
         price = observation["marks"].get(code)
+        if price is not None:
+            event = db.execute(
+                "SELECT ratio FROM corporate_events WHERE symbol=? AND ex_date=?", (code, day.isoformat())
+            ).fetchone()
+            if event:
+                price /= float(event[0])
         lot["age"] += 1
         if price is not None:
             lot["high"] = max(lot["high"], price)
@@ -89,7 +96,7 @@ def plan(ledger, account, day, observation):
         if not lot.get("exiting"):
             weights[code] = model["weight"]
     ranked = [c for c in observation["ranked"] if c in pool]
-    for c in ranked[:min(int(state["tokens"]), model["cap"])]:
+    for c in ranked[: min(int(state["tokens"]), model["cap"])]:
         weights[c] = model["weight"]
     return weights, state, pool
 
@@ -110,8 +117,14 @@ def reconcile(ledger, account, current, state, pool):
     buys = sorted(held - state["active"].keys())
     state["tokens"] -= len(buys)
     state["active"] = {c: state["active"].get(c, {"age": 0, "high": 0}) for c in sorted(held)}
-    db.execute("INSERT OR REPLACE INTO personal_state VALUES(?,?,?)",
-               (aid, account["binding_id"], encode(state)))
+    db.execute(
+        "INSERT OR REPLACE INTO personal_state VALUES(?,?,?)", (aid, account["binding_id"], encode(state))
+    )
     if buys:
-        ledger.event(aid, current.opens, "strategy", "personal_entries",
-                     {"day": current.day.isoformat(), "pool": pool, "buys": buys})
+        ledger.event(
+            aid,
+            current.opens,
+            "strategy",
+            "personal_entries",
+            {"day": current.day.isoformat(), "pool": pool, "buys": buys},
+        )

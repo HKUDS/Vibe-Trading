@@ -5063,6 +5063,7 @@
      "attach",
      "detach",
      "hide",
+     "fx",
      "strategies",
      "import",
      "backtest",
@@ -5243,6 +5244,21 @@
     "choices": null,
     "const": "None",
     "default": "None",
+    "dest": "hk_lot_sizes",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--hk-lot-sizes"
+    ],
+    "required": false,
+    "type": "loads"
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
     "dest": "target",
     "help": null,
     "kind": "_StoreAction",
@@ -5300,6 +5316,7 @@
      "help",
      "source_id",
      "version",
+     "hk_lot_sizes",
      "target",
      "cash",
      "robustness"
@@ -5622,6 +5639,131 @@
   ],
   "help": null
  },
+ "/paper/fx": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "account_id",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   },
+   {
+    "choices": [
+     "CNY",
+     "USD",
+     "HKD"
+    ],
+    "const": "None",
+    "default": "None",
+    "dest": "from_ccy",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--from-ccy"
+    ],
+    "required": true,
+    "type": null
+   },
+   {
+    "choices": [
+     "CNY",
+     "USD",
+     "HKD"
+    ],
+    "const": "None",
+    "default": "None",
+    "dest": "to_ccy",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--to-ccy"
+    ],
+    "required": true,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "cash",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--cash"
+    ],
+    "required": true,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "request_id",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--request-id"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "account_id"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "from_ccy",
+     "to_ccy",
+     "cash",
+     "request_id"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Queue a simulated currency conversion"
+ },
  "/paper/hide": {
   "arguments": [
    {
@@ -5813,6 +5955,21 @@
     "choices": null,
     "const": "None",
     "default": "None",
+    "dest": "hk_lot_sizes",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--hk-lot-sizes"
+    ],
+    "required": false,
+    "type": "loads"
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
     "dest": "journal_path",
     "help": null,
     "kind": "_StoreAction",
@@ -5868,6 +6025,21 @@
     ],
     "required": false,
     "type": "loads"
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "initial",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--initial"
+    ],
+    "required": false,
+    "type": "loads"
    }
   ],
   "description": null,
@@ -5884,10 +6056,12 @@
     "dests": [
      "help",
      "source_id",
+     "hk_lot_sizes",
      "journal_path",
      "through",
      "cash",
-     "flows"
+     "flows",
+     "initial"
     ],
     "title": "options"
    }
@@ -6573,6 +6747,36 @@
     "choices": null,
     "const": "None",
     "default": "None",
+    "dest": "snapshot_id",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--snapshot-id"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "portfolio_source",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--portfolio-source"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
     "dest": "label",
     "help": null,
     "kind": "_StoreAction",
@@ -6615,6 +6819,8 @@
      "help",
      "source_id",
      "version",
+     "snapshot_id",
+     "portfolio_source",
      "label",
      "request_id"
     ],

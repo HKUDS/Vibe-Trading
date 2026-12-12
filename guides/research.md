@@ -78,6 +78,14 @@ A comparison can be exported too (`compare` with a `format`): JSON contains the 
 
 ### Strategy & Backtesting
 
+**Personal strategies** live under Paper trading → Personal strategies. Import
+a complete journal with opening cash and dated external flows. Check the learned
+entries and the assumed exits and sizing. Choose historical replay, original or
+cross-market backtesting, a new ordinary simulation, or a forward shadow account
+from the latest reconciled source. A shadow account follows its frozen strategy
+independently. Compare only shared closes after activation. See the
+[CLI examples and data requirements](../agent/src/tools/paper_trade/README.md).
+
 **Daily paper trading** is available in the Web sidebar (`/paper-trading`),
 `vibe-trading paper`, and the authenticated `/api/paper-accounts` API. Start today
 or next session with configurable cash/positions; settle completed daily bars

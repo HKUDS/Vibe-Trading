@@ -94,6 +94,8 @@ CREATE TABLE IF NOT EXISTS orders (
     UNIQUE (account_id, client_order_id)
 );
 CREATE INDEX IF NOT EXISTS paper_orders_open ON orders(account_id, status, next_fill_instant);
+CREATE TABLE IF NOT EXISTS fx_rates(currency TEXT,day TEXT,rate TEXT,PRIMARY KEY(currency,day));
+CREATE TABLE IF NOT EXISTS pending_rates(account_id TEXT,date TEXT,fx TEXT,PRIMARY KEY(account_id,date));
 CREATE TABLE IF NOT EXISTS fx_orders (
     id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES accounts(id), from_ccy TEXT NOT NULL,
     to_ccy TEXT NOT NULL, from_amount TEXT, to_amount TEXT, trigger_instant TEXT NOT NULL,
@@ -117,6 +119,8 @@ CREATE TABLE IF NOT EXISTS nav_pending (
     account_id TEXT NOT NULL REFERENCES accounts(id), date TEXT NOT NULL, ready_at_utc TEXT NOT NULL,
     cash_base TEXT NOT NULL, positions TEXT NOT NULL, PRIMARY KEY (account_id, date)
 );
+CREATE TABLE IF NOT EXISTS stock_release(symbol TEXT,day TEXT,release TEXT,PRIMARY KEY(symbol,day));
+CREATE TABLE IF NOT EXISTS fractional_cash(account_id TEXT,symbol TEXT,day TEXT,amount TEXT,currency TEXT);
 CREATE TABLE IF NOT EXISTS corporate_events (
     symbol TEXT NOT NULL, ex_date TEXT NOT NULL, ratio TEXT NOT NULL, cash_per_share TEXT NOT NULL,
     source TEXT NOT NULL, fetched_at TEXT NOT NULL, PRIMARY KEY (symbol, ex_date)
@@ -207,9 +211,19 @@ class Ledger:
             raise KeyError(account_id)
         return row
 
-    def create(self, label: str, currency: str, amount, as_of: datetime, *, request_id: str,
-               fee_schedule: str = "engine", fee_overrides: dict | None = None,
-               hk_lot_sizes: dict | None = None, opening=None) -> str:
+    def create(
+        self,
+        label: str,
+        currency: str,
+        amount,
+        as_of: datetime,
+        *,
+        request_id: str,
+        fee_schedule: str = "engine",
+        fee_overrides: dict | None = None,
+        hk_lot_sizes: dict | None = None,
+        opening=None,
+    ) -> str:
         """Open an idempotent manual account with starting cash.
 
         Args:
@@ -260,11 +274,23 @@ class Ledger:
             db.execute(
                 """INSERT INTO accounts (id, label, base_currency, created_at, cursor_utc, initial_state,
                 fee_schedule, fee_overrides, hk_lot_sizes, rules_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (account_id, label, currency, created, created, encode(state), fee_schedule,
-                 encode(overrides), encode(lots), RULES_VERSION),
+                (
+                    account_id,
+                    label,
+                    currency,
+                    created,
+                    created,
+                    encode(state),
+                    fee_schedule,
+                    encode(overrides),
+                    encode(lots),
+                    RULES_VERSION,
+                ),
             )
-            db.execute("INSERT INTO requests VALUES (?, 'create', ?, ?, ?)",
-                       (account_id, request_id, request, account_id))
+            db.execute(
+                "INSERT INTO requests VALUES (?, 'create', ?, ?, ?)",
+                (account_id, request_id, request, account_id),
+            )
             self.set_cash(account_id, currency, amount)
             self.event(account_id, as_of, "lifecycle", "create", state)
             if opening is not None:
@@ -274,7 +300,8 @@ class Ledger:
     def cash(self, account_id: str, currency: str) -> Decimal:
         """Read a currency balance, using zero for an unopened currency leg."""
         row = self.connection.execute(
-            "SELECT amount FROM cash_balances WHERE account_id=? AND currency=?", (account_id, currency),
+            "SELECT amount FROM cash_balances WHERE account_id=? AND currency=?",
+            (account_id, currency),
         ).fetchone()
         return Decimal(row[0]) if row else Decimal(0)
 
@@ -288,8 +315,10 @@ class Ledger:
 
     def event(self, account_id: str, as_of: datetime, kind: str, code: str, detail: dict) -> None:
         """Append a typed event inside the caller's ledger transaction."""
-        self.connection.execute("INSERT INTO events(account_id, instant, kind, code, detail) VALUES (?, ?, ?, ?, ?)",
-                                (account_id, timestamp(as_of), kind, code, encode(detail)))
+        self.connection.execute(
+            "INSERT INTO events(account_id, instant, kind, code, detail) VALUES (?, ?, ?, ?, ?)",
+            (account_id, timestamp(as_of), kind, code, encode(detail)),
+        )
 
     def bump(self, account_id: str) -> None:
         """Increment the optimistic account sequence inside the write transaction."""

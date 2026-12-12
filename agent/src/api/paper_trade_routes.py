@@ -14,7 +14,7 @@ def _call(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
     except KeyError as exc:
-        raise HTTPException(404, "Paper account not found") from exc
+        raise HTTPException(404, "Unknown paper account or strategy version. Refresh the list.") from exc
     except (SubprocessError, OSError) as exc:
         raise HTTPException(422, "Strategy or market input unavailable") from exc
     except ValueError as exc:
@@ -28,9 +28,10 @@ def register_paper_trade_routes(app: FastAPI):
     Args:
         app: API application.
     """
+
     @app.get("/api/personal-strategies", dependencies=[Depends(require_auth)])
     def personal_versions():
-        return _call(strategies)
+        return _call(strategies, preview=True)
 
     @app.post("/api/personal-strategies", dependencies=[Depends(require_settings_write_auth)])
     def personal_action(body: PersonalAction):
@@ -41,8 +42,11 @@ def register_paper_trade_routes(app: FastAPI):
         from src.paper.strategy import load_run
 
         strategy = _call(load_run, run_id)
-        return {"version": strategy.digest, "symbols": list(strategy.symbols.values()),
-                "differences": strategy.differences}
+        return {
+            "version": strategy.digest,
+            "symbols": list(strategy.symbols.values()),
+            "differences": strategy.differences,
+        }
 
     @app.get("/api/paper-accounts", dependencies=[Depends(require_auth)])
     def list_accounts(include_hidden: bool = False, offset: int = 0, limit: int = 100):

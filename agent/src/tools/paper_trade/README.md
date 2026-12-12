@@ -2,7 +2,7 @@
 
 Choose **Simulate this strategy** in a daily backtest report, or open **Paper trading** to start with cash and optional positions. Review the execution assumptions. Paper uses raw prices and whole shares. Backtests can include slippage and fractional US shares. Daily strategies receive prior bars and target the next eligible open.
 
-Settlement is explicit. Wait for completed daily data, normally 30 minutes after the local close. No broker receives orders. The database lives under `<runtime_root>/paper/paper.db`. Existing paper accounts are copied from the old database on first open. Their historical NAV stays separate from forward performance.
+Settlement is explicit. Wait for completed daily data, normally 30 minutes after the local close. No broker receives orders. The database lives under `<runtime_root>/paper/paper.db`. Existing paper accounts are copied from the old database on first write. Their historical NAV stays separate from forward performance.
 
 ## CLI
 
@@ -358,3 +358,45 @@ When a rejected row has a positive finite close, the bar fingerprint also
 covers its date and replacement close (or the absence of one).
 This is not broker-execution simulation. Settlement, margin, options
 and cross-market phases in #1938 remain follow-up work.
+
+
+## Personal strategies
+
+Open `/paper-trading?personal` or use `GET` and `POST /api/personal-strategies`.
+Use a single account and market. Upload a complete CSV with
+`datetime,symbol,side,qty,price,fee` (include zero fees explicitly), opening
+cash in the market currency and a completed session through which all activity
+is covered. Include losses, starting positions (`--initial`) and signed external
+cash flows (`--flows '{"2025-04-01":5000}'`) where applicable. Reimport the full
+history with the same `--source-id` to extend coverage. Reconcile past changes
+before starting a new segment. Portfolio snapshots can cross-check balances.
+
+```bash
+vibe-trading paper import --journal-path uploads/trades.csv --cash 100000 --through 2026-09-30
+vibe-trading paper strategies
+vibe-trading paper review --source-id SOURCE --version VERSION
+vibe-trading paper backtest --source-id SOURCE --version VERSION --robustness
+vibe-trading paper backtest --source-id SOURCE --version VERSION --target 00700.HK 00005.HK --hk-lot-sizes '{"00700.HK":100,"00005.HK":400}' --cash 1000000
+vibe-trading paper track --source-id SOURCE --version VERSION --label 'Forward' --request-id forward-1
+vibe-trading paper settle ACCOUNT_ID
+vibe-trading paper compare ACCOUNT_ID
+vibe-trading paper switch ACCOUNT_ID --version NEXT_VERSION
+vibe-trading paper stop ACCOUNT_ID
+```
+
+Check the example lots against the target venue before use. A target pool must
+have been available at evaluation time. A transfer creates a separate run for
+ordinary simulation. Tests use price returns and refuse splits inside the
+evaluation period. Matched replay and forward settlement account for corporate
+events by holding. Holdout windows can overlap and must not be compounded.
+
+Only accepted personal versions can start tracking. Check the latest cash and
+inventory before activation. A backtest is optional. Use a stable request ID for
+retries. Settlement is explicit and can require multiple passes. Comparison
+waits for a shared close and reports the shadow return minus the source return
+in percentage points. The residual can include market exposure and timing.
+Stopping preserves history. Legacy shadow reports remain historical research.
+
+For an ordinary manual account, queue an explicit conversion with
+`vibe-trading paper fx ACCOUNT_ID --from-ccy USD --to-ccy HKD --cash 1000`.
+Managed strategies and forward comparisons require a single currency.

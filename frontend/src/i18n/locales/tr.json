@@ -3324,7 +3324,8 @@
     "benchmark": "Karşılaştırma",
     "dayReturn": "Günlük getiri",
     "fx": "Döviz işlemi",
-    "convert": "Çevir"
+    "convert": "Çevir",
+    "lots": "HK lot başına hisse"
   },
   "shannon": {
     "regionLabel": "Shannon portföy analizi",

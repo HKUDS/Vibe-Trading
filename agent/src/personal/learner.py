@@ -42,9 +42,11 @@ def _rules(x, y):
 
     def visit(index, conditions):
         left, right = tree.children_left[index], tree.children_right[index]
+
         def count(node):
-            indices = paths.indices[paths.indptr[node]:paths.indptr[node+1]]
+            indices = paths.indices[paths.indptr[node] : paths.indptr[node + 1]]
             return int(y.iloc[indices].sum()), len(indices)
+
         if left != right:
             feature = x.columns[tree.feature[index]]
             for child in (left, right):
@@ -53,8 +55,16 @@ def _rules(x, y):
             positives, total = count(index)
             rate = positives / total
             if positives >= RULES["min_positives"] and rate >= RULES["min_lift"] * y.mean():
-                result.append({"id": int(index), "rate": rate, "positives": positives, "total": total,
-                               "conditions": conditions, "lift": float(rate / y.mean())})
+                result.append(
+                    {
+                        "id": int(index),
+                        "rate": rate,
+                        "positives": positives,
+                        "total": total,
+                        "conditions": conditions,
+                        "lift": float(rate / y.mean()),
+                    }
+                )
 
     visit(0, [])
     return sorted(result, key=lambda leaf: (-leaf["rate"], leaf["id"]))
@@ -93,7 +103,7 @@ def fit(study: Study, end: int) -> tuple[dict, int]:
         if i >= next_available.get(c, 0):
             next_available[c] = i + hold + 1
             count += min(hold, train - i)
-        prices = study.frames[c].close.reindex(dates[i:min(i+hold,train)]).dropna()
+        prices = study.signals[c].close.reindex(dates[i : min(i + hold, train)]).dropna()
         if len(prices):
             stops.append(float((1 - prices / prices.cummax()).max()))
     active = {}
@@ -113,12 +123,19 @@ def fit(study: Study, end: int) -> tuple[dict, int]:
     if not peaks or not stops or not exposure:
         raise ValueError("insufficient_exposure")
     weight = min(np.mean(exposure) / max(count / train, 0.1), np.quantile(peaks, RULES["weight_quantile"]), 1)
-    cutoff = dates[train-1].date().isoformat()
+    cutoff = dates[train - 1].date().isoformat()
     return {
-        "version": RULES["version"], "leaves": leaves, "hold": int(hold), "censored": censored,
-        "stop": float(np.quantile(stops, RULES["stop_quantile"])), "weight": float(weight),
-        "rate": float(y.mean()), "cap": max(caps), "benchmark": study.benchmark, "train_end": cutoff,
-        "signal_start": dates[valid-1].date().isoformat(),
+        "version": RULES["version"],
+        "leaves": leaves,
+        "hold": int(hold),
+        "censored": censored,
+        "stop": float(np.quantile(stops, RULES["stop_quantile"])),
+        "weight": float(weight),
+        "rate": float(y.mean()),
+        "cap": max(caps),
+        "benchmark": study.benchmark,
+        "train_end": cutoff,
+        "signal_start": dates[valid - 1].date().isoformat(),
         "universe": {c: d for c, d in study.universe.items() if d <= cutoff},
     }, valid
 
@@ -145,7 +162,7 @@ def evaluate(actual, buckets) -> dict:
             raise ValueError("invalid_candidate_pool")
         total += len(fills)
         symbols = sorted(pool)
-        simulated = rng.permuted(np.tile(np.arange(len(symbols)), (iterations, 1)), axis=1)[:, :len(fills)]
+        simulated = rng.permuted(np.tile(np.arange(len(symbols)), (iterations, 1)), axis=1)[:, : len(fills)]
         for j, (i, symbol) in enumerate(actual):
             if abs(day - i) > RULES["window"] or symbol not in symbols:
                 continue
@@ -154,6 +171,13 @@ def evaluate(actual, buckets) -> dict:
     counts = hits.sum(axis=1)
     p = float((counts >= counts[0]).mean())
     rate = total / len(actual) if actual else None
-    return {"matched": int(counts[0]), "actual": len(actual), "simulated": total, "p": p, "frequency": rate,
-            "passed": len(actual) >= RULES["min_opens"] and p < RULES["max_p"]
-            and RULES["min_frequency"] <= rate <= RULES["max_frequency"]}
+    return {
+        "matched": int(counts[0]),
+        "actual": len(actual),
+        "simulated": total,
+        "p": p,
+        "frequency": rate,
+        "passed": len(actual) >= RULES["min_opens"]
+        and p < RULES["max_p"]
+        and RULES["min_frequency"] <= rate <= RULES["max_frequency"],
+    }

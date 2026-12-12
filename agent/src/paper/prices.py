@@ -98,8 +98,10 @@ def lookup(symbol: str, market: str, deadline: float | None = None) -> Instrumen
     if deadline is None or monotonic() < deadline:
         token = source_deadline.set(deadline)
         try:
-            kind = next((row.get("quoteType") for row in yahoo_client.search(native)
-                         if row.get("symbol") == native), None)
+            kind = next(
+                (row.get("quoteType") for row in yahoo_client.search(native) if row.get("symbol") == native),
+                None,
+            )
         except (ValueError, OSError, RuntimeError):
             pass
         finally:
@@ -166,9 +168,29 @@ class Prices:
         self.fetch = fetch
         self._retry_after = {}
 
-    def read(self, symbols: dict[str, str], start: date, end: date, as_of: datetime,
-             *, deadline: float | None = None, required: dict[str, set[date]] | None = None
-             ) -> dict[str, dict[date, Bar]]:
+    def refresh_fx(self, account, instant, deadline):
+        """Refresh FX observations only for a market-connected reader.
+
+        Args:
+            account: Ledger account.
+            instant: Server cutoff.
+            deadline: Source budget.
+        """
+        from . import fx
+
+        if self.fetch is fetch_market_data:
+            fx.refresh(self.ledger, account, instant, deadline)
+
+    def read(
+        self,
+        symbols: dict[str, str],
+        start: date,
+        end: date,
+        as_of: datetime,
+        *,
+        deadline: float | None = None,
+        required: dict[str, set[date]] | None = None,
+    ) -> dict[str, dict[date, Bar]]:
         """Read cached and fresh raw prices bounded by publication time.
 
         Args:
@@ -191,22 +213,26 @@ class Prices:
                     "SELECT * FROM bars WHERE symbol=? AND date BETWEEN ? AND ?",
                     (symbol, start.isoformat(), last.isoformat()),
                 )
-                output[symbol].update({
-                    date.fromisoformat(row["date"]): Bar(
-                        date.fromisoformat(row["date"]),
-                        *(Decimal(row[key]) for key in ("open", "high", "low", "close", "volume")), row["source"],
-                    ) for row in rows
-                })
+                output[symbol].update(
+                    {
+                        date.fromisoformat(row["date"]): Bar(
+                            date.fromisoformat(row["date"]),
+                            *(Decimal(row[key]) for key in ("open", "high", "low", "close", "volume")),
+                            row["source"],
+                        )
+                        for row in rows
+                    }
+                )
             needed = []
             for symbol in group:
                 dates = (required or {}).get(symbol, {last})
                 if not dates or not dates <= output[symbol].keys():
                     needed.append(symbol)
             if start <= last and needed and (deadline is None or monotonic() < deadline):
-                self._fetch(needed, market, start, last, as_of, deadline, output)
+                self._fetch(needed, market, start, last, as_of, deadline, output, required)
         return output
 
-    def _fetch(self, symbols, market, start, last, as_of, deadline, output):
+    def _fetch(self, symbols, market, start, last, as_of, deadline, output, required):
         def resolve(name):
             if self._retry_after.get(name, 0) > monotonic():
                 raise LookupError(name)
@@ -214,10 +240,85 @@ class Prices:
 
         token = source_deadline.set(deadline)
         try:
-            arguments = dict(codes=symbols, start_date=start.isoformat(), end_date=last.isoformat(),
-                             adjustment="raw", as_frames=True, include_provenance=True)
+            if market in ("us", "hk") and self.fetch is fetch_market_data:
+                from .corporate import yahoo_history
+
+                unresolved = []
+                for symbol in symbols:
+                    if deadline is not None and monotonic() >= deadline:
+                        return
+                    try:
+                        bars, events = yahoo_history(symbol, market, start, last, as_of)
+                    except (OSError, ValueError, KeyError, TypeError, RuntimeError, InvalidOperation):
+                        bars = {}
+                    if not bars:
+                        unresolved.append(symbol)
+                        continue
+                    with self.ledger.transaction() as db:
+                        for day, (ratio, cash) in events.items():
+                            prior = db.execute(
+                                "SELECT ratio,cash_per_share FROM corporate_events WHERE symbol=? AND ex_date=?",
+                                (symbol, day.isoformat()),
+                            ).fetchone()
+                            if prior and (Decimal(prior[0]), Decimal(prior[1])) != (ratio, cash):
+                                raise ValueError("corporate_terms_changed_reconcile_required")
+                            db.execute(
+                                "INSERT OR IGNORE INTO corporate_events VALUES(?,?,?,?,?,?)",
+                                (symbol, day.isoformat(), str(ratio), str(cash), "yahoo", timestamp(as_of)),
+                            )
+                        for day, bar in bars.items():
+                            if day in output[symbol] or not session(market, day):
+                                continue
+                            output[symbol][day] = bar
+                            db.execute(
+                                "INSERT OR IGNORE INTO bars VALUES(?,?,?,?,?,?,?,?,?)",
+                                (
+                                    symbol,
+                                    day.isoformat(),
+                                    *map(str, (bar.open, bar.high, bar.low, bar.close, bar.volume)),
+                                    bar.source,
+                                    timestamp(as_of),
+                                ),
+                            )
+                    # A chart can omit individual sessions despite covering both endpoints.
+                    # Preserve observed bars and source only missing raw HK quotes.
+                    if market == "hk" and (required or {}).get(symbol, {last}) - output[symbol].keys():
+                        unresolved.append(symbol)
+                if not unresolved:
+                    return
+                symbols = unresolved
+            if market == "cn_a" and self.fetch is fetch_market_data:
+                from .corporate import china_events
+                from .calendar import PROBES
+
+                stocks = [s for s in symbols if s != PROBES[market]]
+                if stocks:
+                    try:
+                        terms = china_events(stocks, start, last, deadline)
+                    except (OSError, RuntimeError, ImportError):
+                        terms = []
+                    with self.ledger.transaction() as db:
+                        for s, day, ratio, cash, release in terms:
+                            db.execute(
+                                "INSERT OR IGNORE INTO corporate_events VALUES(?,?,?,?,?,?)",
+                                (s, day, ratio, cash, "baostock", timestamp(as_of)),
+                            )
+                            db.execute(
+                                "INSERT OR IGNORE INTO stock_release VALUES(?,?,?)",
+                                (s, day, release.isoformat()),
+                            )
+            arguments = dict(
+                codes=symbols,
+                start_date=start.isoformat(),
+                end_date=last.isoformat(),
+                adjustment="raw",
+                as_frames=True,
+                include_provenance=True,
+            )
             if self.fetch is fetch_market_data:
                 arguments["loader_resolver"] = resolve
+                if market == "hk":
+                    arguments["source"] = "tencent"
             result = self.fetch(**arguments)
         finally:
             source_deadline.reset(token)
@@ -230,20 +331,28 @@ class Prices:
             frame = result.get(symbol)
             stamp = result.get("_provenance", {}).get(symbol, {})
             source = stamp.get("source")
-            if frame is None or not source or frame_caliber(frame, source, _MARKET_NAMES[market], symbol) != "raw":
+            if (
+                frame is None
+                or not source
+                or frame_caliber(frame, source, _MARKET_NAMES[market], symbol) != "raw"
+            ):
                 continue
             if stamp.get("quote_currency", _CURRENCIES[market]) != _CURRENCIES[market]:
                 continue
             for row in frame.reset_index().to_dict("records"):
                 try:
-                    label = row.get("date", row.get("datetime", row.get("index")))
+                    label = row.get("trade_date", row.get("date", row.get("datetime", row.get("index"))))
                     day = date.fromisoformat(str(label)[:10])
                     parts = [decimal(row[key]) for key in ("open", "high", "low", "close", "volume")]
                     opened, high, low, close, volume = parts
                 except (KeyError, ValueError, InvalidOperation):
                     continue
-                if (not start <= day <= last or session(market, day) is None or
-                        not 0 < low <= min(opened, close) <= max(opened, close) <= high or volume < 0):
+                if (
+                    not start <= day <= last
+                    or session(market, day) is None
+                    or not 0 < low <= min(opened, close) <= max(opened, close) <= high
+                    or volume < 0
+                ):
                     continue
                 if day not in output[symbol]:
                     output[symbol][day] = Bar(day, *parts, source)

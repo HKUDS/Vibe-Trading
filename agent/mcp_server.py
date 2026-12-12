@@ -955,9 +955,11 @@ def paper_trade(action: str, params: dict) -> str:
     """Update a local paper account. Never sends real broker orders.
 
     Args:
-        action: create, order, cancel, settle, attach, detach, hide, import, backtest, review, track, switch or stop.
+        action: create, order, cancel, settle, fx, attach, detach, hide, import, backtest, review, track, switch or stop.
         params: Supply account_id except on create. Create with label, base_currency, cash and optional
             strategy_ref (backtest run ID). Use request_id for create, order, attach and detach.
+            FX needs request_id, cash, from_ccy and to_ccy.
+            Supply hk_lot_sizes for Hong Kong imports or targets.
             Import uses journal_path, cash, through and optional source_id and flows. Backtest/review use
             source_id and version, optional target, cash and robustness. Track adds label and request_id.
             Switch uses account_id and version. Stop uses account_id.
