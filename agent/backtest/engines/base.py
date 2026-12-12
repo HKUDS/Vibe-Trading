@@ -1072,6 +1072,7 @@ class BaseEngine(ABC):
         signal_engine: Any,
         run_dir: Path,
         bars_per_year: int | None = 252,
+        *, emit_metrics: bool = True,
     ) -> Dict[str, Any]:
         """Full backtest pipeline.
 
@@ -1083,6 +1084,7 @@ class BaseEngine(ABC):
             signal_engine: SignalEngine with ``generate()`` method.
             run_dir: Artifacts output directory.
             bars_per_year: Annualisation factor.
+            emit_metrics: Print scalar results for the CLI runner.
 
         Returns:
             Metrics dictionary.
@@ -1441,7 +1443,8 @@ class BaseEngine(ABC):
         # Print scalar metrics (skip nested dicts for JSON compat).
         # Explosive annual_return may be +inf; match options/run_card and emit
         # null instead of a bare Infinity token (invalid RFC-8259 JSON).
-        print(json.dumps(_json_safe_scalar_metrics(m), indent=2, allow_nan=False))
+        if emit_metrics:
+            print(json.dumps(_json_safe_scalar_metrics(m), indent=2, allow_nan=False))
         return m
 
     # ── Execution loop ──

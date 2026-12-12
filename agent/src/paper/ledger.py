@@ -32,6 +32,10 @@ CREATE TABLE IF NOT EXISTS strategy_versions (
     sha256 TEXT NOT NULL, source TEXT NOT NULL, effective_from_utc TEXT NOT NULL,
     stored_at_utc TEXT NOT NULL, PRIMARY KEY (account_id, binding_id, effective_from_utc)
 );
+CREATE TABLE IF NOT EXISTS personal_state (
+    account_id TEXT NOT NULL REFERENCES accounts(id), binding_id TEXT NOT NULL,
+    state TEXT NOT NULL, PRIMARY KEY(account_id,binding_id)
+);
 CREATE TABLE IF NOT EXISTS strategy_targets (
     account_id TEXT NOT NULL REFERENCES accounts(id), binding_id TEXT NOT NULL,
     version_sha256 TEXT NOT NULL, session_date TEXT NOT NULL, targets TEXT NOT NULL,

@@ -16,6 +16,7 @@ from .orders import LOOKBACK, available, positions_for
 from .prices import Prices, instrument_from_row, previous_close, normalize
 from .binding import decisions
 from .rebalance import enqueue
+from .personal import plan, reconcile
 
 _DAY = timedelta(days=1)
 
@@ -156,11 +157,18 @@ def _process(ledger, account, markets, timeline, data, cursor, as_of, partial, d
         market = MARKETS[index]
         probe = data.get(PROBES[market], {})
         availability = probe_status(market, current, set(probe), as_of)
+        personal = None
         if phase == "open" and current.day in targets and availability != "closed":
             if availability == "not_ready":
                 pending = Settlement(instant, "pending_settlement", market, "not_ready")
                 break
-            reason = enqueue(ledger, account, current, data, targets[current.day])
+            target = targets[current.day]
+            if account["strategy_interface"] == "personal":
+                payload = json.loads(target["targets"])
+                weights, state, pool = plan(ledger, account, current.day, payload["observation"])
+                personal = state, pool
+                target = dict(target, targets=encode({"weights": weights}))
+            reason = enqueue(ledger, account, current, data, target)
             if reason:
                 pending = Settlement(instant, "pending_settlement", market, reason)
                 break
@@ -199,6 +207,8 @@ def _process(ledger, account, markets, timeline, data, cursor, as_of, partial, d
                 _book(ledger, account, order, current.day, instant, decision.price, bar.source)
             progress = True
 
+        if personal is not None:
+            reconcile(ledger, account, current, *personal)
         if phase == "close":
             last_close = max(item.closes for key in markets if (item := session(key, current.day)) is not None)
             if instant == last_close:
@@ -384,7 +394,7 @@ def _write_nav(ledger, account, data, as_of):
         ):
             level = json.loads(target["targets"])["isolation"]
             day = date.fromisoformat(target["session_date"])
-            market = normalize(next(iter(json.loads(target["targets"])["weights"])))[1]
+            market = normalize(json.loads(account["strategy_config"])["codes"][0].removeprefix("local:"))[1]
             late = level == "none" and target["computed_at_utc"] >= timestamp(session(market, day).commitment)
             db.execute("UPDATE nav SET isolation_level=?,hindsight=? WHERE account_id=? AND date=?",
                        (level, int(late), account_id, day.isoformat()))

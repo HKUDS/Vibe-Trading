@@ -1,0 +1,117 @@
+"""Translate trusted personal rules into targets from actual paper inventory."""
+
+import json
+
+import pandas as pd
+
+from src.quantlib.personal import features, score
+
+from .ledger import encode
+
+SOURCE = '''from src.quantlib.personal import generate
+
+
+class SignalEngine:
+    def __init__(self, model=None):
+        self.model = model
+
+    def generate(self, data_map):
+        return generate(data_map, self.model)
+'''
+
+
+def observations(model, frames, days):
+    """Produce ranked entries from prior closes for each session.
+
+    Args:
+        model: Frozen personal model.
+        frames: Chronological OHLCV data including warmup.
+        days: Requested decision dates.
+
+    Returns:
+        Per-day ranked matches and preceding marks, independent of positions.
+    """
+    reference = frames[model["benchmark"]]["close"]
+    ranks = {code: score(features(frames[code], reference), model["leaves"])
+             for code in model["universe"]}
+    output = {}
+    for day in days:
+        index = reference.index.searchsorted(pd.Timestamp(day)) - 1
+        if index < 0:
+            raise ValueError("insufficient_history")
+        prior = reference.index[index]
+        pool = sorted(c for c, first in model["universe"].items() if first <= prior.date().isoformat())
+        ranked, marks = [], {}
+        for code in pool:
+            if prior not in ranks[code].index:
+                continue
+            rank = ranks[code].at[prior]
+            if pd.notna(rank):
+                ranked.append((int(rank), code))
+            marks[code] = float(frames[code].at[prior, "close"])
+        output[day] = {"ranked": [c for _, c in sorted(ranked)], "pool": pool, "marks": marks}
+    return output
+
+
+def plan(ledger, account, day, observation):
+    """Resolve exits and entries against prior simulated fills.
+
+    Args:
+        ledger: Paper simulation store.
+        account: Active strategy account.
+        day: Local trading date.
+        observation: Frozen pre-open rankings and marks.
+
+    Returns:
+        Weights and tentative rule state for post-fill reconciliation.
+    """
+    db = ledger.connection
+    model = json.loads(account["strategy_config"])["signal_parameters"]["model"]
+    key = (account["id"], account["binding_id"])
+    row = db.execute("""SELECT state FROM personal_state WHERE account_id=? AND binding_id=?""", key).fetchone()
+    state = json.loads(row[0]) if row else {"tokens": 0, "active": {}}
+    held = {p[0] for p in db.execute("SELECT symbol FROM positions WHERE account_id=?", (key[0],))}
+    pool = sorted(set(observation["pool"]) - held)
+    state["tokens"] += model["rate"] * len(pool)
+    weights = {code: 0.0 for code in model["universe"]}
+    for code in sorted(held):
+        lot = state["active"].get(code)
+        if lot is None:
+            raise ValueError("missing_inherited_position_history")
+        price = observation["marks"].get(code)
+        lot["age"] += 1
+        if price is not None:
+            lot["high"] = max(lot["high"], price)
+            if price < lot["high"] * (1 - model["stop"]):
+                lot["exiting"] = True
+        if lot["age"] >= model["hold"]:
+            lot["exiting"] = True
+        if not lot.get("exiting"):
+            weights[code] = model["weight"]
+    ranked = [c for c in observation["ranked"] if c in pool]
+    for c in ranked[:min(int(state["tokens"]), model["cap"])]:
+        weights[c] = model["weight"]
+    return weights, state, pool
+
+
+def reconcile(ledger, account, current, state, pool):
+    """Consume frequency allowance only for buys that filled.
+
+    Args:
+        ledger: Paper simulation store in the current transaction.
+        account: Active account.
+        current: Exchange session.
+        state: Updated counters and prior inventory.
+        pool: Risk set before this open.
+    """
+    db = ledger.connection
+    aid = account["id"]
+    held = {row[0] for row in db.execute("SELECT symbol FROM positions WHERE account_id=?", (aid,))}
+    buys = sorted(held - state["active"].keys())
+    state["tokens"] -= len(buys)
+    state["active"] = {c: state["active"].get(c, {"age": 0, "high": 0}) for c in sorted(held)}
+    db.execute("INSERT OR REPLACE INTO personal_state VALUES(?,?,?)",
+               (aid, account["binding_id"], encode(state)))
+    if buys:
+        ledger.event(aid, current.opens, "strategy", "personal_entries",
+                     {"day": current.day.isoformat(), "pool": pool, "buys": buys})

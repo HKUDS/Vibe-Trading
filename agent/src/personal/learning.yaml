@@ -1,0 +1,19 @@
+version: 1
+train_fraction: 0.7
+embargo: 60
+max_hold: 60
+max_depth: 3
+min_positives: 8
+min_lift: 2
+max_p: 0.01
+min_opens: 15
+min_frequency: 0.5
+max_frequency: 2
+permutations: 2000
+window: 3
+stop_quantile: 0.8
+weight_quantile: 0.9
+benchmark:
+  us: SPY.US
+  cn_a: 510300.SH
+  hk: 02800.HK

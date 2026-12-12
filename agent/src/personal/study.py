@@ -1,0 +1,163 @@
+"""Reconstruct a chronological, single-source trading record for imitation."""
+
+from collections import defaultdict
+from dataclasses import dataclass
+from decimal import Decimal
+from pathlib import Path
+
+import pandas as pd
+import yaml
+
+from src.paper.fees import decimal
+from src.paper.prices import normalize
+from src.quantlib.personal import features
+from src.tools.trade_journal_parsers import parse_file
+
+RULES = yaml.safe_load(Path(__file__).with_name("learning.yaml").read_text())
+
+
+@dataclass
+class Study:
+    """Immutable-in-use study inputs and daily observations."""
+
+    market: str
+    benchmark: str
+    frames: dict
+    x: pd.DataFrame
+    y: pd.Series
+    dates: pd.DatetimeIndex
+    universe: dict
+    ledger: dict
+    spans: list
+    records: list
+
+
+def journal(path: Path) -> list[dict]:
+    """Read all buy, sell and dividend rows using the broker parsers.
+
+    Args:
+        path: File already checked against caller-readable roots.
+
+    Returns:
+        Chronological normalized records including costs.
+
+    Raises:
+        ValueError: Empty, unsupported or invalid records.
+    """
+    _, records = parse_file(path)
+    output = []
+    for trade in records:
+        symbol, _ = normalize(trade.symbol)
+        stamp = pd.Timestamp(trade.datetime)
+        if pd.isna(stamp) or trade.side not in {"buy", "sell", "dividend"}:
+            raise ValueError("invalid_trade_record")
+        qty = decimal(trade.quantity)
+        if trade.side != "dividend" and (qty <= 0 or qty != int(qty) or decimal(trade.price) <= 0):
+            raise ValueError("invalid_trade_quantity_or_price")
+        if decimal(trade.fee) < 0:
+            raise ValueError("invalid_trade_fee")
+        output.append({"when": stamp.isoformat(), "symbol": symbol, "side": trade.side,
+                       "qty": int(qty), "price": str(trade.price), "fee": str(trade.fee),
+                       "amount": str(trade.amount)})
+    if not output:
+        raise ValueError("empty_journal")
+    return sorted(output, key=lambda row: row["when"])
+
+
+def reconstruct(records, frames, cash, *, flows=None, initial=None) -> Study:
+    """Fold actual trades, retaining opening labels independent of future profit.
+
+    Args:
+        records: Chronological trades from one source.
+        frames: Daily OHLCV DataFrames keyed by symbol, with prehistory.
+        cash: Reconciled opening cash in the market currency.
+        flows: Signed external cash changes aligned to session opens.
+        initial: Optional opening positions keyed by symbol with qty and avg_cost.
+
+    Returns:
+        Real daily holdings, risk-set features and censored position spans.
+
+    Raises:
+        ValueError: Unresolved trades, short inventory, missing marks or unsupported market mix.
+    """
+    initial = initial or {}
+    flows = flows or {}
+    symbols = sorted({r["symbol"] for r in records} | set(initial))
+    markets = {normalize(s)[1] for s in symbols}
+    if len(markets) != 1:
+        raise ValueError("single_market_source_required")
+    market = markets.pop()
+    benchmark = RULES["benchmark"][market]
+    ref = frames[benchmark]["close"]
+    if not ref.index.is_monotonic_increasing or not ref.index.is_unique:
+        raise ValueError("invalid_calendar")
+    by_day = defaultdict(list)
+    for r in records:
+        day = pd.Timestamp(r["when"][:10])
+        if day not in ref.index or day not in frames[r["symbol"]].index:
+            raise ValueError(f"outside_price_coverage: {day.date()}")
+        by_day[day].append(r)
+    dates = ref.loc[min(by_day):].index
+    if any(pd.Timestamp(d) not in dates for d in flows):
+        raise ValueError("cashflow_outside_coverage")
+    panels = {c: features(frames[c], ref).shift(1) for c in symbols}
+    balance = decimal(cash)
+    qty = defaultdict(int)
+    basis = defaultdict(Decimal)
+    opened, series, ledger, spans, rows, labels = {}, {}, {}, [], [], {}
+    for symbol, p in initial.items():
+        qty[symbol] = p["qty"]
+        basis[symbol] = decimal(p["avg_cost"]) * p["qty"]
+        series[symbol] = dates[0].date().isoformat()
+    for i, day in enumerate(dates):
+        label = day.date().isoformat()
+        eligible = {s for s in series if not qty[s] and series[s] < label}
+        flow = decimal(flows.get(label, 0))
+        balance += flow
+        entries = []
+        for r in by_day[day]:
+            c, n, price = r["symbol"], r["qty"], decimal(r["price"])
+            if r["side"] == "dividend":
+                balance += decimal(r["amount"]) - decimal(r["fee"])
+                continue
+            series.setdefault(c, label)
+            if r["side"] == "buy":
+                if not qty[c]:
+                    opened[c] = i
+                    entries.append(c)
+                basis[c] += price * n
+                qty[c] += n
+                balance -= price * n
+            else:
+                if n > qty[c]:
+                    raise ValueError(f"opening_position_required: {c} {label}")
+                basis[c] -= basis[c] * n / qty[c]
+                qty[c] -= n
+                balance += price * n
+                if not qty[c] and c in opened:
+                    spans.append((c, opened.pop(c), i))
+            balance -= decimal(r["fee"])
+        if balance < 0:
+            raise ValueError(f"unreconciled_cash: {label}")
+        for c in sorted(eligible):
+            if day in panels[c].index:
+                rows.append(panels[c].loc[day].rename((day, c)))
+                labels[day, c] = int(c in entries)
+        positions = {}
+        for c in symbols:
+            if not qty[c]:
+                continue
+            if day not in frames[c].index:
+                raise ValueError(f"missing_mark: {c} {label}")
+            mark = decimal(frames[c].at[day, "close"])
+            positions[c] = {"qty": qty[c], "avg_cost": str(basis[c] / qty[c]), "value": float(mark * qty[c]),
+                            "opened": dates[opened[c]].date().isoformat() if c in opened else None}
+        value = sum(p["value"] for p in positions.values())
+        ledger[label] = {"cash": str(balance), "nav": float(balance) + value, "value": value,
+                         "positions": positions, "entries": entries, "flow": float(flow)}
+    spans.extend((c, start, None) for c, start in opened.items())
+    x = pd.DataFrame(rows).dropna()
+    if x.empty:
+        raise ValueError("insufficient_history")
+    y = pd.Series([labels[idx] for idx in x.index], index=x.index, dtype=int)
+    return Study(market, benchmark, frames, x, y, dates, series, ledger, spans, records)

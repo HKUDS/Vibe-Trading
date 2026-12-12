@@ -8,6 +8,7 @@ from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 
+from .personal import SOURCE, observations
 from .calendar import local_day, next_session, session
 from .fees import decimal, schedule_defaults, snapshot
 from .ledger import Ledger, encode, timestamp
@@ -79,8 +80,9 @@ class Binding:
         key = uuid4().hex
         stamp = timestamp(as_of)
         db.execute("""UPDATE accounts SET mode='strategy',binding_id=?,strategy_path=?,
-                      strategy_interface='generate',strategy_config=?,isolation_level=? WHERE id=?""",
-                   (key, self.run, self.strategy.config_json, self.level, account_id))
+                      strategy_interface=?,strategy_config=?,isolation_level=? WHERE id=?""",
+                   (key, self.run, "personal" if self.strategy.source == SOURCE else "generate",
+                    self.strategy.config_json, self.level, account_id))
         db.execute("INSERT INTO strategy_versions VALUES (?,?,?,?,?,?)",
                    (account_id, key, self.strategy.digest, self.strategy.source, stamp, stamp))
         ledger.event(account_id, as_of, "strategy", "attach",
@@ -93,11 +95,13 @@ class Binding:
 
 
 def _store(db, account, digest, day, targets, level, as_of):
-    market = normalize(next(iter(targets)))[1]
+    personal = account["strategy_interface"] == "personal"
+    market = normalize(json.loads(account["strategy_config"])["codes"][0].removeprefix("local:"))[1]
+    payload = {"isolation": level, "observation" if personal else "weights": targets}
     params = snapshot(account["fee_schedule"], market, json.loads(account["fee_overrides"]).get(market, {}))
     db.execute("""INSERT OR IGNORE INTO strategy_targets VALUES (?,?,?,?,?,?,?)""",
                (account["id"], account["binding_id"], digest, day.isoformat(),
-                encode({"weights": targets, "isolation": level}), timestamp(as_of), encode(params)))
+                encode(payload), timestamp(as_of), encode(params)))
 
 
 def _begin(config, day, market):
@@ -147,6 +151,19 @@ def _timeout(deadline):
     return remaining
 
 
+def _personal(strategy, history, day):
+    import pandas as pd
+
+    frames = {}
+    for c, bars in history.items():
+        frame = pd.DataFrame([{"date": pd.Timestamp(d), **{k: float(getattr(b,k))
+                              for k in ("open","high","low","close","volume")}} for d,b in sorted(bars.items())])
+        if frame.empty:
+            raise ValueError("missing_personal_history")
+        frames[c] = frame.set_index("date")
+    return observations(strategy.config["signal_parameters"]["model"], frames, [day])[day]
+
+
 def prepare(prices: Prices, run_dir: str | Path, as_of: datetime, *, deadline=None, metadata=lookup) -> Binding:
     """Test the actual run before creating or changing an account.
 
@@ -171,7 +188,9 @@ def prepare(prices: Prices, run_dir: str | Path, as_of: datetime, *, deadline=No
                        as_of, deadline=deadline)
     history = _history(prices.ledger.connection, data, symbols, day.day)
     targets, level = compute_weights(strategy, history, day.day, _timeout(deadline))
-    return Binding(strategy, str(Path(run_dir).resolve()), instruments, level, day.day, targets)
+    if strategy.source == SOURCE:
+        targets = _personal(strategy, history, day.day)
+    return Binding(strategy, str(run_dir), instruments, level, day.day, targets)
 
 
 def decisions(ledger, account, prices, as_of, timeline, deadline):
@@ -212,7 +231,10 @@ def decisions(ledger, account, prices, as_of, timeline, deadline):
                 data = prices.read(symbols, _begin(strategy.config, day, market), days[-1] - timedelta(days=1),
                                    as_of, deadline=deadline)
             history = _history(db, data, symbols, day)
-            targets, level = compute_weights(strategy, history, day, _timeout(deadline))
+            if strategy.source == SOURCE:
+                targets, level = _personal(strategy, history, day), "builtin"
+            else:
+                targets, level = compute_weights(strategy, history, day, _timeout(deadline))
             with ledger.transaction():
                 if ledger.account(account["id"])["ledger_seq"] != account["ledger_seq"]:
                     return {}
