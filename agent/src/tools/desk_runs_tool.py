@@ -27,8 +27,11 @@ def _required_progress(store: SwarmStore, run_id: str, events: list[SwarmEvent])
     from src.desk.lead import _METADATA, _load_object
     from src.desk.lead_attempts import latest_attempts
 
-    required = set(_load_object(store.run_dir(run_id) / _METADATA)["required"])
+    meta = _load_object(store.run_dir(run_id) / _METADATA)
+    required = set(meta["required"])
     latest = latest_attempts(events)
+    if not required and meta.get("requires_delegation"):
+        return {"completed": int(any(row["status"] == "complete" for row in latest.values())), "total": 1}
     return {
         "completed": sum(latest.get(step, {}).get("status") == "complete" for step in required),
         "total": len(required),

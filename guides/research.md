@@ -295,10 +295,18 @@ can use `backtest_declarative` for long-only buy-and-hold or moving-average
 crossovers on complete price observations they can read. The isolated worker
 returns a receipt for the calculated metrics.
 
-When the lead assigns several steps together, independent roles can work in
-parallel. If a batch includes both a revision and its review, the reviewer waits
-for the revised answer. A partial or missing answer is flagged so the reviewer
-can explain the gap. Blind openings stay separate.
+The lead can assign an optional analyst before a required review or include
+both in one batch. Desk protects the budget for outstanding required steps.
+Independent roles can work in parallel. Blind openings stay separate.
+A review waits for its required inputs. If a specialist fails or returns
+a partial answer, the reviewer receives the gap and the report still lists
+any incomplete required work.
+
+Desk tracks which versions each reviewer received. A revised input or a
+newly supplied optional input puts affected reviews and downstream decisions
+back on the unfinished list. Independent conclusions remain valid. A team
+with no mandatory roles needs at least one completed specialist contribution
+for a complete report. The lead can still deliver a partial report with gaps.
 
 A reviewer can read both sides of a long debate in one request. Desk returns a
 first page for each side and a separate continuation offset for each unfinished

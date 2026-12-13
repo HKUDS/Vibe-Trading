@@ -342,7 +342,8 @@ def test_frozen_replay_uses_cutoff_and_never_calls_the_live_binding(sandbox, mon
         lead.start_desk_run(playbook, as_of="2026-10-05T20:00:00+00:00", budget=lead.RunBudget(), frozen=frozen)
     run_id = lead.start_desk_run(playbook, as_of=_AS_OF, budget=lead.RunBudget(), frozen=frozen)
     view = _await_finish(sandbox, run_id)
-    assert view.status == "complete", view
+    # Only the lead queried the replay. A verified observation does not imply delegation.
+    assert view.status == "partial" and not view.subtasks
     assert view.unverified_count == 0
     assert len(view.evidence) == (0 if future else 1)
     assert live_calls == []
@@ -734,6 +735,88 @@ def test_large_group_read_preserves_both_sides_and_whole_observations(tmp_path):
                            observation=True, available_at=None)
     assert json.loads(read.execute(ids=[bull, huge]))["status"] == "error"
     assert json.loads(read.execute(ids=ids, offset=1))["status"] == "error"
+
+
+def _run_batches(monkeypatch, store, book, batches):
+    feedback = []
+    inputs = []
+    requests = iter(batches)
+
+    def script(messages, tools):
+        if messages[0]["content"].startswith("You are the lead"):
+            if result := _tool_message(messages):
+                feedback.append(json.loads(result.splitlines()[-1]))
+            batch = next(requests, None)
+            if batch:
+                return _call("delegate", steps=batch)
+            return _answer("Decision with disclosed limitations.")
+        body = json.loads(next(m["content"] for m in messages if m["role"] == "user"))
+        inputs.append((body["assignment"], {row["subject"] for row in body.get("earlier_steps", [])}))
+        return _answer(body["assignment"] + " findings")
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(book, as_of=None, budget=lead.RunBudget())
+    return _await_finish(store, run_id), feedback, inputs
+
+
+def test_reversed_decision_never_runs_without_its_review(sandbox, monkeypatch):
+    book = _playbook(_step("analysis"), _step("review", after=("analysis",)), _step("chair", after=("review",)))
+    view, feedback, inputs = _run_batches(monkeypatch, sandbox, book, [["chair"], ["review"], ["analysis"]])
+    assert view.status == "partial" and set(view.missing_steps) == {"review", "chair"}
+    assert "review" in feedback[0]["error"] and "analysis" in feedback[1]["error"]
+    assert inputs == [("Assignment: analysis", set())]
+
+
+@pytest.mark.parametrize("together", [True, False])
+def test_optional_inputs_can_precede_synthesis_without_funding_unrelated_work(sandbox, monkeypatch, together):
+    book = _playbook(_step("sector", required=False), _step("noise", required=False),
+                     _step("stock", after=("sector",)))
+    plan = [["noise"]] + ([["stock", "sector"]] if together else [["sector"], ["stock"]])
+    view, feedback, inputs = _run_batches(monkeypatch, sandbox, book, plan)
+    assert "Complete the required steps" in feedback[0]["error"]
+    assert inputs == [("Assignment: sector", set()), ("Assignment: stock", {"sector"})]
+    assert view.status == "complete" and not view.missing_steps
+
+
+@pytest.mark.parametrize("refresh", [True, False])
+def test_revision_invalidates_only_dependent_conclusions_across_batches(sandbox, monkeypatch, refresh):
+    from src.tools.desk_runs_tool import desk_run_payload
+
+    book = _playbook(_step("analyst"), _step("other"), _step("review", after=("analyst",)),
+                     _step("chair", after=("review",)))
+    batches = [["analyst", "review", "chair", "other"], ["analyst"], ["chair"]]
+    if refresh:
+        batches.append(["chair", "review"])
+    view, feedback, inputs = _run_batches(monkeypatch, sandbox, book, batches)
+    assert set(feedback[1]["repeat_after_input_change"]) == {"review", "chair"}
+    assert "review" in feedback[2]["error"]
+    assert sum(name == "Assignment: chair" for name, _ in inputs) == 1 + refresh
+    assert sum(name == "Assignment: other" for name, _ in inputs) == 1
+    assert view.status == ("complete" if refresh else "partial")
+    assert set(view.missing_steps) == (set() if refresh else {"review", "chair"})
+    expected = 4 if refresh else 2
+    assert desk_run_payload(view, sandbox)["required_progress"] == {"completed": expected, "total": 4}
+    latest = {row["step_id"]: row for row in view.subtasks}
+    assert (latest["review"]["input_attempts"]["analyst"] == latest["analyst"]["attempt_id"]) is refresh
+
+
+def test_new_optional_observation_cannot_bypass_an_intermediate_review(sandbox, monkeypatch):
+    book = _playbook(_step("extra", required=False), _step("review", after=("extra",)),
+                     _step("chair", after=("review",)))
+    view, feedback, _ = _run_batches(monkeypatch, sandbox, book,
+                                     [["review"], ["extra", "chair"], ["extra", "chair", "review"]])
+    assert "review" in feedback[1]["error"]
+    assert view.status == "complete" and not view.missing_steps
+
+
+@pytest.mark.parametrize("delegate", [True, False])
+def test_all_optional_team_needs_one_completed_specialist(sandbox, monkeypatch, delegate):
+    from src.tools.desk_runs_tool import desk_run_payload
+
+    book = _playbook(_step("first", required=False), _step("second", required=False))
+    view, _, _ = _run_batches(monkeypatch, sandbox, book, [["second"]] if delegate else [])
+    assert view.status == ("complete" if delegate else "partial")
+    assert desk_run_payload(view, sandbox)["required_progress"] == {"completed": int(delegate), "total": 1}
 
 
 def test_same_batch_retries_finish_before_review_and_chair(sandbox, monkeypatch):
@@ -2003,7 +2086,9 @@ def test_read_projection_exposes_verified_fields_and_quality_independently(sandb
     read = json.loads(desk_runs("read", run_id))
     detail = desk_run_payload(view, sandbox)
 
-    assert read["status"] == detail["status"] == durable["status"] == "complete"
+    assert read["status"] == detail["status"] == durable["status"] == "partial"
+    assert detail["required_progress"] == {"completed": 0, "total": 1}
+    assert "No specialist completed" in view.report_markdown
     for source in read, detail, durable:
         assert source["unverified_count"] == 2
         assert source["proposed_count"] == 1

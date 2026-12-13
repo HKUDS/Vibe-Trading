@@ -40,7 +40,7 @@ from .definitions import _effective, _find_mode, load_role_card
 from .evidence_capture import (
     EvidenceCapture, FrozenReplay, _CaptureTool, _ReadEvidenceTool, capture_registry, evidence_catalog,
 )
-from .lead_attempts import latest_attempts
+from .lead_attempts import _current_attempts, latest_attempts
 from .lead_budget import DeskModel, RunAccounting, RunBudget
 from .identity import _DeskRuntime, _freeze_run_identity, _run_identity
 from .lead_compute import ComputeTool, DeclarativeBacktestSchema
@@ -200,6 +200,10 @@ def start_desk_run(
     steps = {step.step_id: step for step in playbook.steps}
     if len(steps) != len(playbook.steps) or any(not key or not isinstance(key, str) for key in steps):
         raise ValueError("Playbook step IDs must be non-empty and unique")
+    if any(parent not in steps for step in steps.values() for parent in step.after):
+        raise ValueError("Playbook references an unknown prerequisite")
+    # Validate the whole graph before allocating a run ID, including cross-batch edges.
+    TopologicalSorter({key: step.after for key, step in steps.items()}).prepare()
     for key, step in steps.items():
         if step.role_binding is None:
             card = load_role_card(step.role_id)
@@ -255,6 +259,7 @@ def start_desk_run(
         "title": redact_text(playbook.title), "as_of": cutoff.isoformat() if cutoff else None,
         "definition_id": run.preset_name, "revision": playbook.revision,
         "required": [step.step_id for step in steps.values() if step.required],
+        "requires_delegation": bool(steps),
         "bindings": {key: {"role_id": step.role_id, "mode": step.mode, **asdict(step.role_binding)}
                      for key, step in steps.items()},
     }
@@ -337,7 +342,10 @@ def read_desk_run(run_id: str) -> DeskRunView:
         if event.type in {"desk.step.started", "desk.step.finished"}:
             attempts[event.data["attempt_id"]] = event.data
     required = set(meta["required"])
-    succeeded = {step for step, attempt in latest_attempts(events).items() if attempt["status"] == "complete"}
+    latest = latest_attempts(events)
+    for attempt in latest.values():
+        attempts[attempt["attempt_id"]] = attempt
+    succeeded = {step for step, attempt in latest.items() if attempt["status"] == "complete"}
     cutoff = datetime.fromisoformat(meta["as_of"]) if meta["as_of"] else None
     ledger = _ledger(directory, cutoff)
     try:
@@ -556,6 +564,8 @@ class _LeadRun:
             "Compare opposing views against the original evidence. If there is disagreement, explain "
             "which objection changes the decision, what remains unresolved and what would reverse it. "
             "Do not count repeated citations of the same observation as independent confirmation. "
+            "Check each requested result against its original source, units and date. Recompute disputed "
+            "differences from the operands. Put the requested answers first and identify any omissions. "
         )
 
     def _lead_instructions(self) -> str:
@@ -568,22 +578,16 @@ class _LeadRun:
         ], "report_sections": self.playbook.report_sections, "decision_sections": self.playbook.decision_sections}
         return (
             "You are the lead of an isolated research desk. Return a final Markdown report. "
-            "Start by assigning only the required steps through delegate using their step IDs. "
-            "The host assigns each step a share of the remaining run budget, including input and tool schemas. "
-            "Omit budget and step_budgets unless the user explicitly requests a tighter per-step limit. "
-
-            "Use delegate to complete all required steps; work you do yourself is limited to synthesis "
-            "and filling gaps after receiving child results. An empty shared_evidence list is valid: "
-            "delegate the opening assignments immediately so each child can retrieve its own evidence. "
-            "Batch independent steps. Within a non-blind batch the host waits for each prerequisite, "
-            "so a reviewer can be assigned together with the work being reviewed. "
-            "Do not request optional steps until required steps are complete. Steps with the same blind_group must be "
-            "submitted together with blind=true. Follow the returned task statuses. "
-            "If there are no required steps, delegate relevant optional steps before doing your own research. "
-            "With required steps, delegate an optional step only to close a specific gap needed for the objective. "
-            "Use the catalogs to dispatch the next required steps before collecting more data yourself, "
-            "even when earlier answers are partial. Forward relevant original E IDs. Non-blind steps "
-            "receive prerequisite answers automatically. Read only missing details. "
+            "Start with delegate. Complete every required step. If none are required, at least one relevant "
+            "specialist must finish. Use step IDs. Omit budgets unless explicitly requested. "
+            "For a synthesis step, select the most useful upstream specialist(s) in after, even if optional. "
+            "Batch them WITH the synthesis step. Skip irrelevant work and avoid duplicated retrieval. "
+            "Independent steps run in parallel. The host waits for dependencies in the batch. "
+            "Submit each blind_group alone, all members together with blind=true. Otherwise omit blind. "
+            "Forward useful original evidence IDs, or leave shared_evidence empty. "
+            "Downstream roles receive prior notes automatically. If inputs change, repeat affected reviews "
+            "before deciding. Treat failed or partial inputs as gaps. "
+            "Use your own tools only to fill decisive gaps. "
             f"{self._synthesis_guide()}"
             "Treat role notes as analysis. Confirm material facts against original observations. "
             "Follow any requested output format exactly in the final report, including required declarations. "
@@ -680,12 +684,21 @@ class _LeadRun:
         if owner != "lead":
             self.emit("desk.subagent.usage", {"attempt_id": owner, **usage})
 
+    def _blocked(self, step, previous, batch):
+        return {
+            key for key in step.after if key not in batch and (
+                (self.steps[key].required and key not in previous)
+                or previous.get(key, {}).get("needs_review")
+                or previous.get(key, {}).get("status") == "running"
+            )
+        }
+
     def _coordination_steps(self) -> tuple[str, ...]:
         with self.lock:
-            attempted = self.attempts.keys()
-            complete = {key for key, value in self.attempts.items() if value["status"] == "complete"}
+            previous = _current_attempts(self.attempts)
             ready = {key for key, step in self.steps.items() if (
-                step.required and key not in complete and attempted >= set(step.after)
+                step.required and previous.get(key, {}).get("status") != "complete"
+                and not self._blocked(step, previous, ())
             )}
             # A blind group must fit in one delegation. Treat a partly
             # completed group as unavailable for the restricted turn.
@@ -725,11 +738,30 @@ class _LeadRun:
             if self.coordination_ready and not groups:
                 # The compiled handoff controls blindness during restricted coordination.
                 blind = False
-            previous = dict(self.attempts)
+            previous = _current_attempts(self.attempts)
+        requested = set(ids)
+        attempts = {key: uuid4().hex for key in ids}
+        # A revision in this batch can invalidate an intermediate review that
+        # was not itself requested. Never dispatch a decision on that review.
+        pending = _current_attempts({
+            **previous, **{key: {"attempt_id": value, "status": "running"} for key, value in attempts.items()},
+        })
+        blocked = sorted({key for step in steps for key in self._blocked(step, pending, requested)})
+        if blocked:
+            raise ValueError(f"Delegate these prerequisites first or in the same non-blind batch: {', '.join(blocked)}")
+        if blind and not groups and any(step.after for step in steps):
+            raise ValueError("Omit blind for dependent steps so they receive their prerequisite answers")
         required = {
-            key for key, step in self.steps.items() if step.required and previous.get(key, {}).get("status") != "complete"
+            key for key, step in self.steps.items() if step.required and pending.get(key, {}).get("status") != "complete"
         }
-        if required and any(not step.required for step in steps):
+        upstream = set(required)
+        frontier = list(required)
+        while frontier:
+            for parent in self.steps[frontier.pop()].after:
+                if parent not in upstream:
+                    upstream.add(parent)
+                    frontier.append(parent)
+        if required and any(not step.required and step.step_id not in upstream for step in steps):
             raise ValueError("Complete the required steps before using the remaining budget on optional steps")
         evidence = self.capture.records()
         permitted = self.capture.blind_observations(evidence) if blind else evidence.keys()
@@ -738,19 +770,17 @@ class _LeadRun:
         shared = {key: evidence[key] for key in dict.fromkeys(evidence_ids)}
         # Preserve the batch's initial visibility. Only explicit dependencies
         # can replace an older answer with a result from this same batch.
-        requested = set(ids)
         order = TopologicalSorter({
             step.step_id: [key for key in step.after if key in requested] for step in steps
         })
         order.prepare()
-        attempts = {key: uuid4().hex for key in ids}
         remaining = len(required | requested) if required else sum(
             key in requested or previous.get(key, {}).get("status") != "complete" for key in self.steps
         )
         shares = self.account.reserve_steps(
             tuple(attempts.values()), remaining=remaining, factor=self.lead_config["step_share_factor"],
             minimum=min(self.lead_config["min_step_tokens"], self.account.report_tokens // 2),
-            report_on_shortfall=bool(required),
+            report_on_shortfall=bool(required) and requested <= required,
         )
         if not shares:
             action = "use the protected report reserve" if self.account.phase() == "report" else "continue with available work"
@@ -785,6 +815,8 @@ class _LeadRun:
     ) -> dict:
         details = {"step_id": step.step_id, "role_id": step.role_id, "attempt_id": attempt, "blind": blind,
                    "token_budget": step_tokens, "generation": generation, "blind_group": step.blind_group}
+        if step.after and not blind:
+            details["input_attempts"] = {key: previous.get(key, {}).get("attempt_id") for key in step.after}
         if not self.capture.register_attempt(attempt, step.blind_group, generation):
             return {**details, "status": "failed", "reason": "Desk evidence is sealed",
                     "answer_id": None, "evidence_ids": []}
@@ -836,7 +868,8 @@ class _LeadRun:
                 "exact field paths and values, then the principal uncertainty or reversal condition. "
                 "When earlier_steps are available, address the strongest counterargument and state "
                 "what you accept, dispute or cannot verify. Treat partial notes as incomplete. "
-                "Avoid repeating the assignment or checklist. "
+                "Lead with the requested result and reproducible arithmetic when relevant. Distinguish "
+                "a verified observation from a peer's inference. Avoid repeating the assignment or checklist. "
                 "Leave full report formatting, headings and final declarations to the lead. "
 
                 f"{_EVIDENCE_GUIDE} {_READ_GUIDE}"
@@ -885,9 +918,12 @@ class _LeadRun:
         markdown = None
         checked_count = proposed_count = derived_count = 0
         citations = []
-        missing = [key for key, step in self.steps.items() if step.required and (
-            key not in self.attempts or self.attempts[key]["status"] != "complete"
-        )]
+        current = _current_attempts(self.attempts)
+        missing = [key for key, step in self.steps.items()
+                   if step.required and current.get(key, {}).get("status") != "complete"]
+        no_contribution = bool(self.steps) and not any(row["status"] == "complete" for row in current.values())
+        if no_contribution and not missing and not reason:
+            reason = "No specialist completed a delegated step"
         if reason is None and any(
             self.attempts.get(key, {}).get("finish_reason") in PARTIAL_FINISH_REASONS for key in missing
         ):
@@ -923,11 +959,14 @@ class _LeadRun:
                 derived_count = 0
                 markdown = render_markdown(checked, labels=labels, chinese=chinese)
                 reason = f"{reason}. Evidence verification unavailable" if reason else "Evidence verification unavailable"
-            if missing:
+            gaps = missing
+            if no_contribution and not missing:
+                gaps = [labels["no_contribution"]]
+            if gaps:
                 markdown += f"\n\n## {labels['gaps']}\n\n" + "\n".join(
-                    f"- {_literal(' '.join(redact_text(key).split()))}" for key in missing
+                    f"- {_literal(' '.join(redact_text(key).split()))}" for key in gaps
                 )
-            status = "partial" if missing or truncated else "complete"
+            status = "partial" if missing or no_contribution or truncated else "complete"
             summary = next((line.strip() for line in markdown.splitlines()
                             if line.strip() and not line.lstrip().startswith(("#", ">"))), "")[:400]
         usage = self.account.usage()
@@ -1013,9 +1052,18 @@ class _DelegateTool(BaseTool):
         )
         selected = {key: records[key] for key in keys}
 
+        with self._run.lock:
+            current = _current_attempts(self._run.attempts)
+        refresh = [key for key, row in current.items() if row.get("needs_review")]
+        # Full input bindings belong in the journal. The lead needs the action, not opaque UUIDs.
+        results = [{key: value for key, value in row.items() if key != "input_attempts"} for row in results]
+
         def encode(reply_chars: int) -> str:
             catalog = evidence_catalog(selected, reply_chars=reply_chars)
-            return json.dumps({"status": "ok", "results": results, "evidence_catalog": catalog}, ensure_ascii=False)
+            payload = {"status": "ok", "results": results, "evidence_catalog": catalog}
+            if refresh:
+                payload["repeat_after_input_change"] = refresh
+            return json.dumps(payload, ensure_ascii=False)
 
         result = encode(self._run.lead_config["handoff_chars"])
         return result if len(result) <= TOOL_RESULT_LIMIT else encode(0)

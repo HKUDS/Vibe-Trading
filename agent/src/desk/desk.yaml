@@ -6,6 +6,7 @@ report_labels:
   unverified: {en: Unverified, zh-cn: 未核实}
   backtest_not_executed: {en: Backtest not executed, zh-cn: 回测未执行}
   gaps: {en: Gaps, zh-cn: 未完成项}
+  no_contribution: {en: No specialist completed a delegated step., zh-cn: 尚无研究员完成受托任务。}
 
 # Market OHLC units where the feed's quote currency is instrument metadata.
 market_price_units:
