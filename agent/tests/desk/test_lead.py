@@ -2326,8 +2326,10 @@ def test_debate_continuation_uses_one_ordered_batch_and_scoped_briefs(sandbox, m
             return _call("delegate", steps=["open"], blind=True)
         batch = json.loads(_tool_message(messages).splitlines()[-1])
         if len(seen) == 1:
+            assert {t["function"]["name"] for t in tools} == {"delegate", "read_evidence"}
             assert batch["next_batch"] == ["review", "chair"]
             return _call("delegate", steps=batch["next_batch"])
+        assert "get_stock_news" in {t["function"]["name"] for t in tools}
         assert "next_batch" not in batch
         return _answer("## Findings\n\nDecision after review.")
 
@@ -2335,3 +2337,31 @@ def test_debate_continuation_uses_one_ordered_batch_and_scoped_briefs(sandbox, m
     view = _await_finish(sandbox, lead.start_desk_run(book, as_of=None, budget=lead.RunBudget(actual_token_limit=400_000)))
     assert seen == [step.instruction for step in book.steps]
     assert "Decision after review" in view.report_markdown
+
+
+@pytest.mark.parametrize("ready,remaining,offer_tools", [(False, 500, True), (True, 501, True), (True, 500, False)])
+def test_lead_writes_before_unusable_tool_call_only_with_current_reviews(
+    sandbox, monkeypatch, ready, remaining, offer_tools,
+):
+    from src.desk import lead_budget
+
+    monkeypatch.setattr(lead_budget, "estimate_tokens", lambda _: 500)
+    observed = []
+
+    class Client(ScriptedWire):
+        def _reply(self, messages, *, tools=None, **kwargs):
+            observed.append(bool(tools))
+            return _answer("Research complete.")
+
+    account = RunAccounting(lead.RunBudget(), ceiling=100_000)
+    model = DeskModel(
+        ToolPolicy.from_config(lead.get_env_config()), lead.resolve_config(), account, "lead",
+        Allocation(tokens=remaining), 500, lead.NodeStop(Event(), 30), lambda _: None,
+        evidence_label=lambda _: None, input_calibration=_InputCalibration(0),
+        ready_to_write=lambda: ready, provider=Client,
+    )
+    model.stream_chat([{"role": "user", "content": "Research the issue."}],
+                      tools=[{"type": "function", "function": {"name": "delegate"}}])
+    assert observed == [offer_tools]
+    assert not model.used_report_reserve
+    assert account.spent("lead") == (20, 1)

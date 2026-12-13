@@ -481,6 +481,8 @@ class DeskModel:
         final_instructions: Lead report instructions for a text-only request, or None for a child.
         report_protocol: Caller requirements for the closing system message.
         step_tokens: Allocated child share, including the closing answer.
+        ready_to_write: Whether current specialist contributions cover required work.
+        follow_up_batch: Pending assignments after a successful independent opening.
         opening_group: Mandatory blind opening to dispatch before lead research.
         required_steps: Ready, incomplete steps that can use the lead's coordination reserve.
         input_reservation_margin: Fractional input buffer for provider token-count variance.
@@ -498,6 +500,8 @@ class DeskModel:
         report_protocol: str = "", step_tokens: int | None = None,
         required_steps: Callable[[], tuple[str, ...]] | None = None,
         opening_group: tuple[str, ...] = (),
+        follow_up_batch: Callable[[], tuple[str, ...]] | None = None,
+        ready_to_write: Callable[[], bool] | None = None,
         input_reservation_margin: float = 0,
         provider: Callable[..., ChatLLM] = ChatLLM,
     ) -> None:
@@ -523,6 +527,8 @@ class DeskModel:
         self._step_tokens = step_tokens
         self._required_steps = required_steps
         self._opening_group = opening_group
+        self._follow_up_batch = follow_up_batch
+        self._ready_to_write = ready_to_write
         self._input_reservation_margin = input_reservation_margin
         self._input_calibration = input_calibration
         self._coordination_attempts: set[tuple[str, ...]] = set()
@@ -607,6 +613,17 @@ class DeskModel:
                     f"and all of these steps: {', '.join(self._opening_group)}. Each side collects its own "
                     "evidence. After the opening, use the returned sources to check only missing facts.</system>"
                 )}]
+        elif turn and self._opening_group and not exhausted and not report_only and self._follow_up_batch:
+            # Give the reviewers their turn before the lead broadens the search.
+            # Reading the opening sources remains available for selecting what to share.
+            batch = self._follow_up_batch()
+            if batch and any(t["function"]["name"] == "delegate" for t in tools or []):
+                tools = [t for t in tools if t["function"]["name"] in {"delegate", "read_evidence"}]
+                messages = [*messages, {"role": "user", "content": (
+                    "<system>Both sides have finished. Delegate the remaining required steps together now: "
+                    f"{', '.join(batch)}. Omit blind. Share the relevant original evidence IDs. "
+                    "The scheduler waits for each prerequisite. Check remaining gaps after review.</system>"
+                )}]
         if turn and exhausted and not report_only and self._required_steps is not None:
             ready = self._required_steps()
             if ready and ready not in self._coordination_attempts:
@@ -623,7 +640,19 @@ class DeskModel:
                         "to non-blind steps by the runtime.</system>"
                     )}]
         final = turn and (exhausted or report_only or close_step) and not coordinate
-        if not final and not coordinate and turn and (
+        # If the input alone is likely to use up the lead allowance, the
+        # next tool call would be refused by tools_blocked after settlement.
+        # Write on the ordinary research turn while it still fits. Admission
+        # and the protected fallback below remain unchanged.
+        if (turn and not final and not coordinate and tools and self._ready_to_write
+                and self._budget.tokens is not None and self._ready_to_write()
+                and self._account.spent(self._owner)[0] + self._estimate(messages, tools)[1] >= self._budget.tokens):
+            tools = None
+            messages = [*messages, {"role": "user", "content": (
+                "<system>Required reviews are in. No further tool use fits the estimated research budget. "
+                "Write the complete final report now from the available evidence and identify any gaps.</system>"
+            )}]
+        elif not final and not coordinate and turn and (
             warning or (self._owner == "lead" and self._account.spent()[0] * 5 >= self._account.research_tokens * 4)
         ):
             messages = [*messages, {

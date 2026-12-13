@@ -98,9 +98,14 @@ def _specialist_objective(playbook: Playbook) -> str:
     # The lead retains the complete protocol. Never edit the actual user
     # objective following it, or a short phrase that might occur in prose.
     brief = protocol + "\n"
-    for step in playbook.steps:
-        if "\n\n" in step.instruction:
-            brief = brief.replace(step.instruction + "\n", f"[{step.step_id} assignment]\n")
+    embedded = [
+        step for step in playbook.steps
+        if "\n\n" in step.instruction and step.instruction + "\n" in brief
+    ]
+    if len(embedded) < 2:
+        return playbook.goal
+    for step in embedded:
+        brief = brief.replace(step.instruction + "\n", f"[{step.step_id} assignment]\n")
     return brief[:-1] + playbook.goal[len(protocol):]
 
 
@@ -664,6 +669,8 @@ class _LeadRun:
             ) if is_lead else None,
             report_protocol=self.playbook.final_report_instruction if is_lead else "",
             opening_group=self._opening_group() if is_lead else (),
+            follow_up_batch=self._follow_up_batch if is_lead else None,
+            ready_to_write=self._ready_to_write if is_lead else None,
             step_tokens=step_tokens, required_steps=self._coordination_steps if is_lead else None,
             input_reservation_margin=model_budget.get("input_reservation_margin", 0),
             input_calibration=self.input_calibration,
@@ -731,6 +738,29 @@ class _LeadRun:
                 or previous.get(key, {}).get("status") == "running"
             )
         }
+
+    def _ready_to_write(self) -> bool:
+        """Check the latest input versions before recommending synthesis."""
+        with self.lock:
+            current = _current_attempts(self.attempts)
+        completed = {key for key, row in current.items() if row["status"] == "complete"}
+        return bool(completed) and all(not step.required or key in completed for key, step in self.steps.items())
+
+    def _follow_up_batch(self) -> tuple[str, ...]:
+        """Suggest only untouched mandatory work after a successful blind opening."""
+        opening = self._opening_group()
+        if not opening:
+            return ()
+        with self.lock:
+            current = _current_attempts(self.attempts)
+        if set(current) != set(opening) or any(row["status"] != "complete" for row in current.values()):
+            return ()
+        batch = tuple(key for key, step in self.steps.items() if step.required and key not in current)
+        for key in batch:
+            step = self.steps[key]
+            if step.blind_group or self._blocked(step, current, batch):
+                return ()
+        return batch
 
     def _coordination_steps(self) -> tuple[str, ...]:
         with self.lock:
@@ -899,6 +929,11 @@ class _LeadRun:
                 "shared_evidence": catalog,
                 **({"earlier_steps": earlier} if earlier else {}),
                 **({"earlier_step_gaps": gaps} if gaps else {}),
+                "deliverable": (
+                    f"Send only a handoff to the next analyst. Aim for at most {self.lead_config['handoff_chars']} "
+                    "characters including references. The lead alone writes report sections and declarations. "
+                    "Use the requested window. Stop at a documented gap if broader research cannot resolve it."
+                ),
             }
             system = (
                 f"You are {card.name_en}. Write a concise self-contained answer in {self.playbook.language}. "
@@ -1100,16 +1135,7 @@ class _DelegateTool(BaseTool):
         with self._run.lock:
             current = _current_attempts(self._run.attempts)
         refresh = [key for key, row in current.items() if row.get("needs_review")]
-        # Only propose a single continuation for a completed blind opening.
-        # The normal delegate path still checks permissions, budget and ordering.
-        continuation = []
-        if blind and not refresh and set(ids) == set(self._run._opening_group()) and all(
-            current.get(key, {}).get("status") == "complete" for key in ids
-        ):
-            remaining = [step for key, step in self._run.steps.items() if step.required and key not in current]
-            batch = [step.step_id for step in remaining]
-            if all(not step.blind_group and not self._run._blocked(step, current, batch) for step in remaining):
-                continuation = batch
+        continuation = self._run._follow_up_batch() if blind else ()
         # Full input bindings belong in the journal. The lead needs the action, not opaque UUIDs.
         results = [{key: value for key, value in row.items() if key != "input_attempts"} for row in results]
 

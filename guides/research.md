@@ -302,6 +302,13 @@ A review waits for its required inputs. If a specialist fails or returns
 a partial answer, the reviewer receives the gap and the report still lists
 any incomplete required work.
 
+For the investment committee, the bull and bear research independently.
+After both openings succeed, the lead can inspect their evidence and send
+both rebuttals, the independent review and the chair decision in one batch.
+The two rebuttals can run together. The reviewer waits for both, then the
+chair weighs the objections. The lead writes the report and distinguishes
+a reason to review the decision from evidence that would reverse it.
+
 Desk tracks which versions each reviewer received. A revised input or a
 newly supplied optional input puts affected reviews and downstream decisions
 back on the unfinished list. Independent conclusions remain valid. A team
@@ -312,6 +319,10 @@ A reviewer can read both sides of a long debate in one request. Desk returns a
 first page for each side and a separate continuation offset for each unfinished
 answer. Numeric observations stay intact. A role must still have access to every
 requested source.
+
+When all required work is current and the next input alone is likely to
+exhaust the lead's research allowance, the lead writes from available
+evidence and names remaining gaps. The usual admission checks still apply.
 
 The lead and its children share one token limit. Set
 `VIBE_TRADING_DESK_LIVE_TOKEN_LIMIT` to a positive integer to lower the default
