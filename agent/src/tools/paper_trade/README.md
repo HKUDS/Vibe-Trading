@@ -366,7 +366,7 @@ and cross-market phases in #1938 remain follow-up work.
 
 ## Personal strategies
 
-Open `/paper-trading?personal` or use `GET` and `POST /api/personal-strategies`.
+Open `/paper-trading?personal` to inspect learned versions and review windows. Give the agent the full file in chat, or use `GET` and `POST /api/personal-strategies`.
 Use a single account and market. Upload a complete CSV with
 `datetime,symbol,side,qty,price,fee` (include zero fees explicitly), opening
 cash in the market currency and a completed session through which all activity
