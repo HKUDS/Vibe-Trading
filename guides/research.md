@@ -292,11 +292,18 @@ Use the returned revision when saving edits. For a native debate set
 `playbook.pair_rounds` using the first seat ID as the key. Saved workflows
 use the same role permissions and run budgets as templates.
 
-For a two-session comparison, Desk can link entries in a `figures` block to
-the original closing prices and recompute signed returns and differences in
-percentage points. The observations must contain complete daily pairs with
-source, currency and adjustment. Incomplete pages and conflicting observations
-remain unverified. A verified entry does not certify the surrounding prose.
+For a two-session comparison, Desk checks the two daily closes, recomputes
+signed returns and subtracts unrounded returns to get percentage-point
+differences. The instruments must share the dates, session basis, currency
+and adjustment. A first page with more history can support the comparison
+only if it contains both consecutive calendar days through the requested
+end date for each instrument. Conflicting observations remain unverified.
+
+In reports with a `figures` block, repeat a verified measurement as
+`[+1.2300%](#daily_return)` using the entry's ID, signed value, unit and
+precision. A price can also cite its original field directly. A general
+citation to a table cannot verify which asset or session a price describes.
+A verified measurement does not certify the surrounding argument.
 
 ```bash
 # Run your saved workflow after adding roles

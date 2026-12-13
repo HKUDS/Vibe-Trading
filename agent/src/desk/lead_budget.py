@@ -693,7 +693,7 @@ class DeskModel:
                 "Keep a single compact calculation per metric. Use named operands in formulas, no "
                 "extra intermediate numbers. With a figures register, link each repeated measure "
                 "as [signed value with unit](#metric_id) using its exact declared ID and precision. "
-                "Avoid repeating numbers elsewhere. Respect requested sections and their minimum length."
+                "Omit incidental numbers. Copy required headings verbatim on their own lines. Respect minimum lengths."
             )}]
         # If the input alone is likely to use up the lead allowance, the
         # next tool call would be refused by tools_blocked after settlement.

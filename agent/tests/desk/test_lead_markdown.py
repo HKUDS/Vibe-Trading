@@ -714,3 +714,109 @@ def test_ambiguous_metric_link_is_not_verified_even_if_one_declaration_matches()
     result = _registered_metric("[5.00%](#gain)", extra="100 USD | observed | NVDA.US prior_close | gain\n")
     assert not result.paragraphs[-1].figures[0].operands
     assert result.unverified_count > 0
+
+
+@pytest.mark.parametrize("source,symbol,time,unit,basis", [
+    ("okx", "SOL-USDT", "16:00:00", "USDT", "UTC+08:00"),
+    ("sina", "XLE.US", "00:00:00", "USD", "exchange date"),
+])
+def test_market_reader_daily_timestamps_use_the_known_session_and_require_closed_bars(
+    source, symbol, time, unit, basis,
+):
+    from src.desk.close_evidence import close_pairs, comparison_note
+
+    meta = {"source": source, "detected_source": source, "currency_conversion": "none", "adjustment": "na"}
+    if source == "sina":
+        meta.update(quote_currency="USD", adjustment="raw")
+    data = {
+        symbol: [{"trade_date": f"2026-10-0{day}T{time}", "close": price} for day, price in [(4, 100), (5, 105)]],
+        "_provenance": {symbol: meta},
+    }
+    captured = {"E1": ("1D", data)}
+    cutoff = _WHEN.replace(hour=16)
+    ready = close_pairs(captured, {"E1": {()}}, cutoffs={"E1": cutoff})
+    assert basis in comparison_note(ready, 500)
+    assert ready[symbol].dates[-1].isoformat() == ("2026-10-06" if source == "okx" else "2026-10-05")
+    assert not close_pairs(captured, {"E1": {()}}, cutoffs={"E1": cutoff.replace(day=5)})
+    assert not close_pairs(captured, {"E1": {()}})
+    assert not close_pairs(captured, {"E1": {()}}, cutoffs={"E1": cutoff.replace(tzinfo=None)})
+    text = f"```figures\n105 {unit} | observed | value of {symbol}.close | closing\n```"
+    row = _row("E1", data, subject=symbol, retrieved_at=cutoff, currency=unit)
+    assert verify_markdown(text, {"E1": row}, presented={"E1": {()}}, market_intervals={"E1": "1D"}).unverified_count == 0
+    if source == "okx":
+        meta["quote_currency"] = "USD"
+        assert not close_pairs(captured, {"E1": {()}}, cutoffs={"E1": cutoff})
+        meta.pop("quote_currency")
+    data[symbol][-1]["trade_date"] = "2026-10-05T01:00:00"
+    assert not close_pairs(captured, {"E1": {()}}, cutoffs={"E1": cutoff})
+
+
+def test_daily_difference_cannot_mix_exchange_and_utc_windows_or_adjustments():
+    from dataclasses import replace
+
+    from src.desk.close_evidence import close_pairs, declared_close
+    from src.desk.figures import _displayed_figures
+
+    row = "```figures\n0.0000pp | derived | relative_return of A.close, A.prior_close, B.close, B.prior_close | diff\n```"
+    figure = next(_displayed_figures(row))
+    pair = close_pairs({"E1": ("1D", _recent_page())}, {"E1": {()}})["NVDA.US"]
+    for field, value in (("session", "UTC+08:00"), ("adjustment", "split")):
+        assert not declared_close(row, figure, {
+            "A": replace(pair, symbol="A"), "B": replace(pair, symbol="B", **{field: value}),
+        })
+
+
+def test_a_wrong_named_price_cannot_borrow_a_matching_field_from_the_same_observation():
+    result = _registered_metric("Prior close [100 USD](#price) [E1].")
+    check, = result.paragraphs[-1].figures
+    assert check.role == "unverified"
+    assert check.reference is None
+    assert not check.operands
+    assert not result.paragraphs[-1].citations
+
+
+def test_verified_metric_links_publish_real_evidence_ids_for_the_desk_reader():
+    result = _registered_metric("📈 [+5.00%](#gain)")
+    citations = []
+    text = render_markdown(result, labels=_LABELS, chinese=False, citations=citations)
+    assert result.paragraphs[-1].citations == ("E1",)
+    ids = [r for r in citations if r["kind"] == "citation"]
+    assert len(ids) == 2
+    for row in ids:
+        assert text.encode("utf-16-le")[row["start"] * 2:row["end"] * 2].decode("utf-16-le") == "[E1]"
+
+
+def test_whole_table_citation_cannot_reassign_a_registered_market_value():
+    checked = _registered_metric("Current 100 USD [E1].")
+    assert checked.paragraphs[-1].figures[0].role == "unverified"
+    explicit = _registered_metric('Prior 100 USD {E1:["NVDA.US"][0].close}.')
+    assert explicit.paragraphs[-1].figures[0].role == "verified"
+
+
+def test_unlinked_arithmetic_cannot_borrow_the_prior_price_marker_in_a_registered_report():
+    result = _registered_metric(
+        'Today 105 USD {E1:["NVDA.US"][1].close} versus 100 USD {E1:["NVDA.US"][0].close}, '
+        'a change of (100.00 − 100.00) / 100.00.'
+    )
+    checks = result.paragraphs[-1].figures
+    assert [f.role for f in checks[:2]] == ["verified", "verified"]
+    assert len(checks) > 2
+    assert all(f.role == "unverified" for f in checks[2:])
+
+
+def test_writer_subtracts_before_rounding_and_only_indexes_compatible_displayed_pairs():
+    from dataclasses import replace
+    from decimal import Decimal
+
+    from src.desk.close_evidence import close_pairs, comparison_note
+
+    pair = close_pairs({"E1": ("1D", _recent_page())}, {"E1": {()}})["NVDA.US"]
+    left = replace(pair, symbol="A", prices=(Decimal("100"), Decimal("100.00014")))
+    right = replace(pair, symbol="B", prices=(Decimal("100"), Decimal("100.00006")))
+    pairs = {"A": left, "B": right}
+    note = comparison_note(pairs, 1000)
+    assert note.count("Change +0.0001%.") == 2
+    assert "A minus B: +0.0001pp." in note
+    assert "minus" not in comparison_note(pairs, len(note) - 1)
+    assert comparison_note(pairs, len(note)) == note
+    assert "minus" not in comparison_note({"A": left, "B": replace(right, session="UTC")}, 1000)

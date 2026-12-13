@@ -550,6 +550,7 @@ def _paragraph(
     links_by_ref = {}
     figure_links = []
     units_with_figures = set()
+    verified_ids = {}
     scopes = []
     for local_refs in refs_by_unit:
         cited_ids = []
@@ -601,14 +602,19 @@ def _paragraph(
                 missing.add(marker[1])
         is_backtest = figure.start in backtest
         sourced = bool(refs_by_unit[unit_index]) or marker is not None
-        proof = ()
-        if not is_backtest and marker is None and figure.start not in declared:
-            if markdown.startswith("```figures\n"):
-                if not inline:
-                    proof = declared_close(markdown, figure, pairs)
-            else:
-                proof = linked_close(markdown, figure, register)
+        proof = None if is_backtest else linked_close(markdown, figure, register)
+        if proof is not None:
+            # A named claim cannot fall through to an unrelated value from a
+            # citation elsewhere in the sentence, or become a proposal.
+            units_with_figures.add(unit_index)
+            if not proof or marker is not None or figure.start in declared:
+                figures.append(FigureCheck(markdown[figure.start:figure.end], start=figure.start))
+                continue
+        elif not is_backtest and not inline and figure.start not in declared:
+            proof = declared_close(markdown, figure, pairs)
         if proof:
+            for reference in proof:
+                verified_ids[reference.split(":", 1)[0]] = None
             record_figure(figure, unit_index, proof)
             observed = len(proof) == 1
             figures.append(FigureCheck(
@@ -620,6 +626,13 @@ def _paragraph(
                 or _measurement(masked, figure, price_ranges, candidates)):
             continue
         units_with_figures.add(unit_index)
+        if register and not marker and not is_backtest:
+            # A registered price needs its own field marker or metric link.
+            # A nearby price may refer to a different asset or session.
+            candidates = {
+                key: record for key, record in candidates.items()
+                if record.source != "get_market_data"
+            }
         try:
             matches = _bindings(
                 unit_masked, local_figure, candidates, field_ref, metric=backtest.get(figure.start),
@@ -693,7 +706,6 @@ def _paragraph(
         elif proposed:
             figures[index] = replace(figures[index], role="proposed")
 
-    verified_ids = {}
     position = 0
     parts = []
     link_spans = []

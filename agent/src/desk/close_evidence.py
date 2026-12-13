@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, DecimalException
+from itertools import combinations
 
 from .figures import _REPORT_NUMBER, _figure, _matches_display, _unit
 
@@ -145,6 +146,11 @@ def close_pairs(inputs, presented, *, cutoffs=None) -> dict[str, ClosePair]:
     return {symbol: pair for symbol, pair in pairs.items() if symbol not in conflicts}
 
 
+def _comparable(left: ClosePair, right: ClosePair) -> bool:
+    return (left.symbol != right.symbol and left.dates == right.dates and left.currency == right.currency
+            and left.adjustment == right.adjustment and left.session == right.session)
+
+
 def comparison_note(pairs: dict[str, ClosePair], limit: int) -> str:
     """Build a bounded source index for a writer, keeping each pair intact.
 
@@ -156,13 +162,27 @@ def comparison_note(pairs: dict[str, ClosePair], limit: int) -> str:
         Dated operands and computed changes, or no note when no pair fits.
     """
     lines = []
+    included = []
+    remaining = limit
     for pair in pairs.values():
         bars = " → ".join(f"{day} {price} {pair.currency} {{{ref}}}" for day, price, ref in
                            zip(pair.dates, pair.prices, pair.refs, strict=True))
         basis = f", {pair.session}" if pair.session else ""
         line = f"{pair.symbol} ({pair.source}, {pair.adjustment}{basis}): {bars}. Change {pair.change:+.4f}%."
-        if len(line) + sum(len(s) + 1 for s in lines) <= limit:
+        if len(line) <= remaining:
             lines.append(line)
+            included.append(pair)
+            remaining -= len(line) + 1
+    # Only show differences for displayed, compatible pairs. Subtract before
+    # rounding so the writer need not reconstruct the spread from rounded rates.
+    for left, right in combinations(included, 2):
+        if not _comparable(left, right):
+            continue
+        line = f"{left.symbol} minus {right.symbol}: {left.change - right.change:+.4f}pp."
+        if len(line) > remaining:
+            break
+        lines.append(line)
+        remaining -= len(line) + 1
     return "\n".join(lines)
 
 
@@ -215,8 +235,7 @@ def _declaration(suffix, figure, pairs):
         expected = selected[0].change
     elif operation == "relative_return" and len(selected) == 2 and figure.unit == "pp":
         left, right = selected
-        if (left.symbol == right.symbol or left.dates != right.dates or left.currency != right.currency
-                or left.adjustment != right.adjustment or left.session != right.session):
+        if not _comparable(left, right):
             return ()
         expected = left.change - right.change
     else:
@@ -269,12 +288,15 @@ def linked_close(block, figure, register):
         register: Unique verified declarations for the report.
 
     Returns:
-        Original fields for an exact signed value and unit, otherwise no fields.
+        Original fields for an exact signed value and unit. None means no
+        metric link. An empty tuple is an explicit but invalid claim.
     """
     if not register or not figure.start or block[figure.start - 1] != "[":
-        return ()
+        return None
     link = _METRIC_LINK.match(block, figure.end)
-    if not link or not (entry := register.get(link[1])):
+    if not link:
+        return None
+    if not (entry := register.get(link[1])):
         return ()
     other, refs = entry
     if (figure.number, figure.unit, figure.tolerance) != (other.number, other.unit, other.tolerance):
