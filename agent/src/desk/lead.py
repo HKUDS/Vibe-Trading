@@ -1011,6 +1011,9 @@ class _LeadRun:
 
 
 class _DelegateTool(BaseTool):
+    # Identical arguments can refer to a revised upstream answer. Each dispatch
+    # still passes dependency validation and reserves a fresh share of the run.
+    repeatable = True
     description = (
         "Run playbook steps in dependency order with independent steps in parallel. Return statuses and evidence IDs."
     )

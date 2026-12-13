@@ -784,12 +784,14 @@ def test_revision_invalidates_only_dependent_conclusions_across_batches(sandbox,
 
     book = _playbook(_step("analyst"), _step("other"), _step("review", after=("analyst",)),
                      _step("chair", after=("review",)))
-    batches = [["analyst", "review", "chair", "other"], ["analyst"], ["chair"]]
+    # The second analysis and the refreshed reviews deliberately repeat the
+    # same tool arguments. The prerequisite versions differ between calls.
+    batches = [["other"], ["analyst"], ["review"], ["chair"], ["analyst"], ["chair"]]
     if refresh:
-        batches.append(["chair", "review"])
+        batches.extend([["review"], ["chair"]])
     view, feedback, inputs = _run_batches(monkeypatch, sandbox, book, batches)
-    assert set(feedback[1]["repeat_after_input_change"]) == {"review", "chair"}
-    assert "review" in feedback[2]["error"]
+    assert set(feedback[4]["repeat_after_input_change"]) == {"review", "chair"}
+    assert "review" in feedback[5]["error"]
     assert sum(name == "Assignment: chair" for name, _ in inputs) == 1 + refresh
     assert sum(name == "Assignment: other" for name, _ in inputs) == 1
     assert view.status == ("complete" if refresh else "partial")
