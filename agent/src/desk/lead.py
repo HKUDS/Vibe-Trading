@@ -83,6 +83,14 @@ _READ_GUIDE = (
 )
 
 
+_DEBATE_SCOPE = (
+    "Separate evidence about the asset from limits on a researcher's access. "
+    "A refused lookup, incomplete page or missing permission only describes that attempt. "
+    "Never infer that the source lacks the data. Omit unrequested benchmarks and hypothetical "
+    "comparisons. For a requested comparison, identify the exact input you could not verify. "
+    "Use only requested measurements when the question limits them. Support each side with "
+    "dated observations and keep other scenarios qualitative. "
+)
 _SCOPE_GUIDE = (
     "Anchor research to the requested assets, dates and decision. Apply role methods within that scope. "
     "Do not add instruments, longer windows or forecasts just to satisfy a generic checklist. "
@@ -587,6 +595,7 @@ class _LeadRun:
         if not any(step.after for step in self.steps.values()):
             return ""
         return (
+            f"{_DEBATE_SCOPE if self._opening_group() else ''}"
             "Compare opposing views against the original evidence. If there is disagreement, explain "
             "which objection changes the decision, what remains unresolved and what would reverse it. "
             "Do not count repeated citations of the same observation as independent confirmation. "
@@ -933,6 +942,7 @@ class _LeadRun:
                     f"Send only a handoff to the next analyst. Aim for at most {self.lead_config['handoff_chars']} "
                     "characters including references. The lead alone writes report sections and declarations. "
                     "Use the requested window. Stop at a documented gap if broader research cannot resolve it."
+                    + (" " + _DEBATE_SCOPE if self._opening_group() else "")
                 ),
             }
             system = (
@@ -1136,6 +1146,7 @@ class _DelegateTool(BaseTool):
             current = _current_attempts(self._run.attempts)
         refresh = [key for key, row in current.items() if row.get("needs_review")]
         continuation = self._run._follow_up_batch() if blind else ()
+        debate_complete = self._run._opening_group() and self._run._ready_to_write()
         # Full input bindings belong in the journal. The lead needs the action, not opaque UUIDs.
         results = [{key: value for key, value in row.items() if key != "input_attempts"} for row in results]
 
@@ -1144,6 +1155,12 @@ class _DelegateTool(BaseTool):
             payload = {"status": "ok", "results": results, "evidence_catalog": catalog}
             if continuation:
                 payload["next_batch"] = continuation
+            elif debate_complete:
+                payload["report_guidance"] = (
+                    "Review is complete. Reconcile the two strongest opposing claims in the user's scope. "
+                    "Cite the underlying source, date and unit beside each material claim. "
+                    "Do not repeat checklist diagnostics in each section. " + _DEBATE_SCOPE
+                )
             if refresh:
                 payload["repeat_after_input_change"] = refresh
             return json.dumps(payload, ensure_ascii=False)

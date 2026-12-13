@@ -2327,10 +2327,12 @@ def test_debate_continuation_uses_one_ordered_batch_and_scoped_briefs(sandbox, m
         batch = json.loads(_tool_message(messages).splitlines()[-1])
         if len(seen) == 1:
             assert {t["function"]["name"] for t in tools} == {"delegate", "read_evidence"}
+            assert "report_guidance" not in batch
             assert batch["next_batch"] == ["review", "chair"]
             return _call("delegate", steps=batch["next_batch"])
         assert "get_stock_news" in {t["function"]["name"] for t in tools}
         assert "next_batch" not in batch
+        assert "Never infer that the source lacks the data" in batch["report_guidance"]
         return _answer("## Findings\n\nDecision after review.")
 
     _provider(monkeypatch, script)
