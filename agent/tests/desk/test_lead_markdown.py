@@ -646,3 +646,71 @@ def test_figure_register_never_borrows_a_different_close(case):
         market_intervals={k: "1H" if case == "hour" else "1D" for k in records},
     )
     assert output.unverified_count == 1
+
+
+def _recent_page():
+    return {
+        "NVDA.US": [{"trade_date": "2026-10-05", "close": "100"}, {"trade_date": "2026-10-06", "close": "105"}],
+        "_query": {"interval": "1D", "symbols": ["NVDA.US"]},
+        "_coverage": {"NVDA.US": {"start_date": "2026-10-02", "end_date": "2026-10-06"}},
+        "_paging": {"complete": False, "offset": 0, "returned": 2, "next_offset": 2, "total": 3},
+        "_provenance": {"NVDA.US": {"quote_currency": "USD", "source": "fixture", "adjustment": "raw"}},
+    }
+
+
+def _registered_metric(text, data=None, extra=""):
+    report = (
+        "```figures\n"
+        "5.00% | derived | return of NVDA.US.close, NVDA.US.prior_close | gain\n"
+        "105 USD | observed | value of NVDA.US.close | price\n"
+        f"{extra}```\n\n{text}"
+    )
+    return verify_markdown(report, {"E1": _row("E1", data or _recent_page())},
+                           presented={"E1": {()}}, market_intervals={"E1": "1D"})
+
+
+def test_complete_adjacent_closes_can_support_explicit_links_before_older_history():
+    result = _registered_metric("Closed at [105 USD](#price), up [+5.00%](#gain).")
+    assert result.unverified_count == 0
+    price, change = result.paragraphs[-1].figures
+    assert price.reference == 'E1:["NVDA.US"][1].close'
+    assert change.operands == (price.reference, 'E1:["NVDA.US"][0].close')
+    assert change.role == "derived-verified"
+
+
+@pytest.mark.parametrize("section,key,value", [
+    ("_query", "interval", "1H"), ("_query", "symbols", ["FAKE.US"]),
+    ("_paging", "returned", 1), ("_paging", "offset", 2), ("_paging", "total", 2),
+    ("_paging", "next_offset", 4), ("_paging", "complete", True),
+    ("_coverage", "NVDA.US", {"start_date": "2026-10-06", "end_date": "2026-10-06"}),
+    ("_coverage", "NVDA.US", {"start_date": "2026-10-01", "end_date": "2026-10-07"}),
+    ("_coverage", "NVDA.US", {}),
+])
+def test_partial_history_needs_consistent_last_page_dates_and_metadata(section, key, value):
+    data = _recent_page()
+    data[section][key] = value
+    result = _registered_metric("[5.00%](#gain)", data)
+    assert not result.paragraphs[-1].figures[0].operands
+    assert result.unverified_count > 0
+
+
+def test_partial_history_cannot_bridge_missing_session():
+    data = _recent_page()
+    data["NVDA.US"][0]["trade_date"] = "2026-10-04"
+    assert _registered_metric("[5.00%](#gain)", data).unverified_count > 0
+
+
+@pytest.mark.parametrize("text", [
+    "5.00%", "[5.00%](#price)", "[5.00%](#unknown)", "[5.00pp](#gain)", "[-5.00%](#gain)",
+    "[5.01%](#gain)", "[5.0%](#gain)", "[5.00%](https://example.com/#gain)",
+])
+def test_repeated_numbers_require_the_exact_declared_metric(text):
+    result = _registered_metric(text)
+    assert not result.paragraphs[-1].figures[0].operands
+    assert result.unverified_count > 0
+
+
+def test_ambiguous_metric_link_is_not_verified_even_if_one_declaration_matches():
+    result = _registered_metric("[5.00%](#gain)", extra="100 USD | observed | NVDA.US prior_close | gain\n")
+    assert not result.paragraphs[-1].figures[0].operands
+    assert result.unverified_count > 0

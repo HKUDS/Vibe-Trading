@@ -2399,3 +2399,26 @@ def test_optional_notes_surface_the_required_synthesis_only_when_ready(sandbox, 
     view = _await_finish(sandbox, lead.start_desk_run(book, as_of=None, budget=lead.RunBudget(actual_token_limit=400_000)))
     assert "Decided." in view.report_markdown
     assert done == ["left", "right", "decision"]
+
+
+def test_small_lead_budget_prioritizes_the_authored_join_then_restores_research(sandbox, monkeypatch):
+    book = _playbook(_step("market", required=False), _step("flow", required=False),
+                     _step("decision", after=("market", "flow")))
+    received = []
+
+    def script(messages, tools):
+        if not messages[0]["content"].startswith("You are the lead"):
+            received.append(json.loads(messages[-1]["content"])["assignment"])
+            return _answer("One independent observation.")
+        offers = {tool["function"]["name"] for tool in tools or []}
+        if len(received) < 2:
+            assert offers == {"delegate"}
+            assert "Delegate required step decision" in messages[-1]["content"]
+            return _call("delegate", steps=["market" if not received else "decision"])
+        assert "get_stock_news" in offers
+        return _answer("Decision with one relevant input.")
+
+    _provider(monkeypatch, script)
+    view = _await_finish(sandbox, lead.start_desk_run(book, as_of=None, budget=lead.RunBudget(actual_token_limit=200_000)))
+    assert view.status == "complete"
+    assert received == ["Assignment: market", "Assignment: decision"]

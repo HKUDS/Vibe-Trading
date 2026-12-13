@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, DecimalException
 
 from .figures import _REPORT_NUMBER, _figure, _matches_display, _unit
@@ -25,6 +25,7 @@ class ClosePair:
     source: str
     adjustment: str
     refs: tuple[str, str]
+    session: str = ""
 
     @property
     def change(self) -> Decimal:
@@ -35,7 +36,7 @@ class ClosePair:
 def _daily_page(data, paging):
     if paging is None:
         return True
-    if not isinstance(paging, Mapping) or paging.get("offset", 0) != 0:
+    if not isinstance(paging, Mapping) or type(paging.get("offset")) is not int or paging["offset"] != 0:
         return False
     if paging.get("complete") is True:
         return paging.get("next_offset") is None
@@ -56,12 +57,35 @@ def _daily_page(data, paging):
             and returned == following == 2 * len(symbols) < total and isinstance(data.get("_coverage"), Mapping))
 
 
-def close_pairs(inputs, presented) -> dict[str, ClosePair]:
+def _sessions(rows, source, cutoff):
+    labels = tuple(row["trade_date"] for row in rows)
+    if all(isinstance(label, str) and len(label) == 10 for label in labels):
+        return tuple(map(date.fromisoformat, labels)), ""
+    # MarketDataTool serializes daily indices as timestamps. Only recognize
+    # the conventions of the readers we can identify, never strip an offset.
+    if not cutoff or cutoff.tzinfo is None or source not in {"sina", "okx"}:
+        return None
+    suffix = "T16:00:00" if source == "okx" else "T00:00:00"
+    if not all(isinstance(s, str) and len(s) == 19 and s.endswith(suffix) for s in labels):
+        return None
+    first, last = (datetime.fromisoformat(s).replace(tzinfo=timezone.utc) for s in labels)
+    if last + timedelta(days=1) > cutoff:
+        return None
+    if source == "okx":
+        # The loader stores UTC instants without tzinfo. The session label
+        # is the exchange day at the opening instant, not a UTC calendar bar.
+        zone = timezone(timedelta(hours=8))
+        return (first.astimezone(zone).date(), last.astimezone(zone).date()), "UTC+08:00"
+    return (first.date(), last.date()), "exchange date"
+
+
+def close_pairs(inputs, presented, *, cutoffs=None) -> dict[str, ClosePair]:
     """Resolve complete daily pairs without guessing dates or mixing sources.
 
     Args:
         inputs: Market observations with intervals recorded by EvidenceCapture.
         presented: Paths delivered to agents in their current contexts.
+        cutoffs: Availability limits for timestamped market responses by ID.
 
     Returns:
         Unambiguous pairs keyed by instrument. An incomplete history can only
@@ -86,11 +110,19 @@ def close_pairs(inputs, presented) -> dict[str, ClosePair]:
                 continue
             currency = meta.get("quote_currency")
             source = meta.get("detected_source") or meta.get("source")
+            if source == "okx" and re.fullmatch(r"[A-Z0-9]+-USDT", symbol):
+                if currency not in (None, "USDT") or meta.get("currency_conversion", "none") != "none":
+                    continue
+                if currency is None and meta.get("source") == source and meta.get("currency_conversion") == "none":
+                    currency = "USDT"
             adjustment = meta.get("adjustment")
             if not all(isinstance(s, str) and re.fullmatch(r"[\w.-]+", s) for s in (currency, source, adjustment)):
                 continue
             try:
-                first, second = (date.fromisoformat(r["trade_date"]) for r in rows)
+                sessions = _sessions(rows, source, (cutoffs or {}).get(key))
+                if not sessions:
+                    continue
+                (first, second), session = sessions
                 if paging is not None and not paging["complete"]:
                     window = data["_coverage"][symbol]
                     if (not isinstance(window, Mapping) or (second - first).days != 1
@@ -101,13 +133,13 @@ def close_pairs(inputs, presented) -> dict[str, ClosePair]:
                 if first >= second or any(not p.is_finite() or p <= 0 or abs(p.adjusted()) > 30
                                           for p in (previous, current)):
                     continue
-            except (KeyError, TypeError, ValueError, DecimalException):
+            except (KeyError, TypeError, ValueError, OverflowError, DecimalException):
                 continue
             pair = ClosePair(symbol, (first, second), (previous, current), currency, source, adjustment,
-                             (f'{key}:["{symbol}"][0].close', f'{key}:["{symbol}"][1].close'))
+                             (f'{key}:["{symbol}"][0].close', f'{key}:["{symbol}"][1].close'), session)
             old = pairs.setdefault(symbol, pair)
-            if (old.dates, old.prices, old.currency, old.source, old.adjustment) != (
-                pair.dates, pair.prices, pair.currency, pair.source, pair.adjustment
+            if (old.dates, old.prices, old.currency, old.source, old.adjustment, old.session) != (
+                pair.dates, pair.prices, pair.currency, pair.source, pair.adjustment, pair.session
             ):
                 conflicts.add(symbol)
     return {symbol: pair for symbol, pair in pairs.items() if symbol not in conflicts}
@@ -127,7 +159,8 @@ def comparison_note(pairs: dict[str, ClosePair], limit: int) -> str:
     for pair in pairs.values():
         bars = " → ".join(f"{day} {price} {pair.currency} {{{ref}}}" for day, price, ref in
                            zip(pair.dates, pair.prices, pair.refs, strict=True))
-        line = f"{pair.symbol} ({pair.source}, {pair.adjustment}): {bars}. Change {pair.change:+.4f}%."
+        basis = f", {pair.session}" if pair.session else ""
+        line = f"{pair.symbol} ({pair.source}, {pair.adjustment}{basis}): {bars}. Change {pair.change:+.4f}%."
         if len(line) + sum(len(s) + 1 for s in lines) <= limit:
             lines.append(line)
     return "\n".join(lines)
@@ -183,7 +216,7 @@ def _declaration(suffix, figure, pairs):
     elif operation == "relative_return" and len(selected) == 2 and figure.unit == "pp":
         left, right = selected
         if (left.symbol == right.symbol or left.dates != right.dates or left.currency != right.currency
-                or left.adjustment != right.adjustment):
+                or left.adjustment != right.adjustment or left.session != right.session):
             return ()
         expected = left.change - right.change
     else:
@@ -217,8 +250,11 @@ def close_register(blocks, pairs):
             register[name] = None
             if duplicate or not (match := _REPORT_NUMBER.match(row.lstrip())):
                 continue
-            figure = _figure(match)
-            proof = _declaration(row.lstrip()[figure.end:], figure, pairs)
+            try:
+                figure = _figure(match)
+                proof = _declaration(row.lstrip()[figure.end:], figure, pairs)
+            except DecimalException:
+                continue
             if proof:
                 register[name] = (figure, proof)
     return register

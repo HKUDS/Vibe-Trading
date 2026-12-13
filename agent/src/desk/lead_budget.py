@@ -486,6 +486,7 @@ class DeskModel:
         ready_to_write: Whether current specialist contributions cover required work.
         follow_up_batch: Pending assignments after a successful independent opening.
         opening_group: Mandatory blind opening to dispatch before lead research.
+        priority_synthesis: Mandatory decision to batch with optional inputs under a small lead allowance.
         required_steps: Ready, incomplete steps that can use the lead's coordination reserve.
         input_reservation_margin: Fractional input buffer for provider token-count variance.
         input_calibration: Deployment overhead used to bound serialized requests.
@@ -502,6 +503,7 @@ class DeskModel:
         report_protocol: str = "", step_tokens: int | None = None,
         required_steps: Callable[[], tuple[str, ...]] | None = None,
         opening_group: tuple[str, ...] = (),
+        priority_synthesis: str = "",
         follow_up_batch: Callable[[], tuple[str, ...]] | None = None,
         ready_to_write: Callable[[], bool] | None = None,
         decision_focus: str = "",
@@ -531,6 +533,8 @@ class DeskModel:
         self._step_tokens = step_tokens
         self._required_steps = required_steps
         self._opening_group = opening_group
+        self._priority_synthesis = priority_synthesis
+        self._reminded_synthesis = False
         self._follow_up_batch = follow_up_batch
         self._ready_to_write = ready_to_write
         self._decision_focus = decision_focus
@@ -607,7 +611,26 @@ class DeskModel:
                 raise SummaryUnavailable("Desk is preserving the step's closing answer")
         original_messages = messages
         coordinate = False
-        if turn and self._opening_group and not exhausted and not report_only and not self._account.spent(self._owner)[1]:
+        if turn and self._priority_synthesis and not exhausted and not report_only:
+            # Leave the analyst choice to the lead. Limit the first offer and
+            # one reminder only. The normal scheduler still validates the batch.
+            initial = not self._account.spent(self._owner)[1]
+            selected = [schema for schema in tools or [] if schema["function"]["name"] == "delegate"]
+            if selected and (initial or (
+                not self._reminded_synthesis and self._follow_up_batch and self._follow_up_batch()
+            )):
+                tools = selected
+                self._reminded_synthesis = not initial
+                instruction = (
+                    "Include the most relevant analyst who can retrieve the requested fields in the SAME call. "
+                    "Skip optional steps that would repeat those sources or have no relevant data."
+                    if initial else "Use the existing notes. Disclose gaps in any partial inputs."
+                )
+                messages = [*messages, {"role": "user", "content": (
+                    f"<system>Delegate required step {self._priority_synthesis} now. {instruction} "
+                    "The scheduler waits for its inputs. Omit blind.</system>"
+                )}]
+        elif turn and self._opening_group and not exhausted and not report_only and not self._account.spent(self._owner)[1]:
             # A large first retrieval can consume the lead allowance before either
             # side starts. Narrow the first offer only; never add a denied tool.
             selected = [schema for schema in tools or [] if schema["function"]["name"] == "delegate"]

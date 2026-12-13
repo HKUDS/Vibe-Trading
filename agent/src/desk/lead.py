@@ -35,7 +35,7 @@ from src.tools.load_skill_tool import LoadSkillTool
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_text
 from src.tools.spawn_agent_tool import child_exclusion
 
-from .close_evidence import close_pairs, comparison_note
+from .close_evidence import comparison_note
 from .contracts import DEFAULT_BUDGET_PROFILE, Allocation, EvidenceRecord, RoleCard, RoleMode
 from .definitions import _effective, _find_mode, load_role_card
 from .evidence_capture import (
@@ -46,7 +46,7 @@ from .lead_budget import DeskModel, RunAccounting, RunBudget
 from .identity import _DeskRuntime, _freeze_run_identity, _run_identity
 from .lead_compute import ComputeTool, DeclarativeBacktestSchema
 from .ledger import FileEvidenceLedger, _atomic_write_json, _json_value
-from .markdown import _literal, render_markdown, verify_markdown
+from .markdown import _close_pairs, _literal, render_markdown, verify_markdown
 from .model_client import _input_calibration
 from .nodes import COMPUTE_TOOL_NAME, COMPUTE_TOOLS, _RESEARCH_MODULES
 from .playbook import _role_binding
@@ -660,6 +660,18 @@ class _LeadRun:
             f"Playbook:\n{json.dumps(handoff, ensure_ascii=False)}"
         )
 
+    def _priority_synthesis(self) -> str:
+        """Identify a required synthesis that competes with the lead's first reads."""
+        if self.account.lead_tokens >= self.account.report_tokens:
+            return ""
+        required = [step for step in self.steps.values() if step.required]
+        if len(required) != 1 or not required[0].after or any(step.blind_group for step in self.steps.values()):
+            return ""
+        decision = required[0]
+        if any(self.steps[key].after for key in decision.after):
+            return ""
+        return decision.step_id
+
     def _opening_group(self) -> tuple[str, ...]:
         """Identify a single mandatory blind opening with no prior research dependencies."""
         roots = [step for step in self.steps.values() if not step.after and step.required]
@@ -704,6 +716,7 @@ class _LeadRun:
             ) if is_lead else None,
             report_protocol=self.playbook.final_report_instruction if is_lead else "",
             opening_group=self._opening_group() if is_lead else (),
+            priority_synthesis=self._priority_synthesis() if is_lead else "",
             follow_up_batch=self._follow_up_batch if is_lead else None,
             ready_to_write=self._ready_to_write if is_lead else None, decision_focus=decision_focus,
             comparison_note=self._comparison_note if is_lead else None,
@@ -776,8 +789,10 @@ class _LeadRun:
         }
 
     def _comparison_note(self) -> str:
-        inputs = self.capture.market_inputs(tuple(self.capture.records().values()))
-        pairs = close_pairs(inputs, self.capture.report_presentation())
+        records = self.capture.records()
+        inputs = self.capture.market_inputs(tuple(records.values()))
+        intervals = {key: interval for key, (interval, _) in inputs.items()}
+        pairs = _close_pairs(records, self.capture.report_presentation(), intervals)
         return comparison_note(pairs, self.lead_config["handoff_chars"])
 
     def _ready_to_write(self) -> bool:
@@ -788,12 +803,15 @@ class _LeadRun:
         return bool(completed) and all(not step.required or key in completed for key, step in self.steps.items())
 
     def _follow_up_batch(self) -> tuple[str, ...]:
-        """Suggest only untouched mandatory work after a successful blind opening."""
+        """Suggest untouched mandatory work after a debate or optional research."""
         opening = self._opening_group()
-        if not opening:
-            return ()
         with self.lock:
             current = _current_attempts(self.attempts)
+        if not opening:
+            target = self._priority_synthesis()
+            if target and target not in current and current.keys() & set(self.steps[target].after):
+                return (target,)
+            return ()
         if set(current) != set(opening) or any(row["status"] != "complete" for row in current.values()):
             return ()
         batch = tuple(key for key, step in self.steps.items() if step.required and key not in current)

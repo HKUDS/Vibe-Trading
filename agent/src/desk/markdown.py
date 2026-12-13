@@ -768,7 +768,10 @@ def _close_pairs(evidence, presented, market_intervals):
         if key in evidence and evidence[key].source == "get_market_data"
         and evidence[key].kind is EvidenceKind.OBSERVATION and _eligible(evidence[key])
         and isinstance(evidence[key].value, Mapping)
-    }, presented or {})
+    }, presented or {}, cutoffs={
+        key: min(record.retrieved_at, record.available_at or record.retrieved_at)
+        for key, record in evidence.items() if key in (market_intervals or {})
+    })
 
 
 def verify_markdown(
