@@ -273,16 +273,46 @@ vibe-trading run -p "Deep dive BTC on-chain: whale flows, exchange balances, min
 
 ### Desk Workflows
 
-Open **Desk → Start from scratch**, enter a workflow ID and choose **Create workflow**.
+In **Desk**, enter a research question and choose **Build my team**. The
+configured model chooses roles, modes, dependencies and report headings. This
+saves a new workflow and opens the canvas. You can change the task, drag in
+more roles and save another revision before starting research. Each new plan
+gets its own ID. Existing workflows and completed reports stay unchanged.
+
+For manual setup, open **Desk → Start from scratch**, enter a workflow ID and choose **Create workflow**.
 This creates a saved workflow with a required `goal` input, collection and report
 endpoints. Drag a role between stages to run it later, or into a stage to run it
 alongside the other roles. You can also add roles with the keyboard and change
 their stage in the inspector. Mark the roles needed for a complete report.
 
-The chat agent can launch a template or a saved workflow with `run_desk`.
-The lead chooses which optional steps to run and when to dispatch work within
-the dependencies you set. Editing roles and connections or saving a new
-workflow requires the editor or the definitions API.
+In chat, try “Build a team to compare two ETFs. Assess fees and drawdown
+in parallel, then have a reviewer check both. Save it for me to edit.”
+The agent can call `run_desk(action="roles")` and submit its own proposal
+with `action="compose"`. The response includes `editor_url` and `preset_name`.
+To research the saved task, call `run_desk` with that preset name and omit
+the prompt. The lead chooses when to dispatch work within the dependencies
+you set. Choosing an existing preset directly skips composition.
+
+The CLI command `vibe-trading desk compose "Compare ETF fees and drawdowns"`
+and `POST /api/desk/compose` with a `prompt` use the same planner. Automatic
+planning makes one separately budgeted model request. Providing an explicit
+`proposal` avoids this extra request. Only catalog roles and modes are accepted.
+For example, this API body gives the reviewer both upstream results.
+
+```json
+{
+  "prompt": "Compare ETF fees and drawdowns",
+  "proposal": {
+    "title": "ETF review",
+    "seats": [
+      {"id": "fees", "role": "fund_selection", "mode": "etf"},
+      {"id": "risk", "role": "portfolio_risk", "mode": "drawdown"},
+      {"id": "review", "role": "independent_review", "after": ["fees", "risk"]}
+    ],
+    "sections": ["Fees", "Drawdowns", "Limitations"]
+  }
+}
+```
 
 A new Bull–Bear Debate starts with independent openings. Drag **Cross-rebuttal**
 onto that debate or check its box to let each side respond to the other.

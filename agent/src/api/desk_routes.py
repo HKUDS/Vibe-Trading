@@ -6,7 +6,6 @@ import json
 import logging
 import os
 import re
-import stat
 import sys
 from contextlib import contextmanager
 from dataclasses import asdict, fields, replace
@@ -15,7 +14,6 @@ from itertools import islice
 from pathlib import Path
 from typing import Annotated, Any
 
-import yaml
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Response
 
 from src.api.helpers import _validate_path_param
@@ -23,6 +21,7 @@ from src.api.security import require_auth
 from src.config.paths import get_runtime_root
 from src.desk import definitions
 from src.desk.budget import BudgetPool
+from src.desk.compose import _lenses, compose_desk
 from src.desk.contracts import (
     DEFAULT_BUDGET_PROFILE,
     DEFAULT_DEBATE_ROUNDS,
@@ -32,7 +31,6 @@ from src.desk.contracts import (
     validate_definition,
 )
 from src.desk.ledger import FileEvidenceLedger, _json_value
-from src.projects.files import locked
 from src.swarm.models import SwarmRun
 from src.swarm.store import SwarmStore, swarm_runs_root
 from src.tools.desk_runs_tool import desk_run_payload, read_lead_view
@@ -44,7 +42,6 @@ _LOCATION = re.compile(
     r"^(nodes(?:\[\d+\])?(?:\.\w+)*|playbook(?:\.\w+)*(?:\[\d+\])?|"
     r"edges|variables|definition_id|schema_version|as_of)(?=[:\s])"
 )
-_LENS_DIR = Path(__file__).resolve().parents[1] / "skills" / "investor-lenses" / "references"
 INVALID_DEFINITION_DETAIL = {"code": "desk_definition_invalid", "message": "Stored Desk definition is invalid."}
 
 
@@ -85,24 +82,8 @@ def _read_document(
 @contextmanager
 def _locked_directory(lock: Path):
     try:
-        definitions._check_regular(lock)
-        with definitions._directory_handle(lock.parent, create=True) as directory:
-            if directory is None:
-                with locked(lock):
-                    definitions._check_directory(lock.parent)
-                    yield None
-            else:
-                import fcntl
-
-                flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
-                fd = os.open(lock.name, flags, 0o600, dir_fd=directory)
-                try:
-                    if not stat.S_ISREG(os.fstat(fd).st_mode):
-                        raise definitions.UnsafeDeskPath("Desk definition lock must be a regular file")
-                    fcntl.flock(fd, fcntl.LOCK_EX)
-                    yield directory
-                finally:
-                    os.close(fd)
+        with definitions._locked_directory(lock) as directory:
+            yield directory
     except definitions.UnsafeDeskPath as exc:
         raise HTTPException(400, "Desk definitions must use regular files and directories") from exc
 
@@ -153,21 +134,6 @@ def _profile(definition: DeskDefinition) -> BudgetProfile:
     return profile
 
 
-def _write_document(
-    path: Path, document: dict[str, Any], definition: DeskDefinition, directory: int | None,
-) -> dict[str, Any]:
-    pinned = {
-        **document,
-        "nodes": [
-            {**raw, "role_ref": asdict(node.role_ref)} if node.role_ref is not None else raw
-            for raw, node in zip(document["nodes"], definition.nodes, strict=True)
-        ],
-    }
-    content = yaml.safe_dump(pinned, allow_unicode=True, sort_keys=False)
-    definitions._atomic_text_at(path, content, directory)
-    return pinned
-
-
 @router.get("/catalog")
 def _catalog():
     ids = definitions.list_definition_ids()
@@ -194,9 +160,21 @@ def _roles():
             asdict(definitions.load_role_card(ref))
             for ref in definitions.list_role_ids() if ref.startswith("builtin/")
         ],
-        "lenses": sorted(path.stem for path in _LENS_DIR.glob("*.md") if path.is_file()),
+        "lenses": _lenses(),
         "max_debate_rounds": DEFAULT_DEBATE_ROUNDS,
     }
+
+
+@router.post("/compose", status_code=201)
+def _compose(payload: dict[str, Any]):
+    from src.desk.entry import DeskModelConfigurationError
+
+    try:
+        return compose_desk(payload.get("prompt"), proposal=payload.get("proposal"))
+    except DeskModelConfigurationError as exc:
+        raise HTTPException(422, {"code": exc.code, "message": str(exc), "settings_path": "/settings"}) from None
+    except (ValueError, OSError) as exc:
+        raise HTTPException(422, "Could not compose a Desk workflow. Check the request and role choices.") from exc
 
 
 @router.post("/definitions/copy", status_code=201)
@@ -240,7 +218,7 @@ def _create_definition(definition_id: str, source: dict[str, Any]):
         ]
         definition = _compile(document)
         _profile(definition)
-        return _write_document(path, document, definition, directory)
+        return definitions._write_document(path, document, definition, directory)
 
 
 @router.get("/definitions/{definition_id:path}")
@@ -271,7 +249,7 @@ def _save_definition(definition_id: str, document: dict[str, Any]):
         saved = {**document, "revision": checked.revision + 1}
         if source is not None:
             record_migration_edit(definition_id, source, checked.revision, directory=state_dir)
-        return _write_document(path, saved, checked, directory)
+        return definitions._write_document(path, saved, checked, directory)
 
 
 @router.delete("/definitions/{definition_id:path}", status_code=204)

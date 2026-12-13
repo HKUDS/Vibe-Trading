@@ -586,3 +586,29 @@ it("lets either seat opt a saved pair out of cross-rebuttal", async () => {
   fireEvent.click(save);
   expect(desk.save.mock.calls[0][0].playbook.pair_rounds).toEqual({ first: 1 });
 });
+
+it("preserves the decision marker and edits the goal when dragging a generated seat", async () => {
+  renderEditor({
+    ...definition,
+    variables: [{ name: "goal", value_type: "string", default: "First task" }],
+    nodes: [...definition.nodes, ...["one", "two"].map((node_id) => ({
+      node_id, kind: "role" as const, role_ref: { role_id: "builtin/macro_analysis", revision: 1 },
+    }))],
+    edges: ["one", "two"].flatMap((id) => [{ source: "collect", target: id }, { source: id, target: "report" }]),
+    playbook: { report_sections: [{ title: "Vote", role: "decision" }], required: { one: true, two: true } },
+  });
+  fireEvent.change(screen.getByLabelText("Research question"), { target: { value: "Revised task" } });
+  fireEvent.change(screen.getByDisplayValue("Vote"), { target: { value: "Committee vote" } });
+  const connector = screen.getByRole("region", { name: "Stage 1" }).nextElementSibling!;
+  fireEvent.drop(connector, { dataTransfer: { getData: (type: string) => type === STEP_DRAG_TYPE ? "two" : "" } });
+  expect(screen.getByRole("region", { name: "Stage 2" })).toBeVisible();
+  const save = screen.getByRole("button", { name: "Save workflow" });
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  expect(await screen.findByText("Workflow saved.")).toBeVisible();
+  expect(desk.save).toHaveBeenCalledWith(expect.objectContaining({
+    variables: [{ name: "goal", value_type: "string", default: "Revised task" }],
+    playbook: { report_sections: [{ title: "Committee vote", role: "decision" }], required: { one: true, two: true },
+      stages: [["one"], ["two"]] },
+  }));
+});

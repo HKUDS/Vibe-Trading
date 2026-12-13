@@ -102,8 +102,10 @@ export function DeskEditor({ initial, library }: Props) {
   }
 
   const disconnected = disconnectedNodes(document);
-  const incompleteReport = playbook?.report_sections?.some((section) => !section.trim()) ?? false;
-  const canSubmitDraft = dirty && !incompleteReport && disconnected.length === 0 && validation?.document === document && !validation.error;
+  const goal = document.variables?.find((item) => item.name === "goal" && typeof item.default === "string");
+  const incompleteReport = playbook?.report_sections?.some((section) =>
+    !(typeof section === "string" ? section : section.title).trim()) ?? false;
+  const canSubmitDraft = dirty && (!goal || !!String(goal.default).trim()) && !incompleteReport && disconnected.length === 0 && validation?.document === document && !validation.error;
   const staleDraft = validation?.document === document && validation.stale;
 
   useEffect(() => {
@@ -397,6 +399,12 @@ export function DeskEditor({ initial, library }: Props) {
     </section>}
     {error && <p className="break-words text-sm text-destructive" role="alert">{t(error)}</p>}
     {notice && <p className="text-sm text-primary" role="status">{t("desk.saveComplete")}</p>}
+    {goal && <label className="grid gap-1 text-sm font-semibold">{t("desk.playbook.task")}
+      <textarea className={`${deskField} resize-y font-normal`} dir="auto" rows={2} required disabled={busy}
+        value={String(goal.default)} onChange={(event) => setDocument({ ...document,
+          variables: document.variables?.map((item) => item === goal ? { ...item, default: event.target.value } : item),
+        })} />
+    </label>}
     <fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 p-0 lg:grid-cols-[minmax(0,12.5rem)_minmax(0,1fr)] lg:grid-rows-[auto_auto]">
       <section className="min-w-0 space-y-3 rounded-lg border bg-card p-3 lg:self-start" aria-labelledby="desk-library">
         <h2 id="desk-library" className="font-semibold">{t("desk.library")}</h2>

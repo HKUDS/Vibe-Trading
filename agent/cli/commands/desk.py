@@ -21,6 +21,17 @@ def dispatch(args: Namespace) -> int:
     from src.desk.definitions import list_definition_ids
 
     try:
+        if args.desk_command == "compose":
+            from src.desk.compose import compose_desk
+
+            result = compose_desk(args.prompt)
+            document = result["definition"]
+            common.console.print(f"{document['display_name']}  {document['definition_id']}", markup=False)
+            for node in document["nodes"]:
+                if "role_ref" in node:
+                    common.console.print(f"{node['node_id']}  {node['role_ref']['role_id']}", markup=False)
+            common.console.print(result["editor_url"], markup=False)
+            return common.EXIT_SUCCESS
         if args.desk_command == "list":
             from src.desk.entry import migrate_presets_best_effort
 

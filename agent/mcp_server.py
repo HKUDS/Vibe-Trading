@@ -2048,23 +2048,35 @@ def list_swarm_presets() -> str:
 
 @mcp.tool
 async def run_desk(
-    prompt: str,
+    prompt: str = "",
     preset_name: str | None = None,
     variables: _lenient_dict_str_str | None = None,
     language: str | None = None,
+    action: str = "run",
+    proposal: _lenient_dict_any_opt = None,
 ) -> str:
-    """Start background Desk research and return its run ID and panel URL.
+    """List roles, compose an editable Desk or start a background run.
 
     Args:
         prompt: Original natural-language request.
         preset_name: Optional preset name or namespaced Desk definition.
         variables: Explicit input values overriding prompt extraction.
         language: Optional report locale.
+        action: Use roles for the catalog, compose to save, or run to start research.
+        proposal: Optional title, seats, sections and decision heading. Seats use id,
+            role, optional mode, after (earlier IDs), lenses, opponent and rounds.
+            Omit the proposal for automatic team selection.
 
     Returns:
-        JSON launch acknowledgment.
+        JSON catalog, saved editor link or launch acknowledgment.
     """
-    from src.tools.swarm_tool import start_desk_from_request
+    from src.tools.swarm_tool import RunDeskTool, start_desk_from_request
+
+    if action != "run" or proposal is not None:
+        return await to_thread(
+            RunDeskTool().execute, prompt=prompt, action=action, proposal=proposal,
+            preset_name=preset_name, variables=variables, language=language,
+        )
 
     return json.dumps(start_desk_from_request(
         prompt, preset_name=preset_name, variables=variables, language=language,

@@ -13,7 +13,7 @@ from src.config.paths import get_runtime_root
 from src.providers.registry import get_provider_capabilities, provider_requires_key
 from src.providers.request_guards import _validate_authorization_credential
 from src.providers.selection import LLM_API_KEY_PLACEHOLDERS, is_configured_secret
-from src.providers.settings import CONFIG_LOCK, current_settings, resolve_config
+from src.providers.settings import CONFIG_LOCK, ProviderConfig, current_settings, resolve_config
 from src.swarm.models import RunStatus, SwarmRun
 from src.swarm.runtime import cancel_indexed_run
 from src.swarm.store import SwarmStore, _RunStateLockError
@@ -86,7 +86,7 @@ def migrate_presets_best_effort() -> MigrationReport | None:
     return None
 
 
-def _validate_model_configuration() -> None:
+def _validate_model_configuration() -> ProviderConfig:
     settings: dict[str, str] = {}
     try:
         with CONFIG_LOCK:
@@ -123,6 +123,7 @@ def _validate_model_configuration() -> None:
         raise DeskModelConfigurationError(
             "desk_model_configuration_invalid", "Check the model provider configuration in Settings.",
         ) from exc
+    return snapshot
 
 
 def _validate_launch_variables(definition: DeskDefinition, user_vars: dict[str, str]) -> None:

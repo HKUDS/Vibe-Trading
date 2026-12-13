@@ -7,11 +7,11 @@ import re
 import stat
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from errno import ELOOP, ENOTDIR
 from graphlib import TopologicalSorter
 from pathlib import Path, PureWindowsPath
-from typing import TypeVar
+from typing import Any, TypeVar
 from uuid import uuid4
 
 import yaml
@@ -29,7 +29,7 @@ from src.desk.contracts import (
     RoleRef,
     validate_definition,
 )
-from src.projects.files import write_atomic
+from src.projects.files import locked, write_atomic
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
 _T = TypeVar("_T")
@@ -654,3 +654,40 @@ def load_definition(definition_id: str) -> DeskDefinition:
         raise
     except (OSError, ValueError, OverflowError, RecursionError) as exc:
         raise InvalidDeskDefinition(f"{path or definition_id}: {exc}") from exc
+
+
+@contextmanager
+def _locked_directory(lock: Path):
+    _check_regular(lock)
+    with _directory_handle(lock.parent, create=True) as directory:
+        if directory is None:
+            with locked(lock):
+                _check_directory(lock.parent)
+                yield None
+        else:
+            import fcntl
+
+            flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+            fd = os.open(lock.name, flags, 0o600, dir_fd=directory)
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise UnsafeDeskPath("Desk definition lock must be a regular file")
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                yield directory
+            finally:
+                os.close(fd)
+
+
+def _write_document(
+    path: Path, document: dict[str, Any], definition: DeskDefinition, directory: int | None,
+) -> dict[str, Any]:
+    pinned = {
+        **document,
+        "nodes": [
+            {**raw, "role_ref": asdict(node.role_ref)} if node.role_ref is not None else raw
+            for raw, node in zip(document["nodes"], definition.nodes, strict=True)
+        ],
+    }
+    content = yaml.safe_dump(pinned, allow_unicode=True, sort_keys=False)
+    _atomic_text_at(path, content, directory)
+    return pinned

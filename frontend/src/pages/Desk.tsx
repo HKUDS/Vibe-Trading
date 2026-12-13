@@ -51,6 +51,9 @@ export function Desk() {
   const [pinnedAsOf, setPinnedAsOf] = useState<string | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [copyName, setCopyName] = useState("");
+  const [task, setTask] = useState("");
+  const [composing, setComposing] = useState(false);
+  const [composeError, setComposeError] = useState(false);
   const [copyBusy, setCopyBusy] = useState(false);
   const [planBusy, setPlanBusy] = useState(false);
   const [launchBusy, setLaunchBusy] = useState(false);
@@ -94,6 +97,7 @@ export function Desk() {
 
   useLayoutEffect(() => {
     setCopyBusy(false);
+    setComposing(false);
     setPlanBusy(false);
     setLaunchBusy(false);
   }, [locationKey]);
@@ -140,6 +144,26 @@ export function Desk() {
     }
   }
 
+  async function composeWorkflow(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!task.trim() || copyBusy || planBusy || launchBusy) return;
+    const isCurrent = startOperation();
+    setCopyBusy(true);
+    setComposing(true);
+    setComposeError(false);
+    try {
+      const { definition } = await api.desk.compose(task.trim());
+      if (isCurrent()) void navigate(`/desk/edit?${new URLSearchParams({ id: definition.definition_id })}`);
+    } catch {
+      if (isCurrent()) setComposeError(true);
+    } finally {
+      if (isCurrent()) {
+        setComposing(false);
+        setCopyBusy(false);
+      }
+    }
+  }
+
   async function createWorkflow(event: FormEvent<HTMLFormElement>, blank = false) {
     event.preventDefault();
     const isCurrent = startOperation();
@@ -181,6 +205,17 @@ export function Desk() {
         <div className="min-w-0 space-y-5">
           {loadError && <p role="alert" className="text-sm text-destructive">{t(loadError)}</p>}
           {!catalog && !loadError && <p role="status">{t("desk.loading")}</p>}
+          {catalog && <form className="grid gap-2" onSubmit={composeWorkflow} aria-busy={composing}>
+            <label className="grid gap-2 text-sm font-semibold">{t("desk.playbook.task")}
+              <textarea className={`${deskField} resize-y font-normal`} dir="auto" rows={3} required
+                value={task} disabled={composing} onChange={(event) => setTask(event.target.value)} />
+            </label>
+            <p className="text-xs leading-relaxed text-muted-foreground">{t("desk.playbook.composeHint")}</p>
+            <button type="submit" className={deskPrimary} disabled={!task.trim() || copyBusy || planBusy || launchBusy}>
+              {t(composing ? "desk.playbook.composing" : "desk.playbook.compose")}
+            </button>
+            {composeError && <p role="alert" className="text-sm text-destructive">{t("desk.playbook.composeError")}</p>}
+          </form>}
           {catalog && <details className="rounded-lg border bg-card p-3">
             <summary className="cursor-pointer text-sm font-semibold">{t("desk.playbook.startBlank")}</summary>
             <form className="mt-3 grid gap-3" onSubmit={(event) => createWorkflow(event, true)}>

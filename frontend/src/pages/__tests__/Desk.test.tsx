@@ -6,7 +6,7 @@ import { Desk } from "../Desk";
 import { DeskRun } from "../DeskRun";
 
 const { desk, getSwarmRun, swarmSseUrl } = vi.hoisted(() => ({
-  desk: { catalog: vi.fn(), definition: vi.fn(), runs: vi.fn(), plan: vi.fn(), create: vi.fn(), copy: vi.fn(), launch: vi.fn(), debates: vi.fn() },
+  desk: { compose: vi.fn(), catalog: vi.fn(), definition: vi.fn(), runs: vi.fn(), plan: vi.fn(), create: vi.fn(), copy: vi.fn(), launch: vi.fn(), debates: vi.fn() },
   getSwarmRun: vi.fn(),
   swarmSseUrl: vi.fn(),
 }));
@@ -449,4 +449,19 @@ it("stops the done retry timer when the run page is left", async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("saves a team from the question and opens the editor without starting research", async () => {
+  desk.compose.mockResolvedValue({ definition: { definition_id: "user/team-abc" } });
+  function Editor() {
+    return <div>{useLocation().search}</div>;
+  }
+  render(<MemoryRouter><Routes><Route path="/" element={<Desk />} /><Route path="/desk/edit" element={<Editor />} /></Routes></MemoryRouter>);
+  const button = await screen.findByRole("button", { name: "Build my team" });
+  expect(button).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Research question"), { target: { value: "Compare two ETFs" } });
+  fireEvent.click(button);
+  expect(await screen.findByText("?id=user%2Fteam-abc")).toBeVisible();
+  expect(desk.compose).toHaveBeenCalledWith("Compare two ETFs");
+  expect(desk.launch).not.toHaveBeenCalled();
 });

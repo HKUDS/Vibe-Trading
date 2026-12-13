@@ -1019,6 +1019,8 @@ export const api = {
   // Desk API
   desk: {
     catalog: () => request<DeskCatalog>("/api/desk/catalog"),
+    compose: (prompt: string) =>
+      request<{ definition: DeskDefinition }>("/api/desk/compose", { method: "POST", body: JSON.stringify({ prompt }) }),
     roles: () => request<DeskRoleLibrary>("/api/desk/roles"),
     definition: (id: string, signal?: AbortSignal) =>
       request<DeskDefinition>(`/api/desk/definitions/${encodeURIComponent(id)}`, { signal }),
