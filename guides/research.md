@@ -279,6 +279,11 @@ endpoints. Drag a role between stages to run it later, or into a stage to run it
 alongside the other roles. You can also add roles with the keyboard and change
 their stage in the inspector. Mark the roles needed for a complete report.
 
+The chat agent can launch a template or a saved workflow with `run_desk`.
+The lead chooses which optional steps to run and when to dispatch work within
+the dependencies you set. Editing roles and connections or saving a new
+workflow requires the editor or the definitions API.
+
 A new Bull–Bear Debate starts with independent openings. Drag **Cross-rebuttal**
 onto that debate or check its box to let each side respond to the other.
 For two roles paired in the editor, either checkbox controls both seats.
@@ -301,8 +306,9 @@ end date for each instrument. Conflicting observations remain unverified.
 
 In reports with a `figures` block, repeat a verified measurement as
 `[+1.2300%](#daily_return)` using the entry's ID, signed value, unit and
-precision. A price can also cite its original field directly. A general
-citation to a table cannot verify which asset or session a price describes.
+precision. An adjacent tag such as `+1.2300% [#daily_return](#daily_return)`
+also works when its label and target agree. A price can cite its original
+field directly. A general citation to a table cannot verify which asset or session a price describes.
 A verified measurement does not certify the surrounding argument.
 
 ```bash

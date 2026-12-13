@@ -644,7 +644,9 @@ class _LeadRun:
             f"{_SCOPE_GUIDE}{scope}"
             "Downstream roles receive prior notes automatically. If inputs change, repeat affected reviews "
             "before deciding. Treat failed or partial inputs as gaps. "
-            "Use your own tools only to fill decisive gaps. "
+            "Use your own tools only to fill decisive gaps. Do not re-fetch verified fields. "
+            "For a closed set of measures, exclude other fields even as qualitative supporting arguments. "
+            "State objections directly instead of quoting analysts. "
             f"{self._synthesis_guide()}"
             "Treat role notes as analysis. Confirm material facts against original observations. "
             "Follow any requested output format exactly in the final report, including required declarations. "
@@ -813,7 +815,14 @@ class _LeadRun:
             if target and target not in current and current.keys() & set(self.steps[target].after):
                 return (target,)
             return ()
-        if set(current) != set(opening) or any(row["status"] != "complete" for row in current.values()):
+        if set(current) != set(opening):
+            return ()
+        if any(row["status"] != "complete" for row in current.values()):
+            # A single-seat retry is illegal. Recommend a fresh blind round
+            # only for the initial failed opening, never loop on retries.
+            if all(row["generation"] == 1 and row["status"] in {"complete", "partial", "failed"}
+                   for row in current.values()):
+                return opening
             return ()
         batch = tuple(key for key, step in self.steps.items() if step.required and key not in current)
         for key in batch:
@@ -1010,6 +1019,8 @@ class _LeadRun:
                 "Give dated operands, units and source, and say what would change the decision. "
                 "Put the conclusion, decisive fields and reversal condition in the opening lines. "
                 "Report only incremental findings. Never claim data is absent based on a limited view. "
+                "When only specific measures are requested, restrict even supporting arguments to those "
+                "measures. Avoid extra lookups for unrequested context. "
                 "When earlier_steps are available, address the strongest counterargument and state "
                 "what you accept, dispute or cannot verify. Treat partial notes as incomplete. "
                 "Lead with the requested result and reproducible arithmetic when relevant. Distinguish "
@@ -1222,7 +1233,9 @@ class _DelegateTool(BaseTool):
         def encode(reply_chars: int) -> str:
             catalog = evidence_catalog(selected, reply_chars=reply_chars)
             payload = {"status": "ok", "results": results, "evidence_catalog": catalog}
-            if continuation:
+            if continuation and continuation == self._run._opening_group():
+                payload["retry_opening"] = {"steps": continuation, "blind": True, "shared_evidence": []}
+            elif continuation:
                 payload["next_batch"] = continuation
             elif debate_complete:
                 payload["report_guidance"] = (

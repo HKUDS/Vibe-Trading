@@ -646,7 +646,14 @@ class DeskModel:
             # Give the reviewers their turn before the lead broadens the search.
             # Reading the opening sources remains available for selecting what to share.
             batch = self._follow_up_batch()
-            if batch and any(t["function"]["name"] == "delegate" for t in tools or []):
+            if batch == self._opening_group and any(t["function"]["name"] == "delegate" for t in tools or []):
+                tools = [t for t in tools if t["function"]["name"] == "delegate"]
+                messages = [*messages, {"role": "user", "content": (
+                    "<system>The independent opening is incomplete. Use retry_opening now in a single "
+                    f"delegate call: steps={', '.join(batch)}, blind=true, shared_evidence=[]. "
+                    "Do not pass observations from the previous opening.</system>"
+                )}]
+            elif batch and any(t["function"]["name"] == "delegate" for t in tools or []):
                 tools = [t for t in tools if t["function"]["name"] in {"delegate", "read_evidence"}]
                 messages = [*messages, {"role": "user", "content": (
                     "<system>Both sides have finished. Delegate the remaining required steps together now: "
@@ -828,17 +835,15 @@ class DeskModel:
     @staticmethod
     def _comparison_message(note):
         return {"role": "user", "content": (
-            "Verified daily inputs and calculations. If sufficient, write now without another lookup. "
-            "Use the signed results below, computed before rounding. Preserve the requested order, "
-            "unit and precision. Cite original price fields and link repeated values using the exact "
-            "[value with unit](#metric_id) from the figures register. Show formulas with named operands.\n"
+            "Dated fields and independently computed rows follow. Check scope and write now if sufficient. "
+            "Respect the original template, including prior-price IDs. Repeat measures only as "
+            "[signed value with unit](#metric_id). Show formulas with named operands.\n"
             + note +
-            "\nDecide first. Explain why the strongest objection does or does not change the action. "
-            "Distinguish relative leadership from absolute gains. Spreads sharing an asset are dependent. "
-            "Stress-test any reversal: for a new session reset each base to its latest close. "
-            "A relative lead reverses only when the return differential crosses zero. State what would "
-            "prompt review versus changing the decision. A missing observation in your view does not "
-            "imply a missing dataset. Keep required headings verbatim and respect minimum lengths."
+            "\nDecide first. Resolve the strongest objection. Distinguish absolute gains from relative "
+            "leadership. Shared legs make spreads dependent. One window cannot show persistence. "
+            "Test the proposed reversal against the ranking. Next session each asset starts from its "
+            "own latest close. Specify which must outperform which and the action if it does. "
+            "Keep review and reversal distinct. Preserve required headings and lengths."
         )}
 
     def _closing_messages(self, messages, *, report: bool) -> list[dict]:

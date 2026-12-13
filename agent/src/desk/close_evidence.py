@@ -13,6 +13,9 @@ from .figures import _REPORT_NUMBER, _figure, _matches_display, _unit
 
 
 _METRIC_LINK = re.compile(r"\]\(#([A-Za-z0-9_.-]+)\)")
+_METRIC_TAG = re.compile(
+    r"(?:\*{1,3}|_{1,3})?[ \t]*\[#?([A-Za-z0-9_.-]+)\]\(#([A-Za-z0-9_.-]+)\)"
+)
 
 
 @dataclass(frozen=True)
@@ -151,7 +154,18 @@ def _comparable(left: ClosePair, right: ClosePair) -> bool:
             and left.adjustment == right.adjustment and left.session == right.session)
 
 
-def _requested_changes(request, pairs):
+def _observed(expression, name, pairs):
+    for symbol, pair in pairs.items():
+        for index, field in enumerate(("prior_close", "close")):
+            path = f"{symbol}.{field}"
+            if expression in (path, f"value of {path}", f"{symbol} {field}"):
+                if "." in name and name != path:
+                    return None
+                return pair, index
+    return None
+
+
+def _requested_figures(request, pairs):
     # Treat user text only as an operand specification. Neither the number
     # nor any free-form explanation in a template can establish a result.
     if not pairs:
@@ -163,12 +177,18 @@ def _requested_changes(request, pairs):
             if len(cells) != 4 or not re.fullmatch(r"[A-Za-z0-9_.-]+", cells[3]):
                 continue
             amount, role, expression, name = cells
-            if name in entries or role != "derived":
-                entries[name] = None
+            duplicate = name in entries
+            entries[name] = None
+            if duplicate:
                 continue
-            unit = "%" if amount.endswith("%") else "pp" if amount.endswith("pp") else None
-            derived = _derive(expression, unit, pairs)
-            entries[name] = f"[{derived[0]:+.4f}{unit}](#{name}) = {expression}" if derived else None
+            if role == "observed" and (source := _observed(expression, name, pairs)):
+                pair, index = source
+                if _unit(amount.split()[-1] if amount else None) == _unit(pair.currency):
+                    entries[name] = f"{pair.prices[index]} {pair.currency} | observed | {expression} | {name}"
+            elif role == "derived":
+                unit = "%" if amount.endswith("%") else "pp" if amount.endswith("pp") else None
+                if derived := _derive(expression, unit, pairs):
+                    entries[name] = f"{derived[0]:+.4f}{unit} | derived | {expression} | {name}"
     yield from filter(None, entries.values())
 
 
@@ -201,11 +221,19 @@ def comparison_note(pairs: dict[str, ClosePair], limit: int, *, request: str = "
             included.append(pair)
             remaining -= len(line) + 1
     visible = {pair.symbol: pair for pair in included}
-    for line in _requested_changes(request, visible):
-        if len(line) > remaining:
-            break
-        lines.append(line)
-        remaining -= len(line) + 1
+    if len(included) > 1 and all(_comparable(included[0], pair) for pair in included[1:]):
+        ranked = sorted(included, key=lambda pair: pair.change, reverse=True)
+        ranking = "Signed returns for the displayed window: " + ranked[0].symbol
+        for left, right in zip(ranked, ranked[1:]):
+            ranking += (" = " if left.change == right.change else " > ") + right.symbol
+        if len(ranking) <= remaining:
+            lines.append(ranking)
+            remaining -= len(ranking) + 1
+    # Keep a requested register together. A truncated table can look complete.
+    figures = "\n".join(_requested_figures(request, visible))
+    if figures and len(figures) <= remaining:
+        lines.append(figures)
+        remaining -= len(figures) + 1
     # Only show differences for displayed, compatible pairs. Subtract before
     # rounding so the writer need not reconstruct the spread from rounded rates.
     for left, right in combinations(included, 2):
@@ -244,15 +272,10 @@ def _declaration(suffix, figure, pairs):
         return ()
     _, role, expression, name = cells
     if role == "observed":
-        for symbol, pair in pairs.items():
-            for index, field in enumerate(("prior_close", "close")):
-                path = f"{symbol}.{field}"
-                if expression not in (path, f"value of {path}", f"{symbol} {field}"):
-                    continue
-                if "." in name and name != path:
-                    return ()
-                if figure.unit == _unit(pair.currency) and figure.number == pair.prices[index]:
-                    return (pair.refs[index],)
+        if source := _observed(expression, name, pairs):
+            pair, index = source
+            if figure.unit == _unit(pair.currency) and figure.number == pair.prices[index]:
+                return (pair.refs[index],)
         return ()
     if role != "derived":
         return ()
@@ -329,9 +352,16 @@ def linked_close(block, figure, register):
         Original fields for an exact signed value and unit. None means no
         metric link. An empty tuple is an explicit but invalid claim.
     """
-    if not register or not figure.start or block[figure.start - 1] != "[":
+    if not register:
         return None
-    link = _METRIC_LINK.match(block, figure.end)
+    if figure.start and block[figure.start - 1] == "[":
+        link = _METRIC_LINK.match(block, figure.end)
+    else:
+        # A separate Markdown label and its target must name the same
+        # declaration. Do not search the surrounding sentence for matches.
+        link = _METRIC_TAG.match(block, figure.end)
+        if link and link[1] != link[2]:
+            return ()
     if not link:
         return None
     if not (entry := register.get(link[1])):

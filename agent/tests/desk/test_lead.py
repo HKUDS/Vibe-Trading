@@ -2422,3 +2422,98 @@ def test_small_lead_budget_prioritizes_the_authored_join_then_restores_research(
     view = _await_finish(sandbox, lead.start_desk_run(book, as_of=None, budget=lead.RunBudget(actual_token_limit=200_000)))
     assert view.status == "complete"
     assert received == ["Assignment: market", "Assignment: decision"]
+
+
+@pytest.mark.parametrize("grant", [False, True])
+def test_daily_handoff_requires_grant_even_after_the_analyst_finished(sandbox, monkeypatch, grant):
+    build = lead._build_desk_registry
+
+    def registry(names, *, policy):
+        tools = build(names, policy=policy)
+        tools.register(MarketDataTool(roots=policy.file_roots))
+        return tools
+
+    monkeypatch.setattr(lead, "_build_desk_registry", registry)
+
+    def replay(arguments):
+        symbol, = arguments["codes"]
+        return json.dumps({
+            symbol: [{"trade_date": day, "available_at": f"{day}T20:00:00+00:00", "close": price}
+                     for day, price in [("2026-10-05", 100), ("2026-10-06", 105)]],
+            "_provenance": {symbol: {"source": "sina", "quote_currency": "USD", "adjustment": "raw"}},
+        })
+
+    book = replace(_playbook(_step("market"), _step("review", after=("market",))),
+                   identity_request="Review AAPL.US.", goal="Review AAPL.US.")
+    seen = {}
+
+    def script(messages, tools):
+        result = _tool_message(messages)
+        if messages[0]["content"].startswith("You are the lead"):
+            if result is None:
+                return _call("delegate", steps=["market"])
+            if "review" not in seen:
+                return _call("delegate", steps=["review"], shared_evidence=["E1"] if grant else [])
+            return _answer("Review complete.")
+        payload = json.loads(next(m["content"] for m in messages if m["role"] == "user"))
+        step = payload["assignment"].split(": ")[-1]
+        seen[step] = payload.get("shared_daily_closes")
+        if step == "market" and not result:
+            return _call("get_market_data", codes=["AAPL.US"], start_date="2026-10-05",
+                         end_date="2026-10-06", interval="1D")
+        if step == "market":
+            assert result.startswith("[E1]"), result
+        return _answer("Analysis complete.")
+
+    _provider(monkeypatch, script)
+    frozen = lead.FrozenReplay(_at(_AS_OF), {"get_market_data": replay}, frozenset({("sina", "1D")}))
+    run_id = lead.start_desk_run(book, as_of=_AS_OF, budget=lead.RunBudget(), frozen=frozen)
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "complete", view.error
+    assert seen["market"] is None
+    if grant:
+        assert "AAPL.US" in seen["review"] and "+5.0000%" in seen["review"]
+    else:
+        assert seen["review"] is None
+
+
+@pytest.mark.parametrize("second_complete", [True, False])
+def test_incomplete_blind_opening_recommends_one_fresh_group_before_review(sandbox, monkeypatch, second_complete):
+    calls = []
+    counts = {"up": 0, "down": 0}
+    group = {"steps": ["up", "down"], "blind": True, "shared_evidence": []}
+
+    def script(messages, tools):
+        if messages[0]["content"].startswith("You are the lead"):
+            result = _tool_message(messages)
+            calls.append(json.loads(result.splitlines()[-1]) if result else {})
+            if len(calls) == 1:
+                return _call("delegate", **group)
+            if len(calls) == 2:
+                assert "retry_opening" in messages[-1]["content"]
+                assert {t["function"]["name"] for t in tools} == {"delegate"}
+                return replace(_call("delegate"), tool_calls=[
+                    ToolCallRequest("new-opening", "delegate", calls[-1]["retry_opening"]),
+                ])
+            if len(calls) == 3 and second_complete:
+                return _call("delegate", steps=["review"])
+            return _answer("Report ready.")
+        payload = json.loads(next(m["content"] for m in messages if m["role"] == "user"))
+        step = payload["assignment"].split(": ")[-1]
+        if step in counts:
+            counts[step] += 1
+            assert not payload["shared_evidence"] and "earlier_steps" not in payload
+            if step == "up" and (counts[step] == 1 or not second_complete):
+                return replace(_answer("Truncated"), finish_reason="length")
+        return _answer("Research complete.")
+
+    _provider(monkeypatch, script)
+    book = _playbook(_step("up", blind="open"), _step("down", blind="open"), _step("review", after=("up", "down")))
+    view = _await_finish(sandbox, lead.start_desk_run(book, as_of=None, budget=lead.RunBudget()))
+    assert calls[1]["retry_opening"] == group and "next_batch" not in calls[1]
+    assert counts == {"up": 2, "down": 2}
+    assert "retry_opening" not in calls[2]
+    if second_complete:
+        assert calls[2]["next_batch"] == ["review"] and view.status == "complete"
+    else:
+        assert "next_batch" not in calls[2] and view.status == "partial"

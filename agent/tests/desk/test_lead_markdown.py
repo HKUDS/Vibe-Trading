@@ -842,9 +842,47 @@ def test_requested_spread_uses_user_order_and_only_visible_unrounded_operands():
     )
     note = comparison_note({"BBB.US": right, "AAA.US": left}, 1000, request=request)
     assert note.startswith("AAA.US ")
-    assert "[+0.0001pp](#lead)" in note and "[+0.0001%](#gain)" in note
+    assert "+0.0001pp | derived" in note and "+0.0001% | derived" in note
     assert "99pp" not in note and "ambiguous" not in note and "reversed" not in note
     for pairs in ({"AAA.US": left}, {"AAA.US": left, "BBB.US": replace(right, currency="EUR")}):
-        assert "#lead" not in comparison_note(pairs, 1000, request=request)
+        assert "| lead" not in comparison_note(pairs, 1000, request=request)
     limited = comparison_note({"AAA.US": left, "BBB.US": right}, 180, request=request)
-    assert len(limited) <= 180 and "#lead" not in limited
+    assert len(limited) <= 180 and "| lead" not in limited
+
+
+@pytest.mark.parametrize("text", [
+    "5.00%[#gain](#gain)", "**+5.00%** [gain](#gain)", "Close 105 USD [#price](#price)",
+])
+def test_adjacent_metric_tag_identifies_the_exact_registered_claim(text):
+    paragraph = _registered_metric(text).paragraphs[-1]
+    assert paragraph.citations == ("E1",)
+    assert paragraph.figures[0].role in {"verified", "derived-verified"}
+
+
+@pytest.mark.parametrize("text", [
+    "5.00% [#price](#gain)", "5.00% [gain](#price)", "5.00% [#gain](https://example.com/#gain)",
+    "5.00% changed [gain](#gain)", "5.00%\n[gain](#gain)", "5.00pp [gain](#gain)",
+    "5.0% [gain](#gain)", "5.01% [gain](#gain)", "−5.00% [gain](#gain)",
+])
+def test_adjacent_tag_cannot_override_a_conflict_or_jump_an_intervening_claim(text):
+    assert _registered_metric(text).unverified_count > 0
+
+
+def test_ranking_keeps_ties_and_uses_unrounded_signed_changes_not_prices():
+    from dataclasses import replace
+    from decimal import Decimal
+
+    from src.desk.close_evidence import close_pairs, comparison_note
+
+    pair = close_pairs({"E1": ("1D", _recent_page())}, {"E1": {()}})["NVDA.US"]
+    pairs = {s: replace(pair, symbol=s, prices=(Decimal(a), Decimal(b)))
+             for s, a, b in [("A", "200", "190"), ("B", "20", "19.5"), ("C", "40", "39")]}
+    request = "```figures\n99 USD | observed | A prior_close | A.prior_close\n```"
+    note = comparison_note(pairs, 1200, request=request)
+    assert "B = C > A" in note
+    assert "200 USD | observed | A prior_close | A.prior_close" in note
+    assert "99 USD" not in note
+    for bad in [request.replace("USD", "EUR"), request.replace("A.prior_close", "B.prior_close")]:
+        assert "| observed |" not in comparison_note(pairs, 1200, request=bad)
+    pairs["B"] = replace(pairs["B"], session="different")
+    assert "Signed returns" not in comparison_note(pairs, 1200)
