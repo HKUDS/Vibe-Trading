@@ -661,6 +661,13 @@ class _LeadRun:
             self.snapshot.model, {},
         )
         output = model_budget.get(kind, {}).get("output_tokens", output)
+        decision_focus = ""
+        if is_lead and self._opening_group():
+            # Reuse only text already visible to the lead. Identity metadata
+            # and private role messages are not additional prompt sources.
+            request = self.playbook.identity_request.split("\n", 1)[0]
+            if request and request in prompt and len(request) <= self.lead_config["handoff_chars"]:
+                decision_focus = request
         model = DeskModel(
             self.registry.policy, self.snapshot, self.account, owner, limit, output, stop,
             lambda usage: self._record_usage(owner, usage),
@@ -679,7 +686,7 @@ class _LeadRun:
             report_protocol=self.playbook.final_report_instruction if is_lead else "",
             opening_group=self._opening_group() if is_lead else (),
             follow_up_batch=self._follow_up_batch if is_lead else None,
-            ready_to_write=self._ready_to_write if is_lead else None,
+            ready_to_write=self._ready_to_write if is_lead else None, decision_focus=decision_focus,
             step_tokens=step_tokens, required_steps=self._coordination_steps if is_lead else None,
             input_reservation_margin=model_budget.get("input_reservation_margin", 0),
             input_calibration=self.input_calibration,

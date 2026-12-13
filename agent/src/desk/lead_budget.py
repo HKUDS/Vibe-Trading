@@ -481,6 +481,7 @@ class DeskModel:
         final_instructions: Lead report instructions for a text-only request, or None for a child.
         report_protocol: Caller requirements for the closing system message.
         step_tokens: Allocated child share, including the closing answer.
+        decision_focus: Original question to revisit once debate reviews are current.
         ready_to_write: Whether current specialist contributions cover required work.
         follow_up_batch: Pending assignments after a successful independent opening.
         opening_group: Mandatory blind opening to dispatch before lead research.
@@ -502,6 +503,7 @@ class DeskModel:
         opening_group: tuple[str, ...] = (),
         follow_up_batch: Callable[[], tuple[str, ...]] | None = None,
         ready_to_write: Callable[[], bool] | None = None,
+        decision_focus: str = "",
         input_reservation_margin: float = 0,
         provider: Callable[..., ChatLLM] = ChatLLM,
     ) -> None:
@@ -529,6 +531,7 @@ class DeskModel:
         self._opening_group = opening_group
         self._follow_up_batch = follow_up_batch
         self._ready_to_write = ready_to_write
+        self._decision_focus = decision_focus
         self._input_reservation_margin = input_reservation_margin
         self._input_calibration = input_calibration
         self._coordination_attempts: set[tuple[str, ...]] = set()
@@ -640,12 +643,24 @@ class DeskModel:
                         "to non-blind steps by the runtime.</system>"
                     )}]
         final = turn and (exhausted or report_only or close_step) and not coordinate
+        ready = turn and not coordinate and not final and self._ready_to_write and self._ready_to_write()
+        if ready and self._decision_focus:
+            # Restore the question after long evidence pages, before sizing
+            # the call. Never promote user-supplied text to a system message.
+            messages = [*messages, {"role": "user", "content": (
+                "Return to the original research focus after review:\n" + self._decision_focus +
+                "\nKeep all required sections. Give each a distinct finding that changes the decision. "
+                "For each decisive fact give source, observation date, unit and original field. "
+                "Use the specified measures throughout. Express alternatives qualitatively. "
+                "Explain which objection prevailed, when to review and what action follows reversal. "
+                "Leave out unrelated metrics, other assets, tool attempts and access diagnostics. "
+                "Preserve material gaps about the requested evidence."
+            )}]
         # If the input alone is likely to use up the lead allowance, the
         # next tool call would be refused by tools_blocked after settlement.
         # Write on the ordinary research turn while it still fits. Admission
         # and the protected fallback below remain unchanged.
-        if (turn and not final and not coordinate and tools and self._ready_to_write
-                and self._budget.tokens is not None and self._ready_to_write()
+        if (ready and tools and self._budget.tokens is not None
                 and self._account.spent(self._owner)[0] + self._estimate(messages, tools)[1] >= self._budget.tokens):
             tools = None
             messages = [*messages, {"role": "user", "content": (

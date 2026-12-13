@@ -2307,7 +2307,8 @@ def test_debate_continuation_uses_one_ordered_batch_and_scoped_briefs(sandbox, m
     chair = _step("chair", after=("review",))
     protocol = f"Question\n{opening.instruction}\n{review.instruction}\n{chair.instruction}\nFormat"
     objective = f"\nOriginal request\n{opening.instruction}\nPreserve this."
-    book = replace(_playbook(opening, review, chair), goal=protocol + objective, final_report_instruction=protocol)
+    book = replace(_playbook(opening, review, chair), goal=protocol + objective,
+                   final_report_instruction=protocol, identity_request="Original request\nPrivate metadata")
     assert lead._specialist_objective(replace(book, final_report_instruction="")) == book.goal
     assert lead._specialist_objective(replace(book, goal=objective)) == objective
     seen = []
@@ -2331,6 +2332,8 @@ def test_debate_continuation_uses_one_ordered_batch_and_scoped_briefs(sandbox, m
             assert batch["next_batch"] == ["review", "chair"]
             return _call("delegate", steps=batch["next_batch"])
         assert "get_stock_news" in {t["function"]["name"] for t in tools}
+        assert messages[-1]["role"] == "user" and "Original request" in messages[-1]["content"]
+        assert "Private metadata" not in str(messages)
         assert "next_batch" not in batch
         assert "Never infer that the source lacks the data" in batch["report_guidance"]
         return _answer("## Findings\n\nDecision after review.")
