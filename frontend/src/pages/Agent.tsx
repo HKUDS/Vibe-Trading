@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import i18n from "@/i18n";
 import { useEffect, useRef, useState, useMemo, useCallback } from "react";
-import { useSearchParams } from "react-router";
+import { useLocation, useSearchParams } from "react-router";
 import { ArrowDown } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -247,6 +247,14 @@ export function Agent() {
   const [searchParams, setSearchParams] = useSearchParams();
   const listRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<ComposerHandle>(null);
+  const paperLocation = useLocation();
+  const paperDraftKey = useRef<string | null>(null);
+  useEffect(() => {
+    const draft = paperLocation.state?.paperDraft;
+    if (typeof draft !== "string" || paperDraftKey.current === paperLocation.key) return;
+    paperDraftKey.current = paperLocation.key;
+    composerRef.current?.fill(draft);
+  }, [paperLocation]);
   const liveRuntimeRef = useRef<LiveRuntimePanelHandle>(null);
   const goalOpenRequestRef = useRef(0);
   const sseSessionRef = useRef<string | null>(null);

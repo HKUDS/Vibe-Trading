@@ -519,7 +519,7 @@
       "scheduled": "Enter a research instruction, choose its cadence, and save. The local scheduler must be enabled for jobs to run; delivery also needs a configured channel.",
       "runtime": "Configure a broker connection in Settings or Portfolio first. Available trading actions depend on that broker's capabilities and your authorization.",
       "settings": "Configure a model to start. Add data sources or broker connections as your task needs them; public-market research does not require a broker account.",
-      "paperTrading": "Only completed daily bars can settle. Strategies see prior days only and fill at the execution day’s close. Wait until 30 minutes after the regular market close; no background execution is scheduled.",
+      "paperTrading": "Ask the agent to settle after daily data is ready, usually 30 minutes after close. No background schedule is active.",
       "researchLab": "Test trading costs, frozen out-of-sample parameters, factor definitions and saved research evidence."
     }
   },
@@ -3236,7 +3236,9 @@
   },
   "paper": {
     "title": "Paper trading",
-    "description": "Test daily trades with simulated funds. No broker orders are sent.",
+    "description": "Ask the agent to set up or update a simulation. View holdings, fills and shadow comparisons here. No broker orders are sent.",
+    "askAgent": "Ask Agent",
+    "updatePrompt": "Settle this local simulation and report changes and any missing data",
     "accounts": "Accounts",
     "newAccount": "New paper account",
     "eligible": "Eligible from {{date}}; holidays wait for the next available session.",
@@ -3256,7 +3258,7 @@
     "create": "Create account",
     "working": "Working…",
     "advance": "Settle account",
-    "executionNote": "Only completed daily bars can settle. Strategies see prior days only and fill at the execution day’s close. Wait until 30 minutes after the regular market close; no background execution is scheduled.",
+    "executionNote": "Ask the agent to settle after daily data is ready, usually 30 minutes after close. No background schedule is active.",
     "date": "Execution date",
     "mode": "Input mode",
     "orders": "Explicit orders",

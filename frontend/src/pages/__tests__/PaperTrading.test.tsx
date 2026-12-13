@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Routes, Route, useLocation } from "react-router";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { PaperTrading } from "../PaperTrading";
 import { paperApi, personalApi, combineShadows } from "@/lib/api";
 
@@ -34,66 +35,38 @@ beforeEach(() => {
   vi.mocked(paperApi.get).mockResolvedValue(account);
 });
 
-test("uses the server clock and never announces a pending settlement as saved", async () => {
-  vi.mocked(paperApi.write).mockResolvedValue({
-    status: "pending_settlement",
-    reason: "PAPER_DATA_NOT_READY",
-  });
-  render(<PaperTrading />);
-  await screen.findByRole("option", { name: "Example · USD" });
-  fireEvent.change(screen.getByLabelText("paper.accounts"), {
-    target: { value: "paper-1" },
-  });
-  fireEvent.click(await screen.findByRole("button", { name: "paper.advance" }));
-  await waitFor(() =>
-    expect(paperApi.write).toHaveBeenCalledWith({
-      action: "settle",
-      account_id: "paper-1",
-    }),
+function Draft() {
+  const location = useLocation();
+  return <p>{location.state.paperDraft}</p>;
+}
+function renderPage() {
+  render(
+    <MemoryRouter initialEntries={["/paper-trading"]}>
+      <Routes>
+        <Route path="/paper-trading" element={<PaperTrading />} />
+        <Route path="/" element={<Draft />} />
+      </Routes>
+    </MemoryRouter>,
   );
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "PAPER_DATA_NOT_READY",
-  );
-  expect(screen.getByRole("status")).toHaveTextContent("paper.notSaved");
-  expect(screen.queryByText("paper.saved")).not.toBeInTheDocument();
+}
+test("selects an account without writing and hands settlement to the agent", async () => {
+  renderPage();
+  await screen.findByText(account.id);
+  expect(screen.queryByRole("button", { name: "paper.create" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "paper.settle" })).toBeNull();
+  fireEvent.click(screen.getAllByRole("link", { name: /paper.askAgent/ })[1]);
+  expect(
+    await screen.findByText("paper.updatePrompt · id=paper-1"),
+  ).toBeInTheDocument();
+  expect(paperApi.write).not.toHaveBeenCalled();
 });
-
-test("preserves configurable initial ledger and next-session selection", async () => {
-  vi.mocked(paperApi.write).mockResolvedValue({ ...account });
-  render(<PaperTrading />);
-  fireEvent.change(screen.getByLabelText("paper.label"), {
-    target: { value: "My simulated account" },
-  });
-  fireEvent.change(screen.getByLabelText("paper.start"), {
-    target: { value: "next_session" },
-  });
-  fireEvent.change(screen.getByLabelText(/paper.cash/), {
-    target: { value: "2500" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "paper.addPosition" }));
-  fireEvent.change(screen.getByLabelText("paper.symbol"), {
-    target: { value: "AAPL.US" },
-  });
-  fireEvent.change(screen.getByLabelText("paper.quantity"), {
-    target: { value: "5" },
-  });
-  fireEvent.change(screen.getByLabelText("paper.cost"), {
-    target: { value: "100" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "paper.create" }));
-  await waitFor(() =>
-    expect(paperApi.write).toHaveBeenCalledWith({
-      action: "create",
-      request_id: expect.any(String),
-      label: "My simulated account",
-      base_currency: "USD",
-      start: "next_session",
-      cash: "2500",
-      positions: [{ symbol: "AAPL.US", qty: 5, avg_cost: 100 }],
-    }),
-  );
+test("empty accounts hand creation to a draft, never a write", async () => {
+  vi.mocked(paperApi.list).mockResolvedValue([]);
+  renderPage();
+  fireEvent.click(screen.getByRole("link", { name: /paper.askAgent/ }));
+  expect(await screen.findByText("paper.newAccount")).toBeInTheDocument();
+  expect(paperApi.write).not.toHaveBeenCalled();
 });
-
 const version = {
   source_id: "journal",
   version: "v1",
@@ -111,39 +84,17 @@ const version = {
   },
 };
 
-test("historical validation never opens an account and hands off the tested configuration", async () => {
+test("strategy handoff pins the selected source, version and run without opening an account", async () => {
   vi.mocked(personalApi.list).mockResolvedValue([version]);
-  vi.mocked(personalApi.execute).mockResolvedValue({
-    run_id: "derived-00000001",
-    metrics: {
-      total_return: 0.12,
-      max_drawdown: -0.03,
-      gross_turnover: 2,
-      total_trades: 4,
-      fees: 5,
-    },
-  });
-  render(<PaperTrading />);
+  renderPage();
   fireEvent.click(screen.getByRole("button", { name: "paper.personal" }));
-  fireEvent.click(
-    await screen.findByRole("button", { name: "paper.validate" }),
-  );
-  const start = await screen.findByRole("button", {
-    name: /paper.fromRun · 00000001/,
-  });
-  expect(personalApi.execute).toHaveBeenCalledWith({
-    action: "backtest",
-    source_id: "journal",
-    version: "v1",
-    robustness: false,
-  });
-  fireEvent.click(start);
-  expect(await screen.findByLabelText("paper.run")).toHaveValue(
-    "derived-00000001",
-  );
+  fireEvent.click(await screen.findByRole("link", { name: /paper.track/ }));
+  expect(
+    await screen.findByText(/paper.track · .*journal.*v1.*frozen/),
+  ).toBeInTheDocument();
+  expect(personalApi.execute).not.toHaveBeenCalled();
   expect(paperApi.write).not.toHaveBeenCalled();
 });
-
 test("a forward comparison cannot detach its source or show unearned historical returns", async () => {
   vi.mocked(personalApi.list).mockResolvedValue([version]);
   vi.mocked(paperApi.get).mockResolvedValue({
@@ -162,7 +113,7 @@ test("a forward comparison cannot detach its source or show unearned historical 
       difference_pp: null,
     },
   });
-  render(<PaperTrading />);
+  renderPage();
   await screen.findByRole("option", { name: "Example · USD" });
   fireEvent.change(screen.getByLabelText("paper.accounts"), {
     target: { value: account.id },
@@ -194,7 +145,7 @@ test("combines only selected shadow accounts in the requested reporting currency
     difference_pp: null,
     reason: "waiting_for_common_marks",
   });
-  render(<PaperTrading />);
+  renderPage();
   fireEvent.click((await screen.findAllByText("paper.combine"))[0]);
   fireEvent.click(screen.getByRole("checkbox", { name: /Example/ }));
   fireEvent.click(screen.getByRole("checkbox", { name: /Other/ }));

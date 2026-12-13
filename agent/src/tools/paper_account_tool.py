@@ -8,6 +8,20 @@ from src.personal.service import PersonalAction, execute, strategies
 from src.paper.service import PaperAction, read, write
 
 
+def _describe_rules(report):
+    # The model stores CART's left-child flag. Don't ask the LLM to infer its sign.
+    model = report.get("model") or {}
+    if model.get("leaves"):
+        report["entry_rules"] = [
+            " AND ".join(
+                f"{feature} {'<=' if left else '>'} {value}"
+                for feature, left, value in leaf["conditions"]
+            ) or "all valid rows"
+            for leaf in model["leaves"]
+        ]
+    return report
+
+
 def _result(fn, *args, **kwargs):
     try:
         result = fn(*args, **kwargs)
@@ -43,7 +57,7 @@ class PaperAccountTool(BaseTool):
         "type": "object",
         "properties": {
             "action": {"type": "string", "enum": ["list", "show", "history", "strategies", "compare"]},
-            "account_id": {"type": "string", "description": "Simulation ID for show or history."},
+            "account_id": {"type": "string", "description": "One local ID required for show, history or shadow compare."},
             "include_hidden": {"type": "boolean", "description": "Include hidden accounts in list."},
             "offset": {"type": "integer", "description": "Rows to skip."},
             "limit": {"type": "integer", "description": "Page size, 1–500."},
@@ -63,8 +77,12 @@ class PaperAccountTool(BaseTool):
         """
         kwargs.pop("run_dir", None)  # Agent workspace metadata, never a ledger path.
         if kwargs.get("action") == "strategies":
-            return _result(lambda: strategies()[kwargs.get("offset", 0) :][: kwargs.get("limit", 5)])
+            return _result(lambda: [
+                _describe_rules(row) for row in strategies()[kwargs.get("offset", 0) :][: kwargs.get("limit", 5)]
+            ])
         if kwargs.get("action") == "compare":
+            if not kwargs.get("account_id"):
+                return json.dumps({"error": "compare requires one shadow account_id from list"})
             return _result(lambda: read("show", kwargs["account_id"])["comparison"])
         kwargs.setdefault("limit", 20)
         return _result(read, **kwargs)
@@ -126,9 +144,16 @@ class PaperTradeTool(FileBoundTool, BaseTool):
                 "type": "string",
                 "description": "Latest source digest reviewed before tracking.",
             },
-            "source_id": {"type": "string", "description": "Local journal source identifier."},
+            "source_id": {"type": "string", "description": "Omit on first import. Never invent this ID. Use a returned source_id for updates."},
             "version": {"type": "string", "description": "Accepted personal strategy digest."},
-            "journal_path": {"type": "string", "description": "Use the supplied uploads/... path directly. Never search the filesystem for journals."},
+            "journal_path": {
+                "type": "string",
+                "description": "Use the supplied uploads/... path directly. Never search the filesystem for journals.",
+            },
+            "include_review": {
+                "type": "boolean",
+                "description": "On import only, return historical review for an accepted version.",
+            },
             "through": {"type": "string", "description": "Last covered session YYYY-MM-DD."},
             "initial": {
                 "type": "array",
@@ -176,5 +201,35 @@ class PaperTradeTool(FileBoundTool, BaseTool):
         """
         kwargs.pop("run_dir", None)
         if kwargs.get("action") in PersonalAction.model_fields["action"].annotation.__args__:
-            return _result(lambda: execute(PersonalAction.model_validate(kwargs), roots=self.roots))
+            return _result(self._personal, kwargs)
         return _result(lambda: write(PaperAction.model_validate(kwargs), timeout=300))
+
+    def _personal(self, kwargs):
+        review = kwargs.pop("include_review", False)
+        if type(review) is not bool or (review and kwargs["action"] != "import"):
+            raise ValueError("include_review requires an import and a boolean")
+        request = PersonalAction.model_validate(kwargs)
+        try:
+            result = execute(request, roots=self.roots)
+        except KeyError as exc:
+            if exc.args != ("personal_source_not_found",):
+                raise
+            return {
+                "error": "personal_source_not_found",
+                "hint": "Omit source_id on first import only. For updates check paper_account strategies.",
+            }
+        # An optional read failure must not make the agent repeat a committed write.
+        if request.action == "import":
+            _describe_rules(result)
+        if request.action == "import" and not result["accepted"]:
+            result["notice"] = "Stop here. Report quarter reasons. Missing matches are unavailable, not zero."
+        elif review and result["accepted"]:
+            followup = PersonalAction(action="review", source_id=result["source_id"], version=result["version"])
+            result["review"] = json.loads(_result(execute, followup, roots=self.roots))
+        elif request.action == "track":
+            def receipt():
+                account = read("show", result["account_id"])
+                return {key: account[key] for key in ("id", "label", "base_currency", "comparison")}
+
+            result["paper"] = json.loads(_result(receipt))
+        return result

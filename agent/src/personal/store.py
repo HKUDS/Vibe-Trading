@@ -299,6 +299,8 @@ def ingest(
         codes.update(moves)
     previous = None
     if source_id:
+        if not (get_runtime_root() / "shadow" / "sources.db").is_file():
+            raise KeyError("personal_source_not_found")
         with store(readonly=True) as db:
             previous = get_study(db, source_id)
     if reconcile_from and (not previous or previous["version"] != reconcile_from):

@@ -3124,7 +3124,7 @@
       "scheduled": "Araştırma talimatını girin, sıklığını seçip kaydedin. Çalıştırma için yerel zamanlayıcı etkin olmalıdır; gönderim için de yapılandırılmış bir kanal gerekir.",
       "runtime": "Önce Ayarlar veya Portföy’de bir aracı kurum bağlantısı kurun. Kullanılabilir işlemler, kurumun yeteneklerine ve verdiğiniz yetkiye bağlıdır.",
       "settings": "Başlamak için bir model yapılandırın. Gerektikçe veri kaynakları veya aracı kurum bağlantıları ekleyin; kamuya açık piyasa araştırması için aracı kurum hesabı gerekmez.",
-      "paperTrading": "Yalnızca tamamlanmış günlük mumlar işlenir. Stratejiler önceki günleri okur ve işlem gününün kapanışında gerçekleşir. Normal kapanıştan 30 dakika sonrasını bekleyin; otomatik çalıştırma planlanmaz.",
+      "paperTrading": "Günlük veriler hazır olduğunda, genellikle kapanıştan 30 dakika sonra ajandan hesaplaşma isteyin. Otomatik hesaplaşma planlanmadı.",
       "projects": "Bir proje oluşturun ya da araştırma asistanının araştırmayı kaydederken başlatmasına izin verin. Fikir ve not eklemek, not revizyonlarını karşılaştırıp dışa aktarmak için bir projeyi açın. Sohbetin üstündeki çubuktan bir sohbete proje bağlayın.",
       "researchLab": "Maliyetleri, sabitlenmiş örneklem dışı parametreleri, faktör tanımlarını ve kaydedilmiş kanıtları sınayın."
     }
@@ -3236,7 +3236,9 @@
   },
   "paper": {
     "title": "Sanal işlem",
-    "description": "Günlük işlemleri sanal fonlarla deneyin. Aracı kuruma emir gönderilmez.",
+    "description": "Simülasyonu oluşturmasını veya güncellemesini ajandan isteyin. Pozisyonları, işlemleri ve gölge hesap karşılaştırmasını burada izleyin. Aracı kuruma emir gönderilmez.",
+    "askAgent": "Ajana sor",
+    "updatePrompt": "Bu yerel simülasyonun hesaplaşmasını yap ve değişikliklerle eksik verileri bildir",
     "accounts": "Hesaplar",
     "newAccount": "Yeni sanal hesap",
     "eligible": "{{date}} tarihinden itibaren; tatillerde sonraki uygun seans beklenir.",
@@ -3256,7 +3258,7 @@
     "create": "Hesap oluştur",
     "working": "İşleniyor…",
     "advance": "Hesabı güncelle",
-    "executionNote": "Yalnızca tamamlanmış günlük mumlar işlenir. Stratejiler önceki günleri okur ve işlem gününün kapanışında gerçekleşir. Normal kapanıştan 30 dakika sonrasını bekleyin; otomatik çalıştırma planlanmaz.",
+    "executionNote": "Günlük veriler hazır olduğunda, genellikle kapanıştan 30 dakika sonra ajandan hesaplaşma isteyin. Otomatik hesaplaşma planlanmadı.",
     "date": "İşlem tarihi",
     "mode": "Giriş modu",
     "orders": "Doğrudan emirler",

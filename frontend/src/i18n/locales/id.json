@@ -518,7 +518,7 @@
       "scheduled": "Isi instruksi riset, pilih frekuensi, dan simpan. Penjadwal lokal harus diaktifkan agar tugas berjalan; pengiriman juga memerlukan kanal yang telah diatur.",
       "runtime": "Atur koneksi broker di Pengaturan atau Portofolio terlebih dahulu. Tindakan perdagangan yang tersedia bergantung pada kemampuan broker dan otorisasi Anda.",
       "settings": "Atur model untuk memulai. Tambahkan data atau koneksi broker sesuai kebutuhan; riset data pasar publik tidak memerlukan akun broker.",
-      "paperTrading": "Hanya candle harian yang selesai dapat diproses. Strategi membaca hari sebelumnya dan dieksekusi pada penutupan hari eksekusi. Tunggu 30 menit setelah penutupan reguler; tidak ada eksekusi otomatis yang dijadwalkan.",
+      "paperTrading": "Minta agen menyelesaikan simulasi saat data harian siap, biasanya 30 menit setelah penutupan. Tidak ada jadwal otomatis.",
       "projects": "Buat proyek, atau biarkan asisten riset membuatnya saat menyimpan riset. Buka proyek untuk menambah ide dan catatan, membandingkan revisi catatan, dan mengekspornya. Tautkan proyek ke obrolan dari bilah di atas percakapan.",
       "researchLab": "Periksa biaya, parameter terkunci di luar sampel, rumus faktor, dan bukti tersimpan."
     }
@@ -3236,7 +3236,9 @@
   },
   "paper": {
     "title": "Trading simulasi",
-    "description": "Uji transaksi harian dengan dana virtual. Tidak ada pesanan yang dikirim ke broker.",
+    "description": "Minta agen membuat atau memperbarui simulasi. Lihat posisi, transaksi dan perbandingan akun bayangan di sini. Tidak ada pesanan yang dikirim ke broker.",
+    "askAgent": "Tanya agen",
+    "updatePrompt": "Selesaikan simulasi lokal ini dan laporkan perubahan serta data yang kurang",
     "accounts": "Akun",
     "newAccount": "Akun simulasi baru",
     "eligible": "Mulai paling awal {{date}}; hari libur menunggu sesi berikutnya yang tersedia.",
@@ -3256,7 +3258,7 @@
     "create": "Buat akun",
     "working": "Memproses…",
     "advance": "Perbarui saldo",
-    "executionNote": "Hanya candle harian yang selesai dapat diproses. Strategi membaca hari sebelumnya dan dieksekusi pada penutupan hari eksekusi. Tunggu 30 menit setelah penutupan reguler; tidak ada eksekusi otomatis yang dijadwalkan.",
+    "executionNote": "Minta agen menyelesaikan simulasi saat data harian siap, biasanya 30 menit setelah penutupan. Tidak ada jadwal otomatis.",
     "date": "Tanggal eksekusi",
     "mode": "Mode masukan",
     "orders": "Pesanan langsung",

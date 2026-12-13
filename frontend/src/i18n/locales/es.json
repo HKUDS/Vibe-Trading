@@ -518,7 +518,7 @@
       "scheduled": "Introduce la instrucción de investigación, elige la frecuencia y guarda. El programador local debe estar activado para ejecutar tareas; el envío requiere un canal configurado.",
       "runtime": "Primero configura una conexión de bróker en Ajustes o Cartera. Las operaciones disponibles dependen de sus capacidades y de tu autorización.",
       "settings": "Configura un modelo para empezar. Añade datos o conexiones de brókeres según lo necesites; investigar datos públicos de mercado no requiere una cuenta de bróker.",
-      "paperTrading": "Solo se liquidan velas diarias completas. Las estrategias leen días anteriores y ejecutan al cierre del día indicado. Espera 30 minutos tras el cierre habitual; no se programa ejecución automática.",
+      "paperTrading": "Pide al agente la liquidación cuando haya datos diarios, normalmente 30 minutos después del cierre. No hay liquidación programada.",
       "projects": "Crea un proyecto o deja que el asistente de investigación inicie uno al guardar una investigación. Abre un proyecto para añadir ideas y notas, comparar revisiones de notas y exportarlas. Vincula un proyecto a un chat desde la barra sobre la conversación.",
       "researchLab": "Compruebe costes, parámetros fijados fuera de muestra, fórmulas de factores y evidencias guardadas."
     }
@@ -3236,7 +3236,9 @@
   },
   "paper": {
     "title": "Trading simulado",
-    "description": "Prueba operaciones diarias con fondos ficticios. No se envían órdenes al bróker.",
+    "description": "Pide al agente que cree o actualice la simulación. Consulta posiciones, ejecuciones y comparaciones con la cuenta sombra. No se envían órdenes al bróker.",
+    "askAgent": "Pedir al agente",
+    "updatePrompt": "Liquida esta simulación local e informa de los cambios y datos pendientes",
     "accounts": "Cuentas",
     "newAccount": "Nueva cuenta simulada",
     "eligible": "Disponible desde {{date}}; los festivos esperan a la siguiente sesión disponible.",
@@ -3256,7 +3258,7 @@
     "create": "Crear cuenta",
     "working": "Procesando…",
     "advance": "Actualizar saldos",
-    "executionNote": "Solo se liquidan velas diarias completas. Las estrategias leen días anteriores y ejecutan al cierre del día indicado. Espera 30 minutos tras el cierre habitual; no se programa ejecución automática.",
+    "executionNote": "Pide al agente la liquidación cuando haya datos diarios, normalmente 30 minutos después del cierre. No hay liquidación programada.",
     "date": "Fecha de ejecución",
     "mode": "Modo de entrada",
     "orders": "Órdenes explícitas",

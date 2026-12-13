@@ -518,7 +518,7 @@
       "scheduled": "Informe a instrução de pesquisa, escolha a frequência e salve. O agendador local deve estar habilitado para executar tarefas; a entrega também requer um canal configurado.",
       "runtime": "Primeiro configure uma conexão de corretora em Configurações ou Carteira. As operações disponíveis dependem dos recursos da corretora e da sua autorização.",
       "settings": "Configure um modelo para começar. Adicione dados ou conexões de corretoras conforme necessário; pesquisas com dados públicos de mercado não exigem conta em corretora.",
-      "paperTrading": "Somente candles diários completos são liquidados. As estratégias leem dias anteriores e executam no fechamento do dia indicado. Aguarde 30 minutos após o fechamento regular; nenhuma execução automática é agendada.",
+      "paperTrading": "Solicite a liquidação ao agente quando os dados diários estiverem disponíveis, geralmente 30 minutos após o fechamento. Não há liquidação agendada.",
       "projects": "Crie um projeto ou deixe o assistente de pesquisa iniciar um ao salvar uma pesquisa. Abra um projeto para adicionar ideias e notas, comparar revisões de notas e exportá-las. Vincule um projeto a um chat pela barra acima da conversa.",
       "researchLab": "Verifique custos, parâmetros fixados fora da amostra, fórmulas de fatores e evidências salvas."
     }
@@ -3236,7 +3236,9 @@
   },
   "paper": {
     "title": "Negociação simulada",
-    "description": "Teste operações diárias com recursos fictícios. Nenhuma ordem é enviada à corretora.",
+    "description": "Peça ao agente para criar ou atualizar a simulação. Consulte posições, execuções e comparações com a conta sombra. Nenhuma ordem é enviada à corretora.",
+    "askAgent": "Pedir ao agente",
+    "updatePrompt": "Faça a liquidação desta simulação local e informe mudanças e dados ausentes",
     "accounts": "Contas",
     "newAccount": "Nova conta simulada",
     "eligible": "Disponível a partir de {{date}}; feriados aguardam a próxima sessão disponível.",
@@ -3256,7 +3258,7 @@
     "create": "Criar conta",
     "working": "Processando…",
     "advance": "Apurar saldos",
-    "executionNote": "Somente candles diários completos são liquidados. As estratégias leem dias anteriores e executam no fechamento do dia indicado. Aguarde 30 minutos após o fechamento regular; nenhuma execução automática é agendada.",
+    "executionNote": "Solicite a liquidação ao agente quando os dados diários estiverem disponíveis, geralmente 30 minutos após o fechamento. Não há liquidação agendada.",
     "date": "Data de execução",
     "mode": "Modo de entrada",
     "orders": "Ordens explícitas",

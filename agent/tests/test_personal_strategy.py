@@ -316,7 +316,7 @@ def test_trading_file_to_history_and_forward_only_api(tmp_path, monkeypatch, cap
     from src.api import paper_trade_routes as routes
     from src.paper.ledger import Ledger
     from src.personal import service
-    from src.tools.paper_account_tool import PaperAccountTool
+    from src.tools.paper_account_tool import PaperAccountTool, PaperTradeTool
 
     class Clock(datetime):
         @classmethod
@@ -351,13 +351,21 @@ def test_trading_file_to_history_and_forward_only_api(tmp_path, monkeypatch, cap
     assert client.get(endpoint).json() == []
     assert not (tmp_path / "shadow").exists()
     req = {"action": "import", "journal_path": "uploads/test.csv", "through": "2025-12-31", "cash": 100000}
+    writer = PaperTradeTool()
+    invalid = json.loads(writer.execute(**req, source_id="invented"))
+    assert invalid["error"] == "personal_source_not_found"
+    assert not (tmp_path / "shadow").exists()
     result = client.post(endpoint, json=req).json()
     assert result.get("accepted"), result
     assert client.post(endpoint, json=req).json() == result
     ref = {k: result[k] for k in ("version", "source_id")}
-    assert json.loads(PaperAccountTool().execute(action="strategies")) == [result]
+    listed, = json.loads(PaperAccountTool().execute(action="strategies"))
+    rules = listed.pop("entry_rules")
+    assert rules[0].startswith("r1 <= -") and listed == result
+    combined = json.loads(writer.execute(**req, include_review=True))
+    assert combined["entry_rules"] == rules
     review = client.post(endpoint, json=dict(ref, action="review")).json()
-    assert len(review["windows"]) == 2
+    assert len(review["windows"]) == 2 and combined["review"] == review
     report = client.post(endpoint, json=dict(ref, action="backtest", robustness=True)).json()
     assert report["sessions"] > 100 and report["metrics"]["total_trades"] > 0
     assert len(report["variants"]) == 2
@@ -374,7 +382,10 @@ def test_trading_file_to_history_and_forward_only_api(tmp_path, monkeypatch, cap
     assert client.post(endpoint, json={**tracking, "anchor_version": "stale"}).status_code == 422
     aid = client.post(endpoint, json=tracking).json()["account_id"]
     assert client.post(endpoint, json=tracking).json()["account_id"] == aid
-    assert client.get("/api/paper-accounts/" + aid).json()["comparison"]["curve"] == []
+    receipt = json.loads(writer.execute(**tracking))
+    assert receipt["paper"]["id"] == aid
+    assert receipt["paper"]["comparison"] == client.get("/api/paper-accounts/" + aid).json()["comparison"]
+    assert receipt["paper"]["comparison"]["curve"] == []
     duplicated = client.post(
         endpoint, json=dict(action="combine", account_ids=[aid, aid], base_currency="USD")
     )

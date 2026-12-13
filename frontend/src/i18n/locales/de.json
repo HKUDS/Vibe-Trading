@@ -518,7 +518,7 @@
       "scheduled": "Gib einen Rechercheauftrag ein, wähle die Häufigkeit und speichere. Für die Ausführung muss der lokale Planer aktiviert sein; zur Zustellung ist ein eingerichteter Kanal nötig.",
       "runtime": "Richte zuerst unter Einstellungen oder Portfolio eine Brokerverbindung ein. Verfügbare Handelsaktionen hängen von den Brokerfunktionen und deiner Autorisierung ab.",
       "settings": "Richte zunächst ein Modell ein. Ergänze Datenquellen oder Brokerverbindungen nach Bedarf; für öffentliche Marktrecherche ist kein Brokerkonto nötig.",
-      "paperTrading": "Nur abgeschlossene Tageskerzen werden abgerechnet. Strategien sehen vorherige Tage und handeln zum Schlusskurs des Ausführungstags. Bitte 30 Minuten nach regulärem Börsenschluss warten; es wird keine automatische Ausführung geplant.",
+      "paperTrading": "Bitten Sie den Agenten um Abrechnung, wenn die Tagesdaten vorliegen, meist 30 Minuten nach Börsenschluss. Keine automatische Abrechnung.",
       "projects": "Lege ein Projekt an oder lass den Forschungsassistenten beim Speichern eines anlegen. Öffne ein Projekt, um Ideen und Notizen hinzuzufügen, Notiz-Revisionen zu vergleichen und zu exportieren. Ordne einem Chat über die Leiste über dem Gespräch ein Projekt zu.",
       "researchLab": "Prüfen Sie Kosten, fixierte Parameter außerhalb der Stichprobe, Faktordefinitionen und gespeicherte Belege."
     }
@@ -3236,7 +3236,9 @@
   },
   "paper": {
     "title": "Simulierter Handel",
-    "description": "Tägliche Trades mit virtuellem Kapital testen. Es werden keine Brokeraufträge gesendet.",
+    "description": "Der Agent richtet die Simulation ein und aktualisiert sie auf Anfrage. Hier sehen Sie Positionen, Ausführungen und Schattenvergleiche. Keine Brokeraufträge.",
+    "askAgent": "Agent fragen",
+    "updatePrompt": "Rechne die lokale Simulation ab und melde Änderungen und fehlende Daten",
     "accounts": "Konten",
     "newAccount": "Neues Simulationskonto",
     "eligible": "Ab {{date}} möglich; an Feiertagen wird auf die nächste verfügbare Sitzung gewartet.",
@@ -3256,7 +3258,7 @@
     "create": "Konto erstellen",
     "working": "Wird verarbeitet…",
     "advance": "Konto abrechnen",
-    "executionNote": "Nur abgeschlossene Tageskerzen werden abgerechnet. Strategien sehen vorherige Tage und handeln zum Schlusskurs des Ausführungstags. Bitte 30 Minuten nach regulärem Börsenschluss warten; es wird keine automatische Ausführung geplant.",
+    "executionNote": "Bitten Sie den Agenten um Abrechnung, wenn die Tagesdaten vorliegen, meist 30 Minuten nach Börsenschluss. Keine automatische Abrechnung.",
     "date": "Ausführungsdatum",
     "mode": "Eingabemodus",
     "orders": "Explizite Aufträge",
