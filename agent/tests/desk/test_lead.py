@@ -2370,3 +2370,32 @@ def test_lead_writes_before_unusable_tool_call_only_with_current_reviews(
     assert observed == [offer_tools]
     assert not model.used_report_reserve
     assert account.spent("lead") == (20, 1)
+
+
+def test_optional_notes_surface_the_required_synthesis_only_when_ready(sandbox, monkeypatch):
+    book = _playbook(_step("left", required=False), _step("right", required=False),
+                     _step("decision", after=("left", "right")), _step("extra", required=False, after=("left",)))
+    done = []
+
+    def script(messages, tools):
+        if not messages[0]["content"].startswith("You are the lead"):
+            return _answer("Independent note")
+        if not done:
+            done.append("left")
+            return _call("delegate", steps=["left"])
+        payload = json.loads(_tool_message(messages).splitlines()[-1])
+        if len(done) == 1:
+            assert "next_batch" not in payload
+            done.append("right")
+            return _call("delegate", steps=["right"])
+        if len(done) == 2:
+            assert payload["next_batch"] == ["decision"]
+            done.extend(payload["next_batch"])
+            return _call("delegate", steps=payload["next_batch"])
+        assert "next_batch" not in payload
+        return _answer("## Findings\n\nDecided.")
+
+    _provider(monkeypatch, script)
+    view = _await_finish(sandbox, lead.start_desk_run(book, as_of=None, budget=lead.RunBudget(actual_token_limit=400_000)))
+    assert "Decided." in view.report_markdown
+    assert done == ["left", "right", "decision"]

@@ -273,7 +273,35 @@ vibe-trading run -p "Deep dive BTC on-chain: whale flows, exchange balances, min
 
 ### Desk Workflows
 
+Open **Desk → Start from scratch**, enter a workflow ID and choose **Create workflow**.
+This creates a saved workflow with a required `goal` input, collection and report
+endpoints. Drag a role between stages to run it later, or into a stage to run it
+alongside the other roles. You can also add roles with the keyboard and change
+their stage in the inspector. Mark the roles needed for a complete report.
+
+A new Bull–Bear Debate starts with independent openings. Drag **Cross-rebuttal**
+onto that debate or check its box to let each side respond to the other.
+For two roles paired in the editor, either checkbox controls both seats.
+Add an independent risk review in a later stage if you want it. It receives the
+latest round you selected. Existing debates without an explicit round count
+keep two rounds. Copy a built-in template to edit it without changing the original.
+
+The API creates a blank workflow with `POST /api/desk/definitions?definition_id=user%2Fmy_research`.
+Use the returned revision when saving edits. For a native debate set
+`parameters.rounds` to 1 or 2. For a pair in `playbook.blind_pairs`, set
+`playbook.pair_rounds` using the first seat ID as the key. Saved workflows
+use the same role permissions and run budgets as templates.
+
+For a two-session comparison, Desk can link entries in a `figures` block to
+the original closing prices and recompute signed returns and differences in
+percentage points. The observations must contain complete daily pairs with
+source, currency and adjustment. Incomplete pages and conflicting observations
+remain unverified. A verified entry does not certify the surrounding prose.
+
 ```bash
+# Run your saved workflow after adding roles
+vibe-trading --swarm-run user/my_research '{"goal":"Compare the two investment theses"}'
+
 # Bull/bear debate on a stock
 vibe-trading --swarm-run investment_committee '{"target":"TSLA","market":"US"}'
 
@@ -302,7 +330,7 @@ A review waits for its required inputs. If a specialist fails or returns
 a partial answer, the reviewer receives the gap and the report still lists
 any incomplete required work.
 
-For the investment committee, the bull and bear research independently.
+For the built-in investment committee, the bull and bear research independently.
 After both openings succeed, the lead can inspect their evidence and send
 both rebuttals, the independent review and the chair decision in one batch.
 The two rebuttals can run together. The reviewer waits for both, then the

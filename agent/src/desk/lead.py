@@ -1167,6 +1167,15 @@ class _DelegateTool(BaseTool):
             current = _current_attempts(self._run.attempts)
         refresh = [key for key, row in current.items() if row.get("needs_review")]
         continuation = self._run._follow_up_batch() if blind else ()
+        if not blind and not refresh:
+            # A lead can stop after collecting the optional analysts' answers.
+            # Surface only untouched mandatory successors with every input ready.
+            continuation = tuple(
+                step.step_id for step in self._run.steps.values()
+                if step.required and not step.blind_group and step.step_id not in current
+                and step.after and any(parent in ids for parent in step.after)
+                and all(current.get(parent, {}).get("status") == "complete" for parent in step.after)
+            )
         debate_complete = self._run._opening_group() and self._run._ready_to_write()
         # Full input bindings belong in the journal. The lead needs the action, not opaque UUIDs.
         results = [{key: value for key, value in row.items() if key != "input_attempts"} for row in results]

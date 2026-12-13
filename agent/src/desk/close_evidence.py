@@ -125,7 +125,7 @@ def declared_close(block, figure, pairs) -> tuple[str, ...]:
         for symbol, pair in pairs.items():
             for index, field in enumerate(("prior_close", "close")):
                 path = f"{symbol}.{field}"
-                if expression not in (f"value of {path}", f"{symbol} {field}"):
+                if expression not in (path, f"value of {path}", f"{symbol} {field}"):
                     continue
                 if "." in name and name != path:
                     return ()

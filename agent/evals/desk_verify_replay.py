@@ -15,7 +15,7 @@ from src.desk.figures import _RATE_SCALES, _REPORT_NUMBER, _evidence_figure, _fi
 from src.desk.frozen import _at
 from src.desk.lead import _ledger
 from src.desk.markdown import (
-    _CITATION, _FIELD, _blocks, _citation_ids, _delivered, _eligible, _expand_fields, _paragraph, _paths,
+    _CITATION, _FIELD, _blocks, _citation_ids, _close_pairs, _delivered, _eligible, _expand_fields, _paragraph, _paths,
     _price_ranges, _record_value, _report_layout, verify_markdown,
 )
 from src.tools.redaction import redact_text
@@ -53,7 +53,8 @@ def _inputs(run: Path):
         ledger.get_snapshot().snapshot_id, node_id="lead",
     ).records}
     presented = {key: set(map(tuple, paths)) for key, paths in audit["presented"].items()}
-    return _raw_answer(run, audit), records, presented, audit.get("decision_sections", meta.get("decision_sections"))
+    decisions = audit.get("decision_sections", meta.get("decision_sections"))
+    return _raw_answer(run, audit), records, presented, decisions, audit.get("market_intervals", {})
 
 
 _VERIFIED = {"verified", "derived-verified"}
@@ -126,7 +127,7 @@ def _foreign_value(display, rng, pool, cited):
     return None
 
 
-def _calibrate(blocks, checked, records, presented, decisions, sample_size, seed):
+def _calibrate(blocks, checked, records, presented, decisions, intervals, sample_size, seed):
     rng = random.Random(seed)
     sites = [
         (index, figure) for index, block in enumerate(checked.paragraphs) for figure in block.figures
@@ -136,6 +137,7 @@ def _calibrate(blocks, checked, records, presented, decisions, sample_size, seed
     pool = _other_values(records, presented)
     evidence = {key: row for key, row in records.items() if presented.get(key)}
     price_ranges = _price_ranges(evidence)
+    pairs = _close_pairs(evidence, presented, intervals)
     results = {"drift": [], "foreign": []}
 
     def audit(kind, index, figure, replacement, foreign=None):
@@ -149,6 +151,7 @@ def _calibrate(blocks, checked, records, presented, decisions, sample_size, seed
         block, backtest, decision, _ = next(islice(_report_layout(mutated, decisions), index, None))
         checked_block = _paragraph(
             block, evidence, backtest=backtest, presented=presented, price_ranges=price_ranges, decision=decision,
+            pairs=pairs,
         )
         verdict = next((
             check.role for check in checked_block.figures
@@ -205,13 +208,13 @@ def replay(run: Path, *, sample_size: int = 0, seed: int = 7, decision_sections=
     """
     result = {"run": str(run)}
     try:
-        raw, records, presented, saved_decisions = _inputs(run)
+        raw, records, presented, saved_decisions, intervals = _inputs(run)
         decisions = saved_decisions if saved_decisions is not None else decision_sections
-        checked = verify_markdown(raw, records, presented=presented, decision_sections=decisions)
+        checked = verify_markdown(raw, records, presented=presented, decision_sections=decisions, market_intervals=intervals)
     except (OSError, ValueError, LookupError, TypeError) as exc:
         return {**result, "status": "not_evaluable", "reason": str(exc)}
     blocks = tuple(_blocks(raw))
-    mutations = _calibrate(blocks, checked, records, presented, decisions, sample_size, seed) if sample_size else None
+    mutations = _calibrate(blocks, checked, records, presented, decisions, intervals, sample_size, seed) if sample_size else None
     return {
         **result, "status": "replayed", "decision_sections": list(decisions),
         "decision_sections_archived": saved_decisions is not None, "calibration": mutations,

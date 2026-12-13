@@ -41,6 +41,19 @@
   color: hsl(var(--muted-foreground));
 }
 
+.desk-debate {
+  border: 1px dashed hsl(var(--border));
+  border-radius: 0.5rem;
+  overflow-wrap: anywhere;
+  accent-color: hsl(var(--primary));
+}
+
+.desk-debate:has(input:checked) {
+  background: hsl(var(--accent));
+  border-style: solid;
+}
+
+.desk-debate[data-drop-active="true"],
 .desk-stage-column[data-drop-active="true"],
 .desk-stage-connector[data-drop-active="true"] {
   outline: 2px dashed hsl(var(--primary));

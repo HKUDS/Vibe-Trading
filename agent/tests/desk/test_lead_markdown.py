@@ -598,13 +598,14 @@ def _daily_pair(key="E1", last="105", *, symbol="NVDA.US", kind=EvidenceKind.OBS
     }, kind=kind, subject=symbol)
 
 
-def test_figure_register_binds_to_presented_close_operands_in_requested_order():
+@pytest.mark.parametrize("prior_field", ["NVDA.US prior_close", "NVDA.US.prior_close"])
+def test_figure_register_binds_to_presented_close_operands_in_requested_order(prior_field):
     text = """```figures
 105 USD | observed | value of NVDA.US.close | nvda_close
-100 USD | observed | NVDA.US prior_close | NVDA.US.prior_close
+100 USD | observed | PRIOR | NVDA.US.prior_close
 5.0000% | derived | return of NVDA.US.close, NVDA.US.prior_close | return
 -2.0000pp | derived | relative_return of NVDA.US.close, NVDA.US.prior_close, ABC.US.close, ABC.US.prior_close | spread
-```"""
+```""".replace("PRIOR", prior_field)
     records = {"E1": _daily_pair(), "E2": _daily_pair("E2", "107", symbol="ABC.US")}
     output = verify_markdown(text, records, presented={k: {()} for k in records},
                              market_intervals={k: "1D" for k in records})

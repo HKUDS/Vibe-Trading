@@ -203,6 +203,24 @@ def _roles():
 def _copy_definition(source_id: Annotated[str, Query()], definition_id: Annotated[str, Query()]):
     if not source_id.startswith("builtin/"):
         raise HTTPException(400, "Choose a built-in template to copy")
+    return _create_definition(definition_id, _read_document(source_id))
+
+
+@router.post("/definitions", status_code=201)
+def _blank_definition(definition_id: Annotated[str, Query()]):
+    return _create_definition(definition_id, {
+        "schema_version": 1,
+        "variables": [{"name": "goal", "value_type": "string", "required": True}],
+        "nodes": [
+            {"kind": "collect", "node_id": "collect", "outputs": [{"name": "snapshot", "schema": "snapshot/v1"}]},
+            {"kind": "report", "node_id": "report", "inputs": [{"name": "main_result", "schema": "decision/v1"}],
+             "outputs": [{"name": "report_md", "schema": "report_md/v1"}]},
+        ],
+        "edges": [{"source": "collect", "target": "report"}],
+    })
+
+
+def _create_definition(definition_id: str, source: dict[str, Any]):
     path = _definition_path(definition_id, writable=True)
     if not definitions.valid_definition_name(path.stem):
         raise HTTPException(400, "Expected a portable slug for the new definition ID")
@@ -213,7 +231,7 @@ def _copy_definition(source_id: Annotated[str, Query()], definition_id: Annotate
             pass
         else:
             raise HTTPException(409, "A definition with that ID already exists")
-        document = {**_read_document(source_id), "definition_id": definition_id, "revision": 1}
+        document = {**source, "definition_id": definition_id, "revision": 1}
         document.pop("migrated_from", None)
         # Template coordinates are defaults, not moves made in the editor.
         document["nodes"] = [

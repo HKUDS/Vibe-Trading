@@ -4,7 +4,7 @@ import { createMemoryRouter, Link, Outlet, RouterProvider } from "react-router";
 import i18n from "@/i18n";
 import { ApiError } from "@/lib/api";
 import { DeskEditor } from "../DeskEditor";
-import { ROLE_DRAG_TYPE, STEP_DRAG_TYPE } from "../DeskCanvas";
+import { REBUTTAL_DRAG_TYPE, ROLE_DRAG_TYPE, STEP_DRAG_TYPE } from "../DeskCanvas";
 import { controlStages } from "../graph";
 import type { DeskDefinition, DeskRoleLibrary } from "../types";
 
@@ -555,4 +555,34 @@ it("ignores a delete completion after leaving the editor", async () => {
   fireEvent.click(screen.getByRole("link", { name: "Other editor" }));
   await act(async () => pending.resolve());
   expect(router.state.location.search).toBe("?id=user%2Fother");
+});
+
+it("adds cross-rebuttal to a new independent debate by dropping it on the card", async () => {
+  renderEditor();
+  fireEvent.click(screen.getByRole("button", { name: "Add Bull–Bear Debate" }));
+  const toggle = screen.getByRole("checkbox", { name: "Cross-rebuttal for Bull–Bear Debate" });
+  expect(toggle).not.toBeChecked();
+  fireEvent.drop(screen.getByRole("button", { name: "Bull–Bear Debate" }), {
+    dataTransfer: { getData: (key: string) => key === REBUTTAL_DRAG_TYPE ? "2" : "" },
+  });
+  expect(toggle).toBeChecked();
+  expect(screen.getByLabelText("Debate rounds")).toHaveValue("2");
+  const save = screen.getByRole("button", { name: "Save workflow" });
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  expect(desk.save.mock.calls[0][0].nodes.find((node: { kind: string }) => node.kind === "debate").parameters.rounds).toBe(2);
+});
+
+it("lets either seat opt a saved pair out of cross-rebuttal", async () => {
+  renderEditor({ ...stagedDefinition, playbook: {
+    stages: [["first", "second"], ["third"]], blind_pairs: [["first", "second"]],
+  } });
+  const first = screen.getByLabelText("Cross-rebuttal for first");
+  expect(first).toBeChecked();
+  fireEvent.click(screen.getByLabelText("Cross-rebuttal for second"));
+  expect(first).not.toBeChecked();
+  const save = screen.getByRole("button", { name: "Save workflow" });
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  expect(desk.save.mock.calls[0][0].playbook.pair_rounds).toEqual({ first: 1 });
 });

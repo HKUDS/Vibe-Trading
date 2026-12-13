@@ -520,7 +520,7 @@ def _derivation(text, claim, operands):
 
 def _paragraph(
     markdown: str, evidence: Mapping[str, EvidenceRecord], *,
-    backtest, presented, price_ranges, pairs, decision: bool = False,
+    backtest, presented, price_ranges, pairs=None, decision: bool = False,
 ) -> MarkdownParagraph:
     markdown = _expand_fields(markdown)
     inline = tuple(_FIELD.finditer(markdown))
@@ -755,6 +755,15 @@ def _paragraph(
     )
 
 
+def _close_pairs(evidence, presented, market_intervals):
+    return close_pairs({
+        key: (interval, evidence[key].value) for key, interval in (market_intervals or {}).items()
+        if key in evidence and evidence[key].source == "get_market_data"
+        and evidence[key].kind is EvidenceKind.OBSERVATION and _eligible(evidence[key])
+        and isinstance(evidence[key].value, Mapping)
+    }, presented or {})
+
+
 def verify_markdown(
     text: str, evidence: Mapping[str, EvidenceRecord], *,
     presented: Mapping[str, set[tuple]] | None = None,
@@ -776,12 +785,7 @@ def verify_markdown(
     """
     if presented is not None:
         evidence = {key: record for key, record in evidence.items() if presented.get(key)}
-    pairs = close_pairs({
-        key: (interval, evidence[key].value) for key, interval in (market_intervals or {}).items()
-        if key in evidence and evidence[key].source == "get_market_data"
-        and evidence[key].kind is EvidenceKind.OBSERVATION and _eligible(evidence[key])
-        and isinstance(evidence[key].value, Mapping)
-    }, presented or {})
+    pairs = _close_pairs(evidence, presented, market_intervals)
     price_ranges = _price_ranges(evidence)
     paragraphs = []
     has_gaps = False
