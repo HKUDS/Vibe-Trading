@@ -48,7 +48,7 @@ class PaperAccountTool(BaseTool):
 
     name = "paper_account"
     description = (
-        "Read paper accounts. Use show for balances, fills and performance. History is newest first."
+        "Read paper accounts. Use show for balances, fills, performance and daily settlement diagnostics. History is newest first."
     )
     catalog_summary = "Read paper accounts, personal strategy versions, shadow comparisons, holdings, fills and NAV history."
     is_readonly = True
@@ -100,7 +100,7 @@ class PaperTradeTool(FileBoundTool, BaseTool):
     )
     description = (
         "Simulated funds only. Queue fx with request_id, cash, from_ccy, to_ccy. Create with label, base_currency and cash. Use the same request_id on retries "
-        "of create/order/attach/detach. Settle explicitly after completed daily bars. Never sends broker orders. "
+        "of create/order/attach/detach. Check show.daily before requesting manual settlement. Never sends broker orders. "
         "Import a complete journal with opening cash and through. Refresh with source_id. "
         "Backtest/review with source_id and version. Track adds label and request_id and starts from the "
         "latest real snapshot. Switch with account_id and version or stop with account_id."

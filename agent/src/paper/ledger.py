@@ -24,6 +24,12 @@ CREATE TABLE IF NOT EXISTS accounts (
     benchmark TEXT, binding_id TEXT, strategy_path TEXT, strategy_interface TEXT,
     strategy_config TEXT, ledger_seq INTEGER NOT NULL DEFAULT 0, rules_version TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS daily_diagnostics (
+    id INTEGER PRIMARY KEY, instant TEXT NOT NULL, reason TEXT NOT NULL, accounts INTEGER NOT NULL, tokens INTEGER
+);
+CREATE TABLE IF NOT EXISTS daily_reports (
+    account_id TEXT PRIMARY KEY REFERENCES accounts(id), report TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS legacy_steps (
     account_id TEXT NOT NULL REFERENCES accounts(id), revision INTEGER NOT NULL,
     document TEXT NOT NULL, PRIMARY KEY (account_id,revision)

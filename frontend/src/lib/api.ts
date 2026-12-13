@@ -2800,6 +2800,15 @@ export interface PaperPoint {
   hindsight: number; isolation_level: string | null;
 }
 export interface PaperAccount extends PaperSummary {
+  daily?: {
+    status: "waiting" | "settled" | "pending" | "catching_up" | "incident";
+    checked: string;
+    day: string | null;
+    reason?: string | null;
+    diagnosis?: string;
+    agent_error?: boolean;
+    last_success?: string | null;
+  };
   comparison?:Comparison|null;
   fx_orders?:{id:string;from_ccy:string;to_ccy:string;from_amount:string;to_amount:string|null;status:string}[];
   cash: Record<string, string>; positions: PaperPosition[]; nav: PaperPoint[];

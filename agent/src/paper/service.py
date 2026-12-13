@@ -172,6 +172,10 @@ def _detail(ledger, aid):
     from src.personal.comparison import compare
 
     account["comparison"] = compare(ledger, aid)
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_reports'").fetchone():
+        daily = db.execute("SELECT report FROM daily_reports WHERE account_id=?", (aid,)).fetchone()
+        if daily:
+            account["daily"] = json.loads(daily[0])
     flows = {
         r[0]: Decimal(r[1])
         for r in db.execute("SELECT day,amount FROM shadow_flows WHERE account_id=? AND applied=1", (aid,))

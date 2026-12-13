@@ -39,6 +39,18 @@ export function PaperTrading() {
   const [selected, select] = useState("");
   const [account, setAccount] = useState<PaperAccount>();
   const [error, fail] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  useEffect(() => {
+    const update = () => {
+      if (!document.hidden) setRefresh((n) => n + 1);
+    };
+    const timer = window.setInterval(update, 300_000);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, []);
   useEffect(() => {
     let current = true;
     fail("");
@@ -57,10 +69,10 @@ export function PaperTrading() {
     return () => {
       current = false;
     };
-  }, [hidden]);
+  }, [hidden, refresh]);
   useEffect(() => {
     let current = true;
-    setAccount(undefined);
+    if (!selected) setAccount(undefined);
     if (selected)
       paperApi
         .get(selected)
@@ -73,7 +85,7 @@ export function PaperTrading() {
     return () => {
       current = false;
     };
-  }, [selected]);
+  }, [selected, refresh]);
   const nav = account?.nav ?? [],
     last = nav[nav.length - 1];
   const run = query.get("run"),
@@ -166,7 +178,7 @@ export function PaperTrading() {
                   {account.id}
                 </code>
                 <div className="flex gap-3">
-                  {!account.comparison?.stopped && (
+                  {!account.daily && !account.comparison?.stopped && (
                     <Link
                       className="text-primary"
                       to="/"
@@ -192,6 +204,37 @@ export function PaperTrading() {
                   )}
                 </div>
               </div>
+              {account.daily && !account.comparison?.stopped && (
+                <section
+                  role="status"
+                  className="space-y-1 rounded-lg bg-muted/50 px-4 py-3"
+                >
+                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                    <strong>
+                      {t("paper.daily")} ·{" "}
+                      {t(`paper.daily_${account.daily.status}`)}
+                    </strong>
+                    {account.daily.last_success && (
+                      <span>
+                        {t("paper.settledThrough")} {account.daily.last_success}
+                      </span>
+                    )}
+                    <span className="text-xs text-muted-foreground">
+                      {t("paper.checked")}{" "}
+                      {new Date(account.daily.checked).toLocaleString()}
+                    </span>
+                  </div>
+                  {account.daily.reason && (
+                    <code className="break-all text-xs">
+                      {account.daily.reason}
+                    </code>
+                  )}
+                  {account.daily.diagnosis && <p>{account.daily.diagnosis}</p>}
+                  {account.daily.agent_error && (
+                    <p>{t("paper.diagnosisUnavailable")}</p>
+                  )}
+                </section>
+              )}
               <section className="space-y-4">
                 <div className="grid grid-cols-2 gap-4 tabular-nums sm:grid-cols-4">
                   {[

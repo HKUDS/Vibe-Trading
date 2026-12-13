@@ -6,7 +6,16 @@ For a new journal omit `source_id`. The agent can use `include_review=true` on i
 
 Review the execution assumptions. Paper uses raw prices and whole shares. Backtests can include slippage and fractional US shares. Daily strategies receive prior bars and target the next eligible open.
 
-Settlement is explicit. Wait for completed daily data, normally 30 minutes after the local close. No broker receives orders. The database lives under `<runtime_root>/paper/paper.db`. Existing paper accounts are copied from the old database on first write. Their historical NAV stays separate from forward performance.
+Automatic settlement is optional. Run one of these against the same runtime root as the account creator.
+
+- On a running API host set `VIBE_TRADING_ENABLE_SCHEDULER=1` and `VIBE_TRADING_PAPER_AUTO_SETTLE=1`. This also enables the host's other scheduled jobs.
+- For independent execution schedule `vibe-trading paper daily` or `python -m src.paper.daily` from the agent directory every 15 minutes. No API process is required.
+
+The worker waits until 30 minutes after the last applicable market close, skips completed dates and stopped shadows, and catches up in batches on restart. Hidden accounts continue to settle. Read the last check in the dashboard or the `daily` field of `paper_account` show. It records the last settlement check, not a heartbeat. Manual settlement remains available.
+
+Routine work uses no model. Three consecutive transient failures, a journal lag of three valued sessions, or an integrity incident trigger read-only diagnosis. The configured model receives a reason code and fixed context only. Calls are grouped by reason per sweep. An unresolved issue with a diagnosis is not sent again. Failed diagnostics retry after 24 hours. Count usage once per row in `daily_diagnostics` as affected accounts share the same call. Missing usage stays unknown. File comparisons still require complete updated exports from the same source.
+
+No broker receives orders. The database lives under `<runtime_root>/paper/paper.db`. Existing paper accounts are copied from the old database on first write. Their historical NAV stays separate from forward performance.
 
 ## CLI
 

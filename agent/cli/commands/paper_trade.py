@@ -52,6 +52,7 @@ def add_parser(subparsers):
     combined = commands.add_parser("combine", help="Compare independently funded shadows in one currency")
     combined.add_argument("--account-ids", nargs="+", required=True)
     combined.add_argument("--base-currency", required=True, choices=["CNY", "USD", "HKD"])
+    commands.add_parser("daily", help="Settle due local accounts and review persistent exceptions")
     commands.add_parser("strategies", help="List local personal strategy versions")
     for name in ("import", "backtest", "review", "track", "switch", "stop", "compare"):
         cmd = commands.add_parser(name)
@@ -100,7 +101,11 @@ def dispatch(args):
     try:
         from src.personal.service import PersonalAction, execute, strategies
 
-        if action == "strategies":
+        if action == "daily":
+            from src.paper.daily import run_daily
+
+            result = run_daily()
+        elif action == "strategies":
             result = strategies()
         elif action == "compare":
             result = read("show", args.account_id)["comparison"]

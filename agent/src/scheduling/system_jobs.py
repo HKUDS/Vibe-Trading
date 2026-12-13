@@ -87,6 +87,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Optional, Sequence
 
+from src.paper import daily as _paper_daily
 from src.br_data.scheduling import daily_cron_from_env as _br_data_daily_cron
 from src.br_data.scheduling import sync_job_enabled as _br_data_sync_enabled
 from src.scheduled_research.models import (
@@ -249,6 +250,13 @@ class SystemJobSpec:
 #: edited schedule/timezone on a seeded row is trusted per the local-trust
 #: boundary.
 _SYSTEM_JOB_SPECS: tuple[SystemJobSpec, ...] = (
+    SystemJobSpec(
+        id="system:paper-settle",
+        schedule_fn=_paper_daily.interval,
+        internal_callable="paper.settle",
+        title="Paper and shadow daily settlement",
+        enabled_predicate=_paper_daily.enabled,
+    ),
     # Daily after the US close; a thesis row is only written once its fixed
     # horizon has passed, so running every weekday is idempotent.
     SystemJobSpec(

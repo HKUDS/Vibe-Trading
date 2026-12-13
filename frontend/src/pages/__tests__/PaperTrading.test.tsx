@@ -153,3 +153,19 @@ test("combines only selected shadow accounts in the requested reporting currency
   expect(await screen.findByText("paper.waiting")).toBeInTheDocument();
   expect(combineShadows).toHaveBeenCalledWith(["paper-1", "second"], "USD");
 });
+
+it("shows the worker diagnosis without requesting another settlement", async () => {
+  vi.mocked(paperApi.get).mockResolvedValue({
+    ...account,
+    daily: {
+      status: "incident",
+      checked: "2026-12-10T21:30:00Z",
+      day: "2026-12-10",
+      diagnosis: "Verify the saved version.",
+    },
+  });
+  renderPage();
+  expect(await screen.findByText("Verify the saved version.")).toBeTruthy();
+  expect(screen.queryByText(/paper.advance/)).toBeNull();
+  expect(paperApi.write).not.toHaveBeenCalled();
+});

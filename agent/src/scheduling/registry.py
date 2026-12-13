@@ -144,6 +144,13 @@ def is_registered(name: object) -> bool:
 # ---------------------------------------------------------------------------
 
 
+def _paper_settle() -> None:
+    """Run the deterministic paper sweep and analyze only persistent incidents."""
+    from src.paper.daily import run_daily
+
+    run_daily()
+
+
 def _memory_review_theses() -> None:
     """Review every open investment thesis at its due horizons (deferred domain import).
 
@@ -186,6 +193,7 @@ def _br_data_run_sync() -> None:
 # dispatch-failure path (``failure_kind="dispatch"``).
 # ---------------------------------------------------------------------------
 _INTERNAL_CALLABLES: dict[str, InternalRunnable] = {
+    "paper.settle": _paper_settle,
     "memory.review_theses": _memory_review_theses,
     "br_data.run_sync": _br_data_run_sync,
 }

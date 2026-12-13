@@ -1,0 +1,6 @@
+poll_minutes: 15
+settlement_timeout_seconds: 90
+alert_after_failures: 3
+source_lag_sessions: 3
+agent_timeout_seconds: 45
+agent_retry_hours: 24

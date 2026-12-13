@@ -569,6 +569,9 @@ class AgentTuningConfig(_EnvBase):
     vibe_trading_enable_advisory: EnvBool = Field(
         alias="VIBE_TRADING_ENABLE_ADVISORY", default=False,
     )
+    vibe_trading_paper_auto_settle: EnvBool = Field(
+        alias="VIBE_TRADING_PAPER_AUTO_SETTLE", default=False,
+    )
     vibe_trading_enable_scheduler: EnvBool = Field(
         alias="VIBE_TRADING_ENABLE_SCHEDULER", default=False,
     )
