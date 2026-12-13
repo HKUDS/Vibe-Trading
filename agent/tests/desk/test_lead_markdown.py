@@ -588,3 +588,60 @@ def test_r6_chained_formula_keeps_the_unrounded_intermediate_value():
     checked = verify_markdown(text, evidence)
     assert checked.derived_count == 3
     assert verify_markdown(text.replace("+10.3%", "+10.5%"), evidence).derived_count == 2
+
+
+def _daily_pair(key="E1", last="105", *, symbol="NVDA.US", kind=EvidenceKind.OBSERVATION, offset=0):
+    return _row(key, {
+        symbol: [{"trade_date": "2026-10-05", "close": "100"}, {"trade_date": "2026-10-06", "close": last}],
+        "_provenance": {symbol: {"quote_currency": "USD", "source": "fixture", "adjustment": "raw"}},
+        "_paging": {"complete": True, "offset": offset},
+    }, kind=kind, subject=symbol)
+
+
+def test_figure_register_binds_to_presented_close_operands_in_requested_order():
+    text = """```figures
+105 USD | observed | value of NVDA.US.close | nvda_close
+100 USD | observed | NVDA.US prior_close | NVDA.US.prior_close
+5.0000% | derived | return of NVDA.US.close, NVDA.US.prior_close | return
+-2.0000pp | derived | relative_return of NVDA.US.close, NVDA.US.prior_close, ABC.US.close, ABC.US.prior_close | spread
+```"""
+    records = {"E1": _daily_pair(), "E2": _daily_pair("E2", "107", symbol="ABC.US")}
+    output = verify_markdown(text, records, presented={k: {()} for k in records},
+                             market_intervals={k: "1D" for k in records})
+    assert output.unverified_count == 0
+    first, second, change, spread = output.paragraphs[0].figures
+    assert first.reference == 'E1:["NVDA.US"][1].close'
+    assert second.reference == 'E1:["NVDA.US"][0].close'
+    assert change.operands == (first.reference, second.reference)
+    assert spread.operands == (*change.operands, 'E2:["ABC.US"][1].close', 'E2:["ABC.US"][0].close')
+    citations = []
+    rendered = render_markdown(output, labels=_LABELS, chinese=False, citations=citations)
+    assert rendered.startswith(text)
+    assert len([item for item in citations if item["kind"] == "figure"]) == 8
+
+
+@pytest.mark.parametrize("case", [
+    "sign", "unit", "symbol", "wrong_value", "reversed", "partial", "analysis", "unread", "conflict", "hour",
+])
+def test_figure_register_never_borrows_a_different_close(case):
+    row = "5.0000% | derived | return of NVDA.US.close, NVDA.US.prior_close | change"
+    if case == "sign":
+        row = "-" + row
+    if case == "unit":
+        row = row.replace("%", "pp")
+    if case == "symbol":
+        row = row.replace("NVDA", "NVDB")
+    if case == "wrong_value":
+        row = row.replace("5.0000", "5.0001")
+    if case == "reversed":
+        row = row.replace("NVDA.US.close, NVDA.US.prior_close", "NVDA.US.prior_close, NVDA.US.close")
+    records = {"E1": _daily_pair(offset=int(case == "partial"),
+                                kind=EvidenceKind.ANALYSIS if case == "analysis" else EvidenceKind.OBSERVATION)}
+    if case == "conflict":
+        records["E2"] = _daily_pair("E2", "107")
+    output = verify_markdown(
+        f"```figures\n{row}\n```", records,
+        presented={k: {("NVDA.US", 0, "close")} if case == "unread" else {()} for k in records},
+        market_intervals={k: "1H" if case == "hour" else "1D" for k in records},
+    )
+    assert output.unverified_count == 1

@@ -18,6 +18,7 @@ import yaml
 
 from src.config.paths import get_runtime_root
 from src.desk.contracts import (
+    DEFAULT_DEBATE_ROUNDS,
     Allocation,
     DataRequirement,
     DeskDefinition,
@@ -453,6 +454,7 @@ class _PlaybookOptions:
     stages: tuple[tuple[str, ...], ...] | None = None
     required: Mapping[str, bool] | None = None
     blind_pairs: tuple[tuple[str, str], ...] = ()
+    pair_rounds: Mapping[str, int] | None = None
     report_sections: tuple[str, ...] | None = None
     goal: str | None = None
     decision_sections: tuple[str, ...] = ()
@@ -484,7 +486,7 @@ def _control_stages(definition: DeskDefinition) -> tuple[tuple[str, ...], ...]:
 
 def _playbook_options(value: object, definition: DeskDefinition) -> _PlaybookOptions:
     raw = _mapping(value, "playbook")
-    if raw.keys() - {"stages", "required", "blind_pairs", "report_sections", "goal"}:
+    if raw.keys() - {"stages", "required", "blind_pairs", "pair_rounds", "report_sections", "goal"}:
         raise ValueError("playbook: unknown fields")
     roles = {
         node.node_id: node for node in definition.nodes if node.kind not in (NodeKind.COLLECT, NodeKind.REPORT)
@@ -519,6 +521,11 @@ def _playbook_options(value: object, definition: DeskDefinition) -> _PlaybookOpt
                 raise ValueError(f"{field}: both roles must be in the same stage")
             pairs.append((bull, bear))
             paired.update(ids)
+    pair_rounds = _mapping(raw.get("pair_rounds", {}), "playbook.pair_rounds")
+    if pair_rounds.keys() - {bull for bull, _ in pairs} or any(
+        type(n) is not int or not 1 <= n <= DEFAULT_DEBATE_ROUNDS for n in pair_rounds.values()
+    ):
+        raise ValueError("playbook.pair_rounds: specify one or two rounds keyed by the first seat of a blind pair")
     sections = None
     decisions = []
     if "report_sections" in raw:
@@ -537,7 +544,10 @@ def _playbook_options(value: object, definition: DeskDefinition) -> _PlaybookOpt
             raise ValueError("playbook.report_sections: decision headings must be unique")
         sections = tuple(headings)
     goal = _nonempty_text(raw["goal"], "playbook.goal") if "goal" in raw else None
-    return _PlaybookOptions(stages, required, tuple(pairs), sections, goal, tuple(decisions))
+    return _PlaybookOptions(
+        stages=stages, required=required, blind_pairs=tuple(pairs), pair_rounds=pair_rounds,
+        report_sections=sections, goal=goal, decision_sections=tuple(decisions),
+    )
 
 
 def compile_definition(

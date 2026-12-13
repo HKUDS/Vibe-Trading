@@ -12,6 +12,7 @@ from decimal import Decimal, DecimalException
 
 from src.product.identity.normalize import _CANONICAL_SYMBOL_RE
 
+from .close_evidence import close_pairs, declared_close
 from .compute import _RATE_METRICS, _backtest_figures
 from .contracts import EvidenceKind, EvidenceRecord
 from .figures import (
@@ -519,7 +520,7 @@ def _derivation(text, claim, operands):
 
 def _paragraph(
     markdown: str, evidence: Mapping[str, EvidenceRecord], *,
-    backtest, presented, price_ranges, decision: bool = False,
+    backtest, presented, price_ranges, pairs, decision: bool = False,
 ) -> MarkdownParagraph:
     markdown = _expand_fields(markdown)
     inline = tuple(_FIELD.finditer(markdown))
@@ -600,6 +601,14 @@ def _paragraph(
                 missing.add(marker[1])
         is_backtest = figure.start in backtest
         sourced = bool(refs_by_unit[unit_index]) or marker is not None
+        if not is_backtest and not inline and (proof := declared_close(markdown, figure, pairs)):
+            record_figure(figure, unit_index, proof)
+            observed = len(proof) == 1
+            figures.append(FigureCheck(
+                markdown[figure.start:figure.end], proof[0] if observed else None, False,
+                "verified" if observed else "derived-verified", () if observed else proof, figure.start,
+            ))
+            continue
         if not (is_backtest or decision or marker or figure.start in declared
                 or _measurement(masked, figure, price_ranges, candidates)):
             continue
@@ -750,6 +759,7 @@ def verify_markdown(
     text: str, evidence: Mapping[str, EvidenceRecord], *,
     presented: Mapping[str, set[tuple]] | None = None,
     decision_sections: Sequence[str] = (),
+    market_intervals: Mapping[str, str] | None = None,
 ) -> MarkdownOutput:
     """Verify the figures in a final report without changing its section order.
 
@@ -759,12 +769,19 @@ def verify_markdown(
         presented: Field paths present in the final context of the run’s agents. An empty path denotes
             the entire evidence value. Defaults to treating inputs as delivered.
         decision_sections: Exact headings declared as decisions by the playbook.
+        market_intervals: Original market tool intervals keyed by captured observation ID.
 
     Returns:
         Checked paragraphs with their figure roles.
     """
     if presented is not None:
         evidence = {key: record for key, record in evidence.items() if presented.get(key)}
+    pairs = close_pairs({
+        key: (interval, evidence[key].value) for key, interval in (market_intervals or {}).items()
+        if key in evidence and evidence[key].source == "get_market_data"
+        and evidence[key].kind is EvidenceKind.OBSERVATION and _eligible(evidence[key])
+        and isinstance(evidence[key].value, Mapping)
+    }, presented or {})
     price_ranges = _price_ranges(evidence)
     paragraphs = []
     has_gaps = False
@@ -779,7 +796,7 @@ def verify_markdown(
                 for line in block.splitlines() if line.strip()
             )
         paragraphs.append(_paragraph(
-            block, evidence, backtest=backtest, presented=presented, price_ranges=price_ranges, decision=decision,
+            block, evidence, backtest=backtest, presented=presented, price_ranges=price_ranges, pairs=pairs, decision=decision,
         ))
     return MarkdownOutput(tuple(paragraphs), has_gaps)
 

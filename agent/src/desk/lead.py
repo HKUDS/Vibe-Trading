@@ -35,6 +35,7 @@ from src.tools.load_skill_tool import LoadSkillTool
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_text
 from src.tools.spawn_agent_tool import child_exclusion
 
+from .close_evidence import close_pairs, comparison_note
 from .contracts import DEFAULT_BUDGET_PROFILE, Allocation, EvidenceRecord, RoleCard, RoleMode
 from .definitions import _effective, _find_mode, load_role_card
 from .evidence_capture import (
@@ -65,7 +66,9 @@ _WORKSPACES = "nodes"
 _EVIDENCE_GUIDE = (
     "Cite independent tool results using their [E<n>] labels in the same sentence or table row. "
     "Place {E<n>:field.path} immediately after a number to bind it to that field. "
-    "Use decision-relevant figures. Show the operands and the arithmetic for comparisons "
+    "If the user specifies a closed set of measurements, respect it in every section, including "
+    "risk and decision sections. Express other quantities qualitatively. Use decision-relevant figures. "
+    "Show the operands and the arithmetic for comparisons "
     "that you compute (for example: 12.50 USD - 10.00 USD = 2.50 USD). "
     "Cite the original sources of the operands. Repeat the citation when repeating a measurement. "
     "Role checklist examples are not observations. Put uncited proposed quantities in a declared decision section. "
@@ -88,6 +91,8 @@ _DEBATE_SCOPE = (
     "A refused lookup, incomplete page or missing permission only describes that attempt. "
     "Never infer that the source lacks the data. Omit unrequested benchmarks and hypothetical "
     "comparisons. For a requested comparison, identify the exact input you could not verify. "
+    "Identify the decision that survives the strongest counterargument. Explain why it changes "
+    "the action or leaves it intact. Distinguish evidence for direction from evidence for sizing. "
     "Use only requested measurements when the question limits them. Support each side with "
     "dated observations and keep other scenarios qualitative. "
 )
@@ -687,6 +692,7 @@ class _LeadRun:
             opening_group=self._opening_group() if is_lead else (),
             follow_up_batch=self._follow_up_batch if is_lead else None,
             ready_to_write=self._ready_to_write if is_lead else None, decision_focus=decision_focus,
+            comparison_note=self._comparison_note if is_lead else None,
             step_tokens=step_tokens, required_steps=self._coordination_steps if is_lead else None,
             input_reservation_margin=model_budget.get("input_reservation_margin", 0),
             input_calibration=self.input_calibration,
@@ -754,6 +760,11 @@ class _LeadRun:
                 or previous.get(key, {}).get("status") == "running"
             )
         }
+
+    def _comparison_note(self) -> str:
+        inputs = self.capture.market_inputs(tuple(self.capture.records().values()))
+        pairs = close_pairs(inputs, self.capture.report_presentation())
+        return comparison_note(pairs, self.lead_config["handoff_chars"])
 
     def _ready_to_write(self) -> bool:
         """Check the latest input versions before recommending synthesis."""
@@ -1030,12 +1041,15 @@ class _LeadRun:
             try:
                 presented = self.capture.report_presentation()
                 raw_report = redact_text(report)
+                evidence = self.capture.records()
+                intervals = {key: item[0] for key, item in self.capture.market_inputs(tuple(evidence.values())).items()}
                 checked = verify_markdown(
-                    raw_report, self.capture.records(), presented=presented,
+                    raw_report, evidence, presented=presented, market_intervals=intervals,
                     decision_sections=self.playbook.decision_sections,
                 )
                 _atomic_write_json(self.directory / "lead-verification.json", {
                     "raw_report": raw_report, "decision_sections": self.playbook.decision_sections,
+                    "market_intervals": intervals,
                     "presented": {key: sorted(fields, key=repr) for key, fields in presented.items()},
                     "paragraphs": [asdict(block) for block in checked.paragraphs if block.unverified],
                 })

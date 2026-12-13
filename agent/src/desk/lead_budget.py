@@ -481,6 +481,7 @@ class DeskModel:
         final_instructions: Lead report instructions for a text-only request, or None for a child.
         report_protocol: Caller requirements for the closing system message.
         step_tokens: Allocated child share, including the closing answer.
+        comparison_note: Current dated operands for a bounded comparison.
         decision_focus: Original question to revisit once debate reviews are current.
         ready_to_write: Whether current specialist contributions cover required work.
         follow_up_batch: Pending assignments after a successful independent opening.
@@ -504,6 +505,7 @@ class DeskModel:
         follow_up_batch: Callable[[], tuple[str, ...]] | None = None,
         ready_to_write: Callable[[], bool] | None = None,
         decision_focus: str = "",
+        comparison_note: Callable[[], str] | None = None,
         input_reservation_margin: float = 0,
         provider: Callable[..., ChatLLM] = ChatLLM,
     ) -> None:
@@ -532,6 +534,7 @@ class DeskModel:
         self._follow_up_batch = follow_up_batch
         self._ready_to_write = ready_to_write
         self._decision_focus = decision_focus
+        self._comparison_note = comparison_note
         self._input_reservation_margin = input_reservation_margin
         self._input_calibration = input_calibration
         self._coordination_attempts: set[tuple[str, ...]] = set()
@@ -655,6 +658,15 @@ class DeskModel:
                 "Explain which objection prevailed, when to review and what action follows reversal. "
                 "Leave out unrelated metrics, other assets, tool attempts and access diagnostics. "
                 "Preserve material gaps about the requested evidence."
+            )}]
+        if ready and self._comparison_note and (note := self._comparison_note()):
+            messages = [*messages, {"role": "user", "content": (
+                "Source index for the decision. Verify symbol order and dates against the request. "
+                "A change is calculated from the two closes, never an observation. Compare unrounded "
+                "changes in the requested order. Cite the exact fields beside prices.\n" + note +
+                "\nWrite once supported. If measurements are restricted, use only those declared, "
+                "including in risk scenarios. Show formulas with original operands, omit incidental "
+                "numbers and intermediate rounded values. Describe review and reversal as distinct actions."
             )}]
         # If the input alone is likely to use up the lead allowance, the
         # next tool call would be refused by tools_blocked after settlement.
