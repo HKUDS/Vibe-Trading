@@ -2299,3 +2299,39 @@ def test_lead_and_compute_child_each_receive_a_real_isolated_backtest_receipt(sa
     assert view.status == "complete", view
     assert seen == {"lead", "child"}
     assert len([item for item in view.evidence if item.source == "backtest" and item.execution_receipt]) == 2
+
+
+def test_debate_continuation_uses_one_ordered_batch_and_scoped_briefs(sandbox, monkeypatch):
+    opening = replace(_step("open", blind="panel"), instruction="Opening\n\nFind the dated operands.")
+    review = replace(_step("review", after=("open",)), instruction="Review\n\nCheck each operand.")
+    chair = _step("chair", after=("review",))
+    protocol = f"Question\n{opening.instruction}\n{review.instruction}\n{chair.instruction}\nFormat"
+    objective = f"\nOriginal request\n{opening.instruction}\nPreserve this."
+    book = replace(_playbook(opening, review, chair), goal=protocol + objective, final_report_instruction=protocol)
+    assert lead._specialist_objective(replace(book, final_report_instruction="")) == book.goal
+    assert lead._specialist_objective(replace(book, goal=objective)) == objective
+    seen = []
+
+    def script(messages, tools):
+        if not messages[0]["content"].startswith("You are the lead"):
+            inputs = json.loads(messages[-1]["content"])
+            assert inputs["objective"].endswith(objective)
+            assert review.instruction not in inputs["objective"]
+            assert chair.instruction in inputs["objective"]
+            assert "Question" in inputs["objective"] and "Format" in inputs["objective"]
+            seen.append(inputs["assignment"])
+            return _answer("Checked the operands.")
+        assert any(book.goal in m["content"] for m in messages if m["role"] == "user")
+        if not seen:
+            return _call("delegate", steps=["open"], blind=True)
+        batch = json.loads(_tool_message(messages).splitlines()[-1])
+        if len(seen) == 1:
+            assert batch["next_batch"] == ["review", "chair"]
+            return _call("delegate", steps=batch["next_batch"])
+        assert "next_batch" not in batch
+        return _answer("## Findings\n\nDecision after review.")
+
+    _provider(monkeypatch, script)
+    view = _await_finish(sandbox, lead.start_desk_run(book, as_of=None, budget=lead.RunBudget(actual_token_limit=400_000)))
+    assert seen == [step.instruction for step in book.steps]
+    assert "Decision after review" in view.report_markdown

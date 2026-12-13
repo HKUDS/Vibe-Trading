@@ -83,6 +83,27 @@ _READ_GUIDE = (
 )
 
 
+_SCOPE_GUIDE = (
+    "Anchor research to the requested assets, dates and decision. Apply role methods within that scope. "
+    "Do not add instruments, longer windows or forecasts just to satisfy a generic checklist. "
+    "When the question is narrow, fetch the smallest sufficient window and stop once supported. "
+)
+
+
+def _specialist_objective(playbook: Playbook) -> str:
+    """Keep the question and common requirements without duplicating whole role cards."""
+    protocol = playbook.final_report_instruction
+    if not protocol or not playbook.goal.startswith(protocol):
+        return playbook.goal
+    # The lead retains the complete protocol. Never edit the actual user
+    # objective following it, or a short phrase that might occur in prose.
+    brief = protocol + "\n"
+    for step in playbook.steps:
+        if "\n\n" in step.instruction:
+            brief = brief.replace(step.instruction + "\n", f"[{step.step_id} assignment]\n")
+    return brief[:-1] + playbook.goal[len(protocol):]
+
+
 def _configured_tokens(key: str, default: int | None) -> int | None:
     raw = get_env_value(key)
     try:
@@ -584,7 +605,10 @@ class _LeadRun:
             "Batch them WITH the synthesis step. Skip irrelevant work and avoid duplicated retrieval. "
             "Independent steps run in parallel. The host waits for dependencies in the batch. "
             "Submit each blind_group alone, all members together with blind=true. Otherwise omit blind. "
-            "Forward useful original evidence IDs, or leave shared_evidence empty. "
+            "If delegate returns next_batch, submit those steps together immediately in one non-blind "
+            "delegate call with the relevant original observation IDs in shared_evidence. "
+            "Let the specialists check those fields before doing extra research yourself. "
+            f"{_SCOPE_GUIDE}"
             "Downstream roles receive prior notes automatically. If inputs change, repeat affected reviews "
             "before deciding. Treat failed or partial inputs as gaps. "
             "Use your own tools only to fill decisive gaps. "
@@ -592,6 +616,9 @@ class _LeadRun:
             "Treat role notes as analysis. Confirm material facts against original observations. "
             "Follow any requested output format exactly in the final report, including required declarations. "
 
+            "Distinguish the event that prompts a review from the evidence that would reverse the decision. "
+            "Tie both to dated observations and explain the resulting action. Preserve precise source links "
+            "in each section. Explain material limitations in research terms without internal tool diagnostics. "
             "Make one grouped read of the chair and any remaining decision-critical fields if needed, then write "
             "the report immediately. Select the findings that change the conclusion and summarize other evidence "
             "briefly. Put missing evidence in an Evidence gaps (zh-CN: 证据缺口) section. "
@@ -867,7 +894,7 @@ class _LeadRun:
                 item["status"] = prior[item["id"]]["status"]
             self.capture.share(attempt, work, {item["id"]: item for item in [*catalog, *earlier]})
             inputs = {
-                "objective": self.playbook.goal, "assignment": step.instruction,
+                "objective": _specialist_objective(self.playbook), "assignment": step.instruction,
                 "cutoff": self.cutoff.isoformat() if self.cutoff else None,
                 "shared_evidence": catalog,
                 **({"earlier_steps": earlier} if earlier else {}),
@@ -875,7 +902,10 @@ class _LeadRun:
             }
             system = (
                 f"You are {card.name_en}. Write a concise self-contained answer in {self.playbook.language}. "
-                "Prioritize the decisive evidence for this assignment and leave time to answer. "
+                f"{_SCOPE_GUIDE}"
+                "Deliver a compact research note, normally one paragraph unless more detail is required. "
+                "Use shared original fields before fetching the same data. Verify disputed inputs in one grouped read. "
+                "Give dated operands, units and source, and say what would change the decision. "
                 "Start your note with a short handoff: conclusion, strongest evidence with original IDs, "
                 "exact field paths and values, then the principal uncertainty or reversal condition. "
                 "When earlier_steps are available, address the strongest counterargument and state "
@@ -1070,12 +1100,24 @@ class _DelegateTool(BaseTool):
         with self._run.lock:
             current = _current_attempts(self._run.attempts)
         refresh = [key for key, row in current.items() if row.get("needs_review")]
+        # Only propose a single continuation for a completed blind opening.
+        # The normal delegate path still checks permissions, budget and ordering.
+        continuation = []
+        if blind and not refresh and set(ids) == set(self._run._opening_group()) and all(
+            current.get(key, {}).get("status") == "complete" for key in ids
+        ):
+            remaining = [step for key, step in self._run.steps.items() if step.required and key not in current]
+            batch = [step.step_id for step in remaining]
+            if all(not step.blind_group and not self._run._blocked(step, current, batch) for step in remaining):
+                continuation = batch
         # Full input bindings belong in the journal. The lead needs the action, not opaque UUIDs.
         results = [{key: value for key, value in row.items() if key != "input_attempts"} for row in results]
 
         def encode(reply_chars: int) -> str:
             catalog = evidence_catalog(selected, reply_chars=reply_chars)
             payload = {"status": "ok", "results": results, "evidence_catalog": catalog}
+            if continuation:
+                payload["next_batch"] = continuation
             if refresh:
                 payload["repeat_after_input_change"] = refresh
             return json.dumps(payload, ensure_ascii=False)
