@@ -91,21 +91,8 @@ def test_mcp_omits_null_schedule_but_preserves_an_explicit_empty_array(monkeypat
     assert observed[1]["cancel_schedule"] == []
 
 
-def test_saved_account_execution_flag_cannot_silently_drop_cancellation():
-    five = _intraday(_DAY, ((10.2, 10.3, 9.8, 10.2, 1000.0),) * 3)
-    loader = _FakeLoader({_SYM: five})
-    document = json.loads(
-        tool_module.run_paper_trade_step(
-            _payload(cancel_schedule=[_cancel()]),
-            loader=loader,
-            ch_client=_FakeChClient(),
-            calendar_client=_FakeCalendarClient(frozenset({_DAY})),
-            limits_client=None,
-            _orders_at_end=True,
-        )
-    )
-    assert document.get("code") == "INVALID_REQUEST"
-    assert loader.calls == []
+def test_stateless_step_has_no_saved_account_mode():
+    assert "_orders_at_end" not in inspect.signature(tool_module.run_paper_trade_step).parameters
 
 
 def test_cli_parser_and_dispatch_preserve_the_caller_payload(

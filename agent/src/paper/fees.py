@@ -7,7 +7,7 @@ from pathlib import Path
 
 import yaml
 
-_CONFIG = yaml.safe_load(Path(__file__).with_name("fees.yaml").read_text())
+_CONFIG = yaml.safe_load(Path(__file__).with_name("fees.yaml").read_text(encoding="utf-8"))
 _CENT = Decimal("0.01")
 _ZERO = Decimal(0)
 

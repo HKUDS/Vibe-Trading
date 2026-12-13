@@ -83,17 +83,8 @@ class ExtractShadowStrategyTool(FileBoundTool, BaseTool):
     """Extract a Shadow Account profile from a user's trade journal."""
 
     name = "extract_shadow_strategy"
-    description = (
-        "Extract implicit trading rules from the user's profitable roundtrips "
-        "and produce a Shadow Account profile (3-5 human-readable if-then rules). "
-        "Run `analyze_trade_journal` first if the journal hasn't been parsed. "
-        "Returns shadow_id + rules preview; profile is persisted to "
-        "~/.vibe-trading/shadow_accounts/."
-    )
-    catalog_summary = (
-        "Extract 3-5 if-then trading rules from the user's profitable roundtrips into a Shadow "
-        "Account profile."
-    )
+    catalog_summary = "Legacy report profiles only. Use paper_trade import for personal strategies."
+    description = catalog_summary
     parameters = {
         "type": "object",
         "properties": {
@@ -169,18 +160,8 @@ class RunShadowBacktestTool(FileBoundTool, BaseTool):
     """Run multi-market backtest for an extracted Shadow Account."""
 
     name = "run_shadow_backtest"
-    description = (
-        "Run a multi-market backtest (A-share/HK/US/crypto) on a Shadow Account "
-        "profile and compute delta-PnL attribution vs the user's realized trades. "
-        "Markets are backtested per settlement currency (CNY / HKD / USD pools; "
-        "us + crypto share the USD pool); the headline PnL uses the profile's "
-        "source-market currency. "
-        "Requires `extract_shadow_strategy` to have been run first."
-    )
-    catalog_summary = (
-        "Backtest a Shadow Account profile across A-share, HK, US and crypto and attribute delta "
-        "PnL against realized trades."
-    )
+    catalog_summary = "Legacy profile attribution only. Use paper_trade backtest for personal strategies."
+    description = catalog_summary
     parameters = {
         "type": "object",
         "properties": {
@@ -259,15 +240,8 @@ class RenderShadowReportTool(FileBoundTool, BaseTool):
     """Render a Shadow Account PDF report from a completed backtest."""
 
     name = "render_shadow_report"
-    description = (
-        "Generate the Shadow Account PDF (8 sections + charts) for a shadow_id. "
-        "Requires a backtest to have been run; otherwise the report renders "
-        "with empty metrics. Returns paths to html/pdf + structured JSON."
-    )
-    catalog_summary = (
-        "Render the Shadow Account PDF report (8 sections with charts) for a shadow_id once its "
-        "backtest has run."
-    )
+    catalog_summary = "Render a legacy HTML/PDF report by shadow_id. Read forward accounts with paper_account."
+    description = catalog_summary
     parameters = {
         "type": "object",
         "properties": {
@@ -362,14 +336,8 @@ class ScanShadowSignalsTool(FileBoundTool, BaseTool):
     """Scan the market for symbols matching a Shadow Account's rules (research only)."""
 
     name = "scan_shadow_signals"
-    description = (
-        "List today's symbols that fall within the Shadow Account's entry "
-        "cadence (research use only — not a trade recommendation)."
-    )
-    catalog_summary = (
-        "List today's symbols inside a Shadow Account's entry cadence, for research only and not "
-        "as trade recommendations."
-    )
+    catalog_summary = "Research scan for legacy profiles only. Use paper_account for forward shadow results."
+    description = catalog_summary
     parameters = {
         "type": "object",
         "properties": {

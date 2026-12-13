@@ -192,7 +192,6 @@ def run_paper_trade_step(
     corporate_action_unresolved_by_day: Any = None,
     hk_lot_sizes: Any = None,
     timeout_seconds: float | None = None,
-    _orders_at_end: bool = False,
 ) -> str:
     """Run one paper-trading step and return the single in-band JSON document.
 
@@ -219,7 +218,6 @@ def run_paper_trade_step(
         corporate_action_unresolved_by_day=corporate_action_unresolved_by_day,
         hk_lot_sizes=hk_lot_sizes,
         timeout_seconds=timeout_seconds,
-        orders_at_end=_orders_at_end,
     )
     return PaperTradeDocument(document, market_data)
 
@@ -234,7 +232,6 @@ def _execute_step(
     corporate_action_unresolved_by_day: Any,
     hk_lot_sizes: Any,
     timeout_seconds: float | None,
-    orders_at_end: bool,
 ) -> tuple[str, Any | None]:
     """The step pipeline: ``(wire document text, fetched market data or None)``."""
     raw_payload = payload if isinstance(payload, dict) else {}
@@ -302,19 +299,6 @@ def _execute_step(
             raw_payload,
         ), None
 
-    if request.uses_v1_4 and orders_at_end:
-        return (
-            _error_document(
-                "INVALID_REQUEST",
-                request.account_id,
-                request.market,
-                request.from_date,
-                request.to_date,
-                "caller cancellation is supported only by the stateless paper step, not saved accounts",
-                raw_payload,
-            ),
-            None,
-        )
     from .cancellation import validate_request
 
     try:
@@ -456,17 +440,6 @@ def _execute_step(
             hk_lot_sizes=hk_lot_sizes,
             timeout_seconds=timeout_seconds,
         )
-    elif orders_at_end:
-        # Saved accounts must scan every intervening day, including actions,
-        # while applying explicit orders only at the chosen execution close.
-        outcome = engine.run_day_loop(
-            market=request.market, account_state=request.account_state,
-            from_date=request.from_date, to_date=request.to_date, market_data=market_data,
-            orders_by_day={request.to_date: request.orders or ()}, fee_model=request.fee_model,
-            calendar_client=cal, limits_client=lim, hk_lot_sizes=hk_lot_sizes,
-            corporate_action_unresolved_by_day=corporate_action_unresolved_by_day,
-            path_model=request.path_model, fill_model=request.fill_model,
-            order_volume_ratio=request.order_volume_ratio)
     else:
         outcome = engine.match_orders(
             request,
@@ -501,7 +474,7 @@ class PaperTradeStepTool(BaseTool):
 
     name = "paper_trade_step"
     description = _DESCRIPTION
-    catalog_summary = "Simulated paper-trading step matching orders on historical bars under market rules; never places real orders."
+    catalog_summary = "Stateless historical matching only. Use paper_trade for persistent simulations and shadow accounts."
     parameters = {
         "type": "object",
         "properties": {

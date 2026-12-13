@@ -13,7 +13,7 @@ from src.paper.prices import normalize
 from src.quantlib.personal import features
 from src.tools.trade_journal_parsers import parse_file, load_dataframe, _to_float
 
-RULES = yaml.safe_load(Path(__file__).with_name("learning.yaml").read_text())
+RULES = yaml.safe_load(Path(__file__).with_name("learning.yaml").read_text(encoding="utf-8"))
 
 
 @dataclass

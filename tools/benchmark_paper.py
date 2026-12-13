@@ -1,4 +1,4 @@
-"""Offline paired benchmark. Set PYTHONPATH to the selected revision's agent directory."""
+"""Offline paper ledger benchmark. Set PYTHONPATH to the selected revision's agent directory."""
 
 import json
 import os
@@ -17,34 +17,20 @@ def _timed(fn):
 
 
 def _accounts():
-    try:
-        from src.paper.service import read, write, PaperAction
-    except ModuleNotFoundError as exc:
-        if exc.name != "src.paper":
-            raise
-        from src.tools.paper_trade.accounts import PaperAccounts
+    from src.paper.service import PaperAction, read, write
 
-        old = PaperAccounts()
-
-        def create(i):
-            return old.create(label=f"case{i}", market="us", account_state={"cash": 100000, "positions": []})
-
-        show = old.get
-        listing = old.list
-    else:
-
-        def create(i):
-            return write(
-                PaperAction(
-                    action="create", label=f"case{i}", base_currency="USD", cash=100000, request_id=str(i)
-                )
+    def create(i):
+        return write(
+            PaperAction(
+                action="create", label=f"case{i}", base_currency="USD", cash=100000, request_id=str(i)
             )
+        )
 
-        def show(aid):
-            return read("show", aid)
+    def show(aid):
+        return read("show", aid)
 
-        def listing():
-            return read("list")
+    def listing():
+        return read("list")
 
     times = {"create": [], "show": [], "list": []}
     for i in range(31):
@@ -53,7 +39,7 @@ def _accounts():
             times["create"].append(elapsed)
         row, elapsed = _timed(lambda: show(obj["id"]))
         assert row["label"] == f"case{i}"
-        assert float(row["cash"]["USD"] if "cash" in row else row["account_state"]["cash"]) == 100000
+        assert float(row["cash"]["USD"]) == 100000
         if i:
             times["show"].append(elapsed)
     for _ in range(30):

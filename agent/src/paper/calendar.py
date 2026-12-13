@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import exchange_calendars
 import yaml
 
-_CONFIG = yaml.safe_load(Path(__file__).with_name("calendars_extra.yaml").read_text())
+_CONFIG = yaml.safe_load(Path(__file__).with_name("calendars_extra.yaml").read_text(encoding="utf-8"))
 MARKETS = tuple(_CONFIG["markets"])
 PROBES = {market: config["probe"] for market, config in _CONFIG["markets"].items()}
 READY_DELAY = timedelta(minutes=_CONFIG["ready_delay_minutes"])

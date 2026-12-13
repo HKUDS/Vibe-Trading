@@ -119,6 +119,15 @@ export const RunCompleteCard = memo(function RunCompleteCard({ msg }: Props) {
               Pine Script
             </button>
           )}
+          {msg.paperAccountId && (
+            <Link
+              to={`/paper-trading?account=${encodeURIComponent(msg.paperAccountId)}`}
+              className="text-sm text-primary hover:underline inline-flex items-center gap-1.5 font-medium"
+            >
+              <LayoutDashboard className="h-3.5 w-3.5" />
+              {t("paper.title")}
+            </Link>
+          )}
           {msg.shadowId && (
             <a
               href={`/shadow-reports/${encodeURIComponent(msg.shadowId)}?format=html`}

@@ -1,7 +1,7 @@
 import { PersonalStrategy, Curve } from "./PersonalStrategy";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { MiniEquityChart } from "@/components/charts/MiniEquityChart";
 import {
   paperApi,
@@ -32,11 +32,11 @@ const percent = (n: number | null) =>
 
 export function PaperTrading() {
   const { t } = useTranslation();
-  const query = new URLSearchParams(window.location.search);
+  const [query] = useSearchParams();
   const [personal, setPersonal] = useState(query.has("personal"));
   const [accounts, setAccounts] = useState<PaperSummary[]>([]);
   const [hidden, showHidden] = useState(false);
-  const [selected, select] = useState("");
+  const [selected, select] = useState(query.get("account") ?? "");
   const [account, setAccount] = useState<PaperAccount>();
   const [error, fail] = useState("");
   const [refresh, setRefresh] = useState(0);

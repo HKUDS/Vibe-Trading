@@ -7,6 +7,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
+from time import monotonic, sleep
 from uuid import uuid4
 
 from .calendar import utc
@@ -175,7 +176,17 @@ class Ledger:
         if readonly:
             connection.execute("PRAGMA query_only=ON")
             return
-        connection.execute("PRAGMA journal_mode = WAL")
+        # SQLite may return BUSY immediately when two first writers both
+        # upgrade a fresh database to WAL. Retry only this pre-write step.
+        deadline = monotonic() + 5
+        while True:
+            try:
+                connection.execute("PRAGMA journal_mode = WAL").fetchone()
+                break
+            except sqlite3.OperationalError as exc:
+                if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY or monotonic() >= deadline:
+                    raise
+                sleep(0.01)
         connection.execute("PRAGMA foreign_keys = ON")
         # Existing ledgers need no write lock or repeated DDL when the exact
         # schema has been applied. Older ledgers still take the full upgrade.

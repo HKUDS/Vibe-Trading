@@ -12,7 +12,7 @@ from .calendar import session
 from .fees import decimal
 from .prices import Bar, Instrument
 
-_CONFIG = yaml.safe_load(Path(__file__).with_name("price_limits.yaml").read_text())
+_CONFIG = yaml.safe_load(Path(__file__).with_name("price_limits.yaml").read_text(encoding="utf-8"))
 RULES_VERSION = _CONFIG["version"]
 HK_DEFAULT_LOT = 100
 

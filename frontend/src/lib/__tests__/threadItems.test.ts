@@ -67,3 +67,25 @@ describe("buildTranscript", () => {
     expect(rows.some((row) => row.content === "provider output truncated")).toBe(true);
   });
 });
+
+describe("saved paper receipts", () => {
+  const id = "a".repeat(32);
+  it.each([
+    ["paper_trade", { account_id: id }, id],
+    ["paper_account", { id, base_currency: "USD" }, id],
+    ["paper_trade", { error: "invalid", account_id: id }, undefined],
+    ["paper_trade", { account_id: "../outside" }, undefined],
+    ["another_tool", { account_id: id }, undefined],
+  ] as const)("resolves the account on replay for %s", (name, receipt, expected) => {
+    const view = interruptedView();
+    view.entries.splice(1, 0, {
+      key: "result", seq: 2, turnId: "turn-1", type: "tool_result", state: "recorded",
+      item: item({ seq: 2, type: "tool_result", name, status: "ok", content: JSON.stringify(receipt) }),
+      receivedAt: 100_500,
+    });
+    const rows = buildTranscript(view, {}, {
+      displayUser: (content) => ({ content }), interruptedLabel: "Interrupted", failedLabel: "Failed",
+    });
+    expect(rows.find((row) => row.type === "run_complete")?.paperAccountId).toBe(expected);
+  });
+});

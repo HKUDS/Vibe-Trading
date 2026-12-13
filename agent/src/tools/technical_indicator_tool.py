@@ -18,7 +18,7 @@ import pandas as pd
 
 from src.agent.tools import BaseTool
 from src.market_data import fetch_market_data
-from src.shadow_account.indicators import compute_rsi as _compute_wilder_rsi
+from src.quantlib.indicators import compute_rsi as _compute_wilder_rsi
 from src.tools.market_data_tool import _canonicalize_interval
 
 logger = logging.getLogger(__name__)
@@ -177,7 +177,7 @@ def _compute_ema(close: pd.Series, period: int) -> float | None:
 def _compute_rsi(close: pd.Series, period: int = _RSI_PERIOD) -> float | None:
     """Relative Strength Index (Wilder smoothing) over *period* bars.
 
-    Delegates to :func:`src.shadow_account.indicators.compute_rsi` so tool and
+    Delegates to :func:`src.quantlib.indicators.compute_rsi` so tool and
     strategy callers share the exact SMA-seeded Wilder average and recursive
     smoothing:
 

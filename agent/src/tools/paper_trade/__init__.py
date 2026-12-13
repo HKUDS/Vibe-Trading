@@ -19,10 +19,8 @@ fetch + continuous-session assembly) and ``session_5m.py`` (per-bar
 ``OrderBook`` wiring).  It is opt-in: a call that omits every v1.2 request field
 is byte-identical to pt-v1.1.
 
-The persistent v1.2 runner/account/store layer (``runner.py``, ``account.py``,
-``store.py``, ``storage_io.py``, ``engine_adapter.py``, ``recovery.py``,
-``trading_days.py``) is a follow-up branch (``paper-trade-v12-persistence``),
-not part of this change: it is not wired to any CLI, API or MCP surface yet.
+Saved accounts and shadow tracking use src.paper and src.personal.
+This package only exposes the stateless matching tool.
 
 The tool registry's auto-discovery (``src/tools/__init__.py``) imports this
 package at agent startup and collects :class:`PaperTradeStepTool` via

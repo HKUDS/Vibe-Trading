@@ -11,7 +11,7 @@ import yaml
 
 from src.config.paths import get_runtime_root
 
-CONFIG = yaml.safe_load(Path(__file__).with_suffix(".yaml").read_text())
+CONFIG = yaml.safe_load(Path(__file__).with_suffix(".yaml").read_text(encoding="utf-8"))
 _INTERVAL = timedelta(minutes=CONFIG["poll_minutes"])
 _RETRY = timedelta(hours=CONFIG["agent_retry_hours"])
 

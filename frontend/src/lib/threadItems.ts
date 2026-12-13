@@ -72,7 +72,7 @@ export interface TurnMeta {
   /** Run directory name of the turn. */
   runId?: string;
   /** Run card fields once the turn produced metrics or a shadow report. */
-  card?: Pick<StoredAgentMessage, "metrics" | "equityCurve" | "shadowId"> | null;
+  card?: Pick<StoredAgentMessage, "metrics" | "equityCurve"> | null;
   /** Reply text the server projected for the turn (`summary` / the stored reply row). */
   content?: string;
   /** Failure reason of a failed turn. */
@@ -517,6 +517,8 @@ export function buildTranscript(
     let blockIndex = 0;
     let finalEntry: ThreadEntry | undefined;
     let partialShown = false;
+    let paperAccountId: string | undefined;
+    let shadowId: string | undefined;
 
     const flush = () => {
       if (block.length === 0) return;
@@ -607,6 +609,20 @@ export function buildTranscript(
           timestamp: at,
         });
       } else if (entry.type === "tool_result") {
+        const { name, status, content } = entry.item;
+        if (status === "ok" && (name === "paper_trade" || name === "paper_account" || name === "render_shadow_report")) {
+          try {
+            const receipt = JSON.parse(contentText(content));
+            if (name === "render_shadow_report") {
+              if (/^shadow_[A-Za-z0-9_]+$/.test(receipt?.shadow_id)) shadowId = receipt.shadow_id;
+            } else if (receipt && !receipt.error) {
+              const id = receipt.account_id ?? (receipt.base_currency ? receipt.id : undefined);
+              if (typeof id === "string" && /^[a-f0-9]{32}$/.test(id)) paperAccountId = id;
+            }
+          } catch {
+            // Partial tool output cannot identify an account reliably.
+          }
+        }
         const callId = entry.item.tool_call_id;
         let step = findStep(callId, entry.item.name);
         if (!step) {
@@ -740,15 +756,16 @@ export function buildTranscript(
     }
 
     const card = turnMeta?.card;
-    if (ended && card && (turnMeta?.runId || card.shadowId)) {
+    if (ended && ((card && turnMeta?.runId) || shadowId || paperAccountId)) {
       push({
         id: `${turn.turnId}:run`,
         type: "run_complete",
         content: "",
         runId: turnMeta?.runId,
-        metrics: card.metrics,
-        equityCurve: card.equityCurve,
-        shadowId: card.shadowId,
+        metrics: card?.metrics,
+        equityCurve: card?.equityCurve,
+        shadowId,
+        paperAccountId,
         meta: { turnId: turn.turnId },
         timestamp: lastTs,
       });

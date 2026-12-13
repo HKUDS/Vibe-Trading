@@ -766,19 +766,6 @@ export function Agent() {
     const applyItem = (eventType: string, data: Record<string, unknown>, streamed = "") => {
       act().updateThread((view) => applyThreadEvent(view, eventType, data, Date.now(), streamed));
     };
-    const shadowIdOf = (turnId: string): string | undefined => {
-      for (const entry of act().thread.entries) {
-        if (
-          entry.turnId !== turnId
-          || entry.type !== "tool_result"
-          || entry.item.name !== "render_shadow_report"
-          || entry.item.status !== "ok"
-        ) continue;
-        const match = contentText(entry.item.content).match(/"shadow_id"\s*:\s*"(shadow_[A-Za-z0-9_]+)"/);
-        if (match) return match[1];
-      }
-      return undefined;
-    };
     const userMessageCount = () => act().messages.filter((message) => message.type === "user").length;
 
     const onItem = (eventType: "item.started" | "item.delta" | "item.completed") => (d: Record<string, unknown>) => {
@@ -915,12 +902,9 @@ export function Agent() {
       if (userMessageCount() === 1 && eventType === "run.completed") {
         api.autoTitleSession(sid).then(() => useSessionsStore.getState().refresh()).catch(() => {});
       }
-      const shadowId = shadowIdOf(turnId);
       if (runId) {
         const card = runCardFields(await api.getRunPreview(runId).catch(() => null));
-        if (card || shadowId) act().setTurnMeta(turnId, { card: { ...card, shadowId } });
-      } else if (shadowId) {
-        act().setTurnMeta(turnId, { card: { shadowId } });
+        if (card) act().setTurnMeta(turnId, { card });
       }
       scrollToBottom();
     };

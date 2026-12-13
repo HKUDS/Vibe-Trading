@@ -1316,7 +1316,8 @@ def test_shadow_account_skill_shipped() -> None:
     skill = Path(__file__).resolve().parents[1] / "src" / "skills" / "shadow-account" / "SKILL.md"
     assert skill.exists()
     body = skill.read_text(encoding="utf-8")
-    for needle in ("shadow-account", "extract_shadow_strategy", "run_shadow_backtest", "render_shadow_report", "scan_shadow_signals"):
+    assert "tools: [paper_account, paper_trade]" in body
+    for needle in ("shadow-account", "import", "review", "backtest", "track", "compare", "daily"):
         assert needle in body, f"skill missing reference to {needle}"
 
 
@@ -1325,7 +1326,9 @@ def test_context_prompt_references_shadow_account() -> None:
     from src.product.context import _SYSTEM_PROMPT  # noqa: SLF001 — intentional peek
 
     assert "Shadow Account" in _SYSTEM_PROMPT
-    assert "extract_shadow_strategy" in _SYSTEM_PROMPT
+    assert "paper_trade" in _SYSTEM_PROMPT and "paper_account" in _SYSTEM_PROMPT
+    assert "extract_shadow_strategy" not in _SYSTEM_PROMPT
+    assert "run_shadow_backtest" not in _SYSTEM_PROMPT
     assert "Phase 4b" not in _SYSTEM_PROMPT  # stale note should be gone
 
 

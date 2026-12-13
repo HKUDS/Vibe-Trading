@@ -112,9 +112,16 @@ def _format_tool_result_preview(tool: str, status: str, preview: str) -> str:
         if url:
             return f"[bold cyan]report:[/bold cyan] [link]{url.group(1)}[/link]"
         return ""
-    if tool in ("extract_shadow_strategy", "run_shadow_backtest"):
-        sid = common.re.search(r'"shadow_id":\s*"([^"]+)"', preview)
-        return f"shadow_id={sid.group(1)}" if sid else ""
+    if tool in ("paper_trade", "paper_account"):
+        try:
+            receipt = common.json.loads(preview)
+        except ValueError:
+            return ""
+        if isinstance(receipt, dict) and "error" not in receipt:
+            aid = receipt.get("account_id") or (receipt.get("id") if "base_currency" in receipt else None)
+            if isinstance(aid, str) and common.re.fullmatch(r"[0-9a-f]{32}", aid):
+                return f"account_id={aid}"
+        return ""
     if tool in ("bash", "background_run"):
         if "OK" in preview[:50]:
             return "OK"

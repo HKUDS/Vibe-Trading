@@ -75,5 +75,5 @@ it("links paper accounts and explains completed-session simulation", () => {
   expect(screen.getByRole("link", { name: "Paper trading" })).toHaveAttribute("aria-current", "page");
   fireEvent.click(screen.getByText("How to use Paper trading"));
   expect(screen.getByText(/No broker orders are sent/)).toBeVisible();
-  expect(screen.getByText(/Only completed daily bars can settle/)).toBeVisible();
+  expect(screen.getByText(/When enabled, daily settlement runs about 30 minutes after close. Only exceptions trigger AI diagnosis/)).toBeVisible();
 });

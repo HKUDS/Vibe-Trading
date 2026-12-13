@@ -85,6 +85,7 @@ export interface AgentMessage {
   stage?: string;
   /** Shadow Account id if render_shadow_report fired in this turn (RunCompleteCard renders a "View Shadow Report" button). */
   shadowId?: string;
+  paperAccountId?: string;
   plan?: { plan_id?: string; steps: Array<{ step: string; status: string }> };
   question?: { question_id: string; prompt: string; options: string[]; allow_free_text?: boolean };
   images?: Array<{ path: string; mime_type?: string; alt?: string; download_url?: string }>;

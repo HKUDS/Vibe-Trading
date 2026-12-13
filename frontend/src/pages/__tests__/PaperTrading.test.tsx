@@ -39,9 +39,9 @@ function Draft() {
   const location = useLocation();
   return <p>{location.state.paperDraft}</p>;
 }
-function renderPage() {
+function renderPage(path = "/paper-trading") {
   render(
-    <MemoryRouter initialEntries={["/paper-trading"]}>
+    <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/paper-trading" element={<PaperTrading />} />
         <Route path="/" element={<Draft />} />
@@ -167,5 +167,15 @@ it("shows the worker diagnosis without requesting another settlement", async () 
   renderPage();
   expect(await screen.findByText("Verify the saved version.")).toBeTruthy();
   expect(screen.queryByText(/paper.advance/)).toBeNull();
+  expect(paperApi.write).not.toHaveBeenCalled();
+});
+
+it("opens the account linked by the Agent without writing or selecting the first row", async () => {
+  const target = { ...account, id: "b".repeat(32), label: "Forward" };
+  vi.mocked(paperApi.list).mockResolvedValue([account, target]);
+  vi.mocked(paperApi.get).mockResolvedValue(target);
+  renderPage(`/paper-trading?account=${target.id}`);
+  expect(await screen.findByText(target.id)).toBeTruthy();
+  expect(paperApi.get).not.toHaveBeenCalledWith(account.id);
   expect(paperApi.write).not.toHaveBeenCalled();
 });

@@ -87,9 +87,9 @@ independently. Compare only shared closes after activation. See the
 [CLI examples and data requirements](../agent/src/tools/paper_trade/README.md).
 
 **Daily paper trading** is available in the Web sidebar (`/paper-trading`),
-`vibe-trading paper`, and the authenticated `/api/paper-accounts` API. Start today
-or next session with configurable cash/positions; settle completed daily bars
-and inspect fills, rejections and NAV history. Strategy history stops before the
+`vibe-trading paper`, and the authenticated `/api/paper-accounts` API. Ask the agent to set up an account with starting cash and optional holdings.
+With automatic settlement enabled, completed daily bars update the ledger
+without model calls. Check fills, rejections and NAV history in the dashboard. Strategy history stops before the
 execution date, and each day receives the ledger after preceding fills. The
 agent/MCP `paper_trade_step` remains a stateless research primitive.
 

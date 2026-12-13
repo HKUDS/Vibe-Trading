@@ -89,10 +89,11 @@ def test_sdk_notices_do_not_redirect_other_threads_or_mcp_stdout(capsys):
     import threading
     from importlib import import_module
     sdk = import_module("baostock.login.loginout")
-    from src.data_gateway.history_source import _sdk_output
+    from backtest.loaders.baostock_loader import _baostock_socket_guard
 
     missing = not hasattr(sdk, "print")
-    with _sdk_output():
+    with _baostock_socket_guard(5) as acquired:
+        assert acquired
         sdk.print("login success!")
         thread = threading.Thread(target=lambda: print("protocol response"))
         thread.start()

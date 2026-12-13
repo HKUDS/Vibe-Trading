@@ -95,11 +95,11 @@ class TestRSI:
         assert rsi == pytest.approx(70.4641, abs=0.01)
         assert rsi != pytest.approx(71.8024, abs=0.01)
 
-    def test_rsi_matches_shadow_account_wilder_implementation(self):
-        """Short mixed-gain/loss series must match shadow_account.indicators.compute_rsi
+    def test_rsi_matches_shared_wilder_implementation(self):
+        """Short mixed-gain/loss series must match quantlib.indicators.compute_rsi
         and diverge from the former adjusted-EWM calculation (~18.82 vs ~28.98).
         """
-        from src.shadow_account.indicators import compute_rsi as shadow_rsi
+        from src.quantlib.indicators import compute_rsi as shared_rsi
 
         close = pd.Series(
             [
@@ -131,7 +131,7 @@ class TestRSI:
         )
         period = 14
         rsi = _compute_rsi(close, period=period)
-        expected = float(shadow_rsi(close, period=period).iloc[-1])
+        expected = float(shared_rsi(close, period=period).iloc[-1])
         assert rsi == pytest.approx(expected, abs=1e-9)
         assert rsi == pytest.approx(28.9835, abs=0.01)
         assert rsi != pytest.approx(18.8237, abs=0.01)

@@ -936,7 +936,7 @@ def paper_account(action: str, account_id: str | None = None, include_hidden: bo
 
     Args:
         action: list, show, history, strategies or compare.
-        account_id: Required for show and history.
+        account_id: Required for show, history and compare.
         include_hidden: Include hidden simulations.
         offset: Number of rows to skip.
         limit: Rows per page, from 1 to 500.
@@ -952,17 +952,17 @@ def paper_account(action: str, account_id: str | None = None, include_hidden: bo
 
 @mcp.tool(annotations={"readOnlyHint": False, "openWorldHint": False})
 def paper_trade(action: str, params: dict) -> str:
-    """Update a local paper account. Never sends real broker orders.
+    """Manage paper and shadow accounts, learn personal strategies, review history and backtest. No broker orders.
 
     Args:
         action: create, order, cancel, settle, fx, attach, detach, hide, import, backtest, review, track, switch, combine or stop.
-        params: Supply account_id except on create. Create with label, base_currency, cash and optional
+        params: Supply account_id for existing-account operations only. Create with label, base_currency, cash and optional
             strategy_ref (backtest run ID). Use request_id for create, order, attach and detach.
             Combine takes account_ids and base_currency. Import accepts transfers keyed by date then
             symbol with signed share quantities and reconcile_from to fork a corrected snapshot.
             FX needs request_id, cash, from_ccy and to_ccy.
             Supply hk_lot_sizes for Hong Kong imports or targets.
-            Import uses journal_path, cash, through and optional source_id and flows. Backtest/review use
+            Import uses journal_path, cash, through and optional flows. Omit source_id until updating. Backtest/review use
             source_id and version, optional target, cash and robustness. Track adds label and request_id.
             Switch uses account_id and version. Stop uses account_id.
             Order uses symbol, side, qty and optional limit_price. Cancel uses order_id. Hide uses hidden.
@@ -3456,7 +3456,9 @@ def extract_shadow_strategy(
     min_support: int = 3,
     max_rules: int = 5,
 ) -> str:
-    """Extract a Shadow Account profile (3-5 human-readable if-then rules)
+    """Legacy profiles only. For personal strategies and forward accounts use paper_trade and paper_account.
+
+    Extract a Shadow Account profile (3-5 human-readable if-then rules)
     from the user's profitable roundtrips in a trade journal.
 
     Run `analyze_trade_journal` first if the journal hasn't been parsed.
@@ -3487,7 +3489,9 @@ def run_shadow_backtest(
     markets: _lenient_str_list_opt = None,
     journal_path: str = "",
 ) -> str:
-    """Run a multi-market backtest (A股/港股/美股/crypto) on a Shadow Account
+    """Legacy profiles only. For personal strategies and forward accounts use paper_trade and paper_account.
+
+    Run a multi-market backtest (A股/港股/美股/crypto) on a Shadow Account
     profile and compute delta-PnL attribution vs the user's realized trades.
 
     Markets are backtested per settlement currency (CNY / HKD / USD pools;
@@ -3524,7 +3528,9 @@ def render_shadow_report(
     window_end: str = "",
     journal_path: str = "",
 ) -> str:
-    """Render the Shadow Account HTML/PDF report (8 sections + charts) for
+    """Legacy profiles only. For personal strategies and forward accounts use paper_trade and paper_account.
+
+    Render the Shadow Account HTML/PDF report (8 sections + charts) for
     a shadow_id. If no cached backtest, one is run automatically.
 
     Args:
@@ -3554,7 +3560,9 @@ def scan_shadow_signals(
     date: str = "",
     per_market: int = 3,
 ) -> str:
-    """List today's symbols that match the Shadow Account's entry cadence
+    """Legacy profiles only. For personal strategies and forward accounts use paper_trade and paper_account.
+
+    List today's symbols that match the Shadow Account's entry cadence
     (research use only — not a trade recommendation).
 
     Args:
