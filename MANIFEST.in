@@ -21,6 +21,11 @@ include agent/src/product/tool_loading.json
 # Alpha Zoo factor metadata and per-zoo LICENSE / NOTICE files
 recursive-include agent/src/factors *.yaml *.md
 
+# Keep the offline diagnostics and the Desk experiment inputs with the source tests.
+include agent/evals/__init__.py agent/evals/desk_verify_replay.py
+recursive-include agent/evals/grounding *.py
+recursive-include agent/evals/desk_ab *.py *.yaml *.md *.sh
+
 # Tests shipped so dev installs can run `pytest` against the package, with
 # the CSV / JSON fixtures they read. Files prefixed with `_` are local debug
 # scripts and `test_e2e_*.py` local live harnesses, both kept untracked — keep

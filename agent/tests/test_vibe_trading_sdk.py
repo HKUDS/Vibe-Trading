@@ -526,7 +526,10 @@ def test_setuptools_find_includes_the_package_and_keeps_the_console_script() -> 
     find = pyproject["tool"]["setuptools"]["packages"]["find"]
     packages = find_packages(where=str(ROOT / find["where"][0]), include=find["include"])
     assert "vibe_trading" in packages
-    assert {"src", "backtest", "cli", "evals"} <= set(packages)
+    assert {"src", "backtest", "cli"} <= set(packages)
+    # Including the parent package would also ship its offline replay script.
+    assert {name for name in packages if name.split(".")[0] == "evals"} == {"evals.harness"}
+    assert "cases/**/*.json" in pyproject["tool"]["setuptools"]["package-data"]["evals.harness"]
     assert pyproject["project"]["scripts"]["vibe-trading"] == "cli:main"
     assert "py.typed" in pyproject["tool"]["setuptools"]["package-data"]["vibe_trading"]
     assert (AGENT_DIR / "vibe_trading" / "py.typed").is_file()

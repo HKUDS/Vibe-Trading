@@ -113,7 +113,8 @@ py-modules = ["api_server", "mcp_server"]
 
 [tool.setuptools.packages.find]
 where = ["agent"]
-include = ["src*", "backtest*", "cli*", "evals*", "vibe_trading*"]
+# Research Lab uses the harness. Keep the other evaluators in source distributions only.
+include = ["src*", "backtest*", "cli*", "evals.harness", "vibe_trading*"]
 
 [tool.setuptools.package-data]
 "vibe_trading" = ["py.typed"]
