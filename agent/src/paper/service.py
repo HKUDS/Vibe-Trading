@@ -23,6 +23,9 @@ from .calendar import local_day, next_session
 from .settle import settle
 
 
+_LEGACY_DIRNAME = "paper-trading"
+
+
 class OpeningPosition(BaseModel):
     """Whole-share opening inventory in the security's quote currency."""
 
@@ -230,7 +233,7 @@ def read(action: str, account_id=None, *, include_hidden=False, offset=0, limit=
         raise ValueError("invalid_page")
     root = get_runtime_root()
     path = root / "paper" / "paper.db"
-    old = root / "paper-trading" / "accounts.db"
+    old = root / _LEGACY_DIRNAME / "accounts.db"
     if not path.exists() and not old.is_file():
         if action == "list":
             return []
@@ -409,5 +412,5 @@ def write(request: PaperAction, *, timeout=25):
     path = root / "paper" / "paper.db"
     path.parent.mkdir(parents=True, exist_ok=True)
     with Ledger.open(path) as ledger:
-        migrate(ledger, root / "paper-trading" / "accounts.db", now)
+        migrate(ledger, root / _LEGACY_DIRNAME / "accounts.db", now)
         return _apply(ledger, request, now, deadline)
