@@ -1,4 +1,4 @@
-version: 1
+version: 2
 train_fraction: 0.7
 embargo: 60
 max_hold: 60

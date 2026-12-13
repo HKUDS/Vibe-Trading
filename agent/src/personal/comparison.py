@@ -1,6 +1,7 @@
 """Forward-only linkage of real observations to one independently executed paper account."""
 
 from dataclasses import dataclass
+from contextlib import nullcontext
 from datetime import date, datetime, timedelta
 import json
 
@@ -197,7 +198,7 @@ def sync(ledger, aid, now):
         account = ledger.account(aid)
         cursor = datetime.fromisoformat(account["cursor_utc"])
         for day, obs in json.loads(row["daily"]).items():
-            if day <= link["anchor"] or not obs["flow"]:
+            if day <= link["anchor"] or not (obs["flow"] or obs.get("transfers")):
                 continue
             if db.execute("SELECT 1 FROM shadow_flows WHERE account_id=? AND day=?", (aid, day)).fetchone():
                 continue
@@ -205,6 +206,11 @@ def sync(ledger, aid, now):
                 db.execute("UPDATE shadow_links SET boundary=? WHERE account_id=?", (day, aid))
                 ledger.event(aid, now, "shadow", "late_cashflow", {"day": day})
                 break
+            if obs.get("transfers"):
+                db.execute(
+                    "INSERT INTO shadow_assets VALUES(?,?,?,?)",
+                    (aid, day, obs["cash_flow"], encode(obs["transfers"])),
+                )
             db.execute(
                 "INSERT INTO shadow_flows(account_id,day,amount) VALUES(?,?,?)", (aid, day, str(obs["flow"]))
             )
@@ -212,12 +218,14 @@ def sync(ledger, aid, now):
         ledger.bump(aid)
 
 
-def compare(ledger, aid):
+def compare(ledger, aid, *, sources=None, marks=None):
     """Compute linked daily returns only on common forward observations.
 
     Args:
         ledger: Paper store.
         aid: Simulated account ID.
+        sources: Shared source snapshot for a multi-account comparison.
+        marks: Optional sink for verified real, simulated and flow valuations.
 
     Returns:
         Common daily curves, return difference and diagnostics without trade details.
@@ -226,7 +234,7 @@ def compare(ledger, aid):
     link = db.execute("SELECT * FROM shadow_links WHERE account_id=?", (aid,)).fetchone()
     if not link:
         return None
-    with store(readonly=True) as sources:
+    with store(readonly=True) if sources is None else nullcontext(sources) as sources:
         row = get_study(sources, link["source_id"], link["last_source"] if link["ended"] else None)
     daily = json.loads(row["daily"])
     paper = {r["date"]: r for r in db.execute("SELECT * FROM nav WHERE account_id=? ORDER BY date", (aid,))}
@@ -237,6 +245,9 @@ def compare(ledger, aid):
     curve = []
     real_total = simulated_total = 1.0
     before_real = before_paper = daily[link["anchor"]]["nav"]
+    if marks is not None:
+        opening = decimal(before_real)
+        marks[link["anchor"]] = (opening, opening, decimal(0))
     cutoff = link["boundary"]
     reason = None
     for day, real in daily.items():
@@ -246,7 +257,13 @@ def compare(ledger, aid):
             break
         point = paper.get(day)
         flow = real["flow"]
-        if cutoff and day >= cutoff or flow != flows.get(day, 0):
+        if (
+            cutoff
+            and day >= cutoff
+            or flow != flows.get(day, 0)
+            or real.get("transfers")
+            and day not in flows
+        ):
             reason = "cashflow_break"
             break
         if not point or point["provisional"] or point["hindsight"]:
@@ -258,6 +275,8 @@ def compare(ledger, aid):
         real_total *= real["nav"] / (before_real + flow)
         simulated_total *= float(point["nav_base"]) / (before_paper + flow)
         before_real, before_paper = real["nav"], float(point["nav_base"])
+        if marks is not None:
+            marks[day] = (decimal(before_real), decimal(point["nav_base"]), decimal(flow))
         curve.append({"date": day, "real": real_total - 1, "paper": simulated_total - 1})
     through = curve[-1]["date"] if curve else None
     segments = [

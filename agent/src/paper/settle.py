@@ -217,10 +217,22 @@ def _process(ledger, account, markets, timeline, data, cursor, as_of, partial, d
             ).fetchone()
             if flow:
                 currency = account["base_currency"]
-                amount = ledger.cash(account_id, currency) + Decimal(flow[0])
+                move = db.execute(
+                    "SELECT cash,moves FROM shadow_assets WHERE account_id=? AND day=?",
+                    (account_id, current.day.isoformat()),
+                ).fetchone()
+                amount = ledger.cash(account_id, currency) + Decimal(move["cash"] if move else flow[0])
                 if amount < 0:
                     pending = Settlement(instant, "pending_settlement", market, "cashflow_shortfall")
                     break
+                if move:
+                    from .personal import transfer
+
+                    if not transfer(ledger, account, current, json.loads(move["moves"])):
+                        pending = Settlement(
+                            instant, "pending_settlement", market, "transfer_reconciliation_required"
+                        )
+                        break
                 ledger.set_cash(account_id, currency, amount)
                 db.execute(
                     "UPDATE shadow_flows SET applied=1 WHERE account_id=? AND day=?",

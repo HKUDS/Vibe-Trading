@@ -1,11 +1,12 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { PaperTrading } from "../PaperTrading";
-import { paperApi, personalApi } from "@/lib/api";
+import { paperApi, personalApi, combineShadows } from "@/lib/api";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock("@/lib/api", () => ({
+  combineShadows: vi.fn(),
   personalApi: { list: vi.fn(), execute: vi.fn() },
   paperApi: { list: vi.fn(), get: vi.fn(), write: vi.fn(), preview: vi.fn() },
 }));
@@ -172,4 +173,32 @@ test("a forward comparison cannot detach its source or show unearned historical 
   ).not.toBeInTheDocument();
   expect(screen.queryByText(/paper.gap/)).not.toBeInTheDocument();
   expect(personalApi.execute).not.toHaveBeenCalled();
+});
+
+test("combines only selected shadow accounts in the requested reporting currency", async () => {
+  vi.mocked(paperApi.list).mockResolvedValue([
+    { ...account, shadow: 1 },
+    {
+      ...account,
+      id: "second",
+      label: "Other",
+      base_currency: "HKD",
+      shadow: 1,
+    },
+  ]);
+  vi.mocked(combineShadows).mockResolvedValue({
+    currency: "USD",
+    anchor: null,
+    through: null,
+    curve: [],
+    difference_pp: null,
+    reason: "waiting_for_common_marks",
+  });
+  render(<PaperTrading />);
+  fireEvent.click((await screen.findAllByText("paper.combine"))[0]);
+  fireEvent.click(screen.getByRole("checkbox", { name: /Example/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /Other/ }));
+  fireEvent.click(screen.getByRole("button", { name: "paper.combine" }));
+  expect(await screen.findByText("paper.waiting")).toBeInTheDocument();
+  expect(combineShadows).toHaveBeenCalledWith(["paper-1", "second"], "USD");
 });

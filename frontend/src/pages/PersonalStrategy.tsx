@@ -81,6 +81,8 @@ export function PersonalStrategy({
           through: form.get("through"),
           cash: form.get("cash"),
           flows,
+          transfers: JSON.parse(String(form.get("transfers") || "{}")),
+          reconcile_from: form.has("fork") ? latest?.version : undefined,
           initial: JSON.parse(String(form.get("initial") || "[]")),
           hk_lot_sizes: JSON.parse(String(form.get("lots") || "{}")),
           source_id: current?.source_id,
@@ -222,6 +224,20 @@ export function PersonalStrategy({
                   placeholder='[{"symbol":"AAPL.US","qty":10,"avg_cost":100}]'
                 />
               </label>
+              <label>
+                {t("paper.transfers")}
+                <input
+                  className={field}
+                  dir="ltr"
+                  name="transfers"
+                  placeholder='{"2026-01-02":{"MSFT.US":5}}'
+                />
+              </label>
+              {!!latest && !comparison && (
+                <label key={latest.version}>
+                  <input type="checkbox" name="fork" /> {t("paper.fork")}
+                </label>
+              )}
               <button className={primary}>{t("paper.personal")}</button>
             </form>
           </details>
@@ -236,6 +252,7 @@ export function PersonalStrategy({
                       (q.actual ?? 0) +
                       " · p = " +
                       q.p?.toPrecision(3)}{" "}
+                  {q.f1 != null && " · F1 " + pct(q.f1)}
                   {!q.passed && t("paper.insufficient")}
                 </span>
               ))}
@@ -344,6 +361,9 @@ export function PersonalStrategy({
                 {result?.metrics && result.run_id && (
                   <div className="space-y-2 bg-muted/40 p-3 tabular-nums">
                     <p>
+                      {result.execution === "native_ledger" && (
+                        <span className="block">{t("paper.nativeLedger")}</span>
+                      )}
                       {result.start} – {result.end} ·{" "}
                       {t("runDashboard.kpiTotalReturn")}{" "}
                       {pct(result.metrics.total_return)} ·{" "}
@@ -355,6 +375,15 @@ export function PersonalStrategy({
                       {t("paper.turnover")} {pct(result.metrics.gross_turnover)}{" "}
                       · {t("paper.fee")} {result.metrics.fees.toFixed(2)}
                     </p>
+                    {!!result.metrics.below_minimum && (
+                      <p>
+                        {t("paper.belowMinimum")} ·{" "}
+                        {result.metrics.below_minimum} ·{" "}
+                        {Object.entries(result.metrics.minimum_by_symbol ?? {})
+                          .map(([s, n]) => s + " " + n.toFixed(2))
+                          .join(", ")}
+                      </p>
+                    )}
                     {result.variants?.map((v) => (
                       <p key={v.hold}>
                         {t("paper.hold")} {v.hold} ·{" "}
@@ -398,9 +427,16 @@ export function PersonalStrategy({
                       {t("paper.track")} · {latest?.through}
                     </h3>
                     <p>
-                      {t(latest?.market === "us" ? "paper.us" : latest?.market === "hk" ? "paper.hk" : "paper.cn_a")} · {t("paper.cash")}{" "}
-                      {Number(opening.cash).toFixed(2)} · {t("paper.nav")}{" "}
-                      {opening.nav.toFixed(2)} · {t("paper.positions")}{" "}
+                      {t(
+                        latest?.market === "us"
+                          ? "paper.us"
+                          : latest?.market === "hk"
+                            ? "paper.hk"
+                            : "paper.cn_a",
+                      )}{" "}
+                      · {t("paper.cash")} {Number(opening.cash).toFixed(2)} ·{" "}
+                      {t("paper.nav")} {opening.nav.toFixed(2)} ·{" "}
+                      {t("paper.positions")}{" "}
                       {Object.entries(opening.holdings)
                         .map(
                           ([c, n]) =>

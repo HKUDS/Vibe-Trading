@@ -7,6 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
+from types import SimpleNamespace
 
 import pandas as pd
 
@@ -16,8 +17,8 @@ from src.paper.ledger import encode
 from src.paper.prices import normalize
 from src.quantlib.personal import generate
 
-from .study import RULES
-from .validation import strategy_for
+from .study import RULES, adjusted
+from .validation import strategy_for, replay
 
 
 class _Signal:
@@ -48,8 +49,60 @@ def _metrics(config, frames, destination):
     return metrics
 
 
+def _native(config, data, destination, events, instruments, market, begin):
+    # Changing share counts cannot be represented by a static price adjustment
+    # without changing order sizes, fees and lot rounding. Use native ledger fills.
+    model = config["signal_parameters"]["model"]
+    amount = config["initial_cash"]
+    dates = data[model["benchmark"]].index
+    daily = {str(day.date()): {"entries": [], "nav": amount} for day in dates}
+    study = SimpleNamespace(
+        market=market,
+        dates=dates,
+        frames=data,
+        benchmark=model["benchmark"],
+        signals=adjusted(data, events),
+        actions=events,
+        ledger=daily,
+        universe=model["universe"],
+    )
+    skipped = []
+    _, _, nav, fills = replay(study, model, begin, len(dates), instruments=instruments, diagnostics=skipped)
+    if len(nav) != len(dates) - begin or any(r["provisional"] or r["hindsight"] for r in nav):
+        raise ValueError("unverified_corporate_window")
+    equity = pd.Series([float(r["nav_base"]) for r in nav], index=[r["date"] for r in nav], name="equity")
+    out = destination / "artifacts"
+    out.mkdir(exist_ok=True)
+    equity.to_csv(out / "equity.csv", index_label="date")
+    (out / "fills.jsonl").write_text("".join(encode(f) + "\n" for f in fills), encoding="utf-8")
+    (out / "skipped.json").write_text(encode(skipped), encoding="utf-8")
+    (out / "corporate_actions.json").write_text(encode(events), encoding="utf-8")
+    return {
+        "below_minimum": len(skipped),
+        "minimum_by_symbol": {
+            s: min(float(r["minimum"]) for r in skipped if r["symbol"] == s)
+            for s in sorted({r["symbol"] for r in skipped})
+        },
+        "total_return": float(equity.iloc[-1] / amount - 1),
+        "max_drawdown": float((equity / equity.cummax().clip(lower=amount) - 1).min()),
+        "total_trades": len(fills),
+        "fees": sum(float(f["fee"]) for f in fills),
+        "gross_turnover": sum(abs(f["qty"] * float(f["price"])) for f in fills) / amount,
+    }
+
+
 def experiment(
-    model, frames, start, end, amount, *, target=None, robustness=False, hk_lot_sizes=None
+    model,
+    frames,
+    start,
+    end,
+    amount,
+    *,
+    target=None,
+    robustness=False,
+    hk_lot_sizes=None,
+    actions=None,
+    instruments=None,
 ) -> dict:
     """Evaluate a historical window without modifying the source strategy.
 
@@ -59,6 +112,8 @@ def experiment(
         start: First evaluation date.
         end: Last evaluation date.
         amount: Starting cash in target currency.
+        actions: Verified ex-date terms for native execution.
+        instruments: Market-specific listing and fund metadata.
         target: Explicit target symbol universe for a derived strategy.
         hk_lot_sizes: Explicit board lots for each mapped Hong Kong instrument.
         robustness: Also evaluate holding-period perturbations and time slices.
@@ -108,10 +163,16 @@ def experiment(
     (destination / "code").mkdir(parents=True)
     (destination / "code/signal_engine.py").write_text(strategy.source, encoding="utf-8")
     (destination / "config.json").write_text(encode(config), encoding="utf-8")
-    results = _metrics(deepcopy(config), data, destination)
+    events = {day: terms for day, terms in (actions or {}).items() if day <= end}
+
+    def run(cfg, path):
+        return _native(cfg, data, path, events, instruments, market, i)
+
+    results = run(deepcopy(config), destination)
     report = {
         "run_id": run_id,
         "parent": parent,
+        "execution": "native_ledger",
         "benchmark": model["benchmark"],
         "derived": target is not None,
         "market": market,
@@ -124,13 +185,20 @@ def experiment(
         "variants": [],
     }
     if robustness:
+        if not any(day >= start for day in events):
+            # Independent target-weight reference; it cannot model native share changes.
+            with TemporaryDirectory() as tmp:
+                report["weight_reference"] = _metrics(
+                    deepcopy(config), adjusted(data, events, anchor_end=True), Path(tmp)
+                )
         for hold in sorted({max(1, model["hold"] - 1), model["hold"] + 1} - {model["hold"]}):
             variant = deepcopy(config)
             variant["signal_parameters"]["model"]["hold"] = hold
             with TemporaryDirectory() as tmp:
-                report["variants"].append({"hold": hold, "metrics": _metrics(variant, data, Path(tmp))})
+                report["variants"].append({"hold": hold, "metrics": run(variant, Path(tmp))})
         equity = pd.read_csv(destination / "artifacts/equity.csv", index_col=0)
-        report["periods"] = _periods(equity, data[model["benchmark"]], amount)
+        reference = adjusted(data, events)[model["benchmark"]]
+        report["periods"] = _periods(equity, reference, amount)
     (destination / "artifacts/personal_validation.json").write_text(encode(report), encoding="utf-8")
     return report
 

@@ -126,7 +126,7 @@ def adjusted(frames, actions, *, anchor_end=False):
     return data
 
 
-def reconstruct(records, frames, cash, *, flows=None, initial=None, actions=None) -> Study:
+def reconstruct(records, frames, cash, *, flows=None, initial=None, actions=None, transfers=None) -> Study:
     """Fold actual trades, retaining opening labels independent of future profit.
 
     Args:
@@ -135,6 +135,7 @@ def reconstruct(records, frames, cash, *, flows=None, initial=None, actions=None
         cash: Reconciled opening cash in the market currency.
         flows: Signed external cash changes aligned to session opens.
         actions: Verified per-share event terms. Actual dividend receipts come from the export.
+        transfers: Reconciled pre-open stock movements, signed in native shares.
         initial: Optional opening positions keyed by symbol with qty and avg_cost.
 
     Returns:
@@ -145,7 +146,10 @@ def reconstruct(records, frames, cash, *, flows=None, initial=None, actions=None
     """
     initial = initial or {}
     flows = flows or {}
-    symbols = sorted({r["symbol"] for r in records} | set(initial))
+    transfers = transfers or {}
+    symbols = sorted(
+        {r["symbol"] for r in records} | set(initial) | {s for moves in transfers.values() for s in moves}
+    )
     markets = {normalize(s)[1] for s in symbols}
     if len(markets) != 1:
         raise ValueError("single_market_source_required")
@@ -161,11 +165,13 @@ def reconstruct(records, frames, cash, *, flows=None, initial=None, actions=None
             raise ValueError(f"outside_price_coverage: {day.date()}")
         by_day[day].append(r)
     dates = ref.loc[min(by_day) :].index
-    if any(pd.Timestamp(d) not in dates for d in flows):
+    if any(pd.Timestamp(d) not in dates for d in set(flows) | set(transfers)):
         raise ValueError("cashflow_outside_coverage")
     actions = actions or {}
     signals = adjusted(frames, actions)
     panels = {c: features(signals[c], signals[benchmark].close).shift(1) for c in symbols}
+    # Reindex once per symbol, instead of copying a Series for every candidate day.
+    values = {c: panel.reindex(dates).to_numpy() for c, panel in panels.items()}
     balance = decimal(cash)
     qty = defaultdict(int)
     basis = defaultdict(Decimal)
@@ -182,6 +188,28 @@ def reconstruct(records, frames, cash, *, flows=None, initial=None, actions=None
                 if new != int(new):
                     raise ValueError("fractional_entitlement_requires_reconciliation")
                 qty[c] = int(new)
+        moves = {}
+        for c, n in sorted(transfers.get(label, {}).items()):
+            # Only unencumbered shares transferred before the open. No execution
+            # price, cost basis or stop anchor is inferred from a later close.
+            if not i or qty[c] + n < 0 or not n or c in actions.get(label, {}):
+                raise ValueError("unverified_asset_transfer")
+            if dates[i - 1] not in frames[c].index or day not in frames[c].index:
+                raise ValueError("transfer_mark_missing")
+            mark = decimal(frames[c].at[dates[i - 1], "close"])
+            if mark <= 0:
+                raise ValueError("transfer_mark_missing")
+            moves[c] = {"qty": n, "mark": str(mark)}
+            if n > 0:
+                if not qty[c]:
+                    opened[c] = i
+                basis[c] += n * mark
+                series.setdefault(c, label)
+            else:
+                basis[c] += basis[c] * n / qty[c]
+                if qty[c] + n == 0 and c in opened:
+                    spans.append((c, opened.pop(c), None))
+            qty[c] += n
         eligible = {s for s in series if not qty[s] and series[s] < label}
         flow = decimal(flows.get(label, 0))
         balance += flow
@@ -211,9 +239,8 @@ def reconstruct(records, frames, cash, *, flows=None, initial=None, actions=None
         if balance < 0:
             raise ValueError(f"unreconciled_cash: {label}")
         for c in sorted(eligible):
-            if day in panels[c].index:
-                rows.append(panels[c].loc[day].rename((day, c)))
-                labels[day, c] = int(c in entries)
+            rows.append(values[c][i])
+            labels[day, c] = int(c in entries)
         positions = {}
         for c in symbols:
             if not qty[c]:
@@ -234,10 +261,15 @@ def reconstruct(records, frames, cash, *, flows=None, initial=None, actions=None
             "value": value,
             "positions": positions,
             "entries": entries,
-            "flow": float(flow),
+            "flow": float(flow + sum(m["qty"] * decimal(m["mark"]) for m in moves.values())),
+            **({"transfers": moves, "cash_flow": str(flow)} if moves else {}),
         }
     spans.extend((c, start, None) for c, start in opened.items())
-    x = pd.DataFrame(rows).dropna()
+    if not rows:
+        raise ValueError("insufficient_history")
+    x = pd.DataFrame(
+        rows, index=pd.MultiIndex.from_tuples(list(labels)), columns=panels[symbols[0]].columns
+    ).dropna()
     if x.empty:
         raise ValueError("insufficient_history")
     y = pd.Series([labels[idx] for idx in x.index], index=x.index, dtype=int)

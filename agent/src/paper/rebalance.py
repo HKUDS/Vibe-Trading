@@ -116,6 +116,26 @@ def enqueue(ledger, account, current, data, target):
         if weight > 0 and before and config.get("position_adjustment", "hold") == "hold":
             continue
         desired = _round(item, equity * weight / bar.open, lots)
+        if weight > 0 and not before and not desired and account["strategy_interface"] == "personal":
+            minimum = (
+                lots[symbol]
+                if item.market == "hk"
+                else _order_grid(symbol)[0]
+                if item.market == "cn_a"
+                else 1
+            )
+            ledger.event(
+                aid,
+                current.opens,
+                "strategy",
+                "below_minimum",
+                {
+                    "symbol": symbol,
+                    "day": current.day.isoformat(),
+                    "budget": str(equity * weight),
+                    "minimum": str(minimum * bar.open),
+                },
+            )
         if before == desired or within_rebalance_band(before, desired, tolerance):
             continue
         side = "buy" if desired > before else "sell"

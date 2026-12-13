@@ -26,7 +26,7 @@ def _result(fn, *args, **kwargs):
         if len(comparison.get("curve", [])) > 20:
             comparison["earlier_points_omitted"] = len(comparison["curve"]) - 20
             comparison["curve"] = comparison["curve"][-20:]
-    return json.dumps(result, ensure_ascii=False)
+    return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
 
 
 class PaperAccountTool(BaseTool):
@@ -36,7 +36,7 @@ class PaperAccountTool(BaseTool):
     description = (
         "Read paper accounts. Use show for balances, fills and performance. History is newest first."
     )
-    catalog_summary = "Read simulated accounts, holdings, orders, fills and net asset value history."
+    catalog_summary = "Read paper accounts, personal strategy versions, shadow comparisons, holdings, fills and NAV history."
     is_readonly = True
     deterministic = False
     parameters = {
@@ -61,6 +61,7 @@ class PaperAccountTool(BaseTool):
         Returns:
             JSON account data or a diagnostic.
         """
+        kwargs.pop("run_dir", None)  # Agent workspace metadata, never a ledger path.
         if kwargs.get("action") == "strategies":
             return _result(lambda: strategies()[kwargs.get("offset", 0) :][: kwargs.get("limit", 5)])
         if kwargs.get("action") == "compare":
@@ -121,14 +122,31 @@ class PaperTradeTool(FileBoundTool, BaseTool):
                 "type": "string",
                 "description": "Selected portfolio source for the same snapshot.",
             },
+            "anchor_version": {
+                "type": "string",
+                "description": "Latest source digest reviewed before tracking.",
+            },
             "source_id": {"type": "string", "description": "Local journal source identifier."},
             "version": {"type": "string", "description": "Accepted personal strategy digest."},
-            "journal_path": {"type": "string", "description": "Authorized full trade export."},
+            "journal_path": {"type": "string", "description": "Use the supplied uploads/... path directly. Never search the filesystem for journals."},
             "through": {"type": "string", "description": "Last covered session YYYY-MM-DD."},
             "initial": {
                 "type": "array",
                 "description": "Opening inventory before the first journal transaction.",
                 "items": {"type": "object", "description": "One holding with symbol, qty and avg_cost."},
+            },
+            "transfers": {
+                "type": "object",
+                "description": "Signed settled shares {date: {symbol: qty}} before open.",
+            },
+            "reconcile_from": {
+                "type": "string",
+                "description": "Fork corrected history from latest digest only on explicit instruction.",
+            },
+            "account_ids": {
+                "type": "array",
+                "description": "Distinct shadow accounts for combine with base_currency.",
+                "items": {"type": "string", "description": "Shadow ID."},
             },
             "flows": {"type": "object", "description": "Signed external cash by session date."},
             "hk_lot_sizes": {
@@ -156,6 +174,7 @@ class PaperTradeTool(FileBoundTool, BaseTool):
         Returns:
             JSON command status or a diagnostic.
         """
+        kwargs.pop("run_dir", None)
         if kwargs.get("action") in PersonalAction.model_fields["action"].annotation.__args__:
             return _result(lambda: execute(PersonalAction.model_validate(kwargs), roots=self.roots))
         return _result(lambda: write(PaperAction.model_validate(kwargs), timeout=300))

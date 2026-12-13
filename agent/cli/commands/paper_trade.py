@@ -49,6 +49,9 @@ def add_parser(subparsers):
         fx.add_argument(arg, required=True, choices=["CNY", "USD", "HKD"])
     fx.add_argument("--cash", required=True)
     fx.add_argument("--request-id")
+    combined = commands.add_parser("combine", help="Compare independently funded shadows in one currency")
+    combined.add_argument("--account-ids", nargs="+", required=True)
+    combined.add_argument("--base-currency", required=True, choices=["CNY", "USD", "HKD"])
     commands.add_parser("strategies", help="List local personal strategy versions")
     for name in ("import", "backtest", "review", "track", "switch", "stop", "compare"):
         cmd = commands.add_parser(name)
@@ -65,6 +68,8 @@ def add_parser(subparsers):
             cmd.add_argument("--through", required=True)
             cmd.add_argument("--cash", required=True)
             cmd.add_argument("--flows", type=json.loads)
+            cmd.add_argument("--transfers", type=json.loads)
+            cmd.add_argument("--reconcile-from")
             cmd.add_argument("--initial", type=json.loads)
         if name == "backtest":
             cmd.add_argument("--target", nargs="+")

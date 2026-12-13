@@ -5,6 +5,8 @@ import { Plus, Trash2 } from "lucide-react";
 import { MiniEquityChart } from "@/components/charts/MiniEquityChart";
 import {
   paperApi,
+  combineShadows,
+  type CombinedComparison,
   type PaperAccount,
   type PaperSummary,
   type PaperPreview,
@@ -242,6 +244,12 @@ export function PaperTrading() {
         />
       ) : (
         <>
+          {accounts.filter((a) => a.shadow).length >= 2 && (
+            <CombinedShadows
+              key={revision}
+              accounts={accounts.filter((a) => a.shadow)}
+            />
+          )}
           <fieldset
             disabled={busy}
             className="flex flex-wrap items-end gap-3 border-b border-border pb-4"
@@ -747,5 +755,100 @@ export function PaperTrading() {
         </>
       )}
     </main>
+  );
+}
+
+function CombinedShadows({ accounts }: { accounts: PaperSummary[] }) {
+  const { t } = useTranslation();
+  const [ids, pick] = useState<string[]>([]);
+  const [ccy, base] = useState("USD");
+  const [pending, wait] = useState(false);
+  const [result, show] = useState<CombinedComparison>();
+  const [error, fail] = useState("");
+  const last = result?.curve[result.curve.length - 1];
+  return (
+    <details className="rounded-xl border border-border bg-card p-4">
+      <summary className="cursor-pointer font-medium">
+        {t("paper.combine")}
+      </summary>
+      <fieldset
+        disabled={pending}
+        className="mt-3 flex flex-wrap items-center gap-4"
+        onChange={() => {
+          show(undefined);
+          fail("");
+        }}
+      >
+        {accounts.map((a) => (
+          <label key={a.id}>
+            <input
+              type="checkbox"
+              checked={ids.includes(a.id)}
+              onChange={(e) =>
+                pick(
+                  e.target.checked
+                    ? [...ids, a.id]
+                    : ids.filter((i) => i !== a.id),
+                )
+              }
+            />{" "}
+            {a.label} · {a.base_currency}
+          </label>
+        ))}
+        <select
+          aria-label={t("paper.fx")}
+          className={field + " w-auto"}
+          value={ccy}
+          onChange={(e) => base(e.target.value)}
+        >
+          {Object.values(currencies).map((c) => (
+            <option key={c}>{c}</option>
+          ))}
+        </select>
+        <button
+          className={primary}
+          disabled={ids.length < 2}
+          onClick={async () => {
+            wait(true);
+            fail("");
+            show(undefined);
+            try {
+              show(await combineShadows(ids, ccy));
+            } catch (e) {
+              fail((e as Error).message);
+            } finally {
+              wait(false);
+            }
+          }}
+        >
+          {t(pending ? "paper.working" : "paper.combine")}
+        </button>
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
+      {result && last && (
+        <div className="mt-4 space-y-1 tabular-nums">
+          <p>
+            {result.anchor} → {last.date} · {result.currency}{" "}
+            {last.fx_date && t("paper.fx") + " " + last.fx_date}
+          </p>
+          <p>
+            {t("paper.real")} {fmt(result.real_nav!)} ({percent(last.real)}) ·{" "}
+            {t("paper.shadow")} {fmt(result.paper_nav!)} ({percent(last.paper)})
+            · {t("paper.gap")} {result.difference_pp?.toFixed(2)}
+          </p>
+        </div>
+      )}
+      {result?.reason && (
+        <p>
+          {result.reason === "missing_fx"
+            ? t("paper.missingFx")
+            : result.reason === "unmatched_flow"
+              ? t("paper.unmatchedFlow")
+              : result.reason === "waiting_for_common_marks"
+                ? t("paper.waiting")
+                : result.reason}
+        </p>
+      )}
+    </details>
   );
 }

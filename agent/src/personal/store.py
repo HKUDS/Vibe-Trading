@@ -201,6 +201,11 @@ def save(study, inputs, now, *, instruments, previous=None):
             old_inputs["actions"] = {
                 d: v for d, v in old_inputs["actions"].items() if d <= previous["through"]
             }
+        historical_moves = {d: m for d, m in inputs.get("transfers", {}).items() if d <= previous["through"]}
+        if historical_moves:
+            old_inputs["transfers"] = historical_moves
+        else:
+            old_inputs.pop("transfers", None)
         if old_inputs != prev_inputs:
             raise ValueError("prior_cashflows_changed_reconcile_required")
         if any(
@@ -262,6 +267,8 @@ def ingest(
     source_id=None,
     flows=None,
     initial=None,
+    transfers=None,
+    reconcile_from=None,
     hk_lot_sizes=None,
     deadline=None,
 ):
@@ -270,6 +277,8 @@ def ingest(
     Args:
         prices: Paper market reader.
         path: Authorized journal file.
+        transfers: Signed pre-open shares keyed by date and symbol.
+        reconcile_from: Latest digest to fork for an explicit historical correction.
         cash: Opening cash immediately before first record.
         through: Last covered session.
         now: Server time.
@@ -284,6 +293,16 @@ def ingest(
     """
     records = journal(path)
     codes = {r["symbol"] for r in records} | set(initial or {})
+    for day, moves in (transfers or {}).items():
+        if not moves or any(normalize(c)[0] != c or not n for c, n in moves.items()):
+            raise ValueError("canonical_nonzero_transfers_required")
+        codes.update(moves)
+    previous = None
+    if source_id:
+        with store(readonly=True) as db:
+            previous = get_study(db, source_id)
+    if reconcile_from and (not previous or previous["version"] != reconcile_from):
+        raise ValueError("refresh_real_snapshot")
     benchmark = RULES["benchmark"][normalize(records[0]["symbol"])[1]]
     frames, instruments = fetch_frames(
         prices, codes | {benchmark}, date.fromisoformat(records[0]["when"][:10]), through, now, deadline
@@ -293,16 +312,19 @@ def ingest(
         "flows": {d: str(money(decimal(v))) for d, v in (flows or {}).items()},
         "initial": initial or {},
     }
+    if transfers:
+        inputs["transfers"] = transfers
     actions = terms_for(prices, frames, through)
     if actions:
         inputs["actions"] = actions
     study = reconstruct(records, frames, **inputs)
     if study.market == "hk":
         inputs["hk_lot_sizes"] = board_lots(codes, hk_lot_sizes)
-    previous = None
-    if source_id:
-        with store() as db:
-            previous = get_study(db, source_id)
+    if reconcile_from:
+        inputs["reconciled_from"] = reconcile_from
+        previous = None
+    elif previous and (parent := json.loads(previous["inputs"]).get("reconciled_from")):
+        inputs["reconciled_from"] = parent
     return save(study, inputs, now, instruments=instruments, previous=previous)
 
 

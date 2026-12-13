@@ -157,9 +157,16 @@ def test_agent_and_mcp_share_the_simulation(tmp_path, monkeypatch):
     assert not writer.is_readonly
     aid = json.loads(
         writer.execute(
-            action="create", request_id="agent-test", label="Agent", base_currency="USD", cash=1500
+            run_dir=str(tmp_path / "runs" / "agent"),
+            action="create",
+            request_id="agent-test",
+            label="Agent",
+            base_currency="USD",
+            cash=1500,
         )
     )["id"]
+
+    assert json.loads(PaperAccountTool().execute(action="list", run_dir="irrelevant"))[0]["id"] == aid
 
     async def exercise():
         async with Client(mcp_server.mcp) as client:

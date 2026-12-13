@@ -44,7 +44,7 @@ def strategy_for(model, start, end, amount):
     return Strategy(SOURCE, encode(config))
 
 
-def replay(study: Study, model, begin, end, *, instruments=None, matched=False):
+def replay(study: Study, model, begin, end, *, instruments=None, matched=False, diagnostics=None):
     """Run a frozen validation window on the same execution path as future simulation.
 
     Args:
@@ -52,6 +52,7 @@ def replay(study: Study, model, begin, end, *, instruments=None, matched=False):
         model: Rules learned before the window.
         begin: First validation session.
         end: Exclusive last validation boundary.
+        diagnostics: Optional list receiving skipped minimum-size orders.
         matched: Seed historical review from actual inventory and external flows.
         instruments: Verified production metadata, or fixture metadata for offline tests.
 
@@ -129,7 +130,16 @@ def replay(study: Study, model, begin, end, *, instruments=None, matched=False):
                         (code, ex, terms["ratio"], terms["cash"], "verified", ex),
                     )
             for day in days:
-                if matched and (flow := study.ledger[day.isoformat()]["flow"]):
+                if matched and (
+                    study.ledger[day.isoformat()]["flow"] or study.ledger[day.isoformat()].get("transfers")
+                ):
+                    mark = study.ledger[day.isoformat()]
+                    flow = mark["flow"]
+                    if mark.get("transfers"):
+                        db.execute(
+                            "INSERT INTO shadow_assets VALUES(?,?,?,?)",
+                            (aid, day, mark["cash_flow"], encode(mark["transfers"])),
+                        )
                     db.execute(
                         "INSERT INTO shadow_flows(account_id,day,amount) VALUES(?,?,?)",
                         (aid, day.isoformat(), str(flow)),
@@ -144,6 +154,11 @@ def replay(study: Study, model, begin, end, *, instruments=None, matched=False):
             result = _process(ledger, account, [market], timeline, data, start, finish, False, None, targets)
             if result.status != "settled":
                 raise ValueError(result.reason)
+        if diagnostics is not None:
+            diagnostics.extend(
+                json.loads(r[0])
+                for r in db.execute("SELECT detail FROM events WHERE code='below_minimum' ORDER BY id")
+            )
         buckets = []
         ordinals = {d.isoformat(): i for i, d in enumerate(days)}
         for row in db.execute("SELECT detail FROM events WHERE code='personal_entries' ORDER BY id"):

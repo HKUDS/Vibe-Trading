@@ -103,10 +103,28 @@ def refresh(ledger, account, now, deadline):
     if not currencies - {base}:
         return
     start = datetime.fromisoformat(account["cursor_utc"]) - timedelta(days=10)
+    load_rates(ledger, currencies | {base}, start, now, deadline)
+
+
+def load_rates(ledger, currencies, start, now, deadline):
+    """Fetch completed USD crosses into the shared settlement ledger.
+
+    Args:
+        ledger: Paper storage.
+        currencies: Local denominations including reporting currency.
+        start: Earliest required observation, including lookback.
+        now: As-of timestamp.
+        deadline: Retrieval deadline.
+    """
+    db = ledger.connection
     last = now.date() - timedelta(days=2)
-    for ccy in (currencies | {base}) - {"USD"}:
-        existing = db.execute("SELECT max(day) FROM fx_rates WHERE currency=?", (ccy,)).fetchone()[0]
-        if existing and existing >= last.isoformat():
+    for ccy in sorted(set(currencies) - {"USD"}):
+        existing = db.execute("SELECT min(day),max(day) FROM fx_rates WHERE currency=?", (ccy,)).fetchone()
+        if (
+            existing[0]
+            and existing[0] <= (start.date() + timedelta(days=5)).isoformat()
+            and existing[1] >= last.isoformat()
+        ):
             continue
         token = source_deadline.set(deadline)
         try:

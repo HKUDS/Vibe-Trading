@@ -2825,7 +2825,7 @@ export const paperApi = {
 export interface PersonalVersion {
   opening?:{cash:string;nav:number;holdings:Record<string,number>;costs?:Record<string,string>}
   version: string; source_id: string; through: string; market: string; run_id: string | null
-  quarters: {quarter:string; passed:boolean; reason?:string; matched?:number; actual?:number; p?:number}[]
+  quarters: {quarter:string; passed:boolean; reason?:string; matched?:number; actual?:number; p?:number; f1?:number}[]
   model: null | { hold:number; stop:number; weight:number; train_end:string; benchmark:string;
     leaves:{id:number; conditions:[string,boolean,number][]; positives:number;total:number}[] }
 }
@@ -2842,7 +2842,7 @@ export interface Comparison {
 }
 export interface PersonalResult {
   account_id?:string;version?:string;run_id?:string;start?:string;end?:string
-  sessions?:number;benchmark?:string;metrics?:{total_return:number;max_drawdown:number;gross_turnover:number;fees:number;total_trades:number}
+  execution?:string; sessions?:number;benchmark?:string;metrics?:{below_minimum?:number;minimum_by_symbol?:Record<string,number>;total_return:number;max_drawdown:number;gross_turnover:number;fees:number;total_trades:number}
   variants?:{hold:number;metrics:{total_return:number}}[]
   periods?:{quarter:string;return:number;market_return:number}[]
   windows?:{test_start:string;test_end:string;real_return:number;paper_return:number}[]
@@ -2852,3 +2852,19 @@ export const personalApi = {
   execute: (body: Record<string,unknown>) => request<PersonalResult>("/api/personal-strategies",
     {method:"POST",body:JSON.stringify(body)},310000)
 }
+
+
+export interface CombinedComparison {
+  currency: string;
+  anchor: string | null;
+  through: string | null;
+  reason: string | null;
+  difference_pp: number | null;
+  real_nav?: number;
+  paper_nav?: number;
+  curve: {date:string;real:number;paper:number;fx_date:string|null}[];
+}
+export const combineShadows = (account_ids: string[],base_currency:string) =>
+  request<CombinedComparison>("/api/personal-strategies", {
+    method: "POST",body:JSON.stringify({action:"combine",account_ids,base_currency})
+  },310000);

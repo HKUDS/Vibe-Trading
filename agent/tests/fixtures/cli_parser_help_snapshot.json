@@ -5064,6 +5064,7 @@
      "detach",
      "hide",
      "fx",
+     "combine",
      "strategies",
      "import",
      "backtest",
@@ -5394,6 +5395,80 @@
    }
   ],
   "help": null
+ },
+ "/paper/combine": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "account_ids",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": "+",
+    "option_strings": [
+     "--account-ids"
+    ],
+    "required": true,
+    "type": null
+   },
+   {
+    "choices": [
+     "CNY",
+     "USD",
+     "HKD"
+    ],
+    "const": "None",
+    "default": "None",
+    "dest": "base_currency",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--base-currency"
+    ],
+    "required": true,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "account_ids",
+     "base_currency"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Compare independently funded shadows in one currency"
  },
  "/paper/compare": {
   "arguments": [
@@ -6030,6 +6105,36 @@
     "choices": null,
     "const": "None",
     "default": "None",
+    "dest": "transfers",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--transfers"
+    ],
+    "required": false,
+    "type": "loads"
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "reconcile_from",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--reconcile-from"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
     "dest": "initial",
     "help": null,
     "kind": "_StoreAction",
@@ -6061,6 +6166,8 @@
      "through",
      "cash",
      "flows",
+     "transfers",
+     "reconcile_from",
      "initial"
     ],
     "title": "options"

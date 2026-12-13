@@ -9,10 +9,14 @@ tools: [paper_account, paper_trade, analyze_trade_journal, extract_shadow_strate
 
 ## 个人策略与未来跟踪
 
-1. 查看已有版本用 `paper_account(action="strategies")`。导入时用 `paper_trade(action="import", journal_path=..., cash=..., through=...)`。需要同一来源的完整导出、首笔之前的现金、最后覆盖的收盘日及所有外部资金流水（flows 按交易日汇总）。向用户核对缺项。更新提供原 source_id 和完整新文件。原始明细留在本地。
+1. 查看已有版本用 `paper_account(action="strategies")`。导入时用 `paper_trade(action="import", journal_path=..., cash=..., through=...)`。需要同一来源的完整导出、首笔之前的现金、最后覆盖的收盘日及所有外部资金流水（flows 按交易日汇总）。向用户核对缺项。更新提供原 source_id 和完整新文件。原始明细留在本地。直接传入上传接口给出的 uploads/ 路径，不用 shell 搜索文件。
 2. 区分学得的入场条件与离场、仓位假设。两期检验衡量行为模仿，不能证明未来收益。未通过时说明原因，不启动跟踪。
 3. 可选历史检验用 `paper_trade` 的 backtest 或 review，传 source_id 和 version。robustness 检验持有期和分段表现。跨市场另传当时已知的 target 列表和目标币种 cash。只在用户要求模拟时用 run_id 作 create 的 strategy_ref。
 4. 用户明确选择后，track 用 source_id、version、label 和稳定的 request_id 从最新余额和持仓开始。使用 settle 显式结算，读取用 `paper_account(action="compare", account_id=...)`。独立执行，仅比较共同有效收盘，差异不能直接解读为纪律损失。switch 需要 account_id 和新版本，stop 停止跟踪并保留历史。
+
+5. 以同标的前后 3 个交易日为窗口，按一对一命中报告精确率、召回率与 F1。检验区间可能重叠，不能合并累计。回测中 below_minimum 表示预算不足一个最小交易单位。零成交须单列，不能据此判断策略优劣。
+6. transfers 为开盘前已交收的股票净划转，按交易日、标的填写有符号股数。缺乏可核对数量或前收盘时先补证据。更正旧记录需显式选择 reconcile_from，保留原始来源和前向曲线，重新核对后另开跟踪。
+7. 不同市场分别导入、开账、结算。需要合并对照时用 paper_trade(action="combine", account_ids=[...], base_currency="USD")，只合并独立账户的共同估值，不共享购买力。汇率或流水断点必须披露。
 
 ## 旧版历史报告兼容
 

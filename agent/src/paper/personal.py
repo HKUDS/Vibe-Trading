@@ -128,3 +128,61 @@ def reconcile(ledger, account, current, state, pool):
             "personal_entries",
             {"day": current.day.isoformat(), "pool": pool, "buys": buys},
         )
+
+
+def transfer(ledger, account, current, moves):
+    """Apply verified external share movements before strategy decisions.
+
+    Args:
+        ledger: Active settlement transaction.
+        account: Bound shadow ledger account.
+        current: Effective session.
+        moves: Signed quantities and frozen prior-session values by symbol.
+
+    Returns:
+        False without changing holdings if any leg is not reproducible.
+    """
+    from decimal import Decimal
+
+    db = ledger.connection
+    aid = account["id"]
+    key = (aid, account["binding_id"])
+    model = json.loads(account["strategy_config"])["signal_parameters"]["model"]
+    state = json.loads(
+        db.execute("SELECT state FROM personal_state WHERE account_id=? AND binding_id=?", key).fetchone()[0]
+    )
+    pending = []
+    for symbol, move in moves.items():
+        symbol_row = db.execute("SELECT market,currency FROM symbols WHERE symbol=?", (symbol,)).fetchone()
+        positions = db.execute(
+            "SELECT * FROM positions WHERE account_id=? AND symbol=?", (aid, symbol)
+        ).fetchall()
+        if symbol not in model["universe"] or not symbol_row or len(positions) > 1:
+            return False
+        n = move["qty"]
+        pos = positions[0] if positions else None
+        if n < 0 and (not pos or pos["available_qty"] < -n):
+            return False
+        pending.append((symbol, symbol_row, pos, n, Decimal(move["mark"])))
+    for symbol, meta, pos, n, mark in pending:
+        if not pos:
+            db.execute(
+                """INSERT INTO positions(account_id,symbol,market,currency,qty,avg_cost,available_qty)
+                VALUES(?,?,?,?,?,?,?)""",
+                (aid, symbol, *meta, n, str(mark), n),
+            )
+            state["active"][symbol] = {"age": -1, "high": float(mark)}
+        elif pos["qty"] + n == 0:
+            db.execute("DELETE FROM positions WHERE account_id=? AND symbol=?", (aid, symbol))
+            state["active"].pop(symbol, None)
+        else:
+            cost = Decimal(pos["avg_cost"])
+            if n > 0:
+                cost = (cost * pos["qty"] + n * mark) / (pos["qty"] + n)
+            db.execute(
+                "UPDATE positions SET qty=qty+?,available_qty=available_qty+?,avg_cost=? WHERE account_id=? AND symbol=?",
+                (n, n, str(cost), aid, symbol),
+            )
+    db.execute("UPDATE personal_state SET state=? WHERE account_id=? AND binding_id=?", (encode(state), *key))
+    ledger.event(aid, current.opens, "shadow", "asset_transfer", moves)
+    return True

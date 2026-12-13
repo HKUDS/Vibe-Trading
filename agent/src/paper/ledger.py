@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from datetime import datetime
 from decimal import Decimal
+from hashlib import sha256
 import json
 from pathlib import Path
 import sqlite3
@@ -39,6 +40,10 @@ CREATE TABLE IF NOT EXISTS shadow_links (
 );
 CREATE TABLE IF NOT EXISTS shadow_flows (
     account_id TEXT REFERENCES accounts(id), day TEXT, amount TEXT NOT NULL, applied INTEGER DEFAULT 0,
+    PRIMARY KEY(account_id,day)
+);
+CREATE TABLE IF NOT EXISTS shadow_assets (
+    account_id TEXT REFERENCES accounts(id), day TEXT, cash TEXT NOT NULL, moves TEXT NOT NULL,
     PRIMARY KEY(account_id,day)
 );
 CREATE TABLE IF NOT EXISTS personal_state (
@@ -133,6 +138,9 @@ CREATE INDEX IF NOT EXISTS paper_events_account ON events(account_id, instant, i
 """
 
 
+_DDL_DIGEST = sha256(_SCHEMA.encode()).hexdigest()
+
+
 def encode(value) -> str:
     """Encode structured ledger data deterministically, retaining Decimal strings."""
     return json.dumps(value, default=str, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -163,11 +171,20 @@ class Ledger:
             return
         connection.execute("PRAGMA journal_mode = WAL")
         connection.execute("PRAGMA foreign_keys = ON")
+        # Existing ledgers need no write lock or repeated DDL when the exact
+        # schema has been applied. Older ledgers still take the full upgrade.
+        if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone():
+            meta = dict(
+                connection.execute("SELECT key,value FROM meta WHERE key IN ('schema_version','ddl_digest')")
+            )
+            if meta.get("schema_version") == _SCHEMA_VERSION and meta.get("ddl_digest") == _DDL_DIGEST:
+                return
         with self.transaction():
             for statement in _SCHEMA.split(";"):
                 if statement.strip():
                     connection.execute(statement)
             connection.execute("INSERT OR IGNORE INTO meta VALUES ('schema_version', ?)", (_SCHEMA_VERSION,))
+            connection.execute("INSERT OR REPLACE INTO meta VALUES('ddl_digest',?)", (_DDL_DIGEST,))
             version = connection.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0]
             if version != _SCHEMA_VERSION:
                 raise RuntimeError(f"Unsupported paper ledger schema: {version}")

@@ -386,9 +386,14 @@ vibe-trading paper stop ACCOUNT_ID
 
 Check the example lots against the target venue before use. A target pool must
 have been available at evaluation time. A transfer creates a separate run for
-ordinary simulation. Tests use price returns and refuse splits inside the
-evaluation period. Matched replay and forward settlement account for corporate
-events by holding. Holdout windows can overlap and must not be compounded.
+ordinary simulation. Personal backtests, matched replay and forward settlement
+use the same ledger, native share units and ex-date corporate actions. Dividend
+coverage depends on the source. With robustness enabled, a target-weight
+reference is available when the test period has no corporate events. Inspect
+`artifacts/skipped.json` for desired allocations below one trading unit.
+Matching consumes each observed and simulated entry once within three trading
+sessions on either side. Precision uses simulated entries as denominator.
+Recall uses recorded entries. F1 is their harmonic mean. Holdout windows can overlap and must not be compounded.
 
 Only accepted personal versions can start tracking. Check the latest cash and
 inventory before activation. A backtest is optional. Use a stable request ID for
@@ -399,4 +404,22 @@ Stopping preserves history. Legacy shadow reports remain historical research.
 
 For an ordinary manual account, queue an explicit conversion with
 `vibe-trading paper fx ACCOUNT_ID --from-ccy USD --to-ccy HKD --cash 1000`.
-Managed strategies and forward comparisons require a single currency.
+Each managed account has one market and settlement currency. To track a
+multi-market portfolio, import and start separate independently funded accounts.
+Settle each, then run
+`vibe-trading paper combine --account-ids US_ID HK_ID --base-currency USD`.
+The combined view uses common local session dates, with separate closing clocks
+and a common USD cross dated at least two calendar days earlier. A missing
+rate or an intervening flow on a non-common date breaks the series. No shared
+buying power, automatic conversions or order routing are implied.
+
+Add `--transfers '{"2026-01-02":{"MSFT.US":5}}'` to an import for settled
+pre-open share movements. Negative quantities withdraw shares. The previous
+close values both legs and acts as entry basis for incoming shares. Use only
+for transfers matching that convention. Do not also count their value as cash.
+An incompatible market, unknown holding, insufficient deliverable quantity,
+same-day corporate event or late change requires reconciliation.
+To correct earlier history, import the complete corrected export with
+`--source-id SOURCE --reconcile-from LATEST_VERSION`. This forks the source.
+Stop the previous account and verify the new opening preview before tracking.
+Original history remains intact. A fork cannot be combined with its parent.

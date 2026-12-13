@@ -1,6 +1,6 @@
 """Quarterly walk-forward learning and conditional randomization tests."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from hashlib import sha256
 
 import numpy as np
@@ -98,14 +98,16 @@ def fit(study: Study, end: int) -> tuple[dict, int]:
     stops, exposure, peaks = [], [], []
     next_available = {}
     count = 0
+    close = {c: frame.close.reindex(dates[:train]).to_numpy() for c, frame in study.signals.items()}
     for day, c in hits.index:
         i = dates.get_loc(day)
         if i >= next_available.get(c, 0):
             next_available[c] = i + hold + 1
             count += min(hold, train - i)
-        prices = study.signals[c].close.reindex(dates[i : min(i + hold, train)]).dropna()
+        prices = close[c][i : i + hold]
+        prices = prices[~np.isnan(prices)]
         if len(prices):
-            stops.append(float((1 - prices / prices.cummax()).max()))
+            stops.append(float((1 - prices / np.maximum.accumulate(prices)).max()))
     active = {}
     caps = []
     for day in dates[:train]:
@@ -153,26 +155,42 @@ def evaluate(actual, buckets) -> dict:
     seed = int(sha256(encode([RULES["version"], actual, buckets]).encode()).hexdigest()[:16], 16)
     rng = np.random.default_rng(seed)
     iterations = RULES["permutations"]
-    hits = np.zeros((iterations + 1, len(actual)), dtype=bool)
+    # Earliest compatible open first gives maximum cardinality for fixed-width
+    # windows. Each fill and each observed open can be consumed once per trial.
+    by_day = defaultdict(list)
+    for j, (i, symbol) in enumerate(sorted(actual)):
+        for day in range(i - RULES["window"], i + RULES["window"] + 1):
+            by_day[day].append((j, symbol))
+    hits = np.zeros((len(actual), iterations + 1), dtype=bool)
     total = 0
-    for day, pool, fills in buckets:
+    for day, pool, fills in sorted(buckets, key=lambda item: item[0]):
         if not fills:
             continue
-        if not set(fills) <= set(pool) or len(set(fills)) != len(fills):
+        if len(pool) != len(set(pool)) or not set(fills) <= set(pool) or len(set(fills)) != len(fills):
             raise ValueError("invalid_candidate_pool")
         total += len(fills)
         symbols = sorted(pool)
         simulated = rng.permuted(np.tile(np.arange(len(symbols)), (iterations, 1)), axis=1)[:, : len(fills)]
-        for j, (i, symbol) in enumerate(actual):
-            if abs(day - i) > RULES["window"] or symbol not in symbols:
-                continue
-            hits[0, j] |= symbol in fills
-            hits[1:, j] |= (simulated == symbols.index(symbol)).any(axis=1)
-    counts = hits.sum(axis=1)
+        available = np.zeros((len(symbols), iterations + 1), dtype=bool)
+        available[simulated, np.arange(1, iterations + 1)[:, None]] = True
+        indices = {s: k for k, s in enumerate(symbols)}
+        for code in fills:
+            available[indices[code], 0] = True
+        for j, symbol in by_day[day]:
+            if symbol in indices:
+                free = available[indices[symbol]]
+                used = free & ~hits[j]
+                hits[j] |= used
+                free[used] = False
+    counts = hits.sum(axis=0)
     p = float((counts >= counts[0]).mean())
     rate = total / len(actual) if actual else None
     return {
         "matched": int(counts[0]),
+        "precision": float(counts[0] / total) if total else None,
+        "recall": float(counts[0] / len(actual)) if actual else None,
+        "f1": float(2 * counts[0] / (total + len(actual))) if total or actual else None,
+        "window_sessions": RULES["window"],
         "actual": len(actual),
         "simulated": total,
         "p": p,

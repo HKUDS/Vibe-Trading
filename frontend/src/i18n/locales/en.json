@@ -506,7 +506,7 @@
       "scheduled": "Repeat a research task on a schedule.",
       "runtime": "Check broker connections and trading runtime status.",
       "settings": "Configure models, data sources, and broker connections.",
-      "paperTrading": "Test daily trades with simulated funds. No broker orders are sent. Results exclude cash dividends and are not a total-return record.",
+      "paperTrading": "Test daily trades with simulated funds. No broker orders are sent.",
       "researchLab": "Test trading costs, frozen out-of-sample parameters, factor definitions and saved research evidence."
     },
     "instructions": {
@@ -3236,7 +3236,7 @@
   },
   "paper": {
     "title": "Paper trading",
-    "description": "Test daily trades with simulated funds. No broker orders are sent. Results exclude cash dividends and are not a total-return record.",
+    "description": "Test daily trades with simulated funds. No broker orders are sent.",
     "accounts": "Accounts",
     "newAccount": "New paper account",
     "eligible": "Eligible from {{date}}; holidays wait for the next available session.",
@@ -3300,6 +3300,13 @@
     "newSource": "New source",
     "opening": "Opening cash",
     "through": "Covered through",
+    "combine": "Combine shadow accounts",
+    "transfers": "Settled share transfers before open",
+    "fork": "Fork corrected history and preserve the original",
+    "missingFx": "Missing exchange rate",
+    "unmatchedFlow": "A transfer falls outside shared dates",
+    "belowMinimum": "Skipped below minimum size · lowest lot cost",
+    "nativeLedger": "Native fills with corporate actions",
     "flows": "External flows",
     "entry": "Entry rules",
     "assumptions": "Assumptions",

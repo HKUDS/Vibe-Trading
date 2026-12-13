@@ -6,7 +6,7 @@ import json
 from time import monotonic
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, StrictInt
 
 from src.config.accessor import get_env_config
 from src.config.paths import get_runtime_root
@@ -18,7 +18,7 @@ from src.tools.path_utils import FileRoots, safe_user_path
 from .comparison import change, track
 from .experiment import experiment
 from .store import fetch_frames, terms_for, get_study, ingest, restore_history, store, summary
-from .study import RULES, reconstruct, adjusted
+from .study import RULES, reconstruct
 from .validation import replay
 
 
@@ -26,11 +26,15 @@ class PersonalAction(BaseModel):
     """A file import, historical test or explicit future account decision."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
-    action: Literal["import", "backtest", "review", "track", "switch", "stop"]
+    action: Literal["import", "backtest", "review", "track", "switch", "stop", "combine"]
+    account_ids: list[str] | None = Field(None, min_length=2, max_length=20)
+    base_currency: Literal["USD", "HKD", "CNY"] | None = None
     journal_path: str | None = None
     cash: Decimal | None = Field(None, ge=0, max_digits=18, decimal_places=2)
     through: date | None = None
     flows: dict[date, Decimal] | None = None
+    transfers: dict[date, dict[str, StrictInt]] | None = None
+    reconcile_from: str | None = None
     initial: list[OpeningPosition] | None = Field(None, max_length=200)
     source_id: str | None = None
     version: str | None = None
@@ -96,6 +100,7 @@ def _validate(req, prices, now, deadline):
 
         inputs = json.loads(row["inputs"])
         inputs.pop("hk_lot_sizes", None)
+        inputs.pop("reconciled_from", None)
         study = reconstruct(json.loads(row["records"]), frames, **inputs)
         windows = []
         for quarter in report["quarters"]:
@@ -142,23 +147,18 @@ def _validate(req, prices, now, deadline):
         amount = float(req.cash)
         codes = {normalize(s)[0] for s in req.target}
         benchmark = RULES["benchmark"][normalize(req.target[0])[1]]
-        frames, _ = fetch_frames(
+        frames, instruments = fetch_frames(
             prices, codes | {benchmark}, date.fromisoformat(start), date.fromisoformat(end), now, deadline
         )
         actions = terms_for(prices, frames, date.fromisoformat(end))
-    if any(
-        float(v["ratio"]) != 1
-        for day, events in actions.items()
-        if start <= day <= end
-        for v in events.values()
-    ):
-        raise ValueError("split_in_test_window_use_matched_replay")
     return experiment(
         model,
-        adjusted(frames, {k: v for k, v in actions.items() if k < start}, anchor_end=True),
+        frames,
         start,
         end,
         amount,
+        actions=actions,
+        instruments=instruments,
         target=req.target,
         robustness=req.robustness,
         hk_lot_sizes=req.hk_lot_sizes,
@@ -180,6 +180,7 @@ def execute(req: PersonalAction, *, roots=None, timeout=300):
         ValueError: Incomplete or incompatible request.
     """
     required = {
+        "combine": ["account_ids", "base_currency"],
         "import": ["journal_path", "cash", "through"],
         "track": ["source_id", "version", "label", "request_id"],
         "backtest": ["source_id", "version"],
@@ -191,7 +192,7 @@ def execute(req: PersonalAction, *, roots=None, timeout=300):
         if getattr(req, field) in (None, ""):
             raise ValueError("missing_" + field)
     if (
-        req.action in ("backtest", "review", "track")
+        req.action in ("backtest", "review", "track", "combine")
         and not (get_runtime_root() / "shadow" / "sources.db").exists()
     ):
         raise KeyError("personal_source_not_found")
@@ -200,6 +201,10 @@ def execute(req: PersonalAction, *, roots=None, timeout=300):
     path = get_runtime_root() / "paper" / "paper.db"
     path.parent.mkdir(parents=True, exist_ok=True)
     with Ledger.open(path) as ledger:
+        if req.action == "combine":
+            from .combined import combine
+
+            return combine(ledger, req.account_ids, req.base_currency, now, deadline)
         prices = Prices(ledger)
         if req.action == "import":
             journal = safe_user_path(
@@ -219,6 +224,8 @@ def execute(req: PersonalAction, *, roots=None, timeout=300):
                 now,
                 source_id=req.source_id,
                 initial=initial,
+                reconcile_from=req.reconcile_from,
+                transfers={d.isoformat(): v for d, v in (req.transfers or {}).items()},
                 hk_lot_sizes=req.hk_lot_sizes,
                 flows={d.isoformat(): v for d, v in (req.flows or {}).items()},
                 deadline=deadline,
