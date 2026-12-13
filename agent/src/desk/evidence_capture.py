@@ -57,19 +57,28 @@ def _field_examples(value: object, path: tuple = ()):
         yield _show_path(path)
 
 
-def evidence_catalog(records: Mapping[str, EvidenceRecord]) -> list[dict[str, str]]:
-    """Describe ledger references in bounded, one-line entries.
+def evidence_catalog(
+    records: Mapping[str, EvidenceRecord], *, reply_chars: int = 0,
+) -> list[dict[str, Any]]:
+    """Describe ledger references with bounded summaries or verbatim handoffs.
 
     Args:
         records: Selected records in the order requested.
+        reply_chars: Shared character allowance for text answers in this batch.
+            A nonzero allowance returns prefixes with exact continuation offsets.
 
     Returns:
         Catalog metadata and short summaries for those records.
     """
     entries = []
+    replies = {key for key, record in records.items()
+               if record.source == "delegate_reply" and isinstance(record.value, str)}
+    share = reply_chars // len(replies) if replies else 0
     for key, record in records.items():
         value = record.value
-        if isinstance(value, Mapping):
+        if share and key in replies:
+            summary = value[:share]
+        elif isinstance(value, Mapping):
             summary = "Fields: " + ", ".join(str(field) for field in value if not field.startswith("_"))
             for path in _field_examples(value):
                 if len(summary) + len(path) + 2 > _SUMMARY_CHARS:
@@ -81,8 +90,10 @@ def evidence_catalog(records: Mapping[str, EvidenceRecord]) -> list[dict[str, st
         entries.append({
             "id": key, "tool": record.source, "subject": record.subject,
             "time": (record.observed_at or record.available_at or record.retrieved_at).isoformat(),
-            "summary": " ".join(summary.split())[:_SUMMARY_CHARS],
+            "summary": summary if share and key in replies else " ".join(summary.split())[:_SUMMARY_CHARS],
         })
+        if share and key in replies and len(value) > share:
+            entries[-1]["next_offset"] = share
     return entries
 
 
@@ -384,7 +395,8 @@ class _ReadEvidenceTool(BaseTool):
     name = "read_evidence"
     description = (
         "Read original evidence or a delegated answer using the catalog's E IDs. "
-        "Select exact paths for large observations (e.g. close, bars[0].close)."
+        "Select exact paths for large observations (e.g. close, bars[0].close). "
+        "For next_offsets, continue each listed ID separately using offset."
     )
     is_readonly = True
     parameters = {
@@ -450,19 +462,45 @@ class _ReadEvidenceTool(BaseTool):
             presented[key] = selected_paths
         result = _encode_read(entries)
         if offset or len(result) > TOOL_RESULT_LIMIT:
-            if len(entries) != 1 or paths or not isinstance(entries[ids[0]], str):
-                return _error("Evidence read is too large; request fewer IDs or narrower field paths")
             key = ids[0]
-            result = _page_text(key, entries[key], offset)
-            presented[key] = {("value", offset)}
+            if not paths and len(entries) == 1 and isinstance(entries[key], str):
+                result = _page_text(key, entries[key], offset)
+                presented[key] = {("value", offset)}
+            elif not paths and len(entries) > 1 and (page := _group_page(entries)) is not None:
+                result, offsets = page
+                for item in offsets:
+                    presented[item] = {("value", 0)}
+            else:
+                return _error("Evidence read is too large; request fewer IDs or narrower field paths")
         with self._capture.lock:
             self._capture._deliver(self._owner, result, presented)
         return result
 
 
 def _encode_read(entries: dict, **extra) -> str:
-    return json.dumps({"status": "ok", "evidence": entries, **extra}, ensure_ascii=False,
-                      separators=(",", ":"), default=_json_value)
+    # Match the redaction and artifact delivery path. Compact separators
+    # undercount the final page and can replace it with a file receipt.
+    return json.dumps({"status": "ok", "evidence": entries, **extra}, ensure_ascii=False, default=_json_value)
+
+
+def _group_page(entries: dict) -> tuple[str, dict[str, int]] | None:
+    """Fit equal text prefixes alongside intact observations, or refuse the whole read."""
+    texts = {key: value for key, value in entries.items() if isinstance(value, str)}
+    if not texts:
+        return None
+    low, high = 1, min(TOOL_RESULT_LIMIT, max(map(len, texts.values())))
+    best = None
+    while low <= high:
+        end = (low + high) // 2
+        offsets = {key: end for key, text in texts.items() if len(text) > end}
+        page = {**entries, **{key: texts[key][:end] for key in offsets}}
+        encoded = _encode_read(page, next_offsets=offsets)
+        if len(encoded) <= TOOL_RESULT_LIMIT:
+            best = encoded, offsets
+            low = end + 1
+        else:
+            high = end - 1
+    return best
 
 
 def _page_text(key: str, text: str, offset: int) -> str:

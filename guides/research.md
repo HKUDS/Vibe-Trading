@@ -295,6 +295,16 @@ can use `backtest_declarative` for long-only buy-and-hold or moving-average
 crossovers on complete price observations they can read. The isolated worker
 returns a receipt for the calculated metrics.
 
+When the lead assigns several steps together, independent roles can work in
+parallel. If a batch includes both a revision and its review, the reviewer waits
+for the revised answer. A partial or missing answer is flagged so the reviewer
+can explain the gap. Blind openings stay separate.
+
+A reviewer can read both sides of a long debate in one request. Desk returns a
+first page for each side and a separate continuation offset for each unfinished
+answer. Numeric observations stay intact. A role must still have access to every
+requested source.
+
 The lead and its children share one token limit. Set
 `VIBE_TRADING_DESK_LIVE_TOKEN_LIMIT` to a positive integer to lower the default
 live limit of 1,000,000 tokens. Tighter playbook limits still apply. Before sending

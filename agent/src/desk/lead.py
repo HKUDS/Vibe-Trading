@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Mapping
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack
 from dataclasses import asdict, dataclass, replace
-from importlib import import_module
 from datetime import datetime, timezone
+from graphlib import TopologicalSorter
+from importlib import import_module
 from math import inf
 from pathlib import Path
 from threading import Condition, Event, Thread
@@ -21,6 +22,7 @@ import yaml
 
 from src.agent.tools import BaseTool, FileBoundTool, ToolRegistry
 from src.config.accessor import get_env_config, get_env_value
+from src.config.limits import TOOL_RESULT_LIMIT
 from src.kernel.contracts import PARTIAL_FINISH_REASONS
 from src.product.resources.memory import WorkspaceMemory
 from src.product.tool_policy import ToolPolicy
@@ -71,7 +73,9 @@ _EVIDENCE_GUIDE = (
     "Keep calculations and observed facts clearly distinct from proposals."
 )
 _READ_GUIDE = (
-    "Catalog entries are references. If a delegate cites an original source and exact field, "
+    "Delegate summaries are analysis, never independent observations. For text with next_offset "
+    "or next_offsets, continue one ID at a time with read_evidence(ids=[id], offset=...). "
+    "If a delegate cites an original source and exact field, "
     "preserve that reference. Use read_evidence(ids=[...], fields=[...]) to confirm additional fields. "
     "Omit fields to read a delegate's answer. Cite original research or computation IDs for factual claims. "
     "If a result contains next_offset, that source still has unread rows. Follow its pagination for the "
@@ -218,6 +222,9 @@ def start_desk_run(
     report_tokens = _configured_tokens("VIBE_TRADING_DESK_REPORT_RESERVE_TOKENS", None)
     if report_tokens is None:
         report_tokens = report_default
+    handoff_chars = lead_config["handoff_chars"]
+    if type(handoff_chars) is not int or not 0 < handoff_chars <= TOOL_RESULT_LIMIT:
+        raise ValueError("Invalid Desk handoff character limit")
     lead_fraction = lead_config["lead_research_fraction"]
     share_factor = lead_config["step_share_factor"]
     if not all(type(value) in (float, int) and 0 < value <= 1 for value in (lead_fraction, share_factor)):
@@ -542,6 +549,15 @@ class _LeadRun:
                 reason = reason or "Desk delegate workers did not finish before the terminal boundary"
             self.finish(report, reason, truncated=truncated)
 
+    def _synthesis_guide(self) -> str:
+        if not any(step.after for step in self.steps.values()):
+            return ""
+        return (
+            "Compare opposing views against the original evidence. If there is disagreement, explain "
+            "which objection changes the decision, what remains unresolved and what would reverse it. "
+            "Do not count repeated citations of the same observation as independent confirmation. "
+        )
+
     def _lead_instructions(self) -> str:
         handoff = {"language": self.playbook.language, "steps": [
             {
@@ -559,15 +575,17 @@ class _LeadRun:
             "Use delegate to complete all required steps; work you do yourself is limited to synthesis "
             "and filling gaps after receiving child results. An empty shared_evidence list is valid: "
             "delegate the opening assignments immediately so each child can retrieve its own evidence. "
-            "Run compatible steps in one batch and follow the prerequisite order. "
+            "Batch independent steps. Within a non-blind batch the host waits for each prerequisite, "
+            "so a reviewer can be assigned together with the work being reviewed. "
             "Do not request optional steps until required steps are complete. Steps with the same blind_group must be "
             "submitted together with blind=true. Follow the returned task statuses. "
             "If there are no required steps, delegate relevant optional steps before doing your own research. "
             "With required steps, delegate an optional step only to close a specific gap needed for the objective. "
             "Use the catalogs to dispatch the next required steps before collecting more data yourself, "
-            "even when earlier answers are partial. Forward only relevant E IDs. "
-            "Once the required steps and any essential supplemental work finish, use the answers already read. "
-            "Retrieve related answers and original observations together with read_evidence. "
+            "even when earlier answers are partial. Forward relevant original E IDs. Non-blind steps "
+            "receive prerequisite answers automatically. Read only missing details. "
+            f"{self._synthesis_guide()}"
+            "Treat role notes as analysis. Confirm material facts against original observations. "
             "Follow any requested output format exactly in the final report, including required declarations. "
 
             "Make one grouped read of the chair and any remaining decision-critical fields if needed, then write "
@@ -599,6 +617,7 @@ class _LeadRun:
                 f"{', '.join(self.playbook.report_sections)}. Decision headings: "
                 f"{', '.join(self.playbook.decision_sections) or 'none'}. {_EVIDENCE_GUIDE} "
                 "Write a concise report focused on the conclusion, strongest evidence and explicit gaps. "
+                f"{self._synthesis_guide()}"
                 "Use only the available research below, and state evidence gaps and incomplete work."
             ) if is_lead else None,
             report_protocol=self.playbook.final_report_instruction if is_lead else "",
@@ -717,14 +736,19 @@ class _LeadRun:
         if not set(evidence_ids) <= (evidence.keys() & permitted):
             raise ValueError("Shared evidence is unavailable for this batch")
         shared = {key: evidence[key] for key in dict.fromkeys(evidence_ids)}
-        # Both the previous results and the shared evidence are snapshotted
-        # before any child starts, so a fast peer cannot leak into an opening.
-        attempts = tuple(uuid4().hex for _ in steps)
-        remaining = len(required | set(ids)) if required else sum(
-            key in ids or previous.get(key, {}).get("status") != "complete" for key in self.steps
+        # Preserve the batch's initial visibility. Only explicit dependencies
+        # can replace an older answer with a result from this same batch.
+        requested = set(ids)
+        order = TopologicalSorter({
+            step.step_id: [key for key in step.after if key in requested] for step in steps
+        })
+        order.prepare()
+        attempts = {key: uuid4().hex for key in ids}
+        remaining = len(required | requested) if required else sum(
+            key in requested or previous.get(key, {}).get("status") != "complete" for key in self.steps
         )
         shares = self.account.reserve_steps(
-            attempts, remaining=remaining, factor=self.lead_config["step_share_factor"],
+            tuple(attempts.values()), remaining=remaining, factor=self.lead_config["step_share_factor"],
             minimum=min(self.lead_config["min_step_tokens"], self.account.report_tokens // 2),
             report_on_shortfall=bool(required),
         )
@@ -733,19 +757,27 @@ class _LeadRun:
             raise ValueError(f"Desk research budget cannot fund this batch; {action}")
         max_workers = max(1, get_env_config().swarm.swarm_max_workers)
         with self.lock:
-            generations = []
-            for step in steps:
-                generation = self.generations.get(step.step_id, 0) + 1
-                self.generations[step.step_id] = generation
-                generations.append(generation)
+            generations = {key: self.generations.get(key, 0) + 1 for key in ids}
+            self.generations.update(generations)
         try:
             with ThreadPoolExecutor(max_workers=min(len(steps), max_workers), thread_name_prefix="desk-delegate") as workers:
-                futures = [workers.submit(self._child, attempt, step, blind, shared, previous, budgets[step.step_id],
-                                          shares[attempt], generation)
-                           for step, attempt, generation in zip(steps, attempts, generations)]
-                return [future.result() for future in futures]
+                pending = {}
+                while order.is_active():
+                    for key in order.get_ready():
+                        step = self.steps[key]
+                        attempt = attempts[key]
+                        inputs = {parent: previous[parent] for parent in step.after if parent in previous}
+                        future = workers.submit(self._child, attempt, step, blind, shared, inputs, budgets[key],
+                                                shares[attempt], generations[key])
+                        pending[future] = key
+                    done, _ = wait(pending, return_when=FIRST_COMPLETED)
+                    for future in done:
+                        key = pending.pop(future)
+                        previous[key] = future.result()
+                        order.done(key)
+                return [previous[key] for key in ids]
         finally:
-            self.account.release_batch(attempts)
+            self.account.release_batch(tuple(attempts.values()))
 
     def _child(
         self, attempt: str, step: PlaybookStep, blind: bool, shared: Mapping, previous: Mapping, budget: Allocation,
@@ -781,24 +813,30 @@ class _LeadRun:
             stop = NodeStop(self.worker_stop, seconds)
             work = self.directory / _WORKSPACES / attempt
             work.mkdir(parents=True)
-            prior = {key: previous[key]["answer_id"] for key in step.after
-                     if not blind and key in previous and previous[key]["answer_id"]}
+            prior = {row["answer_id"]: row for row in previous.values() if not blind and row.get("answer_id")}
+            gaps = {key: row["status"] for key, row in previous.items() if not blind and not row.get("answer_id")}
             available = self.capture.records() if prior else {}
-            prior_records = {key: available[key] for key in prior.values()}
+            prior_records = {key: available[key] for key in prior}
             catalog = evidence_catalog(shared)
-            earlier = evidence_catalog(prior_records)
+            earlier = evidence_catalog(prior_records, reply_chars=self.lead_config["handoff_chars"])
+            for item in earlier:
+                item["status"] = prior[item["id"]]["status"]
             self.capture.share(attempt, work, {item["id"]: item for item in [*catalog, *earlier]})
             inputs = {
                 "objective": self.playbook.goal, "assignment": step.instruction,
                 "cutoff": self.cutoff.isoformat() if self.cutoff else None,
                 "shared_evidence": catalog,
                 **({"earlier_steps": earlier} if earlier else {}),
+                **({"earlier_step_gaps": gaps} if gaps else {}),
             }
             system = (
                 f"You are {card.name_en}. Write a concise self-contained answer in {self.playbook.language}. "
                 "Prioritize the decisive evidence for this assignment and leave time to answer. "
-                "Your response is an intermediate research note. Give the lead a short brief with original "
-                "source IDs, exact field paths and the values needed for its calculations. "
+                "Start your note with a short handoff: conclusion, strongest evidence with original IDs, "
+                "exact field paths and values, then the principal uncertainty or reversal condition. "
+                "When earlier_steps are available, address the strongest counterargument and state "
+                "what you accept, dispute or cannot verify. Treat partial notes as incomplete. "
+                "Avoid repeating the assignment or checklist. "
                 "Leave full report formatting, headings and final declarations to the lead. "
 
                 f"{_EVIDENCE_GUIDE} {_READ_GUIDE}"
@@ -922,7 +960,9 @@ class _LeadRun:
 
 
 class _DelegateTool(BaseTool):
-    description = "Run a parallel batch of playbook steps and return statuses and evidence catalog references."
+    description = (
+        "Run playbook steps in dependency order with independent steps in parallel. Return statuses and evidence IDs."
+    )
     is_readonly = False
     parameters = {
         "type": "object",
@@ -971,6 +1011,11 @@ class _DelegateTool(BaseTool):
         keys = dict.fromkeys(
             key for result in results for key in (result["answer_id"], *result["evidence_ids"]) if key in records
         )
-        catalog = evidence_catalog({key: records[key] for key in keys})
-        return json.dumps({"status": "ok", "results": results, "evidence_catalog": catalog},
-                          ensure_ascii=False, separators=(",", ":"))
+        selected = {key: records[key] for key in keys}
+
+        def encode(reply_chars: int) -> str:
+            catalog = evidence_catalog(selected, reply_chars=reply_chars)
+            return json.dumps({"status": "ok", "results": results, "evidence_catalog": catalog}, ensure_ascii=False)
+
+        result = encode(self._run.lead_config["handoff_chars"])
+        return result if len(result) <= TOOL_RESULT_LIMIT else encode(0)

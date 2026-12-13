@@ -150,6 +150,7 @@ def test_required_coordination_preserves_opening_answers_for_nonblind_followup(s
                          shared_evidence=[batch["results"][0]["answer_id"]])
         assert batch["results"][0]["step_id"] == "followup"
         assert "Use the common final-report protocol." in messages[0]["content"]
+        assert "Compare opposing views against the original evidence" in messages[0]["content"]
         return _answer("The follow-up used the opening answer.")
 
     _provider(monkeypatch, script)
@@ -685,6 +686,167 @@ def test_child_reservations_admit_batch_atomically_and_hold_inflight_capacity():
     report = _admit(account, report=True)
     account.settle(report, None, no_response=True)
     account.close()
+
+
+def test_large_group_read_preserves_both_sides_and_whole_observations(tmp_path):
+    from src.config.limits import TOOL_RESULT_LIMIT
+    from src.desk.evidence_capture import EvidenceCapture, _ReadEvidenceTool
+    from src.product.result_artifacts import deliver_tool_result
+
+    grants = {"lead": True}
+    capture = EvidenceCapture(lead._ledger(tmp_path, None, grants), grants)
+    facts = {"close": 42, "currency": "USD"}
+    data = capture.capture("lead", "get_market_data", {}, json.dumps(facts), observation=True, available_at=None)
+    notes = {}
+    for name, text in (("bull", 'up "报价"\n' * 1700), ("bear", "down\t\\ " * 1500), ("risk", "gap")):
+        key = capture.capture(name, "delegate_reply", {"symbol": name}, text, observation=False, available_at=None)
+        notes[key] = text
+    read = _ReadEvidenceTool("lead", capture, lambda: False)
+    ids = [*notes, data]
+    raw = read.execute(ids=ids)
+    page = json.loads(raw)
+    assert json.loads(deliver_tool_result(raw, tmp_path, None, tool_name="read_evidence")) == page
+    assert page["status"] == "ok"
+    assert len(raw) <= TOOL_RESULT_LIMIT
+    assert page["evidence"][data] == facts
+    bull, bear, risk = notes
+    assert set(page["next_offsets"]) == {bull, bear}
+    assert page["next_offsets"][bull] == page["next_offsets"][bear] > 0
+    fields = capture.request_presentation("lead", [{"role": "tool", "content": raw}])
+    assert fields == {bull: {("value", 0)}, bear: {("value", 0)}, risk: {()}, data: {()}}
+    for key, original in notes.items():
+        text = page["evidence"][key]
+        offset = page["next_offsets"].get(key)
+        while offset is not None:
+            assert offset == len(text)
+            raw = read.execute(ids=[key], offset=offset)
+            assert len(raw) <= TOOL_RESULT_LIMIT
+            part = json.loads(raw)
+            assert json.loads(deliver_tool_result(raw, tmp_path, None, tool_name="read_evidence")) == part
+            text += part["evidence"][key]
+            offset = part["next_offset"]
+        assert text == original
+
+    capture.share("bull", tmp_path / "bull", {})
+    denied = _ReadEvidenceTool("bull", capture, lambda: False)
+    assert json.loads(denied.execute(ids=ids))["status"] == "error"
+    huge = capture.capture("lead", "get_market_data", {}, json.dumps({"rows": ["x" * TOOL_RESULT_LIMIT]}),
+                           observation=True, available_at=None)
+    assert json.loads(read.execute(ids=[bull, huge]))["status"] == "error"
+    assert json.loads(read.execute(ids=ids, offset=1))["status"] == "error"
+
+
+def test_same_batch_retries_finish_before_review_and_chair(sandbox, monkeypatch):
+    # Reproduce a committee turn that reassigns both rebuttals with their reviewer.
+    barrier = Barrier(2)
+    counts = {"bull": 0, "bear": 0}
+    received = {}
+    batches = [["bull", "bear"], ["chair", "review", "bear", "bull"]]
+    returned = []
+
+    def script(messages, tools):
+        if messages[0]["content"].startswith("You are the lead"):
+            prior = _tool_message(messages)
+            if prior:
+                batch = json.loads(prior.splitlines()[-1])
+                returned.append([row["step_id"] for row in batch["results"]])
+            if len(returned) < len(batches):
+                return _call("delegate", steps=batches[len(returned)])
+            return _answer("The decision accounts for the reviewed findings.")
+        payload = json.loads(next(m["content"] for m in messages if m["role"] == "user"))
+        step = payload["assignment"].split(": ")[-1]
+        if step in counts:
+            counts[step] += 1
+            if counts[step] == 2:
+                barrier.wait(timeout=3)
+            return _answer(f"{step} version {counts[step]}")
+        received[step] = {row["subject"]: row["summary"] for row in payload.get("earlier_steps", [])}
+        return _answer(f"{step} conclusion")
+
+    _provider(monkeypatch, script)
+    book = _playbook(_step("bull"), _step("bear"), _step("review", after=("bull", "bear")),
+                     _step("chair", after=("review",)))
+    run_id = lead.start_desk_run(book, as_of=None, budget=lead.RunBudget())
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "complete", view.error
+    assert returned == batches
+    assert received == {"review": {"bear": "bear version 2", "bull": "bull version 2"},
+                        "chair": {"review": "review conclusion"}}
+    assert view.usage["requests"] == 9
+
+
+@pytest.mark.parametrize("retry_note", ["unfinished view", ""])
+def test_review_identifies_incomplete_retry_without_reusing_old_answer(sandbox, monkeypatch, retry_note):
+    reviewers = []
+    called = 0
+
+    def script(messages, tools):
+        nonlocal called
+        if messages[0]["content"].startswith("You are the lead"):
+            count = sum(m["role"] == "tool" for m in messages)
+            if count < 2:
+                return _call("delegate", steps=["opinion"] if not count else ["opinion", "review"])
+            return _answer("Review recorded the incomplete research.")
+        data = json.loads(next(m["content"] for m in messages if m["role"] == "user"))
+        if data["assignment"] == "Assignment: review":
+            reviewers.append(data)
+            return _answer("Evidence insufficient.")
+        called += 1
+        if called == 1:
+            return _answer("Superseded conclusion.")
+        return LLMResponse(content=retry_note, finish_reason="length", usage_metadata=_USAGE)
+
+    _provider(monkeypatch, script)
+    book = _playbook(_step("opinion"), _step("review", after=("opinion",)))
+    view = _await_finish(sandbox, lead.start_desk_run(book, as_of=None, budget=lead.RunBudget()))
+    assert view.status == "partial" and view.missing_steps == ("opinion",)
+    review, = reviewers
+    assert "Superseded conclusion." not in str(review)
+    if retry_note:
+        note, = review["earlier_steps"]
+        assert note["status"] == "partial" and note["summary"] == retry_note
+    else:
+        assert review["earlier_step_gaps"] == {"opinion": "failed"}
+        assert "earlier_steps" not in review
+
+
+def test_blind_openings_reach_reviewer_and_lead_even_without_an_extra_read(sandbox, monkeypatch):
+    notes = {side: f"{side} finding " + "x" * 360 + f"dispute from {side}" + "z" * 7000 for side in ("up", "down")}
+    seen = {}
+
+    def script(messages, tools):
+        if messages[0]["content"].startswith("You are the lead"):
+            result = _tool_message(messages)
+            if not result:
+                return _call("delegate", steps=["up", "down"], blind=True)
+            batch = json.loads(result.splitlines()[-1])
+            if len(batch["results"]) == 2:
+                seen["lead"] = batch["evidence_catalog"]
+                return _call("delegate", steps=["review"])
+            return _answer("The review weighed the competing findings.")
+        payload = json.loads(next(m["content"] for m in messages if m["role"] == "user"))
+        step = payload["assignment"].split(": ")[-1]
+        if step in notes:
+            assert "earlier_steps" not in payload and not payload["shared_evidence"]
+            return _answer(notes[step])
+        seen["review"] = payload["earlier_steps"]
+        return _answer("Both findings considered.")
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(
+        _playbook(_step("up", blind="open"), _step("down", blind="open"), _step("review", after=("up", "down"))),
+        as_of=None, budget=lead.RunBudget(),
+    )
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "complete", view.error
+    assert set(seen) == {"lead", "review"}
+    for catalog in seen.values():
+        assert {row["subject"] for row in catalog} == set(notes)
+        for row in catalog:
+            name = row["subject"]
+            assert f"dispute from {name}" in row["summary"]
+            assert row["summary"] == notes[name][:row["next_offset"]]
+    assert all(row["status"] == "complete" for row in seen["review"])
 
 
 def test_read_evidence_shares_only_granted_references_and_records_delivered_fields(tmp_path):
