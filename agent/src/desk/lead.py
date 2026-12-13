@@ -600,6 +600,17 @@ class _LeadRun:
             f"Playbook:\n{json.dumps(handoff, ensure_ascii=False)}"
         )
 
+    def _opening_group(self) -> tuple[str, ...]:
+        """Identify a single mandatory blind opening with no prior research dependencies."""
+        roots = [step for step in self.steps.values() if not step.after and step.required]
+        if not roots or not roots[0].blind_group:
+            return ()
+        group = roots[0].blind_group
+        if any(step.blind_group != group for step in roots):
+            return ()
+        members = [step for step in self.steps.values() if step.blind_group == group]
+        return tuple(step.step_id for step in members) if not any(step.after for step in members) else ()
+
     def _agent(self, owner, work, names, stop, limit, instructions, prompt, *, card=None, mode=None, step_tokens=None):
         work = work.resolve()
         is_lead = owner == "lead"
@@ -625,6 +636,7 @@ class _LeadRun:
                 "Use only the available research below, and state evidence gaps and incomplete work."
             ) if is_lead else None,
             report_protocol=self.playbook.final_report_instruction if is_lead else "",
+            opening_group=self._opening_group() if is_lead else (),
             step_tokens=step_tokens, required_steps=self._coordination_steps if is_lead else None,
             input_reservation_margin=model_budget.get("input_reservation_margin", 0),
             input_calibration=self.input_calibration,

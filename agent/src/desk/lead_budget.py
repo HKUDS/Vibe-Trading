@@ -481,6 +481,7 @@ class DeskModel:
         final_instructions: Lead report instructions for a text-only request, or None for a child.
         report_protocol: Caller requirements for the closing system message.
         step_tokens: Allocated child share, including the closing answer.
+        opening_group: Mandatory blind opening to dispatch before lead research.
         required_steps: Ready, incomplete steps that can use the lead's coordination reserve.
         input_reservation_margin: Fractional input buffer for provider token-count variance.
         input_calibration: Deployment overhead used to bound serialized requests.
@@ -496,6 +497,7 @@ class DeskModel:
         objective: str | None = None, final_instructions: str | None = None,
         report_protocol: str = "", step_tokens: int | None = None,
         required_steps: Callable[[], tuple[str, ...]] | None = None,
+        opening_group: tuple[str, ...] = (),
         input_reservation_margin: float = 0,
         provider: Callable[..., ChatLLM] = ChatLLM,
     ) -> None:
@@ -520,6 +522,7 @@ class DeskModel:
         self._report_protocol = report_protocol
         self._step_tokens = step_tokens
         self._required_steps = required_steps
+        self._opening_group = opening_group
         self._input_reservation_margin = input_reservation_margin
         self._input_calibration = input_calibration
         self._coordination_attempts: set[tuple[str, ...]] = set()
@@ -592,6 +595,18 @@ class DeskModel:
                 raise SummaryUnavailable("Desk is preserving the step's closing answer")
         original_messages = messages
         coordinate = False
+        if turn and self._opening_group and not exhausted and not report_only and not self._account.spent(self._owner)[1]:
+            # A large first retrieval can consume the lead allowance before either
+            # side starts. Narrow the first offer only; never add a denied tool.
+            selected = [schema for schema in tools or [] if schema["function"]["name"] == "delegate"]
+            if selected:
+                tools = deepcopy(selected)
+                tools[0]["function"]["parameters"]["properties"]["steps"]["items"]["enum"] = list(self._opening_group)
+                messages = [*messages, {"role": "user", "content": (
+                    "<system>Open the independent debate now. Use one delegate call with blind=true "
+                    f"and all of these steps: {', '.join(self._opening_group)}. Each side collects its own "
+                    "evidence. After the opening, use the returned sources to check only missing facts.</system>"
+                )}]
         if turn and exhausted and not report_only and self._required_steps is not None:
             ready = self._required_steps()
             if ready and ready not in self._coordination_attempts:

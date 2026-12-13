@@ -1488,7 +1488,7 @@ def test_frozen_committee_wire_receipts_replay_missing_chair(sandbox, monkeypatc
         if not messages[0]["content"].startswith("You are the lead"):
             return _answer("The role completed its assignment.")
         names = {tool["function"]["name"] for tool in tools}
-        if names == {"delegate"}:
+        if names == {"delegate"} and observed:
             assert coordination
             eligible = tools[0]["function"]["parameters"]["properties"]["steps"]["items"]["enum"]
             assert eligible == ["chair_decision"]
@@ -1499,6 +1499,12 @@ def test_frozen_committee_wire_receipts_replay_missing_chair(sandbox, monkeypatc
             })
 
         tokens_in, tokens_out, action = next(replies)
+        if action == "opening":
+            assert names == {"delegate"}
+            assert tools[0]["function"]["parameters"]["properties"]["steps"]["items"]["enum"] == steps[:2]
+            assert "blind=true" in messages[-1]["content"]
+        elif action == "read_evidence":
+            assert "read_evidence" in names
         observed.append(action)
         if action == "report":
             assert not tools
