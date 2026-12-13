@@ -664,9 +664,13 @@ class DeskModel:
                 "Source index for the decision. Verify symbol order and dates against the request. "
                 "A change is calculated from the two closes, never an observation. Compare unrounded "
                 "changes in the requested order. Cite the exact fields beside prices.\n" + note +
-                "\nWrite once supported. If measurements are restricted, use only those declared, "
-                "including in risk scenarios. Show formulas with original operands, omit incidental "
-                "numbers and intermediate rounded values. Describe review and reversal as distinct actions."
+                "\nIf these fields cover the question, write now without another lookup. Give the decision "
+                "first. State the strongest contrary case, its effect on the action and a falsifier. "
+                "For next-session comparisons use the latest close of each asset as its new base. "
+                "Keep a single compact calculation per metric. Use named operands in formulas, no "
+                "extra intermediate numbers. With a figures register, link each repeated measure "
+                "as [signed value with unit](#metric_id) using its exact declared ID and precision. "
+                "Avoid repeating numbers elsewhere. Respect requested sections and their minimum length."
             )}]
         # If the input alone is likely to use up the lead allowance, the
         # next tool call would be refused by tools_blocked after settlement.

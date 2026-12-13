@@ -99,7 +99,8 @@ _DEBATE_SCOPE = (
 _SCOPE_GUIDE = (
     "Anchor research to the requested assets, dates and decision. Apply role methods within that scope. "
     "Do not add instruments, longer windows or forecasts just to satisfy a generic checklist. "
-    "When the question is narrow, fetch the smallest sufficient window and stop once supported. "
+    "For daily changes request all compared assets together for exactly the two requested sessions. "
+    "Fetch the smallest sufficient window and stop once supported. "
 )
 
 
@@ -609,6 +610,19 @@ class _LeadRun:
         )
 
     def _lead_instructions(self) -> str:
+        scope = ""
+        if self.frozen:
+            sources = set(self.frozen.handlers) & set(self.registry.tool_names)
+            access = {
+                key: sorted(sources.intersection(step.role_binding.tools))
+                for key, step in self.steps.items() if step.role_binding
+            }
+            scope = (
+                f"Frozen source access per step: {json.dumps(access)}. Choose optional roles only for "
+                "distinct evidence they can access. An empty list allows analysis of shared inputs. "
+                "For spot prices alone, delegate one price-capable analyst WITH the required synthesis "
+                "in a single call. Leave missing domains as gaps. Do not count them as votes. "
+            )
         handoff = {"language": self.playbook.language, "steps": [
             {
                 "step_id": step.step_id, "role_id": step.role_id,
@@ -627,7 +641,7 @@ class _LeadRun:
             "If delegate returns next_batch, submit those steps together immediately in one non-blind "
             "delegate call with the relevant original observation IDs in shared_evidence. "
             "Let the specialists check those fields before doing extra research yourself. "
-            f"{_SCOPE_GUIDE}"
+            f"{_SCOPE_GUIDE}{scope}"
             "Downstream roles receive prior notes automatically. If inputs change, repeat affected reviews "
             "before deciding. Treat failed or partial inputs as gaps. "
             "Use your own tools only to fill decisive gaps. "
@@ -667,7 +681,7 @@ class _LeadRun:
         )
         output = model_budget.get(kind, {}).get("output_tokens", output)
         decision_focus = ""
-        if is_lead and self._opening_group():
+        if is_lead:
             # Reuse only text already visible to the lead. Identity metadata
             # and private role messages are not additional prompt sources.
             request = self.playbook.identity_request.split("\n", 1)[0]
@@ -968,6 +982,8 @@ class _LeadRun:
                 f"{_SCOPE_GUIDE}"
                 "Deliver a compact research note, normally one paragraph unless more detail is required. "
                 "Use shared original fields before fetching the same data. Verify disputed inputs in one grouped read. "
+                "For spot comparisons separate absolute and relative signs. Identify common baselines and "
+                "dependencies. Do not infer positioning or adoption from spot alone. "
                 "Give dated operands, units and source, and say what would change the decision. "
                 "Start your note with a short handoff: conclusion, strongest evidence with original IDs, "
                 "exact field paths and values, then the principal uncertainty or reversal condition. "

@@ -11,6 +11,7 @@ from decimal import Decimal, DecimalException
 from itertools import islice
 from pathlib import Path
 
+from src.desk.close_evidence import close_register
 from src.desk.figures import _RATE_SCALES, _REPORT_NUMBER, _evidence_figure, _figure, _matches_display
 from src.desk.frozen import _at
 from src.desk.lead import _ledger
@@ -151,7 +152,7 @@ def _calibrate(blocks, checked, records, presented, decisions, intervals, sample
         block, backtest, decision, _ = next(islice(_report_layout(mutated, decisions), index, None))
         checked_block = _paragraph(
             block, evidence, backtest=backtest, presented=presented, price_ranges=price_ranges, decision=decision,
-            pairs=pairs,
+            pairs=pairs, register=close_register(mutated, pairs),
         )
         verdict = next((
             check.role for check in checked_block.figures

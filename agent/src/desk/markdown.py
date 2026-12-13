@@ -12,7 +12,7 @@ from decimal import Decimal, DecimalException
 
 from src.product.identity.normalize import _CANONICAL_SYMBOL_RE
 
-from .close_evidence import close_pairs, declared_close
+from .close_evidence import close_pairs, close_register, declared_close, linked_close
 from .compute import _RATE_METRICS, _backtest_figures
 from .contracts import EvidenceKind, EvidenceRecord
 from .figures import (
@@ -520,7 +520,7 @@ def _derivation(text, claim, operands):
 
 def _paragraph(
     markdown: str, evidence: Mapping[str, EvidenceRecord], *,
-    backtest, presented, price_ranges, pairs=None, decision: bool = False,
+    backtest, presented, price_ranges, pairs=None, register=None, decision: bool = False,
 ) -> MarkdownParagraph:
     markdown = _expand_fields(markdown)
     inline = tuple(_FIELD.finditer(markdown))
@@ -601,7 +601,14 @@ def _paragraph(
                 missing.add(marker[1])
         is_backtest = figure.start in backtest
         sourced = bool(refs_by_unit[unit_index]) or marker is not None
-        if not is_backtest and not inline and (proof := declared_close(markdown, figure, pairs)):
+        proof = ()
+        if not is_backtest and marker is None and figure.start not in declared:
+            if markdown.startswith("```figures\n"):
+                if not inline:
+                    proof = declared_close(markdown, figure, pairs)
+            else:
+                proof = linked_close(markdown, figure, register)
+        if proof:
             record_figure(figure, unit_index, proof)
             observed = len(proof) == 1
             figures.append(FigureCheck(
@@ -793,14 +800,17 @@ def verify_markdown(
         key for record in evidence.values() if record.source == "backtest" and _eligible(record)
         and isinstance(record.value, Mapping) for key in record.value
     )
-    for block, backtest, decision, in_gaps in _report_layout(tuple(_blocks(text)), decision_sections, receipt_keys):
+    blocks = tuple(_blocks(text))
+    register = close_register(blocks, pairs)
+    for block, backtest, decision, in_gaps in _report_layout(blocks, decision_sections, receipt_keys):
         if in_gaps:
             has_gaps |= any(
                 line.strip(" -*.。").casefold() not in _NO_GAPS
                 for line in block.splitlines() if line.strip()
             )
         paragraphs.append(_paragraph(
-            block, evidence, backtest=backtest, presented=presented, price_ranges=price_ranges, pairs=pairs, decision=decision,
+            block, evidence, backtest=backtest, presented=presented, price_ranges=price_ranges,
+            pairs=pairs, register=register, decision=decision,
         ))
     return MarkdownOutput(tuple(paragraphs), has_gaps)
 

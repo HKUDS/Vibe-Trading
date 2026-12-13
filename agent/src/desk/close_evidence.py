@@ -8,7 +8,10 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal, DecimalException
 
-from .figures import _matches_display, _unit
+from .figures import _REPORT_NUMBER, _figure, _matches_display, _unit
+
+
+_METRIC_LINK = re.compile(r"\]\(#([A-Za-z0-9_.-]+)\)")
 
 
 @dataclass(frozen=True)
@@ -29,6 +32,30 @@ class ClosePair:
         return (self.prices[1] / self.prices[0] - 1) * 100
 
 
+def _daily_page(data, paging):
+    if paging is None:
+        return True
+    if not isinstance(paging, Mapping) or paging.get("offset", 0) != 0:
+        return False
+    if paging.get("complete") is True:
+        return paging.get("next_offset") is None
+    # A history page may follow two consecutive sessions ending on the
+    # requested day. Validate the whole page envelope before using that pair.
+    query = data.get("_query")
+    if paging.get("complete") is not False or not isinstance(query, Mapping) or query.get("interval") != "1D":
+        return False
+    symbols = query.get("symbols")
+    if not isinstance(symbols, (tuple, list)) or not symbols or not all(isinstance(x, str) for x in symbols):
+        return False
+    if len(set(symbols)) != len(symbols) or set(symbols) != {k for k in data if not k.startswith("_")}:
+        return False
+    if not all(isinstance(data[x], (tuple, list)) and len(data[x]) == 2 for x in symbols):
+        return False
+    returned, total, following = (paging.get(k) for k in ("returned", "total", "next_offset"))
+    return (all(type(n) is int for n in (returned, total, following))
+            and returned == following == 2 * len(symbols) < total and isinstance(data.get("_coverage"), Mapping))
+
+
 def close_pairs(inputs, presented) -> dict[str, ClosePair]:
     """Resolve complete daily pairs without guessing dates or mixing sources.
 
@@ -37,8 +64,8 @@ def close_pairs(inputs, presented) -> dict[str, ClosePair]:
         presented: Paths delivered to agents in their current contexts.
 
     Returns:
-        Unambiguous pairs keyed by instrument. A partial page cannot establish
-        which bar preceded the last one.
+        Unambiguous pairs keyed by instrument. An incomplete history can only
+        support the last pair when both adjacent calendar days are present.
     """
     pairs = {}
     conflicts = set()
@@ -46,8 +73,7 @@ def close_pairs(inputs, presented) -> dict[str, ClosePair]:
         if interval != "1D" or () not in presented.get(key, ()):
             continue
         paging = data.get("_paging")
-        if paging is not None and (not isinstance(paging, Mapping) or paging.get("complete") is not True
-                                   or paging.get("offset", 0) != 0 or paging.get("next_offset") is not None):
+        if not _daily_page(data, paging):
             continue
         provenance = data.get("_provenance")
         if not isinstance(provenance, Mapping):
@@ -65,6 +91,12 @@ def close_pairs(inputs, presented) -> dict[str, ClosePair]:
                 continue
             try:
                 first, second = (date.fromisoformat(r["trade_date"]) for r in rows)
+                if paging is not None and not paging["complete"]:
+                    window = data["_coverage"][symbol]
+                    if (not isinstance(window, Mapping) or (second - first).days != 1
+                            or second.isoformat() != window["end_date"]
+                            or first < date.fromisoformat(window["start_date"])):
+                        continue
                 previous, current = (Decimal(str(r["close"])) for r in rows)
                 if first >= second or any(not p.is_finite() or p <= 0 or abs(p.adjusted()) > 30
                                           for p in (previous, current)):
@@ -117,7 +149,11 @@ def declared_close(block, figure, pairs) -> tuple[str, ...]:
     start = block.rfind("\n", 0, figure.start) + 1
     if block[start:figure.start].strip():
         return ()
-    cells = [s.strip() for s in block[figure.end:].split("\n", 1)[0].split("|")]
+    return _declaration(block[figure.end:].split("\n", 1)[0], figure, pairs)
+
+
+def _declaration(suffix, figure, pairs):
+    cells = [s.strip() for s in suffix.split("|")]
     if len(cells) != 4 or cells[0] or not cells[3]:
         return ()
     _, role, expression, name = cells
@@ -146,7 +182,8 @@ def declared_close(block, figure, pairs) -> tuple[str, ...]:
         expected = selected[0].change
     elif operation == "relative_return" and len(selected) == 2 and figure.unit == "pp":
         left, right = selected
-        if left.symbol == right.symbol or left.dates != right.dates or left.currency != right.currency:
+        if (left.symbol == right.symbol or left.dates != right.dates or left.currency != right.currency
+                or left.adjustment != right.adjustment):
             return ()
         expected = left.change - right.change
     else:
@@ -154,3 +191,56 @@ def declared_close(block, figure, pairs) -> tuple[str, ...]:
     if not _matches_display(figure, expected, figure.unit):
         return ()
     return tuple(ref for pair in selected for ref in reversed(pair.refs))
+
+
+def close_register(blocks, pairs):
+    """Resolve unique declaration IDs for explicit in-text metric links.
+
+    Args:
+        blocks: Original report blocks in order.
+        pairs: Independently verified daily observations.
+
+    Returns:
+        Metric ID to declared measurement and ordered field references.
+    """
+    register = {}
+    if not pairs:
+        return register
+    for block in blocks:
+        if not block.startswith("```figures\n") or not block.endswith("```") or "{" in block:
+            continue
+        for row in block.splitlines()[1:-1]:
+            name = row.rsplit("|", 1)[-1].strip()
+            if not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
+                continue
+            duplicate = name in register
+            register[name] = None
+            if duplicate or not (match := _REPORT_NUMBER.match(row.lstrip())):
+                continue
+            figure = _figure(match)
+            proof = _declaration(row.lstrip()[figure.end:], figure, pairs)
+            if proof:
+                register[name] = (figure, proof)
+    return register
+
+
+def linked_close(block, figure, register):
+    """Verify an explicit Markdown metric reference without matching by magnitude alone.
+
+    Args:
+        block: Prose containing the measurement.
+        figure: Measurement parsed from that prose.
+        register: Unique verified declarations for the report.
+
+    Returns:
+        Original fields for an exact signed value and unit, otherwise no fields.
+    """
+    if not register or not figure.start or block[figure.start - 1] != "[":
+        return ()
+    link = _METRIC_LINK.match(block, figure.end)
+    if not link or not (entry := register.get(link[1])):
+        return ()
+    other, refs = entry
+    if (figure.number, figure.unit, figure.tolerance) != (other.number, other.unit, other.tolerance):
+        return ()
+    return refs
