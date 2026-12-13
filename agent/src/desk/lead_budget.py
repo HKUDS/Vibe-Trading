@@ -683,18 +683,7 @@ class DeskModel:
                 "Preserve material gaps about the requested evidence."
             )}]
         if ready and self._comparison_note and (note := self._comparison_note()):
-            messages = [*messages, {"role": "user", "content": (
-                "Source index for the decision. Verify symbol order and dates against the request. "
-                "A change is calculated from the two closes, never an observation. Compare unrounded "
-                "changes in the requested order. Cite the exact fields beside prices.\n" + note +
-                "\nIf these fields cover the question, write now without another lookup. Give the decision "
-                "first. State the strongest contrary case, its effect on the action and a falsifier. "
-                "For next-session comparisons use the latest close of each asset as its new base. "
-                "Keep a single compact calculation per metric. Use named operands in formulas, no "
-                "extra intermediate numbers. With a figures register, link each repeated measure "
-                "as [signed value with unit](#metric_id) using its exact declared ID and precision. "
-                "Omit incidental numbers. Copy required headings verbatim on their own lines. Respect minimum lengths."
-            )}]
+            messages = [*messages, self._comparison_message(note)]
         # If the input alone is likely to use up the lead allowance, the
         # next tool call would be refused by tools_blocked after settlement.
         # Write on the ordinary research turn while it still fits. Admission
@@ -836,6 +825,22 @@ class DeskModel:
             estimate = max(size, prior_input + size - prior_size)
         return size, ceil(estimate * (1 + self._input_reservation_margin))
 
+    @staticmethod
+    def _comparison_message(note):
+        return {"role": "user", "content": (
+            "Verified daily inputs and calculations. If sufficient, write now without another lookup. "
+            "Use the signed results below, computed before rounding. Preserve the requested order, "
+            "unit and precision. Cite original price fields and link repeated values using the exact "
+            "[value with unit](#metric_id) from the figures register. Show formulas with named operands.\n"
+            + note +
+            "\nDecide first. Explain why the strongest objection does or does not change the action. "
+            "Distinguish relative leadership from absolute gains. Spreads sharing an asset are dependent. "
+            "Stress-test any reversal: for a new session reset each base to its latest close. "
+            "A relative lead reverses only when the return differential crosses zero. State what would "
+            "prompt review versus changing the decision. A missing observation in your view does not "
+            "imply a missing dataset. Keep required headings verbatim and respect minimum lengths."
+        )}
+
     def _closing_messages(self, messages, *, report: bool) -> list[dict]:
         instructions = self._final_instructions or "Write your final answer using the evidence already available."
         if report and self._report_protocol:
@@ -878,6 +883,11 @@ class DeskModel:
             if self._estimate(closing, None)[1] <= input_target:
                 break
             closing[index] = {**message, "content": omitted}
+        if self._comparison_note and (note := self._comparison_note()):
+            # Never displace original evidence to make room for a summary.
+            enriched = [*closing[:-1], self._comparison_message(note), closing[-1]]
+            if self._estimate(enriched, None)[1] <= input_target:
+                return enriched
         return closing
 
     def stream_chat(

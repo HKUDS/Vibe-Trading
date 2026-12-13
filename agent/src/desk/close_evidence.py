@@ -151,12 +151,34 @@ def _comparable(left: ClosePair, right: ClosePair) -> bool:
             and left.adjustment == right.adjustment and left.session == right.session)
 
 
-def comparison_note(pairs: dict[str, ClosePair], limit: int) -> str:
+def _requested_changes(request, pairs):
+    # Treat user text only as an operand specification. Neither the number
+    # nor any free-form explanation in a template can establish a result.
+    if not pairs:
+        return
+    entries = {}
+    for block in re.findall(r"^```figures\n(.*?)^```[ \t]*$", request, re.M | re.S):
+        for line in block.splitlines():
+            cells = [cell.strip() for cell in line.split("|")]
+            if len(cells) != 4 or not re.fullmatch(r"[A-Za-z0-9_.-]+", cells[3]):
+                continue
+            amount, role, expression, name = cells
+            if name in entries or role != "derived":
+                entries[name] = None
+                continue
+            unit = "%" if amount.endswith("%") else "pp" if amount.endswith("pp") else None
+            derived = _derive(expression, unit, pairs)
+            entries[name] = f"[{derived[0]:+.4f}{unit}](#{name}) = {expression}" if derived else None
+    yield from filter(None, entries.values())
+
+
+def comparison_note(pairs: dict[str, ClosePair], limit: int, *, request: str = "") -> str:
     """Build a bounded source index for a writer, keeping each pair intact.
 
     Args:
         pairs: Observed price pairs.
         limit: Character allowance for this handoff.
+        request: Original comparison order and optional figure specifications.
 
     Returns:
         Dated operands and computed changes, or no note when no pair fits.
@@ -164,7 +186,12 @@ def comparison_note(pairs: dict[str, ClosePair], limit: int) -> str:
     lines = []
     included = []
     remaining = limit
-    for pair in pairs.values():
+    order = {}
+    for token in re.findall(r"[A-Z0-9^][A-Z0-9.^_-]*", request.upper()):
+        token = token.rstrip(".")
+        if token in pairs:
+            order.setdefault(token, len(order))
+    for pair in sorted(pairs.values(), key=lambda p: order.get(p.symbol, len(order))):
         bars = " → ".join(f"{day} {price} {pair.currency} {{{ref}}}" for day, price, ref in
                            zip(pair.dates, pair.prices, pair.refs, strict=True))
         basis = f", {pair.session}" if pair.session else ""
@@ -173,6 +200,12 @@ def comparison_note(pairs: dict[str, ClosePair], limit: int) -> str:
             lines.append(line)
             included.append(pair)
             remaining -= len(line) + 1
+    visible = {pair.symbol: pair for pair in included}
+    for line in _requested_changes(request, visible):
+        if len(line) > remaining:
+            break
+        lines.append(line)
+        remaining -= len(line) + 1
     # Only show differences for displayed, compatible pairs. Subtract before
     # rounding so the writer need not reconstruct the spread from rounded rates.
     for left, right in combinations(included, 2):
@@ -223,26 +256,31 @@ def _declaration(suffix, figure, pairs):
         return ()
     if role != "derived":
         return ()
+    result = _derive(expression, figure.unit, pairs)
+    if not result or not _matches_display(figure, result[0], figure.unit):
+        return ()
+    return result[1]
+
+
+def _derive(expression, unit, pairs):
     operation, _, arguments = expression.partition(" of ")
     names = [x.strip() for x in arguments.split(",")]
     selected = []
     for i in range(0, len(names), 2):
         symbol = names[i].removesuffix(".close")
         if symbol not in pairs or names[i:i+2] != [f"{symbol}.close", f"{symbol}.prior_close"]:
-            return ()
+            return None
         selected.append(pairs[symbol])
-    if operation == "return" and len(selected) == 1 and figure.unit == "%":
+    if operation == "return" and len(selected) == 1 and unit == "%":
         expected = selected[0].change
-    elif operation == "relative_return" and len(selected) == 2 and figure.unit == "pp":
+    elif operation == "relative_return" and len(selected) == 2 and unit == "pp":
         left, right = selected
         if not _comparable(left, right):
-            return ()
+            return None
         expected = left.change - right.change
     else:
-        return ()
-    if not _matches_display(figure, expected, figure.unit):
-        return ()
-    return tuple(ref for pair in selected for ref in reversed(pair.refs))
+        return None
+    return expected, tuple(ref for pair in selected for ref in reversed(pair.refs))
 
 
 def close_register(blocks, pairs):

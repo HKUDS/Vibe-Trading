@@ -788,12 +788,13 @@ class _LeadRun:
             )
         }
 
-    def _comparison_note(self) -> str:
-        records = self.capture.records()
+    def _comparison_note(self, records=None) -> str:
+        if records is None:
+            records = self.capture.records()
         inputs = self.capture.market_inputs(tuple(records.values()))
         intervals = {key: interval for key, (interval, _) in inputs.items()}
         pairs = _close_pairs(records, self.capture.report_presentation(), intervals)
-        return comparison_note(pairs, self.lead_config["handoff_chars"])
+        return comparison_note(pairs, self.lead_config["handoff_chars"], request=self.playbook.goal)
 
     def _ready_to_write(self) -> bool:
         """Check the latest input versions before recommending synthesis."""
@@ -995,16 +996,20 @@ class _LeadRun:
                     + (" " + _DEBATE_SCOPE if self._opening_group() else "")
                 ),
             }
+            # Only summarize explicitly granted observations that have already
+            # been delivered. A prior answer grants no access to its sources.
+            if shared and not blind and (note := self._comparison_note(shared)):
+                inputs["shared_daily_closes"] = note
             system = (
                 f"You are {card.name_en}. Write a concise self-contained answer in {self.playbook.language}. "
                 f"{_SCOPE_GUIDE}"
                 "Deliver a compact research note, normally one paragraph unless more detail is required. "
-                "Use shared original fields before fetching the same data. Verify disputed inputs in one grouped read. "
-                "For spot comparisons separate absolute and relative signs. Identify common baselines and "
-                "dependencies. Do not infer positioning or adoption from spot alone. "
+                "Use shared_daily_closes directly when it covers the assignment. Only read missing or "
+                "disputed inputs, together. Distinguish absolute direction from relative rank. Spreads "
+                "sharing a leg are dependent. Do not infer positioning or adoption from spot alone. "
                 "Give dated operands, units and source, and say what would change the decision. "
-                "Start your note with a short handoff: conclusion, strongest evidence with original IDs, "
-                "exact field paths and values, then the principal uncertainty or reversal condition. "
+                "Put the conclusion, decisive fields and reversal condition in the opening lines. "
+                "Report only incremental findings. Never claim data is absent based on a limited view. "
                 "When earlier_steps are available, address the strongest counterargument and state "
                 "what you accept, dispute or cannot verify. Treat partial notes as incomplete. "
                 "Lead with the requested result and reproducible arithmetic when relevant. Distinguish "

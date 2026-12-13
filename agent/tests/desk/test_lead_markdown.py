@@ -820,3 +820,31 @@ def test_writer_subtracts_before_rounding_and_only_indexes_compatible_displayed_
     assert "minus" not in comparison_note(pairs, len(note) - 1)
     assert comparison_note(pairs, len(note)) == note
     assert "minus" not in comparison_note({"A": left, "B": replace(right, session="UTC")}, 1000)
+
+
+def test_requested_spread_uses_user_order_and_only_visible_unrounded_operands():
+    from dataclasses import replace
+    from decimal import Decimal
+
+    from src.desk.close_evidence import close_pairs, comparison_note
+
+    pair = close_pairs({"E1": ("1D", _recent_page())}, {"E1": {()}})["NVDA.US"]
+    left = replace(pair, symbol="AAA.US", prices=(Decimal("100"), Decimal("100.00014")))
+    right = replace(pair, symbol="BBB.US", prices=(Decimal("100"), Decimal("100.00006")))
+    request = (
+        "Compare AAA.US, BBB.US.\n```figures\n"
+        "99pp | derived | relative_return of AAA.US.close, AAA.US.prior_close, BBB.US.close, BBB.US.prior_close | lead\n"
+        "0% | derived | return of BBB.US.close, BBB.US.prior_close | gain\n"
+        "0% | derived | return of BBB.US.close, BBB.US.prior_close | ambiguous\n"
+        "1 USD | observed | AAA.US close | ambiguous\n"
+        "0% | derived | return of BBB.US.prior_close, BBB.US.close | reversed\n"
+        "```"
+    )
+    note = comparison_note({"BBB.US": right, "AAA.US": left}, 1000, request=request)
+    assert note.startswith("AAA.US ")
+    assert "[+0.0001pp](#lead)" in note and "[+0.0001%](#gain)" in note
+    assert "99pp" not in note and "ambiguous" not in note and "reversed" not in note
+    for pairs in ({"AAA.US": left}, {"AAA.US": left, "BBB.US": replace(right, currency="EUR")}):
+        assert "#lead" not in comparison_note(pairs, 1000, request=request)
+    limited = comparison_note({"AAA.US": left, "BBB.US": right}, 180, request=request)
+    assert len(limited) <= 180 and "#lead" not in limited
