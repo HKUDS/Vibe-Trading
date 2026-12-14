@@ -323,3 +323,107 @@ def test_bound_check_language_and_never_evaluate_a_cut_line():
     assert evidence_catalog({"E1": record}, reply_chars=100)[0]["arithmetic_checks"][0]["result"] == "19"
     record.source = "read_url"
     assert "arithmetic_checks" not in evidence_catalog({"E1": record}, reply_chars=100)[0]
+
+
+def test_scoped_scenarios_are_analysis_and_compare_before_rounding():
+    from src.desk.arithmetic import research_state
+
+    note = ("SCENARIO debt | USD | Q1 | E1,E2 | 10/3 | 3.3333 | <= 3.3333\n"
+            "OPEN Need next quarter\nDISPUTE Different unit\nREJECTED Stale quarter")
+    state = research_state(note, {"E1"})
+    assert state["scenario"]["unresolved_refs"] == ["E2"]
+    assert state["scenario"]["passes"] == [False, True] and state["scenario"]["flips"]
+    assert len(state["issues"]) == 3
+    for bad in ("1/0", "2**5", "__import__('os')", "NaN", "1+" * 120 + "1"):
+        assert "error" in research_state(note.replace("10/3", bad), set())["scenario"]
+
+
+def test_report_only_chair_has_no_phantom_research_or_external_tools(sandbox, monkeypatch):
+    from src.tools.desk_runs_tool import desk_run_payload
+
+    calls = []
+
+    def script(messages, tools):
+        calls.append(messages[0]["content"])
+        assert "search_symbol" not in str(tools) and "get_stock_news" not in str(tools)
+        if calls[-1].startswith("Designated report author:"):
+            body = json.loads(messages[1]["content"].split("\n", 1)[1])
+            assert set(body["findings"]) == {"analyst"}
+            assert body["evidence"][0]["analysis"]["scenario"]["passes"] == [True, False]
+            return _answer("## Findings\nDo not approve.")
+        return _answer("SCENARIO cost | USD | Q1 | given | 9+1 | 9+2 | <= 10")
+
+    _provider(monkeypatch, script)
+    book = replace(_playbook(_step("analyst", required=False), _step("chair", after=("analyst",))),
+                   deliver_by="chair", synthesis_only=True, supplied_only=True)
+    view = _run(sandbox, book)
+    result = desk_run_payload(view, sandbox)
+    assert result["synthesis_only"] and result["supplied_only"]
+    assert len(calls) == 2 and len(view.subtasks) == 1 and view.status == "complete", view
+    assert not view.missing_steps and view.derived_count == 0
+
+
+def test_independent_brief_consultation_omits_previous_conclusion_and_tools(sandbox, monkeypatch):
+    from src.tools.desk_runs_tool import desk_run_payload
+
+    def script(messages, tools):
+        if messages[0]["content"].startswith("Designated report author:"):
+            return _answer("## Findings\nReviewed")
+        body = json.loads(messages[1]["content"])
+        if body.get("follow_up_for"):
+            assert not tools and "private opinion" not in str(messages)
+            return _answer("Fresh calculation")
+        if body["seat_id"] == "source":
+            return _answer("private opinion")
+        if not _tool_message(messages):
+            return _call("collaborate", action="consult", target="source", question="Recalculate",
+                         brief=True, independent=True)
+        assert "Fresh calculation" in _tool_message(messages)
+        return _answer("Considered")
+
+    _provider(monkeypatch, script)
+    book = replace(_playbook(_step("source"), _step("review", after=("source",))),
+                   adaptive=True, deliver_by="review", supplied_only=True)
+    view = _run(sandbox, book)
+    change, = desk_run_payload(view, sandbox)["workflow_changes"]
+    assert change["brief"] and change["independent"]
+    assert view.status == "complete" and len(view.subtasks) == 3 and view.usage["requests"] == 5, view
+    assert all(task["status"] == "complete" for task in view.subtasks)
+
+
+def test_bounded_payoff_and_risk_expressions():
+    from src.desk.arithmetic import check_handoff, research_state
+
+    note = ("SCENARIO payoff | USD | expiry | given | max(0,100-92)-max(0,90-92)-(7-3) | "
+            "max(0,100-99)-max(0,90-99)-(7-3) | >= 0")
+    pair = research_state(note, set())["scenario"]
+    assert (pair["base"], pair["changed"], pair["passes"]) == ("4", "-3", [True, False])
+    assert check_handoff("CHECK risk = min(4,sqrt(9))")[0]["result"] == "3"
+    assert check_handoff("CHECK portfolio = sqrt(3^2+4^2)")[0]["result"] == "5"
+    assert check_handoff("CHECK low = min(2,1,-3)")[0]["result"] == "-3"
+    for expr in ("sqrt(-1)", "sqrt(4,2)", "min(1)", "min((1,2),2)", "max(0)", "2^8", "2^2^2", "sqrt.__call__(4)", "sum(1,2)"):
+        assert check_handoff("CHECK bad = " + expr)[0]["result"] == "invalid"
+
+
+def test_discount_period_and_geometric_mean_are_bounded():
+    from src.desk.arithmetic import check_handoff
+
+    from decimal import Decimal
+
+    assert Decimal(check_handoff("CHECK pv = 133.1/(1+0.1)^3")[0]["result"]) == 100
+    assert Decimal(check_handoff("CHECK cagr = ((1.44*0.81)^(1/2)-1)*100")[0]["result"]) == 8
+    for expr in ("2^4", "2^0.500000000000000000001", "4^(2/4)", "2^(2+1)", "2**-1"):
+        assert check_handoff("CHECK bad = " + expr)[0]["result"] == "invalid"
+
+
+def test_paired_percentage_conflict_suspends_comparison_without_guessing():
+    from src.desk.arithmetic import research_state
+
+    line = "SCENARIO margin | percent | FY | given | 60/400 | 60/350 | >= 16\n"
+    prose = "Base = 15.0000% and changed = 17.1429%"
+    conflict = research_state(line + prose, set())["scenario"]
+    assert conflict["passes"] is None and conflict["flips"] is None and conflict["warning"]
+    assert research_state(line + "15.0000%", set())["scenario"]["passes"] == [False, False]
+    correct = line.replace("60/", "6000/")
+    assert research_state(correct + prose, set())["scenario"]["passes"] == [False, True]
+    assert research_state(line.replace("percent", "bp") + prose, set())["scenario"]["passes"] == [False, False]

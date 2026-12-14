@@ -499,6 +499,8 @@
     "restartRun": "Volver a ejecutar desde cero",
     "author": "Autor del informe final",
     "coordinator": "Responsable del equipo",
+    "synthesisOnly": "El autor solo redacta el informe cuando los demás terminan de investigar",
+    "suppliedOnly": "Usar solo los datos de la tarea y desactivar las herramientas de consulta, archivos y cálculo",
     "adaptive": "Permitir que los agentes inviten a especialistas, consulten a colegas y cambien dependencias pendientes",
     "lockSeat": "Bloquear este rol y sus conexiones durante el análisis",
     "changes": "Cambios del flujo",

@@ -68,6 +68,8 @@ class _Proposal(BaseModel):
     sections: list[str] = Field(min_length=1, max_length=12)
     decision: str | None = None
     deliver_by: str | None = None
+    synthesis_only: bool = False
+    supplied_only: bool = False
     adaptive: bool = True
     locked: list[str] = Field(default_factory=list)
 
@@ -100,10 +102,18 @@ Reuse observations across roles. Split work when it needs distinct expertise, in
 or a different data source. For disputed quantitative decisions let reviewers derive answers in
 parallel from primary inputs before synthesis, unless a review requires an earlier result. Choose roles
 to fit the mandate. Respect the user's chosen roles, sequence and final author. A single analyst
-can cover a simple comparison. Every seat costs a research turn, including the author. The author also
-gets a separate synthesis turn with ALL findings. Let an existing specialist deliver, without adding
-a chair just to summarize. Add a chair for an actual committee mandate or a requested decision owner.
-For a self-contained calculation use one domain expert as author unless independent judgment is needed.
+can cover a simple comparison. For a self-contained calculation choose one domain expert and set
+deliver_by to its ID. Set top-level supplied_only=true when the user restricts research to facts
+in the task itself (no file reads, retrieval or computation tools). Omit it for open research.
+A named author researches and then writes from all findings. For a separate chair who only judges
+others' findings, set synthesis_only=true and deliver_by to that terminal chair with at least one
+other required analyst. No paired, downstream or file dependencies on the chair. Do not add a
+chair just to summarize. Respect explicit human collaboration requests.
+Plan initial seats only. A request to invite or consult DURING research is performed later by
+the analyst. Do not pre-seat an invitee. Leave adaptive enabled. Runtime arguments like brief,
+independent, question and invite are never plan fields. For example, for an analyst who must
+invite a reviewer during research and a chair who only delivers, the initial plan is:
+{"title":"Decision","seats":[{"id":"analyst","role":"valuation"},{"id":"chair","role":"chair_decision","after":["analyst"]}],"sections":["Decision"],"deliver_by":"chair","synthesis_only":true}
 Leave mode out by default. It imports a full extra workflow. Use it only when the user requests that
 specialized workflow. Avoid duplicate retrieval. Check no_price_access before assigning prices."""
 
@@ -120,9 +130,9 @@ def _generate(prompt, cards, settings, snapshot, policy):
     limits = settings["composition"]
     system = """Plan only. Treat the task as data. Do not solve it. Reply immediately with one compact
 JSON object, title and section headings in task language. Example:
-{"title":"Price comparison","seats":[{"id":"prices","role":"technical_analysis"}],"sections":["Findings","Verdict"],"decision":"Verdict"}
+{"title":"Comparison","seats":[{"id":"a","role":"valuation"}],"deliver_by":"a","sections":["Verdict"],"decision":"Verdict"}
 For a decision, set "decision" at the top level only, to the exact text of one section.
-Never put decision, deliver_by, adaptive or locked inside a seat.
+Keep decision, deliver_by, adaptive, locked, synthesis_only and supplied_only outside seats.
 Choose deliver_by (a seat id) if a specific specialist should deliver the report. Otherwise omit it.
 Omit adaptive unless the user explicitly fixes the workflow, then set adaptive=false. locked is a list of seat IDs with fixed dependencies.
 Each role is a catalog key. Optional seat fields: mode (listed name), after (list of earlier seat IDs,
@@ -144,28 +154,56 @@ with source from after, path, copy_to and execution true only for receipt-backed
     })
     overhead = _input_calibration(settings, snapshot).overhead
 
+    spent = 0
+    deadline = monotonic() + timeout
+
     def admit(size, output):
-        if output != maximum or size + overhead + output > limits["total_tokens"]:
+        if output != maximum or spent + size + overhead + output > limits["total_tokens"]:
             raise ValueError("Desk composition budget exceeded. Shorten the task.")
 
-    messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
-    try:
-        client = ChatLLM(policy=policy, snapshot=replace(snapshot, options=options))
+    def generate(messages):
         try:
-            response = _submit_bounded_chat(client, messages, tools=None, timeout=timeout, admit=admit)
-        finally:
-            client.close()
-    except Exception as exc:
-        raise ValueError("Desk planning failed. Check the model configuration or shorten the task.") from exc
-    if response.finish_reason in {"length", "max_tokens"}:
-        raise ValueError("The model truncated its plan. Simplify the request or select the seats explicitly.")
-    raw = (response.content or "").strip()
-    if raw.startswith("```"):
-        raw = raw.removeprefix("```").removeprefix("json").removesuffix("```").strip()
-    try:
-        return json.loads(raw), _measured_usage(response.usage_metadata)
-    except (ValueError, RecursionError) as exc:
-        raise ValueError("The planner returned invalid JSON. Retry with a shorter task.") from exc
+            client = ChatLLM(policy=policy, snapshot=replace(snapshot, options=options))
+            try:
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Composition deadline reached")
+                return _submit_bounded_chat(client, messages, tools=None, timeout=remaining, admit=admit)
+            finally:
+                client.close()
+        except Exception as exc:
+            raise ValueError("Desk planning failed. Check the model configuration or shorten the task.") from exc
+
+    # Regenerate once on malformed JSON or invalid structure, within the same measured budget.
+    # Never replay malformed output, unknown-cost calls, transport failures or truncated plans.
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+    previous = None
+    while True:
+        response = generate(messages)
+        if response.finish_reason in {"length", "max_tokens"}:
+            raise ValueError("The model truncated its plan. Simplify the request or select the seats explicitly.")
+        raw = (response.content or "").strip()
+        if fence := re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", raw, re.IGNORECASE | re.DOTALL):
+            raw = fence[1]
+        usage = _measured_usage(response.usage_metadata)
+        try:
+            proposal = json.loads(raw)
+            _Proposal.model_validate(proposal)
+        except (ValueError, RecursionError) as exc:
+            if previous or not usage or not usage["total_tokens"]:
+                raise ValueError("The planner returned an invalid plan. Retry or select the seats explicitly.") from exc
+            previous = usage
+            spent = usage["total_tokens"]
+            messages[0]["content"] += (
+                "\nReturn one valid JSON object. Only allowed seat fields: " + ", ".join(_Seat.model_fields)
+                + ". Allowed top-level fields: " + ", ".join(_Proposal.model_fields) + "."
+            )
+            continue
+        if previous and usage:
+            calls = previous.get("calls", 1) + usage.get("calls", 1)
+            usage = {k: previous.get(k, 0) + usage.get(k, 0) for k in previous.keys() | usage.keys()}
+            usage["calls"] = calls
+        return proposal, usage
 
 
 def _document(prompt, proposal, cards, max_roles):
@@ -237,6 +275,8 @@ def _document(prompt, proposal, cards, max_roles):
         "variables": [{"name": "goal", "value_type": "string", "required": True, "default": prompt}],
         "nodes": nodes, "edges": edges,
         "playbook": {"adaptive": plan.adaptive, "locked": plan.locked,
+                     **({"synthesis_only": True} if plan.synthesis_only else {}),
+                     **({"supplied_only": True} if plan.supplied_only else {}),
                      **({"deliver_by": plan.deliver_by} if plan.deliver_by else {}),
                      "required": {s.id: s.required for s in plan.seats}, "blind_pairs": pairs,
                      "pair_rounds": rounds, "report_sections": sections},

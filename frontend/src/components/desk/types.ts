@@ -112,6 +112,8 @@ export interface DeskEdge {
 
 export interface DeskPlaybookOptions {
   deliver_by?: string;
+  synthesis_only?: boolean;
+  supplied_only?: boolean;
   adaptive?: boolean;
   locked?: string[];
   stages?: string[][];
@@ -146,12 +148,16 @@ export interface DeskRunSummary {
 
 export interface DeskLeadRun {
   deliver_by?: string;
+  synthesis_only?: boolean;
+  supplied_only?: boolean;
   workflow_changes?: {
     action: "invite" | "consult" | "revise";
     caller: string;
     step_id: string;
     role: string;
     consulted?: string | null;
+    brief?: boolean;
+    independent?: boolean;
     after: string[];
   }[];
   run_id: string;

@@ -256,3 +256,48 @@ def test_stale_or_task_specific_plan_recomposes(isolated, monkeypatch, change):
     if change == "deleted":
         path.unlink()
     assert "reused_from" not in compose.compose_desk("Shock 9%", snapshot=config)
+
+
+def test_delivery_options_round_trip_and_reject_impossible_research(isolated):
+    client = TestClient(api_server.app, client=("127.0.0.1", 50000))
+    proposal = dict(_proposal(), deliver_by="chair", synthesis_only=True, supplied_only=True)
+    response = client.post("/api/desk/compose", json={"prompt": "Vote from supplied facts", "proposal": proposal})
+    assert response.status_code == 201
+    book, _ = entry.prepare_desk_playbook(response.json()["definition"]["definition_id"], {})
+    assert book.supplied_only and book.synthesis_only
+    assert {s.step_id for s in book.steps if s.required} == {"audit", "risk", "fund"}
+    for change in ({"deliver_by": None}, {"deliver_by": "fund"}, {"synthesis_only": 1},
+                   {"supplied_only": "yes"}, {"seats": [{"id": "chair", "role": "chair_decision"}]}):
+        with pytest.raises(ValueError):
+            compose.compose_desk("Vote", proposal={**proposal, **change})
+
+
+@pytest.mark.parametrize("first,expected", [(100, 2), (None, 1), (23000, 1)])
+@pytest.mark.parametrize("bad", ["bad output", '{"title":"x","sections":["V"],"seats":[{"id":"a","role":"valuation","brief":true}]}'])
+def test_single_json_repair_shares_budget_and_requires_known_usage(isolated, monkeypatch, first, expected, bad):
+    from src.kernel.contracts import LLMResponse
+    from src.providers.settings import ModelOptions, ProviderConfig
+
+    config = ProviderConfig("openai", "fixture", "openai_compatible", "", ModelOptions())
+    monkeypatch.setattr(compose, "ChatLLM", lambda **kwargs: SimpleNamespace(
+        close=lambda: None, options=kwargs["snapshot"].options,
+    ))
+    sent = []
+
+    def submit(client, messages, *, tools, timeout, admit):
+        assert bad not in str(messages)
+        admit(500, client.options.langchain_max_tokens)
+        sent.append(timeout)
+        n = first if len(sent) == 1 else 200
+        return LLMResponse(content=bad if len(sent) == 1 else json.dumps(_proposal()),
+                           usage_metadata={"input_tokens": n, "output_tokens": 10, "total_tokens": n + 10} if n else None)
+
+    monkeypatch.setattr(compose, "_submit_bounded_chat", submit)
+    if expected == 1:
+        with pytest.raises(ValueError):
+            compose.compose_desk("Review", snapshot=config)
+    else:
+        result = compose.compose_desk("Review", snapshot=config)
+        assert result["usage"]["total_tokens"] == 320 and result["usage"]["calls"] == 2
+        assert sent[1] <= sent[0]
+    assert len(sent) == expected

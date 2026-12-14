@@ -499,6 +499,8 @@
     "restartRun": "Run again from scratch",
     "author": "Final report author",
     "coordinator": "Desk lead",
+    "synthesisOnly": "Author only writes the report after other roles finish research",
+    "suppliedOnly": "Use only the facts in the task. Disable data, file and computation tools.",
     "adaptive": "Allow agents to invite specialists, consult peers and change pending dependencies",
     "lockSeat": "Lock this role and its connections during research",
     "changes": "Workflow changes",

@@ -92,13 +92,17 @@ def desk_run_payload(view: DeskRunView, store: SwarmStore) -> dict:
     started = {}
     finished = {}
     author = None
+    options = {}
     changes = []
     events = store.read_events(view.run_id)
     for event in events:
         if event.type == "desk.started":
             author = event.data.get("deliver_by")
+            options = {k: True for k in ("synthesis_only", "supplied_only") if event.data.get(k)}
         elif event.type == "desk.workflow.changed":
-            changes.append({k: event.data[k] for k in ("action", "caller", "step_id", "role", "after", "consulted")})
+            changes.append({k: event.data[k] for k in (
+                "action", "caller", "step_id", "role", "after", "consulted", "brief", "independent",
+            ) if k in event.data})
         attempt = event.data.get("attempt_id")
         if event.type == "desk.step.started":
             started[attempt] = datetime.fromisoformat(event.timestamp)
@@ -116,6 +120,7 @@ def desk_run_payload(view: DeskRunView, store: SwarmStore) -> dict:
     return {
         "run_id": view.run_id, "title": view.title, "status": view.status,
         "summary": view.summary[:300], "subtasks": subtasks,
+        **options,
         **({"deliver_by": author} if author else {}),
         **({"workflow_changes": changes} if changes else {}),
         "required_progress": _required_progress(store, view.run_id, events),

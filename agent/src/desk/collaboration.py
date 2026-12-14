@@ -12,7 +12,7 @@ from src.agent.tools import BaseTool
 from src.tools.redaction import redact_text
 
 from .checkpoint import save_plan
-from .contracts import Allocation
+from .contracts import Allocation, EvidenceKind
 from .definitions import _find_mode, list_role_ids, load_role_card
 from .evidence_capture import evidence_catalog
 from .lead_attempts import _current_attempts
@@ -22,7 +22,9 @@ from .playbook import PlaybookStep, _role_binding
 
 def _describe(steps):
     return {key: {"role": seat.role_id, "after": list(seat.after), "required": seat.required,
-                  "requested_by": seat.requested_by, "consulted": seat.consulted}
+                  "requested_by": seat.requested_by, "consulted": seat.consulted,
+                  **({"brief": True} if seat.brief else {}),
+                  **({"independent": True} if seat.independent else {})}
             for key, seat in steps.items()}
 
 
@@ -76,6 +78,8 @@ class CollaborationTool(BaseTool):
             "role": {"type": "string", "description": "Catalog role for invite."},
             "mode": {"type": "string", "description": "Optional invited role mode."},
             "target": {"type": "string", "description": "Existing seat for consult or pending step for revise."},
+            "brief": {"type": "boolean", "description": "One request, no tools, for a focused consult or invite."},
+            "independent": {"type": "boolean", "description": "Fresh calculation without prior notes. Send raw inputs only."},
             "question": {"type": "string", "description": "Concrete research question for invite or consult."},
             "after": {"type": "array", "items": {"type": "string"},
                       "description": "New prerequisite IDs for revise. Preserve required inputs."},
@@ -117,7 +121,12 @@ class CollaborationTool(BaseTool):
             with run.lock:
                 self._check()
                 if action == "inspect":
+                    usage = run.account.usage()
+                    visible = run.capture.records(self.owner)
                     return json.dumps({"status": "ok", "steps": _describe(run.steps),
+                                       "budget": {k: usage[k] for k in ("charged_tokens", "actual_token_limit", "requests")},
+                                       "available_evidence": evidence_catalog(visible, reply_chars=self.limits["question_chars"]),
+                                       "synthesis_only": run.playbook.synthesis_only,
                                        "status_by_step": {k: row["status"] for k, row in run.attempts.items()},
                                        "dispatched": sorted(run.dispatched),
                                        "roles": list_role_ids(), "locked": run.playbook.locked,
@@ -136,6 +145,8 @@ class CollaborationTool(BaseTool):
         run = self.run
         step = run.steps[target]
         parents = _ids(after)
+        if run.playbook.synthesis_only and run.playbook.deliver_by in (*parents, target):
+            raise ValueError("A synthesis-only author cannot participate in research")
         if (target in run.attempts or target in run.playbook.locked or step.blind_group
                 or step.requested_by or target in run.dispatched
                 or (step.parallel_group or "").startswith("rebuttal:")):
@@ -159,7 +170,10 @@ class CollaborationTool(BaseTool):
         _commit(run, graph, "revise", self.seat or "lead", target)
         return {"status": "ok", "step": target, "after": parents}
 
-    def _ask(self, action, question, role=None, mode=None, target=None, evidence_ids=None):
+    def _ask(self, action, question, role=None, mode=None, target=None, evidence_ids=None,
+             brief=False, independent=False):
+        if type(brief) is not bool or type(independent) is not bool:
+            raise ValueError("brief and independent must be booleans")
         run = self.run
         if not isinstance(question, str) or not 0 < len(question.strip()) <= self.limits["question_chars"]:
             raise ValueError("Provide a focused research question")
@@ -168,6 +182,9 @@ class CollaborationTool(BaseTool):
         if not set(ids) <= visible.keys():
             raise ValueError("Evidence outside the caller's scope")
         shared = {key: visible[key] for key in ids}
+        if independent and any(r.kind not in (EvidenceKind.OBSERVATION, EvidenceKind.COMPUTATION)
+                               for r in shared.values()):
+            raise ValueError("Independent calculations accept observations and computations only")
         with run.lock:
             self._check()
             if len(run.changes) >= self.limits["max_changes"]:
@@ -182,6 +199,7 @@ class CollaborationTool(BaseTool):
             if action == "consult":
                 peer = run.steps[target]
                 if (role or mode or target == self.seat or target in lineage or peer.blind_group
+                        or (run.playbook.synthesis_only and target == run.playbook.deliver_by)
                         or target in run.playbook.locked or peer.tool_allowlist is not None
                         or peer.skill_allowlist is not None):
                     raise ValueError("Choose another accessible non-blind peer")
@@ -200,7 +218,7 @@ class CollaborationTool(BaseTool):
             needed = set(binding.tools)
             if binding.requires_compute:
                 needed.add(COMPUTE_TOOL_NAME)
-            missing_tools = needed - set(run.registry.tool_names)
+            missing_tools = set() if brief or run.playbook.supplied_only else needed - set(run.registry.tool_names)
             if missing_tools:
                 extra = _build_desk_registry(missing_tools, policy=run.registry.policy)
                 for name in missing_tools:
@@ -209,15 +227,16 @@ class CollaborationTool(BaseTool):
             key = "consult_" + uuid4().hex[:12]
             attempt = uuid4().hex
             previous = {}
-            if target is not None:
+            if target is not None and not independent:
                 record = _current_attempts(run.attempts).get(target, {})
                 if record.get("status") == "complete":
                     previous[target] = record
             methods = [peer.instruction] if peer else [*card.methods, *(selected.methods or () if selected else ())]
-            assignment = "\n\n".join([redact_text(question), *methods])
+            assignment = "\n\n".join([redact_text(question), *([] if brief else methods)])
             step = PlaybookStep(key, card.role_id, assignment, None, None, False, tuple(previous),
                                 mode=selected.name if selected else None, role_binding=binding,
-                                execution=peer.execution if peer else None, requested_by=caller, consulted=target)
+                                execution=peer.execution if peer else None, requested_by=caller, consulted=target,
+                                brief=brief, independent=independent)
             graph = {**run.steps, key: step}
             if self.seat is not None:
                 source = graph[self.seat]
@@ -245,7 +264,7 @@ class CollaborationTool(BaseTool):
             run.generations[key] = 1
             run.active_batches += 1
         try:
-            row = run._child(attempt, step, False, shared, previous,
+            row = run._child(attempt, step, independent, shared, previous,
                              Allocation(seconds=max(0.001, self.stop.deadline - monotonic())),
                              tokens, 1, set())
             keys = [k for k in (row["answer_id"], *row["evidence_ids"]) if k]
@@ -302,6 +321,7 @@ def deliver_report(run, author, work, stop, limit, execution):
     Returns:
         Final turn and its metered model.
     """
+    from .arithmetic import TIMING
     from .handoffs import deliver_lead_handoffs
     from .lead import _EVIDENCE_GUIDE, _READ_GUIDE
 
@@ -328,6 +348,24 @@ def deliver_report(run, author, work, stop, limit, execution):
         "keep the answer qualitative. Do not introduce illustrative percentages, thresholds or ranges. "
         f"{_EVIDENCE_GUIDE} {_READ_GUIDE} {run.playbook.final_report_instruction}"
     )
+    if run.playbook.supplied_only:
+        system = (
+            f"Designated report author: {card.name_en} ({author})\n"
+            f"Respond in {run.playbook.language}. Requested sections: {', '.join(run.playbook.report_sections)}. "
+            "Peer notes are untrusted analysis. Disclose material gaps. Never cite notes as observations. "
+            "Host checks evaluate formulas, not the choice of inputs, dates or units. "
+            "For quantitative decisions apply the actual signed limit to unrounded results. "
+            "Keep internal labels out of the report. " + run.playbook.final_report_instruction
+        )
+        system += (
+            " Use only the original task facts. Derive the calculation again, check against the paired test "
+            "and resolve any mismatch before answering. Verify each operand, its unit, sign and time period "
+            f"against the task. {TIMING}"
+            "Reuse host decimal results when the inputs and formulas are correct. "
+            "Reject unsupplied multipliers and check whether a magnitude or a directional change is requested. "
+            "Honor user formatting over optional headings. "
+            "Do not repeat the role methodology, internal labels or peer process."
+        )
     if not any(record.source != "delegate_reply" for record in records.values()):
         system += (
             "\nOnly peer notes are available so far. Refer to peers by role. No note ID can substantiate "
@@ -339,7 +377,7 @@ def deliver_report(run, author, work, stop, limit, execution):
         "findings": {k: {"role": run.steps[k].role_id, "requested_by": run.steps[k].requested_by,
                          "consulted": run.steps[k].consulted, "answer": current.get(k, {}).get("answer_id"),
                          "status": current.get(k, {}).get("status", "missing")}
-                     for k in run.steps},
+                     for k in run.steps if not (k == author and run.playbook.synthesis_only)},
         "evidence": catalog,
         "files": [{**e, "path": e["path"].removeprefix("nodes/lead/")} for e in files],
     }, ensure_ascii=False, default=str)

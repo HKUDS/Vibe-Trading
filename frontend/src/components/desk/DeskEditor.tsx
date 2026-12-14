@@ -292,7 +292,7 @@ export function DeskEditor({ initial, library }: Props) {
       ...(playbook && { playbook: {
         ...playbook,
         ...(required && { required }),
-        ...(playbook.deliver_by === id && { deliver_by: undefined }),
+        ...(playbook.deliver_by === id && { deliver_by: undefined, synthesis_only: undefined }),
         ...(playbook.locked && { locked: playbook.locked.filter((seat) => seat !== id) }),
         ...(playbook.stages && { stages: previousStages }),
         ...(playbook.pair_rounds && { pair_rounds: Object.fromEntries(
@@ -426,7 +426,7 @@ export function DeskEditor({ initial, library }: Props) {
     <fieldset disabled={busy} className="grid gap-3 rounded-lg border bg-card p-3 text-sm sm:grid-cols-2 sm:items-center">
       <label className="grid min-w-0 gap-1 font-medium">{t("desk.author")}
         <select className={deskField} value={playbook?.deliver_by ?? ""}
-          onChange={(event) => updatePlaybook({ deliver_by: event.target.value || undefined })}>
+          onChange={(event) => updatePlaybook({ deliver_by: event.target.value || undefined, synthesis_only: undefined })}>
           <option value="">{t("desk.coordinator")}</option>
           {document.nodes.filter((node) => !isEndpoint(node) && node.kind !== "debate").map((node) =>
             <option key={node.node_id} value={node.node_id}>{label(node)}</option>)}
@@ -436,6 +436,20 @@ export function DeskEditor({ initial, library }: Props) {
         <input type="checkbox" className="mt-1" checked={!!playbook?.adaptive}
           onChange={(event) => updatePlaybook({ adaptive: event.target.checked })} />
         {t("desk.adaptive")}
+      </label>
+      {playbook?.deliver_by && <label className="flex items-start gap-2">
+        <input type="checkbox" className="mt-1" checked={!!playbook.synthesis_only}
+          disabled={!playbook.synthesis_only && (paired.has(playbook.deliver_by) ||
+            !document.nodes.some((n) => !isEndpoint(n) && n.node_id !== playbook.deliver_by) ||
+            document.edges.some((edge) => edge.source === playbook.deliver_by &&
+              document.nodes.some((n) => n.node_id === edge.target && !isEndpoint(n))))}
+          onChange={(event) => updatePlaybook({ synthesis_only: event.target.checked || undefined })} />
+        {t("desk.synthesisOnly")}
+      </label>}
+      <label className="flex items-start gap-2">
+        <input type="checkbox" className="mt-1" checked={!!playbook?.supplied_only}
+          onChange={(event) => updatePlaybook({ supplied_only: event.target.checked || undefined })} />
+        {t("desk.suppliedOnly")}
       </label>
     </fieldset>
     <fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 p-0 lg:grid-cols-[minmax(0,12.5rem)_minmax(0,1fr)] lg:grid-rows-[auto_auto]">

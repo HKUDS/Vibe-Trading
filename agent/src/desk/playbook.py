@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from src.desk.contracts import (
     DEFAULT_DEBATE_ROUNDS, ExecutionSettings, DebateSeat, DebateSide, DeskDefinition, DeskNode, NodeKind, RoleCard, RoleMode, validate_definition,
@@ -55,6 +55,8 @@ class PlaybookStep:
         mode: Selected role-card mode, including the seat of a native debate.
         role_binding: Effective role capabilities captured at compile or submission time.
         requested_by: Seat that initiated this follow-up, or the lead.
+        brief: One model request, with tools disabled, for a focused follow-up.
+        independent: Withhold earlier opinions during a fresh calculation.
         consulted: Original seat when a follow-up addresses a peer.
     """
 
@@ -74,6 +76,8 @@ class PlaybookStep:
     evidence_handoffs: tuple[dict, ...] = ()
     requested_by: str | None = None
     consulted: str | None = None
+    brief: bool = False
+    independent: bool = False
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,8 @@ class Playbook:
         identity_request: Original user text and explicit inputs trusted to seed the run's identity.
         adaptive: Allow bounded cooperation and edits to pending dependencies.
         deliver_by: Seat that authors the report after research, or None for the lead.
+        synthesis_only: Use the terminal author for judgment without a separate research attempt.
+        supplied_only: Limit the team to the task and peer analysis without external tools.
         locked: Seats whose connections and scope are protected during research.
     """
 
@@ -114,6 +120,36 @@ class Playbook:
     adaptive: bool = False
     deliver_by: str | None = None
     locked: tuple[str, ...] = ()
+    synthesis_only: bool = False
+    supplied_only: bool = False
+
+
+def _research_steps(book: Playbook) -> dict[str, PlaybookStep]:
+    """Resolve research obligations before scheduling or allocating any run resources."""
+    steps = {s.step_id: s for s in book.steps}
+    author = book.deliver_by
+    if book.supplied_only and (
+        book.lead_handoffs or book.lead_evidence_handoffs or any(
+            s.handoffs or s.evidence_handoffs or s.tool_allowlist or s.skill_allowlist for s in book.steps
+        )
+    ):
+        raise ValueError("supplied_only cannot run explicit tools or artifact handoffs")
+    if book.synthesis_only:
+        if author not in steps:
+            raise ValueError("synthesis_only requires a named report author")
+        seat = steps[author]
+        if (seat.blind_group or seat.handoffs or seat.evidence_handoffs
+                or any(author in s.after for s in book.steps)
+                or any(h["source"] == author for h in (*book.lead_handoffs, *book.lead_evidence_handoffs))):
+            raise ValueError("synthesis_only needs an individual terminal seat without research handoffs")
+        steps[author] = replace(seat, required=False)
+        for key in seat.after:
+            steps[key] = replace(steps[key], required=True)
+        if not any(s.required for s in steps.values()):
+            raise ValueError("synthesis_only requires a separate research contributor")
+    elif author:
+        steps[author] = replace(steps[author], required=True)
+    return steps
 
 
 def _variables(definition: DeskDefinition, user_vars: dict[str, str]) -> dict[str, str]:
@@ -367,12 +403,14 @@ def compile_playbook(
         seat for key in (options.locked if options else ())
         for seat in ((key,) if nodes[key].kind is not NodeKind.DEBATE else ()) + completed_by[key]
     ))
-    return Playbook(
+    book = Playbook(
         graph.definition_id, graph.revision, title, task,
         tuple(steps), tuple(_render(section, values) for section in sections), language,
         tuple(_render(section, values) for section in decisions),
         identity_request=identity_request, research_task=task,
+        synthesis_only=bool(options and options.synthesis_only), supplied_only=bool(options and options.supplied_only),
         adaptive=bool(options and options.adaptive), deliver_by=writer, locked=locked,
         lead_execution=report.execution, lead_handoffs=tuple(lead_handoffs),
         lead_evidence_handoffs=tuple(lead_evidence_handoffs),
     )
+    return replace(book, steps=tuple(_research_steps(book).values()))
