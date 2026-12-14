@@ -109,7 +109,13 @@ def build_backtest_summary(
     for name in ("equity.csv", "trades.csv", "metrics.csv"):
         _contained(run_dir, artifacts_dir / name)
     ohlcv_paths = {code: str(_contained(run_dir, Path(path))) for code, path in ohlcv_paths.items()}
+    preview = _equity_preview(artifacts_dir / "equity.csv")
+    execution = _execution_evidence(run_dir, preview)
+    for field in ("data_sources", "signal_timing", "annualisation"):
+        if card.get(field):
+            execution[field] = card[field]
     return _json_safe({
+        **({"execution": execution} if execution else {}),
         "schema_version": SCHEMA_VERSION,
         "run_id": run_dir.name,
         "title": _TITLE_SEPARATOR.join(codes),
@@ -126,7 +132,7 @@ def build_backtest_summary(
         "structured_metrics": _json_safe(_as_dict(card.get("structured_metrics"))),
         "execution_costs": _json_safe(_as_dict(card.get("structured_metrics")).get("execution_costs", {})),
         "validation": _json_safe(_as_dict(card.get("validation"))),
-        "equity_preview": _equity_preview(artifacts_dir / "equity.csv"),
+        "equity_preview": preview,
         "artifact_paths": {
             "equity": _existing_file(artifacts_dir / "equity.csv"),
             "trades": _existing_file(artifacts_dir / "trades.csv"),
@@ -220,6 +226,35 @@ def _parse_float(cell: str | None) -> float | None:
     except (TypeError, ValueError):
         return None
     return value if math.isfinite(value) else None
+
+
+def _execution_evidence(root: Path, preview: list[dict]) -> dict:
+    """Report the evaluated bars and actual fills independently of closed trades."""
+    evidence = {}
+    if preview:
+        evidence.update(first_bar=preview[0]["time"], last_bar=preview[-1]["time"],
+                        bar_source="artifacts/equity.csv::timestamp")
+    try:
+        path = _contained(root, root / "artifacts" / "fills.jsonl")
+        if not path.is_file() or path.stat().st_size > 2_000_000:
+            return evidence
+        sample = []
+        count = 0
+        with path.open(encoding="utf-8") as stream:
+            for line in stream:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                if not isinstance(row, dict) or not row.get("timestamp") or not row.get("action"):
+                    return evidence
+                count += 1
+                if count <= 12:
+                    sample.append([row["timestamp"], row.get("symbol"), row["action"], row.get("reason")])
+        evidence.update(fill_count=count, fill_source="artifacts/fills.jsonl",
+                        first_fills_time_symbol_action_reason=sample, more_fills=count > len(sample))
+    except (OSError, ValueError):
+        pass  # An unavailable optional ledger must never imply zero fills.
+    return evidence
 
 
 def _equity_preview(equity_path: Path) -> list[dict[str, Any]]:

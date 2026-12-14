@@ -17,15 +17,11 @@ _RETRY = timedelta(hours=CONFIG["agent_retry_hours"])
 
 
 def enabled():
-    """Return whether the API host owns automatic paper settlement."""
+    """Return explicit legacy sweep consent, separate from new account defaults."""
     from src.config.accessor import get_env_config
 
-    return get_env_config().agent_tuning.vibe_trading_paper_auto_settle
-
-
-def interval():
-    """Return the system scheduler interval in milliseconds."""
-    return str(int(_INTERVAL.total_seconds() * 1000))
+    config = get_env_config().agent_tuning
+    return "vibe_trading_paper_auto_settle" in config.model_fields_set and config.vibe_trading_paper_auto_settle
 
 
 def _diagnose(reason):
@@ -61,8 +57,7 @@ def _diagnose(reason):
         return (reply.content or "").strip()[:600], _normalize_llm_usage(reply.usage_metadata)
 
 
-def _cutoff(ledger, account, now):
-    from .calendar import READY_DELAY, session
+def _markets(ledger, account):
     from .prices import normalize
     from .settle import _symbols
 
@@ -71,6 +66,36 @@ def _cutoff(ledger, account, now):
         markets.update(normalize(c.removeprefix("local:"))[1] for c in json.loads(account["strategy_config"])["codes"])
     if not markets:
         markets.add({"USD": "us", "CNY": "cn_a", "HKD": "hk"}[account["base_currency"]])
+    return markets
+
+
+def next_close(ledger, account, after):
+    """Return the next combined close plus data delay strictly after an instant.
+
+    Args:
+        ledger: Open paper ledger.
+        account: Account row.
+        after: UTC lower bound.
+
+    Returns:
+        First eligible UTC settlement time.
+    """
+    from .calendar import READY_DELAY, session, next_session
+
+    markets = _markets(ledger, account)
+    day = after.date()
+    while True:
+        day = min(next_session(m, day).day for m in markets)
+        ready = max(s.closes for m in markets if (s := session(m, day))) + READY_DELAY
+        if ready > after:
+            return ready
+        day += timedelta(days=1)
+
+
+def _cutoff(ledger, account, now):
+    from .calendar import READY_DELAY, session
+
+    markets = _markets(ledger, account)
     # Supported exchanges close on the UTC date of their session. For mixed
     # accounts wait for the last close so NAV is never based on half a day.
     day = now.date()
@@ -187,10 +212,12 @@ def _check(ledger, account, now, prices):
     return state
 
 
-def _run(ledger, now, diagnose, prices):
+def _run(ledger, now, diagnose, prices, selected=None, ai_ids=None):
     db = ledger.connection
     accounts = db.execute(
         "SELECT a.* FROM accounts a LEFT JOIN shadow_links s ON a.id=s.account_id WHERE s.ended IS NULL"
+        + (" AND a.id IN (SELECT value FROM json_each(?))" if selected is not None else ""),
+        (json.dumps(list(selected)),) if selected is not None else (),
     ).fetchall()
     alerts = {}
     summary = dict(accounts=len(accounts), checked=0, calls=0, tokens=0, incidents=0)
@@ -202,6 +229,8 @@ def _run(ledger, now, diagnose, prices):
         if state["status"] != "incident":
             continue
         summary["incidents"] += 1
+        if not diagnose or (ai_ids is not None and account["id"] not in ai_ids):
+            continue
         if state.get("diagnosis") or (
             state.get("requested") and now < datetime.fromisoformat(state["requested"]) + _RETRY
         ):
@@ -235,12 +264,14 @@ def _run(ledger, now, diagnose, prices):
     return summary
 
 
-def run_daily(*, now=None, diagnose=_diagnose, price_factory=None):
+def run_daily(*, now=None, diagnose=None, price_factory=None, selected=None, ai_ids=None):
     """Check all active paper accounts, excluding stopped shadows.
 
     Args:
         now: Aware internal clock for deterministic replay.
         diagnose: Read-only incident specialist.
+        selected: Optional account IDs to process.
+        ai_ids: Accounts explicitly authorized for model diagnosis.
         price_factory: Optional historical price fixture.
 
     Returns:
@@ -249,6 +280,12 @@ def run_daily(*, now=None, diagnose=_diagnose, price_factory=None):
     path = get_runtime_root() / "paper" / "paper.db"
     if not path.is_file():
         return dict(accounts=0, checked=0, calls=0, tokens=0, incidents=0)
+    if selected is None:
+        # External daily invocations share the user's pause preferences too.
+        from src.scheduling.automation import snapshot
+
+        selected = [item["id"].split(":", 1)[1] for item in snapshot()["tasks"]
+                    if item["kind"] != "thesis" and item["enabled"]]
     from .calendar import utc
     from .ledger import Ledger
     from .prices import Prices
@@ -263,7 +300,7 @@ def run_daily(*, now=None, diagnose=_diagnose, price_factory=None):
                 raise
             return dict(status="busy", calls=0, tokens=0)
         with Ledger.open(path) as ledger:
-            return _run(ledger, utc(now or datetime.now(UTC)), diagnose, (price_factory or Prices)(ledger))
+            return _run(ledger, utc(now or datetime.now(UTC)), diagnose, (price_factory or Prices)(ledger), selected, ai_ids)
 
 
 if __name__ == "__main__":

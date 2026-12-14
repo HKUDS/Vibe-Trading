@@ -1,4 +1,4 @@
-"""Deterministic day-loop matching engine for ``paper_trade_step`` (Step 3 / T3).
+"""Deterministic day-loop matching engine for paper simulation (Step 3 / T3).
 
 Frozen surfaces: per-day atomicity (R1-2), AM-14 rejection order
 (:data:`rules.REJECTION_ORDER`, first match wins), VD-10 ordering (input
@@ -21,7 +21,7 @@ from __future__ import annotations
 import datetime as dt
 from dataclasses import dataclass, field, replace
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any, Callable, Collection, Mapping
+from typing import Callable, Collection, Mapping
 
 import pandas as pd
 
@@ -36,6 +36,7 @@ from .cancellation import (
 )
 from .order_lifecycle import OrderState
 from .rules import MarketRules, money, quantize_money
+from .execution import Execution, execute, price_rejection
 from .schema import (
     CANCELED_REASON_CODE, DEFAULT_FILL_MODEL, DEFAULT_ORDER_VOLUME_RATIO,
     DEFAULT_PATH_MODEL, AccountState,
@@ -329,10 +330,10 @@ class _MatchSession:
                     return (code, f"close {close:.2f} at or below down limit {down:.2f}; sell rejected")
         return None
 
-    def _fill_gate(
+    def _execution(
         self, day: DayPlan, order: Order, price: float | Decimal,
         qty: float | Decimal | None = None,
-    ) -> tuple[str, str] | None:
+    ) -> Execution | tuple[str, str] | None:
         # Slots 7-10 of the frozen AM-14 ladder.  ``price`` is the price the
         # fill would execute at: the bar reference for a market order or a
         # first-bar marketable limit, the 委托价 for a bar-low/high limit fill.
@@ -350,7 +351,7 @@ class _MatchSession:
                 return (code, f"price {price:.2f} at or above up limit {up:.2f}; buy blocked")
             if code == "limit_down":
                 return (code, f"price {price:.2f} at or below down limit {down:.2f}; sell blocked")
-        if self.rules.limit_order_violation(order.side, price, order.limit):
+        if order.limit is not None and price_rejection(order.side, money(price), money(order.limit)):
             anchor = "price" if self._five_minute else "close"
             detail = (
                 f"{anchor} {price:.2f} > limit {order.limit:.2f}"
@@ -367,32 +368,28 @@ class _MatchSession:
         # available = total − bought_today, cn_a sells only).
         total = self.positions[symbol].qty if symbol in self.positions else _ZERO
         bought = self.bought_today.get(symbol, _ZERO)
-        code = self.rules.sell_position_rejection(order.side, gate_qty, total, bought)
+        existing = self.positions.get(symbol)
+        fee = self.rules.fee(order.side, gate_qty, price)
+        result = execute(
+            order.side, money(gate_qty), money(price), fee, cash=self.cash, held=total,
+            available=total - bought if self.rules.t_plus_1 else total,
+            basis=existing.avg_cost if existing else _ZERO,
+            round_notional=True, allow_sell_deficit=self.fill_model != "volume_share",
+        )
+        code = result.rejection
         if code == "t_plus_1":
             return (code, f"sell qty {gate_qty} exceeds available position "
                     f"{total - bought} (T+1: {bought} share(s) bought today are not sellable)")
         if code == "insufficient_position":
             return (code, f"sell qty {gate_qty} exceeds position {total}")
-        # Slot 10 insufficient_cash (buy cost, or volume-share sell net proceeds).
-        code = self.rules.cash_rejection(
-            order.side,
-            gate_qty,
-            price,
-            self.cash,
-            volume_share=self.fill_model == "volume_share",
-        )
         if code == "insufficient_cash":
+            notional = quantize_money(money(gate_qty) * money(price))
             if order.side == "buy":
-                cost = self.rules.buy_cost(gate_qty, price)
-                return (code, f"buy cost {cost} exceeds cash {self.cash}")
-            proceeds = self.rules.sell_proceeds(gate_qty, price)
-            projected_cash = money(self.cash) + proceeds
-            return (
-                code,
-                f"sell projected cash {projected_cash} below zero "
-                f"(cash {self.cash} + net proceeds {proceeds})",
-            )
-        return None
+                return (code, f"buy cost {notional + fee} exceeds cash {self.cash}")
+            proceeds = notional - fee
+            return (code, f"sell projected cash {self.cash + proceeds} below zero "
+                    f"(cash {self.cash} + net proceeds {proceeds})")
+        return result
 
     def match_order(self, day: DayPlan, order: Order) -> None:
         # The AM-14 ladder: first match wins, one reason per order.
@@ -401,12 +398,13 @@ class _MatchSession:
             return
         sym_data = self.market_data.data[order.symbol]
         close = self._close_price(day.date, sym_data)
-        ref = self._reference_price(day.date, sym_data) if self._five_minute else close
-        assert ref is not None
-        if (gate := self._fill_gate(day, order, ref)) is not None:
-            self._reject(day, order, *gate)
+        assert close is not None
+        result = self._execution(day, order, close)
+        if isinstance(result, tuple):
+            self._reject(day, order, *result)
             return
-        self._fill(day.date, order, ref, order.qty)
+        assert result is not None
+        self._fill(day.date, order, close, order.qty, result)
 
     def _bar_missing(self, day: str, sym_data: data.SymbolData) -> bool:
         if self._five_minute:
@@ -424,24 +422,6 @@ class _MatchSession:
         if sym_data.frame.empty or not sym_data.has_bar(day):
             return None
         return float(sym_data.frame.loc[pd.Timestamp(day), "close"])
-
-    def _reference_price_values(self, open_: float, high: float, low: float, close: float) -> Decimal:
-        # D1: bar_median averages the two middle prices; both models quantize
-        # to the 0.01 money tick before the fill, notional or fee arithmetic.
-        if self.path_model == "bar_close":
-            raw = money(close)
-        else:
-            prices = sorted((money(open_), money(high), money(low), money(close)))
-            raw = (prices[1] + prices[2]) / Decimal(2)
-        return quantize_money(raw)
-
-    def _reference_price(self, day: str, sym_data: data.SymbolData) -> Decimal:
-        bar = sym_data.session_bars[day]
-        return self._reference_price_values(bar.open, bar.high, bar.low, bar.close)
-
-    def _reference_price_from_bar(self, bar: Any) -> Decimal:
-        return self._reference_price_values(
-            float(bar["open"]), float(bar["high"]), float(bar["low"]), float(bar["close"]))
 
     def _reject(
         self, day: DayPlan, order: Order, code: str, detail: str,
@@ -467,37 +447,15 @@ class _MatchSession:
             self.events.append(SessionEvent(
                 trade_date=day.date, symbol=order.symbol, event_type="price_limit", detail=detail))
 
-    def _fill(self, day: str, order: Order, close: float, executed_qty: float | Decimal) -> None:
-        # Decimal settlement (VD-9): 2dp notional ± 2dp fee; avg_cost is the
-        # fee-exclusive weighted average fill price, quantized 4dp HALF_UP at
-        # every mutation so internal chaining equals the RM round-trip.
-        # ``executed_qty`` is THIS fill's executed quantity, not the order's
-        # requested quantity: a partial fill books (and charges) only what
-        # actually executed, and each fill carries its own fee.
-        price_value = float(close)  # 5m hands a 2dp Decimal; the wire wants a float
-        qty_value = float(executed_qty)
-        qty = money(qty_value)
-        price = money(price_value)
-        fee = self.rules.fee(order.side, qty_value, price_value)
-        notional = quantize_money(qty * price)
+    def _fill(self, day: str, order: Order, price: float, executed_qty: float | Decimal, result: Execution) -> None:
+        self.cash = result.cash
+        self.positions[order.symbol] = _LedgerPosition(result.quantity, result.basis)
         if order.side == "buy":
-            self.cash -= notional + fee
-            existing = self.positions.get(order.symbol)
-            if existing is None or existing.qty == _ZERO:
-                basis = price
-            else:
-                basis = (existing.qty * existing.avg_cost + qty * price) / (existing.qty + qty)
-            self.positions[order.symbol] = _LedgerPosition(
-                qty if existing is None or existing.qty == _ZERO else existing.qty + qty,
-                basis.quantize(_Q4, rounding=ROUND_HALF_UP))
-            self.bought_today[order.symbol] = self.bought_today.get(order.symbol, _ZERO) + qty
-        else:
-            self.cash += notional - fee
-            self.positions[order.symbol].qty -= qty
-        # VD-15/B2 dual mode at the fill boundary: plain Orders → ""; StrategyOrders → ≤200 chars.
-        self.fills.append(Fill(trade_date=day, symbol=order.symbol, side=order.side,
-                               qty=qty_value, price=price_value, fee=float(fee),
-                               reason=wire.strategy_fill_reason(getattr(order, "reason", None))))
+            self.bought_today[order.symbol] = self.bought_today.get(order.symbol, _ZERO) + money(executed_qty)
+        self.fills.append(Fill(
+            trade_date=day, symbol=order.symbol, side=order.side, qty=float(executed_qty),
+            price=float(price), fee=float(result.fee), reason=wire.strategy_fill_reason(getattr(order, "reason", None)),
+        ))
 
     def _band(self, symbol: str, day: str, sym_data: data.SymbolData) -> tuple[float | None, float | None]:
         # VD-11: CH table first (injected client), heuristic board-ratio

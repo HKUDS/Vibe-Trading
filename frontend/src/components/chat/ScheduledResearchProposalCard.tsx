@@ -23,6 +23,8 @@ export const ScheduledResearchProposalCard = memo(function ScheduledResearchProp
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const job = proposal.job;
+  const operation = proposal.operation;
+  const control = operation === "pause" || operation === "resume" || operation === "check" ? i18n.t(`automation.${operation}`) : "";
   const isCreate = proposal.operation === "create";
 
   async function decide(commit: boolean) {
@@ -64,7 +66,7 @@ export const ScheduledResearchProposalCard = memo(function ScheduledResearchProp
         </div>
         <div className="min-w-0 flex-1">
           <p className="text-xs font-semibold uppercase tracking-wide text-orange-500">
-            {i18n.t(
+            {control || i18n.t(
               isCreate ? "scheduled.proposalCreateTitle" : "scheduled.proposalCancelTitle",
             )}
           </p>
@@ -128,7 +130,7 @@ export const ScheduledResearchProposalCard = memo(function ScheduledResearchProp
           className="inline-flex items-center rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground transition hover:opacity-90 disabled:opacity-50"
         >
           <Check className="mr-1 h-4 w-4" />{" "}
-          {i18n.t(
+          {control || i18n.t(
             isCreate
               ? "scheduled.proposalConfirmCreate"
               : "scheduled.proposalConfirmCancel",

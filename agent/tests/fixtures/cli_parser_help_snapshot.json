@@ -417,6 +417,9 @@
    },
    {
     "choices": [
+     "duplex",
+     "inbox",
+     "automation",
      "sessions",
      "run",
      "serve",
@@ -1260,6 +1263,81 @@
    }
   ],
   "help": "Show alpha metadata and source code"
+ },
+ "/automation": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": [
+     "status",
+     "worker",
+     "check",
+     "pause",
+     "resume",
+     "ai_on",
+     "ai_off"
+    ],
+    "const": "None",
+    "default": "None",
+    "dest": "operation",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "key",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": "?",
+    "option_strings": [],
+    "required": null,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "operation",
+     "key"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Inspect and control local tracking"
  },
  "/channels": {
   "arguments": [
@@ -4289,7 +4367,14 @@
      "import",
      "migrate",
      "list",
-     "compose"
+     "compose",
+     "presets",
+     "runs",
+     "run",
+     "inspect",
+     "show",
+     "cancel",
+     "retry"
     ],
     "const": "None",
     "default": "None",
@@ -4322,7 +4407,60 @@
     "title": "options"
    }
   ],
-  "help": "Manage Desk definitions"
+  "help": "Run Desk research and manage definitions"
+ },
+ "/desk/cancel": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "run_id",
+    "help": "Research run ID",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "run_id"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Cancel a research run"
  },
  "/desk/compose": {
   "arguments": [
@@ -4446,6 +4584,59 @@
   ],
   "help": "Import one Swarm YAML preset"
  },
+ "/desk/inspect": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "preset",
+    "help": "Preset name or definition ID",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "preset"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Show Desk inputs and roles"
+ },
  "/desk/list": {
   "arguments": [
    {
@@ -4521,6 +4712,271 @@
    }
   ],
   "help": "Migrate all user Swarm presets"
+ },
+ "/desk/presets": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Describe available Desk presets"
+ },
+ "/desk/retry": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "run_id",
+    "help": "Research run ID",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "True",
+    "default": "False",
+    "dest": "resume",
+    "help": "Reuse verified checkpoints",
+    "kind": "_StoreTrueAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "--resume"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "run_id"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "resume"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Retry a Desk run"
+ },
+ "/desk/run": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "preset",
+    "help": "Preset name or definition ID",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "variables",
+    "help": "JSON object of definition inputs",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": "?",
+    "option_strings": [],
+    "required": null,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "preset",
+     "variables"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Run a Desk definition and print the report"
+ },
+ "/desk/runs": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "List research runs"
+ },
+ "/desk/show": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "run_id",
+    "help": "Research run ID",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "run_id"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Show a research run"
  },
  "/dev": {
   "arguments": [
@@ -4607,6 +5063,140 @@
    }
   ],
   "help": "Start backend + frontend dev servers in one process"
+ },
+ "/duplex": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "session",
+    "help": "Resume a local session by ID",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--session"
+    ],
+    "required": false,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "session"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Chat while research tools run in the background"
+ },
+ "/inbox": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": [
+     "status",
+     "worker",
+     "stop",
+     "submit",
+     "subscribe",
+     "event",
+     "steer",
+     "approve",
+     "cancel",
+     "retry",
+     "pause",
+     "resume"
+    ],
+    "const": "None",
+    "default": "None",
+    "dest": "operation",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "payload",
+    "help": "Task/rule ID or a JSON object for submit, subscribe or event",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": "?",
+    "option_strings": [],
+    "required": null,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "operation",
+     "payload"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Manage research tasks, event subscriptions and an independent worker"
  },
  "/init": {
   "arguments": [
@@ -5144,7 +5734,9 @@
      "switch",
      "stop",
      "compare",
-     "step"
+     "step",
+     "simulate",
+     "reconcile"
     ],
     "const": "None",
     "default": "None",
@@ -5658,8 +6250,56 @@
     "option_strings": [
      "--cash"
     ],
-    "required": true,
+    "required": false,
     "type": null
+   },
+   {
+    "choices": [
+     "1D",
+     "5m"
+    ],
+    "const": "None",
+    "default": "None",
+    "dest": "interval",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--interval"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "positions",
+    "help": "JSON array of opening positions",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--positions"
+    ],
+    "required": false,
+    "type": "loads"
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "snapshot",
+    "help": "JSON object containing cash and positions",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--snapshot"
+    ],
+    "required": false,
+    "type": "loads"
    },
    {
     "choices": null,
@@ -5690,6 +6330,21 @@
     ],
     "required": false,
     "type": null
+   },
+   {
+    "choices": null,
+    "const": "False",
+    "default": "True",
+    "dest": "automatic",
+    "help": "Disable automatic settlement",
+    "kind": "_StoreFalseAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "--manual"
+    ],
+    "required": false,
+    "type": null
    }
   ],
   "description": null,
@@ -5708,8 +6363,12 @@
      "label",
      "base_currency",
      "cash",
+     "interval",
+     "positions",
+     "snapshot",
      "strategy_ref",
-     "request_id"
+     "request_id",
+     "automatic"
     ],
     "title": "options"
    }
@@ -6522,6 +7181,59 @@
   ],
   "help": null
  },
+ "/paper/reconcile": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "payload",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "payload"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Audit an initial account_state and simulation result"
+ },
  "/paper/review": {
   "arguments": [
    {
@@ -6697,6 +7409,59 @@
    }
   ],
   "help": null
+ },
+ "/paper/simulate": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "payload",
+    "help": null,
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "payload"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Match a snapshot without saving it"
  },
  "/paper/step": {
   "arguments": [

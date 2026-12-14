@@ -75,7 +75,15 @@ __all__ = ["VOLUME_CAP_REASON", "match_orders_5m"]
 VOLUME_CAP_REASON = "canceled_after_volume_cap"
 
 
-def _limit_fill_price(order: Order, ref: Decimal, bar: Any, *, first_bar: bool) -> Decimal | None:
+def bar_price(open_, high, low, close, model="bar_median") -> Decimal:
+    """Price an observed bar at its close or the mean of its two middle prices."""
+    if model == "bar_close":
+        return quantize_money(money(close))
+    prices = sorted(map(money, (open_, high, low, close)))
+    return quantize_money((prices[1] + prices[2]) / Decimal(2))
+
+
+def limit_fill_price(order: Order, ref: Decimal, bar: Any, *, first_bar: bool) -> Decimal | None:
     """The 委托价 execution for a resting limit, or ``None`` while it rests.
 
     JoinQuant's bar matching triggers on the bar's traded range: a buy needs
@@ -95,6 +103,40 @@ def _limit_fill_price(order: Order, ref: Decimal, bar: Any, *, first_bar: bool) 
     if first_bar and ref > limit:
         return ref
     return limit if high > limit else None
+
+
+def match_bars(timeline, orders, eligible, *, path_model="bar_median", before_bar=None):
+    """Walk live bars chronologically, pricing eligible orders in submission order.
+
+    Args:
+        timeline: Timestamp to symbol to OHLCV bar.
+        orders: Ordered mapping of order IDs to requests.
+        eligible: Check remaining quantity, submission time and cancellation.
+        path_model: Intrabar reference price convention.
+        before_bar: Apply scheduled cancellations, including on empty timestamps.
+
+    Yields:
+        Timestamp, order ID, source bar and matched price. A resting limit
+        yields None for its price. The caller applies its liquidity policy
+        and commits or rejects the fill before the next order is considered.
+    """
+    seen = set()
+    for timestamp, bars in sorted(timeline.items()):
+        if before_bar is not None:
+            before_bar(timestamp)
+        live = {}
+        for symbol, bar in bars.items():
+            if float(bar["volume"]) > 0:
+                values = (float(bar[k]) for k in ("open", "high", "low", "close"))
+                live[symbol] = bar, bar_price(*values, model=path_model)
+        for oid, order in orders.items():
+            if order.symbol not in live or not eligible(oid, timestamp):
+                continue
+            bar, price = live[order.symbol]
+            if order.limit is not None:
+                price = limit_fill_price(order, price, bar, first_bar=oid not in seen)
+            seen.add(oid)
+            yield timestamp, oid, bar, price
 
 
 def _residual(state: OrderState) -> Decimal:
@@ -237,104 +279,88 @@ def match_orders_5m(
     for request in session.cancel_schedule or ():
         timeline.setdefault(request.timestamp, {})
         cancel_by_time.setdefault(request.timestamp, []).append(request)
-    seen_live: set[str] = set()
-    for timestamp in sorted(timeline):
+    def cancel_at(timestamp):
         for request in cancel_by_time.get(timestamp, ()):
             session.cancel_results.append(apply_cancel(book, request))
-        matching_bars: dict[str, tuple[Any, Decimal, bool]] = {}
-        for symbol, bar in timeline[timestamp].items():
-            if float(bar["volume"]) <= 0:
-                # A zero-volume bar is not a matching opportunity, so it can
-                # neither fill nor consume the first-bar marketable branch.
-                continue
-            ref = session._reference_price_from_bar(bar)
-            matching_bars[symbol] = (bar, ref, symbol not in seen_live)
-            seen_live.add(symbol)
-        # Same-timestamp orders consume cash in caller submission order,
-        # matching the existing ordering within a single symbol.
-        for order_id in active:
-            state = book.get(order_id)
-            if state is None or state.status not in _ACTIVE_STATUSES:
-                continue
-            order = by_id[order_id]
-            if order.symbol not in matching_bars:
-                continue
-            bar, ref, first_bar = matching_bars[order.symbol]
-            if order.limit is None:
-                price = ref
-            else:
-                # Trigger/price split: the bar range decides whether a
-                # resting limit fills, and it fills at the 委托价; only the
-                # first continuous bar can fill at a strictly better
-                # reference. A limit that never triggers rests untouched.
-                price = _limit_fill_price(order, ref, bar, first_bar=first_bar)
-                if price is None:
+
+    def eligible(order_id, _timestamp):
+        state = book.get(order_id)
+        return state is not None and state.status in _ACTIVE_STATUSES
+
+    for _, order_id, bar, price in match_bars(
+        timeline, {oid: by_id[oid] for oid in active}, eligible,
+        path_model=session.path_model, before_bar=cancel_at,
+    ):
+        if price is None:
+            continue
+        state = book.get(order_id)
+        order = by_id[order_id]
+        if volume_share:
+            cap = (
+                market_caps[order_id]
+                if order.limit is None
+                else volume_policy.limit_bar_cap(
+                    float(bar["volume"]), ratio, lots[order.symbol]))
+            if cap <= 0:
+                if order.limit is not None:
+                    # Too thin for one whole lot: wait for a thicker bar.
+                    # (book.fill fails closed on a non-positive cap.)
                     continue
-            if volume_share:
-                cap = (
-                    market_caps[order_id]
-                    if order.limit is None
-                    else volume_policy.limit_bar_cap(
-                        float(bar["volume"]), ratio, lots[order.symbol]))
-                if cap <= 0:
-                    if order.limit is not None:
-                        # Too thin for one whole lot: wait for a thicker bar.
-                        # (book.fill fails closed on a non-positive cap.)
-                        continue
-                    executable = 0
-                else:
-                    executable = volume_policy.executable_qty(_residual(state), cap)
-                    if executable <= 0:
-                        continue
-                gate = session._fill_gate(day, order, price, executable)
-            else:
                 executable = 0
-                gate = session._fill_gate(day, order, price)
-            if gate is not None:
-                code, detail = gate
-                if code in {"limit_up", "limit_down"}:
-                    if order.limit is None:
-                        # No later bar may revive a canceled market order.
-                        # Pending-cancel is excluded from matching and is
-                        # settled to canceled exactly once at day end.
-                        book.request_cancel(order_id)
-                        price_limit_cancels[order_id] = gate
-                        session.events.append(SessionEvent(
-                            trade_date=day.date, symbol=order.symbol,
-                            event_type="price_limit", detail=detail))
-                    # A blocked limit order remains open until another
-                    # bar can match it, or it expires at session end.
-                    continue
-                book.reject(order_id, code)
-                _reject_order(
-                    session,
-                    day,
-                    order,
-                    order_id,
-                    code,
-                    detail,
-                    cancel_qty=(
-                        float(_residual(state)) if state.filled_qty > 0 else None
-                    ),
-                )
-                continue
-            if volume_share and order.limit is None and cap <= 0:
-                # Band/limit checks have passed; cancel at this first live bar
-                # without booking a zero-quantity fill.
-                _cancel_volume_residual(session, day, book, order_id, order)
-                continue
-            if volume_share:
-                fill = book.fill(
-                    order_id, money(executable), price, volume_cap=money(cap))
             else:
-                fill = book.fill(order_id, money(order.qty), price)
-            session._fill(day.date, order, float(price), fill.qty)
-            if session.cancel_schedule is not None:
-                session.fills[-1] = replace(session.fills[-1], order_id=order_id)
-            if volume_share and order.limit is None and _residual(state) > 0:
-                # The session-volume basis is fixed for the day, so a market
-                # order's residual can never be matched later.
-                _cancel_volume_residual(session, day, book, order_id, order)
+                executable = volume_policy.executable_qty(_residual(state), cap)
+                if executable <= 0:
+                    continue
+            result = session._execution(day, order, price, executable)
+        else:
+            executable = 0
+            result = session._execution(day, order, price)
+        if isinstance(result, tuple):
+            code, detail = result
+            if code in {"limit_up", "limit_down"}:
+                if order.limit is None:
+                    # No later bar may revive a canceled market order.
+                    # Pending-cancel is excluded from matching and is
+                    # settled to canceled exactly once at day end.
+                    book.request_cancel(order_id)
+                    price_limit_cancels[order_id] = result
+                    session.events.append(SessionEvent(
+                        trade_date=day.date, symbol=order.symbol,
+                        event_type="price_limit", detail=detail))
+                # A blocked limit order remains open until another
+                # bar can match it, or it expires at session end.
+                continue
+            book.reject(order_id, code)
+            _reject_order(
+                session,
+                day,
+                order,
+                order_id,
+                code,
+                detail,
+                cancel_qty=(
+                    float(_residual(state)) if state.filled_qty > 0 else None
+                ),
+            )
+            continue
+        if volume_share and order.limit is None and cap <= 0:
+            # Band/limit checks have passed; cancel at this first live bar
+            # without booking a zero-quantity fill.
+            _cancel_volume_residual(session, day, book, order_id, order)
+            continue
+        if volume_share:
+            fill = book.fill(
+                order_id, money(executable), price, volume_cap=money(cap))
+        else:
+            fill = book.fill(order_id, money(order.qty), price)
+        assert result is not None
+        session._fill(day.date, order, float(price), fill.qty, result)
+        if session.cancel_schedule is not None:
+            session.fills[-1] = replace(session.fills[-1], order_id=order_id)
+        if volume_share and order.limit is None and _residual(state) > 0:
+            # The session-volume basis is fixed for the day, so a market
+            # order's residual can never be matched later.
+            _cancel_volume_residual(session, day, book, order_id, order)
 
     _cancel_unfilled(session, day, book, by_id, price_limit_cancels)
     return tuple(book.orders.values())

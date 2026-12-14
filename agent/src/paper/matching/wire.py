@@ -1,4 +1,4 @@
-"""pt-v1.1 wire serialization for ``paper_trade_step`` (Step 5 / T5).
+"""pt-v1.1 wire serialization for paper simulation (Step 5 / T5).
 
 The schema-closure surface the Step 6 tool calls: assembles the frozen
 :class:`~.schema.PaperTradeStepResult` / :class:`~.schema.ErrorEnvelope`

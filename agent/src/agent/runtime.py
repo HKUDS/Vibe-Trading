@@ -273,7 +273,10 @@ class AgentRuntime:
                     summary=outcome.get("content"), error=outcome.get("reason"),
                 )
             reset_llm_session_id(token)
-            if result is None or result.get("status") not in {"success", "waiting_user"}:
+            # A notification-only turn owns no tools. A failed summary must
+            # leave independent tasks intact. Explicit cancel still stops them.
+            wake = getattr(self._conversation.thread, "background_wake", False) is True
+            if not wake and (result is None or result.get("status") not in {"success", "waiting_user"}):
                 self._background_manager.cancel_all()
 
     def _run_bound(self, user_message: str, history: Optional[list[ModelMessage]] = None, session_id: str = "") -> Dict[str, Any]:
@@ -429,7 +432,12 @@ class AgentRuntime:
                 f"{goal_context}\n\n"
                 f"<user-message>\n{user_message}\n</user-message>"
             )
-        if self._system_prompt is None:
+        if getattr(trace, "background_wake", False) is True:
+            # A wake reports evidence only. Never replay tool definitions, past
+            # tool results or assistant reasoning into this single model call.
+            messages = context.build_background_messages(user_message, trace.user_history, trace.lookup_results)
+            recorded_user = messages[-1]
+        elif self._system_prompt is None:
             messages = context.build_messages(llm_user_message, history)
             recorded_user = messages[-1]
         else:

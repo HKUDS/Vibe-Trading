@@ -1,3 +1,5 @@
+import { PaperSnapshot } from "./PaperSnapshot";
+import { AutomationPanel } from "./AutomationPanel";
 import { PersonalStrategy, Curve } from "./PersonalStrategy";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -33,6 +35,7 @@ const percent = (n: number | null) =>
 export function PaperTrading() {
   const { t } = useTranslation();
   const [query] = useSearchParams();
+  const [automatic, setAutomatic] = useState(true);
   const [personal, setPersonal] = useState(query.has("personal"));
   const [accounts, setAccounts] = useState<PaperSummary[]>([]);
   const [hidden, showHidden] = useState(false);
@@ -107,7 +110,9 @@ export function PaperTrading() {
             {t("paper.description")}
           </p>
         </div>
-        <Link className={primary} to="/" state={{ paperDraft: draft }}>
+        <div className="flex flex-wrap items-center gap-3">
+        {!snapshot && <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={automatic} onChange={e=>setAutomatic(e.target.checked)}/>{t("paper.daily")}</label>}
+        <Link className={primary} to="/" state={{ paperDraft: snapshot || automatic ? draft : draft+" · automatic=false" }}>
           {run
             ? t("paper.fromRun")
             : snapshot && source
@@ -115,7 +120,9 @@ export function PaperTrading() {
               : t("paper.newAccount")}{" "}
           · {t("paper.askAgent")} →
         </Link>
+        </div>
       </header>
+      {!accounts.length && <p className="text-xs text-muted-foreground">{t("automation.host")}</p>}
       <div className="flex gap-2">
         <button
           className={!personal ? primary : button}
@@ -139,6 +146,7 @@ export function PaperTrading() {
         <PersonalStrategy />
       ) : (
         <>
+          <PaperSnapshot onCreated={(id) => { select(id); setRefresh((n) => n + 1); }} />
           {accounts.filter((a) => a.shadow).length >= 2 && (
             <CombinedShadows accounts={accounts.filter((a) => a.shadow)} />
           )}
@@ -157,7 +165,7 @@ export function PaperTrading() {
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.shadow ? t("paper.shadow") + " · " : ""}
-                    {a.label} · {a.base_currency}
+                    {a.label} · {a.base_currency}{a.interval === "5m" ? " · 5m" : ""}
                   </option>
                 ))}
               </select>
@@ -204,31 +212,9 @@ export function PaperTrading() {
                   )}
                 </div>
               </div>
-              {account.daily && !account.comparison?.stopped && (
-                <section
-                  role="status"
-                  className="space-y-1 rounded-lg bg-muted/50 px-4 py-3"
-                >
-                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                    <strong>
-                      {t("paper.daily")} ·{" "}
-                      {t(`paper.daily_${account.daily.status}`)}
-                    </strong>
-                    {account.daily.last_success && (
-                      <span>
-                        {t("paper.settledThrough")} {account.daily.last_success}
-                      </span>
-                    )}
-                    <span className="text-xs text-muted-foreground">
-                      {t("paper.checked")}{" "}
-                      {new Date(account.daily.checked).toLocaleString()}
-                    </span>
-                  </div>
-                  {account.daily.reason && (
-                    <code className="break-all text-xs">
-                      {account.daily.reason}
-                    </code>
-                  )}
+              {!account.comparison?.stopped && <AutomationPanel key={account.id} account={account.id} updated={()=>setRefresh(n=>n+1)} />}
+              {(account.daily?.diagnosis || account.daily?.agent_error) && !account.comparison?.stopped && (
+                <section role="status" className="rounded-lg bg-muted/50 px-4 py-3">
                   {account.daily.diagnosis && <p>{account.daily.diagnosis}</p>}
                   {account.daily.agent_error && (
                     <p>{t("paper.diagnosisUnavailable")}</p>
@@ -342,7 +328,7 @@ export function PaperTrading() {
                   <tbody>
                     {account.fills.map((f) => (
                       <tr key={f.id}>
-                        <td>{f.session_date}</td>
+                        <td>{account.interval === "5m" && f.fill_instant ? new Date(f.fill_instant).toLocaleString() : f.session_date}</td>
                         <td>{f.symbol}</td>
                         <td>
                           {t(f.side === "buy" ? "paper.buy" : "paper.sell")}
@@ -431,7 +417,7 @@ function CombinedShadows({ accounts }: { accounts: PaperSummary[] }) {
                 )
               }
             />{" "}
-            {a.label} · {a.base_currency}
+            {a.label} · {a.base_currency}{a.interval === "5m" ? " · 5m" : ""}
           </label>
         ))}
         <select

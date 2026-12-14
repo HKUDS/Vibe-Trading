@@ -1,12 +1,15 @@
 """Mandatory policy and hook ordering for a bound tool invocation."""
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
+from contextvars import ContextVar
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Dict
 
+from src.agent.tools import durable_context
 from src.agent.tuning import _heartbeat_interval_s, _tool_timeout_seconds
 from src.kernel.progress import HeartbeatTimer, _set_emitter
 from src.kernel.tool_runner import wait_for_tool
@@ -15,6 +18,11 @@ from src.product.resources.hooks import HookManager
 from src.tools.redaction import redact_payload, redact_tool_result
 from src.memory.store import turn_inputs
 from src.tools.workspace_writes import workspace_call_id
+
+
+# A tool must explicitly support detachment. Never infer it from a remote schema.
+desk_parent = ContextVar("desk_parent", default=None)
+invocation_stop = ContextVar("invocation_stop", default=None)
 
 
 @dataclass(frozen=True)
@@ -212,14 +220,68 @@ class ToolInvocation:
             return HeartbeatTimer(tool_name=tool_name, interval=self.heartbeat_interval(), emit=emit)
 
         limit = _tool_timeout_seconds()
+        handoff = None
+        stop = threading.Event()
+        bg = getattr(self.env.registry, "background", None)
+        if not order_tool and getattr(bg, "duplex", None) is True and self.stop_on_unknown is None:
+            candidate = self.env.registry.get(tool_name)
+            if getattr(type(candidate), "background_safe", False) is True and (
+                readonly or tool_name in {"backtest", "spawn_agent"}
+            ):
+                from src.config.accessor import get_env_config
+                tuning = get_env_config().agent_tuning
+                delay = tuning.vibe_trading_background_after_seconds
+                identity = self.replay._identical_call_key(tool_name, effective_args)
+                fingerprint = hashlib.sha256(json.dumps(identity).encode()).hexdigest() if identity else None
+                if fingerprint and delay > 0:
+                    existing = bg.running_receipt(fingerprint)
+                    if existing:
+                        return existing, 0
+
+                def transfer(results, deadline, elapsed):
+                    if elapsed < delay * 1000 and not bg.steering.is_set():
+                        return None
+
+                    def finish(output, status):
+                        if tool_name == "backtest" and status == "ok":
+                            from src.product.tool_results import _archive_backtest_result
+                            _archive_backtest_result(output, self.env.memory.run_dir, source_call_id=call_id,
+                                                     roots=self.env.registry.policy.file_roots)
+                        if prepared.post_result:
+                            prepared.post_result(output, status)
+
+                    from src.product.result_artifacts import deliver_tool_result
+
+                    def deliver(value):
+                        return deliver_tool_result(value, self.env.memory.run_dir, self.env.registry, tool_name=tool_name)
+
+                    return bg.adopt(tool_name, results, deadline, elapsed, finish,
+                                    tuning.vibe_trading_background_limit, stop, fingerprint, deliver)
+
+                if delay > 0:
+                    handoff = transfer
+
         def invoke():
             if self.stop_on_unknown is not None and self.cancelled():
                 return json.dumps({"status": "error", "error_code": "tool_cancelled", "skipped": True})
+            if getattr(bg, "duplex", None) is True and bg.steering.is_set():
+                return json.dumps({"status": "error", "error_code": "instructions_changed", "skipped": True})
+            parent = desk_parent.set(bg if tool_name in {"run_desk", "run_swarm"} and
+                                     getattr(bg, "duplex", None) is True else None)
+            durable_token = durable_context.set(
+                (tool_name, bg.scope, stop, limit)
+                if not order_tool and self.stop_on_unknown is None and getattr(bg, "duplex", None) is True
+                and (readonly or tool_name == "backtest" or tool_name.startswith("mcp_")) else None
+            )
+            signal_token = invocation_stop.set(stop)
             token = workspace_call_id.set(call_id)
             inputs_token = turn_inputs.set(inputs_before)
             try:
                 return self.env.registry.execute(tool_name, effective_args)
             finally:
+                durable_context.reset(durable_token)
+                desk_parent.reset(parent)
+                invocation_stop.reset(signal_token)
                 turn_inputs.reset(inputs_token)
                 workspace_call_id.reset(token)
 
@@ -228,7 +290,7 @@ class ToolInvocation:
             readonly=readonly, detachable=not order_tool,
             timeout=limit if not order_tool and limit > 0 else None,
             cancelled=self.cancelled, progress=self.progress,
-            heartbeat=heartbeat, set_emitter=_set_emitter, post_result=prepared.post_result,
+            handoff=handoff, heartbeat=heartbeat, set_emitter=_set_emitter, post_result=prepared.post_result,
         )
 
         if self.stop_on_unknown is not None or key is not None:
@@ -236,7 +298,7 @@ class ToolInvocation:
             if payload.get("outcome") == "unknown":
                 if self.stop_on_unknown is not None:
                     self.stop_on_unknown()
-            elif key is not None and _is_tool_success(result):
+            elif key is not None and not payload.get("background") and _is_tool_success(result):
                 cache[key] = redact_tool_result(result)
         # Same rule as the run's replay cache: a successful mutation may have
         # changed what any cached read would now return.

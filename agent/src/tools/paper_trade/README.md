@@ -1,4 +1,4 @@
-# Daily paper trading
+# Paper trading
 
 Ask the agent to start a local simulation with cash, optional positions and a chosen daily run. The Paper trading page shows accounts, holdings, fills, NAV and comparisons. Links prepare editable agent requests without submitting them. Reviewing a strategy alone never authorizes opening an account.
 
@@ -6,14 +6,15 @@ For a new journal omit `source_id`. The agent can use `include_review=true` on i
 
 Review the execution assumptions. Paper uses raw prices and whole shares. Backtests can include slippage and fractional US shares. Daily strategies receive prior bars and target the next eligible open.
 
-Automatic settlement is optional. Run one of these against the same runtime root as the account creator.
+New accounts and forward shadows use automatic settlement by default. For a one-off simulation use `paper create --manual` or `automatic=false` on create. Existing accounts without tracking consent stay paused unless their operator explicitly enabled the legacy sweep. Check the actual task in Automations.
 
-- On a running API host set `VIBE_TRADING_ENABLE_SCHEDULER=1` and `VIBE_TRADING_PAPER_AUTO_SETTLE=1`. This also enables the host's other scheduled jobs.
-- For independent execution schedule `vibe-trading paper daily` or `python -m src.paper.daily` from the agent directory every 15 minutes. No API process is required.
+- Run the API or `vibe-trading automation worker` against the same local runtime root. No external cron is needed. The standalone worker handles tracking and thesis reviews only.
+- Explicit `VIBE_TRADING_ENABLE_SCHEDULER=0` disables automatic work on that host. `VIBE_TRADING_PAPER_AUTO_SETTLE=0` disables its Paper and Shadow execution. An external invocation of `paper daily` remains a one-shot manual sweep that respects pauses.
+- Use `vibe-trading automation status paper:<id>` and `pause`, `resume`, or `check` with the same key. A manual check does not change the recurring preference.
 
 The worker waits until 30 minutes after the last applicable market close, skips completed dates and stopped shadows, and catches up in batches on restart. Hidden accounts continue to settle. Read the last check in the dashboard or the `daily` field of `paper_account` show. It records the last settlement check, not a heartbeat. Manual settlement remains available.
 
-Routine work uses no model. Three consecutive transient failures, a journal lag of three valued sessions, or an integrity incident trigger read-only diagnosis. The configured model receives a reason code and fixed context only. Calls are grouped by reason per sweep. An unresolved issue with a diagnosis is not sent again. Failed diagnostics retry after 24 hours. Count usage once per row in `daily_diagnostics` as affected accounts share the same call. Missing usage stays unknown. File comparisons still require complete updated exports from the same source.
+Routine work uses no model. AI diagnosis is a separate per-account opt-in and may cost money. When enabled, three consecutive transient failures, a journal lag of three valued sessions, or an integrity incident trigger read-only diagnosis. The configured model receives a reason code and fixed context only. Calls are grouped by reason per sweep. An unresolved issue with a diagnosis is not sent again. Failed diagnostics retry after 24 hours. Count usage once per row in `daily_diagnostics` as affected accounts share the same call. Missing usage stays unknown. File comparisons still require complete updated exports from the same source.
 
 No broker receives orders. The database lives under `<runtime_root>/paper/paper.db`. Existing paper accounts are copied from the old database on first write. Their historical NAV stays separate from forward performance.
 
@@ -46,9 +47,33 @@ create, order, attach and detach. A conflicting payload returns HTTP 409 on
 account creation. The server supplies the time. The old advance endpoint has
 been retired. Read the account before retrying an interrupted settlement.
 
-The pure `paper_trade_step` agent/MCP tool and `vibe-trading paper step payload.json`
-remain stateless and accept historical dates for reproducible research. Their
-orders mode requires a single date. Saved accounts enforce forward-only dates.
+## External snapshots and replay
+
+Use `paper_trade` in Agent or MCP, or send the same action to `POST /api/paper-accounts`. MCP takes the action separately and the remaining fields in `params`. Creation always opens a new ledger. Reuse the same request ID only to retry that creation. Opening holdings are settled whole shares in the chosen currency. Omit `snapshot` when using separate `cash` and `positions` fields.
+
+```json
+{"action":"create","label":"Mainland","base_currency":"CNY","interval":"5m","request_id":"mainland-example","snapshot":{"cash":50000,"positions":[{"symbol":"600519.SH","qty":100,"avg_cost":1200}]}}
+```
+
+```sh
+vibe-trading paper create --label Mainland --base-currency CNY --interval 5m --snapshot '{"cash":50000,"positions":[]}'
+vibe-trading paper simulate replay.json
+vibe-trading paper reconcile audit.json
+```
+
+For a one-off simulation, put the following object in `replay.json` or pass it as `simulation` with `action="simulate"`. The optional account ID is a caller label. This action does not create, read or replace saved accounts.
+
+```json
+{"market":"cn_a","interval":"5m","account_state":{"cash":50000,"positions":[]},"from_date":"2026-10-20","to_date":"2026-10-20","orders":[{"symbol":"600000.SH","side":"buy","qty":100}]}
+```
+
+For `action="reconcile"`, supply `account_state` and `result` (the complete matching receipt). The CLI reads both fields from `audit.json`. An archived matching receipt can also be checked.
+
+Both saved accounts and one-off simulations use the same price checks, fee arithmetic, cash and position checks, and cost basis calculation. A saved account applies dated fees and tracks sellable lots. A one-off simulation uses the fee model in the request. Under `volume_share`, each snapshot limit order has its own bar cap. Saved accounts share the available bar volume across orders in submission order.
+
+## Saved five-minute accounts
+
+The default interval is `1D`. Choose `5m` at creation for a CNY account trading ordinary Shanghai or Shenzhen stocks. Tushare minute access is required. Only one active order symbol or one bound strategy symbol is supported. Strategies still produce daily instructions. After the close and data readiness delay, the ledger replays five-minute bars in sequence and records each fill with its time and fee. A manual order cannot use a bar that began before submission. Cancellation prevents subsequent fills. The bar volume is shared across outstanding orders. Unfilled quantities expire at the end of the session. NAV is daily. Missing minute data leaves settlement pending without a daily fallback.
 
 ## Strategy contract
 
@@ -68,11 +93,11 @@ class SignalEngine:
         return []
 ```
 
-History contains **only dates strictly before execution**. Orders fill at that
-day's close. The strategy receives the private ledger after previous days'
-fills. The spawned child receives no current/future bars and retains its instance
-across dates in one call. Source validation and process timeouts apply. Any
-strategy failure discards the whole call, including earlier uncommitted results.
+History contains **only dates strictly before execution**. For a one-off daily simulation, orders fill at the close. Its isolated process keeps the strategy instance across dates in that call and passes the updated ledger to each invocation. A strategy failure discards the whole simulation.
+
+Saved accounts start an isolated invocation for each decision. Bind an order strategy with a declared `UNIVERSE` or a daily backtest with `SignalEngine.generate(frames)` returning one dated series per symbol. The shared executor validates the output before the account applies its sizing and execution rules. Both paths enforce source validation and timeouts.
+
+Existing callers can still use `paper_trade_step`, `paper_trade_reconcile` and `vibe-trading paper step`. These use the same matching and reconciliation code as `simulate` and `reconcile`.
 
 ## Five-minute cn_a steps
 
@@ -219,7 +244,7 @@ IDs are opaque, valid-Unicode strings of 1 to 128 characters; unpaired surrogate
 
 **Timing is a discrete model convention:** cancellation runs before matching at the same bar-end label. A 09:40 request prevents the model's 09:40 match; it does not establish that a real venue could cancel a fill already executed during the 09:35 to 09:40 interval. No intrabar queue, latency or exchange acknowledgement is simulated. The existing `request_cancel` state stops further matching as `pending_cancel`; `settle_day` confirms it as `canceled` at session end. Already executed shares and their fees remain booked. Repeated pending requests are idempotent. A request against `held`, `rejected` or already `canceled` returns a rejected cancel receipt without reversing the ledger or relabeling an existing price-limit or volume-cap cancel.
 
-A v1.4 result always includes the existing seven-field `order_states` plus `cancel_results`. Each cancel receipt has `order_id`, `at`, `status`, `filled`, `remaining` and `reason`, describing the state at request time; final states are reported separately after settlement. `fills`, `rejected_orders` and `canceled_orders` also carry `order_id` so equal-symbol orders remain distinguishable. Caller-canceled residuals use the v1.4-only `canceled_by_caller` token. No frozen rejection or session-event vocabulary changes, and earlier result versions do not gain these keys. The new contract is packaged in [paper_trade_step-v1.4.json](paper_trade_step-v1.4.json) with a byte-identical published mirror.
+A v1.4 result always includes the existing seven-field `order_states` plus `cancel_results`. Each cancel receipt has `order_id`, `at`, `status`, `filled`, `remaining` and `reason`, describing the state at request time; final states are reported separately after settlement. `fills`, `rejected_orders` and `canceled_orders` also carry `order_id` so equal-symbol orders remain distinguishable. Caller-canceled residuals use the v1.4-only `canceled_by_caller` token. No frozen rejection or session-event vocabulary changes, and earlier result versions do not gain these keys. The new contract is packaged in [paper_trade_step-v1.4.json](../../paper/matching/paper_trade_step-v1.4.json) with a byte-identical published mirror.
 
 The new model covers the supplied schedule in both `received_state_hash` and `engine_fingerprint`; an ID-only request covers an empty schedule. The state hash still excludes `orders`, including their IDs. It is state/model evidence, not a digest of every trading instruction. Error envelopes use the same schedule parser and omit the hash when its coverage is not computable. The old schemas, fixtures, fee defaults and `RULES_VERSION` remain unchanged.
 

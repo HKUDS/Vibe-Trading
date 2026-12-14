@@ -24,6 +24,8 @@ from src.session.store import SessionStore
 
 # Dedicated thread pool limited to four concurrent agents to avoid exhausting the default executor.
 _AGENT_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="agent")
+# A burst of automated summaries must never occupy the interactive worker pool.
+_REPORT_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="report")
 logger = logging.getLogger(__name__)
 
 
@@ -41,6 +43,7 @@ class SessionAgentFactory:
     background_handles: dict
     policy: ToolPolicy
     host_tools: dict[str, Any] = field(default_factory=dict)
+    wake: Callable[[str], None] | None = None
 
     def register_tool(self, tool: Any) -> str:
         """Register one explicit host tool for subsequent attempts.
@@ -141,28 +144,44 @@ class SessionAgentFactory:
             background_scope = BackgroundScope(
                 owner_id=f"session:{session_id}", attempt_id=attempt_id
             )
+            def completed(owner, payload):
+                self._publish_background_completion(owner, payload)
+                if attempt.duplex and self.wake and payload["status"] != "cancelled" and not loop.is_closed():
+                    loop.call_soon_threadsafe(self.wake, session_id)
+
             background = get_background_manager(Path(self.runs_dir).parent).for_scope(
                 background_scope,
-                on_completion=self._publish_background_completion,
+                on_completion=completed,
             )
+            background.duplex = attempt.duplex
+            background.shell_tools = include_shell_tools
+            background.on_started = lambda data: self.event_bus.emit(session_id, "background.started", data)
             self.background_handles[session_id] = background
 
-            registry = await loop.run_in_executor(
-                _AGENT_EXECUTOR,
-                lambda: build_registry(
-                    policy=self.policy,
-                    persistent_memory=pm,
-                    include_shell_tools=include_shell_tools,
-                    agent_config=agent_config,
-                    session_id=session_id,
-                    event_callback=event_callback,
-                    warn_callback=_mcp_collision_warn,
-                    cancel_event=turn_cancel,
-                    background_manager=background,
-                    background_scope=background_scope,
-                    host_tools=list(self.host_tools.values()),
-                ),
-            )
+            if attempt.background_wake:
+                # No discovery, MCP connections, shell, or executable tools on a wake.
+                from src.agent.tools import ToolRegistry
+                from src.product.resources.hooks import load_hooks
+
+                registry = ToolRegistry(policy=self.policy)
+                registry.hooks = load_hooks()
+            else:
+                registry = await loop.run_in_executor(
+                    _AGENT_EXECUTOR,
+                    lambda: build_registry(
+                        policy=self.policy,
+                        persistent_memory=pm,
+                        include_shell_tools=include_shell_tools,
+                        agent_config=agent_config,
+                        session_id=session_id,
+                        event_callback=event_callback,
+                        warn_callback=_mcp_collision_warn,
+                        cancel_event=turn_cancel,
+                        background_manager=background,
+                        background_scope=background_scope,
+                        host_tools=list(self.host_tools.values()),
+                    ),
+                )
 
             hook_manager = getattr(registry, "hooks", None)
 
@@ -172,6 +191,7 @@ class SessionAgentFactory:
             recorder = runtime.begin_turn(
                 attempt_id,
                 queued_input_id=attempt.queued_input_id,
+                reporting_turns=background.reporting_turns() if attempt.background_wake else None,
                 provider=getattr(runtime_snapshot, "provider", None),
                 model=getattr(runtime_snapshot, "configured_model", None),
             )
@@ -189,17 +209,18 @@ class SessionAgentFactory:
                 registry=registry,
                 llm=llm,
                 event_callback=event_callback,
-                max_iterations=get_env_config().agent_tuning.vibe_trading_agent_max_iterations,
+                max_iterations=1 if attempt.background_wake else get_env_config().agent_tuning.vibe_trading_agent_max_iterations,
                 persistent_memory=pm,
                 cancel_event=turn_cancel,
                 background_manager=background,
                 thread_recorder=recorder,
-                queued_inputs=queued_inputs,
+                queued_inputs=None if attempt.background_wake else queued_inputs,
                 memory=WorkspaceMemory(session_workspace=str(runtime.workspace_path)),
             )
             self.active_loops[session_id] = agent
 
-            work = _AGENT_EXECUTOR.submit(
+            executor = _REPORT_EXECUTOR if attempt.background_wake else _AGENT_EXECUTOR
+            work = executor.submit(
                 agent.run,
                 user_message=attempt.prompt,
                 history=recorder.history or None,

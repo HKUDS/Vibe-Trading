@@ -48,7 +48,7 @@ from src.scheduled_research.store import ScheduledResearchJobStore
 from src.scheduling import system_jobs
 
 _SCHEDULER_ENV = "VIBE_TRADING_ENABLE_SCHEDULER"
-_MEMORY_JOB_ID = "system:thesis-review"
+_BR_JOB_ID = "system:br-data-sync"
 
 
 @pytest.fixture
@@ -279,6 +279,7 @@ def test_scheduler_status_resolves_both_attribute_paths(
 def test_flag_off_start_early_returns_without_seeding_or_starting(
     store: ScheduledResearchJobStore, monkeypatch: pytest.MonkeyPatch, env_flags: Callable[..., None]
 ) -> None:
+    env_flags(**{_SCHEDULER_ENV: "0"})
     ensure_calls: list[object] = []
     monkeypatch.setattr(
         system_jobs, "ensure_system_jobs", lambda *a, **k: ensure_calls.append((a, k))
@@ -295,7 +296,8 @@ def test_flag_off_start_early_returns_without_seeding_or_starting(
 def test_flag_off_crud_works_and_status_reports_all_false(
     client: TestClient, env_flags: Callable[..., None]
 ) -> None:
-    """Without the flag the API still creates/lists/deletes; nothing executes."""
+    """With explicit opt-out the API still supports CRUD."""
+    env_flags(**{_SCHEDULER_ENV: "0"})
     created = client.post(
         "/scheduled-runs",
         json={"id": "job-off", "prompt": "scan", "schedule": "60000"},
@@ -325,7 +327,7 @@ def test_ensure_system_jobs_runs_before_executor_start(
     store: ScheduledResearchJobStore, monkeypatch: pytest.MonkeyPatch, env_flags: Callable[..., None]
 ) -> None:
     """Ordering spy on the real production call path (flag on, spec on)."""
-    env_flags(**{_SCHEDULER_ENV: "1"})
+    env_flags(**{_SCHEDULER_ENV: "1", "VIBE_BR_SYNC_ENABLED": "1"})
     calls: list[str] = []
     real_ensure = system_jobs.ensure_system_jobs
 
@@ -340,7 +342,7 @@ def test_ensure_system_jobs_runs_before_executor_start(
     scheduled_routes._start_scheduled_research_executor()
 
     assert calls == ["ensure", "start"]
-    seeded = store.get(_MEMORY_JOB_ID)
+    seeded = store.get(_BR_JOB_ID)
     assert seeded is not None
     assert seeded.status is JobStatus.PENDING
 
@@ -355,7 +357,7 @@ def test_flag_on_lifespan_seeds_system_jobs_before_first_tick(
     contract (i). The seeded cron job's next fire is a future slot, so the
     tick must not dispatch anything.
     """
-    env_flags(**{_SCHEDULER_ENV: "1"})
+    env_flags(**{_SCHEDULER_ENV: "1", "VIBE_BR_SYNC_ENABLED": "1"})
     monkeypatch.setattr("src.preflight.run_preflight", lambda *_a, **_k: None)
     monkeypatch.setattr("src.config.migrate.migrate_legacy_state", lambda *_a, **_k: None)
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
@@ -377,7 +379,7 @@ def test_flag_on_lifespan_seeds_system_jobs_before_first_tick(
     original_tick = executor.tick
 
     async def _observed_tick(now_ms: int | None = None) -> None:
-        observations.append(store.get(_MEMORY_JOB_ID) is not None)
+        observations.append(store.get(_BR_JOB_ID) is not None)
         first_tick_ran.set()
         await original_tick(now_ms)
 
@@ -391,7 +393,7 @@ def test_flag_on_lifespan_seeds_system_jobs_before_first_tick(
             "first tick observed a store without the enabled system job — "
             "ensure_system_jobs must run before executor start()"
         )
-        seeded = store.get(_MEMORY_JOB_ID)
+        seeded = store.get(_BR_JOB_ID)
         assert seeded is not None
         assert seeded.status is JobStatus.PENDING
         assert dispatches == []

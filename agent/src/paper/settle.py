@@ -2,10 +2,9 @@
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 import json
 from time import monotonic
-from uuid import uuid4
 
 from .calendar import (
     MANUAL_WAIT_SESSIONS,
@@ -21,10 +20,11 @@ from .calendar import (
     utc,
 )
 from . import corporate, fx
-from .fees import calculate, money
+from .fees import money
 from .fill import decide
+from .booking import book, finish
 from .ledger import Ledger, encode, timestamp
-from .orders import LOOKBACK, available, positions_for
+from .orders import LOOKBACK
 from .prices import Prices, instrument_from_row, previous_close, normalize
 from .binding import decisions
 from .rebalance import enqueue
@@ -169,6 +169,11 @@ def settle(
         targets = {}
         if account["mode"] == "strategy":
             targets = decisions(ledger, account, prices, as_of, timeline, deadline)
+        intraday = None
+        if json.loads(account["initial_state"]).get("interval") == "5m":
+            from .intraday import session_frames
+
+            intraday = session_frames(db, account, timeline, symbols, as_of, targets)
         with ledger.transaction():
             if (
                 ledger.account(account_id)["ledger_seq"] != account["ledger_seq"]
@@ -176,13 +181,13 @@ def settle(
             ):
                 continue
             result = _process(
-                ledger, account, markets, timeline, data, cursor, as_of, partial, deadline, targets
+                ledger, account, markets, timeline, data, cursor, as_of, partial, deadline, targets, intraday
             )
             return result
     return Settlement(datetime.fromisoformat(ledger.account(account_id)["cursor_utc"]), "retry_later")
 
 
-def _process(ledger, account, markets, timeline, data, cursor, as_of, partial, deadline, targets):
+def _process(ledger, account, markets, timeline, data, cursor, as_of, partial, deadline, targets, intraday=None):
     db = ledger.connection
     account_id = account["id"]
     progress = False
@@ -259,6 +264,25 @@ def _process(ledger, account, markets, timeline, data, cursor, as_of, partial, d
         ).fetchall()
 
         decisions = []
+        if intraday is not None and orders and availability != "closed":
+            if phase == "open":
+                # Replay all orders together at session close, in bar order.
+                for order in orders:
+                    db.execute("UPDATE orders SET next_fill_instant=? WHERE id=?",
+                               (timestamp(current.closes), order["id"]))
+                progress = True
+            else:
+                from .intraday import match_session
+
+                if as_of < current.closes + READY_DELAY or availability != "open":
+                    pending = Settlement(instant, "pending_settlement", market, "not_ready")
+                    break
+                reason = match_session(ledger, account, current, orders, data, intraday)
+                if reason:
+                    pending = Settlement(instant, "pending_settlement", market, reason)
+                    break
+                progress = True
+            orders = []
         for order in orders:
             series = data.get(order["symbol"], {})
             reason, decision = _evaluate(db, order, series, current, phase, as_of, availability, probe)
@@ -284,9 +308,9 @@ def _process(ledger, account, markets, timeline, data, cursor, as_of, partial, d
             if reason == "closed":
                 _reschedule(ledger, order, current.day)
             elif reason:
-                _finish(ledger, order, instant, reason)
+                finish(ledger, order, instant, reason)
             else:
-                _book(ledger, account, order, current.day, instant, decision.price, bar.source)
+                book(ledger, account, order, current.day, instant, decision.price, bar.source)
             progress = True
 
         if personal is not None:
@@ -371,97 +395,6 @@ def _reschedule(ledger, order, day):
         "probe_closed",
         {"market": order["market"], "date": day.isoformat(), "order_id": order["id"]},
     )
-
-
-def _finish(ledger, order, instant, reason):
-    status = "cancelled" if order["status"] == "cancel_pending" else "expired"
-    ledger.connection.execute(
-        "UPDATE orders SET status=?, reason_code=? WHERE id=?", (status, reason, order["id"])
-    )
-    ledger.event(order["account_id"], instant, "expired", reason, {"order_id": order["id"]})
-
-
-def _book(ledger, account, order, day, instant, price, source):
-    db = ledger.connection
-    account_id = account["id"]
-    symbol = order["symbol"]
-    currency = order["currency"]
-    qty = order["qty"]
-    buying = order["side"] == "buy"
-    fee = calculate(
-        json.loads(order["fee_params"]),
-        order["market"],
-        day,
-        order["side"],
-        qty,
-        price,
-        is_etf=bool(order["is_etf"]),
-    )
-    cash = ledger.cash(account_id, currency)
-    new_cash = money(cash - price * qty - fee.total if buying else cash + price * qty - fee.total)
-    if new_cash < 0 or (buying and fx.spendable(ledger, account_id, currency) < cash - new_cash):
-        _finish(ledger, order, instant, "insufficient_cash")
-        return
-    positions = positions_for(db, account_id, symbol)
-    if buying:
-        standard = next((row for row in positions if not row["lot_gap_date"]), None)
-        prior_qty = standard["qty"] if standard else 0
-        cost = (price * qty + (Decimal(standard["avg_cost"]) * prior_qty if standard else 0)) / (
-            qty + prior_qty
-        )
-        cost = cost.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
-        restricted = day.isoformat() if order["market"] == "cn_a" else None
-        sellable = available(standard, day) if standard else 0
-        if restricted is None:
-            sellable += qty
-        db.execute(
-            """INSERT INTO positions(account_id,symbol,market,currency,qty,avg_cost,available_qty,restricted_on)
-            VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(account_id,symbol,lot_gap_date) DO UPDATE SET
-            qty=excluded.qty, avg_cost=excluded.avg_cost, available_qty=excluded.available_qty,
-            restricted_on=excluded.restricted_on""",
-            (account_id, symbol, order["market"], currency, prior_qty + qty, str(cost), sellable, restricted),
-        )
-    else:
-        if sum(row["qty"] for row in positions) < qty:
-            _finish(ledger, order, instant, "insufficient_position")
-            return
-        if sum(available(row, day) for row in positions) < qty:
-            _finish(ledger, order, instant, "t_plus_1")
-            return
-        remaining = qty
-        for position in positions:
-            sellable = available(position, day)
-            sold = min(sellable, remaining)
-            if not sold:
-                continue
-            key = (account_id, symbol, position["lot_gap_date"])
-            if sold == position["qty"]:
-                db.execute("DELETE FROM positions WHERE account_id=? AND symbol=? AND lot_gap_date=?", key)
-            else:
-                db.execute(
-                    """UPDATE positions SET qty=?,available_qty=? WHERE account_id=? AND symbol=? AND lot_gap_date=?""",
-                    (position["qty"] - sold, sellable - sold, *key),
-                )
-            remaining -= sold
-    ledger.set_cash(account_id, currency, new_cash)
-    db.execute(
-        """INSERT INTO fills(id,order_id,account_id,session_date,fill_instant,price,qty,fee,fee_breakdown,
-        data_source,rules_version) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-        (
-            uuid4().hex,
-            order["id"],
-            account_id,
-            day.isoformat(),
-            timestamp(instant),
-            str(price),
-            qty,
-            str(fee.total),
-            encode(fee.breakdown),
-            source,
-            account["rules_version"],
-        ),
-    )
-    db.execute("UPDATE orders SET status='filled', reason_code=NULL WHERE id=?", (order["id"],))
 
 
 def _capture_nav(ledger, account, day, instant):

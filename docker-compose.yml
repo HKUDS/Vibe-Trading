@@ -66,6 +66,31 @@ services:
     pids_limit: 512
     restart: unless-stopped
 
+  tracking-worker:
+    profiles: [tracking]
+    build: .
+    command: ["vibe-trading", "automation", "worker"]
+    env_file: [agent/.env]
+    volumes:
+      - vibe-home:/home/vibe/.vibe-trading
+      - vibe-runs:/app/agent/runs
+    read_only: true
+    tmpfs: [/tmp, /home/vibe/.cache, /home/vibe/.config]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import sqlite3,time; from src.config.paths import get_runtime_root;
+          db=sqlite3.connect(get_runtime_root()/'scheduled_research/automation.db');
+          assert db.execute("SELECT 1 FROM hosts WHERE mode='worker' AND seen>?", (time.time()-60,)).fetchone()
+      interval: 30s
+      start_period: 60s
+    restart: unless-stopped
+
   frontend:
     image: node:22@sha256:5647be709086c696ff32edaaf1c70cd26d1da6ab2b39c32f3c7b4c4a31957e37  # node:22 digest resolved 2026-07-28
     working_dir: /app

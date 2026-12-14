@@ -21,14 +21,14 @@ from pathlib import Path
 
 import pytest
 
-from src.tools.paper_trade.schema import (
+from src.paper.matching.schema import (
     ERROR_CODES,
     REASON_CODES,
     SKIPPED_DAY_REASONS,
     load_contract_schema,
     validate_payload,
 )
-from src.tools.paper_trade.state_hash import (
+from src.paper.matching.state_hash import (
     canonicalize,
     compute_received_state_hash,
     effective_fee_model,

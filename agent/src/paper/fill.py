@@ -10,6 +10,7 @@ import yaml
 
 from .calendar import session
 from .fees import decimal
+from .matching.execution import price_rejection
 from .prices import Bar, Instrument
 
 _CONFIG = yaml.safe_load(Path(__file__).with_name("price_limits.yaml").read_text(encoding="utf-8"))
@@ -94,7 +95,7 @@ def _candidate(side, phase, limit, bar):
     price = bar.open if phase == "open" else bar.close
     if limit is None:
         return price
-    if (price <= limit if side == "buy" else price >= limit):
+    if price_rejection(side, price, limit) is None:
         return price
     if phase == "open" and (bar.low <= limit if side == "buy" else bar.high >= limit):
         return limit
@@ -137,10 +138,9 @@ def decide(instrument: Instrument, side: str, phase: str, limit: Decimal | None,
                 compared = price if price is not None else bar.open if phase == "open" else bar.close
                 upper = (close * (1 + width)).quantize(tick, rounding=ROUND_HALF_UP)
                 lower = (close * (1 - width)).quantize(tick, rounding=ROUND_HALF_UP)
-                if side == "buy" and compared >= upper:
-                    return Decision(reason="limit_up")
-                if side == "sell" and compared <= lower:
-                    return Decision(reason="limit_down")
+                reason = price_rejection(side, compared, upper=upper, lower=lower)
+                if reason:
+                    return Decision(reason=reason)
     if price is None:
         return Decision(reason="limit_not_reached")
     return Decision(price=price)

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import replace
 from typing import Any
 
 from src.agent.tools import BaseTool
@@ -462,12 +461,8 @@ def start_desk_from_request(
     Returns:
         A launch acknowledgment with the durable run ID and panel URL, or an error.
     """
-    from src.desk.contracts import DEFAULT_BUDGET_PROFILE
-    from src.desk.definitions import _compile_document, list_definition_ids, load_definition_document
-    from src.desk.lead import RunBudget, start_desk_run
-    from src.desk.model_client import _report_language
-    from src.desk.playbook import compile_playbook
-    from src.desk.runner import _overlay
+    from src.desk.definitions import list_definition_ids
+    from src.desk.entry import DeskVariableError, launch_desk
 
     try:
         if not isinstance(prompt, str) or (preset_name is not None and not isinstance(preset_name, str)):
@@ -487,23 +482,18 @@ def start_desk_from_request(
                     raise ValueError(error)
                 definition_id = f"builtin/{preset}"
 
-        document = load_definition_document(definition_id)
-        definition, _ = _compile_document(document)
-        declared = {variable.name for variable in definition.variables}
-        extracted = _build_variables(definition_id.rsplit("/", 1)[-1], prompt) if prompt.strip() else {}
-        values, error = _merge_variables({k: v for k, v in extracted.items() if k in declared}, variables)
+        values, error = _merge_variables({}, variables)
         if error:
             raise ValueError(error)
-        locale = _report_language(language or ("zh-CN" if re.search(r"[\u3400-\u9fff]", prompt) else "en"))
-        playbook = compile_playbook(document, values, locale, user_request=prompt if user_authored else None)
-        request = redact_text(prompt.strip())
-        if request and request not in playbook.goal:
-            playbook = replace(playbook, goal=f"{playbook.goal}\n\n{request}")
-        profile = DEFAULT_BUDGET_PROFILE
-        budget = RunBudget(replace(profile, run=_overlay(profile.run, definition.budget_override)))
-        run_id = start_desk_run(
-            playbook, as_of=None, budget=budget, origin_session=origin_session, identity_snapshot=identity_snapshot,
+        extracted = _build_variables(definition_id.rsplit("/", 1)[-1], prompt) if prompt.strip() else {}
+        run_id, playbook = launch_desk(
+            definition_id, values, inferred=extracted, prompt=prompt, user_authored=user_authored,
+            language=language or ("zh-CN" if re.search(r"[\u3400-\u9fff]", prompt) else "en"),
+            session_id=origin_session, identity_snapshot=identity_snapshot,
         )
+    except DeskVariableError as exc:
+        label = "Undeclared Desk inputs" if exc.code == "desk_undeclared_user_vars" else "Missing Desk inputs"
+        return {"status": "error", "error": redact_text(f"{label}: {', '.join(exc.fields)}")}
     except (OSError, ValueError) as exc:
         return {"status": "error", "error": redact_text(exc)}
 
@@ -514,14 +504,10 @@ def start_desk_from_request(
     }, sink=RESULT_SINK)
 
 
-class SwarmTool(BaseTool):
-    """Start a background Desk run under the historical agent tool name.
+class DeskTool(BaseTool):
+    """Host bindings shared by Desk tools and the original launcher."""
 
-    The Agent registry and the worker exclusion policy already recognize this
-    type. Both Desk operations inherit the parent-only boundary.
-    """
-
-    name = "run_swarm"
+    name = ""
     description = (
         "Start a background Desk research team from the original natural-language request. "
         "Returns its run ID and Desk link immediately. Use desk_runs for results and cancellation."
@@ -544,19 +530,8 @@ class SwarmTool(BaseTool):
     is_readonly = False
     repeatable = True
 
-    def __init__(
-        self, *, policy=None, include_shell_tools=False, event_callback=None,
-        session_id=None, cancel_event=None,
-    ) -> None:
-        """Accept the registry's existing launch bindings.
-
-        Args:
-            policy: Existing host policy binding.
-            include_shell_tools: Legacy registry argument; the lead owns tool policy.
-            event_callback: Legacy event binding; the lead publishes session events.
-            session_id: Host-assigned session if there is no active turn context.
-            cancel_event: Legacy turn cancellation argument; the lead owns its lifecycle.
-        """
+    def __init__(self, *, policy=None, session_id: str | None = None) -> None:
+        """Bind the host session and the permissions used to compose workflows."""
         self._session_id = session_id
         self._policy = policy
 
@@ -588,7 +563,7 @@ class SwarmTool(BaseTool):
         ), ensure_ascii=False)
 
 
-class RunDeskTool(SwarmTool):
+class RunDeskTool(DeskTool):
     """Expose the Desk launcher under its current name."""
 
     name = "run_desk"
@@ -599,9 +574,9 @@ class RunDeskTool(SwarmTool):
         "Run its preset_name to start research. Return the editor_url and use desk_runs for results."
     )
     parameters = {
-        **SwarmTool.parameters,
+        **DeskTool.parameters,
         "properties": {
-            **SwarmTool.parameters["properties"],
+            **DeskTool.parameters["properties"],
             "action": {"type": "string", "enum": ["roles", "compose", "run"], "description": "Defaults to run."},
             "proposal": {
                 "type": "object",
@@ -662,3 +637,9 @@ class RunDeskTool(SwarmTool):
             "display_name": document["display_name"], "nodes": document["nodes"], "edges": document["edges"],
             "playbook": document["playbook"], **result,
         }, sink=RESULT_SINK), ensure_ascii=False)
+
+
+class SwarmTool(DeskTool):
+    """Preserve the original launch-only tool contract."""
+
+    name = "run_swarm"

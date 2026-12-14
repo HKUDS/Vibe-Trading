@@ -113,6 +113,7 @@ class _Harness:
         def build_registry(**kwargs: Any) -> ToolRegistry:
             self.registry_kwargs.append(kwargs)
             registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
+            registry.background = kwargs["background_manager"]
             registry.register(lookup)
             return registry
 
@@ -577,3 +578,224 @@ def test_send_route_queues_a_busy_session_with_the_same_limits(tmp_path, monkeyp
     assert gone.status_code == 200 and gone.json()["input"]["content"] == "queued please"
     assert client.delete(f"/sessions/{sid}/pending-inputs/{body['input_id']}").status_code == 404
     assert client.get("/sessions/fedcba987654/pending-inputs").status_code == 404
+
+
+def test_detached_tool_steering_then_wake(tmp_path, monkeypatch):
+    import threading
+    from src.config.accessor import reset_env_config
+
+    monkeypatch.setattr(_LookupTool, "background_safe", True, raising=False)
+    monkeypatch.setenv("VIBE_TRADING_BACKGROUND_AFTER_SECONDS", "30")
+    reset_env_config()
+    release = threading.Event()
+    received = []
+
+    def during(kwargs):
+        received.append(kwargs["key"])
+        harness.send_from_turn("Use EUR instead")
+        assert release.wait(10)
+
+    def policy(llm, messages, on_text):
+        if len(llm.requests) == 1:
+            return _response(calls=(_call("slow", "lookup", key="us"),))
+        if len(llm.requests) == 2:
+            return _response(content="Changed to EUR")
+        return _response(content="Background result received")
+
+    harness = _Harness(tmp_path, monkeypatch, policy, during=during)
+
+    async def scenario():
+        try:
+            await asyncio.wait_for(harness.run_until_idle("Start lookup", queue_if_busy=True), 5)
+            assert harness.llm.requests[1][-1]["content"] == "Use EUR instead"
+            bg = harness.service._background_handles[harness.sid]
+            assert len(bg.active_tools()) == 1
+            assert "value-of-us" not in str(harness.llm.requests[1])
+            release.set()
+            for _ in range(300):
+                if len(harness.llm.requests) >= 3:
+                    break
+                await asyncio.sleep(0.01)
+            await harness.wait_idle()
+            assert len(harness.llm.requests) == 3
+            assert "value-of-us" in harness.llm.requests[-1][-1]["content"]
+            wake = harness.llm.requests[-1]
+            assert [m["content"] for m in wake[1:3]] == ["Start lookup", "Use EUR instead"]
+            assert not any(m.get("tool_calls") or m.get("role") == "tool" for m in wake)
+            assert not any(i.type == "state" and i.turn_id == harness.items()[-1].turn_id for i in harness.items())
+            assert not bg.pending_completion()
+            assert received == ["us"]
+            assert [c for _, c in harness.users()] == ["Start lookup", "Use EUR instead"]
+            assert [i.get("origin") for i in harness.items() if i.type == "turn_start"] == [None, "background"]
+        finally:
+            release.set()
+            reset_env_config()
+
+    asyncio.run(scenario())
+
+
+def test_steering_before_dispatch_drops_stale_calls(tmp_path, monkeypatch):
+    executed = []
+
+    def policy(llm, messages, on_text):
+        if len(llm.requests) == 1:
+            harness.send_from_turn("Skip lookup")
+            return _response(calls=(_call("old", "lookup", key="us"),))
+        return _response(content="Skipped")
+
+    harness = _Harness(tmp_path, monkeypatch, policy, during=executed.append)
+    asyncio.run(harness.run_until_idle("Lookup", queue_if_busy=True))
+    assert not executed
+    assert harness.llm.requests[-1][-1]["content"] == "Skip lookup"
+
+
+def test_background_batch_wakes_once_and_keeps_owner(tmp_path, monkeypatch):
+    harness = _Harness(tmp_path, monkeypatch, lambda *_: _response(content="summary"))
+
+    async def scenario():
+        await harness.run_until_idle("Start", queue_if_busy=True)
+        bg = harness.service._background_handles[harness.sid]
+        for owner, run in [("another", "foreign"), (harness.sid, "first"), (harness.sid, "second"), (harness.sid, "first")]:
+            bg.finish_desk(owner, {"run_id": run, "run_status": "completed", "title": run + "-title"})
+        for _ in range(300):
+            if len(harness.llm.requests) >= 2:
+                break
+            await asyncio.sleep(0.01)
+        await harness.wait_idle()
+        assert len(harness.llm.requests) == 2
+        content = harness.llm.requests[-1][-1]["content"]
+        assert content.count("first-title") == content.count("second-title") == 1
+        assert "foreign" not in content
+        assert len(harness.registry_kwargs) == 1
+        assert not bg.pending_completion()
+
+    asyncio.run(scenario())
+
+
+def test_detached_cancel_without_deadline_drops_late_result(tmp_path):
+    import json
+    import queue
+    import threading
+    from src.tools.background_tools import BackgroundScope, get_background_manager
+
+    done = threading.Event()
+    manager = get_background_manager(tmp_path)
+    bg = manager.for_scope(BackgroundScope("session:one"), on_completion=lambda *_: done.set())
+    other = manager.for_scope(BackgroundScope("session:two"))
+    results = queue.Queue(maxsize=2)
+    receipt = bg.adopt("lookup", results, None, 10, None, 1, threading.Event(), "same")
+    tid = json.loads(receipt)["task_id"]
+    assert bg.running_receipt("same") == receipt
+    assert bg.adopt("lookup", results, None, 10, None, 1, threading.Event()) is None
+    assert other.running_receipt("same") is None
+    assert json.loads(other.cancel(tid))["status"] == "error"
+    assert json.loads(bg.cancel(tid))["status"] == "ok"
+    assert done.wait(2)
+    results.put_nowait(("late", None))
+    assert not bg.active_tools() and not bg.pending_completion()
+    notice, = bg.drain_notifications()
+    assert notice["status"] == "cancelled" and "late" not in notice["result"]
+
+
+def test_idle_wake_opt_out_leaves_result_for_next_input(tmp_path, monkeypatch):
+    from src.config.accessor import reset_env_config
+
+    monkeypatch.setenv("VIBE_TRADING_BACKGROUND_WAKE", "0")
+    reset_env_config()
+    harness = _Harness(tmp_path, monkeypatch, lambda *_: _response(content="ok"))
+
+    async def scenario():
+        await harness.run_until_idle("Start", queue_if_busy=True)
+        bg = harness.service._background_handles[harness.sid]
+        bg.finish_desk(harness.sid, {"run_id": "desk", "run_status": "completed", "title": "test-title"})
+        await asyncio.sleep(0.3)
+        assert len(harness.llm.requests) == 1 and bg.pending_completion()
+        await harness.run_until_idle("Continue", queue_if_busy=True)
+        assert "test-title" in str(harness.llm.requests[-1])
+        assert not bg.pending_completion()
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        reset_env_config()
+
+
+def test_failed_wake_cannot_dispatch_or_stop_sibling_tasks(tmp_path, monkeypatch):
+    import queue
+    import threading
+
+    executed = []
+
+    def policy(llm, messages, on_text):
+        if len(llm.requests) == 1:
+            return _response(content="started")
+        return _response(calls=(_call("bad", "lookup", key="forbidden"),))
+
+    harness = _Harness(tmp_path, monkeypatch, policy, during=executed.append)
+
+    async def scenario():
+        await harness.run_until_idle("Start", queue_if_busy=True)
+        bg = harness.service._background_handles[harness.sid]
+        signal = threading.Event()
+        bg.adopt("lookup", queue.Queue(maxsize=2), None, 10, None, 4, signal)
+        try:
+            bg.finish_desk(harness.sid, {"run_id": "trigger", "run_status": "completed"})
+            for _ in range(300):
+                if len(harness.llm.requests) >= 2:
+                    break
+                await asyncio.sleep(0.01)
+            await harness.wait_idle()
+            assert len(harness.llm.requests) == 2 and not executed
+            assert not signal.is_set()
+            assert len(bg.active_tools()) == 1
+            assert harness.service.cancel_current(harness.sid)
+            assert signal.is_set()
+        finally:
+            bg.cancel_all(timeout=2)
+
+    asyncio.run(scenario())
+
+
+def test_desk_session_receives_terminal_event_when_background_delivery_fails(monkeypatch):
+    from src.desk import lead
+
+    deliveries = []
+
+    def unavailable(session_id, data):
+        deliveries.append(("background", session_id, data))
+        raise OSError("result storage unavailable")
+
+    from src.tools import desk_runs_tool
+
+    monkeypatch.setattr(lead, "read_desk_run", lambda _: None)
+    monkeypatch.setattr(desk_runs_tool, "desk_completion_payload", lambda *_: {"run_id": "demo"})
+    run = SimpleNamespace(run=SimpleNamespace(session_id="owner", id="demo", status=SimpleNamespace(value="completed")),
+                          store=None, _parent=SimpleNamespace(finish_desk=unavailable))
+    event = SimpleNamespace(type="desk.finished", data={"run_id": "demo"})
+    monkeypatch.setattr(lead, "_notify_session", lambda sid, item: deliveries.append(("session", sid, item)))
+    lead._LeadRun._notify(run, event)
+    assert deliveries == [("background", "owner", {"run_id": "demo", "run_status": "completed"}), ("session", "owner", event)]
+
+
+def test_wake_and_duplex_storage_keep_legacy_field_sets(tmp_path):
+    from src.session.models import Attempt
+    from src.session.store import SessionStore
+
+    store = SessionStore(tmp_path)
+    normal = Attempt(session_id="session", prompt="research", duplex=True)
+    wake = Attempt.wake(normal.session_id, normal.attempt_id, "report")
+    log = store.thread_log(normal.session_id)
+    for attempt in (normal, wake):
+        store.create_attempt(attempt)
+        attempt.mark_completed()
+        store.update_attempt(attempt)
+        record = json.loads(store._attempt_file(attempt.session_id, attempt.attempt_id).read_text())
+        assert "background_wake" not in record and "duplex" not in record
+        assert store.get_attempt(attempt.session_id, attempt.attempt_id).background_wake == attempt.background_wake
+    log.append("turn_start", wake.attempt_id, prompt="", origin="background")
+    assert "origin" not in json.loads(log.path.read_text())
+    assert log.read(strict=True)[0].get("origin") == "background"
+    # Keep reading the explicit markers an earlier branch build wrote.
+    assert Attempt.from_dict({"attempt_id": "earlier", "background_wake": True}).background_wake
+    log.append("turn_start", "earlier", prompt="", origin="background")
+    assert log.read(strict=True)[-1].get("origin") == "background"

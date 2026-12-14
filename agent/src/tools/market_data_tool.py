@@ -80,6 +80,7 @@ class MarketDataTool(FileBoundTool, BaseTool):
     """Fetch normalized OHLCV data through repository loaders."""
 
     name = "get_market_data"
+    background_safe = True
     use_user_date_window = True
     description = (
         "Fetch normalized OHLCV price bars (stock, ETF, index, crypto) through the unified data gateway "

@@ -24,9 +24,9 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from src.tools.paper_trade import corporate_actions, engine
-from src.tools.paper_trade.data import fetch_market_data
-from src.tools.paper_trade.schema import (
+from src.paper.matching import corporate_actions, engine
+from src.paper.matching.data import fetch_market_data
+from src.paper.matching.schema import (
     REASON_CODES, AccountState, Order, Position, parse_request,
 )
 

@@ -9,7 +9,7 @@ write or point a ``run_dir`` at, so the parent can read every file it wrote.
 What the child's registry leaves out is a fixed rule over the parent's tools
 (:func:`child_exclusion`), not a counter:
 
-* ``spawn_agent`` and ``run_swarm``, and the shell (``bash`` and the background
+* ``spawn_agent``, the Desk tools and the shell (``bash`` and the background
   task tools), which could start another agent. Depth is therefore 1 as far as
   the registry goes; a non-shell tool that starts an agent would have to be
   added to that rule.
@@ -135,11 +135,11 @@ def _parent_bound_classes() -> tuple[type[BaseTool], ...]:
     from src.tools.bash_tool import BashTool
     from src.tools.remember_tool import RememberTool
     from src.tools.skill_writer_tool import DeleteSkillTool, PatchSkillTool, SaveSkillTool, SkillFileTool
-    from src.tools.swarm_tool import SwarmTool
+    from src.tools.swarm_tool import DeskTool
 
     return (
         SpawnAgentTool,
-        SwarmTool,
+        DeskTool,
         BashTool,
         BackgroundRunTool,
         CheckBackgroundTool,
@@ -348,8 +348,8 @@ def _error(error_code: str, error: str, **extra: Any) -> str:
 def _child_usage(run_dir: Path) -> dict[str, Any]:
     """Read the child's provider-reported token totals from its run artifact.
 
-    Shaped like ``run_swarm``'s ``token_usage``: those field names are the ones
-    tool-result redaction releases, where ``total_tokens`` would be blanked.
+    The usage field names pass tool-result redaction, which would strip
+    ``total_tokens``.
 
     Args:
         run_dir: The child's run directory.
@@ -429,12 +429,13 @@ class SpawnAgentTool(BaseTool):
     """Run one child agent on a self-contained task and return its final answer."""
 
     name = "spawn_agent"
+    background_safe = True
     description = (
         "Delegate one self-contained sub-task to a child agent and wait for its final answer. "
         "The child starts with an empty conversation: it is given ONLY the task text, not this "
         "conversation or your resolved symbols, so write every instruction, instrument name, "
         "date range and expected output into the task. It resolves instruments itself. It has "
-        "your tools except spawn_agent, run_swarm, the shell and background tools, every tool "
+        "your tools except spawn_agent, run_desk, run_swarm, desk_runs, the shell and background tools, every tool "
         "that places, modifies or cancels orders or changes trading state (so never delegate a "
         "trade), the research-goal, scheduled-research, memory and skill-writing "
         "tools, and MCP tools not declared read-only. It can write files and set run_dir only "
@@ -445,7 +446,7 @@ class SpawnAgentTool(BaseTool):
     )
     catalog_summary = (
         "Delegate one self-contained read-only sub-task to a child agent and wait for its answer; "
-        "run_swarm runs preset teams."
+        "Use run_desk for teams."
     )
     parameters = {
         "type": "object",
@@ -623,8 +624,10 @@ class SpawnAgentTool(BaseTool):
 
         progress("subagent_started", label or "sub-task")
         finished = threading.Event()
+        from src.product.tool_invocation import invocation_stop
+
         watcher = threading.Thread(
-            target=self._watch, args=(child, finished, timeout, stop_reason),
+            target=self._watch, args=(child, finished, timeout, stop_reason, invocation_stop.get()),
             name="spawn-agent-cancel", daemon=True,
         )
         watcher.start()
@@ -684,10 +687,14 @@ class SpawnAgentTool(BaseTool):
             background_manager=background,
         )
 
-    def _watch(self, child: Any, finished: threading.Event, timeout: float, stop_reason: dict[str, str]) -> None:
+    def _watch(self, child: Any, finished: threading.Event, timeout: float, stop_reason: dict[str, str], local_stop=None) -> None:
         """Cancel the child when the parent is cancelled or its time runs out."""
         deadline = time.monotonic() + timeout if timeout > 0 else None
         while not finished.is_set():
+            if local_stop is not None and local_stop.is_set():
+                stop_reason.setdefault("reason", "cancelled")
+                child.cancel()
+                return
             if self._cancel_event is not None:
                 if self._cancel_event.wait(_CANCEL_POLL_SECONDS):
                     stop_reason.setdefault("reason", "cancelled")

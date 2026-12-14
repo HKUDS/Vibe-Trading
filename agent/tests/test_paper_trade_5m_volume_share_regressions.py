@@ -11,7 +11,7 @@ from decimal import Decimal
 
 import pandas as pd
 
-from src.tools.paper_trade.schema import (
+from src.paper.matching.schema import (
     CANCELED_REASON_CODE,
     load_contract_schema,
     validate_payload,

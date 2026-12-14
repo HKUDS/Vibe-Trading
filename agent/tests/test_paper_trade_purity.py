@@ -44,7 +44,7 @@ import pandas as pd
 import pytest
 
 from src.config.paths import get_runtime_root
-from src.tools.paper_trade import tool as tool_module
+from src.paper.matching import simulation as tool_module
 from src.tools.paper_trade.tool import run_paper_trade_step
 
 _PACKAGE_DIR = Path(tool_module.__file__).resolve().parent

@@ -31,7 +31,9 @@ def public_job(job: ScheduledResearchJob) -> dict[str, Any]:
     return {
         "id": job.id,
         "title": job.title or job.id,
-        "state": state,
+        "state": "paused" if job.paused else state,
+        "execution_result": job.execution_result,
+        "run_history": job.run_history[:5],
         "source": {
             "kind": job.source_type,
             "playbook_slug": job.playbook_slug,
@@ -40,7 +42,7 @@ def public_job(job: ScheduledResearchJob) -> dict[str, Any]:
         "schedule": {
             "expression": job.schedule,
             "timezone": job.timezone,
-            "next_run_at": None if job.status is JobStatus.EXPIRED else job.next_run_at,
+            "next_run_at": None if job.paused or job.status in (JobStatus.EXPIRED, JobStatus.FAILED, JobStatus.CANCELLED) else job.next_run_at,
             "end_at": job.end_at,
         },
         "delivery": {

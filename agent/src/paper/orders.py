@@ -139,7 +139,13 @@ def submit(
     ).fetchone():
         with ledger.transaction():
             return prior_result()
-    if ledger.account(account_id)["mode"] != "manual":
+    account = ledger.account(account_id)
+    if json.loads(account["initial_state"]).get("interval") == "5m":
+        from .matching.data_5m import is_supported_five_minute_symbol
+
+        if not is_supported_five_minute_symbol(normalized):
+            return reject_transaction("unsupported_five_minute_symbol")
+    if account["mode"] != "manual":
         return reject_transaction("strategy_account")
 
     stored = db.execute("SELECT * FROM symbols WHERE symbol=?", (normalized,)).fetchone()
@@ -171,6 +177,15 @@ def submit(
             return reject("strategy_account")
         if account["cursor_utc"] > stamp:
             return reject("settlement_stuck")
+        if json.loads(account["initial_state"]).get("interval") == "5m":
+            from .matching.data_5m import MAX_FIVE_MINUTE_SYMBOLS
+
+            others = db.execute(
+                f"""SELECT count(DISTINCT symbol) FROM orders WHERE account_id=? AND symbol<>?
+                AND status IN ({_OPEN})""", (account_id, normalized)
+            ).fetchone()[0]
+            if others >= MAX_FIVE_MINUTE_SYMBOLS:
+                return reject("five_minute_symbol_limit")
         positions = positions_for(db, account_id, normalized)
         held = sum(row["qty"] for row in positions)
         lots = json.loads(account["hk_lot_sizes"])

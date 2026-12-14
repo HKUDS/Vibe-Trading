@@ -90,7 +90,9 @@ class ConversationState:
         Args:
             env: Tool environment supplying the current workspace, ledger, and registry.
         """
-        if self.thread is None:
+        # Reporting turns have an empty registry and a temporary run. Preserve
+        # the interactive workspace and its loaded tools for the next input.
+        if self.thread is None or getattr(self.thread, "background_wake", False) is True:
             return
         snapshot: dict[str, Any] = {
             "workspace": env.memory.run_dir,

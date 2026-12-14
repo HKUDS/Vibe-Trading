@@ -192,7 +192,7 @@ def build_registry(
     )
     from src.tools.remember_tool import RememberTool
     from src.tools.spawn_agent_tool import SpawnAgentTool
-    from src.tools.swarm_tool import SwarmTool
+    from src.tools.swarm_tool import DeskTool
 
     from src.product.resources.hooks import load_hooks
 
@@ -234,16 +234,8 @@ def build_registry(
                 registry.register(cls(default_session_id=session_id, event_callback=event_callback, **kwargs))
             elif cls.name == "analyze_image":
                 registry.register(cls(policy=policy))
-            elif issubclass(cls, SwarmTool):
-                registry.register(
-                    cls(
-                        policy=policy,
-                        include_shell_tools=include_shell_tools,
-                        event_callback=event_callback,
-                        session_id=session_id,
-                        cancel_event=cancel_event,
-                    )
-                )
+            elif issubclass(cls, DeskTool):
+                registry.register(cls(policy=policy, session_id=session_id))
             elif cls is SpawnAgentTool:
                 # Reads this registry when it runs, so MCP tools appended
                 # below are part of the child's tool set too.

@@ -18,7 +18,7 @@ from decimal import Decimal
 
 import pytest
 
-from src.tools.paper_trade.order_lifecycle import (
+from src.paper.matching.order_lifecycle import (
     STATUS_CANCELED,
     STATUS_FILLED,
     STATUS_HELD,

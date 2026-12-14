@@ -542,6 +542,21 @@ class AgentTuningConfig(_EnvBase):
     vt_stream_retry_max_delay_s: float = Field(
         alias="VT_STREAM_RETRY_MAX_DELAY_S", default=30.0, ge=0
     )
+    vibe_trading_research_mcp_tools: str = Field(
+        alias="VIBE_TRADING_RESEARCH_MCP_TOOLS", default="",
+    )
+    vibe_trading_managed_worker: EnvBool = Field(
+        alias="VIBE_TRADING_MANAGED_WORKER", default=False,
+    )
+    vibe_trading_background_after_seconds: float = Field(
+        alias="VIBE_TRADING_BACKGROUND_AFTER_SECONDS", default=5.0, ge=0,
+    )
+    vibe_trading_background_limit: int = Field(
+        alias="VIBE_TRADING_BACKGROUND_LIMIT", default=4, ge=1, le=32,
+    )
+    vibe_trading_background_wake: EnvBool = Field(
+        alias="VIBE_TRADING_BACKGROUND_WAKE", default=True,
+    )
     vibe_trading_tool_timeout_seconds: float = Field(
         alias="VIBE_TRADING_TOOL_TIMEOUT_SECONDS", default=1800.0,
     )
@@ -570,13 +585,22 @@ class AgentTuningConfig(_EnvBase):
         alias="VIBE_TRADING_ENABLE_ADVISORY", default=False,
     )
     vibe_trading_paper_auto_settle: EnvBool = Field(
-        alias="VIBE_TRADING_PAPER_AUTO_SETTLE", default=False,
+        alias="VIBE_TRADING_PAPER_AUTO_SETTLE", default=True,
     )
     vibe_trading_enable_scheduler: EnvBool = Field(
-        alias="VIBE_TRADING_ENABLE_SCHEDULER", default=False,
+        alias="VIBE_TRADING_ENABLE_SCHEDULER", default=True,
     )
     vibe_contextual_identity_constraints: EnvBool = Field(
         alias="VIBE_CONTEXTUAL_IDENTITY_CONSTRAINTS", default=True,
+    )
+    vibe_trading_research_concurrency: int = Field(
+        alias="VIBE_TRADING_RESEARCH_CONCURRENCY", default=2, ge=1,
+    )
+    vibe_trading_research_grace_ms: int = Field(
+        alias="VIBE_TRADING_RESEARCH_GRACE_MS", default=3600000, ge=0,
+    )
+    vibe_trading_research_timeout_ms: int = Field(
+        alias="VIBE_TRADING_RESEARCH_TIMEOUT_MS", default=86400000, ge=1,
     )
     vibe_trading_scheduler_max_consecutive_failures: int = Field(
         alias="VIBE_TRADING_SCHEDULER_MAX_CONSECUTIVE_FAILURES", default=3,

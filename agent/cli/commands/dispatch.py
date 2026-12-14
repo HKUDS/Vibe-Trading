@@ -12,7 +12,7 @@ from cli.commands import portfolio
 from cli.commands import providers
 from cli.commands import sessions
 from cli.commands import setup_memory
-from cli.commands import swarm_runtime
+from cli.commands import desk
 
 def serve_main(argv: list[str] | None = None) -> int:
     """Delegate server startup to api_server.
@@ -92,9 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "channels":
         return execution._coerce_exit_code(channels._dispatch_channels(args))
     if args.command == "desk":
-        from cli.commands.desk import dispatch as dispatch_desk
-
-        return dispatch_desk(args)
+        return desk.dispatch(args)
     if args.command == "data":
         if args.data_command == "scan":
             from src.data_gateway.__main__ import run_scan
@@ -140,6 +138,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "playbook":
         from cli.commands.research_playbook import dispatch as _playbook_dispatch
         return execution._coerce_exit_code(_playbook_dispatch(args))
+    if args.command == "duplex":
+        from cli.commands.duplex import run
+        return run(args.session)
+    if args.command == "inbox":
+        from cli.commands.inbox import run
+        return run(args.operation, args.payload)
+    if args.command == "automation":
+        from src.scheduling.automation import cli
+        return cli(args.operation, args.key)
     if args.command == "paper":
         from cli.commands.paper_trade import dispatch as dispatch_paper
         return dispatch_paper(args)
@@ -176,28 +183,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.skills:
         return execution._coerce_exit_code(inspection.cmd_skills())
 
-    if args.swarm_presets:
-        return execution._coerce_exit_code(swarm_runtime.cmd_swarm_presets())
-    if args.swarm_inspect:
-        return execution._coerce_exit_code(swarm_runtime.cmd_swarm_inspect(args.swarm_inspect))
-    if args.swarm_run:
-        parsed_swarm_run = swarm_runtime._parse_swarm_run_args(args.swarm_run)
-        if parsed_swarm_run is None:
-            return common.EXIT_USAGE_ERROR
-        preset_name, vars_json = parsed_swarm_run
-        return execution._coerce_exit_code(swarm_runtime.cmd_swarm_run_live(preset_name, vars_json))
-    if args.swarm_list:
-        return execution._coerce_exit_code(swarm_runtime.cmd_swarm_list())
-    if args.swarm_show:
-        return execution._coerce_exit_code(swarm_runtime.cmd_swarm_show(args.swarm_show))
-    if args.swarm_cancel:
-        return execution._coerce_exit_code(swarm_runtime.cmd_swarm_cancel(args.swarm_cancel))
-    if args.swarm_retry:
-        return execution._coerce_exit_code(swarm_runtime.cmd_swarm_retry_live(args.swarm_retry, resume=args.swarm_resume))
-    if args.swarm_resume:
-        common.console.print("[red]--swarm-resume requires --swarm-retry RUN_ID[/red]")
-        return common.EXIT_USAGE_ERROR
-
+    if (desk_status := desk.dispatch_alias(args)) is not None:
+        return desk_status
     if args.sessions:
         return execution._coerce_exit_code(sessions.cmd_sessions())
     if args.command == "sessions" and args.sessions_command == "migrate":

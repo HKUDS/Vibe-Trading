@@ -713,7 +713,7 @@ def _render_scheduled_proposal(console: Any, proposal: Dict[str, Any]) -> None:
     schedule = job.get("schedule") or {}
     delivery = job.get("delivery") or {}
     operation = proposal.get("operation")
-    verb = "创建" if operation == "create" else "取消"
+    verb = {"create": "创建", "cancel": "取消", "pause": "暂停", "resume": "恢复", "check": "立即检查"}.get(proposal.get("operation"), "?")
     channel_suffix = f" ({delivery.get('channel')})" if delivery.get("channel") else ""
     console.print()
     console.print(f"[bold orange1]定时研究确认 · {verb}[/bold orange1]")
@@ -762,7 +762,7 @@ def _handle_scheduled_proposal_reply(text: str, ctx: InteractiveContext) -> bool
         response.raise_for_status()
         result = response.json()
         if token in {"y", "yes", "确认"}:
-            action = "创建" if proposal.get("operation") == "create" else "取消"
+            action = {"create": "创建", "cancel": "取消", "pause": "暂停", "resume": "恢复", "check": "立即检查"}.get(proposal.get("operation"), "?")
             console.print(
                 f"[green]定时研究任务已{action}:[/green] "
                 f"{result.get('committed_job_id') or '?'}"

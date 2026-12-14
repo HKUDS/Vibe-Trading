@@ -16,10 +16,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from src.tools.paper_trade import engine
-from src.tools.paper_trade.data import fetch_market_data
-from src.tools.paper_trade.rules import MarketRules
-from src.tools.paper_trade.schema import parse_request
+from src.paper.matching import engine
+from src.paper.matching.data import fetch_market_data
+from src.paper.matching.rules import MarketRules
+from src.paper.matching.schema import parse_request
 
 _FIXTURE = Path(__file__).parent / "fixtures" / "paper_trade" / "market" / "hk_00700_tencent.json"
 _DAY = "2026-10-16"  # fixture's last bar; close 417.8

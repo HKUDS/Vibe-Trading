@@ -8,6 +8,7 @@ from functools import partial
 from threading import Event
 
 import httpx
+import pytest
 
 from .scripted_wire import ScriptedWire
 
@@ -31,7 +32,8 @@ def _tool_call(name, **arguments):
     return LLMResponse(tool_calls=[ToolCallRequest(name, name, arguments)], usage_metadata=_USAGE)
 
 
-def test_main_chat_replies_while_desk_runs_then_sees_completion_once(tmp_path, monkeypatch):
+@pytest.mark.parametrize("wake", [False, True])
+def test_main_chat_replies_while_desk_runs_then_sees_completion_once(tmp_path, monkeypatch, wake):
     import api_server
     from src.api import state
     from src.config.accessor import get_env_config
@@ -40,6 +42,7 @@ def test_main_chat_replies_while_desk_runs_then_sees_completion_once(tmp_path, m
     from src.session.service import SessionService
     from src.session.store import SessionStore
 
+    monkeypatch.setattr(get_env_config().agent_tuning, "vibe_trading_background_wake", wake)
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
@@ -73,6 +76,7 @@ def test_main_chat_replies_while_desk_runs_then_sees_completion_once(tmp_path, m
 
     monkeypatch.setattr(lead, "DeskModel", partial(DeskModel, provider=SlowDesk))
     latest_inputs = {}
+    notices = []
 
     class Chat:
         model_name = "scripted-main"
@@ -92,6 +96,8 @@ def test_main_chat_replies_while_desk_runs_then_sees_completion_once(tmp_path, m
             else:
                 question = user.rsplit("\n", 1)[-1]
                 latest_inputs[question] = user
+                notices.extend(line for line in user.splitlines() if _NOTICE in line)
+                assert _REPORT_TEXT not in user
                 answer = "Here is your normal chat reply."
             on_text_chunk(answer)
             return LLMResponse(content=answer, usage_metadata=_USAGE)
@@ -180,15 +186,22 @@ def test_main_chat_replies_while_desk_runs_then_sees_completion_once(tmp_path, m
                 workspace = str(service.store.thread_path(sid).parent / "workspace")
                 # Do not treat the legacy marker or an abandoned context build as proof of delivery.
                 (store.run_dir(run.id) / "desk-completion-injected").touch()
-                abandoned = _desk_completion_lines(sid, workspace)
-                assert abandoned == _desk_completion_lines(sid, workspace)
-                assert len(abandoned) == 1
+                if wake:
+                    await wait_for(lambda: notices and sid not in service._active_tasks)
+                    assert _desk_completion_lines(sid, workspace) == []
+                else:
+                    abandoned = _desk_completion_lines(sid, workspace)
+                    assert abandoned == _desk_completion_lines(sid, workspace)
+                    assert len(abandoned) == 1
                 assert _desk_completion_lines("another-session", None) == []
 
                 await send("Any updates?", "Here is your normal chat reply.")
-                assert latest_inputs["Any updates?"].count(_NOTICE) == 1
+                assert latest_inputs["Any updates?"].count(_NOTICE) == int(not wake)
+                assert len(notices) == 1
+                if not wake:
+                    assert notices == abandoned
                 assert _REPORT_TEXT not in latest_inputs["Any updates?"]
-                notice = json.loads(abandoned[0].split("finished) ", 1)[1])
+                notice = json.loads(notices[0].split("finished) ", 1)[1])
                 assert notice == {
                     "run_id": run.id,
                     "title": read["title"],
@@ -202,8 +215,8 @@ def test_main_chat_replies_while_desk_runs_then_sees_completion_once(tmp_path, m
                 }
                 assert notice["elapsed_seconds"] > 0
                 assert any(
-                    abandoned[0] in (item.get("llm_content") or "")
-                    for item in service.store.thread_log(sid).read() if item.type == "user"
+                    notices[0] in (item.get("content" if wake else "llm_content") or "")
+                    for item in service.store.thread_log(sid).read() if item.type == ("inject" if wake else "user")
                 )
                 assert _desk_completion_lines(sid, workspace) == []
                 await send("Thanks.", "Here is your normal chat reply.")

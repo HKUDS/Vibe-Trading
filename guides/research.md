@@ -606,8 +606,9 @@ vibe-trading memory list
 vibe-trading memory theses
 ```
 
-Due reviews are written by the scheduled job `system:thesis-review` (weekdays
-22:30 UTC) when the scheduler is on, or on request in chat.
+Each new thesis gets its own 1/3/6-month review schedule. Use **Automations**
+to check the next review, pause tracking or resume an older thesis. Reviews
+require a running server or tracking worker. You can also request one in chat.
 
 ### Upload & Analyze Documents
 

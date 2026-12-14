@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Mapping, Optional
 
+from src.session.models import WAKE_PREFIX
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_text, redact_tool_result
 
 ASSISTANT_PHASES = frozenset({"commentary", "final"})
@@ -67,6 +68,7 @@ class _Field:
 # loaded tool names, workspace) are owned by the session runtime.
 _SCHEMA: Dict[str, Optional[Dict[str, _Field]]] = {
     "turn_start": {
+        "origin": _Field(lambda value: value == "background"),
         "prompt": _Field(_is_message_content, required=True),
         "model": _Field(_optional(_is_str)),
         "provider": _Field(_optional(_is_str)),
@@ -181,6 +183,8 @@ def _validate_payload(item_type: str, payload: Mapping[str, Any]) -> Dict[str, A
         if not spec.check(value):
             raise ThreadItemError(f"{item_type} item has an invalid {name!r}")
         result[name] = copy.deepcopy(value)
+    if item_type == "turn_start" and "origin" not in payload:
+        result.pop("origin", None)
     if item_type == "assistant" and result.get("llm_content") is None:
         result.pop("llm_content", None)
     if item_type == "turn_end":
@@ -247,12 +251,15 @@ class ThreadItem:
         Returns:
             Common record fields followed by a deep copy of the payload fields.
         """
+        payload = copy.deepcopy(self.data)
+        if self.type == "turn_start" and self.turn_id.startswith(WAKE_PREFIX):
+            payload.pop("origin", None)
         return {
             "seq": self.seq,
             "ts": self.ts,
             "turn_id": self.turn_id,
             "type": self.type,
-            **copy.deepcopy(self.data),
+            **payload,
         }
 
     @classmethod
@@ -281,6 +288,8 @@ class ThreadItem:
         if not isinstance(item_type, str):
             raise ThreadItemError("type must be a string")
         payload = {k: v for k, v in record.items() if k not in _COMMON_FIELDS}
+        if item_type == "turn_start" and turn_id.startswith(WAKE_PREFIX):
+            payload.setdefault("origin", "background")
         return cls(
             seq=seq,
             ts=float(ts),

@@ -41,7 +41,7 @@ def recover_interrupted_attempts(
         summary = _format_interrupted_message(partial)
         runtime.finish_turn(
             attempt.attempt_id,
-            prompt=attempt.prompt,
+            prompt=attempt.prompt, background_wake=attempt.background_wake,
             status=status,
             run_dir=attempt.run_dir,
             summary=summary,

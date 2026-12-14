@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import queue
 import signal
 import subprocess
 import threading
@@ -182,6 +183,10 @@ class BackgroundManager:
         self._lock = threading.Lock()
         self._condition = threading.Condition(self._lock)
         self._accepting = [True]
+        self.duplex = False
+        self.shell_tools = False
+        self.steering = threading.Event()
+        self.on_started = None
         self._on_completion = on_completion
         self._sandbox = sandbox
         self._workspace_writes: WorkspaceWrites | None = None
@@ -212,6 +217,11 @@ class BackgroundManager:
             Scoped handle over the existing tasks, notifications and store.
         """
         other = BackgroundManager(scope=scope)
+        if scope == self.scope:
+            other.duplex = self.duplex
+            other.shell_tools = self.shell_tools
+            other.steering = self.steering
+            other.on_started = self.on_started
         other.tasks = self.tasks
         other._notifications = self._notifications
         other._lock = self._lock
@@ -288,11 +298,163 @@ class BackgroundManager:
             ))
             self._notifications[:0] = [(record.owner_id, {
                 "task_id": record.task_id, "status": record.status,
+                # A shell command can also be named run_desk. Only Desk uses
+                # deterministic 24-character task ids (shell ids are shorter).
+                **({"tool": "run_desk"} if record.command_preview == "run_desk" and len(record.task_id) == 24 else {}),
                 "command": record.command_preview[:80],
                 "result": (record.result_preview or "(no output)")[:500],
                 "exit_code": record.exit_code,
             }) for record in restored]
         return {"recovered": len(recovered), "unchanged": len(unchanged), "unreadable": unreadable}
+
+    def finish_desk(self, session_id, data):
+        """Return a Desk terminal summary to the conversation that launched it.
+
+        Args:
+            session_id: Trusted session from the persisted Desk run.
+            data: Finalized event without the full report.
+        """
+        import hashlib
+
+        if not session_id or self.scope.owner_id != f"session:{session_id}" or data.get("run_status") == "cancelled":
+            return
+        tid = hashlib.sha256(f"desk:{session_id}:{data['run_id']}".encode()).hexdigest()[:24]
+        with self._lock:
+            if tid in self.tasks:
+                return
+            self.tasks[tid] = dict(owner_id=self.scope.owner_id, attempt_id=self.scope.attempt_id,
+                                   command="run_desk", tool="run_desk", status="running",
+                                   notification_pending=True, started_wall_time=time.time())
+        status = "completed" if data.get("run_status") == "completed" else "error"
+        output = {key: value for key, value in data.items() if key != "run_status"}
+        self._finish(tid, redact_tool_result(json.dumps(output, ensure_ascii=False))[:10000], status, None, None)
+
+    def active_tools(self) -> list[dict]:
+        """Return scoped task summaries without command arguments or results."""
+        with self._lock:
+            return [
+                {"task_id": tid, "tool": t.get("tool", "background_run"),
+                 "status": t["status"], "started_at": t.get("started_wall_time")}
+                for tid, t in self.tasks.items()
+                if self._owns(t) and t["status"] in {"running", "cancelling"}
+            ]
+
+    def reporting_turns(self) -> set[str]:
+        """Return originating attempts for this owner's undelivered results."""
+        with self._lock:
+            return {
+                attempt for owner, notice in self._notifications
+                if owner == self.scope.owner_id and notice["status"] != "cancelled"
+                and (attempt := self.tasks.get(notice["task_id"], {}).get("attempt_id"))
+            }
+
+    def pending_completion(self) -> bool:
+        """Return whether any undelivered, non-cancelled result can wake this session."""
+        with self._lock:
+            return any(owner == self.scope.owner_id and p["status"] in {"completed", "error", "timeout"}
+                       for owner, p in self._notifications)
+
+    def running_receipt(self, fingerprint: str) -> str | None:
+        """Find an already detached invocation within this session.
+
+        Args:
+            fingerprint: Digest of the policy-checked invocation.
+
+        Returns:
+            Existing receipt while the task is running, otherwise None.
+        """
+        with self._lock:
+            for tid, task in self.tasks.items():
+                if self._owns(task) and task["status"] == "running" and task.get("fingerprint") == fingerprint:
+                    return self._receipt(tid, task["tool"])
+        return None
+
+    def adopt(self, name, results, deadline, elapsed, post_result, limit, cancel_signal, fingerprint=None, deliver=None):
+        """Take ownership of an already running invocation without resubmitting it.
+
+        Args:
+            name: Local tool name.
+            results: Single-result queue from the kernel.
+            deadline: Original monotonic deadline or None.
+            elapsed: Milliseconds already spent waiting.
+            post_result: Hook to run once on the final result.
+            limit: Maximum concurrent detached tasks for this owner.
+            cancel_signal: Per-invocation cooperative stop event.
+            fingerprint: Optional digest for coalescing repeat calls.
+            deliver: Bound result persistence and presentation function.
+
+        Returns:
+            A receipt or None when the foreground must keep waiting.
+        """
+        tid = uuid.uuid4().hex[:12]
+        with self._lock:
+            if not self._accepting[0] or sum(
+                self._owns(t) and t["status"] in {"running", "cancelling"} for t in self.tasks.values()
+            ) >= limit:
+                return None
+            start = time.monotonic() - elapsed / 1000
+            self.tasks[tid] = dict(
+                owner_id=self.scope.owner_id, attempt_id=self.scope.attempt_id, tool=name,
+                command=name, status="running", started_at=start, started_wall_time=time.time()-elapsed/1000,
+                exit_code=None, process=None, result=None, notification_pending=True, cancel_requested=False,
+                cancel_signal=cancel_signal, results=results, fingerprint=fingerprint,
+                timeout_seconds=None if deadline is None else deadline-start,
+            )
+            with _LIVE_TASK_IDS_LOCK:
+                _LIVE_TASK_IDS.add(tid)
+        self._persist(tid)
+        self._started(tid, name)
+        threading.Thread(target=self._collect, args=(tid, results, deadline, post_result, cancel_signal, deliver),
+                         name=f"collect-{tid}", daemon=True).start()
+        return self._receipt(tid, name)
+
+    @staticmethod
+    def _receipt(tid, name):
+        return json.dumps({"status": "running", "background": True, "task_id": tid, "tool": name,
+                           "message": "Still running. Do not repeat or poll. Answer new input now. "
+                                      "Results are queued automatically. Never call check_background or load it to wait. "
+                                      "Give only a brief acknowledgement, no placeholder tables or success claims."})
+
+    def _started(self, tid, name):
+        if self.on_started:
+            try:
+                self.on_started({"task_id": tid, "tool": name, "attempt_id": self.scope.attempt_id})
+            except Exception:
+                logging.getLogger(__name__).exception("Background start notification failed")
+
+    def _collect(self, tid, results, deadline, post_result, cancel_signal, deliver):
+        from src.product.tool_results import _is_tool_success
+
+        try:
+            while True:
+                if cancel_signal.is_set():
+                    status, output = "cancelled", "Stopped waiting. Underlying work may still finish."
+                    break
+                left = None if deadline is None else deadline-time.monotonic()
+                if left is not None and left <= 0:
+                    status, output = "timeout", "Tool deadline exceeded. Outcome unknown. Check before retrying."
+                    cancel_signal.set()
+                    break
+                try:
+                    value, error = results.get(timeout=left)
+                except queue.Empty:
+                    continue
+                if cancel_signal.is_set():
+                    continue
+                if error is not None:
+                    raise error
+                output = (deliver(value or "") if deliver else
+                          redact_tool_result(value or "", preserve_format=True)[:_MAX_OUTPUT_CHARS])
+                status = "completed" if _is_tool_success(value or "") else "error"
+                break
+        except BaseException as exc:
+            status, output = "error", redact_text(str(exc))[:1000]
+        if post_result:
+            try:
+                post_result(output, "ok" if status == "completed" else "error")
+            except Exception:
+                logging.getLogger(__name__).exception("Background post hook failed")
+        self._finish(tid, output, status, None, None)
 
     def run(self, command: str) -> str:
         """Start a background task and return its task_id.
@@ -342,6 +504,7 @@ class BackgroundManager:
             with _LIVE_TASK_IDS_LOCK:
                 _LIVE_TASK_IDS.add(task_id)
         self._persist(task_id)
+        self._started(task_id, "background_run")
         threading.Thread(target=self._execute, args=(task_id, command, workspace_call_id.get()), daemon=True).start()
         started = {"status": "ok", "task_id": task_id, "message": f"Started: {command_preview[:80]}"}
         if self._sandbox is not None and self._sandbox.unconfined_fallback:
@@ -403,6 +566,9 @@ class BackgroundManager:
 
         if self._workspace_writes is not None:
             self._workspace_writes.finish(window, success=exit_code == 0, exit_code=exit_code)
+        self._finish(task_id, output, status, exit_code, process)
+
+    def _finish(self, task_id, output, status, exit_code, process):
         with self._lock:
             task = self.tasks.get(task_id)
             if task is None:
@@ -416,6 +582,8 @@ class BackgroundManager:
                     else cancel_message
                 )
                 output = output[:_MAX_OUTPUT_CHARS]
+            task.pop("results", None)
+            task.pop("cancel_signal", None)
             task["status"] = status
             task["result"] = output or "(no output)"
             task["exit_code"] = exit_code
@@ -431,6 +599,9 @@ class BackgroundManager:
                 "command": task["command"][:80], "result": (output or "")[:500],
                 "exit_code": exit_code,
             }
+            if task.get("tool"):
+                payload["tool"] = task["tool"]
+                payload["result"] = (output or "")[:10000]
             self._notifications.append((task["owner_id"], payload))
             task["ended_at"] = time.time()
             task["pid"] = getattr(process, "pid", None)
@@ -520,6 +691,13 @@ class BackgroundManager:
             process = task.get("process")
             task["cancel_requested"] = True
             task["status"] = "cancelling"
+            if task.get("cancel_signal") is not None:
+                task["cancel_signal"].set()
+                # Wake a blocked collector even for tools with no deadline.
+                try:
+                    task["results"].put_nowait((None, None))
+                except queue.Full:
+                    pass  # The worker already woke the collector.
 
         self._persist(task_id)
         if process is not None:
@@ -569,6 +747,9 @@ class BackgroundManager:
                     duration = max(0.0, time.monotonic() - started_at)
                 elapsed = round(duration, 1)
                 payload["elapsed_seconds"] = elapsed
+                if task.get("tool"):
+                    payload["timeout_seconds"] = task.get("timeout_seconds")
+                    return json.dumps(payload, ensure_ascii=False)
                 payload["timeout_seconds"] = _COMMAND_TIMEOUT_SECONDS
                 if status in {"running", "cancelling"}:
                     remaining = max(0.0, _COMMAND_TIMEOUT_SECONDS - duration)

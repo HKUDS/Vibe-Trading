@@ -8,7 +8,6 @@ import json
 import re
 import ssl
 import uuid
-from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from typing import Any, Self
@@ -293,15 +292,11 @@ class WebSocketChannel(BaseChannel):
         self._http_router = gateway.http
         self._tokens = gateway.tokens
         self._media = gateway.media
-        self._transcripts = gateway.transcripts
         self._workspaces = gateway.workspaces
 
         self._stream_text_buffers: dict[tuple[str, str], list[str]] = {}
 
     # -- Subscription bookkeeping -------------------------------------------
-
-    def _workspace_controls_available(self, connection: Any) -> bool:
-        return self._http_router.workspace_controls_available(connection)
 
     def _attach(self, connection: Any, chat_id: str) -> None:
         """Idempotently subscribe *connection* to *chat_id*."""
@@ -318,6 +313,7 @@ class WebSocketChannel(BaseChannel):
             subs.discard(connection)
             if not subs:
                 self._subs.pop(cid, None)
+                self._discard_streams(cid)
         self._conn_default.pop(connection, None)
 
     async def _maybe_push_active_goal_state(self, chat_id: str) -> None:
@@ -670,13 +666,7 @@ class WebSocketChannel(BaseChannel):
         t = envelope.get("type")
         if t == "new_chat":
             new_id = str(uuid.uuid4())
-            scope = await self._workspace_scope_or_error(
-                connection,
-                lambda: self._workspaces.scope_for_new_chat(
-                    envelope,
-                    controls_available=self._workspace_controls_available(connection),
-                ),
-            )
+            scope = await self._workspace_scope_or_error(connection, envelope)
             if scope is None:
                 return
             self._workspaces.persist_scope(new_id, scope)
@@ -708,15 +698,7 @@ class WebSocketChannel(BaseChannel):
             if not _is_valid_chat_id(cid):
                 await self._send_event(connection, "error", detail="invalid chat_id")
                 return
-            scope = await self._workspace_scope_or_error(
-                connection,
-                lambda: self._workspaces.scope_for_set_request(
-                    envelope,
-                    chat_id=cid,
-                    controls_available=self._workspace_controls_available(connection),
-                ),
-                chat_id=cid,
-            )
+            scope = await self._workspace_scope_or_error(connection, envelope, chat_id=cid)
             if scope is None:
                 return
             self._workspaces.persist_scope(cid, scope)
@@ -763,15 +745,7 @@ class WebSocketChannel(BaseChannel):
             if not content.strip() and not media_paths:
                 await self._send_event(connection, "error", detail="missing content")
                 return
-            scope = await self._workspace_scope_or_error(
-                connection,
-                lambda: self._workspaces.scope_for_message(
-                    envelope,
-                    chat_id=cid,
-                    controls_available=self._workspace_controls_available(connection),
-                ),
-                chat_id=cid,
-            )
+            scope = await self._workspace_scope_or_error(connection, envelope, chat_id=cid)
             if scope is None:
                 return
 
@@ -781,7 +755,9 @@ class WebSocketChannel(BaseChannel):
             metadata: dict[str, Any] = {"remote": getattr(connection, "remote_address", None)}
             if envelope.get("webui") is True:
                 metadata["webui"] = True
-                metadata.update(self._transcripts.client_turn_metadata(envelope.get("turn_id")))
+                turn_id = envelope.get("turn_id")
+                if isinstance(turn_id, str) and turn_id:
+                    metadata["turn_id"] = turn_id
             cli_apps = normalize_cli_app_mentions(envelope.get("cli_apps"))
             if cli_apps:
                 metadata["cli_apps"] = cli_apps
@@ -797,15 +773,6 @@ class WebSocketChannel(BaseChannel):
                     "enabled": True,
                     "aspect_ratio": aspect_ratio if isinstance(aspect_ratio, str) else None,
                 }
-            if metadata.get("webui") is True and self.is_allowed(client_id):
-                self._transcripts.append_user_message(
-                    cid,
-                    content,
-                    metadata=metadata,
-                    media_paths=media_paths or None,
-                    cli_apps=cli_apps or None,
-                    mcp_presets=mcp_presets or None,
-                )
             await self._handle_message(
                 sender_id=client_id,
                 chat_id=cid,
@@ -820,12 +787,12 @@ class WebSocketChannel(BaseChannel):
     async def _workspace_scope_or_error(
         self,
         connection: Any,
-        resolver: Callable[[], Any],
+        envelope: dict[str, Any],
         *,
         chat_id: str | None = None,
     ) -> Any | None:
         try:
-            return resolver()
+            return self._workspaces.resolve(envelope, chat_id)
         except WorkspaceScopeError as exc:
             await self._send_event(
                 connection,
@@ -854,6 +821,7 @@ class WebSocketChannel(BaseChannel):
             except Exception as e:
                 self.logger.warning("server task error during shutdown: %s", e)
             self._server_task = None
+        self._stream_text_buffers.clear()
         self._subs.clear()
         self._conn_chats.clear()
         self._conn_default.clear()
@@ -918,7 +886,6 @@ class WebSocketChannel(BaseChannel):
                 msg.chat_id,
                 latency_ms=lat_i,
                 goal_state=gs_blob,
-                metadata=msg.metadata,
             )
             await self.send_session_updated(msg.chat_id, scope="thread")
             return
@@ -935,7 +902,6 @@ class WebSocketChannel(BaseChannel):
             await self.send_file_edit_events(
                 msg.chat_id,
                 edits if isinstance(edits, list) else [],
-                msg.metadata,
             )
             return
         text = msg.content
@@ -971,15 +937,6 @@ class WebSocketChannel(BaseChannel):
             payload["kind"] = "tool_hint"
         elif msg.metadata.get("_progress"):
             payload["kind"] = "progress"
-        phase = "activity" if payload.get("kind") in ("tool_hint", "progress") else "answer"
-        self._transcripts.prepare_and_append(
-            msg.chat_id,
-            payload,
-            metadata=msg.metadata,
-            phase=phase,
-            include_source=True,
-            transcript_overrides={"text": text},
-        )
         raw = json.dumps(payload, ensure_ascii=False)
         if not conns:
             return
@@ -1009,12 +966,6 @@ class WebSocketChannel(BaseChannel):
         stream_id = meta.get("_stream_id")
         if stream_id is not None:
             body["stream_id"] = stream_id
-        self._transcripts.prepare_and_append(
-            chat_id,
-            body,
-            metadata=meta,
-            phase="reasoning",
-        )
         raw = json.dumps(body, ensure_ascii=False)
         if not conns:
             return
@@ -1036,12 +987,6 @@ class WebSocketChannel(BaseChannel):
         stream_id = meta.get("_stream_id")
         if stream_id is not None:
             body["stream_id"] = stream_id
-        self._transcripts.prepare_and_append(
-            chat_id,
-            body,
-            metadata=meta,
-            phase="reasoning",
-        )
         raw = json.dumps(body, ensure_ascii=False)
         if not conns:
             return
@@ -1052,7 +997,6 @@ class WebSocketChannel(BaseChannel):
         self,
         chat_id: str,
         edits: list[dict[str, Any]],
-        metadata: dict[str, Any] | None = None,
     ) -> None:
         conns = list(self._subs.get(chat_id, ()))
         payload: dict[str, Any] = {
@@ -1060,17 +1004,16 @@ class WebSocketChannel(BaseChannel):
             "chat_id": chat_id,
             "edits": edits,
         }
-        self._transcripts.prepare_and_append(
-            chat_id,
-            payload,
-            metadata=metadata,
-            phase="activity",
-        )
         raw = json.dumps(payload, ensure_ascii=False)
         if not conns:
             return
         for connection in conns:
             await self._safe_send_to(connection, raw, label=" file_edit ")
+
+    def _discard_streams(self, chat_id: str) -> None:
+        for key in tuple(self._stream_text_buffers):
+            if key[0] == chat_id:
+                del self._stream_text_buffers[key]
 
     async def send_delta(
         self,
@@ -1080,6 +1023,8 @@ class WebSocketChannel(BaseChannel):
     ) -> None:
         conns = list(self._subs.get(chat_id, ()))
         meta = metadata or {}
+        if not conns:
+            return
         stream_key = (chat_id, str(meta.get("_stream_id") or ""))
         if meta.get("_stream_end"):
             body: dict[str, Any] = {"event": "stream_end", "chat_id": chat_id}
@@ -1099,15 +1044,7 @@ class WebSocketChannel(BaseChannel):
             self._stream_text_buffers.setdefault(stream_key, []).append(delta)
         if meta.get("_stream_id") is not None:
             body["stream_id"] = meta["_stream_id"]
-        self._transcripts.prepare_and_append(
-            chat_id,
-            body,
-            metadata=meta,
-            phase="answer",
-        )
         raw = json.dumps(body, ensure_ascii=False)
-        if not conns:
-            return
         for connection in conns:
             await self._safe_send_to(connection, raw, label=" stream ")
 
@@ -1117,21 +1054,15 @@ class WebSocketChannel(BaseChannel):
         latency_ms: int | None = None,
         *,
         goal_state: dict[str, Any] | None = None,
-        metadata: dict[str, Any] | None = None,
     ) -> None:
         """Signal that the agent has fully finished processing the current turn."""
         conns = list(self._subs.get(chat_id, ()))
+        self._discard_streams(chat_id)
         body: dict[str, Any] = {"event": "turn_end", "chat_id": chat_id}
         if latency_ms is not None:
             body["latency_ms"] = int(latency_ms)
         if goal_state is not None:
             body["goal_state"] = goal_state
-        self._transcripts.prepare_and_append(
-            chat_id,
-            body,
-            metadata=metadata,
-            phase="complete",
-        )
         raw = json.dumps(body, ensure_ascii=False)
         if not conns:
             return

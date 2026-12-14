@@ -1,4 +1,4 @@
-"""Market-agnostic split detector for ``paper_trade_step`` (Step 4 / T4).
+"""Market-agnostic split detector for paper simulation (Step 4 / T4).
 
 R6 / AM-2 / VD-6 (frozen, G1-approved): hk/us serve RAW (unadjusted) prices,
 so a split ex-date can break the ledger. All three markets now use raw

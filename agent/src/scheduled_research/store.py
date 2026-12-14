@@ -1,28 +1,12 @@
-"""Crash-safe store for scheduled research jobs.
+"""SQLite job rows for production. Explicit JSON paths support legacy import and export.
 
-Uses the same atomic write pattern as ``src.live.runtime.jobstore`` (write a
-temp file in the same directory, fsync, replace, fsync the parent dir) so the
-store survives a SIGKILL at any point without corruption.
-
-A missing store file is the only clean empty result. A file that exists but
-fails to parse is quarantined and ``load`` raises ``CorruptStoreError`` instead
-of silently returning an empty list.
-
-Single-writer invariant (scheduler unification): the sole owner of the
-store is the FastAPI lifespan in ``agent/api_server.py``, which starts exactly
-one executor per process (``src/api/scheduled_routes.py``'s singleton). The
-atomic replace below protects readers against torn files, but there is NO
-cross-process locking or merging: multi-process concurrent writes are NOT
-supported and two writers would clobber each other's rows. Two executor
-instances sharing one store path in the SAME process are equally unsupported —
-the second instance's one-shot ``recover_stale_running`` cannot distinguish
-the first's live in-flight RUNNING job from a crashed-process leftover, resets
-it to PENDING and dispatches it again (honest failure mode pinned by
-``agent/tests/test_scheduling_lifespan_owner.py``).
+Only the API lifespan owns research dispatch. Standalone workers own tracking only.
 """
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing, contextmanager
 import json
 import logging
 import os
@@ -31,7 +15,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from src.config.paths import get_runtime_root
-from src.scheduled_research.models import ScheduledResearchJob, validate_schedule, validate_timezone_shape
+from src.scheduled_research.models import DeliveryStatus, ScheduledResearchJob, validate_schedule, validate_timezone_shape
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +59,10 @@ class CorruptStoreError(RuntimeError):
         self.cause = cause
 
 
+class LegacyImportError(RuntimeError):
+    """The original job file needs repair before SQLite can take ownership."""
+
+
 class ScheduledResearchJobStore:
     """Durable, crash-safe persistence for scheduled research jobs.
 
@@ -84,7 +72,7 @@ class ScheduledResearchJobStore:
     live elsewhere.
 
     Attributes:
-        path: Absolute path of the backing JSON file.
+        path: SQLite file in production, or an explicitly selected JSON file.
     """
 
     def __init__(self, path: Optional[Path] = None) -> None:
@@ -92,10 +80,89 @@ class ScheduledResearchJobStore:
 
         Args:
             path: Explicit path. Defaults to
-                ``<runtime root>/scheduled_research/scheduled_research_jobs.json``
+                ``<runtime root>/scheduled_research/scheduled_research_jobs.db``
                 (see :func:`_default_store_path`).
         """
-        self.path: Path = path if path is not None else _default_store_path()
+        self.sqlite = path is None
+        self.path = path if path is not None else _default_store_path().with_suffix(".db")
+
+    @contextmanager
+    def _connection(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if not self.path.exists():
+            # Delivery metadata has the same private permissions as the old JSON file.
+            self.path.touch(mode=0o600, exist_ok=True)
+        with closing(sqlite3.connect(self.path)) as db, db:
+            if not db.execute("PRAGMA user_version").fetchone()[0]:
+                db.execute("BEGIN IMMEDIATE")
+                if not db.execute("PRAGMA user_version").fetchone()[0]:
+                    db.execute("CREATE TABLE jobs(id TEXT PRIMARY KEY, row TEXT NOT NULL)")
+                    # A failed import must keep the source in place. Quarantining
+                    # it would let the next startup accept an empty database.
+                    source = self.path.with_suffix(".json")
+                    try:
+                        legacy = ScheduledResearchJobStore(source)._read_json()
+                    except (OSError, ValueError, KeyError, TypeError) as exc:
+                        raise LegacyImportError(
+                            f"Cannot import scheduled research from {source}. "
+                            "Repair or restore the JSON file and restart. "
+                            "To start without scheduled research, set VIBE_TRADING_ENABLE_SCHEDULER=0."
+                        ) from exc
+                    for job in legacy.values():
+                        if job.executor_kind == "prompt":
+                            job.paused = True
+                            # Resuming a schedule authorizes future runs only.
+                            # A pre-upgrade send may already have reached its target.
+                            if job.delivery.status in (DeliveryStatus.SENDING, DeliveryStatus.PENDING):
+                                job.delivery.status = DeliveryStatus.FAILED
+                                job.delivery.error = (
+                                    "Delivery unconfirmed during upgrade. Check the previous session "
+                                    "and destination before sending the briefing manually."
+                                )
+                        self._put(db, job)
+                    db.execute("PRAGMA user_version=1")
+                db.commit()
+            yield db
+
+    @staticmethod
+    def _decode(raw: str) -> ScheduledResearchJob:
+        job = ScheduledResearchJob.from_dict(json.loads(raw))
+        # Transient compare-and-swap token. Never include it in the job schema
+        # or compare reserialized JSON from a different application version.
+        job._stored_row = raw
+        return job
+
+    def update_current(self, job: ScheduledResearchJob, *, validate: bool = True) -> bool:
+        """Update a loaded job only if another writer has not changed it.
+
+        Args:
+            job: Mutable snapshot returned by get or load.
+            validate: Validate authored schedules. Lifecycle writes skip this.
+
+        Returns:
+            False if the SQLite row was edited, replaced or deleted since the read.
+            Explicit JSON files retain the original single-writer behavior.
+        """
+        if not self.sqlite:
+            self.upsert(job, validate=validate)
+            return True
+        if validate:
+            validate_schedule(job.schedule)
+            validate_timezone_shape(job.timezone)
+        raw = json.dumps(job.to_dict(), ensure_ascii=False)
+        with self._connection() as db:
+            changed = db.execute(
+                "UPDATE jobs SET row=? WHERE id=? AND row=?",
+                (raw, job.id, getattr(job, "_stored_row", None)),
+            ).rowcount
+        if changed:
+            job._stored_row = raw
+        return bool(changed)
+
+    @staticmethod
+    def _put(db, job):
+        db.execute("INSERT OR REPLACE INTO jobs VALUES(?,?)",
+                   (job.id, json.dumps(job.to_dict(), ensure_ascii=False)))
 
     # ------------------------------------------------------------------
     # Public API
@@ -109,22 +176,28 @@ class ScheduledResearchJobStore:
             written.
 
         Raises:
-            CorruptStoreError: When the file exists but cannot be parsed.
+            CorruptStoreError: When an explicit JSON store cannot be parsed.
+            LegacyImportError: When the first SQLite import cannot read the old store.
         """
-        if not self.path.exists():
-            return {}
+        if self.sqlite:
+            with self._connection() as db:
+                return {key: self._decode(raw)
+                        for key, raw in db.execute("SELECT id,row FROM jobs")}
         try:
-            raw = self.path.read_text(encoding="utf-8")
-            envelope = json.loads(raw)
-            jobs_raw = self._extract_jobs(envelope)
-            result: Dict[str, ScheduledResearchJob] = {}
-            for item in jobs_raw:
-                job = ScheduledResearchJob.from_dict(item)
-                result[job.id] = job
-            return result
+            return self._read_json()
         except (OSError, ValueError, KeyError, TypeError) as exc:
             quarantined = self._quarantine(str(exc))
             raise CorruptStoreError(self.path, quarantined, str(exc)) from exc
+
+    def _read_json(self) -> Dict[str, ScheduledResearchJob]:
+        """Read a legacy store without renaming or modifying the source."""
+        try:
+            raw = self.path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return {}
+        rows = self._extract_jobs(json.loads(raw))
+        jobs = (ScheduledResearchJob.from_dict(item) for item in rows)
+        return {job.id: job for job in jobs}
 
     def save(self, jobs: Dict[str, ScheduledResearchJob]) -> None:
         """Atomically persist the full job set.
@@ -139,6 +212,12 @@ class ScheduledResearchJobStore:
         Raises:
             OSError: When the directory cannot be created or the write fails.
         """
+        if self.sqlite:
+            with self._connection() as db:
+                db.execute("DELETE FROM jobs")
+                for job in jobs.values():
+                    self._put(db, job)
+            return
         target = self.path
         target.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(self._envelope(jobs), ensure_ascii=False, indent=2)
@@ -180,6 +259,10 @@ class ScheduledResearchJobStore:
         if validate:
             validate_schedule(job.schedule)
             validate_timezone_shape(job.timezone)
+        if self.sqlite:
+            with self._connection() as db:
+                self._put(db, job)
+            return
         jobs = self.load()
         jobs[job.id] = job
         self.save(jobs)
@@ -193,6 +276,10 @@ class ScheduledResearchJobStore:
         Returns:
             The matching job or ``None``.
         """
+        if self.sqlite:
+            with self._connection() as db:
+                row = db.execute("SELECT row FROM jobs WHERE id=?", (job_id,)).fetchone()
+                return self._decode(row[0]) if row else None
         return self.load().get(job_id)
 
     def list_jobs(
@@ -227,6 +314,9 @@ class ScheduledResearchJobStore:
             ``True`` when the job was found and removed; ``False`` when it was
             not in the store.
         """
+        if self.sqlite:
+            with self._connection() as db:
+                return bool(db.execute("DELETE FROM jobs WHERE id=?", (job_id,)).rowcount)
         jobs = self.load()
         if job_id not in jobs:
             return False

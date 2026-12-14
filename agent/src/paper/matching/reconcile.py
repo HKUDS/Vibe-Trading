@@ -1,4 +1,4 @@
-"""Independent ledger reconciliation for a ``paper_trade_step`` result.
+"""Independent ledger reconciliation for a paper simulation result.
 
 The input is the initial account state and the returned success document. This
 module replays fills with Decimal arithmetic and checks fees, cash, positions,
@@ -164,10 +164,10 @@ def reconcile_document(account_state: Any, result: Any) -> dict[str, Any]:
     """Return a JSON-ready reconciliation report or raise for malformed input."""
     if (
         not isinstance(result, dict)
-        or result.get("tool") != "paper_trade_step"
+        or result.get("tool") not in ("paper_trade", "paper_trade_step")
         or result.get("status") not in (None, "ok")
     ):
-        raise ValueError("result must be a successful paper_trade_step document")
+        raise ValueError("result must be a successful paper_trade_step or paper_trade simulation document")
     market = _text(result.get("market"), "result.market")
     fee_model = result.get("effective_fee_model")
     if not isinstance(fee_model, dict):
@@ -281,7 +281,7 @@ def reconcile_document(account_state: Any, result: Any) -> dict[str, Any]:
     ]
     return {
         "status": "ok",
-        "tool": "paper_trade_reconcile",
+        "tool": "paper_trade",
         "reconciled": not issues,
         "summary": {
             "fills_checked": len(fills),

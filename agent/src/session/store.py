@@ -264,7 +264,7 @@ class SessionStore:
         attempt_dir.mkdir(parents=True, exist_ok=True)
         self._write_json(
             self._attempt_file(attempt.session_id, attempt.attempt_id),
-            attempt.to_dict(),
+            attempt.storage_record(),
         )
         return attempt
 
@@ -292,7 +292,7 @@ class SessionStore:
         """
         self._write_json(
             self._attempt_file(attempt.session_id, attempt.attempt_id),
-            attempt.to_dict(),
+            attempt.storage_record(),
         )
 
     def list_attempts(self) -> List[Attempt]:

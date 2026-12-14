@@ -12,6 +12,11 @@ from typing import Any, Dict, Optional
 from src.tools.redaction import redact_text
 
 
+# Public attempt ids are opaque. Only host-generated reporting turns use
+# this namespace, so older readers can keep their strict JSON field sets.
+WAKE_PREFIX = "wake-"
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -205,6 +210,8 @@ class Attempt:
     error: Optional[str] = None
     metrics: Optional[Dict[str, Any]] = None
     queued_input_id: Optional[str] = None
+    background_wake: bool = False
+    duplex: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize the attempt to a dictionary.
@@ -213,6 +220,10 @@ class Attempt:
             Attempt fields with the status value and queued_input_id when set.
         """
         data = asdict(self)
+        if not self.duplex:
+            data.pop("duplex")
+        if not self.background_wake:
+            data.pop("background_wake")
         if self.queued_input_id is None:
             data.pop("queued_input_id")
         data["status"] = self.status.value
@@ -231,9 +242,39 @@ class Attempt:
         data = dict(data)
         if "status" in data:
             data["status"] = AttemptStatus(data["status"])
+        if str(data.get("attempt_id", "")).startswith(WAKE_PREFIX):
+            data["background_wake"] = True
         if data.get("error"):
             data["error"] = redact_text(data["error"])
         return cls(**data)
+
+    @classmethod
+    def wake(cls, session_id: str, parent_attempt_id: str, prompt: str) -> Attempt:
+        """Create a reporting turn in the host-owned attempt namespace.
+
+        Args:
+            session_id: Owner of the completed work.
+            parent_attempt_id: Last completed turn.
+            prompt: Host instructions for the reporting model.
+
+        Returns:
+            A tool-free wake attempt.
+        """
+        return cls(attempt_id=WAKE_PREFIX + uuid.uuid4().hex[:12], session_id=session_id,
+                   parent_attempt_id=parent_attempt_id, prompt=prompt, background_wake=True)
+
+    def storage_record(self) -> Dict[str, Any]:
+        """Return an attempt readable by the pre-duplex session store.
+
+        Returns:
+            Durable attempt fields. Duplex controls only the live invocation.
+            Older explicit wake markers remain readable on unprefixed attempts.
+        """
+        data = self.to_dict()
+        data.pop("duplex", None)
+        if self.attempt_id.startswith(WAKE_PREFIX):
+            data.pop("background_wake", None)
+        return data
 
     def mark_running(self) -> None:
         """Mark the attempt as running and record when execution began."""

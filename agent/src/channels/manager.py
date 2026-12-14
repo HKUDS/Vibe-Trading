@@ -536,7 +536,6 @@ class ChannelManager:
             await channel.send_file_edit_events(
                 msg.chat_id,
                 edits if isinstance(edits, list) else [],
-                msg.metadata,
             )
         elif msg.metadata.get("_stream_delta") or msg.metadata.get("_stream_end"):
             await channel.send_delta(msg.chat_id, msg.content, msg.metadata)

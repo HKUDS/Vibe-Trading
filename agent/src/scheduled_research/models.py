@@ -290,6 +290,9 @@ class ScheduledResearchJob:
     last_verdict: Optional[VerdictRecord] = None
     project_id: Optional[str] = None
     project_note_id: Optional[str] = None
+    paused: bool = False
+    execution_result: Optional[str] = None
+    run_history: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize to a plain JSON-serializable dict.
@@ -314,6 +317,9 @@ class ScheduledResearchJob:
             "executor_kind": self.executor_kind,
             "internal_callable": self.internal_callable,
             "end_at": self.end_at,
+            "paused": self.paused,
+            "execution_result": self.execution_result,
+            "run_history": self.run_history[:10],
             "next_run_at": self.next_run_at,
             "status": self.status.value,
             "created_at": self.created_at,
@@ -463,6 +469,9 @@ class ScheduledResearchJob:
             executor_kind=executor_kind,
             internal_callable=internal_callable,
             end_at=end_at,
+            paused=data.get("paused", False) is not False,
+            execution_result=data.get("execution_result"),
+            run_history=list(data.get("run_history") or [])[:10],
             next_run_at=next_run_at,
             status=status,
             created_at=created_at,

@@ -534,3 +534,23 @@ def test_oversized_metrics_summary_reports_omission(summary_run_dir):
     assert "summary" not in result
     assert "exceeds the result budget" in result["summary_omitted"]
     assert len(json.dumps(result)) <= TOOL_RESULT_LIMIT
+
+
+def test_wake_keeps_metrics_and_fills_when_full_summary_cannot_fit(summary_run_dir):
+    from src.config.limits import TOOL_RESULT_LIMIT
+
+    card = _run_card()
+    card["structured_metrics"] = {"detail": "x" * TOOL_RESULT_LIMIT}
+    card["data_sources"] = ["yfinance"]
+    card["signal_timing"] = {"engine_delay_bars": 1}
+    (summary_run_dir / "run_card.json").write_text(json.dumps(card))
+    ledger = summary_run_dir / "artifacts" / "fills.jsonl"
+    ledger.write_text('{"timestamp":"2024-01-03","action":"open"}\n{"timestamp":"2024-01-04","action":"close"}\n')
+    result = _run_tool(summary_run_dir, _FakeRunResult(success=True, exit_code=0))
+    assert result["run_facts"]["metrics"] == CARD_METRICS
+    assert result["run_facts"]["execution"]["fill_count"] == 2
+    assert result["run_facts"]["execution"]["data_sources"] == ["yfinance"]
+    assert result["run_facts"]["execution"]["signal_timing"] == {"engine_delay_bars": 1}
+    assert len(json.dumps(result)) <= TOOL_RESULT_LIMIT
+    ledger.write_text("{malformed")
+    assert "fill_count" not in build_backtest_summary(summary_run_dir)["execution"]

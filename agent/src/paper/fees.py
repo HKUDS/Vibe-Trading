@@ -92,6 +92,13 @@ def calculate(params: dict, market: str, day: date, side: str,
             break
         resolved.update({key: value for key, value in period.items() if key != "from"})
     resolved.update(params["overrides"])
+    return _fee_components(resolved, market, side, quantity, price, is_etf=is_etf,
+                           whole_stamp=schedule == "legacy_v1")
+
+
+def _fee_components(resolved, market, side, quantity, price, *, is_etf=False,
+                    whole_stamp=False, sec_on_buy=False) -> Fee:
+    """Price a fill using already resolved terms, independent of ledger storage."""
     notional = quantity * price
 
     def rate(key):
@@ -101,12 +108,12 @@ def calculate(params: dict, market: str, day: date, side: str,
         components = {
             "commission": max(rate("commission_min"), notional * rate("commission_rate")),
             "stamp_tax": notional * rate("stamp_tax")
-            if not is_etf and (side == "sell" or resolved["stamp_on_buy"]) else _ZERO,
+            if not is_etf and (side == "sell" or resolved.get("stamp_on_buy", False)) else _ZERO,
             "transfer_fee": _ZERO if is_etf else notional * rate("transfer_fee"),
         }
     elif market == "hk":
         stamp = _ZERO if is_etf and resolved.get("etf_stamp_exempt") else notional * rate("hk_stamp_tax")
-        if schedule == "legacy_v1":
+        if whole_stamp:
             stamp = stamp.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
         components = {
             "commission": max(rate("commission_min"), notional * rate("hk_commission")),
@@ -117,6 +124,6 @@ def calculate(params: dict, market: str, day: date, side: str,
     else:
         components = {
             "commission": max(rate("commission_min"), quantity * rate("commission_per_share")),
-            "sec_fee": notional * rate("sec_fee_rate") if side == "sell" else _ZERO,
+            "sec_fee": notional * rate("sec_fee_rate") if side == "sell" or sec_on_buy else _ZERO,
         }
     return Fee(money(sum(components.values(), _ZERO)), components)

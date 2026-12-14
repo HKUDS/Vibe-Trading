@@ -1,7 +1,7 @@
 """T8 gate — the pure per-order volume-share policy (pt-v1.3).
 
 Pins the arithmetic the 5m matcher (T11) consumes from
-``src.tools.paper_trade.volume_policy``:
+``src.paper.matching.volume_policy``:
 
 * a MARKET order is capped by its own share of the full continuous-session
   volume; a LIMIT order by its own share of the matched bar's volume;
@@ -26,7 +26,7 @@ from pathlib import Path
 
 import pytest
 
-from src.tools.paper_trade import schema, volume_policy
+from src.paper.matching import schema, volume_policy
 
 #: Below-one-lot: 250 * 0.25 = 62.5 shares < one cn_a lot (100).
 _ONE_LOT = 100

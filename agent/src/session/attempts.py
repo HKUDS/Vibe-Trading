@@ -88,7 +88,7 @@ class AttemptRunner:
         try:
             self.runtime(session_id).finish_turn(
                 attempt.attempt_id,
-                prompt=attempt.prompt,
+                prompt=attempt.prompt, background_wake=attempt.background_wake,
                 status=attempt.status.value,
                 run_dir=attempt.run_dir,
                 pending_inputs=(self.list_pending_inputs(session_id)
@@ -161,7 +161,7 @@ class AttemptRunner:
             reply_content += "\n\n" + "\n\n".join(dict.fromkeys(links))
         self.runtime(session_id).finish_turn(
             attempt.attempt_id,
-            prompt=attempt.prompt,
+            prompt=attempt.prompt, background_wake=attempt.background_wake,
             status=attempt.status.value,
             usage=result.get("usage"),
             elapsed_ms=reply_metadata["elapsed_ms"],

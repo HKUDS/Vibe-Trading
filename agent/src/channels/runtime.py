@@ -221,7 +221,7 @@ class ChannelRuntime:
                 job = proposal.get("job") or {}
                 schedule = job.get("schedule") or {}
                 delivery = job.get("delivery") or {}
-                action = "create" if proposal.get("operation") == "create" else "cancel"
+                action = proposal.get("operation")
                 email_format = ""
                 if delivery.get("channel") == "email":
                     label = {"html": "HTML", "pdf": "PDF"}.get(delivery.get("format"), "plain text")
@@ -321,7 +321,7 @@ class ChannelRuntime:
             if is_commit:
                 result = commit_proposal(proposal["proposal_id"])
                 action = (
-                    "created" if proposal.get("operation") == "create" else "cancelled"
+                    {"create":"created","cancel":"cancelled","pause":"paused","resume":"resumed","check":"queued"}.get(proposal.get("operation"))
                 )
                 content = (
                     f"✅ Scheduled research job {action}: "

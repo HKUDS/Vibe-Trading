@@ -1,4 +1,4 @@
-"""Three-market rule matrix for ``paper_trade_step`` (pt-v1.1 Step 3 / T3).
+"""Three-market rule matrix for paper simulation (pt-v1.1 Step 3 / T3).
 
 REQUIREMENTS §4 frozen semantics (values are the registered defaults; any
 micro-adjustment is a delivery-note item, VD-9):
@@ -44,7 +44,9 @@ from typing import Mapping
 from backtest.engines.china_a import ChinaAEngine
 from backtest.engines.global_equity import GlobalEquityEngine
 
+from ..fees import _fee_components, decimal as money, money as quantize_money
 from . import state_hash
+from .execution import position_rejection, price_rejection
 
 __all__ = [
     "CN_A_LOT_SHARES",
@@ -85,18 +87,7 @@ CN_A_LOT_SHARES = 100
 US_LOT_SHARES = 1
 
 _CENT = Decimal("0.01")
-_ONE = Decimal("1")
 _ZERO = Decimal("0")
-
-
-def money(value: object) -> Decimal:
-    """Money-path entry conversion: ``Decimal(str(x))`` (VD-9)."""
-    return Decimal(str(value))
-
-
-def quantize_money(value: Decimal) -> Decimal:
-    """Quantize to 2dp ROUND_HALF_UP — the frozen money discipline (VD-9)."""
-    return value.quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
 class MarketRules:
@@ -121,7 +112,13 @@ class MarketRules:
         self.effective_fee_model: dict[str, float] = state_hash.effective_fee_model(
             market, dict(fee_model or {})
         )
-        self._fm = {key: money(value) for key, value in self.effective_fee_model.items()}
+        # The snapshot protocol predates the dated fee schedules. Only the
+        # public field names and the two rounding/side conventions differ.
+        names = {"stamp_tax_sell": "stamp_tax"}
+        if market == "hk":
+            names = {"commission_rate": "hk_commission", "stamp_tax_rate": "hk_stamp_tax",
+                     "regulatory_levy_rate": "hk_levy"}
+        self._fm = {names.get(k, k): v for k, v in self.effective_fee_model.items()}
         #: §4 settlement row: T+1 applies to cn_a sells only.
         self.t_plus_1 = market == "cn_a"
         #: §4 price-limit row: bands exist for cn_a only (hk/us: none).
@@ -167,33 +164,8 @@ class MarketRules:
 
     def fee(self, side: str, qty: float, price: float) -> Decimal:
         """Total fee for one fill, quantized to 2dp ROUND_HALF_UP."""
-        q = money(qty)
-        notional = q * money(price)
-        if self.market == "cn_a":
-            commission = max(notional * self._fm["commission_rate"], self._fm["commission_min"])
-            total = commission + notional * self._fm["transfer_fee"]
-            if side == "sell":
-                total += notional * self._fm["stamp_tax_sell"]
-        elif self.market == "hk":
-            commission = max(notional * self._fm["commission_rate"], self._fm["commission_min"])
-            # Per order per side, whole HKD, ROUND_HALF_UP (VD-9 registered
-            # choice; HKEX itself ceils — delivery-note item #7).
-            stamp = (notional * self._fm["stamp_tax_rate"]).quantize(_ONE, rounding=ROUND_HALF_UP)
-            total = commission + stamp + notional * self._fm["regulatory_levy_rate"]
-        else:
-            commission = max(q * self._fm["commission_per_share"], self._fm["commission_min"])
-            total = commission + notional * self._fm["sec_fee_rate"]  # SEC fee: 0 (§4)
-        return quantize_money(total)
-
-    def buy_cost(self, qty: float, price: float) -> Decimal:
-        """Settled buy cost = 2dp notional + fee (§4 cash gate: qty×price+fee ≤ cash)."""
-        return quantize_money(money(qty) * money(price)) + self.fee("buy", qty, price)
-
-    def sell_proceeds(self, qty: float, price: float) -> Decimal:
-        """Settled sell proceeds = 2dp notional - fee, matching ledger mutation."""
-        return quantize_money(money(qty) * money(price)) - self.fee("sell", qty, price)
-
-    # ── Price bands + limit orders (§4 成交价/涨跌停 rows) ──
+        return _fee_components(self._fm, self.market, side, money(qty), money(price),
+                               whole_stamp=True, sec_on_buy=True).total
 
     def band_rejection(
         self, side: str, close: float, up_limit: float | None, down_limit: float | None
@@ -210,23 +182,11 @@ class MarketRules:
         if not self.has_price_limits:
             return None
         close_q = money(close).quantize(_CENT, rounding=ROUND_HALF_UP)
-        if side == "buy" and up_limit is not None:
-            if close_q >= money(up_limit).quantize(_CENT, rounding=ROUND_HALF_UP):
-                return "limit_up"
-        if side == "sell" and down_limit is not None:
-            if close_q <= money(down_limit).quantize(_CENT, rounding=ROUND_HALF_UP):
-                return "limit_down"
-        return None
-
-    def limit_order_violation(self, side: str, close: float, limit: float | None) -> bool:
-        """AM-7 frozen semantics: buy fills only when close ≤ limit; sell only
-        when close ≥ limit (fill price = close either way)."""
-        if limit is None:
-            return False
-        close_d, limit_d = money(close), money(limit)
-        return close_d > limit_d if side == "buy" else close_d < limit_d
-
-    # ── Financial gates (§4 资金/持仓 row; AM-14 slots 8-10) ──
+        return price_rejection(
+            side, close_q,
+            upper=quantize_money(money(up_limit)) if up_limit is not None else None,
+            lower=quantize_money(money(down_limit)) if down_limit is not None else None,
+        )
 
     def sell_position_rejection(
         self, side: str, qty: float, total: Decimal, bought_today: Decimal
@@ -240,28 +200,5 @@ class MarketRules:
         requires ``total >= qty`` and can never steal an
         ``insufficient_position`` case.
         """
-        if side != "sell":
-            return None
-        q = money(qty)
-        if self.t_plus_1 and total >= q > total - bought_today:
-            return "t_plus_1"
-        if q > total:
-            return "insufficient_position"
-        return None
-
-    def cash_rejection(
-        self,
-        side: str,
-        qty: float,
-        price: float,
-        cash: Decimal,
-        *,
-        volume_share: bool = False,
-    ) -> str | None:
-        """AM-14 slot ``insufficient_cash``; exact-zero projected cash is allowed."""
-        if side == "buy":
-            return "insufficient_cash" if self.buy_cost(qty, price) > cash else None
-        if side == "sell" and volume_share:
-            projected_cash = money(cash) + self.sell_proceeds(qty, price)
-            return "insufficient_cash" if projected_cash < _ZERO else None
-        return None
+        available = total - bought_today if self.t_plus_1 else total
+        return position_rejection(side, money(qty), total, available)

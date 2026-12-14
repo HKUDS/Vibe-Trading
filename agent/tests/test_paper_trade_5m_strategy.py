@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 
-from src.tools.paper_trade.wire import received_state_hash_from_payload
+from src.paper.matching.wire import received_state_hash_from_payload
 from tests.paper_trade_5m_fixtures import (
     DispersedFirstBarLoader,
     FixtureLoader,

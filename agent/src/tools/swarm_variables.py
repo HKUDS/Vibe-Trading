@@ -1,6 +1,6 @@
-"""Prompt-to-variable extraction for swarm preset task templates.
+"""Extract candidate inputs for Desk templates.
 
-`SwarmTool` resolves the team preset from the user prompt and then fills the
+`RunDeskTool` resolves the team preset from the user prompt and then fills the
 preset's YAML template variables. The helpers here keep those variables tied
 to what the user actually asked for, using the vocabularies declared in each
 preset YAML under ``agent/src/desk/templates/``.

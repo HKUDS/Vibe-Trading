@@ -3,7 +3,7 @@
 import pandas as pd
 import pytest
 
-from src.tools.paper_trade import data
+from src.paper.matching import data
 
 
 @pytest.mark.parametrize(
@@ -54,7 +54,7 @@ def test_resolved_loader_requires_raw_prices(
 
 def test_tencent_execution_adapter_reads_only_the_raw_endpoint(monkeypatch):
     from backtest.loaders.tencent_loader import DataLoader
-    from src.tools.paper_trade.raw_loader import TencentRawLoader
+    from src.paper.matching.raw_loader import TencentRawLoader
     calls = []
 
     def fetch(self, code, start, end, forward_adjusted=True):

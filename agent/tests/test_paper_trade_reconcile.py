@@ -76,8 +76,9 @@ def _execute(document, account_state=None):
     )
 
 
-def test_valid_document_reconciles_without_issues() -> None:
-    payload = _execute(_document())
+@pytest.mark.parametrize("tool", ["paper_trade_step", "paper_trade"])
+def test_valid_document_reconciles_without_issues(tool: str) -> None:
+    payload = _execute(_document(tool=tool))
 
     assert payload["status"] == "ok"
     assert payload["reconciled"] is True

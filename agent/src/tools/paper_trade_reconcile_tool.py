@@ -6,7 +6,7 @@ import json
 from typing import Any
 
 from src.agent.tools import BaseTool
-from src.tools.paper_trade.reconcile import reconcile_document
+from src.paper.matching.reconcile import reconcile_document
 
 
 class PaperTradeReconcileTool(BaseTool):

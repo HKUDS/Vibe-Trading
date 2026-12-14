@@ -1,4 +1,4 @@
-"""Market-data supply layer for ``paper_trade_step`` (pt-v1.1 Step 2 / T2).
+"""Market-data supply layer for paper simulation (pt-v1.1 Step 2 / T2).
 
 Public surface (the Step 3 engine consumes exactly these names):
 :data:`MARKET_LOADER_KEYS` (resolve_loader wiring cn_a→a_share / hk→hk_equity

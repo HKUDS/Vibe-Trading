@@ -8,7 +8,7 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
-from src.tools.paper_trade.state_hash import effective_fee_model
+from src.paper.matching.state_hash import effective_fee_model
 
 from .calendar import session
 from .fees import decimal, money, snapshot

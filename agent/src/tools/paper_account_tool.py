@@ -48,7 +48,7 @@ class PaperAccountTool(BaseTool):
 
     name = "paper_account"
     description = (
-        "Read paper accounts. Use show for balances, fills, performance and daily settlement diagnostics. History is newest first."
+        "Read paper accounts. Use show for balances, fills, performance and daily settlement diagnostics. Newest first. For automatic updates use scheduled_research status with job_id paper:<id>."
     )
     catalog_summary = "Read paper accounts, personal strategy versions, shadow comparisons, holdings, fills and NAV history."
     is_readonly = True
@@ -99,11 +99,11 @@ class PaperTradeTool(FileBoundTool, BaseTool):
         "Learn personal strategies, backtest, review, track a shadow or manage simulated accounts and orders."
     )
     description = (
-        "Simulated funds only. Queue fx with request_id, cash, from_ccy, to_ccy. Create with label, base_currency and cash. Use the same request_id on retries "
-        "of create/order/attach/detach. Check show.daily before requesting manual settlement. Never sends broker orders. "
-        "Import a complete journal with opening cash and through. Refresh with source_id. "
-        "Backtest/review with source_id and version. Track adds label and request_id and starts from the "
-        "latest real snapshot. Switch with account_id and version or stop with account_id."
+        "Local simulation only. Simulate unsaved or reconcile account_state against result. "
+        "Create with label, base_currency, cash or snapshot. 5m mainland CNY only. "
+        "Reuse request_id on retries. Import full journal with opening cash and through. "
+        "Backtest/review/track by source_id and version. Track from latest snapshot with label and request_id. "
+        "Switch by account_id and version."
     )
     is_readonly = False
     repeatable = True
@@ -117,13 +117,21 @@ class PaperTradeTool(FileBoundTool, BaseTool):
                     *PersonalAction.model_fields["action"].annotation.__args__,
                 ],
             },
-            "account_id": {"type": "string", "description": "Paper account ID except for create."},
+            "account_id": {"type": "string", "description": "Local account ID."},
             "request_id": {"type": "string", "description": "Unique stable request ID."},
+            "automatic": {"type": "boolean", "description": "Create only. Daily catch-up while hosted (default true)."},
             "label": {"type": "string", "description": "New account label."},
             "base_currency": {"type": "string", "enum": ["CNY", "HKD", "USD"]},
             "from_ccy": {"type": "string", "enum": ["CNY", "HKD", "USD"]},
             "to_ccy": {"type": "string", "enum": ["CNY", "HKD", "USD"]},
             "cash": {"type": "number", "description": "Initial cash or source amount for fx."},
+            "interval": {"type": "string", "enum": ["1D", "5m"]},
+            "positions": {"type": "array", "description": "Opening holdings with symbol, qty and avg_cost.",
+                          "items": {"type": "object", "description": "One cash equity position."}},
+            "snapshot": {"type": "object", "description": "Create from {cash, positions: [{symbol, qty, avg_cost}]}."},
+            "simulation": {"type": "object", "description": "market (cn_a, hk, us), account_state {cash, positions}, from_date, to_date, orders [{symbol,side,qty,limit?,order_id?}] or strategy_path. Optional interval 5m, fill_model volume_share, order_volume_ratio and cancel_schedule for cn_a."},
+            "account_state": {"type": "object", "description": "Opening cash and positions for reconciliation."},
+            "result": {"type": "object", "description": "Complete simulation receipt to audit."},
             "start": {"type": "string", "enum": ["today", "next_session"]},
             "strategy_ref": {"type": "string", "description": "Daily backtest run ID to bind."},
             "symbol": {"type": "string", "description": "Exchange-qualified security code."},
@@ -134,56 +142,56 @@ class PaperTradeTool(FileBoundTool, BaseTool):
             "order_id": {"type": "string", "description": "Simulated order to cancel."},
             "snapshot_id": {
                 "type": "string",
-                "description": "Persisted portfolio snapshot for cross-checking.",
+                "description": "Portfolio snapshot ID.",
             },
             "portfolio_source": {
                 "type": "string",
-                "description": "Selected portfolio source for the same snapshot.",
+                "description": "Source within snapshot.",
             },
             "anchor_version": {
                 "type": "string",
                 "description": "Latest source digest reviewed before tracking.",
             },
-            "source_id": {"type": "string", "description": "Omit on first import. Never invent this ID. Use a returned source_id for updates."},
+            "source_id": {"type": "string", "description": "Returned ID only. Omit on first import."},
             "version": {"type": "string", "description": "Accepted personal strategy digest."},
             "journal_path": {
                 "type": "string",
-                "description": "Use the supplied uploads/... path directly. Never search the filesystem for journals.",
+                "description": "Supplied uploads/... only. Never search.",
             },
             "include_review": {
                 "type": "boolean",
-                "description": "On import only, return historical review for an accepted version.",
+                "description": "Import with historical review.",
             },
             "through": {"type": "string", "description": "Last covered session YYYY-MM-DD."},
             "initial": {
                 "type": "array",
-                "description": "Opening inventory before the first journal transaction.",
+                "description": "Pre-journal holdings.",
                 "items": {"type": "object", "description": "One holding with symbol, qty and avg_cost."},
             },
             "transfers": {
                 "type": "object",
-                "description": "Signed settled shares {date: {symbol: qty}} before open.",
+                "description": "Pre-open {date: {symbol: signed qty}}.",
             },
             "reconcile_from": {
                 "type": "string",
-                "description": "Fork corrected history from latest digest only on explicit instruction.",
+                "description": "Latest digest. Fork only on request.",
             },
             "account_ids": {
                 "type": "array",
-                "description": "Distinct shadow accounts for combine with base_currency.",
+                "description": "Distinct shadows to combine.",
                 "items": {"type": "string", "description": "Shadow ID."},
             },
             "flows": {"type": "object", "description": "Signed external cash by session date."},
             "hk_lot_sizes": {
                 "type": "object",
-                "description": "Required symbol to board lot mapping for Hong Kong.",
+                "description": "HK symbol to board lot.",
             },
             "target": {
                 "type": "array",
-                "description": "Explicit target universe. Supply cash in target currency.",
+                "description": "Universe with cash in target currency.",
                 "items": {"type": "string", "description": "Qualified symbol."},
             },
-            "robustness": {"type": "boolean", "description": "Run sensitivity tests and period breakdown."},
+            "robustness": {"type": "boolean", "description": "Sensitivity and subperiod tests."},
             "hidden": {"type": "boolean", "description": "Hide or restore in the account list."},
         },
         "required": ["action"],

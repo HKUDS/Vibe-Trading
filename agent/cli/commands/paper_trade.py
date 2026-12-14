@@ -17,9 +17,13 @@ def add_parser(subparsers):
     create = commands.add_parser("create", help="Open a simulated account with optional backtest strategy")
     create.add_argument("--label", required=True)
     create.add_argument("--base-currency", required=True, choices=["USD", "HKD", "CNY"])
-    create.add_argument("--cash", required=True)
+    create.add_argument("--cash")
+    create.add_argument("--interval", choices=["1D", "5m"])
+    create.add_argument("--positions", type=json.loads, help="JSON array of opening positions")
+    create.add_argument("--snapshot", type=json.loads, help="JSON object containing cash and positions")
     create.add_argument("--strategy-ref", help="Backtest run directory")
     create.add_argument("--request-id")
+    create.add_argument("--manual", dest="automatic", action="store_false", help="Disable automatic settlement")
     for name in ("list", "show", "history", "settle", "order", "cancel", "attach", "detach", "hide"):
         cmd = commands.add_parser(name)
         if name == "list":
@@ -84,6 +88,8 @@ def add_parser(subparsers):
     commands.add_parser("step", help="Run a pure step from a caller-owned JSON payload").add_argument(
         "payload"
     )
+    commands.add_parser("simulate", help="Match a snapshot without saving it").add_argument("payload")
+    commands.add_parser("reconcile", help="Audit an initial account_state and simulation result").add_argument("payload")
 
 
 def dispatch(args):
@@ -120,6 +126,12 @@ def dispatch(args):
             from src.tools.paper_trade.tool import run_paper_trade_step
 
             result = json.loads(run_paper_trade_step(json.loads(Path(args.payload).read_text())))
+        elif action in ("simulate", "reconcile"):
+            payload = json.loads(Path(args.payload).read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("Expected a JSON object")
+            params = {"simulation": payload} if action == "simulate" else payload
+            result = write(PaperAction.model_validate({**params, "action": action}), timeout=None)
         elif action in ("list", "history", "show"):
             result = read(
                 action,
@@ -136,7 +148,7 @@ def dispatch(args):
                 params["hidden"] = not args.unhide
             result = write(PaperAction(action=action, **params), timeout=None)
         print(json.dumps(result, ensure_ascii=False, indent=2))
-        return int(isinstance(result, dict) and ("code" in result or result.get("status") == "rejected"))
+        return int(isinstance(result, dict) and ("code" in result or result.get("status") in ("rejected", "error")))
     except (ValueError, KeyError, SubprocessError, OSError) as exc:
         print(json.dumps({"error": str(exc) if not isinstance(exc, SubprocessError) else "Strategy failed"}))
         return 1

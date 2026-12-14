@@ -1,4 +1,4 @@
-"""JCS canonicalization + state-integrity hashing for ``paper_trade_step``.
+"""JCS canonicalization + state-integrity hashing for paper simulation.
 
 Implements R7 / AM-4 of the pt-v1.1 contract (``received_state_hash`` and the
 ``effective_fee_model`` echo).  Per VD-4 the canonical form is hand-rolled —

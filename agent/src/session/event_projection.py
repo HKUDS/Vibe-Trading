@@ -316,6 +316,8 @@ class ThreadEvents:
         run: Dict[str, Any] = {"turn_id": item.turn_id, "seq": item.seq, "cursor": item.seq}
         if item.type == "turn_start":
             run_type = vocabulary.RUN_STARTED
+            if item.get("origin") == "background":
+                run["origin"] = "background"
             run.update(
                 status="running",
                 started_at=item.ts,

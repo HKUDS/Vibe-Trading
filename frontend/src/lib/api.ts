@@ -969,6 +969,8 @@ export const api = {
     ),
   /** Start a turn, or queue the message behind the running one (HTTP 202, `status: "queued"`). */
   sendMessage: (sid: string, content: string) => request<SendMessageResult>(`/sessions/${sid}/messages`, { method: "POST", body: JSON.stringify({ content }) }),
+  backgroundTasks: (sid: string) => request<{ tasks: BackgroundTask[] }>(`/sessions/${encodeURIComponent(sid)}/background`),
+  stopBackground: (sid: string, id: string) => request(`/sessions/${encodeURIComponent(sid)}/background/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
   cancelSession: (sid: string) => request<CancelSessionResult>(`/sessions/${sid}/cancel`, { method: "POST" }),
   getSessionMessages: (sid: string) => request<MessageItem[]>(`/sessions/${sid}/messages`),
   /** One page of the session's conversation thread, as display items ordered by seq. */
@@ -1274,6 +1276,9 @@ export interface VerdictRecord {
 }
 
 export interface ScheduledRun {
+  paused?: boolean;
+  execution_result?: string | null;
+  run_history?: {at:number;result:string;session_id:string|null;tokens:number|null}[];
   id: string;
   prompt: string;
   title: string;
@@ -1367,7 +1372,7 @@ export interface ScheduledResearchProposalJob {
 export interface ScheduledResearchProposal {
   type: "scheduled_research.proposal";
   proposal_id: string;
-  operation: "create" | "cancel";
+  operation: "create" | "cancel" | "pause" | "resume" | "check";
   status: "pending" | "committed" | "discarded" | "expired";
   expires_at: number;
   job: ScheduledResearchProposalJob;
@@ -2727,7 +2732,15 @@ export type ThreadItemType =
   | "turn_end";
 
 /** Client view of one recorded thread item (`display_item` on the server). */
+export interface BackgroundTask {
+  task_id: string;
+  tool: string;
+  status: "running" | "cancelling";
+  started_at: number;
+}
+
 export interface ThreadDisplayItem {
+  origin?: "background";
   seq: number;
   /** Epoch seconds. */
   ts: number;
@@ -2795,6 +2808,7 @@ export interface ToolTrailItem {
 
 export interface PaperPosition { symbol: string; qty: number; avg_cost: number | string }
 export interface PaperSummary {
+  interval?: "1D" | "5m";
   shadow?:number;
   id: string; label: string; base_currency: string; mode: "manual" | "strategy";
   cursor_utc: string; hidden: number; legacy_market: string | null;
@@ -2818,7 +2832,7 @@ export interface PaperAccount extends PaperSummary {
   cash: Record<string, string>; positions: PaperPosition[]; nav: PaperPoint[];
   report: { total_return: number | null; max_drawdown: number | null };
   orders: {id: string; symbol: string; side: string; qty: number; status: string; reason_code?: string}[];
-  fills: {id: string; session_date: string; symbol: string; side: string; qty: number; price: string; fee: string}[];
+  fills: {id: string; fill_instant?: string; session_date: string; symbol: string; side: string; qty: number; price: string; fee: string}[];
   events: {id: number; instant: string; code: string; detail: Record<string,unknown>}[];
   versions: {binding_id: string; sha256: string; stored_at_utc: string}[];
 }

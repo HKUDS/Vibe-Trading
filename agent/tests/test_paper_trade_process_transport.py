@@ -9,7 +9,7 @@ import threading
 def test_worker_starts_while_host_stdin_is_blocked_and_prints_do_not_corrupt_ipc():
     driver = r'''
 import sys, threading
-from src.tools.paper_trade.strategy_process import start_strategy_process
+from src.paper.matching.strategy_process import start_strategy_process
 blocked = threading.Thread(target=lambda: sys.stdin.buffer.read(1), daemon=True)
 blocked.start()
 payload = {

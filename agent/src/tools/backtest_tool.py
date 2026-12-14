@@ -348,13 +348,32 @@ def _serialize_result(envelope: dict[str, Any]) -> str:
     summary = envelope.get("summary")
     if isinstance(summary, dict):
         points = summary.get("equity_preview", [])
+        sources = summary.get("metric_sources")
+        if isinstance(sources, dict) and len(encode()) > TOOL_RESULT_LIMIT:
+            # Every field points into the same run. Avoid repeating its absolute
+            # path dozens of times before sacrificing any numerical evidence.
+            summary["metric_sources"] = {k: f"artifacts/metrics.csv::{k}" for k in sources}
+            summary["paths_relative_to"] = "run_dir"
         while len(encode()) > TOOL_RESULT_LIMIT and len(points) > 2:
             count = max(2, len(points) // 2)
             points = [points[i * (len(points) - 1) // (count - 1)] for i in range(count)]
             summary["equity_preview"] = points
         if len(encode()) > TOOL_RESULT_LIMIT:
             envelope.pop("summary")
+            # Preserve verified evidence even for a text-only background wake.
+            facts = {k: summary[k] for k in ("metrics", "execution", "execution_costs", "warnings") if k in summary}
+            facts["metric_source"] = "run_dir/artifacts/metrics.csv, by column name"
+            envelope["run_facts"] = facts
             envelope["summary_omitted"] = "Summary exceeds the result budget; inspect run_card.json locally or use read_run_artifact in meta mode."
+            if len(encode()) > TOOL_RESULT_LIMIT:
+                metrics = facts.get("metrics", {})
+                facts["metrics"] = {k: metrics[k] for k in (
+                    "total_return", "annual_return", "max_drawdown", "sharpe", "trade_count",
+                    "benchmark_return", "benchmark_label", "excess_return", "final_value"
+                ) if k in metrics}
+                facts["partial"] = True
+                if len(encode()) > TOOL_RESULT_LIMIT:
+                    envelope.pop("run_facts")
     if len(encode()) > TOOL_RESULT_LIMIT:
         envelope["artifacts"] = {}
         envelope["artifacts_omitted"] = "Artifact paths exceed the result budget; inspect the run directory with read_file."
@@ -365,12 +384,15 @@ class BacktestTool(FileBoundTool, BaseTool):
     """Backtest execution tool."""
 
     name = "backtest"
+    background_safe = True
     description = (
         "Run a backtest on a run directory: validate config.json and signal_engine.py, "
         "then invoke the built-in engine. For US stocks/ETFs use slippage_us for per-side "
         "slippage (5 bps = 0.0005); generic commission is not a US slippage setting. "
         "Report the actual execution_costs; the returned metric_sources identify the "
-        "underlying metric files."
+        "underlying metric files. Use returned summary or run_facts directly for metrics. "
+        "execution.first_bar/last_bar delimit evaluation after warmup. Distinguish fill_count "
+        "(individual executions) from trade_count. Verify signal timing separately."
     )
     catalog_summary = "Run a backtest on a prepared run_dir (config.json plus signal_engine.py) and return metrics and artifact paths."
     parameters = {

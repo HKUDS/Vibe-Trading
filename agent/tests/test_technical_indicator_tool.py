@@ -621,7 +621,7 @@ class TestLoaderPayloadShapes:
         """Both TechnicalIndicatorTool.execute and StrategyContext consume the
         Wilder-seeded RSI and ddof=0 Bollinger calculations.
         """
-        from src.tools.paper_trade.strategy_exec import StrategyContext
+        from src.paper.matching.strategy_exec import StrategyContext
 
         prices = [
             100.0, 101.0, 102.5, 104.0, 103.5, 105.0, 106.5,
@@ -650,7 +650,7 @@ class TestLoaderPayloadShapes:
 
     def test_tool_and_strategy_match_when_penultimate_close_is_missing(self, monkeypatch):
         """Retain dated NaN gaps for RSI/Bollinger without altering other response fields."""
-        from src.tools.paper_trade.strategy_exec import StrategyContext
+        from src.paper.matching.strategy_exec import StrategyContext
 
         prices = [float(i) for i in range(1, 23)]
         prices[-2] = float("nan")
@@ -686,7 +686,7 @@ class TestLoaderPayloadShapes:
 
     def test_tool_gap_handling_for_interior_gap_and_missing_final_close(self, monkeypatch):
         """Interior gap past warmup computes parity values; missing final close nulls RSI/BB."""
-        from src.tools.paper_trade.strategy_exec import StrategyContext
+        from src.paper.matching.strategy_exec import StrategyContext
 
         # Early interior gap with 23 valid trailing bars after it
         interior_prices = [float(i) for i in range(1, 26)]

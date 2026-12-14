@@ -430,7 +430,7 @@ def test_sync_flag_defaults_false_and_gates_seeding(monkeypatch, tmp_path):
     assert BR_JOB_ID not in report.seeded
     assert store.get(BR_JOB_ID) is None
     # Only the always-on thesis review is seeded; the BR row never is.
-    assert [job.id for job in store.list_jobs()] == ["system:thesis-review"]
+    assert store.list_jobs() == []
 
 
 def test_flag_on_seeds_br_sync_row_with_spec_fields(monkeypatch, tmp_path):
@@ -462,7 +462,7 @@ def test_flag_on_seeds_br_sync_row_with_spec_fields(monkeypatch, tmp_path):
 
     store = _br_store(tmp_path)
     report = ensure_system_jobs(store, now_fn=lambda: 1000)
-    assert set(report.seeded) == {BR_JOB_ID, "system:thesis-review"}
+    assert set(report.seeded) == {BR_JOB_ID}
     job = store.get(BR_JOB_ID)
     assert job is not None
     assert job.source_type == "system"
@@ -488,7 +488,7 @@ def _run_due_internal_job(tmp_path, monkeypatch, fake_run_sync):
     _set_env(monkeypatch, VIBE_BR_SYNC_ENABLED="1")
     store = _br_store(tmp_path)
     report = ensure_system_jobs(store, now_fn=lambda: 1000)
-    assert set(report.seeded) == {BR_JOB_ID, "system:thesis-review"}
+    assert set(report.seeded) == {BR_JOB_ID}
     jobs = store.load()
     jobs[BR_JOB_ID].next_run_at = 1200  # make it due for the tick below
     store.save(jobs)

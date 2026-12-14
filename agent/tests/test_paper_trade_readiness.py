@@ -25,22 +25,22 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from src.tools.paper_trade import data as data_layer
-from src.tools.paper_trade.calendar import (
+from src.paper.matching import data as data_layer
+from src.paper.matching.calendar import (
     VERDICT_MARKET_CLOSED_INFERRED,
     VERDICT_NOT_READY,
     VERDICT_TRADING_DAY,
     classify_zero_calendar_day,
     hk_us_candidate_days,
 )
-from src.tools.paper_trade.data import (
+from src.paper.matching.data import (
     LOOKBACK_TRADING_DAYS,
     assess_readiness,
     day_bar_availability,
     fetch_market_data,
     symbols_for_request,
 )
-from src.tools.paper_trade.schema import (
+from src.paper.matching.schema import (
     ERROR_CODES,
     SKIPPED_DAY_REASONS,
     AccountState,

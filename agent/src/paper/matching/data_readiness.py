@@ -1,4 +1,4 @@
-"""Target-day readiness verdicts for ``paper_trade_step`` (AM-5 / AM-6 / AM-9).
+"""Target-day readiness verdicts for paper simulation (AM-5 / AM-6 / AM-9).
 
 Extracted from :mod:`data` (T5): the fetch layer re-exports these names, so
 existing ``data.assess_readiness`` / ``data.ReadinessVerdict`` imports keep

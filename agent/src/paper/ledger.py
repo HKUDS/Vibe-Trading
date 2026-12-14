@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS accounts (
 CREATE TABLE IF NOT EXISTS daily_diagnostics (
     id INTEGER PRIMARY KEY, instant TEXT NOT NULL, reason TEXT NOT NULL, accounts INTEGER NOT NULL, tokens INTEGER
 );
+CREATE TABLE IF NOT EXISTS tracking_defaults(account_id TEXT PRIMARY KEY REFERENCES accounts(id), enabled INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS daily_reports (
     account_id TEXT PRIMARY KEY REFERENCES accounts(id), report TEXT NOT NULL
 );
@@ -115,12 +116,13 @@ CREATE TABLE IF NOT EXISTS fx_orders (
     linked_order_id TEXT REFERENCES orders(id)
 );
 CREATE TABLE IF NOT EXISTS fills (
-    id TEXT PRIMARY KEY, order_id TEXT NOT NULL UNIQUE REFERENCES orders(id),
+    id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id),
     account_id TEXT NOT NULL REFERENCES accounts(id), session_date TEXT NOT NULL,
     fill_instant TEXT NOT NULL, price TEXT NOT NULL, qty INTEGER NOT NULL,
     fee TEXT NOT NULL, fee_breakdown TEXT NOT NULL, data_source TEXT NOT NULL,
     rules_version TEXT NOT NULL, hindsight INTEGER NOT NULL DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS fills_by_order ON fills(order_id);
 CREATE TABLE IF NOT EXISTS nav (
     account_id TEXT NOT NULL REFERENCES accounts(id), date TEXT NOT NULL, nav_base TEXT NOT NULL,
     cash_base TEXT NOT NULL, market_value_base TEXT NOT NULL, fx TEXT NOT NULL,
@@ -197,9 +199,21 @@ class Ledger:
             if meta.get("schema_version") == _SCHEMA_VERSION and meta.get("ddl_digest") == _DDL_DIGEST:
                 return
         with self.transaction():
+            # A five-minute limit order can fill on several bars. Rebuild only
+            # older ledgers whose order_id still has a UNIQUE constraint.
+            single_fill = any(
+                idx["unique"] and [col["name"] for col in connection.execute(
+                    "SELECT name FROM pragma_index_info(?)", (idx["name"],)
+                )] == ["order_id"] for idx in connection.execute("PRAGMA index_list(fills)")
+            )
+            if single_fill:
+                connection.execute("ALTER TABLE fills RENAME TO single_fills")
             for statement in _SCHEMA.split(";"):
                 if statement.strip():
                     connection.execute(statement)
+            if single_fill:
+                connection.execute("INSERT INTO fills SELECT * FROM single_fills")
+                connection.execute("DROP TABLE single_fills")
             connection.execute("INSERT OR IGNORE INTO meta VALUES ('schema_version', ?)", (_SCHEMA_VERSION,))
             connection.execute("INSERT OR REPLACE INTO meta VALUES('ddl_digest',?)", (_DDL_DIGEST,))
             version = connection.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0]
@@ -257,6 +271,7 @@ class Ledger:
         fee_overrides: dict | None = None,
         hk_lot_sizes: dict | None = None,
         opening=None,
+        automatic=True,
     ) -> str:
         """Open an idempotent manual account with starting cash.
 
@@ -269,6 +284,7 @@ class Ledger:
             fee_schedule: Fee schedule name.
             fee_overrides: Fee overrides by market.
             hk_lot_sizes: HK board-lot overrides by normalized symbol.
+            automatic: Initial automatic settlement preference.
             opening: Optional prevalidated account setup applied in the same transaction.
 
         Returns:
@@ -294,6 +310,8 @@ class Ledger:
         inputs = [label, currency, amount, fee_schedule, overrides, lots]
         if opening is not None:
             inputs.append(opening.identity)
+        if not automatic:
+            inputs.append("manual")
         request = encode(inputs)
         with self.transaction() as db:
             prior = db.execute(
@@ -325,6 +343,7 @@ class Ledger:
                 "INSERT INTO requests VALUES (?, 'create', ?, ?, ?)",
                 (account_id, request_id, request, account_id),
             )
+            db.execute("INSERT INTO tracking_defaults VALUES (?,?)", (account_id, int(automatic)))
             self.set_cash(account_id, currency, amount)
             self.event(account_id, as_of, "lifecycle", "create", state)
             if opening is not None:

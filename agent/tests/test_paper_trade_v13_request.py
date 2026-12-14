@@ -21,7 +21,7 @@ import json
 
 import pytest
 
-from src.tools.paper_trade.schema import (
+from src.paper.matching.schema import (
     FILL_MODELS,
     SCHEMA_VERSION,
     SCHEMA_VERSION_V1_2,

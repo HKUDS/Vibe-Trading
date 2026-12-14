@@ -17,9 +17,9 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from src.tools.paper_trade import calendar, engine
-from src.tools.paper_trade.data import NOT_READY_CODE, fetch_market_data
-from src.tools.paper_trade.schema import parse_request
+from src.paper.matching import calendar, engine
+from src.paper.matching.data import NOT_READY_CODE, fetch_market_data
+from src.paper.matching.schema import parse_request
 
 _DAY = "2026-10-20"
 _PREV = "2026-10-19"
