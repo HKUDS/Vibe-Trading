@@ -637,6 +637,16 @@ class _LeadRun:
                 "blind_group": step.blind_group,
             } for step in self.steps.values()
         ], "report_sections": self.playbook.report_sections, "decision_sections": self.playbook.decision_sections}
+        if self.playbook.definition_id.startswith("user/"):
+            scope += (
+                "Use the task to limit each role's checklist. For a bounded comparison, treat missing "
+                "controls as research gaps, not facts about availability. Do not extend the period. "
+                "When the requested figures are covered, write immediately. State which evidence "
+                "supports each side and why one wins. Distinguish continuing to hold from entering. "
+                "Use a compact table for factual figures, cite each row with the original fields and "
+                "link back instead of repeating numbers. Include a concrete next check and state "
+                "what outcome would change the action, separately from what prompts review. "
+            )
         return (
             "You are the lead of an isolated research desk. Return a final Markdown report. "
             "Start with delegate. Complete every required step. If none are required, at least one relevant "
@@ -672,6 +682,30 @@ class _LeadRun:
             f"As of: {self.cutoff.isoformat() if self.cutoff else 'live'}.\n{_EVIDENCE_GUIDE}\n\n"
             f"Playbook:\n{json.dumps(handoff, ensure_ascii=False)}"
         )
+
+    def _mandatory_batch(self) -> tuple[tuple[str, ...], bool]:
+        """Offer the largest unblocked batch without mixing sealed openings."""
+        with self.lock:
+            current = _current_attempts(self.attempts)
+        if any(row["status"] != "complete" for row in current.values()):
+            return (), False  # Leave recovery and revisions to the lead.
+        ready = set(current)
+        batch = []
+        graph = {key: step.after for key, step in self.steps.items()}
+        for key in TopologicalSorter(graph).static_order():
+            step = self.steps[key]
+            if key in ready or step.blind_group or not ready.issuperset(step.after):
+                continue
+            batch.append(key)
+            ready.add(key)
+        if batch:
+            return tuple(batch), False
+        for key, step in self.steps.items():
+            if step.blind_group and key not in current:
+                group = tuple(k for k, s in self.steps.items() if s.blind_group == step.blind_group)
+                if all(k not in current and ready.issuperset(graph[k]) for k in group):
+                    return group, True
+        return (), False
 
     def _priority_synthesis(self) -> str:
         """Identify a required synthesis that competes with the lead's first reads."""
@@ -729,9 +763,8 @@ class _LeadRun:
             ) if is_lead else None,
             report_protocol=self.playbook.final_report_instruction if is_lead else "",
             opening_group=self._opening_group() if is_lead else (),
-            initial_batch=tuple(self.steps) if is_lead and all(
-                step.required and not step.blind_group for step in self.steps.values()
-            ) else (),
+            mandatory_batch=self._mandatory_batch if is_lead and self.playbook.definition_id.startswith("user/")
+            and all(step.required for step in self.steps.values()) else None,
             priority_synthesis=self._priority_synthesis() if is_lead else "",
             follow_up_batch=self._follow_up_batch if is_lead else None,
             ready_to_write=self._ready_to_write if is_lead else None, decision_focus=decision_focus,
@@ -1050,6 +1083,14 @@ class _LeadRun:
             fields = {**shared, **{key: available[key] for key in closes if key in available}}
             if fields and not blind and (note := self._comparison_note(fields)):
                 inputs["shared_daily_closes"] = note
+            if self.playbook.definition_id.startswith("user/"):
+                inputs["deliverable"] += (
+                    " Treat the objective as the boundary of the assignment. Role checklists are optional "
+                    "methods. For an assigned daily move, use only the requested pair of sessions, "
+                    "including in rebuttals. Never broaden the price history to test persistence unless "
+                    "explicitly asked. Propose a future test instead. Lead with the strongest objection "
+                    "specific to this decision and assess the alternative."
+                )
             system = (
                 f"You are {card.name_en}. Write a concise self-contained answer in {self.playbook.language}. "
                 f"{_SCOPE_GUIDE}"

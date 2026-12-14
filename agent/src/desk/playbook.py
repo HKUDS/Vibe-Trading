@@ -190,7 +190,8 @@ def compile_playbook(
     values = _variables(graph, user_vars)
     # A task-only workflow already supplies the literal goal as the objective.
     # Do not repeat it in every assignment and again in the lead's input.
-    named_inputs = {} if values.keys() == {"goal"} and not (options and options.goal) else values
+    task_only = graph.definition_id.startswith("user/") and values.keys() == {"goal"} and not (options and options.goal)
+    named_inputs = {} if task_only else values
     inputs = "\n".join(f"{name}: {value}" for name, value in named_inputs.items())
     context = f"Research inputs:\n{inputs}" if inputs else ""
     title = (graph.display_name or "").strip() or _heading(graph.definition_id.rsplit("/", 1)[-1])

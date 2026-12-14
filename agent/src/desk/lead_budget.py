@@ -500,7 +500,7 @@ class DeskModel:
         ready_to_write: Whether current specialist contributions cover required work.
         follow_up_batch: Pending assignments after a successful independent opening.
         opening_group: Mandatory blind opening to dispatch before lead research.
-        initial_batch: Self-contained mandatory steps that can run in a single delegation.
+        mandatory_batch: Suggest the next dependency batch of an all-required user graph.
         priority_synthesis: Mandatory decision to batch with optional inputs under a small lead allowance.
         required_steps: Ready, incomplete steps that can use the lead's coordination reserve.
         input_reservation_margin: Fractional input buffer for provider token-count variance.
@@ -519,7 +519,7 @@ class DeskModel:
         required_steps: Callable[[], tuple[str, ...]] | None = None,
         opening_group: tuple[str, ...] = (),
         priority_synthesis: str = "",
-        initial_batch: tuple[str, ...] = (),
+        mandatory_batch: Callable[[], tuple[tuple[str, ...], bool]] | None = None,
         follow_up_batch: Callable[[], tuple[str, ...]] | None = None,
         ready_to_write: Callable[[], bool] | None = None,
         decision_focus: str = "",
@@ -549,7 +549,8 @@ class DeskModel:
         self._step_tokens = step_tokens
         self._required_steps = required_steps
         self._opening_group = opening_group
-        self._initial_batch = initial_batch
+        self._mandatory_batch = mandatory_batch
+        self._offered_batches: set[tuple[str, ...]] = set()
         self._priority_synthesis = priority_synthesis
         self._reminded_synthesis = False
         self._follow_up_batch = follow_up_batch
@@ -628,16 +629,22 @@ class DeskModel:
                 raise SummaryUnavailable("Desk is preserving the step's closing answer")
         original_messages = messages
         coordinate = False
-        if (turn and self._initial_batch and not exhausted and not report_only
-                and not self._account.spent(self._owner)[1]):
+        batch, sealed = (), False
+        if turn and self._mandatory_batch and not exhausted and not report_only:
+            batch, sealed = self._mandatory_batch()
+        if batch and batch not in self._offered_batches:
             selected = [schema for schema in tools or [] if schema["function"]["name"] == "delegate"]
             if selected:
+                self._offered_batches.add(batch)
                 tools = selected
+                guidance = (
+                    "Set blind=true, shared_evidence=[]. Omit share_daily_closes. Each side collects independently."
+                    if sealed else
+                    "The scheduler waits for each dependency. For daily price work set share_daily_closes=true "
+                    "to pass verified fields along dependencies. Omit blind and budgets."
+                )
                 messages = [*messages, {"role": "user", "content": (
-                    "<system>Delegate all required steps in ONE call now: "
-                    f"{', '.join(self._initial_batch)}. The scheduler waits for each dependency. "
-                    "For daily price work set share_daily_closes=true to pass verified fields "
-                    "along dependencies. Omit blind and budgets.</system>"
+                    f"<system>Delegate this batch in ONE call now: {', '.join(batch)}. {guidance}</system>"
                 )}]
         elif turn and self._priority_synthesis and not exhausted and not report_only:
             # Leave the analyst choice to the lead. Limit the first offer and
@@ -717,14 +724,22 @@ class DeskModel:
                 "Leave out unrelated metrics, other assets, tool attempts and access diagnostics. "
                 "Preserve material gaps about the requested evidence."
             )}]
-        if ready and self._comparison_note and (note := self._comparison_note()):
+        note = self._comparison_note() if ready and self._comparison_note else ""
+        if note:
             messages = [*messages, self._comparison_message(note)]
         # If the input alone is likely to use up the lead allowance, the
         # next tool call would be refused by tools_blocked after settlement.
         # Write on the ordinary research turn while it still fits. Admission
         # and the protected fallback below remain unchanged.
-        if (ready and tools and self._budget.tokens is not None
-                and self._account.spent(self._owner)[0] + self._estimate(messages, tools)[1] >= self._budget.tokens):
+        # With verified prices and all seats finished, another tool call
+        # also commits the lead to reading the context again to write.
+        close_now = False
+        if ready and tools and self._budget.tokens is not None:
+            projected = self._estimate(messages, tools)[1]
+            if note and self._mandatory_batch:
+                projected = 2 * projected + output
+            close_now = self._account.spent(self._owner)[0] + projected >= self._budget.tokens
+        if close_now:
             tools = None
             messages = [*messages, {"role": "user", "content": (
                 "<system>Required reviews are in. No further tool use fits the estimated research budget. "

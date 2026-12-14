@@ -2534,3 +2534,30 @@ def test_collector_rebalances_only_surplus_within_batch():
     assert shares == {"fetch": 110, "review": 90}
     assert account.reserve_steps(("future",), remaining=1, factor=1, minimum=80) == {"future": 100}
     assert not account.reserve_steps(("excess",), remaining=1, factor=1, minimum=1)
+
+
+def test_user_graph_batches_before_and_after_a_sealed_group(sandbox, monkeypatch):
+    book = replace(_playbook(
+        _step("source"), _step("bull", blind="panel", after=("source",)),
+        _step("bear", blind="panel", after=("source",)),
+        _step("review", after=("bull", "bear")), _step("chair", after=("review",)),
+    ), definition_id="user/review")
+    batches = [(["source"], False), (["bull", "bear"], True), (["review", "chair"], False)]
+
+    def script(messages, tools):
+        if not messages[0]["content"].startswith("You are the lead"):
+            return _answer("Research complete.")
+        if not batches:
+            return _answer("Decision complete.")
+        steps, blind = batches.pop(0)
+        assert [tool["function"]["name"] for tool in tools] == ["delegate"]
+        assert ", ".join(steps) in messages[-1]["content"]
+        if blind:
+            assert "blind=true, shared_evidence=[]" in messages[-1]["content"]
+        return _call("delegate", steps=steps, blind=blind, shared_evidence=[])
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(book, as_of=None, budget=lead.RunBudget())
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "complete", view.error
+    assert not batches and not view.missing_steps
