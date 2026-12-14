@@ -128,10 +128,10 @@ modes:
   - 'Prefer read_url with specific policy names and document references.'
   skills: [regulatory-knowledge, sector-rotation, web-reader, geopolitical-risk]
 source_refs:
-- agent/src/swarm/presets/geopolitical_war_room.yaml:16-48
-- agent/src/swarm/presets/geopolitical_war_room.yaml:21-48
-- agent/src/swarm/presets/geopolitical_war_room.yaml:120-160
-- agent/src/swarm/presets/macro_strategy_forum.yaml:117-151
-- agent/src/swarm/presets/geopolitical_war_room.yaml:9-48
-- agent/src/swarm/presets/geopolitical_war_room.yaml:113-160
-- agent/src/swarm/presets/macro_strategy_forum.yaml:110-151
+- agent/tests/fixtures/swarm_presets/geopolitical_war_room.yaml:16-48
+- agent/tests/fixtures/swarm_presets/geopolitical_war_room.yaml:21-48
+- agent/tests/fixtures/swarm_presets/geopolitical_war_room.yaml:120-160
+- agent/tests/fixtures/swarm_presets/macro_strategy_forum.yaml:117-151
+- agent/tests/fixtures/swarm_presets/geopolitical_war_room.yaml:9-48
+- agent/tests/fixtures/swarm_presets/geopolitical_war_room.yaml:113-160
+- agent/tests/fixtures/swarm_presets/macro_strategy_forum.yaml:110-151

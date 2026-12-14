@@ -389,11 +389,40 @@ vibe-trading --swarm-run crypto_trading_desk '{"asset": "ETH-USDT", "timeframe":
 # Global macro portfolio allocation
 vibe-trading --swarm-run macro_rates_fx_desk '{"focus": "Fed pivot impact on EM bonds"}'
 
-# Classic runs only. Resume a failed or cancelled run and reuse completed tasks.
+# Resume a failed, cancelled or partial Desk run from its last verified steps.
 vibe-trading --swarm-retry <run_id> --swarm-resume
 ```
 
-Start a new run to repeat a Desk playbook. The lead and roles with compute access
+Omit `--swarm-resume` for a fresh attempt. Both commands allocate a new run ID and
+a new budget. The source run keeps its original costs and files. Resume restores
+the saved plan and role bindings, verifies evidence and artifact hashes, and
+skips completed roles whose inputs are still current. A failed blind seat can
+repeat without seeing its peers' answers. A changed role binding or damaged
+checkpoint prevents reuse. A classic Swarm archive with the original agents
+and tasks can also resume in Desk. Imported summaries count as analysis.
+Archives without the required state remain readable. If the classic preset
+still resolves to a Desk definition, it can start again from the beginning.
+
+In the editor, select a role or the report step and open **Execution settings**.
+Set a model on the configured provider, an iteration limit, a timeout in seconds
+and a retry limit. Blank fields inherit the run defaults. Retries cover requests
+known to have failed before submission. All roles share the run budget.
+
+Use **Upstream files** on a dependent step to select files from a direct
+predecessor. Paths are workspace-relative. Require a receipt for calculated
+outputs. Copying a script does not execute it. Blind peers cannot exchange files.
+An operator-enabled legacy Python step can run an authored script in a required
+offline sandbox. General shell commands remain unavailable. For authored
+backtests, write `compute/config.json` and `compute/code/signal_engine.py` and
+supply market evidence IDs. Desk builds the frozen manifest itself. The worker
+gets a separate directory containing only the strategy, configuration and frozen
+inputs. The report reads delivered files relative to the run directory.
+
+Migrated custom MCP tools require an explicit tool name and an operator-configured
+server. Desk checks the child tool policy and admits only read-only remote tools.
+A missing or denied tool is reported on the affected role.
+
+The lead and roles with compute access
 can use `backtest_declarative` for long-only buy-and-hold or moving-average
 crossovers on complete price observations they can read. The isolated worker
 returns a receipt for the calculated metrics.
@@ -440,11 +469,10 @@ unsent. If the provider reports more tokens than reserved, Desk stops admitting
 requests. Provider-side formatting can change, so this limit cannot guarantee a
 particular invoice. Using the protected report reserve yields a partial report.
 
-Each task on the classic runner keeps its reports, summary and message log under
-`artifacts/<agent_id>/<task_id>/`, so tasks assigned to the same agent retain
-their own output during sequential or parallel execution. Retrying a task clears
-only that task's output; completed task artifacts remain available to downstream
-workers. Resume also preserves artifacts recorded by older runs.
+Desk keeps each attempt in `nodes/<attempt_id>/` and seals exported artifacts in
+`nodes/.handoffs/`. Legacy reports under `artifacts/<agent_id>/<task_id>/` remain
+in the same run archive. Old custom YAMLs are backed up before migration. Review
+the migration report for unknown tools, unmatched roles and local edits.
 
 ### Cross-Session Memory
 

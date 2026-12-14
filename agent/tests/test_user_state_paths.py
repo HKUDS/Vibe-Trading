@@ -132,21 +132,14 @@ def test_api_constants_derive_from_runtime_root() -> None:
     assert uploads_routes.UPLOADS_DIR == paths.get_uploads_dir()
 
 
-def test_api_swarm_runtime_uses_swarm_runs_root(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_api_swarm_store_uses_swarm_runs_root() -> None:
     """The HTTP API swarm store must share swarm_runs_root() with CLI/MCP."""
     from src.api import swarm_routes
     from src.swarm.store import swarm_runs_root
 
-    monkeypatch.setattr(swarm_routes, "_swarm_runtime", None)
-    monkeypatch.setattr(
-        "src.config.load_swarm_agent_config", lambda *a, **k: object()
-    )
+    store = swarm_routes._get_swarm_store()
 
-    runtime = swarm_routes._get_swarm_runtime()
-
-    assert runtime._store.base_dir == swarm_runs_root()
+    assert store.base_dir == swarm_runs_root()
 
 
 def test_swarm_runs_root_derives_from_runtime_root() -> None:

@@ -7,6 +7,7 @@ import { api, ApiError } from "@/lib/api";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { DeskCanvas, REBUTTAL_DRAG_TYPE, ROLE_DRAG_TYPE, type StageTarget } from "./DeskCanvas";
 import { DeskConnections } from "./DeskConnections";
+import { DeskStepSettings, validStepSettings } from "./DeskStepSettings";
 import { DeskPlaybookDetails } from "./DeskPlaybookDetails";
 import { controlStages, disconnectedNodes, isEndpoint, newDeskNode, portsFor, reachable } from "./graph";
 import { deskButton, deskDefinitionIdClass, deskErrorKey, deskField, deskPage, deskPrimary, type DeskErrorKey } from "./ui";
@@ -105,7 +106,22 @@ export function DeskEditor({ initial, library }: Props) {
   const goal = document.variables?.find((item) => item.name === "goal" && typeof item.default === "string");
   const incompleteReport = playbook?.report_sections?.some((section) =>
     !(typeof section === "string" ? section : section.title).trim()) ?? false;
-  const canSubmitDraft = dirty && (!goal || !!String(goal.default).trim()) && !incompleteReport && disconnected.length === 0 && validation?.document === document && !validation.error;
+  function sourceNodes(node: DeskNode) {
+    if (node.kind === "debate" || paired.has(node.node_id)) return [];
+    const at = stages.findIndex((stage) => stage.includes(node.node_id));
+    const earlier = new Set(stages.slice(0, node.kind === "report" ? stages.length : Math.max(0, at)).flat());
+    const direct = new Set(document.edges.filter((edge) => edge.target === node.node_id &&
+      (node.kind !== "report" || !edge.binding)).map((edge) => edge.source));
+    if (playbook?.stages && node.kind !== "report") {
+      direct.clear();
+      for (const id of stages[at - 1] ?? []) direct.add(id);
+      for (const edge of document.edges) if (edge.target === node.node_id && edge.binding) direct.add(edge.source);
+    }
+    return document.nodes.filter((source) => !isEndpoint(source) && source.kind !== "debate" &&
+      !paired.has(source.node_id) && earlier.has(source.node_id) && direct.has(source.node_id));
+  }
+  const settingsValid = document.nodes.every((node) => validStepSettings(node, sourceNodes(node)));
+  const canSubmitDraft = settingsValid && dirty && (!goal || !!String(goal.default).trim()) && !incompleteReport && disconnected.length === 0 && validation?.document === document && !validation.error;
   const staleDraft = validation?.document === document && validation.stale;
 
   useEffect(() => {
@@ -470,7 +486,7 @@ export function DeskEditor({ initial, library }: Props) {
           add={add} move={move} rounds={debateRounds} setRounds={setDebateRounds} />
         <p className="hidden text-xs text-muted-foreground md:block">{t("desk.playbook.dragHint")}</p>
         {dirty && !staleDraft && <p role="status" className="break-words text-sm" aria-live="polite">
-          {incompleteReport ? t("desk.playbook.sectionRequired") :
+          {!settingsValid ? t("desk.execution.invalid") : incompleteReport ? t("desk.playbook.sectionRequired") :
             disconnected.length ? t("desk.disconnected", { nodes: disconnected.map(label).join(" / ") }) :
             validation?.document !== document ? t("desk.checking") : validation.error ? t(validation.error) : t("desk.valid")}
         </p>}
@@ -536,6 +552,8 @@ export function DeskEditor({ initial, library }: Props) {
             </details>}
             <button type="button" className={deskButton} onClick={() => removeNode(activeNode)}>{t("desk.removeStep")}</button>
           </>}
+          {activeNode.kind !== "collect" && <DeskStepSettings node={activeNode} sources={sourceNodes(activeNode)} label={label}
+            allowHandoffs={activeNode.kind !== "debate" && !paired.has(activeNode.node_id)} change={(changes) => updateNode(activeNode.node_id, changes)} />}
           {(["input", "output"] as const).map((direction) => {
             const ports = portsFor(activeNode, library.cards, direction);
             return ports.length > 0 && <div key={direction} className="text-sm">

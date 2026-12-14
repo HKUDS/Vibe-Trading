@@ -11,8 +11,6 @@ from src.product.context import ContextBuilder
 from src.product.resources.memory import WorkspaceMemory
 from src.agent.tools import ToolRegistry
 from src.data_gateway.guidance import DATA_ACCESS_POLICY, MCP_DATA_GUIDANCE, SHELL_DATA_GUIDANCE
-from src.swarm.models import SwarmAgentSpec
-from src.swarm.node import build_worker_prompt
 from src.tools.bash_tool import BashTool
 from src.tools.background_tools import BackgroundRunTool
 from src.tools.mcp import MCPRemoteTool, MCPRemoteToolSpec
@@ -27,15 +25,6 @@ def test_main_system_message_contains_policy_and_no_direct_fetch_exception():
     assert "If you fetch via bash/yfinance instead" not in prompt
     assert "tool's returned artifact paths" in prompt
     assert "each child would\nhave its own gateway limits" in prompt
-
-
-def test_workers_receive_same_policy_even_without_bar_tool():
-    for tools in [["get_market_data", "bash"], ["bash"], []]:
-        spec = SwarmAgentSpec(id="reader", role="Researcher", system_prompt="Analyze supplied evidence.", tools=tools)
-        prompt = build_worker_prompt(spec, {}, "(no matching skills)")
-        assert DATA_ACCESS_POLICY in prompt
-        assert "raw yfinance scripts only" not in prompt
-        assert "never invent a tool" in prompt
 
 
 def test_shell_descriptions_direct_scripts_to_existing_artifacts():

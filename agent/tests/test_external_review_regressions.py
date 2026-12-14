@@ -3,7 +3,6 @@
 from src.tools.path_utils import FileRoots
 
 
-from src.product.tool_policy import ToolPolicy
 from src.config.accessor import get_env_config
 
 
@@ -13,98 +12,6 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
-
-from src.agent.tools import BaseTool, ToolRegistry
-from src.kernel.contracts import LLMResponse, ToolCallRequest
-from src.swarm.presets import build_run_from_preset
-from src.swarm.node import run_node
-import src.swarm.node as worker
-
-
-class _ObservationTool(BaseTool):
-    name = "get_market_data"
-    description = "Offline observation."
-    parameters = {"type": "object", "properties": {}}
-
-    def __init__(self, calls):
-        self.calls = calls
-
-    def execute(self, **kwargs):
-        self.calls.append(kwargs)
-        return json.dumps({"status": "ok", "close": 100.0})
-
-
-class _Replies:
-    def __init__(self, responses):
-        self.responses = iter(responses)
-
-    def stream_chat(self, *args, **kwargs):
-        return next(self.responses)
-
-    def close(self):
-        pass
-
-
-def _committee_role(role):
-    run = build_run_from_preset("investment_committee", {"target": "NVDA", "market": "US"})
-    return next(a for a in run.agents if a.id == role), next(t for t in run.tasks if t.agent_id == role)
-
-
-@pytest.mark.parametrize("reason", ["length", "max_tokens", "max_output_tokens", "stop"])
-@pytest.mark.parametrize("partial_call", [False, True])
-def test_worker_truncation_after_successful_data_call(tmp_path, monkeypatch, reason, partial_call):
-    calls = []
-    registry = ToolRegistry(policy=ToolPolicy.from_config(get_env_config()))
-    registry.register(_ObservationTool(calls))
-    request = ToolCallRequest(id="c1", name="get_market_data", arguments={})
-    llm = _Replies([
-        LLMResponse(content=None, tool_calls=[request], finish_reason="tool_calls"),
-        LLMResponse(
-            content="My final position size should be" if reason != "stop" else "The evidence supports holding the existing position.",
-            tool_calls=[request] if partial_call and reason != "stop" else [],
-            finish_reason=reason,
-        ),
-    ])
-    monkeypatch.setattr(worker, "ChatLLM", lambda **kw: llm)
-    monkeypatch.setattr(worker, "build_swarm_registry", lambda *args, **kw: registry)
-    spec, task = _committee_role("risk_officer")
-    result = run_node(spec, task, {}, {"target": "NVDA", "market": "US"}, tmp_path, policy=ToolPolicy.from_config(get_env_config()))
-    assert result.status == ("completed" if reason == "stop" else "token_limit")
-    assert len(calls) == 1  # Never execute a truncated response's partial call.
-    if reason != "stop":
-        assert "truncated" in result.error
-        saved = list(tmp_path.rglob("thread.jsonl"))
-        assert saved and "My final position size should be" in saved[0].read_text()
-
-
-@pytest.mark.parametrize("upstream,expected", [
-    ({"full_debate": "Bull: durable demand. Bear: stretched valuation. Risk: retain existing exposure."}, "completed"),
-    ({}, "completed"),
-    ({"full_debate": " "}, "completed"),
-    ({"wrong_key": "A complete but unmapped report."}, "completed"),
-    ({"full_debate": "### Phase 1 — Plan\nFirst, I'll fetch the data."}, "completed"),
-])
-def test_committee_pm_delivery_does_not_grade_supplied_reports(tmp_path, monkeypatch, upstream, expected):
-    spec, task = _committee_role("portfolio_manager")
-    answer = "Decision: HOLD. Retain existing exposure because valuation offsets durable demand; review after earnings."
-    monkeypatch.setattr(worker, "ChatLLM", lambda **kw: _Replies([
-        LLMResponse(content=answer, tool_calls=[], finish_reason="stop"),
-    ]))
-    monkeypatch.setattr(worker, "build_swarm_registry", lambda *args, **kw: ToolRegistry(policy=ToolPolicy.from_config(get_env_config())))
-    result = run_node(spec, task, upstream, {"target": "NVDA", "market": "US"}, tmp_path, policy=ToolPolicy.from_config(get_env_config()))
-    assert result.status == expected
-
-
-def test_data_role_can_use_supplied_evidence(tmp_path, monkeypatch):
-    spec, task = _committee_role("risk_officer")
-    monkeypatch.setattr(worker, "ChatLLM", lambda **kw: _Replies([
-        LLMResponse(content="Hold the current exposure based on the supplied reports.", tool_calls=[], finish_reason="stop"),
-    ]))
-    monkeypatch.setattr(worker, "build_swarm_registry", lambda *args, **kw: ToolRegistry(policy=ToolPolicy.from_config(get_env_config())))
-    result = run_node(spec, task, {k: "A complete upstream report." for k in task.input_from},
-                        {"target": "NVDA", "market": "US"}, tmp_path, policy=ToolPolicy.from_config(get_env_config()))
-    assert result.status == "completed"
-
 
 @pytest.mark.parametrize("value,expected", [("96.221B", True), ("96.22B", True), ("97.22B", False)])
 def test_formatted_revenue_keeps_its_evidence_reference(tmp_path, value, expected):

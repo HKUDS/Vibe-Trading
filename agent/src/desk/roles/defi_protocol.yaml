@@ -68,7 +68,7 @@ modes:
     Required output — **DeFi-Layer Directional Signal** — From a DeFi ecosystem perspective, give a directional assessment over the requested timeframe for the requested target with core rationale
   skills: [crypto-derivatives, defi-yield, token-unlock-treasury, web-reader]
 source_refs:
-- agent/src/swarm/presets/crypto_research_lab.yaml:79-88
-- agent/src/swarm/presets/crypto_research_lab.yaml:88-98
-- agent/src/swarm/presets/crypto_research_lab.yaml:98-113
-- agent/src/swarm/presets/crypto_research_lab.yaml:72-113
+- agent/tests/fixtures/swarm_presets/crypto_research_lab.yaml:79-88
+- agent/tests/fixtures/swarm_presets/crypto_research_lab.yaml:88-98
+- agent/tests/fixtures/swarm_presets/crypto_research_lab.yaml:98-113
+- agent/tests/fixtures/swarm_presets/crypto_research_lab.yaml:72-113

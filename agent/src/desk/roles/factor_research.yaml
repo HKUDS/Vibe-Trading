@@ -213,12 +213,12 @@ modes:
   skills: [social-media-intelligence, factor-research, quant-statistics, multi-factor]
   requires_compute: true
 source_refs:
-- agent/src/swarm/presets/factor_research_committee.yaml:16-47
-- agent/src/swarm/presets/factor_research_committee.yaml:64-96
-- agent/src/swarm/presets/factor_research_committee.yaml:113-160
-- agent/src/swarm/presets/social_alpha_team.yaml:194-240
-- agent/src/swarm/presets/factor_research_committee.yaml:9-47
-- agent/src/swarm/presets/factor_research_committee.yaml:57-96
-- agent/src/swarm/presets/factor_research_committee.yaml:106-160
-- agent/src/swarm/presets/quant_strategy_desk.yaml:33-47
-- agent/src/swarm/presets/social_alpha_team.yaml:187-240
+- agent/tests/fixtures/swarm_presets/factor_research_committee.yaml:16-47
+- agent/tests/fixtures/swarm_presets/factor_research_committee.yaml:64-96
+- agent/tests/fixtures/swarm_presets/factor_research_committee.yaml:113-160
+- agent/tests/fixtures/swarm_presets/social_alpha_team.yaml:194-240
+- agent/tests/fixtures/swarm_presets/factor_research_committee.yaml:9-47
+- agent/tests/fixtures/swarm_presets/factor_research_committee.yaml:57-96
+- agent/tests/fixtures/swarm_presets/factor_research_committee.yaml:106-160
+- agent/tests/fixtures/swarm_presets/quant_strategy_desk.yaml:33-47
+- agent/tests/fixtures/swarm_presets/social_alpha_team.yaml:187-240

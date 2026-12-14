@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from src.desk.contracts import (
-    DEFAULT_DEBATE_ROUNDS, DebateSeat, DebateSide, DeskDefinition, DeskNode, NodeKind, RoleCard, RoleMode, validate_definition,
+    DEFAULT_DEBATE_ROUNDS, ExecutionSettings, DebateSeat, DebateSide, DeskDefinition, DeskNode, NodeKind, RoleCard, RoleMode, validate_definition,
 )
 from src.desk.definitions import (
     _compile_document, _control_predecessors, _control_stages, _effective, _find_mode, load_role_card,
@@ -65,6 +65,11 @@ class PlaybookStep:
     after: tuple[str, ...]
     mode: str | None = None
     role_binding: _RoleBinding | None = None
+    execution: ExecutionSettings | None = None
+    tool_allowlist: tuple[str, ...] | None = None
+    skill_allowlist: tuple[str, ...] | None = None
+    handoffs: tuple[dict, ...] = ()
+    evidence_handoffs: tuple[dict, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -96,6 +101,9 @@ class Playbook:
     final_report_instruction: str = ""
     identity_request: str = ""
     research_task: str = ""
+    lead_execution: ExecutionSettings | None = None
+    lead_handoffs: tuple[dict, ...] = ()
+    lead_evidence_handoffs: tuple[dict, ...] = ()
 
 
 def _variables(definition: DeskDefinition, user_vars: dict[str, str]) -> dict[str, str]:
@@ -251,7 +259,7 @@ def compile_playbook(
         mode = _find_mode(card, mode_name, f"step {step_id}")
         if mode is None and node.kind is NodeKind.DEBATE and side is not None:
             mode = next((mode for mode in card.modes if mode.name == side.value), None)
-        must_do = node.kind in _ROLE_FOR_KIND or role_id in _REQUIRED_ROLES or side is not None
+        must_do = bool(graph.migrated_from) or node.kind in _ROLE_FOR_KIND or role_id in _REQUIRED_ROLES or side is not None
         # Apply both forms in one pass so inserted user text stays literal.
         instructions = interpolate.sub(
             lambda match: (values.get(match[1], match[0]) if match[1] is not None
@@ -265,10 +273,24 @@ def compile_playbook(
                 f"Write the {side.value} rebuttal using the two sealed openings. Address opposing claims and record concessions."
             )
             instructions = f"{assignment}\n\n{instructions}"
+        evidence_handoffs = []
+        for handoff in node.evidence_handoffs:
+            origins = completed_by.get(handoff["source"], ())
+            if blind or len(origins) != 1 or origins[0] not in dependencies:
+                raise ValueError(f"Step {step_id} evidence handoff must name a direct, non-blind upstream step")
+            evidence_handoffs.append({**handoff, "source": origins[0]})
+        handoffs = []
+        for handoff in node.handoffs:
+            origins = completed_by.get(handoff["source"], ())
+            if blind or len(origins) != 1 or origins[0] not in dependencies:
+                raise ValueError(f"Step {step_id} handoff must name a direct, non-blind upstream step")
+            handoffs.append({**handoff, "source": origins[0]})
         return PlaybookStep(
             step_id, role_id, "\n\n".join(part for part in (instructions, context) if part), group,
             group if blind else None, required.get(node_id, must_do), dependencies, mode=mode.name if mode else None,
-            role_binding=_role_binding(card, mode),
+            role_binding=_role_binding(card, mode), execution=node.execution,
+            tool_allowlist=node.tool_allowlist, skill_allowlist=node.skill_allowlist, handoffs=tuple(handoffs),
+            evidence_handoffs=tuple(evidence_handoffs),
         )
 
     for stage_index, stage in enumerate(stages):
@@ -314,9 +336,24 @@ def compile_playbook(
         trusted_inputs = (redact_payload(user_request), *(values[name] for name in user_vars))
         identity_request = "\n".join(filter(None, trusted_inputs))
     task = "\n\n".join(part for part in (goal, context) if part)
+    report = next(node for node in graph.nodes if node.kind is NodeKind.REPORT)
+    lead_evidence_handoffs = []
+    for handoff in report.evidence_handoffs:
+        origins = completed_by.get(handoff["source"], ())
+        if len(origins) != 1 or handoff["source"] not in parents[report.node_id]:
+            raise ValueError("Report evidence handoff must name a direct upstream step")
+        lead_evidence_handoffs.append({**handoff, "source": origins[0]})
+    lead_handoffs = []
+    for handoff in report.handoffs:
+        origins = completed_by.get(handoff["source"], ())
+        if len(origins) != 1 or handoff["source"] not in parents[report.node_id]:
+            raise ValueError("Report handoff must name a direct upstream step")
+        lead_handoffs.append({**handoff, "source": origins[0]})
     return Playbook(
         graph.definition_id, graph.revision, title, task,
         tuple(steps), tuple(_render(section, values) for section in sections), language,
         tuple(_render(section, values) for section in decisions),
         identity_request=identity_request, research_task=task,
+        lead_execution=report.execution, lead_handoffs=tuple(lead_handoffs),
+        lead_evidence_handoffs=tuple(lead_evidence_handoffs),
     )

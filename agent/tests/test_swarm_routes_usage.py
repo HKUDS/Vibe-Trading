@@ -18,7 +18,6 @@ persisted ``run.json`` state — the same isolation idiom as
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -35,7 +34,7 @@ def swarm_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SwarmStore:
     store = SwarmStore(base_dir=tmp_path / "runs")
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
     monkeypatch.setattr(api_server, "_API_KEY", "")
-    monkeypatch.setattr(swarm_routes, "_swarm_runtime", SimpleNamespace(_store=store))
+    monkeypatch.setattr(swarm_routes, "_get_swarm_store", lambda: store)
     return store
 
 

@@ -230,8 +230,8 @@ def _recorded_desk_completions(session_id: str, session_workspace: str | None) -
 
 
 def _desk_completion_lines(session_id: str, session_workspace: str | None) -> list[str]:
-    from src.swarm.models import RunStatus
-    from src.swarm.store import SwarmStore, swarm_runs_root
+    from src.run_store.models import RunStatus
+    from src.run_store.store import SwarmStore, swarm_runs_root
     from src.tools.desk_runs_tool import desk_completion_payload, read_lead_view
 
     notices = []

@@ -1,0 +1,122 @@
+commodity_research_team:
+  title: Commodity Research Team
+  description: Parallel deep-dive on supply and demand, synthesized by a cycle strategist into an investment thesis —
+    DAG workflow
+convertible_bond_team:
+  title: Convertible Bond Research Team
+  description: Parallel three-dimensional analysis — bond floor, equity optionality, and embedded option value — synthesized
+    into a convertible bond investment strategy
+credit_research_team:
+  title: Fixed Income Credit Research Team
+  description: Credit quality + interest rate environment + sector credit three-dimensional parallel analysis → fixed
+    income strategist synthesizes a complete bond investment strategy
+crypto_research_lab:
+  title: Crypto Asset Research Lab
+  description: On-chain data + DeFi protocol + market sentiment three-dimensional parallel analysis → Alpha synthesizer
+    converges investment recommendations
+crypto_trading_desk:
+  title: Crypto Trading & Risk Desk
+  description: 'Execution-oriented crypto desk: funding/basis analyst + liquidation/microstructure analyst + on-chain/flow
+    analyst + risk manager. Goes beyond research into position sizing, execution timing, and risk gating.'
+derivatives_strategy_desk:
+  title: Derivatives Strategy Desk
+  description: 'Volatility analysis → strategy design → Greeks risk management: sequential options trading desk workflow'
+earnings_research_desk:
+  title: Earnings Research Desk
+  description: 'Earnings-focused research team: fundamental analyst + earnings revision tracker + options/event analyst
+    + earnings strategist. Deep-dives into company financials, consensus revisions, earnings event trades, and post-earnings
+    drift.'
+equity_research_team:
+  title: Equity Research Team
+  description: Macro → sector → stock three-tier deep research → research editor consolidates into a complete report
+etf_allocation_desk:
+  title: ETF Allocation Desk
+  description: ETF screening + macro allocation + risk budgeting three-dimensional parallel analysis → portfolio optimizer
+    constructs the final ETF portfolio and backtests
+event_driven_task_force:
+  title: Event-Driven Task Force
+  description: 'Event scanning → deep impact analysis → strategy construction: sequential deep-dive chain replicating
+    an event-driven hedge fund special investigation unit workflow'
+factor_research_committee:
+  title: Factor Research Committee
+  description: 'Factor mining + factor validation running in parallel → factor combination construction → backtest review:
+    quant fund internal research review workflow'
+fund_selection_panel:
+  title: Fund Selection Panel
+  description: Multi-dimensional quantitative screening → Brinson performance attribution and style analysis → FOF portfolio
+    weight optimization, sequential professional review chain
+fundamental_research_team:
+  title: Fundamental Deep Research Team
+  description: Financial / valuation / quality three-dimensional parallel analysis → research editor consolidates into
+    a buy-side deep research report
+geopolitical_war_room:
+  title: Geopolitical Risk War Room
+  description: Geopolitical analysis, energy shock, and supply-chain impact run in parallel, then feed into the Chief
+    Strategist for synthesis, producing emergency asset-allocation playbooks for geopolitical crises.
+global_allocation_committee:
+  title: Global Allocation Committee
+  description: Parallel A-shares + crypto + HK/US analysts; allocator synthesizes cross-market allocation with data-driven
+    weighting, scenario analysis, and rebalancing rules.
+global_equities_desk:
+  title: Global Equities Research Desk
+  description: 'Cross-market equity research: A-share analyst + HK/US analyst + crypto analyst + global strategist. Covers
+    fundamental screening, earnings analysis, ETF flows, and cross-listing arbitrage for multi-market stock selection.'
+investment_committee:
+  title: Investment Committee
+  description: 'Long–short debate → risk review → PM final call: buy-side fund investment committee workflow.'
+macro_rates_fx_desk:
+  title: Macro / Rates / FX Desk
+  description: 'Cross-asset macro desk: global rates analyst + FX strategist + commodity/inflation analyst + macro portfolio
+    manager. Covers central bank policy, yield curve dynamics, currency positioning, and macro-driven asset allocation.'
+macro_strategy_forum:
+  title: Macro Strategy Forum
+  description: Global + domestic + policy perspectives run in parallel; chief strategist delivers integrated cross-asset
+    allocation guidance.
+ml_quant_lab:
+  title: Machine Learning Quant Lab
+  description: Feature engineering and model design in parallel; flows into the backtest engineer for strict out-of-sample
+    validation.
+pairs_research_lab:
+  title: Pairs Trading Research Lab
+  description: Correlation scan and cointegration testing in parallel → converge into the pair strategist for strategy
+    design → final microstructure review for execution feasibility.
+portfolio_review_board:
+  title: Portfolio Review Board
+  description: Performance attribution, risk review, and execution quality in parallel; CIO synthesizes into rebalance
+    decisions.
+quant_strategy_desk:
+  title: Quant Strategy Desk
+  description: Stock screening + factor research in parallel → strategy backtest → risk audit → final report.
+research:
+  title: Research
+  description: Collect source observations, compute requested results once, then write the report from results and methods.
+risk_committee:
+  title: Risk Committee
+  description: Drawdown, tail risk, and market regime reviews run in parallel; head of risk signs off.
+sector_rotation_team:
+  title: Sector Rotation Research Team
+  description: Economic cycle + prosperity + capital flows in parallel → rotation strategist builds and backtests a sector
+    rotation strategy.
+sentiment_intelligence_team:
+  title: Market Sentiment Intelligence Unit
+  description: News intel / social sentiment / capital flows in parallel → sentiment signal synthesizer outputs composite
+    score and reversal signals.
+social_alpha_team:
+  title: Social-Media Alternative Data Team
+  description: Twitter, Telegram, and Reddit analyzed in parallel → Alpha synthesizer extracts tradable social sentiment
+    factors.
+statistical_arbitrage_desk:
+  title: Statistical Arbitrage Desk
+  description: Pair scanning and microstructure analysis in parallel → converge into the arbitrage strategist to build
+    the strategy → final risk-control review.
+technical_analysis_panel:
+  title: Technical Analysis Panel
+  description: Classic TA + Ichimoku + harmonic patterns + Elliott Wave + SMC run in parallel → signal aggregator scores
+    consensus and resonance.
+value_investing_committee:
+  title: Value Investing Committee (Buffett / Munger / Duan / Li Lu)
+  description: Four adversarial master perspectives — Buffett (moat & price), Munger (inversion & risk), Duan Yongping
+    (good business & trustworthy management), Li Lu (10-year certainty & civilizational trend, incl. demographic/consumption
+    macro) — run in parallel on one company, then a chair synthesizes consensus and contradictions into a verdict. Inspired
+    by the ai-berkshire master-视角 framework. Each perspective is a reconstruction of a publicly documented methodology,
+    not the named individual and not an endorsement. Use for deep value-investing deliberation on a single named company.

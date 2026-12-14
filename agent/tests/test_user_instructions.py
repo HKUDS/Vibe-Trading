@@ -19,8 +19,6 @@ from src.product.context import ContextBuilder
 from src.product.resources.memory import WorkspaceMemory
 from src.agent.tools import ToolRegistry
 from src.config.accessor import reset_env_config
-from src.swarm.models import SwarmAgentSpec
-from src.swarm.node import build_worker_prompt
 
 pytestmark = pytest.mark.unit
 
@@ -309,13 +307,6 @@ def test_braces_in_the_file_do_not_break_the_template(tmp_path, monkeypatch):
 def test_cli_seam_sets_the_launch_dir_on_the_loop():
     source = (Path(__file__).resolve().parents[1] / "cli" / "commands" / "execution.py").read_text(encoding="utf-8")
     assert "agent.instruction_launch_dir = common.Path.cwd()" in source
-
-
-def test_swarm_worker_receives_runtime_root_instructions(tmp_path):
-    (_root(tmp_path) / _NAME).write_text("Apply the standing rule.", encoding="utf-8")
-    spec = SwarmAgentSpec(id="analyst", role="Analyst", system_prompt="Do the task.")
-    prompt = build_worker_prompt(spec, {}, "(no matching skills)")
-    assert "Apply the standing rule." in prompt
 
 
 def test_env_var_is_declared_with_its_default():

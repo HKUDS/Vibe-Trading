@@ -11,7 +11,7 @@ AGENT_ROOT = Path(__file__).resolve().parents[1]
 MANIFEST_PATH = AGENT_ROOT / "SKILL.md"
 SKILLS_DIR = AGENT_ROOT / "src" / "skills"
 ZOOS_DIR = AGENT_ROOT / "src" / "factors" / "zoo"
-PRESETS_DIR = AGENT_ROOT / "src" / "swarm" / "presets"
+PRESETS_DIR = AGENT_ROOT / "src" / "desk" / "templates"
 LOADER_REGISTRY_PATH = AGENT_ROOT / "backtest" / "loaders" / "registry.py"
 MCP_SERVER_PATH = AGENT_ROOT / "mcp_server.py"
 

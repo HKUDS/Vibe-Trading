@@ -133,7 +133,7 @@ include = ["src*", "backtest*", "cli*", "evals.harness", "vibe_trading*"]
     "personal/*.yaml",
     "tools/paper_trade/*.md",
     "scheduled_research/playbooks/*.md",
-    "swarm/presets/*.yaml",
+    "desk/template_labels.yaml",
     "desk/desk.yaml",
     "desk/families.yaml",
     "desk/lead.yaml",

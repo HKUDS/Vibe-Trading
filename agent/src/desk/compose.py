@@ -19,9 +19,28 @@ from src.providers.settings import ProviderConfig
 from src.tools.redaction import redact_text
 
 from . import definitions
+from .contracts import ExecutionSettings
 from .lead_receipts import _measured_usage
 from .model_client import _input_calibration, _submit_bounded_chat
 from .playbook import _ROLE_FOR_KIND, _role_binding, compile_playbook
+
+
+class _Execution(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    model_name: str | None = Field(default=None, min_length=1, max_length=256)
+    max_iterations: int | None = Field(default=None, ge=1)
+    timeout_seconds: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    max_retries: int | None = Field(default=None, ge=0)
+
+
+class _Handoff(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    source: str
+    path: str
+    copy_to: str
+    execution: bool = False
 
 
 class _Seat(BaseModel):
@@ -35,6 +54,8 @@ class _Seat(BaseModel):
     required: bool = True
     opponent: str | None = None
     rounds: int | None = None
+    execution: _Execution | None = None
+    handoffs: list[_Handoff] = Field(default_factory=list)
 
 
 class _Proposal(BaseModel):
@@ -97,7 +118,9 @@ JSON object, title and section headings in task language. Example for a price-on
 Each role is a catalog key. Optional seat fields: mode (listed name), after (list of earlier seat IDs,
 omit for parallel), required (default true), lenses (list of lens names). For a decision include
 "decision" matching one section. For requested debates use bull_bear_debate without mode and rounds
-1 (blind) or 2 (rebuttals). No other fields. Use short distinct ASCII slug IDs."""
+1 (blind) or 2 (rebuttals). Use short distinct ASCII slug IDs. When requested, a seat can set
+execution (model_name, max_iterations, timeout_seconds, max_retries) or handoffs (list of objects
+with source from after, path, copy_to and execution true only for receipt-backed files)."""
     system += f" Maximum {limits['max_roles']} seats. Catalog (role: modes) and lenses: " + json.dumps(_catalog(cards))
     system += "\n" + _SELECTION
     maximum = limits["output_tokens"]
@@ -164,6 +187,14 @@ def _document(prompt, proposal, cards, max_roles):
         card = cards[seat.role]
         kind = special.get(card.role_id, "role")
         node = {"kind": kind, "node_id": seat.id, "role_ref": {"role_id": card.role_id, "revision": card.revision}}
+        if seat.handoffs:
+            if any(item.source not in seat.after for item in seat.handoffs):
+                raise ValueError("File handoffs require a direct upstream seat in after")
+            node["handoffs"] = [item.model_dump() for item in seat.handoffs]
+        if seat.execution is not None:
+            execution = seat.execution.model_dump(exclude_none=True)
+            ExecutionSettings(**execution)
+            node["execution"] = execution
         if seat.mode is not None:
             if kind == "debate" or seat.mode not in {mode.name for mode in card.modes}:
                 raise ValueError(f"Choose a listed mode for {seat.role}, omitting mode for debates")

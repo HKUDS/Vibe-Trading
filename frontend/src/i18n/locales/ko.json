@@ -473,7 +473,31 @@
     "searchRoles": "역할 검색",
     "noRoles": "일치하는 역할이 없습니다.",
     "previewRun": "리서치 데스크 · 미리보기",
-    "viewRun": "리서치 데스크에서 보기"
+    "viewRun": "리서치 데스크에서 보기",
+    "execution": {
+      "title": "실행 설정",
+      "hint": "비워 두면 실행 기본값을 사용합니다. 모든 역할이 실행 예산을 공유합니다.",
+      "model_name": "모델",
+      "max_iterations": "최대 반복 횟수",
+      "timeout_seconds": "제한 시간(초)",
+      "max_retries": "최대 재시도 횟수",
+      "invalid": "실행 설정과 파일 경로를 확인하고 각 파일의 선행 단계를 선택하세요."
+    },
+    "handoffs": {
+      "file": "파일 {{number}}",
+      "source": "출처 단계",
+      "path": "원본 경로",
+      "copy_to": "대상 경로",
+      "execution": "계산 실행 기록 필요",
+      "remove": "파일 {{number}} 제거",
+      "add": "파일 추가",
+      "noSources": "파일을 받을 선행 연구 단계를 연결하세요.",
+      "title": "선행 단계의 파일",
+      "hint": "완료된 선행 단계의 파일을 현재 단계의 작업 폴더로 복사합니다."
+    },
+    "resumeRun": "미완료 작업 이어서 실행",
+    "restartRun": "처음부터 다시 실행",
+    "resumeHint": "완료된 단계는 유지하고 새 실행에서 미완료 작업을 다시 시도합니다."
   },
   "gildata": {
     "partner": "데이터 파트너 · Gildata",

@@ -18,14 +18,10 @@ import pandas as pd
 import pytest
 
 import mcp_server
-import src.swarm.node as node
 from src.config.accessor import get_env_config
 from src.config.paths import get_runtime_root
 from src.kernel.contracts import LLMResponse, ToolCallRequest
 from src.product.tool_policy import ToolPolicy
-from src.session.thread import ThreadLog
-from src.swarm.models import SwarmAgentSpec, SwarmTask
-from src.swarm.task_store import TaskStore
 from src.tools import alpha_bench_tool as alpha_bench_module
 from src.tools import build_registry
 from src.tools.spawn_agent_tool import child_registry
@@ -209,41 +205,6 @@ class _Script:
 def _call(call_id, name, **arguments):
     return LLMResponse(content=None, tool_calls=[ToolCallRequest(call_id, name, arguments)],
                        finish_reason="tool_calls")
-
-
-def test_swarm_node_output_dir_stays_in_its_workspace(tmp_path, monkeypatch):
-    root = tmp_path / "run"
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    cwd = tmp_path / "cwd"
-    cwd.mkdir()
-    monkeypatch.chdir(cwd)
-    workspace = node.agent_artifact_dir(root, "analyst", "t")
-    workspace.mkdir(parents=True)
-    factor, returns = _csvs(workspace)
-    answer = LLMResponse(content="Done; the outputs are in the workspace.", finish_reason="stop")
-    monkeypatch.setattr(node, "ChatLLM", lambda **kw: _Script(
-        _call("in", "factor_analysis", factor_csv=factor, return_csv=returns, output_dir="factor"),
-        _call("abs", "factor_analysis", factor_csv=factor, return_csv=returns, output_dir=str(outside / "a")),
-        _call("up", "factor_analysis", factor_csv=factor, return_csv=returns, output_dir=os.path.relpath(outside / "b", workspace)),
-        answer,
-    ))
-    task = SwarmTask(id="t", agent_id="analyst", prompt_template="Compute.")
-    TaskStore(root).save_task(task)
-    result = node.run_node(
-        SwarmAgentSpec(id="analyst", role="Analyst", system_prompt="Compute.", tools=["factor_analysis"]),
-        task, {}, {}, root, include_shell_tools=False, policy=ToolPolicy.from_config(get_env_config()),
-    )
-    assert result.status == "completed", result
-    results = {
-        item.get("tool_call_id"): json.loads(item.get("content"))
-        for item in ThreadLog(node.node_thread(root, "analyst", "t")).read() if item.type == "tool_result"
-    }
-    assert results["in"]["status"] == "ok", results["in"]
-    assert {path.name for path in (workspace.resolve() / "factor").iterdir()} == _FACTOR_FILES
-    for call_id in ("abs", "up"):
-        assert results[call_id]["error_code"] == "outside_write_roots", results[call_id]
-    assert list(outside.iterdir()) == [] and list(cwd.iterdir()) == []
 
 
 def test_factor_analysis_inputs_resolve_in_the_run_dir(places):

@@ -473,7 +473,31 @@
     "searchRoles": "搜索角色",
     "noRoles": "没有匹配的角色。",
     "previewRun": "研究台 · 预览",
-    "viewRun": "在研究台查看"
+    "viewRun": "在研究台查看",
+    "execution": {
+      "title": "执行设置",
+      "hint": "留空则使用本轮默认配置。所有角色共用运行预算。",
+      "model_name": "模型",
+      "max_iterations": "最大迭代次数",
+      "timeout_seconds": "超时（秒）",
+      "max_retries": "重试次数上限",
+      "invalid": "请检查执行设置和文件路径，并为每个文件选择上游来源。"
+    },
+    "handoffs": {
+      "file": "文件 {{number}}",
+      "source": "来源步骤",
+      "path": "源文件路径",
+      "copy_to": "目标路径",
+      "execution": "要求计算回执",
+      "remove": "移除文件 {{number}}",
+      "add": "添加文件",
+      "noSources": "连接前面的研究步骤以接收其文件。",
+      "title": "上游文件",
+      "hint": "把已完成上游步骤的文件复制到当前步骤的工作目录。"
+    },
+    "resumeRun": "续跑未完成任务",
+    "restartRun": "从头重新运行",
+    "resumeHint": "续跑会在新一轮中保留已完成步骤，重试未完成工作。"
   },
   "gildata": {
     "partner": "数据合作方 · 恒生聚源",

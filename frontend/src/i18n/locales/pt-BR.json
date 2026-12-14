@@ -473,7 +473,31 @@
     "searchRoles": "Buscar funções",
     "noRoles": "Nenhuma função correspondente.",
     "previewRun": "Mesa de pesquisa · Prévia",
-    "viewRun": "Ver na mesa de pesquisa"
+    "viewRun": "Ver na mesa de pesquisa",
+    "execution": {
+      "title": "Configurações de execução",
+      "hint": "Deixe em branco para usar os padrões da execução. Todos os papéis compartilham o orçamento.",
+      "model_name": "Modelo",
+      "max_iterations": "Máximo de iterações",
+      "timeout_seconds": "Tempo limite (segundos)",
+      "max_retries": "Limite de novas tentativas",
+      "invalid": "Verifique as configurações e os caminhos. Selecione uma etapa anterior para cada arquivo."
+    },
+    "handoffs": {
+      "file": "Arquivo {{number}}",
+      "source": "Etapa de origem",
+      "path": "Caminho de origem",
+      "copy_to": "Caminho de destino",
+      "execution": "Exigir registro do cálculo",
+      "remove": "Remover arquivo {{number}}",
+      "add": "Adicionar arquivo",
+      "noSources": "Conecte uma etapa de pesquisa anterior para receber seus arquivos.",
+      "title": "Arquivos de etapas anteriores",
+      "hint": "Copie os arquivos de uma etapa anterior concluída para a pasta de trabalho desta etapa."
+    },
+    "resumeRun": "Retomar trabalho pendente",
+    "restartRun": "Executar novamente do início",
+    "resumeHint": "Mantém as etapas concluídas e tenta novamente o trabalho pendente em uma nova execução."
   },
   "gildata": {
     "partner": "Parceiro de dados · Gildata",

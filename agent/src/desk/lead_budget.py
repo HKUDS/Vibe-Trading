@@ -20,7 +20,7 @@ from src.providers.response import ProviderStreamError
 from src.providers.settings import ProviderConfig
 from src.session.context_budget import estimate_tokens
 from src.session.request import SummaryUnavailable
-from src.swarm.node import NodeStop
+from src.run_store.node import NodeStop
 
 from .contracts import Allocation, BudgetProfile, DEFAULT_BUDGET_PROFILE
 from .evidence_capture import evidence_messages
@@ -532,9 +532,13 @@ class DeskModel:
         comparison_note: Callable[[], str] | None = None,
         input_reservation_margin: float = 0,
         provider: Callable[..., ChatLLM] = ChatLLM,
+        max_retries: int = 0,
     ) -> None:
         if snapshot.backend not in _BOUNDED_BACKENDS or snapshot.provider in _UNBOUNDED_PROVIDERS:
             raise ValueError("Desk requires a provider with a supported output-token ceiling")
+        if type(max_retries) is not int or max_retries < 0:
+            raise ValueError("Desk max_retries must be a nonnegative integer")
+        self._max_retries = max_retries
         self._policy = policy
         self._snapshot = snapshot
         self._provider = provider
@@ -805,6 +809,20 @@ class DeskModel:
                 output = exc.capacity
 
     def _send(self, messages, tools, timeout, remaining, output, *, turn, final, exhausted, coordinate):
+        for retry in range(self._max_retries + 1):
+            try:
+                return self._send_once(messages, tools, timeout, remaining, output, turn=turn,
+                                       final=final, exhausted=exhausted, coordinate=coordinate)
+            except Exception as exc:
+                # A submitted or unknown request is charged and never replayed.
+                # Only the transport can assert that no request reached it.
+                remaining = self._stop.deadline - monotonic()
+                if (retry >= self._max_retries or not getattr(exc, "desk_no_response", False)
+                        or isinstance(exc, _AdmissionRefused) or self._stop.is_set() or remaining < 1):
+                    raise
+        return None
+
+    def _send_once(self, messages, tools, timeout, remaining, output, *, turn, final, exhausted, coordinate):
         size, estimated = self._estimate(messages, tools)
         report = self._owner == "lead" and final
         offer = dict(report=report, owner=self._owner, input_tokens=estimated, coordinate=coordinate)

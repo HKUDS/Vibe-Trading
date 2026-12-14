@@ -1,13 +1,4 @@
-"""Regression: cmd_swarm_cancel (the --swarm-cancel flag / "/swarm cancel"
-REPL command) must reach a run only known through the process-wide active-run
-index (src/swarm/runtime.py's register_active_run/_ACTIVE_RUNS), not just one
-its own freshly-constructed SwarmRuntime happened to start.
-
-A run an agent tool call started (src/tools/swarm_tool.py) that kept running
-in the background after its wait budget elapsed is registered there and
-nowhere else -- src/api/swarm_routes.py's cancel endpoint already falls back
-to cancel_indexed_run for exactly this case; cmd_swarm_cancel never did.
-"""
+"""CLI cancellation must reach an active run through the shared cancellation index."""
 
 from __future__ import annotations
 

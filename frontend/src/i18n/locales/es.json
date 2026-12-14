@@ -473,7 +473,31 @@
     "searchRoles": "Buscar roles",
     "noRoles": "No hay roles que coincidan.",
     "previewRun": "Mesa de investigación · Vista previa",
-    "viewRun": "Ver en la mesa de investigación"
+    "viewRun": "Ver en la mesa de investigación",
+    "execution": {
+      "title": "Configuración de ejecución",
+      "hint": "Deja los campos vacíos para usar los valores de la ejecución. Todos los roles comparten el presupuesto.",
+      "model_name": "Modelo",
+      "max_iterations": "Máximo de iteraciones",
+      "timeout_seconds": "Tiempo límite (segundos)",
+      "max_retries": "Límite de reintentos",
+      "invalid": "Revisa la configuración y las rutas. Selecciona un paso anterior para cada archivo."
+    },
+    "handoffs": {
+      "file": "Archivo {{number}}",
+      "source": "Paso de origen",
+      "path": "Ruta de origen",
+      "copy_to": "Ruta de destino",
+      "execution": "Exigir registro del cálculo",
+      "remove": "Eliminar archivo {{number}}",
+      "add": "Añadir archivo",
+      "noSources": "Conecta un paso de investigación anterior para recibir sus archivos.",
+      "title": "Archivos de pasos anteriores",
+      "hint": "Copia los archivos de un paso anterior completado al espacio de trabajo de este paso."
+    },
+    "resumeRun": "Reanudar trabajo pendiente",
+    "restartRun": "Volver a ejecutar desde cero",
+    "resumeHint": "Conserva los pasos completados y reintenta el trabajo pendiente en una nueva ejecución."
   },
   "gildata": {
     "partner": "Socio de datos · Gildata",

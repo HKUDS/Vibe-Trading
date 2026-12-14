@@ -609,7 +609,9 @@ class RunDeskTool(SwarmTool):
                     "For compose only. Supply title, seats, sections (heading strings), optional decision heading. "
                     "Each seat has unique id, role (catalog key), optional mode, after (earlier seat IDs, "
                     "omit for parallel), required (boolean), lenses (names), opponent (parallel role ID), "
-                    "rounds (1 blind or 2 rebuttal for a pair or bull_bear_debate)."
+                    "rounds (1 blind or 2 rebuttal for a pair or bull_bear_debate), "
+                    "execution (model_name, max_iterations, timeout_seconds, max_retries) and "
+                    "handoffs (list of source seat in after, path, copy_to, execution boolean for receipt)."
                 ),
             },
         },

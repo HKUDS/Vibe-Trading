@@ -266,17 +266,17 @@ modes:
   - 'Use read_url for Reddit pages/API data.'
   skills: [social-media-intelligence, behavioral-finance, sentiment-analysis]
 source_refs:
-- agent/src/swarm/presets/sentiment_intelligence_team.yaml:15-29
-- agent/src/swarm/presets/sentiment_intelligence_team.yaml:45-59
-- agent/src/swarm/presets/social_alpha_team.yaml:16-55
-- agent/src/swarm/presets/social_alpha_team.yaml:65-118
-- agent/src/swarm/presets/social_alpha_team.yaml:128-177
-- agent/src/swarm/presets/sector_rotation_team.yaml:124-160
-- agent/src/swarm/presets/sentiment_intelligence_team.yaml:75-89
-- agent/src/swarm/presets/sentiment_intelligence_team.yaml:106-121
-- agent/src/swarm/presets/sector_rotation_team.yaml:117-160
-- agent/src/swarm/presets/sentiment_intelligence_team.yaml:69-89
-- agent/src/swarm/presets/sentiment_intelligence_team.yaml:9-29
-- agent/src/swarm/presets/sentiment_intelligence_team.yaml:39-59
-- agent/src/swarm/presets/sentiment_intelligence_team.yaml:99-121
-- agent/src/swarm/presets/social_alpha_team.yaml:9-55
+- agent/tests/fixtures/swarm_presets/sentiment_intelligence_team.yaml:15-29
+- agent/tests/fixtures/swarm_presets/sentiment_intelligence_team.yaml:45-59
+- agent/tests/fixtures/swarm_presets/social_alpha_team.yaml:16-55
+- agent/tests/fixtures/swarm_presets/social_alpha_team.yaml:65-118
+- agent/tests/fixtures/swarm_presets/social_alpha_team.yaml:128-177
+- agent/tests/fixtures/swarm_presets/sector_rotation_team.yaml:124-160
+- agent/tests/fixtures/swarm_presets/sentiment_intelligence_team.yaml:75-89
+- agent/tests/fixtures/swarm_presets/sentiment_intelligence_team.yaml:106-121
+- agent/tests/fixtures/swarm_presets/sector_rotation_team.yaml:117-160
+- agent/tests/fixtures/swarm_presets/sentiment_intelligence_team.yaml:69-89
+- agent/tests/fixtures/swarm_presets/sentiment_intelligence_team.yaml:9-29
+- agent/tests/fixtures/swarm_presets/sentiment_intelligence_team.yaml:39-59
+- agent/tests/fixtures/swarm_presets/sentiment_intelligence_team.yaml:99-121
+- agent/tests/fixtures/swarm_presets/social_alpha_team.yaml:9-55

@@ -248,8 +248,8 @@ def _make_cache_key(server_name: str, server_config: "MCPServerConfig") -> tuple
 def invalidate_mcp_specs_cache() -> None:
     """Clear the MCP tool discovery cache.
 
-    Called by SwarmRuntime at the start of each run to ensure fresh
-    discovery when operator config may have changed between runs.
+    Desk refreshes discovery before loading explicitly requested remote tools
+    so a change in server capabilities takes effect between runs.
     """
     with _MCP_SPECS_LOCK:
         _MCP_SPECS_CACHE.clear()

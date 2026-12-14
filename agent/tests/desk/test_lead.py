@@ -287,7 +287,8 @@ def test_parallel_blind_batch_capture_ledger_verification_and_session_isolation(
     ]
 
 
-def test_start_returns_before_model_and_cross_store_cancel_wins(sandbox, monkeypatch):
+@pytest.mark.parametrize("via_session", [False, True])
+def test_start_returns_before_model_and_cross_store_cancel_wins(sandbox, monkeypatch, via_session):
     started = Event()
     release = Event()
 
@@ -297,11 +298,17 @@ def test_start_returns_before_model_and_cross_store_cancel_wins(sandbox, monkeyp
         return _answer("Late report must be hidden.")
 
     _provider(monkeypatch, script)
-    run_id = lead.start_desk_run(_playbook(), as_of=None, budget=lead.RunBudget())
+    run_id = lead.start_desk_run(_playbook(), as_of=None, budget=lead.RunBudget(), origin_session="owner")
     try:
         assert started.wait(4)
         assert lead.read_desk_run(run_id).status == "running"
-        assert SwarmStore(sandbox.base_dir).request_cancel(run_id)
+        if via_session:
+            from src.swarm.runtime import cancel_runs_for_session
+
+            assert cancel_runs_for_session("owner") == 1
+            assert cancel_runs_for_session("owner") == 0
+        else:
+            assert SwarmStore(sandbox.base_dir).request_cancel(run_id)
     finally:
         release.set()
     view = _await_finish(sandbox, run_id)
@@ -1283,7 +1290,7 @@ def test_primary_conversation_can_answer_while_desk_is_blocked(sandbox, monkeypa
     run_id = lead.start_desk_run(_playbook(), as_of=None, budget=lead.RunBudget(), origin_session="primary")
     try:
         assert started.wait(4)
-        assert cancel_runs_for_session("primary") == 0
+        assert cancel_runs_for_session("another-session") == 0
         main = sandbox.base_dir / "main-workspace"
         main.mkdir()
         policy = ToolPolicy.from_config(get_env_config())
@@ -1900,7 +1907,6 @@ os._exit(0)
 
 def test_desk_sse_drains_finished_event_before_publishing_done(sandbox, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
-    from types import SimpleNamespace
 
     import api_server
     from fastapi.testclient import TestClient
@@ -1917,7 +1923,7 @@ def test_desk_sse_drains_finished_event_before_publishing_done(sandbox, monkeypa
         atomic_write(store, path, text)
 
     monkeypatch.setattr(SwarmStore, "_atomic_write", write)
-    monkeypatch.setattr(swarm_routes, "_swarm_runtime", SimpleNamespace(_store=sandbox))
+    monkeypatch.setattr(swarm_routes, "_get_swarm_store", lambda: sandbox)
     monkeypatch.setattr(api_server, "_API_KEY", "")
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
     _provider(monkeypatch, lambda *_: _answer("Report body."))
@@ -2243,6 +2249,17 @@ def test_r6_attempt_projection_ignores_an_old_worker_finishing_after_retry():
 
 @pytest.mark.skipif(sys.platform not in {"linux", "darwin"}, reason="Requires OS filesystem isolation")
 def test_lead_and_compute_child_each_receive_a_real_isolated_backtest_receipt(sandbox, monkeypatch):
+    from src.desk import lead_compute
+    from src.desk.contracts import ExecutionSettings
+
+    execute = lead_compute._execute
+    observed_limits = {}
+
+    def audited_execute(directory, owner, *args, **kwargs):
+        observed_limits[owner] = kwargs["backtest_limits"]["timeout_seconds"]
+        return execute(directory, owner, *args, **kwargs)
+
+    monkeypatch.setattr(lead_compute, "_execute", audited_execute)
     backtest_request = {
         "codes": ["AAPL.US"], "start_date": "2025-01-06", "end_date": "2025-02-14",
         "strategy": {"kind": "buy_and_hold"},
@@ -2294,6 +2311,7 @@ def test_lead_and_compute_child_each_receive_a_real_isolated_backtest_receipt(sa
 
     _provider(monkeypatch, script)
     step = PlaybookStep("test", "builtin/strategy_backtest", "Run the fixture strategy.", None, None, True, ())
+    step = replace(step, execution=ExecutionSettings(timeout_seconds=40))
     book = replace(_playbook(step), identity_request="Backtest AAPL.US from 2025-01-06 through 2025-02-14.")
     run_id = lead.start_desk_run(book, as_of=None, budget=lead.RunBudget())
     # This harness performs two real worker launches, each with the configured 45s wall ceiling.
@@ -2305,6 +2323,9 @@ def test_lead_and_compute_child_each_receive_a_real_isolated_backtest_receipt(sa
         sleep(0.05)
     assert view.status == "complete", view
     assert seen == {"lead", "child"}
+    assert observed_limits.pop("lead") <= 45
+    child_timeout, = observed_limits.values()
+    assert 0 < child_timeout < 40
     assert len([item for item in view.evidence if item.source == "backtest" and item.execution_receipt]) == 2
 
 

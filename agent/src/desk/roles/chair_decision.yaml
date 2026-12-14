@@ -306,20 +306,20 @@ modes:
   - 'Output the full Markdown report.'
   skills: [report-generate, risk-analysis, asset-allocation]
 source_refs:
-- agent/src/swarm/presets/investment_committee.yaml:236-281
-- agent/src/swarm/presets/value_investing_committee.yaml:140-157
-- agent/src/swarm/presets/portfolio_review_board.yaml:180-201
-- agent/src/swarm/presets/crypto_trading_desk.yaml:134-181
-- agent/src/swarm/presets/crypto_research_lab.yaml:200-233
-- agent/src/swarm/presets/technical_analysis_panel.yaml:297-338
-- agent/src/swarm/presets/investment_committee.yaml:245-281
-- agent/src/swarm/presets/earnings_research_desk.yaml:164-196
-- agent/src/swarm/presets/crypto_research_lab.yaml:193-233
-- agent/src/swarm/presets/crypto_trading_desk.yaml:127-181
-- agent/src/swarm/presets/earnings_research_desk.yaml:157-196
-- agent/src/swarm/presets/geopolitical_war_room.yaml:170-221
-- agent/src/swarm/presets/investment_committee.yaml:229-281
-- agent/src/swarm/presets/macro_strategy_forum.yaml:161-197
-- agent/src/swarm/presets/portfolio_review_board.yaml:173-201
-- agent/src/swarm/presets/technical_analysis_panel.yaml:290-338
-- agent/src/swarm/presets/value_investing_committee.yaml:134-157
+- agent/tests/fixtures/swarm_presets/investment_committee.yaml:236-281
+- agent/tests/fixtures/swarm_presets/value_investing_committee.yaml:140-157
+- agent/tests/fixtures/swarm_presets/portfolio_review_board.yaml:180-201
+- agent/tests/fixtures/swarm_presets/crypto_trading_desk.yaml:134-181
+- agent/tests/fixtures/swarm_presets/crypto_research_lab.yaml:200-233
+- agent/tests/fixtures/swarm_presets/technical_analysis_panel.yaml:297-338
+- agent/tests/fixtures/swarm_presets/investment_committee.yaml:245-281
+- agent/tests/fixtures/swarm_presets/earnings_research_desk.yaml:164-196
+- agent/tests/fixtures/swarm_presets/crypto_research_lab.yaml:193-233
+- agent/tests/fixtures/swarm_presets/crypto_trading_desk.yaml:127-181
+- agent/tests/fixtures/swarm_presets/earnings_research_desk.yaml:157-196
+- agent/tests/fixtures/swarm_presets/geopolitical_war_room.yaml:170-221
+- agent/tests/fixtures/swarm_presets/investment_committee.yaml:229-281
+- agent/tests/fixtures/swarm_presets/macro_strategy_forum.yaml:161-197
+- agent/tests/fixtures/swarm_presets/portfolio_review_board.yaml:173-201
+- agent/tests/fixtures/swarm_presets/technical_analysis_panel.yaml:290-338
+- agent/tests/fixtures/swarm_presets/value_investing_committee.yaml:134-157

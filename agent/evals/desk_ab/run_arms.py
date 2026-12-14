@@ -592,20 +592,6 @@ def _live_plan(cases, limits, arms):
     return reservations, waves, total
 
 
-def _classic_cutoffs(cases, arms, history_path):
-    if "S" not in arms:
-        return {}
-    presets = {case["preset"] for case in cases}
-    history = _read(history_path) if history_path is not None else {}
-    if not isinstance(history, dict):
-        raise ValueError("Classic history must map preset IDs to historical token totals")
-    if any(type(history.get(preset)) is not int or history[preset] <= 0 for preset in presets):
-        raise ValueError("Batch budgeting for S requires --classic-history with positive measured token totals "
-                         f"for: {', '.join(sorted(presets))}")
-    # Usage is integral: crossing floor(1.5 × history) also crosses the exact threshold.
-    return {preset: (3 * history[preset]) // 2 for preset in sorted(presets)}
-
-
 def _apply_batch_ceilings(disclosure, cases, arms, classic_cutoffs):
     for case in cases:
         for arm in arms:
@@ -668,16 +654,16 @@ def main() -> None:
                         help="Maximum concurrent cells, each on a different case")
     parser.add_argument("--resume-source-baseline", type=Path,
                         help="Previous source manifest for a verified evaluation-repair resume")
-    parser.add_argument("--classic-history", type=Path,
-                        help="JSON mapping Classic preset IDs to measured token totals for batch budgeting")
-    parser.add_argument("--arms", nargs="+", help="Selected arms (S D1 D2 A A=), also comma-separated")
+    parser.add_argument("--arms", nargs="+", help="Selected arms (D1 D2 A A=), also comma-separated")
     parser.add_argument("--d1-worktree", type=Path, help="Detached D1 worktree at 46d1e0808")
     args = parser.parse_args()
     arms = tuple(arm.upper() for group in args.arms for arm in group.split(",")) if args.arms else (
-        ARMS if args.confirmed else ARM_CHOICES
+        tuple(a for a in (ARMS if args.confirmed else ARM_CHOICES) if a != "S")
     )
     if not arms or len(set(arms)) != len(arms) or set(arms) - set(ARM_CHOICES):
-        parser.error("--arms requires distinct IDs from S D1 D2 A A=")
+        parser.error("--arms requires distinct IDs from D1 D2 A A=")
+    if "S" in arms:
+        parser.error("Classic Swarm is available only at the original experiment revision.")
     cases, limits = load_plan()
     if args.wave is not None and args.wave not in limits:
         parser.error("Unknown wave")
@@ -691,7 +677,7 @@ def main() -> None:
         batch_options = {}
         if args.budget_tokens is not None:
             batch_options = {"budget_tokens": args.budget_tokens,
-                             "classic_cutoffs": _classic_cutoffs(cases, arms, args.classic_history)}
+                             "classic_cutoffs": {}}
         reservations, waves, total = _live_plan(cases, limits, arms)
         if args.confirmed:
             if args.wave is None:

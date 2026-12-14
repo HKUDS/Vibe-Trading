@@ -14,9 +14,9 @@ import yaml
 
 from src.desk.contracts import NodeKind, RoleRef, validate_definition
 from src.desk.definitions import compile_definition, list_definition_ids, list_role_ids, load_definition, load_role_card
-from src.swarm.presets import PRESETS_DIR
 
 
+PRESETS_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "swarm_presets"
 _AGENT_DIR = Path(__file__).resolve().parents[2]
 _ROLES = {
     "bull_bear_debate", "business_quality", "chair_decision", "commodity_analysis", "company_fundamentals",

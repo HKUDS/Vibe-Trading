@@ -18,7 +18,6 @@ Coverage map:
 
 from __future__ import annotations
 
-from src.product.tool_policy import ToolPolicy
 from src.config.accessor import get_env_config
 
 
@@ -31,9 +30,7 @@ from pathlib import Path
 import pytest
 
 import mcp_server
-import src.swarm.runtime as rt
 import src.swarm.store as store_mod
-import src.swarm.node as worker_mod
 from src.swarm.models import (
     RunStatus,
     SwarmAgentSpec,
@@ -489,51 +486,9 @@ def test_reap_stale_runs_mcp_tool(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_runtime_layer_boundary_sync_writes_run_json(tmp_path, monkeypatch):
-    """After a layer finishes, run.json must show the layer's terminal task
-    statuses without needing hydrate."""
-    store = SwarmStore(base_dir=tmp_path)
-    runtime = rt.SwarmRuntime(policy=ToolPolicy.from_config(get_env_config()), store=store, max_workers=1)
-    run = _base_run("r-layer", timeout=5, retries=0)
-    store.create_run(run)
-
-    def fake_worker(*args, **kwargs):
-        from src.swarm.models import WorkerResult
-        return WorkerResult(status="completed", summary="ok")
-
-    import threading
-
-    monkeypatch.setattr(rt, "run_node", fake_worker)
-    runtime._execute_run(run, threading.Event())
-
-    # After _execute_run, run.json must reflect the completed task.
-    reloaded = store.load_run(run.id)
-    assert reloaded.tasks[0].status == TaskStatus.completed
-
-
 # ---------------------------------------------------------------------------
 # 7. Worker heartbeat
 # ---------------------------------------------------------------------------
-
-
-def test_worker_emits_task_heartbeat_during_tool_call():
-    """A long-running tool call must emit task_heartbeat swarm events so the
-    reaper has a precise liveness signal.
-
-    Drives the same HeartbeatTimer wiring used in worker.py — proves the
-    primitive ticks while a synthetic slow tool runs. The full worker pipeline
-    needs an LLM + tool registry, which is out of scope for a unit test.
-    """
-    import time
-
-    from src.kernel.progress import HeartbeatTimer
-
-    captured: list[dict] = []
-    with HeartbeatTimer(tool_name="slow_tool", interval=0.5, emit=captured.append):
-        time.sleep(1.3)
-
-    assert len(captured) >= 2
-    assert all(p["tool"] == "slow_tool" for p in captured)
 
 
 def test_reconcile_run_completes_a_silently_finished_run(tmp_path):
@@ -695,25 +650,6 @@ def test_mcp_run_result_rejects_path_shaped_run_id_without_outside_write(tmp_pat
     assert not (outside_dir / "events.jsonl").exists()
 
 
-def test_worker_source_wires_heartbeat_around_llm_streaming():
-    """LLM call must also be wrapped — slow first-token / reasoning-mode /
-    pure-tool-call responses can go 30s+ without text chunks. Earlier
-    versions only wrapped registry.execute, leaving a real loophole where
-    reconcile_run would mark a healthy run failed mid-LLM-call."""
-    import inspect
-    import re
-    source = inspect.getsource(worker_mod)
-    timer_match = re.search(
-        r'with HeartbeatTimer\(\s*tool_name=f"llm:', source
-    )
-    timer_idx = timer_match.start() if timer_match else -1
-    stream_idx = source.find("llm.stream_chat(", timer_idx)
-    assert 0 < timer_idx < stream_idx, (
-        "llm.stream_chat must be wrapped in a HeartbeatTimer so the stale-"
-        "run reaper can't false-positive a slow LLM call."
-    )
-
-
 def test_heartbeat_interval_env_var_is_robust_to_garbage(monkeypatch):
     """A bad SWARM_HEARTBEAT_INTERVAL_S value must NOT crash worker import.
     Previously a typo (``"abc"``) raised ValueError at module top-level and
@@ -721,18 +657,3 @@ def test_heartbeat_interval_env_var_is_robust_to_garbage(monkeypatch):
     monkeypatch.setenv("SWARM_HEARTBEAT_INTERVAL_S", "abc")
 
     assert get_env_config().swarm.swarm_heartbeat_interval_s == 3.0
-
-
-def test_worker_source_wires_heartbeat_around_tool_execute():
-    """The common tool wait wraps registry dispatch in its heartbeat."""
-    import inspect
-    from src.kernel.tool_runner import wait_for_tool
-    from src.product.tool_invocation import ToolInvocation
-
-    invocation = inspect.getsource(ToolInvocation._invoke_tool)
-    assert "HeartbeatTimer(" in invocation
-    assert "heartbeat=heartbeat" in invocation
-    assert "registry.execute(tool_name, effective_args)" in invocation
-    wait = inspect.getsource(wait_for_tool)
-    assert "with heartbeat(_on_heartbeat)" in wait
-    assert "result_queue.get(timeout=wait)" in wait

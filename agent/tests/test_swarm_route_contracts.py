@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from threading import Event
-from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -22,7 +20,7 @@ def swarm_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SwarmStore:
     store = SwarmStore(base_dir=tmp_path / "runs")
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
     monkeypatch.setattr(api_server, "_API_KEY", "")
-    monkeypatch.setattr(swarm_routes, "_swarm_runtime", SimpleNamespace(_store=store))
+    monkeypatch.setattr(swarm_routes, "_get_swarm_store", lambda: store)
     return store
 
 
@@ -241,43 +239,17 @@ def test_swarm_detail_uses_redacted_public_task_projection(
     assert task["iterations"] == 3
 
 
-@pytest.mark.parametrize("surface", ["rest", "cli"])
-def test_retry_stale_archive_leaves_original_bytes_untouched(archived_runs, monkeypatch, surface):
-    from cli.commands import swarm_runtime
-    from src.config.accessor import get_env_config
-    from src.product.tool_policy import ToolPolicy
-    from src.swarm.runtime import SwarmRuntime
-
-    old = archived_runs.load_run("old-stale")
-    old.preset_name = "research"
-    old.user_vars = {"data_request": "data", "analysis_request": "analysis", "report_request": "report"}
-    archived_runs.update_run(old)
-    original = archived_runs.run_dir(old.id)
-    before = _file_snapshot(original)
-    runtime = SwarmRuntime(store=archived_runs, policy=ToolPolicy.from_config(get_env_config()))
-    monkeypatch.setattr(swarm_routes, "_swarm_runtime", runtime)
-    finished = Event()
-
-    def execute(self, run, *_args, **_kwargs):
-        run.status = RunStatus.completed
-        self._store.update_run(run)
-        finished.set()
-
-    monkeypatch.setattr(SwarmRuntime, "_execute_run", execute)
-    if surface == "rest":
-        client = _client()
-        resume = client.post(f"/swarm/runs/{old.id}/retry?resume=true")
-        assert resume.status_code == 400
-        assert "Start a new run explicitly" in resume.text
-        assert _file_snapshot(original) == before
-        fresh = client.post(f"/swarm/runs/{old.id}/retry")
-        assert fresh.status_code == 200, fresh.text
-        assert fresh.json()["id"] != old.id
+@pytest.mark.parametrize("status", [RunStatus.completed, RunStatus.failed])
+def test_classic_archive_is_readable_but_cannot_resume_without_checkpoint(swarm_store: SwarmStore, status) -> None:
+    run = _create_run(swarm_store, status=status)
+    url = f"/swarm/runs/{run.id}"
+    client = _client()
+    before = client.get(url)
+    assert before.status_code == 200
+    if status == RunStatus.completed:
+        assert "can_resume" not in before.json()
     else:
-        monkeypatch.setattr(swarm_runtime.common, "SWARM_DIR", archived_runs.base_dir)
-        monkeypatch.setattr(swarm_runtime, "_watch_swarm_run", lambda *args: 0)
-        assert swarm_runtime.cmd_swarm_retry_live(old.id, resume=True) == 2
-        assert _file_snapshot(original) == before
-        assert swarm_runtime.cmd_swarm_retry_live(old.id) == 0
-    assert finished.wait(4)
-    assert _file_snapshot(original) == before
+        assert before.json()["can_resume"] is False
+        assert before.json()["can_retry"] is False
+    assert client.post(f"{url}/retry?resume=true").status_code == 409
+    assert client.get(url).json() == before.json()

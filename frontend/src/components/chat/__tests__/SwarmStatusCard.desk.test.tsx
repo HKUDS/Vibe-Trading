@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import i18n from "@/i18n";
 import { api } from "@/lib/api";
@@ -65,4 +65,25 @@ it("cancels the stale Desk name lookup when the chat card switches to a classic 
   expect(getDefinition).toHaveBeenCalledOnce();
   expect(screen.getByText("Demo team")).toBeVisible();
   expect(screen.queryByText("Credit: 収益 & FX")).toBeNull();
+});
+
+
+it("resumes a partial Desk without displaying its old report as the new result", async () => {
+  localStorage.clear();
+  const getRun = Promise.withResolvers<Record<string, unknown>>();
+  vi.spyOn(api, "getSwarmRun").mockReturnValue(getRun.promise);
+  vi.spyOn(api.desk, "definition").mockResolvedValue(definition);
+  const retry = vi.spyOn(api, "retrySwarmRun").mockResolvedValue({ id: "next-desk", status: "pending", preset_name: definition.definition_id });
+  const { unmount } = render(<SwarmStatusCard status={{ ...status, revision: 1,
+    reportIsPartial: true, finalReport: "Old partial findings", total_input_tokens: 12345,
+  }} />, { wrapper: MemoryRouter });
+  expect(screen.getByText("Old partial findings")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Resume unfinished work" }));
+  await waitFor(() => expect(retry).toHaveBeenCalledExactlyOnceWith("run-1", true));
+  await waitFor(() => expect(screen.getByRole("link", { name: "View in Desk" })).toHaveAttribute("href", "/desk/runs/next-desk"));
+  expect(screen.queryByText("Old partial findings")).toBeNull();
+  expect(screen.queryByText("12,345")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Resume unfinished work" })).toBeNull();
+  unmount();
+  localStorage.clear();
 });

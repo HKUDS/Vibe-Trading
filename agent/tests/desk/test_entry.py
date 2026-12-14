@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
-from threading import Event
 from time import monotonic, sleep
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -21,7 +20,6 @@ from src.config.accessor import get_env_config
 from src.product.tool_policy import ToolPolicy
 from src.swarm import store as store_module
 from src.swarm.models import RunStatus, SwarmRun, SwarmTask, TaskStatus
-from src.swarm.runtime import SwarmRuntime
 from src.swarm.task_store import TaskStore
 
 
@@ -122,33 +120,6 @@ def test_cli_inspect_shows_the_definition_used_by_run(monkeypatch, capsys):
     assert f"revision {playbook.revision}" in inspected
 
 
-def test_rest_cancels_classic_owned_by_another_runtime(isolated, registry, monkeypatch):
-    owner = SwarmRuntime(store=isolated, policy=registry.policy)
-    api_runtime = SwarmRuntime(store=isolated, policy=registry.policy)
-    monkeypatch.setattr(swarm_routes, "_swarm_runtime", api_runtime)
-    started = Event()
-
-    def execute(self, run, cancel_event, *_args, **_kwargs):
-        run.status = RunStatus.running
-        isolated.update_run(run)
-        started.set()
-        if cancel_event.wait(4):
-            run.status = RunStatus.cancelled
-            isolated.update_run(run)
-
-    monkeypatch.setattr(SwarmRuntime, "_execute_run", execute)
-    run = owner.start_run("research", {"data_request": "data", "analysis_request": "analysis", "report_request": "report"})
-    try:
-        assert started.wait(4)
-        client = TestClient(api_server.app, client=("127.0.0.1", 50000))
-        assert client.post(f"/swarm/runs/{run.id}/cancel").json() == {"status": "cancelled"}
-        assert isolated.cancel_requested(run.id)
-        assert _wait_for_terminal(isolated, run.id).status is RunStatus.cancelled
-        assert client.post(f"/swarm/runs/{run.id}/cancel").status_code == 404
-    finally:
-        owner.cancel_run(run.id)
-
-
 @pytest.mark.parametrize(("failure", "status", "code"), [
     ("contention", 503, "swarm_cancel_lock_retry"),
     ("reentry", 500, "swarm_cancel_lock_reentry"),
@@ -156,8 +127,7 @@ def test_rest_cancels_classic_owned_by_another_runtime(isolated, registry, monke
 ])
 def test_rest_cancel_reports_state_lock_failure(isolated, registry, monkeypatch, failure, status, code):
     """Exercise Store lock refusals through REST and verify cancellation is retryable."""
-    runtime = SwarmRuntime(store=isolated, policy=registry.policy)
-    monkeypatch.setattr(swarm_routes, "_swarm_runtime", runtime)
+    monkeypatch.setattr(swarm_routes, "_get_swarm_store", lambda: isolated)
     monkeypatch.setattr(store_module, "_RUN_STATE_LOCK_TIMEOUT_SECONDS", 0.05)
     run = SwarmRun(
         id="active-locked", kind="desk", preset_name=COMMITTEE, status=RunStatus.running,
@@ -203,8 +173,7 @@ def test_rest_cancel_reports_state_lock_failure(isolated, registry, monkeypatch,
 ])
 def test_classic_projected_terminal_cannot_be_cancelled(isolated, registry, monkeypatch, task_status, terminal):
     """MCP and REST honor terminal status reconstructed from the same archive."""
-    runtime = SwarmRuntime(store=isolated, policy=registry.policy)
-    monkeypatch.setattr(swarm_routes, "_swarm_runtime", runtime)
+    monkeypatch.setattr(swarm_routes, "_get_swarm_store", lambda: isolated)
     task = SwarmTask(id="step", agent_id="analyst", prompt_template="Local research")
     run = SwarmRun(
         id="terminal", preset_name="research", status=RunStatus.running, tasks=[task],
@@ -219,7 +188,7 @@ def test_classic_projected_terminal_cannot_be_cancelled(isolated, registry, monk
     def unexpected_cancel(_run_id):
         pytest.fail("Terminal run reached its in-process cancellation callback")
 
-    monkeypatch.setattr(runtime, "cancel_run", unexpected_cancel)
+    monkeypatch.setattr("src.desk.entry.cancel_indexed_run", unexpected_cancel)
     client = TestClient(api_server.app, client=("127.0.0.1", 50000))
     response = client.post(f"/swarm/runs/{run.id}/cancel")
     assert response.status_code == 404
@@ -239,7 +208,7 @@ def test_legacy_dag_archive_downloads_without_permitting_cancel(isolated, monkey
         created_at=(datetime.now(timezone.utc) - timedelta(days=1)).isoformat(),
     )
     directory = isolated.create_run(run)
-    monkeypatch.setattr(swarm_routes, "_swarm_runtime", SwarmRuntime(store=isolated, policy=ToolPolicy.from_config(get_env_config())))
+    monkeypatch.setattr(swarm_routes, "_get_swarm_store", lambda: isolated)
     monkeypatch.setattr(swarm_runtime.common, "SWARM_DIR", isolated.base_dir)
     client = TestClient(api_server.app, client=("127.0.0.1", 50000))
     assert client.get(f"/swarm/runs/{run.id}").status_code == 200

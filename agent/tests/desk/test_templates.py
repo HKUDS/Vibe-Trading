@@ -1,4 +1,4 @@
-"""Check all bundled Desk graphs against their live Swarm presets."""
+"""Check all bundled Desk graphs against the archived Swarm presets."""
 
 from __future__ import annotations
 
@@ -11,12 +11,12 @@ import yaml
 from src.desk.contracts import DebateSide, NodeKind
 from src.desk.definitions import compile_definition, list_definition_ids, load_definition, load_role_card
 from src.swarm.models import SwarmTask
-from src.swarm.presets import PRESETS_DIR
 from src.swarm.task_store import topological_layers
 
 
 
-_DESK_DIR = PRESETS_DIR.parents[1] / "desk"
+PRESETS_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "swarm_presets"
+_DESK_DIR = Path(__file__).resolve().parents[2] / "src" / "desk"
 _PRESETS = sorted(PRESETS_DIR.glob("*.yaml"))
 _FIXTURES = Path(__file__).parent / "fixtures" / "templates"
 _CRYPTO = "crypto_research_lab"

@@ -612,3 +612,87 @@ it("preserves the decision marker and edits the goal when dragging a generated s
       stages: [["one"], ["two"]] },
   }));
 });
+
+
+it("saves execution overrides and upstream files while preserving a migrated tool allowlist", async () => {
+  vi.useFakeTimers();
+  try {
+    renderEditor({ ...definition,
+      nodes: [...definition.nodes,
+        { node_id: "macro", kind: "role", role_ref: { role_id: "builtin/macro_analysis", revision: 1 } },
+        { node_id: "review", kind: "role", role_ref: { role_id: "builtin/macro_analysis", revision: 1 }, tool_allowlist: ["read_file"], evidence_handoffs: [{ source: "macro", kinds: ["calculation"] }] },
+      ],
+      edges: [{ source: "collect", target: "macro" }, { source: "macro", target: "review" }, { source: "review", target: "report" }],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Macro Analyst (review)" }));
+    const properties = within(screen.getByRole("region", { name: "Step properties" }));
+    fireEvent.click(properties.getByText("Execution settings"));
+    fireEvent.change(properties.getByLabelText("Model"), { target: { value: "test-model" } });
+    fireEvent.change(properties.getByLabelText("Maximum iterations"), { target: { value: "15" } });
+    fireEvent.change(properties.getByLabelText("Timeout (seconds)"), { target: { value: "90" } });
+    fireEvent.change(properties.getByLabelText("Retry limit"), { target: { value: "0" } });
+    fireEvent.click(properties.getByText("Files from earlier steps"));
+    fireEvent.click(properties.getByRole("button", { name: "Add file" }));
+    expect(properties.getByLabelText("Source step")).toHaveValue("macro");
+    fireEvent.change(properties.getByLabelText("Source path"), { target: { value: "metrics.json" } });
+    fireEvent.change(properties.getByLabelText("Destination path"), { target: { value: "inputs/metrics.json" } });
+    fireEvent.click(properties.getByLabelText("Require computation receipt"));
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save workflow" })));
+    expect(desk.save).toHaveBeenCalledWith(expect.objectContaining({ nodes: expect.arrayContaining([
+      expect.objectContaining({ node_id: "review", tool_allowlist: ["read_file"], evidence_handoffs: [{ source: "macro", kinds: ["calculation"] }],
+        execution: { model_name: "test-model", max_iterations: 15, timeout_seconds: 90, max_retries: 0 },
+        handoffs: [{ source: "macro", path: "metrics.json", copy_to: "inputs/metrics.json", execution: true }],
+      }),
+    ]) }));
+  } finally { vi.useRealTimers(); }
+});
+
+it("keeps incomplete handoff paths and invalid execution limits from being saved", async () => {
+  vi.useFakeTimers();
+  try {
+    renderEditor({ ...definition,
+      nodes: [...definition.nodes,
+        { node_id: "macro", kind: "role", role_ref: { role_id: "builtin/macro_analysis", revision: 1 }, execution: { max_iterations: 0 } },
+      ],
+      edges: [{ source: "collect", target: "macro" }, { source: "macro", target: "report" }],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Macro Analyst" }));
+    fireEvent.click(screen.getByText("Execution settings"));
+    fireEvent.change(screen.getByLabelText("Maximum iterations"), { target: { value: "-2" } });
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(screen.getByRole("button", { name: "Save workflow" })).toBeDisabled();
+    expect(screen.getByText(/Check execution settings and file paths/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Add file" })).toBeDisabled();
+  } finally { vi.useRealTimers(); }
+});
+
+it("edits report execution and receipt-backed handoffs from its upstream step", async () => {
+  vi.useFakeTimers();
+  try {
+    renderEditor({ ...definition,
+      nodes: [...definition.nodes,
+        { node_id: "macro", kind: "role", role_ref: { role_id: "builtin/macro_analysis", revision: 1 } },
+      ],
+      edges: [{ source: "collect", target: "macro" }, { source: "macro", target: "report" }],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Report" }));
+    const properties = within(screen.getByRole("region", { name: "Step properties" }));
+    fireEvent.click(properties.getByText("Execution settings"));
+    fireEvent.change(properties.getByLabelText("Model"), { target: { value: "report-model" } });
+    fireEvent.click(properties.getByText("Files from earlier steps"));
+    fireEvent.click(properties.getByRole("button", { name: "Add file" }));
+    fireEvent.change(properties.getByLabelText("Source path"), { target: { value: "metrics.json" } });
+    fireEvent.change(properties.getByLabelText("Destination path"), { target: { value: "../metrics.json" } });
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(screen.getByRole("button", { name: "Save workflow" })).toBeDisabled();
+    fireEvent.change(properties.getByLabelText("Destination path"), { target: { value: "metrics.json" } });
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save workflow" })));
+    expect(desk.save).toHaveBeenCalledWith(expect.objectContaining({ nodes: expect.arrayContaining([
+      expect.objectContaining({ node_id: "report", execution: { model_name: "report-model" },
+        handoffs: [{ source: "macro", path: "metrics.json", copy_to: "metrics.json", execution: false }],
+      }),
+    ]) }));
+  } finally { vi.useRealTimers(); }
+});

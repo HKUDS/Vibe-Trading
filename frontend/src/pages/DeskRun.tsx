@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Link, useLocation, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { SwarmDashboard } from "@/components/chat/SwarmDashboard";
 import { DeskReport } from "@/components/desk/DeskReport";
@@ -34,6 +34,10 @@ function Run({ id }: { id: string }) {
   const { t, i18n } = useTranslation();
   const { key: locationKey } = useLocation();
   const startOperation = useDeskOperation(id);
+  const navigate = useNavigate();
+  const [retrying, setRetrying] = useState(false);
+  const [capabilities, setCapabilities] = useState({ resume: true, retry: true });
+  const [retryError, setRetryError] = useState<DeskErrorKey>();
   const [status, setStatus] = useState<SwarmRunStatus>();
   const [lead, setLead] = useState<DeskLeadRun>();
   const definitionId = status?.definition_id ?? status?.preset;
@@ -97,6 +101,7 @@ function Run({ id }: { id: string }) {
           setError("desk.notDesk");
           return;
         }
+        setCapabilities({ resume: run.can_resume !== false, retry: run.can_retry !== false });
         const leadRun = run.lead as DeskLeadRun | undefined;
         setLead(leadRun);
         const next = buildSwarmStatusFromRunDetail(run, id);
@@ -194,6 +199,20 @@ function Run({ id }: { id: string }) {
     }
   }
 
+  async function retry(resume: boolean) {
+    const isCurrent = startOperation();
+    setRetrying(true);
+    setRetryError(undefined);
+    try {
+      const next = await api.retrySwarmRun(encodedId, resume);
+      if (isCurrent()) void navigate(`/desk/runs/${encodeURIComponent(next.id)}`);
+    } catch (error) {
+      if (isCurrent()) setRetryError(deskErrorKey(error));
+    } finally {
+      if (isCurrent()) setRetrying(false);
+    }
+  }
+
   const stepLabels = new Map(status?.agents.flatMap((agent) => {
     const step = steps && Object.prototype.hasOwnProperty.call(steps, agent.agentId) ? steps[agent.agentId] : undefined;
     const roleName = step ? deskRoleName(step, t, i18n.language) : undefined;
@@ -230,6 +249,15 @@ function Run({ id }: { id: string }) {
         </span>
         {isActive(status) && <button type="button" className={deskButton} onClick={cancel} disabled={cancelling}>{t("desk.cancel")}</button>}
       </div>
+      {!isActive(status) && (["failed", "cancelled"].includes(status.status) || lead?.status === "partial" || status.reportIsPartial) &&
+        <div className="space-y-2">
+          {capabilities.resume && <p className="text-sm text-muted-foreground">{t("desk.resumeHint")}</p>}
+          <div className="flex flex-wrap gap-2">
+            {capabilities.resume && <button type="button" className={deskButton} disabled={retrying} onClick={() => void retry(true)}>{t("desk.resumeRun")}</button>}
+            {capabilities.retry && <button type="button" className={deskButton} disabled={retrying} onClick={() => void retry(false)}>{t("desk.restartRun")}</button>}
+          </div>
+        </div>}
+      {retryError && <p className="text-sm text-destructive" role="alert">{t(retryError)}</p>}
       {cancelError && <p className="text-sm text-destructive" role="alert">{t(cancelError)}</p>}
       {lead ? <>
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-y py-3 text-sm md:grid-cols-4">

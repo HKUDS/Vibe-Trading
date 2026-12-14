@@ -5,12 +5,13 @@ import { ApiError } from "@/lib/api";
 import { Desk } from "../Desk";
 import { DeskRun } from "../DeskRun";
 
-const { desk, getSwarmRun, swarmSseUrl } = vi.hoisted(() => ({
+const { desk, getSwarmRun, swarmSseUrl, retrySwarmRun } = vi.hoisted(() => ({
   desk: { compose: vi.fn(), catalog: vi.fn(), definition: vi.fn(), runs: vi.fn(), plan: vi.fn(), create: vi.fn(), copy: vi.fn(), launch: vi.fn(), debates: vi.fn() },
   getSwarmRun: vi.fn(),
   swarmSseUrl: vi.fn(),
+  retrySwarmRun: vi.fn(),
 }));
-vi.mock("@/lib/api", async (original) => ({ ...await original<typeof import("@/lib/api")>(), api: { desk, getSwarmRun, swarmSseUrl } }));
+vi.mock("@/lib/api", async (original) => ({ ...await original<typeof import("@/lib/api")>(), api: { desk, getSwarmRun, swarmSseUrl, retrySwarmRun } }));
 
 async function loadDeskLocale(language: SupportedLanguageCode) {
   await i18n.changeLanguage(language);
@@ -33,6 +34,7 @@ beforeEach(async () => {
   desk.launch.mockReset().mockResolvedValue({ id: "new-run", status: "pending" });
   desk.debates.mockReset().mockResolvedValue([]);
   getSwarmRun.mockReset();
+  retrySwarmRun.mockReset().mockResolvedValue({ id: "resumed-run", status: "pending" });
   swarmSseUrl.mockReset().mockResolvedValue("/swarm/runs/new-run/events");
 });
 
@@ -464,4 +466,44 @@ it("saves a team from the question and opens the editor without starting researc
   expect(await screen.findByText("?id=user%2Fteam-abc")).toBeVisible();
   expect(desk.compose).toHaveBeenCalledWith("Compare two ETFs");
   expect(desk.launch).not.toHaveBeenCalled();
+});
+
+
+it.each([
+  ["failed", undefined], ["cancelled", undefined], ["completed", "partial"],
+])("offers a new run for unfinished Desk status %s / %s", async (status, leadStatus) => {
+  getSwarmRun.mockResolvedValue({
+    ...runFixture, status,
+    ...(leadStatus && { lead: { status: leadStatus, usage: {}, subtasks: [], evidence_ids: [] } }),
+  });
+  function Destination() { return <p>Resumed run page</p>; }
+  render(<MemoryRouter initialEntries={["/desk/runs/new-run"]}><Routes>
+    <Route path="/desk/runs/:runId" element={<DeskRun />} />
+    <Route path="/desk/runs/resumed-run" element={<Destination />} />
+  </Routes></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: "Resume unfinished work" }));
+  expect(retrySwarmRun).toHaveBeenCalledExactlyOnceWith("new-run", true);
+  expect(await screen.findByText("Resumed run page")).toBeVisible();
+});
+
+it("can restart a failed Desk and keeps retry errors visible", async () => {
+  getSwarmRun.mockResolvedValue({ ...runFixture, status: "failed" });
+  retrySwarmRun.mockRejectedValue(new ApiError("Cannot resume", 409));
+  render(<MemoryRouter initialEntries={["/desk/runs/new-run"]}><Routes>
+    <Route path="/desk/runs/:runId" element={<DeskRun />} />
+  </Routes></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: "Run again from scratch" }));
+  expect(retrySwarmRun).toHaveBeenCalledExactlyOnceWith("new-run", false);
+  expect(await screen.findByRole("alert")).toHaveTextContent(i18n.t("desk.errors.conflict"));
+  expect(screen.getByRole("button", { name: "Resume unfinished work" })).toBeEnabled();
+});
+
+
+it("offers only supported recovery actions for history without a compatible checkpoint", async () => {
+  getSwarmRun.mockResolvedValue({ ...runFixture, status: "failed", can_resume: false, can_retry: true });
+  render(<MemoryRouter initialEntries={["/desk/runs/new-run"]}><Routes>
+    <Route path="/desk/runs/:runId" element={<DeskRun />} />
+  </Routes></MemoryRouter>);
+  expect(await screen.findByRole("button", { name: "Run again from scratch" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Resume unfinished work" })).toBeNull();
 });

@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable
 
-from src.swarm.models import SwarmEvent
+from src.run_store.models import SwarmEvent
 
 
 def latest_attempts(events: Iterable[SwarmEvent]) -> dict[str, dict]:

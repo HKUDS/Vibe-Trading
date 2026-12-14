@@ -1,4 +1,4 @@
-"""Bind confirmed experiments to the real classic, Desk and judge entry points."""
+"""Bind confirmed experiments to the Desk and judge entry points."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import time
 from dataclasses import asdict, replace
 from decimal import Decimal
 from pathlib import Path
-from threading import Event, Lock
+from threading import Lock
 from uuid import uuid4
 
 import yaml
@@ -29,12 +29,8 @@ from src.desk.runner import _overlay
 from src.product.tool_policy import ToolPolicy
 from src.providers.chat import ChatLLM
 from src.providers.settings import resolve_config
-from src.swarm.models import RunStatus
-from src.swarm.node import FrozenTools, _EXPLICIT_FROZEN_REPLAYS, _frozen_registry
-from src.swarm.presets import PRESETS_DIR, build_run_from_preset, resolve_preset_path
-from src.swarm.runtime import SwarmRuntime, _LAYER_DEADLINE_ERROR
-from src.swarm.store import SwarmStore, swarm_runs_root
-from src.tools import build_swarm_registry
+from src.run_store.models import RunStatus
+from src.run_store.store import SwarmStore, swarm_runs_root
 from src.tools.market_data_tool import MarketDataTool
 from src.tools.sec_filings_tool import SecFilingsTool
 from src.tools.stock_news_tool import StockNewsTool
@@ -319,35 +315,11 @@ def _frozen_replay(snapshot, replay):
     )
 
 
-def _classic_replay_grants(case, preset, replay):
-    grants = case["classic_replay_tools"]
-    if not isinstance(grants, dict) or grants.keys() - {task.id for task in preset.tasks}:
-        raise ValueError("Classic replay grants must name tasks in the preregistered preset")
-    for task_id, names in grants.items():
-        if not isinstance(names, list) or any(
-            not isinstance(name, str) or name not in _EXPLICIT_FROZEN_REPLAYS or name not in replay
-            for name in names
-        ) or len(set(names)) != len(names):
-            raise ValueError(f"Invalid or unavailable Classic replay grant for {task_id}")
-    return {task_id: tuple(names) for task_id, names in grants.items()}
-
-
-def _grounding(snapshot):
-    grounding = {}
-    for key, fact in snapshot["evidence"]["facts"].items():
-        symbol, _, field = key.rpartition(".")
-        if field in {"close", "prior_close"}:
-            grounding.setdefault(symbol, []).append({
-                "trade_date": fact["date"], "close": float(_decimal(fact["value"])), "volume": None,
-            })
-    return {symbol: sorted(rows, key=lambda row: row["trade_date"]) for symbol, rows in grounding.items()}
-
-
 def _runner_sources():
     agent = Path(__file__).resolve().parents[2]
     directories = (
         "evals/desk_ab", "evals/grounding", "src/agent", "src/config", "src/desk", "src/kernel",
-        "src/product", "src/providers", "src/session", "src/swarm", "src/tools",
+        "src/product", "src/providers", "src/session", "src/run_store", "src/swarm", "src/tools",
     )
     sources = sorted(
         p for path in directories
@@ -450,28 +422,6 @@ def _desk_disclosure(playbook, allocation, replay, reservations, policy):
     return rows
 
 
-def _classic_disclosure(case, replay, reservation, policy, *, provider=None):
-    if resolve_preset_path(case["preset"]) != PRESETS_DIR / f"{case['preset']}.yaml":
-        raise ValueError("A user preset shadows the preregistered built-in classic preset")
-    preset = build_run_from_preset(case["preset"], case["variables"], validate_variables=True)
-    if provider is not None and any(agent.model_name and agent.model_name != provider.model for agent in preset.agents):
-        raise ValueError("Classic preset overrides the pinned experiment model")
-    bindings = FrozenTools(replay, {}, "", replay_grants=_classic_replay_grants(case, preset, replay))
-    agents = {agent.id: agent for agent in preset.agents}
-    tools = {}
-    for task in preset.tasks:
-        agent = agents[task.agent_id]
-        names = [name for name in task.effective_tools(agent) if name != "bash"]
-        registry = build_swarm_registry(names, policy=policy)
-        tools[task.id] = sorted(_frozen_registry(registry, bindings, task.id).tool_names)
-    return {
-        "tools": tools, "reservation_tokens": reservation,
-        "actual_token_ceiling": None, "report_reserve_tokens": None,
-        "worker_limits": {agent.id: {"timeout_seconds": agent.timeout_seconds,
-                                     "max_retries": agent.max_retries} for agent in preset.agents},
-    }
-
-
 def plan_disclosure(root, cases, arms, reservations, d1_worktree=None):
     """Print tool and budget scopes from saved inputs or preregistered pack requirements.
 
@@ -509,7 +459,7 @@ def plan_disclosure(root, cases, arms, reservations, d1_worktree=None):
         playbook, allocation = _case_playbook(case)
         table = _desk_disclosure(playbook, allocation, replay, reservations, policy)
         if "S" in arms:
-            table["S"] = _classic_disclosure(case, replay, reservations["S"], policy)
+            raise ValueError("Classic Swarm execution retired. Use the original revision for historical comparisons.")
         rows[case["id"]] = {"snapshot": snapshot["sha256"] if snapshot else None,
                             "basis": "frozen snapshot" if snapshot else "preregistered pack", "arms": table}
         planned.append({"case": case, "replay_names": sorted(replay)})
@@ -546,7 +496,6 @@ class LiveExperiment:
         }
         self.policy = ToolPolicy.from_config(settings)
         self.store = SwarmStore(root / "runs")
-        self.classic = SwarmRuntime(self.store, policy=self.policy)
         self.wait_seconds = yaml.safe_load(
             Path(__file__).with_name("tasks.yaml").read_text(encoding="utf-8"),
         )["budget"]["resume_wait_seconds"]
@@ -571,7 +520,7 @@ class LiveExperiment:
             selected = {arm: self.reservations[arm] for arm in arms}
             table = _desk_disclosure(playbook, allocation, replay, selected, self.policy)
             if "S" in arms:
-                table["S"] = _classic_disclosure(case, replay, selected["S"], self.policy, provider=self.config)
+                raise ValueError("Classic Swarm execution retired. Use the original revision for historical comparisons.")
             rows[case["id"]] = {"snapshot": snapshot["sha256"], "arms": table}
         if "D1" in arms:
             from .legacy import disclose_d1
@@ -606,7 +555,7 @@ class LiveExperiment:
         case = snapshot["case"]
         replay = _replay_tools(snapshot, self.policy)
         if arm == "S":
-            return self._run_classic(case, snapshot, replay, prompt, meter, launched_at)
+            raise ValueError("Classic Swarm execution retired. Use the original revision for historical comparisons.")
         if arm not in {"D2", "A", "A="}:
             raise ValueError(f"Unknown experiment arm: {arm}")
 
@@ -760,48 +709,9 @@ class LiveExperiment:
                 raise UnsettledUsage(f"Desk run {run_id} did not establish final provider usage")
             time.sleep(0.2)
 
-    def _run_classic(self, case, snapshot, replay, prompt, meter, launched_at):
-        if resolve_preset_path(case["preset"]) != PRESETS_DIR / f"{case['preset']}.yaml":
-            raise ValueError("A user preset shadows the preregistered built-in classic preset")
-        preset = build_run_from_preset(case["preset"], case["variables"], validate_variables=True)
-        if any(agent.model_name and agent.model_name != self.config.model for agent in preset.agents):
-            raise ValueError("Classic preset overrides the pinned experiment model")
-        grants = _classic_replay_grants(case, preset, replay)
-        account = _RunAccount(meter, meter.ceiling or self.reservations["S"], self.identity, self.rates)
-        ready = Event()
-
-        def wait_for_account(event):
-            if event.type == "run_started":
-                ready.wait()
-
-        run = self.classic.start_run(
-            case["preset"], case["variables"], record_usage=account.record, provider=self.config,
-            frozen_tools=FrozenTools(replay, _grounding(snapshot), prompt, replay_grants=grants),
-            **({"live_callback": wait_for_account} if meter.batch_budgeted else {}),
-        )
-        try:
-            meter.bind_run(account.reservation, run.id)
-            account.bind_cancel(lambda: self.classic.cancel_run(run.id))
-        except BaseException:
-            self.classic.cancel_run(run.id)
-            raise
-        finally:
-            ready.set()
-        try:
-            result = self._wait(run.id)
-        except BaseException:
-            self.classic.cancel_run(run.id)
-            raise
-        try:
-            account.finish(expected=result.total_input_tokens + result.total_output_tokens,
-                           incomplete=self._classic_incomplete(result), allow_empty=result.token_source is None)
-        except ValueError as exc:
-            raise UnsettledUsage("Classic run has incomplete final provider usage") from exc
-        return self._classic_outcome(result, launched_at=launched_at)
-
     def _classic_incomplete(self, run):
         return run.token_source not in {None, "provider"} or any(
-            (task.error or "").startswith(_LAYER_DEADLINE_ERROR) for task in run.tasks
+            (task.error or "").startswith("Worker exceeded layer deadline of ") for task in run.tasks
         )
 
     def _recover_classic(self, receipt, reservation, meter):

@@ -473,7 +473,31 @@
     "searchRoles": "Search roles",
     "noRoles": "No matching roles.",
     "previewRun": "Desk · Preview",
-    "viewRun": "View in Desk"
+    "viewRun": "View in Desk",
+    "execution": {
+      "title": "Execution settings",
+      "hint": "Leave blank to use the run defaults. All roles share the run budget.",
+      "model_name": "Model",
+      "max_iterations": "Maximum iterations",
+      "timeout_seconds": "Timeout (seconds)",
+      "max_retries": "Retry limit",
+      "invalid": "Check execution settings and file paths. Select an upstream source for each file."
+    },
+    "handoffs": {
+      "file": "File {{number}}",
+      "source": "Source step",
+      "path": "Source path",
+      "copy_to": "Destination path",
+      "execution": "Require computation receipt",
+      "remove": "Remove file {{number}}",
+      "add": "Add file",
+      "noSources": "Connect an earlier research step to receive its files.",
+      "title": "Files from earlier steps",
+      "hint": "Copy files from a completed upstream step into this step’s workspace."
+    },
+    "resumeRun": "Resume unfinished work",
+    "restartRun": "Run again from scratch",
+    "resumeHint": "Resume keeps completed steps and retries unfinished work in a new run."
   },
   "gildata": {
     "partner": "Data partner · Gildata",

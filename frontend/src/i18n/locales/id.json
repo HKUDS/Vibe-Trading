@@ -473,7 +473,31 @@
     "searchRoles": "Cari peran",
     "noRoles": "Tidak ada peran yang cocok.",
     "previewRun": "Meja riset · Pratinjau",
-    "viewRun": "Lihat di meja riset"
+    "viewRun": "Lihat di meja riset",
+    "execution": {
+      "title": "Pengaturan eksekusi",
+      "hint": "Kosongkan untuk memakai pengaturan bawaan proses. Semua peran berbagi anggaran proses.",
+      "model_name": "Model",
+      "max_iterations": "Iterasi maksimum",
+      "timeout_seconds": "Batas waktu (detik)",
+      "max_retries": "Batas percobaan ulang",
+      "invalid": "Periksa pengaturan dan jalur berkas. Pilih langkah sebelumnya untuk setiap berkas."
+    },
+    "handoffs": {
+      "file": "Berkas {{number}}",
+      "source": "Langkah sumber",
+      "path": "Jalur sumber",
+      "copy_to": "Jalur tujuan",
+      "execution": "Wajibkan bukti eksekusi perhitungan",
+      "remove": "Hapus berkas {{number}}",
+      "add": "Tambah berkas",
+      "noSources": "Hubungkan langkah riset sebelumnya untuk menerima berkasnya.",
+      "title": "Berkas dari langkah sebelumnya",
+      "hint": "Salin berkas dari langkah sebelumnya yang sudah selesai ke folder kerja langkah ini."
+    },
+    "resumeRun": "Lanjutkan pekerjaan yang belum selesai",
+    "restartRun": "Jalankan ulang dari awal",
+    "resumeHint": "Mempertahankan langkah yang selesai dan mengulangi pekerjaan tersisa dalam proses baru."
   },
   "gildata": {
     "partner": "Mitra data · Gildata",

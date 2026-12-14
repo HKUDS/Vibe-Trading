@@ -29,14 +29,14 @@ from src.desk.definitions import (
 from src.desk.nodes import COMPUTE_TOOL_NAME
 from src.projects.files import locked, write_atomic
 from src.swarm import presets
-from src.swarm.models import SwarmAgentSpec, SwarmTask
-from src.swarm.task_store import validate_dag
+from src.run_store.models import SwarmAgentSpec, SwarmTask
+from src.run_store.task_store import validate_dag
 
 _DEFAULT_MATCH_THRESHOLD = 0.30
 _DEFAULT_MAX_YAML_BYTES = 1_048_576
 _MAX_YAML_DEPTH = 64
 _MAX_YAML_NODES = 100_000
-_MIGRATION_VERSION = 2
+_MIGRATION_VERSION = 3
 # Match the character set used by run_desk for node IDs on disk.
 _UNSAFE_NODE_CHARS = re.compile(r"[^A-Za-z0-9_-]+")
 _LEGACY_TASK_PREFIX = "task."
@@ -295,8 +295,9 @@ def _variables(raw: object, review: list[str]) -> list[dict]:
         variables.append({
             "name": fields.get("name"), "value_type": "string",
             "required": fields.get("required", False),
+            **({"default": fields["default"]} if "default" in fields else {}),
         })
-        omitted = fields.keys() - {"name", "required"}
+        omitted = fields.keys() - {"name", "required", "default"}
         if omitted:
             review.append(f"Variable {fields.get('name')!r}: review source fields {', '.join(sorted(omitted))}.")
     return variables
@@ -348,6 +349,7 @@ def _report_input(node_id: str, port: str) -> str:
 def _graph(
     definition_id: str, source_name: str, variables: list[dict], tasks: list[SwarmTask],
     choices: dict[str, _Candidate], original_prompts: dict[str, str], node_ids: dict[str, str],
+    agents: dict[str, SwarmAgentSpec],
 ) -> dict:
     nodes = [{"node_id": "collect", "kind": "collect", "outputs": [asdict(_SNAPSHOT)]}]
     edges = []
@@ -361,12 +363,46 @@ def _graph(
             "node_id": node_id, "kind": "role", "role_ref": asdict(choice.role), "mode": choice.mode,
         }
         instructions = _step_instructions(original_prompts.get(task.agent_id, ""), task.prompt_template)
+        aliases = []
+        for alias, source in task.input_tasks().items():
+            selection = task.input_from[alias]
+            detail = selection if isinstance(selection, dict) else {"task": source}
+            aliases.append(f"Input alias {alias!r} refers to upstream step {node_ids[source]!r}: "
+                           + json.dumps(detail, ensure_ascii=False, sort_keys=True))
+        if aliases:
+            instructions = "\n\n".join(part for part in (instructions, "\n".join(aliases)) if part)
         if instructions is not None:
             node["custom_instructions"] = instructions
-        if task.tools is not None:
-            node["data_requirement_tools"] = sorted(choice.tools.intersection(task.tools))
+        agent = agents[task.agent_id]
+        node["execution"] = {key: getattr(agent, key) for key in
+                             ("model_name", "max_iterations", "timeout_seconds", "max_retries")
+                             if getattr(agent, key) is not None}
+        node["tool_allowlist"] = task.effective_tools(agent)
+        node["skill_allowlist"] = list(agent.skills)
+        node["data_requirement_tools"] = sorted(choice.tools.intersection(node["tool_allowlist"]))
+        handoffs = []
+        evidence_handoffs = []
+        for alias, upstream in task.input_tasks().items():
+            selection = task.input_from[alias]
+            producer = node_ids[upstream]
+            kinds = ["observation", "calculation", "analysis"] if isinstance(selection, str) else selection.get("kinds", [])
+            if kinds:
+                evidence_handoffs.append({"source": producer, "kinds": list(kinds)})
+            if isinstance(selection, str) or "analysis" in selection.get("kinds", []):
+                handoffs.append({"source": producer, "path": "*", "copy_to": "upstream/" + producer,
+                                 "execution": False})
+            for item in [] if isinstance(selection, str) else selection.get("files", []):
+                item = {"path": item} if isinstance(item, str) else item
+                handoffs.append({"source": producer, "path": item["path"],
+                                 "copy_to": item.get("copy_to", "upstream/" + producer + "/" + item["path"]),
+                                 "execution": item.get("execution", False)})
+        if handoffs:
+            node["handoffs"] = handoffs
+        if evidence_handoffs:
+            node["evidence_handoffs"] = evidence_handoffs
         nodes.append(node)
-        parents = [node_ids[item] for item in task.depends_on] or ["collect"]
+        parents = [node_ids[item] for item in dict.fromkeys([*task.depends_on, *task.blocked_by,
+                                                          *task.input_tasks().values()])] or ["collect"]
         edges.extend({"source": parent, "target": node_id} for parent in parents)
         if task.id not in predecessors:
             edges.append({"source": node_id, "target": "report"})
@@ -397,7 +433,7 @@ def _graph(
 
 def _review_inputs(task: SwarmTask, review: list[str]) -> None:
     for alias, source in task.input_tasks().items():
-        review.append(f"Task {task.id!r}: remap input_from {alias!r} from task {source!r} to typed ports.")
+        review.append(f"Task {task.id!r}: preserved input_from {alias!r} from task {source!r}.")
         binding = task.input_from[alias]
         if isinstance(binding, str):
             continue
@@ -405,7 +441,7 @@ def _review_inputs(task: SwarmTask, review: list[str]) -> None:
             review.append(f"Task {task.id!r} input {alias!r}: confirm evidence kinds {', '.join(binding['kinds'])}.")
         for selection in binding.get("files", []):
             review.append(
-                f"Task {task.id!r} input {alias!r}: confirm selected file from {source!r}: "
+                f"Task {task.id!r} input {alias!r}: preserved selected file from {source!r}: "
                 f"{json.dumps(selection, ensure_ascii=False, sort_keys=True)}."
             )
 
@@ -432,11 +468,14 @@ def _convert(
             "id": fields.get("id"), "role": fields.get("role", ""),
             "system_prompt": fields.get("system_prompt", ""),
             "tools": fields.get("tools", []), "skills": fields.get("skills", []),
+            **{key: fields[key] for key in ("model_name", "max_iterations", "timeout_seconds", "max_retries")
+               if key in fields},
         })
         if not agent.id.strip() or agent.id in agents:
             raise ValueError(f"Empty or duplicate agent ID {agent.id!r}")
         agents[agent.id] = agent
-        omitted = fields.keys() - {"id", "role", "system_prompt", "tools", "skills"}
+        omitted = fields.keys() - {"id", "role", "system_prompt", "tools", "skills",
+                                   "model_name", "max_iterations", "timeout_seconds", "max_retries"}
         if omitted:
             review.append(f"Agent {agent.id!r}: review source settings {', '.join(sorted(omitted))}.")
 
@@ -447,7 +486,7 @@ def _convert(
         task = SwarmTask.model_validate({
             "id": fields.get("id"), "agent_id": fields.get("agent_id"),
             "prompt_template": fields.get("prompt_template", ""),
-            "depends_on": fields.get("depends_on", []),
+            "depends_on": fields.get("depends_on", []), "blocked_by": fields.get("blocked_by", []),
             "input_from": fields.get("input_from", {}), "tools": fields.get("tools"),
         })
         if not task.id.strip() or task.agent_id not in agents:
@@ -460,7 +499,7 @@ def _convert(
     if any(item.requires_compute for item in candidates):
         available_tools.add(COMPUTE_TOOL_NAME)
     choices = {}
-    original_prompts = {}
+    original_prompts = {agent.id: agent.system_prompt for agent in agents.values() if agent.system_prompt.strip()}
     for agent in agents.values():
         choice, score, ties = _match(agent, by_agent[agent.id], candidates)
         choices[agent.id] = choice
@@ -473,23 +512,22 @@ def _convert(
                 detail = "The source has no non-empty system_prompt to preserve."
             review.append(f"Agent {agent.id!r} scored below {threshold:.3f}. {detail}")
         elif agent.system_prompt.strip():
-            review.append(f"Agent {agent.id!r}: compare the selected card with the source system_prompt in the backup.")
+            review.append(f"Agent {agent.id!r}: original system_prompt retained as step instructions.")
         if ties:
             review.append(f"Agent {agent.id!r} also tied with {', '.join(ties)}.")
         unknown = set(agent.tools) - available_tools
         if unknown:
-            review.append(f"Agent {agent.id!r}: tools not declared by any packaged Desk role: {', '.join(sorted(unknown))}.")
+            review.append(f"Agent {agent.id!r}: retained explicit tools beyond packaged role cards: {', '.join(sorted(unknown))}.")
         card_tools = choice.tools | {COMPUTE_TOOL_NAME} if choice.requires_compute else choice.tools
         tool_changes = set(agent.tools) ^ card_tools
         if tool_changes:
-            review.append(f"Agent {agent.id!r}: review changed card tool declarations: {', '.join(sorted(tool_changes))}.")
+            review.append(f"Agent {agent.id!r}: original tool whitelist retained: {', '.join(sorted(agent.tools))}.")
         if not by_agent[agent.id]:
             review.append(f"Agent {agent.id!r} has no task and cannot be represented as a step.")
 
     if not tasks:
         raise ValueError("No tasks declared")
     validate_dag(tasks)
-    blocked = False
     for task in tasks:
         _review_inputs(task, review)
         if task.tools is None:
@@ -498,13 +536,7 @@ def _convert(
         card_tools = choice.tools | {COMPUTE_TOOL_NAME} if choice.requires_compute else choice.tools
         extras = sorted(set(task.tools) - card_tools)
         if extras:
-            review.append(f"Task {task.id!r}: tools outside the selected card were omitted: {', '.join(extras)}.")
-        if choice.requires_compute and COMPUTE_TOOL_NAME not in task.tools:
-            blocked = True
-            review.append(
-                f"Task {task.id!r}: STOP: the selected card requires {COMPUTE_TOOL_NAME}, "
-                "which its legacy task whitelist excludes. Confirm another role or compute permission."
-            )
+            review.append(f"Task {task.id!r}: retained task tools beyond the selected card: {', '.join(extras)}.")
     omitted = raw.keys() - {"agents", "tasks", "variables", "name"}
     if omitted:
         review.append(f"Review source preset fields {', '.join(sorted(omitted))}.")
@@ -512,10 +544,8 @@ def _convert(
     if raw.get("name", stem) != stem:
         review.append("The source name differs from its filename. The Desk ID follows Swarm filename lookup.")
     variables = _variables(raw.get("variables", []), review)
-    if blocked:
-        return None
     node_ids.update(_task_node_ids(task.id for task in tasks))
-    document = _graph(definition_id, _source_label(source_name), variables, tasks, choices, original_prompts, node_ids)
+    document = _graph(definition_id, _source_label(source_name), variables, tasks, choices, original_prompts, node_ids, agents)
     document["display_name"] = stem
     return document
 
@@ -570,7 +600,7 @@ def _read_state(path: Path, *, directory: int | None = None) -> dict:
     except FileNotFoundError:
         return {}
     raw = _mapping(json.loads(data), path.name)
-    if raw.get("version") not in (1, _MIGRATION_VERSION):
+    if raw.get("version") not in (1, 2, _MIGRATION_VERSION):
         raise ValueError(f"{path.name}: unsupported migration state version")
     state = _mapping(raw.get("presets"), f"{path.name} presets")
     for entry in state.values():
@@ -581,10 +611,10 @@ def _read_state(path: Path, *, directory: int | None = None) -> dict:
         if type(receipt.get("committed")) is not bool or not isinstance(receipt.get("output_hash"), str):
             raise ValueError(f"{path.name}: invalid migration receipt")
         version = receipt.get("migration_version", 1)
-        if version not in (1, _MIGRATION_VERSION):
+        if version not in (1, 2, _MIGRATION_VERSION):
             raise ValueError(f"{path.name}: unsupported receipt migration version")
         if "previous_output_hash" in receipt and (
-            version != _MIGRATION_VERSION or receipt["committed"] or not isinstance(receipt["previous_output_hash"], str)
+            version not in (2, _MIGRATION_VERSION) or receipt["committed"] or not isinstance(receipt["previous_output_hash"], str)
         ):
             raise ValueError(f"{path.name}: invalid pending upgrade receipt")
         if "source_path" in receipt and (
@@ -757,10 +787,12 @@ def _bind_legacy_receipt(
 
 def _upgrade_receipt(
     key: str, target_dir: Path, state_path: Path, state: dict, *, source: Path | None = None,
+    candidates: tuple[_Candidate, ...] | None = None,
 ) -> PresetMigration | None:
     receipt = state[key]
     old_hash = receipt.get("previous_output_hash")
-    if receipt.get("migration_version", 1) == 1:
+    prior_version = receipt.get("migration_version", 1)
+    if prior_version < _MIGRATION_VERSION and old_hash is None:
         old_hash = receipt["output_hash"]
     if old_hash is None:
         return None
@@ -777,18 +809,33 @@ def _upgrade_receipt(
                 return None  # The original migration never published its definition.
             data = _source_bytes(destination, None)
             output_hash = sha256(data).hexdigest()
-            if "previous_output_hash" not in receipt or output_hash != receipt["output_hash"]:
-                if output_hash != old_hash:
+            if (prior_version < _MIGRATION_VERSION or "previous_output_hash" not in receipt
+                    or output_hash != receipt["output_hash"]):
+                if output_hash not in {old_hash, receipt["output_hash"]}:
                     raise ValueError("Existing definition differs from the recorded migration output")
                 document = _mapping(_bounded_yaml(data), "Saved Desk definition")
-                node_ids = _rewrite_legacy_ids(document)
+                revision = document["revision"] + 1
+                node_ids = {}
+                restored_matches, restored_review = [], []
+                original = _source_bytes(Path(previous.backup), _DEFAULT_MAX_YAML_BYTES)
+                expected_source = receipt.get("source_hash", key if not key.startswith("source:") else None)
+                if expected_source is not None and sha256(original).hexdigest() != expected_source:
+                    raise ValueError("Original YAML backup differs from its migration receipt")
+                document = _convert(original, previous.definition_id, previous.source, candidates or _candidates(),
+                                    _DEFAULT_MATCH_THRESHOLD, restored_matches, restored_review, node_ids)
+                if document is None:
+                    raise ValueError("Original YAML could not be restored")
+                document["revision"] = revision
                 document.setdefault("display_name", Path(previous.source).stem)
-                compile_definition(document, _migration=(previous.definition_id, previous.source, document["revision"]))
+                compile_definition(document, _migration=(previous.definition_id, previous.source, revision))
                 rendered = yaml.safe_dump(document, allow_unicode=True, sort_keys=False).encode("utf-8")
-                success = replace(previous, node_ids=tuple(node_ids.items()), upgraded_from_version=1)
+                success = replace(previous, node_ids=tuple(node_ids.items()), matches=tuple(restored_matches),
+                                  review=tuple(restored_review),
+                                  upgraded_from_version=previous.upgraded_from_version or prior_version)
                 receipt = {
                     **receipt, "result": asdict(success), "output_hash": sha256(rendered).hexdigest(),
                     "migration_version": _MIGRATION_VERSION, "committed": False, "previous_output_hash": old_hash,
+                    "revisions": sorted({*receipt.get("revisions", ()), revision}),
                 }
                 _write_state(state_path, {**state, key: receipt})
                 state[key] = receipt
@@ -913,7 +960,8 @@ def _one_file(
                     return replace(status, status="needs review", review=(
                         *status.review, "Source changed while verifying its legacy receipt.",
                     ))
-                upgraded = _upgrade_receipt(key, target_dir, state_path, state, source=source if legacy else None)
+                upgraded = _upgrade_receipt(key, target_dir, state_path, state, source=source if legacy else None,
+                                            candidates=candidates)
                 if upgraded is not None:
                     return replace(upgraded, backup_missing=status.backup_missing)
                 if legacy:
@@ -924,7 +972,8 @@ def _one_file(
                     except (OSError, ValueError, yaml.YAMLError) as exc:
                         return replace(status, status="needs review", review=(*status.review, str(exc)))
                     return _receipt_status(receipt, destination)
-                if receipt["committed"] and receipt.get("source_hash", key) == digest:
+                if (receipt["committed"] and receipt.get("source_hash", key) == digest
+                        and receipt.get("migration_version", 1) == _MIGRATION_VERSION):
                     return status
                 if destination.is_file() and not destination.is_symlink():
                     current = _source_bytes(destination, max(byte_limit, _DEFAULT_MAX_YAML_BYTES))
@@ -933,7 +982,8 @@ def _one_file(
                         receipt = _commit(state_path, state, key, receipt)
                     if not receipt["committed"] and receipt.get("previous") is not None:
                         receipt = receipt["previous"]
-                    if receipt["committed"] and receipt.get("source_hash", key) == digest:
+                    if (receipt["committed"] and receipt.get("source_hash", key) == digest
+                            and receipt.get("migration_version", 1) == _MIGRATION_VERSION):
                         if receipt is not state[key] and output_hash == receipt["output_hash"]:
                             _commit(state_path, state, key, receipt)
                         return _receipt_status(receipt, destination)
@@ -1056,7 +1106,7 @@ def _migrate(
                         )))
                         reported.add(definition_id)
                         continue
-                    upgraded = _upgrade_receipt(digest, target_dir, state_path, state)
+                    upgraded = _upgrade_receipt(digest, target_dir, state_path, state, candidates=candidates)
                     if upgraded is not None:
                         results.append(upgraded)
                         reported.add(upgraded.definition_id)

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from src.product.tool_policy import ToolPolicy
-from src.config.accessor import get_env_config
 
 
 import json
@@ -13,16 +11,13 @@ from datetime import datetime, timezone
 import pytest
 
 import src.swarm.runtime as rt
-import src.swarm.store as store_mod
 from src.swarm.models import (
     RunStatus,
     SwarmAgentSpec,
     SwarmRun,
     SwarmTask,
-    WorkerResult,
 )
 from src.tools.swarm_tool import SwarmTool
-
 
 
 def _indexed_run_ids(rt, session_id: str) -> list[str]:
@@ -88,43 +83,13 @@ def test_desk_launch_does_not_bind_the_conversation_cancel_flag(monkeypatch):
     assert _indexed_run_ids(rt, "sess-1") == []
 
 
-def test_classic_run_stays_indexed_only_while_running(tmp_path, monkeypatch):
-    monkeypatch.setattr(rt, "_ensure_dotenv", lambda: None)
-    monkeypatch.setattr(rt.SwarmRuntime, "_prefetch_grounding_data", lambda *_: None)
-    run = _running_run("r-classic")
-    monkeypatch.setattr(rt, "build_run_from_preset", lambda *_, **__: run)
-    layer_started, finish_layer = threading.Event(), threading.Event()
-    threads = []
-
-    def execute_layer(self, **kwargs):
-        threads.append(threading.current_thread())
-        layer_started.set()
-        assert finish_layer.wait(timeout=5)
-        return {"t1": WorkerResult(status="completed", summary="Done")}
-
-    monkeypatch.setattr(rt.SwarmRuntime, "_execute_layer", execute_layer)
-    store = store_mod.SwarmStore(base_dir=tmp_path)
-    runtime = rt.SwarmRuntime(store=store, policy=ToolPolicy.from_config(get_env_config()))
-    try:
-        assert runtime.start_run("demo", {}, session_id="sess-2").id == run.id
-        assert layer_started.wait(timeout=4)
-        assert _indexed_run_ids(rt, "sess-2") == [run.id]
-    finally:
-        finish_layer.set()
-        for thread in threads:
-            thread.join(timeout=5)
-    assert threads and not threads[0].is_alive()
-    assert store.load_run(run.id).status == RunStatus.completed
-    assert _indexed_run_ids(rt, "sess-2") == []
-
-
 # ---------------------------------------------------------------------------
 # 2. The run index the session uses to reach a run it no longer polls
 # ---------------------------------------------------------------------------
 
 
 def test_cancel_indexed_run_reaches_a_foreign_runtime_run():
-    """The HTTP endpoint holds a different SwarmRuntime; the index bridges it."""
+    """The HTTP endpoint can cancel a run through the shared index."""
     rt.register_active_run("r1", "sess-a", lambda: True)
 
     assert rt.cancel_indexed_run("r1") is True

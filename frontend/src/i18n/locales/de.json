@@ -473,7 +473,31 @@
     "searchRoles": "Rollen suchen",
     "noRoles": "Keine passenden Rollen.",
     "previewRun": "Research-Desk · Vorschau",
-    "viewRun": "Im Research-Desk ansehen"
+    "viewRun": "Im Research-Desk ansehen",
+    "execution": {
+      "title": "Ausführungseinstellungen",
+      "hint": "Leer lassen, um die Standardwerte des Laufs zu verwenden. Alle Rollen teilen sich das Budget.",
+      "model_name": "Modell",
+      "max_iterations": "Maximale Iterationen",
+      "timeout_seconds": "Zeitlimit (Sekunden)",
+      "max_retries": "Maximale Wiederholungen",
+      "invalid": "Prüfe Einstellungen und Dateipfade. Wähle für jede Datei einen vorgelagerten Schritt."
+    },
+    "handoffs": {
+      "file": "Datei {{number}}",
+      "source": "Quellschritt",
+      "path": "Quellpfad",
+      "copy_to": "Zielpfad",
+      "execution": "Berechnungsnachweis erforderlich",
+      "remove": "Datei {{number}} entfernen",
+      "add": "Datei hinzufügen",
+      "noSources": "Verbinde einen vorherigen Forschungsschritt, um seine Dateien zu erhalten.",
+      "title": "Dateien vorheriger Schritte",
+      "hint": "Kopiere Dateien eines abgeschlossenen vorgelagerten Schritts in den Arbeitsordner dieses Schritts."
+    },
+    "resumeRun": "Unvollständige Arbeit fortsetzen",
+    "restartRun": "Von vorn starten",
+    "resumeHint": "Übernimmt abgeschlossene Schritte und wiederholt offene Arbeit in einem neuen Lauf."
   },
   "gildata": {
     "partner": "Datenpartner · Gildata",

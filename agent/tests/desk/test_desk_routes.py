@@ -11,7 +11,6 @@ import yaml
 from fastapi.testclient import TestClient
 
 import api_server
-from src.api import swarm_routes
 from src.config.paths import get_runtime_root
 from src.desk import entry
 from src.desk.contracts import DEFAULT_BUDGET_PROFILE, EvidenceKind, EvidenceRecord
@@ -36,7 +35,6 @@ def client(tmp_path, monkeypatch):
     monkeypatch.delenv("VIBE_TRADING_HOME", raising=False)
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
     monkeypatch.setattr(api_server, "_API_KEY", "")
-    monkeypatch.setattr(swarm_routes, "_swarm_runtime", None)
     return TestClient(api_server.app, client=("127.0.0.1", 50000))
 
 
@@ -83,7 +81,6 @@ def test_launch_rejects_invalid_variables_before_building_provider(client, monke
     def must_not_launch(*args, **kwargs):
         pytest.fail("Invalid inputs reached registry or provider assembly")
 
-    monkeypatch.setattr("src.tools.build_swarm_registry", must_not_launch)
     monkeypatch.setattr(entry, "_validate_model_configuration", must_not_launch)
     response = client.post("/swarm/runs", json={"definition_id": TEMPLATE, "user_vars": user_vars})
 
@@ -174,7 +171,7 @@ def test_api_startup_migrates_presets_idempotently_and_exposes_report(lifespan_c
     root = get_runtime_root()
     source = root / "swarm" / "presets" / "local_research.yaml"
     source.parent.mkdir(parents=True)
-    builtin = Path(entry.__file__).parents[1] / "swarm" / "presets" / "global_equities_desk.yaml"
+    builtin = Path(__file__).resolve().parents[1] / "fixtures" / "swarm_presets" / "global_equities_desk.yaml"
     copyfile(builtin, source)
     assert not (root / "desk").exists()
 
@@ -319,7 +316,6 @@ def test_legacy_definition_id_can_be_listed_read_and_launched(client, monkeypatc
         id="legacy-launch", preset_name=definition_id, kind="desk",
         created_at=datetime.now(timezone.utc).isoformat(),
     )
-    monkeypatch.setattr("src.tools.build_swarm_registry", Mock())
     monkeypatch.setattr(entry, "_validate_model_configuration", Mock())
     launch = Mock(return_value=run.id)
     monkeypatch.setattr("src.desk.lead.start_desk_run", launch)

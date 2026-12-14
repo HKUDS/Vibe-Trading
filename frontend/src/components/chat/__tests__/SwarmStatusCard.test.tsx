@@ -58,7 +58,8 @@ describe("SwarmStatusCard", () => {
     expect(html).toContain("ETF Allocation Desk");
     expect(html).toContain("View in Desk");
     expect(html).toContain('href="/desk/runs/r%201"');
-    expect(html).not.toContain("Continue");
+    expect(html).toContain("Resume unfinished work");
+    expect(html).toContain("Run again from scratch");
   });
 
   it("shows the Desk link without a preview label on ordinary Desk runs", () => {
@@ -249,4 +250,12 @@ it("renders a Desk preview without loading report images or exposing raw HTML", 
   expect(html).not.toContain("<img");
   expect(html).not.toContain("HTML marker");
   expect(html).toContain("Report image");
+});
+
+it("offers only the allowed restart on a partial archived report without checkpoints", () => {
+  const html = renderToStaticMarkup(<SwarmStatusCard status={makeStatus({
+    status: "completed", reportIsPartial: true, can_resume: false, can_retry: true,
+  })} />);
+  expect(html).not.toContain("Continue unfinished work");
+  expect(html).toContain("Run again from scratch");
 });

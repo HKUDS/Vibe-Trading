@@ -553,6 +553,13 @@ class _CaptureTool(_WorkspaceTool):
         args, refusal = self.workspace_arguments(kwargs)
         if refusal:
             return _error(refusal)
+        if self.name == "edit_file":
+            from .handoffs import _inside
+
+            try:
+                args["path"] = str(_inside(self._workspace, args.get("path"), exists=True))
+            except (TypeError, ValueError):
+                return _error("Edit an existing research file inside the current role workspace")
         if self.name == "read_file":
             path = Path(args.get("path") or ".")
             selected = (self._read_root / path).resolve()

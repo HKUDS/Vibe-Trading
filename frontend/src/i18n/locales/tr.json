@@ -473,7 +473,31 @@
     "searchRoles": "Rol ara",
     "noRoles": "Eşleşen rol yok.",
     "previewRun": "Araştırma masası · Önizleme",
-    "viewRun": "Araştırma masasında görüntüle"
+    "viewRun": "Araştırma masasında görüntüle",
+    "execution": {
+      "title": "Çalıştırma ayarları",
+      "hint": "Çalıştırmanın varsayılanlarını kullanmak için boş bırakın. Tüm roller bütçeyi paylaşır.",
+      "model_name": "Model",
+      "max_iterations": "En fazla yineleme",
+      "timeout_seconds": "Zaman aşımı (saniye)",
+      "max_retries": "Yeniden deneme sınırı",
+      "invalid": "Ayarları ve dosya yollarını kontrol edin. Her dosya için önceki bir adımı seçin."
+    },
+    "handoffs": {
+      "file": "Dosya {{number}}",
+      "source": "Kaynak adım",
+      "path": "Kaynak yolu",
+      "copy_to": "Hedef yolu",
+      "execution": "Hesaplama yürütme kaydı gerekli",
+      "remove": "Dosya {{number}} kaldır",
+      "add": "Dosya ekle",
+      "noSources": "Dosyalarını almak için önceki bir araştırma adımını bağlayın.",
+      "title": "Önceki adımların dosyaları",
+      "hint": "Tamamlanmış önceki bir adımın dosyalarını bu adımın çalışma klasörüne kopyalayın."
+    },
+    "resumeRun": "Tamamlanmamış işe devam et",
+    "restartRun": "Baştan yeniden çalıştır",
+    "resumeHint": "Tamamlanan adımları korur ve kalan işi yeni bir çalıştırmada yeniden dener."
   },
   "gildata": {
     "partner": "Veri ortağı · Gildata",

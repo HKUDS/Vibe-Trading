@@ -143,9 +143,9 @@ modes:
   - {need_id: security.us_option_quotes, data_surface: security.us_option_quotes, tool_name: get_options_chain,
     required: false, port: snapshot}
 source_refs:
-- agent/src/swarm/presets/investment_committee.yaml:16-46
-- agent/src/swarm/presets/investment_committee.yaml:65-123
-- agent/src/swarm/presets/investment_committee.yaml:33-46
-- agent/src/swarm/presets/investment_committee.yaml:100-123
-- agent/src/swarm/presets/investment_committee.yaml:9-46
-- agent/src/swarm/presets/investment_committee.yaml:58-123
+- agent/tests/fixtures/swarm_presets/investment_committee.yaml:16-46
+- agent/tests/fixtures/swarm_presets/investment_committee.yaml:65-123
+- agent/tests/fixtures/swarm_presets/investment_committee.yaml:33-46
+- agent/tests/fixtures/swarm_presets/investment_committee.yaml:100-123
+- agent/tests/fixtures/swarm_presets/investment_committee.yaml:9-46
+- agent/tests/fixtures/swarm_presets/investment_committee.yaml:58-123

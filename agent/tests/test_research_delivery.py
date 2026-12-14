@@ -9,8 +9,6 @@ from src.agent.runtime import AgentRuntime
 from src.agent.loop_streaming import TurnStream
 from src.agent.tools import ToolRegistry
 from src.kernel.contracts import LLMResponse, ToolCallRequest
-from src.swarm.models import SwarmAgentSpec, SwarmTask
-import src.swarm.node as worker
 
 
 class AnswerModel:
@@ -62,45 +60,6 @@ def test_stream_does_not_pause_at_a_number_or_fence():
     for chunk in ["Oct ", "13", ": $", "96.22", "B\n```python\n", "x = 3\n```"]:
         stream.on_text(chunk)
         assert events[-1] == ("item.delta", {"kind": "text.delta", "live_id": stream.live_id, "delta": chunk, "iter": 1})
-
-
-@pytest.mark.parametrize("answer", [
-    "Hold.", "No mock data was used. Hold based on the supplied statements.",
-    "## Plan\nAnalysis complete. Hold the existing 3% position.",
-    '{"ok":true,"content":"Hold"}',
-])
-def test_worker_delivers_without_tools_files_or_risk_table(tmp_path, monkeypatch, answer):
-    llm = AnswerModel(answer)
-    monkeypatch.setattr(worker, "ChatLLM", lambda **kw: llm)
-    monkeypatch.setattr(worker, "build_swarm_registry", lambda *a, **kw: ToolRegistry(policy=ToolPolicy.from_config(get_env_config())))
-    result = worker.run_node(
-        SwarmAgentSpec(id="pm", role="PM", system_prompt="Decide.", tools=["get_market_data"]),
-        SwarmTask(id="decision", agent_id="pm", prompt_template="Use the supplied report."),
-        {"report": "Revenue USD 96.22B."}, {}, tmp_path,
-        policy=ToolPolicy.from_config(get_env_config()),
-    )
-    assert result.status == "completed"
-    assert result.summary == answer
-    assert llm.calls == 1
-    assert not list(tmp_path.rglob("report.md"))
-
-
-@pytest.mark.parametrize("reason,answer,expected", [
-    ("length", "My conclusion is", "token_limit"),
-    ("max_tokens", "My conclusion is", "token_limit"),
-    ("stop", "", "incomplete"),
-])
-def test_worker_actual_delivery_failure_is_not_success(tmp_path, monkeypatch, reason, answer, expected):
-    llm = AnswerModel(answer, finish_reason=reason)
-    monkeypatch.setattr(worker, "ChatLLM", lambda **kw: llm)
-    monkeypatch.setattr(worker, "build_swarm_registry", lambda *a, **kw: ToolRegistry(policy=ToolPolicy.from_config(get_env_config())))
-    result = worker.run_node(
-        SwarmAgentSpec(id="pm", role="PM", system_prompt="Decide."),
-        SwarmTask(id="decision", agent_id="pm", prompt_template="Review."), {}, {}, tmp_path,
-        policy=ToolPolicy.from_config(get_env_config()),
-    )
-    assert result.status == expected
-    assert result.summary == answer
 
 
 @pytest.mark.parametrize("reason", ["length", "max_tokens", "max_output_tokens"])
@@ -168,23 +127,6 @@ def test_responses_terminal_event_controls_agent_delivery(tmp_path, status):
     assert result["content"] == answer
     if status == "incomplete":
         assert "truncated (max_output_tokens)" in result["reason"]
-
-
-def test_worker_iteration_exhaustion_keeps_partial_output(tmp_path, monkeypatch):
-    class WorkingModel(AnswerModel):
-        def stream_chat(self, messages, **kwargs):
-            return LLMResponse(content="I am still working on the calculation.",
-                               tool_calls=[ToolCallRequest("c1", "missing_tool", {})])
-    monkeypatch.setattr(worker, "ChatLLM", lambda **kw: WorkingModel(""))
-    monkeypatch.setattr(worker, "build_swarm_registry", lambda *a, **kw: ToolRegistry(policy=ToolPolicy.from_config(get_env_config())))
-    result = worker.run_node(
-        SwarmAgentSpec(id="pm", role="PM", system_prompt="Decide.", max_iterations=1),
-        SwarmTask(id="decision", agent_id="pm", prompt_template="Review."), {}, {}, tmp_path,
-        policy=ToolPolicy.from_config(get_env_config()),
-    )
-    assert result.status == "incomplete"
-    assert "iteration limit" in result.error
-    assert "still working" in result.summary
 
 
 def test_truncated_tool_call_is_never_executed(tmp_path, monkeypatch):

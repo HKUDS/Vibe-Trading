@@ -89,8 +89,8 @@ modes:
   - 'Required output — **Peer Comparison** — Key financial metrics vs industry average / sector leaders'
   skills: [financial-statement, fundamental-filter, edgar-sec-filings]
 source_refs:
-- agent/src/swarm/presets/fundamental_research_team.yaml:15-50
-- agent/src/swarm/presets/fundamental_research_team.yaml:20-50
-- agent/src/swarm/presets/earnings_research_desk.yaml:16-42
-- agent/src/swarm/presets/earnings_research_desk.yaml:9-42
-- agent/src/swarm/presets/fundamental_research_team.yaml:9-50
+- agent/tests/fixtures/swarm_presets/fundamental_research_team.yaml:15-50
+- agent/tests/fixtures/swarm_presets/fundamental_research_team.yaml:20-50
+- agent/tests/fixtures/swarm_presets/earnings_research_desk.yaml:16-42
+- agent/tests/fixtures/swarm_presets/earnings_research_desk.yaml:9-42
+- agent/tests/fixtures/swarm_presets/fundamental_research_team.yaml:9-50

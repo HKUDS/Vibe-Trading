@@ -22,7 +22,7 @@ const run: DeskLeadRun = {
   }],
 };
 
-beforeEach(async () => { await i18n.changeLanguage("en"); });
+beforeEach(async () => { localStorage.clear(); await i18n.changeLanguage("en"); });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 it("polls independently, links to the run and stops after the partial verdict", async () => {
@@ -37,11 +37,11 @@ it("polls independently, links to the run and stops after the partial verdict", 
   expect(progress).toHaveAttribute("value", "1");
   expect(progress).toHaveAttribute("max", "2");
 
-  await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+  await act(async () => { vi.advanceTimersByTime(2000); });
   expect(screen.getByText("Partial")).toBeVisible();
   expect(screen.getByText("One role remains outstanding.")).toBeVisible();
   expect(screen.queryByRole("progressbar")).toBeNull();
-  await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+  await act(async () => { vi.advanceTimersByTime(6000); });
   expect(read).toHaveBeenCalledTimes(2);
 });
 
@@ -66,4 +66,27 @@ it("opens footnotes that refer to evidence in the lead projection", async () => 
   expect(await screen.findByText("Preview source")).toBeVisible();
   expect(read).toHaveBeenCalledExactlyOnceWith("committee", undefined, undefined);
   expect(screen.queryByRole("button", { name: /E2/ })).toBeNull();
+});
+
+
+it.each([true, false])("restarts unfinished Desk chat research with resume=%s", async (resume) => {
+  const next = Promise.withResolvers<Record<string, unknown>>();
+  const read = vi.spyOn(api, "getSwarmRun").mockResolvedValueOnce({ lead: { ...run, status: "partial" } }).mockReturnValue(next.promise);
+  const retry = vi.spyOn(api, "retrySwarmRun").mockResolvedValue({ id: "next-run", status: "pending", preset_name: "user/research" });
+  await act(async () => { render(<DeskLeadCard runId={run.run_id} title="Research" />, { wrapper: MemoryRouter }); });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: resume ? "Resume unfinished work" : "Run again from scratch" })));
+  expect(retry).toHaveBeenCalledExactlyOnceWith(run.run_id, resume);
+  expect(read).toHaveBeenLastCalledWith("next-run");
+  expect(screen.getByRole("link")).toHaveAttribute("href", "/desk/runs/next-run");
+  expect(screen.queryByText("Partial")).toBeNull();
+  expect(localStorage.getItem(`swarm-continuation:${run.run_id}`)).toBe("next-run");
+});
+
+
+it("hides unsupported actions on archived Desk chat history", async () => {
+  vi.spyOn(api, "getSwarmRun").mockResolvedValue({ lead: { ...run, status: "failed" }, can_resume: false, can_retry: false });
+  await act(async () => { render(<DeskLeadCard runId={run.run_id} />, { wrapper: MemoryRouter }); });
+  expect(screen.getByText("Failed")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Resume unfinished work" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Run again from scratch" })).toBeNull();
 });

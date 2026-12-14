@@ -158,43 +158,6 @@ def test_pair_launches_from_bound_ledger_and_uses_d2_tool_surface(tmp_path, monk
     assert solo["unverified_count"] == 1
 
 
-def test_classic_persists_unknown_callbacks_without_settling(experiment, monkeypatch):
-    from evals.desk_ab.run_arms import UsageMeter, UnsettledUsage
-    from evals.desk_ab.snapshot import read_snapshot
-
-    root, cases = experiment
-    case = next(case for case in cases if not case["classic_replay_tools"])
-    config = _provider()
-    monkeypatch.setattr(live, "resolve_config", lambda: config)
-    monkeypatch.setattr(live, "_prices", lambda *args: ("USD", {"input": "2", "cache_read": "1", "output": "3"}))
-    instance = live.LiveExperiment(root, {"S": 100})
-    state = {"status": "running", "wave_limits": {str(case["wave"]): 100}, "usage": []}
-    meter = UsageMeter(root / "state.json", state, f"{case['id']}/S", case["wave"])
-    cancelled = []
-
-    def start(*args, record_usage, provider, frozen_tools):
-        assert provider is config
-        record_usage({"input_tokens": 4, "output_tokens": 1, "total_tokens": 5})
-        record_usage(None)
-        record_usage(None)
-        return SimpleNamespace(id="classic-fixture")
-
-    monkeypatch.setattr(instance.classic, "start_run", start)
-    monkeypatch.setattr(instance.classic, "cancel_run", cancelled.append)
-    monkeypatch.setattr(instance, "_wait", lambda run_id: SimpleNamespace(
-        total_input_tokens=4, total_output_tokens=1, token_source="provider", tasks=(),
-    ))
-    with pytest.raises(UnsettledUsage, match="incomplete final provider usage"):
-        instance.run_arm("S", read_snapshot(root, case), "Question", meter)
-    row, = _read(root / "state.json")["usage"]
-    assert "tokens" not in row and row["observed"]["usage_unknown"] is True
-    assert row["observed"]["llm_usage"]["total_tokens"] == 5
-    assert row["observed"]["llm_usage"]["request_counts"] == {
-        "submitted": 3, "receipts": 1, "unknown": 2,
-    }
-    assert cancelled == ["classic-fixture"]
-
-
 def test_module_cli_uses_the_same_result_types_as_live_runners(experiment, monkeypatch, capsys):
     root, _ = experiment
     calls = []

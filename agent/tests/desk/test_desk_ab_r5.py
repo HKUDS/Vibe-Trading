@@ -20,7 +20,7 @@ from src.providers.settings import resolve_config
 from src.swarm.models import RunStatus, SwarmRun
 from src.swarm.store import SwarmStore
 
-from .test_desk_ab import IDENTITY, _blind_scores, _charge, _report, experiment
+from .test_desk_ab import IDENTITY, _blind_scores, _charge, _report, experiment as experiment
 
 
 @pytest.mark.parametrize("failed", [False, True])
@@ -311,10 +311,10 @@ def test_disclosure_uses_archived_tool_scopes_and_rejects_child_provider_drift(
         # materialized in the fixture rather than creating a Git worktree.
         instance = live.LiveExperiment(root, dict.fromkeys(ARMS, 600_000), d1_worktree=archive)
         selected = [case for case in cases if case["family"] == "crypto_research"][:1]
-        table = instance.disclose(selected, ARMS)[selected[0]["id"]]["arms"]
-        assert set(table) == set(ARMS)
+        active = tuple(arm for arm in ARMS if arm != "S")
+        table = instance.disclose(selected, active)[selected[0]["id"]]["arms"]
+        assert set(table) == set(active)
         assert table["D1"]["actual_token_ceiling"] > 0 and table["D1"]["roles"]
-        assert table["S"]["tools"] and table["S"]["report_reserve_tokens"] is None
         assert "delegate" in table["D2"]["tools"]["lead"] and "delegate" not in table["A"]["tools"]["solo"]
         assert table["A"]["actual_token_ceiling"] == table["D2"]["actual_token_ceiling"]
         assert all("get_market_data" in {tool for tools in row["tools"].values() for tool in tools} for row in table.values())

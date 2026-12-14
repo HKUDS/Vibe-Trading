@@ -3,7 +3,6 @@ from __future__ import annotations
 from src.tools.path_utils import FileRoots
 
 
-from src.product.tool_policy import ToolPolicy
 from src.config.accessor import get_env_config
 
 
@@ -13,10 +12,6 @@ import pandas as pd
 import pytest
 
 from src.market_data import fetch_market_data_json
-from src.swarm.models import SwarmAgentSpec
-from src.swarm.presets import list_presets, load_preset
-from src.swarm.node import build_worker_prompt
-from src.tools import build_swarm_registry
 
 
 def test_market_data_tool_exposes_longbridge_source():
@@ -277,42 +272,6 @@ def test_market_data_json_is_strict_when_loader_returns_nan():
     assert "NaN" not in text
     payload = json.loads(text)
     assert payload["X.US"][0]["high"] is None
-
-
-def test_swarm_registry_can_expose_local_get_market_data_tool():
-    registry = build_swarm_registry(["get_market_data"], policy=ToolPolicy.from_config(get_env_config()))
-
-    assert "get_market_data" in registry.tool_names
-
-
-def test_every_market_data_worker_has_get_market_data_tool():
-    """Workers with OHLCV-capable skills must expose the loader-backed tool (#198)."""
-    market_data_skills = {"tushare", "yfinance", "okx-market"}
-    missing = []
-    for summary in list_presets():
-        preset = load_preset(summary["name"])
-        for agent in preset.get("agents", []):
-            if market_data_skills & set(agent.get("skills", [])):
-                if "get_market_data" not in (agent.get("tools") or []):
-                    missing.append(f"{summary['name']}:{agent['id']}")
-
-    assert not missing, f"workers with market-data skills lack get_market_data: {missing}"
-
-
-def test_worker_prompt_prioritizes_get_market_data_for_ohlcv():
-    spec = SwarmAgentSpec(
-        id="analyst",
-        role="Analyst",
-        system_prompt="Analyze prices.",
-        tools=["load_skill", "get_market_data", "write_file"],
-        skills=["yfinance"],
-    )
-
-    prompt = build_worker_prompt(spec, {}, "  - yfinance: market data")
-
-    assert "Market Data Tool Policy" in prompt
-    assert "get_market_data for bars" in prompt
-    assert "raw yfinance scripts only" not in prompt
 
 
 def test_market_data_tool_rejects_empty_codes():

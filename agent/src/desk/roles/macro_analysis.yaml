@@ -183,13 +183,13 @@ modes:
   - 'Every claim needs numeric support, not theory-only.'
   skills: [global-macro, seasonal]
 source_refs:
-- agent/src/swarm/presets/equity_research_team.yaml:16-22
-- agent/src/swarm/presets/macro_strategy_forum.yaml:16-49
-- agent/src/swarm/presets/macro_strategy_forum.yaml:66-100
-- agent/src/swarm/presets/sector_rotation_team.yaml:16-53
-- agent/src/swarm/presets/etf_allocation_desk.yaml:84-126
-- agent/src/swarm/presets/equity_research_team.yaml:9-24
-- agent/src/swarm/presets/etf_allocation_desk.yaml:77-126
-- agent/src/swarm/presets/macro_strategy_forum.yaml:9-49
-- agent/src/swarm/presets/macro_strategy_forum.yaml:59-100
-- agent/src/swarm/presets/sector_rotation_team.yaml:9-53
+- agent/tests/fixtures/swarm_presets/equity_research_team.yaml:16-22
+- agent/tests/fixtures/swarm_presets/macro_strategy_forum.yaml:16-49
+- agent/tests/fixtures/swarm_presets/macro_strategy_forum.yaml:66-100
+- agent/tests/fixtures/swarm_presets/sector_rotation_team.yaml:16-53
+- agent/tests/fixtures/swarm_presets/etf_allocation_desk.yaml:84-126
+- agent/tests/fixtures/swarm_presets/equity_research_team.yaml:9-24
+- agent/tests/fixtures/swarm_presets/etf_allocation_desk.yaml:77-126
+- agent/tests/fixtures/swarm_presets/macro_strategy_forum.yaml:9-49
+- agent/tests/fixtures/swarm_presets/macro_strategy_forum.yaml:59-100
+- agent/tests/fixtures/swarm_presets/sector_rotation_team.yaml:9-53

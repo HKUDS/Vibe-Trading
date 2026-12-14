@@ -150,12 +150,12 @@ modes:
   skills: [bottleneck-hunter, valuation-model, thesis-tracker, global-macro, fundamental-filter, management-deep-dive,
     investor-lenses]
 source_refs:
-- agent/src/swarm/presets/fundamental_research_team.yaml:149-182
-- agent/src/swarm/presets/value_investing_committee.yaml:16-29
-- agent/src/swarm/presets/value_investing_committee.yaml:46-59
-- agent/src/swarm/presets/value_investing_committee.yaml:76-89
-- agent/src/swarm/presets/value_investing_committee.yaml:99-124
-- agent/src/swarm/presets/fundamental_research_team.yaml:142-182
-- agent/src/swarm/presets/value_investing_committee.yaml:9-29
-- agent/src/swarm/presets/value_investing_committee.yaml:39-59
-- agent/src/swarm/presets/value_investing_committee.yaml:69-89
+- agent/tests/fixtures/swarm_presets/fundamental_research_team.yaml:149-182
+- agent/tests/fixtures/swarm_presets/value_investing_committee.yaml:16-29
+- agent/tests/fixtures/swarm_presets/value_investing_committee.yaml:46-59
+- agent/tests/fixtures/swarm_presets/value_investing_committee.yaml:76-89
+- agent/tests/fixtures/swarm_presets/value_investing_committee.yaml:99-124
+- agent/tests/fixtures/swarm_presets/fundamental_research_team.yaml:142-182
+- agent/tests/fixtures/swarm_presets/value_investing_committee.yaml:9-29
+- agent/tests/fixtures/swarm_presets/value_investing_committee.yaml:39-59
+- agent/tests/fixtures/swarm_presets/value_investing_committee.yaml:69-89

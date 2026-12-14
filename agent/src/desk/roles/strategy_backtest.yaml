@@ -257,11 +257,11 @@ modes:
   - 'Use backtest with realistic costs.'
   skills: [pair-trading, strategy-generate, quant-statistics, backtest-diagnose]
 source_refs:
-- agent/src/swarm/presets/quant_strategy_desk.yaml:57-71
-- agent/src/swarm/presets/pairs_research_lab.yaml:161-214
-- agent/src/swarm/presets/ml_quant_lab.yaml:78-105
-- agent/src/swarm/presets/event_driven_task_force.yaml:133-160
-- agent/src/swarm/presets/statistical_arbitrage_desk.yaml:138-176
-- agent/src/swarm/presets/convertible_bond_team.yaml:116-138
-- agent/src/swarm/presets/credit_research_team.yaml:194-237
-- agent/src/swarm/presets/sector_rotation_team.yaml:170-206
+- agent/tests/fixtures/swarm_presets/quant_strategy_desk.yaml:57-71
+- agent/tests/fixtures/swarm_presets/pairs_research_lab.yaml:161-214
+- agent/tests/fixtures/swarm_presets/ml_quant_lab.yaml:78-105
+- agent/tests/fixtures/swarm_presets/event_driven_task_force.yaml:133-160
+- agent/tests/fixtures/swarm_presets/statistical_arbitrage_desk.yaml:138-176
+- agent/tests/fixtures/swarm_presets/convertible_bond_team.yaml:116-138
+- agent/tests/fixtures/swarm_presets/credit_research_team.yaml:194-237
+- agent/tests/fixtures/swarm_presets/sector_rotation_team.yaml:170-206

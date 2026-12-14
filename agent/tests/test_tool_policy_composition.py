@@ -10,10 +10,7 @@ from src.product.tool_policy import ToolPolicy
 from src.providers.chat import ChatLLM
 from src.session.runtime_lock import HTTP_SERVER_OWNER, release_sessions_dir
 from src.session.service import SessionService
-from src.swarm import runtime, node as worker
-from src.swarm.models import SwarmAgentSpec, SwarmTask, WorkerResult
-from src.swarm.store import SwarmStore
-from src.tools import build_filtered_registry, build_registry, build_swarm_registry
+from src.tools import build_filtered_registry, build_registry
 from src.tools.spawn_agent_tool import child_registry
 
 
@@ -23,10 +20,7 @@ from src.tools.spawn_agent_tool import child_registry
         (ToolRegistry, ()),
         (build_registry, ()),
         (build_filtered_registry, ([],)),
-        (build_swarm_registry, ([],)),
         (SessionService, (None, None, None)),
-        (runtime.SwarmRuntime, (None,)),
-        (worker.run_node, (None, None, {}, {}, None)),
         (ChatLLM, ()),
     ],
 )
@@ -70,23 +64,6 @@ def test_mcp_registry_snapshots_the_server_configuration(monkeypatch, restricted
     monkeypatch.setenv("VIBE_TRADING_DENY_TOOL_PREFIXES", "")
     assert mcp_server._get_registry() is registry
     assert registry.check_policy("forbidden_probe", {})[0] is False
-
-
-def test_swarm_runtime_forwards_the_policy_to_its_worker(monkeypatch, tmp_path, restricted):
-    seen = []
-
-    def record_worker(*, policy, **kwargs):
-        seen.append(policy)
-        return WorkerResult(status="completed", summary="done")
-
-    monkeypatch.setattr(runtime, "run_node", record_worker)
-    host = runtime.SwarmRuntime(store=SwarmStore(base_dir=tmp_path), policy=restricted)
-    agent = SwarmAgentSpec(id="probe", role="research", system_prompt="research")
-    task = SwarmTask(id="task", agent_id=agent.id, prompt_template="research")
-    result = host._run_node_with_retries(agent, task, {}, {}, tmp_path, None, "run")
-
-    assert result.status == "completed"
-    assert seen[0] is restricted
 
 
 def test_spawn_child_retains_the_parent_policy(tmp_path, restricted):

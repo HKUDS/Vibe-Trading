@@ -282,13 +282,13 @@ modes:
     supplied quotes with their timestamp; retrieve only missing coverage.
   skills: [options-advanced, options-strategy, event-driven, volatility, options-payoff]
 source_refs:
-- agent/src/swarm/presets/derivatives_strategy_desk.yaml:16-78
-- agent/src/swarm/presets/derivatives_strategy_desk.yaml:95-143
-- agent/src/swarm/presets/derivatives_strategy_desk.yaml:160-219
-- agent/src/swarm/presets/earnings_research_desk.yaml:100-147
-- agent/src/swarm/presets/convertible_bond_team.yaml:92-106
-- agent/src/swarm/presets/convertible_bond_team.yaml:86-106
-- agent/src/swarm/presets/derivatives_strategy_desk.yaml:9-78
-- agent/src/swarm/presets/derivatives_strategy_desk.yaml:88-143
-- agent/src/swarm/presets/derivatives_strategy_desk.yaml:153-219
-- agent/src/swarm/presets/earnings_research_desk.yaml:93-147
+- agent/tests/fixtures/swarm_presets/derivatives_strategy_desk.yaml:16-78
+- agent/tests/fixtures/swarm_presets/derivatives_strategy_desk.yaml:95-143
+- agent/tests/fixtures/swarm_presets/derivatives_strategy_desk.yaml:160-219
+- agent/tests/fixtures/swarm_presets/earnings_research_desk.yaml:100-147
+- agent/tests/fixtures/swarm_presets/convertible_bond_team.yaml:92-106
+- agent/tests/fixtures/swarm_presets/convertible_bond_team.yaml:86-106
+- agent/tests/fixtures/swarm_presets/derivatives_strategy_desk.yaml:9-78
+- agent/tests/fixtures/swarm_presets/derivatives_strategy_desk.yaml:88-143
+- agent/tests/fixtures/swarm_presets/derivatives_strategy_desk.yaml:153-219
+- agent/tests/fixtures/swarm_presets/earnings_research_desk.yaml:93-147
