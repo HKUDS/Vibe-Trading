@@ -8,9 +8,11 @@ vague prompts, and the explicit caller-override path.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
-from src.swarm.presets import build_run_from_preset
+from src.desk.entry import DeskVariableError, prepare_desk_playbook
 from src.tools import swarm_variables
 import src.tools.swarm_tool as swarm_tool
 
@@ -73,8 +75,8 @@ def test_desk_goals_fill_required_variables(preset, prompt, expected):
         expected: Variables the built run should receive.
     """
     variables = swarm_tool._build_variables(preset, prompt)
-    run = build_run_from_preset(preset, variables, validate_variables=True)
-    assert run.user_vars == expected
+    prepare_desk_playbook(preset, variables)
+    assert variables == expected
 
 
 @pytest.mark.parametrize(("preset", "prompt", "missing"), [
@@ -94,8 +96,10 @@ def test_ambiguous_desk_goals_still_name_required_overrides(preset, prompt, miss
         missing: Pattern matching the variables named in the error.
     """
     variables = swarm_tool._build_variables(preset, prompt)
-    with pytest.raises(ValueError, match=rf"pass them in `variables`: {missing}"):
-        build_run_from_preset(preset, variables, validate_variables=True)
+    with pytest.raises(DeskVariableError) as error:
+        prepare_desk_playbook(preset, variables)
+    assert error.value.code == "desk_missing_user_vars"
+    assert re.search(missing, ", ".join(error.value.fields))
 
 
 def test_derivatives_view_follows_the_prompt() -> None:

@@ -234,7 +234,7 @@ def build_registry(
                 registry.register(cls(default_session_id=session_id, event_callback=event_callback, **kwargs))
             elif cls.name == "analyze_image":
                 registry.register(cls(policy=policy))
-            elif cls is SwarmTool:
+            elif issubclass(cls, SwarmTool):
                 registry.register(
                     cls(
                         policy=policy,

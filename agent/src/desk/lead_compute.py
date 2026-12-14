@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 from backtest.declarative import BacktestRequest, TOOL_NAME as DECLARATIVE_BACKTEST
@@ -28,13 +29,14 @@ class ComputeTool(_CaptureTool):
         registry: Authorized registry used by Desk compute.
         stopped: Local or run cancellation predicate.
         tools_blocked: Budget predicate to check before starting a computation.
-        backtest_limits: Trusted wall-time and memory limits for declarative runs.
+        backtest_limits: Trusted wall-time and memory limits for backtests.
+        deadline: Earlier monotonic role deadline, if configured.
     """
 
     def __init__(
         self, tool: BaseTool, work: Path, *, owner: str, capture: EvidenceCapture,
         registry: ToolRegistry, stopped: Callable[[], bool], tools_blocked: Callable[[], bool],
-        backtest_limits: Mapping | None = None,
+        backtest_limits: Mapping | None = None, deadline: float | None = None,
     ) -> None:
         super().__init__(
             tool, work, owner=owner, capture=capture, frozen=None, observation=False,
@@ -42,6 +44,7 @@ class ComputeTool(_CaptureTool):
         )
         self.registry = registry
         self._backtest_limits = backtest_limits
+        self._deadline = deadline
         # One tool can write or mutate receipt-bearing workspace state. Do not
         # let the runtime batch it with other computation calls.
         self.is_readonly = False
@@ -57,6 +60,11 @@ class ComputeTool(_CaptureTool):
             "type": "array", "items": {"type": "string"},
             "description": "Visible evidence IDs used by the computation.",
         }
+        if self.name == "backtest":
+            function["description"] = (
+                "Run a frozen strategy from compute/config.json and compute/code/signal_engine.py. "
+                "Write those files first. Omit frozen_data_manifest and supply visible market evidence IDs."
+            )
         if self.name == DECLARATIVE_BACKTEST:
             params["properties"]["evidence_ids"].update(
                 minItems=1, description="Visible get_market_data evidence IDs covering the requested window.",
@@ -66,12 +74,19 @@ class ComputeTool(_CaptureTool):
 
     def execute(self, **kwargs: Any) -> str:
         """Dispatch the protected compute path and capture its verified receipt."""
-        if self.name not in {COMPUTE_TOOL_NAME, DECLARATIVE_BACKTEST}:
-            return _error("Desk role compute requires a declarative tool")
+        if self.name not in {COMPUTE_TOOL_NAME, DECLARATIVE_BACKTEST, "backtest"}:
+            return _error("Desk role compute requires a receipt-producing tool")
         if self._cannot_start():
             return _error("Desk agent stopped before the computation started")
         if self.name == DECLARATIVE_BACKTEST and kwargs.get("run_dir") not in (None, str(self._workspace)):
             return _error("Declarative backtests must use the assigned Desk workspace")
+        if self.name == "backtest":
+            if not self._backtest_limits or self._backtest_limits.get("enabled") is not True:
+                return _error("Desk authored backtests require configured isolation limits")
+            run_dir = kwargs.get("run_dir")
+            if run_dir not in (None, ".", "compute", str(self._workspace), str(self._workspace / "compute")):
+                return _error("Desk authored backtests use only the role's compute directory")
+            kwargs = {key: value for key, value in kwargs.items() if key != "run_dir"}
         _, refusal = self.workspace_arguments(kwargs)
         if refusal:
             return _error(refusal)
@@ -79,11 +94,17 @@ class ComputeTool(_CaptureTool):
         ledger = self._capture.ledger
         snapshot_id = ledger.get_snapshot().snapshot_id
         records = ledger.project(snapshot_id, node_id=self._owner).records
+        limits = self._backtest_limits
+        if limits and self._deadline is not None:
+            remaining = self._deadline - monotonic()
+            if remaining <= 0:
+                return _error("Desk role deadline expired before starting the backtest")
+            limits = {**limits, "timeout_seconds": min(remaining, limits["timeout_seconds"])}
         result, computation = _execute(
             ledger.run_dir.parent, self._owner, self.registry, self.name, args,
             records, min(ledger.as_of, datetime.now(timezone.utc)),
-            market_inputs=self._capture.market_inputs(records) if self.name == DECLARATIVE_BACKTEST else None,
-            backtest_limits=self._backtest_limits,
+            market_inputs=self._capture.market_inputs(records) if self.name in {DECLARATIVE_BACKTEST, "backtest"} else None,
+            backtest_limits=limits,
         )
         if self._stopped():
             return _error("Desk agent stopped before the computation was delivered")

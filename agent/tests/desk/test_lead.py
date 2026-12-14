@@ -150,6 +150,7 @@ def test_required_coordination_preserves_opening_answers_for_nonblind_followup(s
                          shared_evidence=[batch["results"][0]["answer_id"]])
         assert batch["results"][0]["step_id"] == "followup"
         assert "Use the common final-report protocol." in messages[0]["content"]
+        assert "Compare opposing views against the original evidence" in messages[0]["content"]
         return _answer("The follow-up used the opening answer.")
 
     _provider(monkeypatch, script)
@@ -286,7 +287,8 @@ def test_parallel_blind_batch_capture_ledger_verification_and_session_isolation(
     ]
 
 
-def test_start_returns_before_model_and_cross_store_cancel_wins(sandbox, monkeypatch):
+@pytest.mark.parametrize("via_session", [False, True])
+def test_start_returns_before_model_and_cross_store_cancel_wins(sandbox, monkeypatch, via_session):
     started = Event()
     release = Event()
 
@@ -296,11 +298,17 @@ def test_start_returns_before_model_and_cross_store_cancel_wins(sandbox, monkeyp
         return _answer("Late report must be hidden.")
 
     _provider(monkeypatch, script)
-    run_id = lead.start_desk_run(_playbook(), as_of=None, budget=lead.RunBudget())
+    run_id = lead.start_desk_run(_playbook(), as_of=None, budget=lead.RunBudget(), origin_session="owner")
     try:
         assert started.wait(4)
         assert lead.read_desk_run(run_id).status == "running"
-        assert SwarmStore(sandbox.base_dir).request_cancel(run_id)
+        if via_session:
+            from src.swarm.runtime import cancel_runs_for_session
+
+            assert cancel_runs_for_session("owner") == 1
+            assert cancel_runs_for_session("owner") == 0
+        else:
+            assert SwarmStore(sandbox.base_dir).request_cancel(run_id)
     finally:
         release.set()
     view = _await_finish(sandbox, run_id)
@@ -341,7 +349,8 @@ def test_frozen_replay_uses_cutoff_and_never_calls_the_live_binding(sandbox, mon
         lead.start_desk_run(playbook, as_of="2026-10-05T20:00:00+00:00", budget=lead.RunBudget(), frozen=frozen)
     run_id = lead.start_desk_run(playbook, as_of=_AS_OF, budget=lead.RunBudget(), frozen=frozen)
     view = _await_finish(sandbox, run_id)
-    assert view.status == "complete", view
+    # Only the lead queried the replay. A verified observation does not imply delegation.
+    assert view.status == "partial" and not view.subtasks
     assert view.unverified_count == 0
     assert len(view.evidence) == (0 if future else 1)
     assert live_calls == []
@@ -685,6 +694,251 @@ def test_child_reservations_admit_batch_atomically_and_hold_inflight_capacity():
     report = _admit(account, report=True)
     account.settle(report, None, no_response=True)
     account.close()
+
+
+def test_large_group_read_preserves_both_sides_and_whole_observations(tmp_path):
+    from src.config.limits import TOOL_RESULT_LIMIT
+    from src.desk.evidence_capture import EvidenceCapture, _ReadEvidenceTool
+    from src.product.result_artifacts import deliver_tool_result
+
+    grants = {"lead": True}
+    capture = EvidenceCapture(lead._ledger(tmp_path, None, grants), grants)
+    facts = {"close": 42, "currency": "USD"}
+    data = capture.capture("lead", "get_market_data", {}, json.dumps(facts), observation=True, available_at=None)
+    notes = {}
+    for name, text in (("bull", 'up "报价"\n' * 1700), ("bear", "down\t\\ " * 1500), ("risk", "gap")):
+        key = capture.capture(name, "delegate_reply", {"symbol": name}, text, observation=False, available_at=None)
+        notes[key] = text
+    read = _ReadEvidenceTool("lead", capture, lambda: False)
+    ids = [*notes, data]
+    raw = read.execute(ids=ids)
+    page = json.loads(raw)
+    assert json.loads(deliver_tool_result(raw, tmp_path, None, tool_name="read_evidence")) == page
+    assert page["status"] == "ok"
+    assert len(raw) <= TOOL_RESULT_LIMIT
+    assert page["evidence"][data] == facts
+    bull, bear, risk = notes
+    assert set(page["next_offsets"]) == {bull, bear}
+    assert page["next_offsets"][bull] == page["next_offsets"][bear] > 0
+    fields = capture.request_presentation("lead", [{"role": "tool", "content": raw}])
+    assert fields == {bull: {("value", 0)}, bear: {("value", 0)}, risk: {()}, data: {()}}
+    for key, original in notes.items():
+        text = page["evidence"][key]
+        offset = page["next_offsets"].get(key)
+        while offset is not None:
+            assert offset == len(text)
+            raw = read.execute(ids=[key], offset=offset)
+            assert len(raw) <= TOOL_RESULT_LIMIT
+            part = json.loads(raw)
+            assert json.loads(deliver_tool_result(raw, tmp_path, None, tool_name="read_evidence")) == part
+            text += part["evidence"][key]
+            offset = part["next_offset"]
+        assert text == original
+
+    capture.share("bull", tmp_path / "bull", {})
+    denied = _ReadEvidenceTool("bull", capture, lambda: False)
+    assert json.loads(denied.execute(ids=ids))["status"] == "error"
+    huge = capture.capture("lead", "get_market_data", {}, json.dumps({"rows": ["x" * TOOL_RESULT_LIMIT]}),
+                           observation=True, available_at=None)
+    assert json.loads(read.execute(ids=[bull, huge]))["status"] == "error"
+    assert json.loads(read.execute(ids=ids, offset=1))["status"] == "error"
+
+
+def _run_batches(monkeypatch, store, book, batches):
+    feedback = []
+    inputs = []
+    requests = iter(batches)
+
+    def script(messages, tools):
+        if messages[0]["content"].startswith("You are the lead"):
+            if result := _tool_message(messages):
+                feedback.append(json.loads(result.splitlines()[-1]))
+            batch = next(requests, None)
+            if batch:
+                return _call("delegate", steps=batch)
+            return _answer("Decision with disclosed limitations.")
+        body = json.loads(next(m["content"] for m in messages if m["role"] == "user"))
+        inputs.append((body["assignment"], {row["subject"] for row in body.get("earlier_steps", [])}))
+        return _answer(body["assignment"] + " findings")
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(book, as_of=None, budget=lead.RunBudget())
+    return _await_finish(store, run_id), feedback, inputs
+
+
+def test_reversed_decision_never_runs_without_its_review(sandbox, monkeypatch):
+    book = _playbook(_step("analysis"), _step("review", after=("analysis",)), _step("chair", after=("review",)))
+    view, feedback, inputs = _run_batches(monkeypatch, sandbox, book, [["chair"], ["review"], ["analysis"]])
+    assert view.status == "partial" and set(view.missing_steps) == {"review", "chair"}
+    assert "review" in feedback[0]["error"] and "analysis" in feedback[1]["error"]
+    assert inputs == [("Assignment: analysis", set())]
+
+
+@pytest.mark.parametrize("together", [True, False])
+def test_optional_inputs_can_precede_synthesis_without_funding_unrelated_work(sandbox, monkeypatch, together):
+    book = _playbook(_step("sector", required=False), _step("noise", required=False),
+                     _step("stock", after=("sector",)))
+    plan = [["noise"]] + ([["stock", "sector"]] if together else [["sector"], ["stock"]])
+    view, feedback, inputs = _run_batches(monkeypatch, sandbox, book, plan)
+    assert "Complete the required steps" in feedback[0]["error"]
+    assert inputs == [("Assignment: sector", set()), ("Assignment: stock", {"sector"})]
+    assert view.status == "complete" and not view.missing_steps
+
+
+@pytest.mark.parametrize("refresh", [True, False])
+def test_revision_invalidates_only_dependent_conclusions_across_batches(sandbox, monkeypatch, refresh):
+    from src.tools.desk_runs_tool import desk_run_payload
+
+    book = _playbook(_step("analyst"), _step("other"), _step("review", after=("analyst",)),
+                     _step("chair", after=("review",)))
+    # The second analysis and the refreshed reviews deliberately repeat the
+    # same tool arguments. The prerequisite versions differ between calls.
+    batches = [["other"], ["analyst"], ["review"], ["chair"], ["analyst"], ["chair"]]
+    if refresh:
+        batches.extend([["review"], ["chair"]])
+    view, feedback, inputs = _run_batches(monkeypatch, sandbox, book, batches)
+    assert set(feedback[4]["repeat_after_input_change"]) == {"review", "chair"}
+    assert "review" in feedback[5]["error"]
+    assert sum(name == "Assignment: chair" for name, _ in inputs) == 1 + refresh
+    assert sum(name == "Assignment: other" for name, _ in inputs) == 1
+    assert view.status == ("complete" if refresh else "partial")
+    assert set(view.missing_steps) == (set() if refresh else {"review", "chair"})
+    expected = 4 if refresh else 2
+    assert desk_run_payload(view, sandbox)["required_progress"] == {"completed": expected, "total": 4}
+    latest = {row["step_id"]: row for row in view.subtasks}
+    assert (latest["review"]["input_attempts"]["analyst"] == latest["analyst"]["attempt_id"]) is refresh
+
+
+def test_new_optional_observation_cannot_bypass_an_intermediate_review(sandbox, monkeypatch):
+    book = _playbook(_step("extra", required=False), _step("review", after=("extra",)),
+                     _step("chair", after=("review",)))
+    view, feedback, _ = _run_batches(monkeypatch, sandbox, book,
+                                     [["review"], ["extra", "chair"], ["extra", "chair", "review"]])
+    assert "review" in feedback[1]["error"]
+    assert view.status == "complete" and not view.missing_steps
+
+
+@pytest.mark.parametrize("delegate", [True, False])
+def test_all_optional_team_needs_one_completed_specialist(sandbox, monkeypatch, delegate):
+    from src.tools.desk_runs_tool import desk_run_payload
+
+    book = _playbook(_step("first", required=False), _step("second", required=False))
+    view, _, _ = _run_batches(monkeypatch, sandbox, book, [["second"]] if delegate else [])
+    assert view.status == ("complete" if delegate else "partial")
+    assert desk_run_payload(view, sandbox)["required_progress"] == {"completed": int(delegate), "total": 1}
+
+
+def test_same_batch_retries_finish_before_review_and_chair(sandbox, monkeypatch):
+    # Reproduce a committee turn that reassigns both rebuttals with their reviewer.
+    barrier = Barrier(2)
+    counts = {"bull": 0, "bear": 0}
+    received = {}
+    batches = [["bull", "bear"], ["chair", "review", "bear", "bull"]]
+    returned = []
+
+    def script(messages, tools):
+        if messages[0]["content"].startswith("You are the lead"):
+            prior = _tool_message(messages)
+            if prior:
+                batch = json.loads(prior.splitlines()[-1])
+                returned.append([row["step_id"] for row in batch["results"]])
+            if len(returned) < len(batches):
+                return _call("delegate", steps=batches[len(returned)])
+            return _answer("The decision accounts for the reviewed findings.")
+        payload = json.loads(next(m["content"] for m in messages if m["role"] == "user"))
+        step = payload["assignment"].split(": ")[-1]
+        if step in counts:
+            counts[step] += 1
+            if counts[step] == 2:
+                barrier.wait(timeout=3)
+            return _answer(f"{step} version {counts[step]}")
+        received[step] = {row["subject"]: row["summary"] for row in payload.get("earlier_steps", [])}
+        return _answer(f"{step} conclusion")
+
+    _provider(monkeypatch, script)
+    book = _playbook(_step("bull"), _step("bear"), _step("review", after=("bull", "bear")),
+                     _step("chair", after=("review",)))
+    run_id = lead.start_desk_run(book, as_of=None, budget=lead.RunBudget())
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "complete", view.error
+    assert returned == batches
+    assert received == {"review": {"bear": "bear version 2", "bull": "bull version 2"},
+                        "chair": {"review": "review conclusion"}}
+    assert view.usage["requests"] == 9
+
+
+@pytest.mark.parametrize("retry_note", ["unfinished view", ""])
+def test_review_identifies_incomplete_retry_without_reusing_old_answer(sandbox, monkeypatch, retry_note):
+    reviewers = []
+    called = 0
+
+    def script(messages, tools):
+        nonlocal called
+        if messages[0]["content"].startswith("You are the lead"):
+            count = sum(m["role"] == "tool" for m in messages)
+            if count < 2:
+                return _call("delegate", steps=["opinion"] if not count else ["opinion", "review"])
+            return _answer("Review recorded the incomplete research.")
+        data = json.loads(next(m["content"] for m in messages if m["role"] == "user"))
+        if data["assignment"] == "Assignment: review":
+            reviewers.append(data)
+            return _answer("Evidence insufficient.")
+        called += 1
+        if called == 1:
+            return _answer("Superseded conclusion.")
+        return LLMResponse(content=retry_note, finish_reason="length", usage_metadata=_USAGE)
+
+    _provider(monkeypatch, script)
+    book = _playbook(_step("opinion"), _step("review", after=("opinion",)))
+    view = _await_finish(sandbox, lead.start_desk_run(book, as_of=None, budget=lead.RunBudget()))
+    assert view.status == "partial" and view.missing_steps == ("opinion",)
+    review, = reviewers
+    assert "Superseded conclusion." not in str(review)
+    if retry_note:
+        note, = review["earlier_steps"]
+        assert note["status"] == "partial" and note["summary"] == retry_note
+    else:
+        assert review["earlier_step_gaps"] == {"opinion": "failed"}
+        assert "earlier_steps" not in review
+
+
+def test_blind_openings_reach_reviewer_and_lead_even_without_an_extra_read(sandbox, monkeypatch):
+    notes = {side: f"{side} finding " + "x" * 360 + f"dispute from {side}" + "z" * 7000 for side in ("up", "down")}
+    seen = {}
+
+    def script(messages, tools):
+        if messages[0]["content"].startswith("You are the lead"):
+            result = _tool_message(messages)
+            if not result:
+                return _call("delegate", steps=["up", "down"], blind=True)
+            batch = json.loads(result.splitlines()[-1])
+            if len(batch["results"]) == 2:
+                seen["lead"] = batch["evidence_catalog"]
+                return _call("delegate", steps=["review"])
+            return _answer("The review weighed the competing findings.")
+        payload = json.loads(next(m["content"] for m in messages if m["role"] == "user"))
+        step = payload["assignment"].split(": ")[-1]
+        if step in notes:
+            assert "earlier_steps" not in payload and not payload["shared_evidence"]
+            return _answer(notes[step])
+        seen["review"] = payload["earlier_steps"]
+        return _answer("Both findings considered.")
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(
+        _playbook(_step("up", blind="open"), _step("down", blind="open"), _step("review", after=("up", "down"))),
+        as_of=None, budget=lead.RunBudget(),
+    )
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "complete", view.error
+    assert set(seen) == {"lead", "review"}
+    for catalog in seen.values():
+        assert {row["subject"] for row in catalog} == set(notes)
+        for row in catalog:
+            name = row["subject"]
+            assert f"dispute from {name}" in row["summary"]
+            assert row["summary"] == notes[name][:row["next_offset"]]
+    assert all(row["status"] == "complete" for row in seen["review"])
 
 
 def test_read_evidence_shares_only_granted_references_and_records_delivered_fields(tmp_path):
@@ -1036,7 +1290,7 @@ def test_primary_conversation_can_answer_while_desk_is_blocked(sandbox, monkeypa
     run_id = lead.start_desk_run(_playbook(), as_of=None, budget=lead.RunBudget(), origin_session="primary")
     try:
         assert started.wait(4)
-        assert cancel_runs_for_session("primary") == 0
+        assert cancel_runs_for_session("another-session") == 0
         main = sandbox.base_dir / "main-workspace"
         main.mkdir()
         policy = ToolPolicy.from_config(get_env_config())
@@ -1091,10 +1345,17 @@ def test_blind_child_cannot_read_peers_or_share_prior_summary(sandbox, monkeypat
     assert len(view.evidence) == 3
 
 
-def test_role_compute_runs_quantlib_and_binds_verified_receipt(sandbox, monkeypatch):
+@pytest.mark.parametrize("alias", [False, True])
+def test_role_compute_runs_quantlib_and_binds_verified_receipt(sandbox, monkeypatch, tmp_path, alias):
     from src.config.accessor import get_env_config
     from src.product.tool_policy import ToolPolicy
     from src.tools.quantlib_tool import QuantlibCallTool
+
+    if alias:
+        sandbox.base_dir.mkdir(parents=True, exist_ok=True)
+        linked = tmp_path / "linked-runs"
+        linked.symlink_to(sandbox.base_dir, target_is_directory=True)
+        monkeypatch.setattr(lead, "swarm_runs_root", lambda: linked)
 
     policy = ToolPolicy.from_config(get_env_config())
     registry = ToolRegistry(policy=policy)
@@ -1243,7 +1504,7 @@ def test_frozen_committee_wire_receipts_replay_missing_chair(sandbox, monkeypatc
         if not messages[0]["content"].startswith("You are the lead"):
             return _answer("The role completed its assignment.")
         names = {tool["function"]["name"] for tool in tools}
-        if names == {"delegate"}:
+        if names == {"delegate"} and observed:
             assert coordination
             eligible = tools[0]["function"]["parameters"]["properties"]["steps"]["items"]["enum"]
             assert eligible == ["chair_decision"]
@@ -1254,6 +1515,12 @@ def test_frozen_committee_wire_receipts_replay_missing_chair(sandbox, monkeypatc
             })
 
         tokens_in, tokens_out, action = next(replies)
+        if action == "opening":
+            assert names == {"delegate"}
+            assert tools[0]["function"]["parameters"]["properties"]["steps"]["items"]["enum"] == steps[:2]
+            assert "blind=true" in messages[-1]["content"]
+        elif action == "read_evidence":
+            assert "read_evidence" in names
         observed.append(action)
         if action == "report":
             assert not tools
@@ -1640,7 +1907,6 @@ os._exit(0)
 
 def test_desk_sse_drains_finished_event_before_publishing_done(sandbox, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
-    from types import SimpleNamespace
 
     import api_server
     from fastapi.testclient import TestClient
@@ -1657,7 +1923,7 @@ def test_desk_sse_drains_finished_event_before_publishing_done(sandbox, monkeypa
         atomic_write(store, path, text)
 
     monkeypatch.setattr(SwarmStore, "_atomic_write", write)
-    monkeypatch.setattr(swarm_routes, "_swarm_runtime", SimpleNamespace(_store=sandbox))
+    monkeypatch.setattr(swarm_routes, "_get_swarm_store", lambda: sandbox)
     monkeypatch.setattr(api_server, "_API_KEY", "")
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
     _provider(monkeypatch, lambda *_: _answer("Report body."))
@@ -1841,7 +2107,9 @@ def test_read_projection_exposes_verified_fields_and_quality_independently(sandb
     read = json.loads(desk_runs("read", run_id))
     detail = desk_run_payload(view, sandbox)
 
-    assert read["status"] == detail["status"] == durable["status"] == "complete"
+    assert read["status"] == detail["status"] == durable["status"] == "partial"
+    assert detail["required_progress"] == {"completed": 0, "total": 1}
+    assert "No specialist completed" in view.report_markdown
     for source in read, detail, durable:
         assert source["unverified_count"] == 2
         assert source["proposed_count"] == 1
@@ -1981,6 +2249,17 @@ def test_r6_attempt_projection_ignores_an_old_worker_finishing_after_retry():
 
 @pytest.mark.skipif(sys.platform not in {"linux", "darwin"}, reason="Requires OS filesystem isolation")
 def test_lead_and_compute_child_each_receive_a_real_isolated_backtest_receipt(sandbox, monkeypatch):
+    from src.desk import lead_compute
+    from src.desk.contracts import ExecutionSettings
+
+    execute = lead_compute._execute
+    observed_limits = {}
+
+    def audited_execute(directory, owner, *args, **kwargs):
+        observed_limits[owner] = kwargs["backtest_limits"]["timeout_seconds"]
+        return execute(directory, owner, *args, **kwargs)
+
+    monkeypatch.setattr(lead_compute, "_execute", audited_execute)
     backtest_request = {
         "codes": ["AAPL.US"], "start_date": "2025-01-06", "end_date": "2025-02-14",
         "strategy": {"kind": "buy_and_hold"},
@@ -2032,6 +2311,7 @@ def test_lead_and_compute_child_each_receive_a_real_isolated_backtest_receipt(sa
 
     _provider(monkeypatch, script)
     step = PlaybookStep("test", "builtin/strategy_backtest", "Run the fixture strategy.", None, None, True, ())
+    step = replace(step, execution=ExecutionSettings(timeout_seconds=40))
     book = replace(_playbook(step), identity_request="Backtest AAPL.US from 2025-01-06 through 2025-02-14.")
     run_id = lead.start_desk_run(book, as_of=None, budget=lead.RunBudget())
     # This harness performs two real worker launches, each with the configured 45s wall ceiling.
@@ -2043,4 +2323,289 @@ def test_lead_and_compute_child_each_receive_a_real_isolated_backtest_receipt(sa
         sleep(0.05)
     assert view.status == "complete", view
     assert seen == {"lead", "child"}
+    assert observed_limits.pop("lead") <= 45
+    child_timeout, = observed_limits.values()
+    assert 0 < child_timeout < 40
     assert len([item for item in view.evidence if item.source == "backtest" and item.execution_receipt]) == 2
+
+
+def test_debate_continuation_uses_one_ordered_batch_and_scoped_briefs(sandbox, monkeypatch):
+    opening = replace(_step("open", blind="panel"), instruction="Opening\n\nFind the dated operands.")
+    review = replace(_step("review", after=("open",)), instruction="Review\n\nCheck each operand.")
+    chair = _step("chair", after=("review",))
+    protocol = f"Question\n{opening.instruction}\n{review.instruction}\n{chair.instruction}\nFormat"
+    objective = f"\nOriginal request\n{opening.instruction}\nPreserve this."
+    book = replace(_playbook(opening, review, chair), goal=protocol + objective,
+                   final_report_instruction=protocol, identity_request="Original request\nPrivate metadata")
+    assert lead._specialist_objective(replace(book, final_report_instruction="")) == book.goal
+    assert lead._specialist_objective(replace(book, goal=objective)) == objective
+    seen = []
+
+    def script(messages, tools):
+        if not messages[0]["content"].startswith("You are the lead"):
+            inputs = json.loads(messages[-1]["content"])
+            assert inputs["objective"].endswith(objective)
+            assert review.instruction not in inputs["objective"]
+            assert chair.instruction in inputs["objective"]
+            assert "Question" in inputs["objective"] and "Format" in inputs["objective"]
+            seen.append(inputs["assignment"])
+            return _answer("Checked the operands.")
+        assert any(book.goal in m["content"] for m in messages if m["role"] == "user")
+        if not seen:
+            return _call("delegate", steps=["open"], blind=True)
+        batch = json.loads(_tool_message(messages).splitlines()[-1])
+        if len(seen) == 1:
+            assert {t["function"]["name"] for t in tools} == {"delegate", "read_evidence"}
+            assert "report_guidance" not in batch
+            assert batch["next_batch"] == ["review", "chair"]
+            return _call("delegate", steps=batch["next_batch"])
+        assert "get_stock_news" in {t["function"]["name"] for t in tools}
+        assert messages[-1]["role"] == "user" and "Original request" in messages[-1]["content"]
+        assert "Private metadata" not in str(messages)
+        assert "next_batch" not in batch
+        assert "Never infer that the source lacks the data" in batch["report_guidance"]
+        return _answer("## Findings\n\nDecision after review.")
+
+    _provider(monkeypatch, script)
+    view = _await_finish(sandbox, lead.start_desk_run(book, as_of=None, budget=lead.RunBudget(actual_token_limit=400_000)))
+    assert seen == [step.instruction for step in book.steps]
+    assert "Decision after review" in view.report_markdown
+
+
+@pytest.mark.parametrize("ready,remaining,offer_tools", [(False, 500, True), (True, 501, True), (True, 500, False)])
+def test_lead_writes_before_unusable_tool_call_only_with_current_reviews(
+    sandbox, monkeypatch, ready, remaining, offer_tools,
+):
+    from src.desk import lead_budget
+
+    monkeypatch.setattr(lead_budget, "estimate_tokens", lambda _: 500)
+    observed = []
+
+    class Client(ScriptedWire):
+        def _reply(self, messages, *, tools=None, **kwargs):
+            observed.append(bool(tools))
+            return _answer("Research complete.")
+
+    account = RunAccounting(lead.RunBudget(), ceiling=100_000)
+    model = DeskModel(
+        ToolPolicy.from_config(lead.get_env_config()), lead.resolve_config(), account, "lead",
+        Allocation(tokens=remaining), 500, lead.NodeStop(Event(), 30), lambda _: None,
+        evidence_label=lambda _: None, input_calibration=_InputCalibration(0),
+        ready_to_write=lambda: ready, provider=Client,
+    )
+    model.stream_chat([{"role": "user", "content": "Research the issue."}],
+                      tools=[{"type": "function", "function": {"name": "delegate"}}])
+    assert observed == [offer_tools]
+    assert not model.used_report_reserve
+    assert account.spent("lead") == (20, 1)
+
+
+def test_optional_notes_surface_the_required_synthesis_only_when_ready(sandbox, monkeypatch):
+    book = _playbook(_step("left", required=False), _step("right", required=False),
+                     _step("decision", after=("left", "right")), _step("extra", required=False, after=("left",)))
+    done = []
+
+    def script(messages, tools):
+        if not messages[0]["content"].startswith("You are the lead"):
+            return _answer("Independent note")
+        if not done:
+            done.append("left")
+            return _call("delegate", steps=["left"])
+        payload = json.loads(_tool_message(messages).splitlines()[-1])
+        if len(done) == 1:
+            assert "next_batch" not in payload
+            done.append("right")
+            return _call("delegate", steps=["right"])
+        if len(done) == 2:
+            assert payload["next_batch"] == ["decision"]
+            done.extend(payload["next_batch"])
+            return _call("delegate", steps=payload["next_batch"])
+        assert "next_batch" not in payload
+        return _answer("## Findings\n\nDecided.")
+
+    _provider(monkeypatch, script)
+    view = _await_finish(sandbox, lead.start_desk_run(book, as_of=None, budget=lead.RunBudget(actual_token_limit=400_000)))
+    assert "Decided." in view.report_markdown
+    assert done == ["left", "right", "decision"]
+
+
+def test_small_lead_budget_prioritizes_the_authored_join_then_restores_research(sandbox, monkeypatch):
+    book = _playbook(_step("market", required=False), _step("flow", required=False),
+                     _step("decision", after=("market", "flow")))
+    received = []
+
+    def script(messages, tools):
+        if not messages[0]["content"].startswith("You are the lead"):
+            received.append(json.loads(messages[-1]["content"])["assignment"])
+            return _answer("One independent observation.")
+        offers = {tool["function"]["name"] for tool in tools or []}
+        if len(received) < 2:
+            assert offers == {"delegate"}
+            assert "Delegate required step decision" in messages[-1]["content"]
+            return _call("delegate", steps=["market" if not received else "decision"])
+        assert "get_stock_news" in offers
+        return _answer("Decision with one relevant input.")
+
+    _provider(monkeypatch, script)
+    view = _await_finish(sandbox, lead.start_desk_run(book, as_of=None, budget=lead.RunBudget(actual_token_limit=200_000)))
+    assert view.status == "complete"
+    assert received == ["Assignment: market", "Assignment: decision"]
+
+
+@pytest.mark.parametrize("grant", ["none", "explicit", "batch", "batch_without_grant", "later"])
+def test_daily_handoff_requires_grant_even_after_the_analyst_finished(sandbox, monkeypatch, grant):
+    build = lead._build_desk_registry
+
+    def registry(names, *, policy):
+        tools = build(names, policy=policy)
+        tools.register(MarketDataTool(roots=policy.file_roots))
+        return tools
+
+    monkeypatch.setattr(lead, "_build_desk_registry", registry)
+
+    def replay(arguments):
+        symbol, = arguments["codes"]
+        return json.dumps({
+            symbol: [{"trade_date": day, "available_at": f"{day}T20:00:00+00:00", "close": price}
+                     for day, price in [("2026-10-05", 100), ("2026-10-06", 105)]],
+            "_provenance": {symbol: {"source": "sina", "quote_currency": "USD", "adjustment": "raw"}},
+        })
+
+    book = replace(_playbook(_step("market"), _step("review", after=("market",))),
+                   identity_request="Review AAPL.US.", goal="Review AAPL.US.")
+    seen = {}
+
+    def script(messages, tools):
+        result = _tool_message(messages)
+        if messages[0]["content"].startswith("You are the lead"):
+            if result is None:
+                if grant.startswith("batch"):
+                    return _call("delegate", steps=["market", "review"], share_daily_closes=grant == "batch")
+                return _call("delegate", steps=["market"])
+            if "review" not in seen:
+                return _call("delegate", steps=["review"], shared_evidence=["E1"] if grant == "explicit" else [],
+                             share_daily_closes=grant == "later")
+            return _answer("Review complete.")
+        payload = json.loads(next(m["content"] for m in messages if m["role"] == "user"))
+        step = payload["assignment"].split(": ")[-1]
+        seen[step] = payload.get("shared_daily_closes")
+        if step == "review" and grant == "batch":
+            assert not payload["shared_evidence"]
+            if not result:
+                return _call("read_evidence", ids=["E1"])
+            assert "unavailable to this agent" in result
+        if step == "market" and not result:
+            return _call("get_market_data", codes=["AAPL.US"], start_date="2026-10-05",
+                         end_date="2026-10-06", interval="1D")
+        if step == "market":
+            assert result.startswith("[E1]"), result
+        return _answer("Analysis complete.")
+
+    _provider(monkeypatch, script)
+    frozen = lead.FrozenReplay(_at(_AS_OF), {"get_market_data": replay}, frozenset({("sina", "1D")}))
+    run_id = lead.start_desk_run(book, as_of=_AS_OF, budget=lead.RunBudget(), frozen=frozen)
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "complete", view.error
+    assert seen["market"] is None
+    if grant in {"explicit", "batch"}:
+        assert "AAPL.US" in seen["review"] and "+5.0000%" in seen["review"]
+    else:
+        assert seen["review"] is None
+
+
+@pytest.mark.parametrize("second_complete", [True, False])
+def test_incomplete_blind_opening_recommends_one_fresh_group_before_review(sandbox, monkeypatch, second_complete):
+    calls = []
+    counts = {"up": 0, "down": 0}
+    group = {"steps": ["up", "down"], "blind": True, "shared_evidence": []}
+
+    def script(messages, tools):
+        if messages[0]["content"].startswith("You are the lead"):
+            result = _tool_message(messages)
+            calls.append(json.loads(result.splitlines()[-1]) if result else {})
+            if len(calls) == 1:
+                return _call("delegate", **group)
+            if len(calls) == 2:
+                assert "retry_opening" in messages[-1]["content"]
+                assert {t["function"]["name"] for t in tools} == {"delegate"}
+                return replace(_call("delegate"), tool_calls=[
+                    ToolCallRequest("new-opening", "delegate", calls[-1]["retry_opening"]),
+                ])
+            if len(calls) == 3 and second_complete:
+                return _call("delegate", steps=["review"])
+            return _answer("Report ready.")
+        payload = json.loads(next(m["content"] for m in messages if m["role"] == "user"))
+        step = payload["assignment"].split(": ")[-1]
+        if step in counts:
+            counts[step] += 1
+            assert not payload["shared_evidence"] and "earlier_steps" not in payload
+            if step == "up" and (counts[step] == 1 or not second_complete):
+                return replace(_answer("Truncated"), finish_reason="length")
+        return _answer("Research complete.")
+
+    _provider(monkeypatch, script)
+    book = _playbook(_step("up", blind="open"), _step("down", blind="open"), _step("review", after=("up", "down")))
+    view = _await_finish(sandbox, lead.start_desk_run(book, as_of=None, budget=lead.RunBudget()))
+    assert calls[1]["retry_opening"] == group and "next_batch" not in calls[1]
+    assert counts == {"up": 2, "down": 2}
+    assert "retry_opening" not in calls[2]
+    if second_complete:
+        assert calls[2]["next_batch"] == ["review"] and view.status == "complete"
+    else:
+        assert "next_batch" not in calls[2] and view.status == "partial"
+
+@pytest.mark.parametrize("pool", [83_817, 80_000, 79_999])
+def test_required_batch_can_use_slack_only_if_all_remaining_seats_fit(pool):
+    profile = replace(DEFAULT_BUDGET_PROFILE, report_reserve=Allocation(tokens=51_647))
+    account = RunAccounting(lead.RunBudget(profile), ceiling=pool + 51_647 + 2 * 29_027,
+                            lead_tokens=29_027, coordination_tokens=29_027)
+    options = dict(remaining=4, factor=0.95, minimum=20_000)
+    assert not account.reserve_steps(("optional",), **options)
+    assert account.phase() == "research"
+    shares = account.reserve_steps(("prices", "analysis"), report_on_shortfall=True, **options)
+    if pool < 80_000:
+        assert not shares and account.phase() == "report"
+        return
+    assert shares == {"prices": 20_000, "analysis": 20_000}
+    second = 20_813 if pool == 83_817 else 20_000
+    assert account.reserve_steps(("review", "chair"), remaining=2, factor=0.95,
+                                 minimum=20_000, report_on_shortfall=True) == {"review": second, "chair": second}
+    assert account._available_research() >= 2 * 29_027
+    assert account._quote_output(report=True, input_tokens=1, output_tokens=60_000) == 51_646
+
+
+def test_collector_rebalances_only_surplus_within_batch():
+    profile = replace(DEFAULT_BUDGET_PROFILE, report_reserve=Allocation(tokens=50))
+    account = RunAccounting(lead.RunBudget(profile), ceiling=400, lead_tokens=25, coordination_tokens=25)
+    shares = account.reserve_steps(("fetch", "review"), remaining=3, factor=1, minimum=80,
+                                   collectors=("fetch",), acquisition_fraction=0.5)
+    assert shares == {"fetch": 110, "review": 90}
+    assert account.reserve_steps(("future",), remaining=1, factor=1, minimum=80) == {"future": 100}
+    assert not account.reserve_steps(("excess",), remaining=1, factor=1, minimum=1)
+
+
+def test_user_graph_batches_before_and_after_a_sealed_group(sandbox, monkeypatch):
+    book = replace(_playbook(
+        _step("source"), _step("bull", blind="panel", after=("source",)),
+        _step("bear", blind="panel", after=("source",)),
+        _step("review", after=("bull", "bear")), _step("chair", after=("review",)),
+    ), definition_id="user/review")
+    batches = [(["source"], False), (["bull", "bear"], True), (["review", "chair"], False)]
+
+    def script(messages, tools):
+        if not messages[0]["content"].startswith("You are the lead"):
+            return _answer("Research complete.")
+        if not batches:
+            return _answer("Decision complete.")
+        steps, blind = batches.pop(0)
+        assert [tool["function"]["name"] for tool in tools] == ["delegate"]
+        assert ", ".join(steps) in messages[-1]["content"]
+        if blind:
+            assert "blind=true, shared_evidence=[]" in messages[-1]["content"]
+        return _call("delegate", steps=steps, blind=blind, shared_evidence=[])
+
+    _provider(monkeypatch, script)
+    run_id = lead.start_desk_run(book, as_of=None, budget=lead.RunBudget())
+    view = _await_finish(sandbox, run_id)
+    assert view.status == "complete", view.error
+    assert not batches and not view.missing_steps

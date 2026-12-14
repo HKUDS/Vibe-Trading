@@ -71,7 +71,7 @@ modes:
   - 'Must output a quantitative score table.'
   skills: [sector-rotation, fundamental-filter, multi-factor]
 source_refs:
-- agent/src/swarm/presets/equity_research_team.yaml:34-49
-- agent/src/swarm/presets/sector_rotation_team.yaml:70-107
-- agent/src/swarm/presets/equity_research_team.yaml:42-49
-- agent/src/swarm/presets/sector_rotation_team.yaml:63-107
+- agent/tests/fixtures/swarm_presets/equity_research_team.yaml:34-49
+- agent/tests/fixtures/swarm_presets/sector_rotation_team.yaml:70-107
+- agent/tests/fixtures/swarm_presets/equity_research_team.yaml:42-49
+- agent/tests/fixtures/swarm_presets/sector_rotation_team.yaml:63-107

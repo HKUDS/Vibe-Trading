@@ -173,13 +173,13 @@ modes:
   - 'Stagflation risk: favor gold, defensive equities; avoid cyclicals and bonds'
   skills: [commodity-analysis, global-macro, seasonal]
 source_refs:
-- agent/src/swarm/presets/commodity_research_team.yaml:15-31
-- agent/src/swarm/presets/commodity_research_team.yaml:47-64
-- agent/src/swarm/presets/commodity_research_team.yaml:81-99
-- agent/src/swarm/presets/geopolitical_war_room.yaml:65-103
-- agent/src/swarm/presets/macro_rates_fx_desk.yaml:110-132
-- agent/src/swarm/presets/commodity_research_team.yaml:9-31
-- agent/src/swarm/presets/commodity_research_team.yaml:41-64
-- agent/src/swarm/presets/commodity_research_team.yaml:74-99
-- agent/src/swarm/presets/geopolitical_war_room.yaml:58-103
-- agent/src/swarm/presets/macro_rates_fx_desk.yaml:103-132
+- agent/tests/fixtures/swarm_presets/commodity_research_team.yaml:15-31
+- agent/tests/fixtures/swarm_presets/commodity_research_team.yaml:47-64
+- agent/tests/fixtures/swarm_presets/commodity_research_team.yaml:81-99
+- agent/tests/fixtures/swarm_presets/geopolitical_war_room.yaml:65-103
+- agent/tests/fixtures/swarm_presets/macro_rates_fx_desk.yaml:110-132
+- agent/tests/fixtures/swarm_presets/commodity_research_team.yaml:9-31
+- agent/tests/fixtures/swarm_presets/commodity_research_team.yaml:41-64
+- agent/tests/fixtures/swarm_presets/commodity_research_team.yaml:74-99
+- agent/tests/fixtures/swarm_presets/geopolitical_war_room.yaml:58-103
+- agent/tests/fixtures/swarm_presets/macro_rates_fx_desk.yaml:103-132

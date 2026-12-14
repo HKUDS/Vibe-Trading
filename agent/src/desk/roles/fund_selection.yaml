@@ -114,8 +114,8 @@ modes:
   - 'Use the factor_analysis tool for factor-based analysis of fund historical performance.'
   skills: [fund-analysis, fundamental-filter, etf-analysis]
 source_refs:
-- agent/src/swarm/presets/etf_allocation_desk.yaml:16-67
-- agent/src/swarm/presets/fund_selection_panel.yaml:15-32
-- agent/src/swarm/presets/etf_allocation_desk.yaml:22-67
-- agent/src/swarm/presets/etf_allocation_desk.yaml:9-67
-- agent/src/swarm/presets/fund_selection_panel.yaml:9-32
+- agent/tests/fixtures/swarm_presets/etf_allocation_desk.yaml:16-67
+- agent/tests/fixtures/swarm_presets/fund_selection_panel.yaml:15-32
+- agent/tests/fixtures/swarm_presets/etf_allocation_desk.yaml:22-67
+- agent/tests/fixtures/swarm_presets/etf_allocation_desk.yaml:9-67
+- agent/tests/fixtures/swarm_presets/fund_selection_panel.yaml:9-32

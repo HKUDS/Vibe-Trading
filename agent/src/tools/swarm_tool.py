@@ -558,6 +558,7 @@ class SwarmTool(BaseTool):
             cancel_event: Legacy turn cancellation argument; the lead owns its lifecycle.
         """
         self._session_id = session_id
+        self._policy = policy
 
     def origin_session(self) -> str | None:
         """Resolve the active turn or host's session binding.
@@ -591,4 +592,73 @@ class RunDeskTool(SwarmTool):
     """Expose the Desk launcher under its current name."""
 
     name = "run_desk"
-    catalog_summary = "Start background committee or multi-agent Desk research; returns a run ID and link."
+    catalog_summary = "Choose personas, compose an editable Desk workflow or launch background team research."
+    description = (
+        "Use roles to list personas, modes and lenses. Compose saves a new editable workflow without running it. "
+        "Provide a proposal to choose the team yourself or omit it for automatic planning. "
+        "Run its preset_name to start research. Return the editor_url and use desk_runs for results."
+    )
+    parameters = {
+        **SwarmTool.parameters,
+        "properties": {
+            **SwarmTool.parameters["properties"],
+            "action": {"type": "string", "enum": ["roles", "compose", "run"], "description": "Defaults to run."},
+            "proposal": {
+                "type": "object",
+                "description": (
+                    "For compose only. Supply title, seats, sections (heading strings), optional decision heading. "
+                    "deliver_by names the author. synthesis_only skips that terminal seat's research. "
+                    "supplied_only uses task facts without external tools. adaptive enables invitations, peer "
+                    "consultation and rewiring (default true). locked contains protected seat IDs. "
+                    "Each seat has unique id, role (catalog key), optional mode, after (earlier seat IDs, "
+                    "omit for parallel), required (boolean), lenses (names), opponent (parallel role ID), "
+                    "rounds (1 blind or 2 rebuttal for a pair or bull_bear_debate), "
+                    "execution (model_name, max_iterations, timeout_seconds, max_retries) and "
+                    "handoffs (list of source seat in after, path, copy_to, execution boolean for receipt)."
+                ),
+            },
+        },
+        "required": [],
+    }
+
+    def execute(self, **kwargs: Any) -> str:
+        """Inspect, compose or run a Desk.
+
+        Args:
+            **kwargs: Action, task, optional proposal or existing definition inputs.
+
+        Returns:
+            JSON catalog, editable workflow receipt, launch acknowledgment or error.
+        """
+        action = kwargs.get("action", "run")
+        if action == "run" and "proposal" not in kwargs:
+            return super().execute(**kwargs)
+        from src.desk.compose import _SELECTION, _catalog, _library, compose_desk
+
+        if action == "roles":
+            return json.dumps({
+                **_catalog(_library()),
+                "instructions": (
+                    "Each key in roles is a role, its list contains modes. Use only listed lens names. "
+                    "Omit rounds except on debates and pairs. Choose your own seats and dependencies. "
+                    + _SELECTION
+                ),
+                "example_seat": {"id": "risk", "role": "portfolio_risk", "mode": "drawdown"},
+            }, ensure_ascii=False)
+        if action != "compose" or any(kwargs.get(key) for key in ("preset_name", "variables", "resume_run_id")):
+            return json.dumps({"status": "error", "error": "Use compose for a new team or run for a saved one."})
+        try:
+            result = compose_desk(kwargs.get("prompt", ""), proposal=kwargs.get("proposal"), policy=self._policy)
+        except OSError:
+            return json.dumps({"status": "error", "error": "Could not save Desk workflow. Check Desk storage."})
+        except ValueError as exc:
+            return json.dumps({"status": "error", "error": redact_text(exc)})
+        document = result.pop("definition")
+        usage = result.pop("usage")
+        if usage is not None:
+            result["token_usage"] = {key.removesuffix("_tokens"): value for key, value in usage.items()}
+        return json.dumps(redact_payload({
+            "status": "saved", "preset_name": document["definition_id"], "revision": document["revision"],
+            "display_name": document["display_name"], "nodes": document["nodes"], "edges": document["edges"],
+            "playbook": document["playbook"], **result,
+        }, sink=RESULT_SINK), ensure_ascii=False)

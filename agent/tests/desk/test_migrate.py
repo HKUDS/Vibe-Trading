@@ -21,9 +21,9 @@ from src.desk.contracts import NodeKind
 from src.desk.definitions import load_definition, load_definition_document, load_role_card
 from src.desk.playbook import compile_playbook
 from src.swarm import presets
-from src.swarm.presets import PRESETS_DIR
-
 from .test_templates import desk_home as desk_home
+
+PRESETS_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "swarm_presets"
 
 
 @pytest.fixture
@@ -111,7 +111,7 @@ def test_all_31_shipped_swarm_presets_compile_to_playbooks(runtime):
             if task.get("prompt_template", "").strip():
                 assert task["prompt_template"] in node.custom_instructions
             original = agents[task["agent_id"]].get("system_prompt", "")
-            if match.score < 0.30 and original.strip():
+            if original.strip():
                 assert original in node.custom_instructions
             if "tools" in task:
                 assert {need.tool_name for need in node.data_requirements if need.tool_name} <= set(task["tools"])
@@ -121,8 +121,8 @@ def test_all_31_shipped_swarm_presets_compile_to_playbooks(runtime):
     research = next(item for item in report.presets if item.source == "research.yaml")
     assert any("'publish'" in item and "'analyze'" in item and '"path": "metrics.json"' in item
                and '"copy_to": "metrics.json"' in item and '"execution": true' in item for item in research.review)
-    assert any("confirm selected file" in item and '"compute.py"' in item for item in research.review)
-    assert any("tools outside the selected card were omitted" in item and "read_url" in item for item in research.review)
+    assert any("preserved selected file" in item and '"compute.py"' in item for item in research.review)
+    assert any("retained task tools beyond the selected card" in item and "read_url" in item for item in research.review)
 
 
 @pytest.mark.parametrize(("content", "finding"), [
@@ -146,7 +146,16 @@ def test_bad_input_is_backed_up_and_reported(runtime, content, finding):
     assert Path(result.backup).parent.name.startswith(".migrated_backup_")
 
 
-def test_unknown_tool_is_reported_and_not_carried_into_definitions(runtime, valuation_preset):
+def test_variable_defaults_survive_conversion(runtime, valuation_preset):
+    valuation_preset["variables"][0] = {"name": "market", "default": "US"}
+    _write(runtime / "swarm" / "presets", "valuation", valuation_preset)
+    result, = migrate.ensure_user_presets_migrated().presets
+    assert result.status == "migrated"
+    market, = (v for v in load_definition("user/valuation").variables if v.name == "market")
+    assert market.default == "US"
+
+
+def test_unknown_tool_is_preserved_for_runtime_policy_and_reported(runtime, valuation_preset):
     source = runtime / "swarm" / "presets"
     assert "get_financial_statements" in valuation_preset["agents"][0]["tools"]
     valuation_preset["agents"][0]["tools"].append("custom_tool_outside_desk")
@@ -159,9 +168,9 @@ def test_unknown_tool_is_reported_and_not_carried_into_definitions(runtime, valu
     assert match.role_id == "builtin/valuation"
     assert match.score > 0.30
     markdown = report.report_path.read_text(encoding="utf-8")
-    assert "tools not declared by any packaged Desk role: custom_tool_outside_desk" in markdown
+    assert "retained explicit tools beyond packaged role cards: custom_tool_outside_desk" in markdown
     definition = load_definition("user/valuation")
-    assert all(need.tool_name != "custom_tool_outside_desk" for node in definition.nodes for need in node.data_requirements)
+    assert all("custom_tool_outside_desk" in node.tool_allowlist for node in definition.nodes if node.role_ref)
     assert any(edge.source == "task-collect" and edge.target == "task-finish" for edge in definition.edges)
     assert {item.name: item.required for item in definition.variables} == {"market": False, "goal": True}
 
@@ -226,11 +235,11 @@ def test_explicit_task_tools_cannot_enable_unmatched_or_implicit_compute_tools(r
     preset = _write(source, "no_compute", valuation_preset)
 
     result, = migrate.ensure_user_presets_migrated().presets
-    assert result.status == "needs review"
+    assert result.status == "migrated"
     assert result.matches[0].role_id == "builtin/valuation"
-    assert any("STOP:" in issue and "quantlib_call" in issue for issue in result.review)
     assert Path(result.backup).read_bytes() == preset.read_bytes()
-    assert not (runtime / "desk" / "definitions" / preset.name).exists()
+    definition = load_definition(result.definition_id)
+    assert all("quantlib_call" not in node.tool_allowlist for node in definition.nodes if node.role_ref)
 
 
 def test_auto_scan_uses_both_paths_once_and_keeps_outputs_in_runtime_root(runtime, tmp_path, monkeypatch, valuation_preset):
@@ -400,7 +409,10 @@ def test_v1_receipt_rewrites_definition_once(runtime, legacy_receipt, source_pre
     definition = load_definition("user/valuation")
     assert definition.revision == legacy.revision + 1
     assert definition.migrated_from == legacy.migrated_from
-    assert definition.nodes[1].custom_instructions == legacy.nodes[1].custom_instructions
+    assert legacy.nodes[1].custom_instructions in definition.nodes[1].custom_instructions
+    original_agent = yaml.safe_load(original)["agents"][0]
+    assert original_agent["system_prompt"] in definition.nodes[1].custom_instructions
+    assert definition.nodes[1].tool_allowlist == tuple(original_agent["tools"])
     assert [node.node_id for node in definition.nodes] == ["collect", "task-collect", "task-finish", "report"]
     assert all("task." not in edge.source and "task." not in edge.target for edge in definition.edges)
     assert {edge.binding.input_port for edge in definition.edges if edge.target == "report" and edge.binding} == {
@@ -410,11 +422,11 @@ def test_v1_receipt_rewrites_definition_once(runtime, legacy_receipt, source_pre
     state_before = state_path.read_bytes()
     upgraded = destination.read_bytes()
     state = json.loads(state_before)
-    assert state["version"] == 2
+    assert state["version"] == 3
     key = f"source:{preset}" if source_present else digest
     assert set(state["presets"]) == {key}
     receipt = state["presets"][key]
-    assert receipt["migration_version"] == 2 and receipt["committed"] is True
+    assert receipt["migration_version"] == 3 and receipt["committed"] is True
     assert receipt["output_hash"] == sha256(upgraded).hexdigest()
     assert receipt["result"]["node_ids"] == [list(pair) for pair in result.node_ids]
 
@@ -816,3 +828,69 @@ def test_original_filename_with_line_break_is_preserved_in_receipt(runtime, valu
     definition = load_definition("user/two-lines")
     assert definition.display_name == source.stem
     assert definition.migrated_from == r"two\nlines.yaml"
+
+
+def test_original_instructions_execution_tools_skills_and_files_are_preserved(runtime, valuation_preset):
+    agent = valuation_preset["agents"][0]
+    agent.update(model_name="alternate-model", max_iterations=7, timeout_seconds=43, max_retries=1,
+                 system_prompt="Keep the original method and challenge every unsupported step.")
+    valuation_preset["tasks"][1]["input_from"] = {"results": {"task": "collect", "files": [
+        {"path": "metrics.json", "copy_to": "metrics.json", "execution": True}, "compute.py"]}}
+    valuation_preset["tasks"][0]["tools"] = []
+    source = _write(runtime / "swarm/presets", "preserve", valuation_preset)
+    result, = migrate.ensure_user_presets_migrated().presets
+    assert result.status == "migrated", result
+    document = load_definition_document(result.definition_id)
+    roles = [node for node in document["nodes"] if node.get("role_ref")]
+    assert all(node["execution"] == {"model_name": "alternate-model", "max_iterations": 7,
+                                      "timeout_seconds": 43, "max_retries": 1} for node in roles)
+    assert all(agent["system_prompt"] in node["custom_instructions"] for node in roles)
+    assert roles[0]["tool_allowlist"] == []
+    assert roles[1]["tool_allowlist"] == agent["tools"]
+    assert roles[1]["skill_allowlist"] == agent["skills"]
+    assert roles[1]["handoffs"] == [
+        {"source": "task-collect", "path": "metrics.json", "copy_to": "metrics.json", "execution": True},
+        {"source": "task-collect", "path": "compute.py", "copy_to": "upstream/task-collect/compute.py", "execution": False},
+    ]
+    book = compile_playbook(document, {"market": "US", "goal": "Review"}, "en")
+    assert book.steps[1].handoffs == tuple(roles[1]["handoffs"])
+    assert book.steps[1].execution.max_iterations == 7
+    assert Path(result.backup).read_bytes() == source.read_bytes()
+
+
+@pytest.mark.parametrize("edited", [False, True])
+def test_v2_receipt_restores_original_settings_once_and_preserves_user_edits(runtime, valuation_preset, edited):
+    valuation_preset["agents"][0].update(model_name="saved-model", max_iterations=9, timeout_seconds=42, max_retries=1)
+    _write(runtime / "swarm/presets", "upgrade", valuation_preset)
+    original, = migrate.ensure_user_presets_migrated().presets
+    destination = runtime / "desk/definitions/upgrade.yaml"
+    document = yaml.safe_load(destination.read_bytes())
+    for node in document["nodes"]:
+        node.pop("execution", None)
+        node.pop("tool_allowlist", None)
+        node.pop("skill_allowlist", None)
+    old = yaml.safe_dump(document).encode()
+    destination.write_bytes(old)
+    state_path = runtime / "desk/migration_state.json"
+    state = json.loads(state_path.read_bytes())
+    receipt, = state["presets"].values()
+    receipt.update(migration_version=2, output_hash=sha256(old).hexdigest())
+    state["version"] = 2
+    state_path.write_text(json.dumps(state))
+    if edited:
+        document["display_name"] = "My own title"
+        destination.write_text(yaml.safe_dump(document))
+    before = destination.read_bytes()
+    restored, = migrate.ensure_user_presets_migrated().presets
+    if edited:
+        assert restored.status == "needs review"
+        assert destination.read_bytes() == before
+    else:
+        assert restored.status == "migrated" and restored.upgraded_from_version == 2
+        assert load_definition(original.definition_id).revision == 2
+        role = next(n for n in load_definition_document(original.definition_id)["nodes"] if n.get("role_ref"))
+        assert role["execution"]["model_name"] == "saved-model"
+        assert role["execution"]["max_iterations"] == 9
+        stable = destination.read_bytes()
+        again, = migrate.ensure_user_presets_migrated().presets
+        assert again.status == "skipped" and destination.read_bytes() == stable

@@ -3,7 +3,7 @@
 `SwarmTool` resolves the team preset from the user prompt and then fills the
 preset's YAML template variables. The helpers here keep those variables tied
 to what the user actually asked for, using the vocabularies declared in each
-preset YAML under ``agent/src/swarm/presets/``.
+preset YAML under ``agent/src/desk/templates/``.
 """
 
 from __future__ import annotations
@@ -508,7 +508,7 @@ def build_variables(preset_name: str, prompt: str) -> dict[str, str]:
     market = _extract_market(prompt)
     risk = _extract_risk_tolerance(prompt)
 
-    # Preset-specific variable sets (see agent/src/swarm/presets/*.yaml).
+    # Preset-specific variable sets (see agent/src/desk/templates/*.yaml).
     builders: dict[str, dict[str, str]] = {
         # Stage requests are supplied separately; copying the whole request into each stage
         # would recreate the overlapping work the preset separates.

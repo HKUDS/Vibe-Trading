@@ -85,9 +85,13 @@ vibe-trading --upload report.pdf
 ```
 
 `--swarm-run` starts a Desk lead from a preset and prints its report when the run ends.
-In chat, `/desk run` returns a run ID immediately. MCP clients can use `run_desk` to start and `desk_runs` to list, inspect, read, or cancel runs.
+In chat, `/desk run` returns a run ID immediately. Use `vibe-trading desk compose "Compare two ETFs"` to save an editable workflow. MCP clients can use `run_desk` with action `roles`, `compose`, or `run` and `desk_runs` to list, inspect, read, or cancel runs.
 
-In classic Desk runs, a layer timeout fails overdue tasks without cancelling the whole run. Later runnable layers can use the work that finished. Workers stop starting new work at their next cancellation check; a call already in progress may still finish.
+Use `/desk retry <id> --resume`, `/swarm retry <id> --resume` or
+`vibe-trading --swarm-retry <id> --swarm-resume` to keep completed Desk steps.
+Omit the resume flag for a fresh run. Agent and MCP clients can call
+`desk_runs` with `action="retry"` or `action="resume"`. The MCP alias
+`retry_run(run_id, resume=True)` uses the same checkpoint checks.
 
 ```bash
 vibe-trading alpha list --zoo gtja191 --limit 10
@@ -309,8 +313,10 @@ vibe-trading serve --port 8899
 | `GET` | `/sessions/{id}/events` | SSE event stream |
 | `POST` | `/upload` | Upload a document, data file, or image |
 | `GET` | `/swarm/presets` | List Desk presets |
+| `POST` | `/api/desk/compose` | Save an editable workflow from a prompt and optional team proposal |
 | `POST` | `/api/desk/runs` | Start Desk research from a saved definition and its revision |
 | `POST` | `/swarm/runs` | Start Desk research using the compatibility endpoint |
+| `POST` | `/api/desk/runs/{id}/retry?resume=true` | Resume a compatible incomplete run. Also available at `/swarm/runs/{id}/retry`. Omit the query for a fresh attempt. |
 | `GET` | `/api/desk/runs/{id}/report` | Download a committed Markdown report, including historical Desk runs |
 | `GET` | `/swarm/runs/{id}/events` | Desk SSE stream |
 | `GET` | `/alpha/list` | List alphas (filter by zoo/theme/universe) |

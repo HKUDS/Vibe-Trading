@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from src.desk.contracts import (
-    DebateSeat, DebateSide, DeskDefinition, DeskNode, NodeKind, RoleCard, RoleMode, validate_definition,
+    DEFAULT_DEBATE_ROUNDS, ExecutionSettings, DebateSeat, DebateSide, DeskDefinition, DeskNode, NodeKind, RoleCard, RoleMode, validate_definition,
 )
 from src.desk.definitions import (
     _compile_document, _control_predecessors, _control_stages, _effective, _find_mode, load_role_card,
@@ -54,6 +54,10 @@ class PlaybookStep:
         after: Step IDs whose results are expected to inform this step.
         mode: Selected role-card mode, including the seat of a native debate.
         role_binding: Effective role capabilities captured at compile or submission time.
+        requested_by: Seat that initiated this follow-up, or the lead.
+        brief: One model request, with tools disabled, for a focused follow-up.
+        independent: Withhold earlier opinions during a fresh calculation.
+        consulted: Original seat when a follow-up addresses a peer.
     """
 
     step_id: str
@@ -65,6 +69,15 @@ class PlaybookStep:
     after: tuple[str, ...]
     mode: str | None = None
     role_binding: _RoleBinding | None = None
+    execution: ExecutionSettings | None = None
+    tool_allowlist: tuple[str, ...] | None = None
+    skill_allowlist: tuple[str, ...] | None = None
+    handoffs: tuple[dict, ...] = ()
+    evidence_handoffs: tuple[dict, ...] = ()
+    requested_by: str | None = None
+    consulted: str | None = None
+    brief: bool = False
+    independent: bool = False
 
 
 @dataclass(frozen=True)
@@ -81,7 +94,13 @@ class Playbook:
         language: Requested output language.
         decision_sections: Exact report section headings declared as decisions.
         final_report_instruction: Caller-supplied requirements for the final report.
+        research_task: Resolved objective before a caller adds report instructions.
         identity_request: Original user text and explicit inputs trusted to seed the run's identity.
+        adaptive: Allow bounded cooperation and edits to pending dependencies.
+        deliver_by: Seat that authors the report after research, or None for the lead.
+        synthesis_only: Use the terminal author for judgment without a separate research attempt.
+        supplied_only: Limit the team to the task and peer analysis without external tools.
+        locked: Seats whose connections and scope are protected during research.
     """
 
     definition_id: str
@@ -94,6 +113,43 @@ class Playbook:
     decision_sections: tuple[str, ...] = ()
     final_report_instruction: str = ""
     identity_request: str = ""
+    research_task: str = ""
+    lead_execution: ExecutionSettings | None = None
+    lead_handoffs: tuple[dict, ...] = ()
+    lead_evidence_handoffs: tuple[dict, ...] = ()
+    adaptive: bool = False
+    deliver_by: str | None = None
+    locked: tuple[str, ...] = ()
+    synthesis_only: bool = False
+    supplied_only: bool = False
+
+
+def _research_steps(book: Playbook) -> dict[str, PlaybookStep]:
+    """Resolve research obligations before scheduling or allocating any run resources."""
+    steps = {s.step_id: s for s in book.steps}
+    author = book.deliver_by
+    if book.supplied_only and (
+        book.lead_handoffs or book.lead_evidence_handoffs or any(
+            s.handoffs or s.evidence_handoffs or s.tool_allowlist or s.skill_allowlist for s in book.steps
+        )
+    ):
+        raise ValueError("supplied_only cannot run explicit tools or artifact handoffs")
+    if book.synthesis_only:
+        if author not in steps:
+            raise ValueError("synthesis_only requires a named report author")
+        seat = steps[author]
+        if (seat.blind_group or seat.handoffs or seat.evidence_handoffs
+                or any(author in s.after for s in book.steps)
+                or any(h["source"] == author for h in (*book.lead_handoffs, *book.lead_evidence_handoffs))):
+            raise ValueError("synthesis_only needs an individual terminal seat without research handoffs")
+        steps[author] = replace(seat, required=False)
+        for key in seat.after:
+            steps[key] = replace(steps[key], required=True)
+        if not any(s.required for s in steps.values()):
+            raise ValueError("synthesis_only requires a separate research contributor")
+    elif author:
+        steps[author] = replace(steps[author], required=True)
+    return steps
 
 
 def _variables(definition: DeskDefinition, user_vars: dict[str, str]) -> dict[str, str]:
@@ -186,7 +242,11 @@ def compile_playbook(
     else:
         graph, options = _compile_document(definition)
     values = _variables(graph, user_vars)
-    inputs = "\n".join(f"{name}: {value}" for name, value in values.items())
+    # A task-only workflow already supplies the literal goal as the objective.
+    # Do not repeat it in every assignment and again in the lead's input.
+    task_only = graph.definition_id.startswith("user/") and values.keys() == {"goal"} and not (options and options.goal)
+    named_inputs = {} if task_only else values
+    inputs = "\n".join(f"{name}: {value}" for name, value in named_inputs.items())
     context = f"Research inputs:\n{inputs}" if inputs else ""
     title = (graph.display_name or "").strip() or _heading(graph.definition_id.rsplit("/", 1)[-1])
     objective = options.goal if options and options.goal else values.get("goal") or values.get("analysis_request")
@@ -207,6 +267,7 @@ def compile_playbook(
             bindings[edge.target].append(edge.source)
     required = (options.required or {}) if options else {}
     pair_by_role = {node_id: pair for pair in (options.blind_pairs if options else ()) for node_id in pair}
+    pair_rounds = (options.pair_rounds or {}) if options else {}
     interpolate, card_values = _card_variables(values)
     cards: dict[str, RoleCard] = {}
     completed_by: dict[str, tuple[str, ...]] = {}
@@ -244,7 +305,7 @@ def compile_playbook(
         mode = _find_mode(card, mode_name, f"step {step_id}")
         if mode is None and node.kind is NodeKind.DEBATE and side is not None:
             mode = next((mode for mode in card.modes if mode.name == side.value), None)
-        must_do = node.kind in _ROLE_FOR_KIND or role_id in _REQUIRED_ROLES or side is not None
+        must_do = bool(graph.migrated_from) or node.kind in _ROLE_FOR_KIND or role_id in _REQUIRED_ROLES or side is not None
         # Apply both forms in one pass so inserted user text stays literal.
         instructions = interpolate.sub(
             lambda match: (values.get(match[1], match[0]) if match[1] is not None
@@ -258,10 +319,24 @@ def compile_playbook(
                 f"Write the {side.value} rebuttal using the two sealed openings. Address opposing claims and record concessions."
             )
             instructions = f"{assignment}\n\n{instructions}"
+        evidence_handoffs = []
+        for handoff in node.evidence_handoffs:
+            origins = completed_by.get(handoff["source"], ())
+            if blind or len(origins) != 1 or origins[0] not in dependencies:
+                raise ValueError(f"Step {step_id} evidence handoff must name a direct, non-blind upstream step")
+            evidence_handoffs.append({**handoff, "source": origins[0]})
+        handoffs = []
+        for handoff in node.handoffs:
+            origins = completed_by.get(handoff["source"], ())
+            if blind or len(origins) != 1 or origins[0] not in dependencies:
+                raise ValueError(f"Step {step_id} handoff must name a direct, non-blind upstream step")
+            handoffs.append({**handoff, "source": origins[0]})
         return PlaybookStep(
             step_id, role_id, "\n\n".join(part for part in (instructions, context) if part), group,
             group if blind else None, required.get(node_id, must_do), dependencies, mode=mode.name if mode else None,
-            role_binding=_role_binding(card, mode),
+            role_binding=_role_binding(card, mode), execution=node.execution,
+            tool_allowlist=node.tool_allowlist, skill_allowlist=node.skill_allowlist, handoffs=tuple(handoffs),
+            evidence_handoffs=tuple(evidence_handoffs),
         )
 
     for stage_index, stage in enumerate(stages):
@@ -289,25 +364,53 @@ def compile_playbook(
                 continue
             bull, bear = (node_id, node_id) if pair is None else pair
             openings = (reserve(f"{node_id}_bull"), reserve(f"{node_id}_bear")) if native_debate else (bull, bear)
-            rebuttals = tuple(reserve(f"{opening}_rebuttal") for opening in openings)
-            # The first member in stage order identifies the pair throughout both batches.
-            for blind, batch, prerequisites in (
-                (True, openings, dependencies), (False, rebuttals, openings),
-            ):
+            rounds = nodes[node_id].parameters.rounds if native_debate else pair_rounds.get(bull)
+            batches = [(True, openings, dependencies)]
+            if (rounds or DEFAULT_DEBATE_ROUNDS) > 1:
+                rebuttals = tuple(reserve(f"{opening}_rebuttal") for opening in openings)
+                batches.append((False, rebuttals, openings))
+            for blind, batch, prerequisites in batches:
                 debate_group = f"{'blind' if blind else 'rebuttal'}:{node_id}"
                 steps.extend(step(member, step_id, debate_group, prerequisites, side=side, blind=blind)
                              for member, step_id, side in zip((bull, bear), batch, DebateSide, strict=True))
             for member in members:
-                completed_by[member] = rebuttals
+                completed_by[member] = batches[-1][1]
 
     goal = _render(objective, values) if options and options.goal else objective or title
     identity_request = ""
     if user_request is not None:
         trusted_inputs = (redact_payload(user_request), *(values[name] for name in user_vars))
         identity_request = "\n".join(filter(None, trusted_inputs))
-    return Playbook(
-        graph.definition_id, graph.revision, title, "\n\n".join(part for part in (goal, context) if part),
+    task = "\n\n".join(part for part in (goal, context) if part)
+    report = next(node for node in graph.nodes if node.kind is NodeKind.REPORT)
+    lead_evidence_handoffs = []
+    for handoff in report.evidence_handoffs:
+        origins = completed_by.get(handoff["source"], ())
+        if len(origins) != 1 or handoff["source"] not in parents[report.node_id]:
+            raise ValueError("Report evidence handoff must name a direct upstream step")
+        lead_evidence_handoffs.append({**handoff, "source": origins[0]})
+    lead_handoffs = []
+    for handoff in report.handoffs:
+        origins = completed_by.get(handoff["source"], ())
+        if len(origins) != 1 or handoff["source"] not in parents[report.node_id]:
+            raise ValueError("Report handoff must name a direct upstream step")
+        lead_handoffs.append({**handoff, "source": origins[0]})
+    writer = options.deliver_by if options else None
+    # A debate node expands into two seats. A named pair keeps the selected side.
+    if writer and nodes[writer].kind is NodeKind.DEBATE:
+        raise ValueError("Choose an individual seat for delivery, not a two-sided debate")
+    locked = tuple(dict.fromkeys(
+        seat for key in (options.locked if options else ())
+        for seat in ((key,) if nodes[key].kind is not NodeKind.DEBATE else ()) + completed_by[key]
+    ))
+    book = Playbook(
+        graph.definition_id, graph.revision, title, task,
         tuple(steps), tuple(_render(section, values) for section in sections), language,
         tuple(_render(section, values) for section in decisions),
-        identity_request=identity_request,
+        identity_request=identity_request, research_task=task,
+        synthesis_only=bool(options and options.synthesis_only), supplied_only=bool(options and options.supplied_only),
+        adaptive=bool(options and options.adaptive), deliver_by=writer, locked=locked,
+        lead_execution=report.execution, lead_handoffs=tuple(lead_handoffs),
+        lead_evidence_handoffs=tuple(lead_evidence_handoffs),
     )
+    return replace(book, steps=tuple(_research_steps(book).values()))

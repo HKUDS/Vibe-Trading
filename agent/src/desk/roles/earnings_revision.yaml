@@ -41,7 +41,7 @@ modes:
   - 'Expected post-earnings drift based on historical pattern'
   skills: [earnings-revision]
 source_refs:
-- agent/src/swarm/presets/earnings_research_desk.yaml:59-65
-- agent/src/swarm/presets/earnings_research_desk.yaml:67-73
-- agent/src/swarm/presets/earnings_research_desk.yaml:73-83
-- agent/src/swarm/presets/earnings_research_desk.yaml:52-83
+- agent/tests/fixtures/swarm_presets/earnings_research_desk.yaml:59-65
+- agent/tests/fixtures/swarm_presets/earnings_research_desk.yaml:67-73
+- agent/tests/fixtures/swarm_presets/earnings_research_desk.yaml:73-83
+- agent/tests/fixtures/swarm_presets/earnings_research_desk.yaml:52-83

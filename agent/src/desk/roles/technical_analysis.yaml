@@ -222,12 +222,12 @@ modes:
   - {need_id: security.price_history, data_surface: security.price_history, tool_name: get_market_data, port: snapshot}
   - {need_id: security.intraday_history, data_surface: security.intraday_history, tool_name: get_market_data, port: snapshot}
 source_refs:
-- agent/src/swarm/presets/technical_analysis_panel.yaml:16-73
-- agent/src/swarm/presets/technical_analysis_panel.yaml:90-130
-- agent/src/swarm/presets/technical_analysis_panel.yaml:147-175
-- agent/src/swarm/presets/technical_analysis_panel.yaml:185-227
-- agent/src/swarm/presets/technical_analysis_panel.yaml:244-280
-- agent/src/swarm/presets/technical_analysis_panel.yaml:9-73
-- agent/src/swarm/presets/technical_analysis_panel.yaml:83-130
-- agent/src/swarm/presets/technical_analysis_panel.yaml:140-175
-- agent/src/swarm/presets/technical_analysis_panel.yaml:237-280
+- agent/tests/fixtures/swarm_presets/technical_analysis_panel.yaml:16-73
+- agent/tests/fixtures/swarm_presets/technical_analysis_panel.yaml:90-130
+- agent/tests/fixtures/swarm_presets/technical_analysis_panel.yaml:147-175
+- agent/tests/fixtures/swarm_presets/technical_analysis_panel.yaml:185-227
+- agent/tests/fixtures/swarm_presets/technical_analysis_panel.yaml:244-280
+- agent/tests/fixtures/swarm_presets/technical_analysis_panel.yaml:9-73
+- agent/tests/fixtures/swarm_presets/technical_analysis_panel.yaml:83-130
+- agent/tests/fixtures/swarm_presets/technical_analysis_panel.yaml:140-175
+- agent/tests/fixtures/swarm_presets/technical_analysis_panel.yaml:237-280

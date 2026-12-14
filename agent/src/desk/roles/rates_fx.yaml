@@ -111,11 +111,11 @@ modes:
   - 'EM FX risk assessment: which EM currencies are vulnerable to USD strength?'
   skills: [global-macro, yfinance, credit-analysis]
 source_refs:
-- agent/src/swarm/presets/macro_rates_fx_desk.yaml:16-48
-- agent/src/swarm/presets/credit_research_team.yaml:98-131
-- agent/src/swarm/presets/macro_rates_fx_desk.yaml:65-93
-- agent/src/swarm/presets/macro_rates_fx_desk.yaml:36-48
-- agent/src/swarm/presets/macro_rates_fx_desk.yaml:79-93
-- agent/src/swarm/presets/credit_research_team.yaml:91-131
-- agent/src/swarm/presets/macro_rates_fx_desk.yaml:9-48
-- agent/src/swarm/presets/macro_rates_fx_desk.yaml:58-93
+- agent/tests/fixtures/swarm_presets/macro_rates_fx_desk.yaml:16-48
+- agent/tests/fixtures/swarm_presets/credit_research_team.yaml:98-131
+- agent/tests/fixtures/swarm_presets/macro_rates_fx_desk.yaml:65-93
+- agent/tests/fixtures/swarm_presets/macro_rates_fx_desk.yaml:36-48
+- agent/tests/fixtures/swarm_presets/macro_rates_fx_desk.yaml:79-93
+- agent/tests/fixtures/swarm_presets/credit_research_team.yaml:91-131
+- agent/tests/fixtures/swarm_presets/macro_rates_fx_desk.yaml:9-48
+- agent/tests/fixtures/swarm_presets/macro_rates_fx_desk.yaml:58-93

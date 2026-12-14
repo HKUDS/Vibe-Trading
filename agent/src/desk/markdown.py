@@ -8,10 +8,12 @@ import re
 from collections.abc import Iterator, Mapping, Sequence
 from bisect import bisect_right
 from dataclasses import dataclass, replace
+from datetime import date
 from decimal import Decimal, DecimalException
 
 from src.product.identity.normalize import _CANONICAL_SYMBOL_RE
 
+from .close_evidence import close_pairs, close_register, declared_close, linked_close
 from .compute import _RATE_METRICS, _backtest_figures
 from .contracts import EvidenceKind, EvidenceRecord
 from .figures import (
@@ -519,7 +521,7 @@ def _derivation(text, claim, operands):
 
 def _paragraph(
     markdown: str, evidence: Mapping[str, EvidenceRecord], *,
-    backtest, presented, price_ranges, decision: bool = False,
+    backtest, presented, price_ranges, pairs=None, register=None, decision: bool = False,
 ) -> MarkdownParagraph:
     markdown = _expand_fields(markdown)
     inline = tuple(_FIELD.finditer(markdown))
@@ -549,6 +551,7 @@ def _paragraph(
     links_by_ref = {}
     figure_links = []
     units_with_figures = set()
+    verified_ids = {}
     scopes = []
     for local_refs in refs_by_unit:
         cited_ids = []
@@ -600,10 +603,37 @@ def _paragraph(
                 missing.add(marker[1])
         is_backtest = figure.start in backtest
         sourced = bool(refs_by_unit[unit_index]) or marker is not None
+        proof = None if is_backtest else linked_close(markdown, figure, register)
+        if proof is not None:
+            # A named claim cannot fall through to an unrelated value from a
+            # citation elsewhere in the sentence, or become a proposal.
+            units_with_figures.add(unit_index)
+            if not proof or marker is not None or figure.start in declared:
+                figures.append(FigureCheck(markdown[figure.start:figure.end], start=figure.start))
+                continue
+        elif not is_backtest and not inline and figure.start not in declared:
+            proof = declared_close(markdown, figure, pairs)
+        if proof:
+            for reference in proof:
+                verified_ids[reference.split(":", 1)[0]] = None
+            record_figure(figure, unit_index, proof)
+            observed = len(proof) == 1
+            figures.append(FigureCheck(
+                markdown[figure.start:figure.end], proof[0] if observed else None, False,
+                "verified" if observed else "derived-verified", () if observed else proof, figure.start,
+            ))
+            continue
         if not (is_backtest or decision or marker or figure.start in declared
                 or _measurement(masked, figure, price_ranges, candidates)):
             continue
         units_with_figures.add(unit_index)
+        if register and not marker and not is_backtest:
+            # A registered price needs its own field marker or metric link.
+            # A nearby price may refer to a different asset or session.
+            candidates = {
+                key: record for key, record in candidates.items()
+                if record.source != "get_market_data"
+            }
         try:
             matches = _bindings(
                 unit_masked, local_figure, candidates, field_ref, metric=backtest.get(figure.start),
@@ -677,7 +707,6 @@ def _paragraph(
         elif proposed:
             figures[index] = replace(figures[index], role="proposed")
 
-    verified_ids = {}
     position = 0
     parts = []
     link_spans = []
@@ -746,10 +775,24 @@ def _paragraph(
     )
 
 
+def _close_pairs(evidence, presented, market_intervals, *, window=None):
+    return close_pairs({
+        key: (interval, evidence[key].value) for key, interval in (market_intervals or {}).items()
+        if key in evidence and evidence[key].source == "get_market_data"
+        and evidence[key].kind is EvidenceKind.OBSERVATION and _eligible(evidence[key])
+        and isinstance(evidence[key].value, Mapping)
+    }, presented or {}, window=window, cutoffs={
+        key: min(record.retrieved_at, record.available_at or record.retrieved_at)
+        for key, record in evidence.items() if key in (market_intervals or {})
+    })
+
+
 def verify_markdown(
     text: str, evidence: Mapping[str, EvidenceRecord], *,
     presented: Mapping[str, set[tuple]] | None = None,
     decision_sections: Sequence[str] = (),
+    market_intervals: Mapping[str, str] | None = None,
+    window: tuple[date, date] | None = None,
 ) -> MarkdownOutput:
     """Verify the figures in a final report without changing its section order.
 
@@ -759,12 +802,15 @@ def verify_markdown(
         presented: Field paths present in the final context of the run’s agents. An empty path denotes
             the entire evidence value. Defaults to treating inputs as delivered.
         decision_sections: Exact headings declared as decisions by the playbook.
+        window: Explicit session pair from the research request.
+        market_intervals: Original market tool intervals keyed by captured observation ID.
 
     Returns:
         Checked paragraphs with their figure roles.
     """
     if presented is not None:
         evidence = {key: record for key, record in evidence.items() if presented.get(key)}
+    pairs = _close_pairs(evidence, presented, market_intervals, window=window)
     price_ranges = _price_ranges(evidence)
     paragraphs = []
     has_gaps = False
@@ -772,14 +818,17 @@ def verify_markdown(
         key for record in evidence.values() if record.source == "backtest" and _eligible(record)
         and isinstance(record.value, Mapping) for key in record.value
     )
-    for block, backtest, decision, in_gaps in _report_layout(tuple(_blocks(text)), decision_sections, receipt_keys):
+    blocks = tuple(_blocks(text))
+    register = close_register(blocks, pairs)
+    for block, backtest, decision, in_gaps in _report_layout(blocks, decision_sections, receipt_keys):
         if in_gaps:
             has_gaps |= any(
                 line.strip(" -*.。").casefold() not in _NO_GAPS
                 for line in block.splitlines() if line.strip()
             )
         paragraphs.append(_paragraph(
-            block, evidence, backtest=backtest, presented=presented, price_ranges=price_ranges, decision=decision,
+            block, evidence, backtest=backtest, presented=presented, price_ranges=price_ranges,
+            pairs=pairs, register=register, decision=decision,
         ))
     return MarkdownOutput(tuple(paragraphs), has_gaps)
 

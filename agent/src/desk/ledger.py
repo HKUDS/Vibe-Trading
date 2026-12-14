@@ -188,6 +188,8 @@ class FileEvidenceLedger:
         if not isinstance(as_of, datetime) or as_of.utcoffset() is None:
             raise ValueError("as_of must be a timezone-aware datetime")
         self._path = run_dir / "ledger.json"
+        excluded = run_dir / "excluded.json"
+        self.excluded = frozenset(json.loads(excluded.read_text(encoding="utf-8"))) if excluded.is_file() else frozenset()
         self._as_of = as_of.astimezone(timezone.utc)
         self._node_grants = node_grants
         self._refetch_controller = refetch_controller
@@ -465,7 +467,7 @@ class FileEvidenceLedger:
         projected: dict[str, EvidenceRecord] = {}
 
         def can_read(evidence_id: str) -> bool:
-            if evidence_id not in snapshot.evidence_ids:
+            if evidence_id not in snapshot.evidence_ids or evidence_id in self.excluded:
                 return False
             if evidence_id in visible:
                 return visible[evidence_id]

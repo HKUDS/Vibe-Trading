@@ -238,3 +238,15 @@ def test_broken_server_command_does_not_block_local_tools(tmp_path: Path) -> Non
     assert any("bad-server" in w for w in warnings), (
         f"Expected a warning mentioning 'bad-server', got: {warnings}"
     )
+
+
+def test_desk_uses_only_operator_approved_read_only_tools(tmp_path: Path, monkeypatch) -> None:
+    """Migrated roles keep explicit read tools and reject unclassified tools."""
+    from src.config.loader import load_agent_config
+    from src.desk.lead import _build_desk_registry
+
+    cfg = _make_agent_json(tmp_path, "fake", enabledTools=["echo", "add"], readonlyTools=["echo"])
+    monkeypatch.setattr("src.config.load_swarm_agent_config", lambda: load_agent_config(config_path=cfg))
+    registry = _build_desk_registry({"mcp_fake_echo", "mcp_fake_add"}, policy=ToolPolicy.from_config(get_env_config()))
+    assert registry.tool_names == ["mcp_fake_echo"]
+    assert "desk" in registry.get("mcp_fake_echo").execute(message="desk")

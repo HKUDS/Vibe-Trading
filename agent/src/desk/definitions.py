@@ -7,17 +7,18 @@ import re
 import stat
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from errno import ELOOP, ENOTDIR
 from graphlib import TopologicalSorter
 from pathlib import Path, PureWindowsPath
-from typing import TypeVar
+from typing import Any, TypeVar
 from uuid import uuid4
 
 import yaml
 
 from src.config.paths import get_runtime_root
 from src.desk.contracts import (
+    DEFAULT_DEBATE_ROUNDS,
     Allocation,
     DataRequirement,
     DeskDefinition,
@@ -28,7 +29,7 @@ from src.desk.contracts import (
     RoleRef,
     validate_definition,
 )
-from src.projects.files import write_atomic
+from src.projects.files import locked, write_atomic
 
 _PACKAGE_DIR = Path(__file__).resolve().parent
 _T = TypeVar("_T")
@@ -450,9 +451,15 @@ def _collect_requirements(requirements: Iterable[DataRequirement]) -> tuple[Data
 
 @dataclass(frozen=True)
 class _PlaybookOptions:
+    adaptive: bool = False
+    deliver_by: str | None = None
+    synthesis_only: bool = False
+    supplied_only: bool = False
+    locked: tuple[str, ...] = ()
     stages: tuple[tuple[str, ...], ...] | None = None
     required: Mapping[str, bool] | None = None
     blind_pairs: tuple[tuple[str, str], ...] = ()
+    pair_rounds: Mapping[str, int] | None = None
     report_sections: tuple[str, ...] | None = None
     goal: str | None = None
     decision_sections: tuple[str, ...] = ()
@@ -484,7 +491,7 @@ def _control_stages(definition: DeskDefinition) -> tuple[tuple[str, ...], ...]:
 
 def _playbook_options(value: object, definition: DeskDefinition) -> _PlaybookOptions:
     raw = _mapping(value, "playbook")
-    if raw.keys() - {"stages", "required", "blind_pairs", "report_sections", "goal"}:
+    if raw.keys() - {"stages", "required", "blind_pairs", "pair_rounds", "report_sections", "goal", "adaptive", "deliver_by", "locked", "synthesis_only", "supplied_only"}:
         raise ValueError("playbook: unknown fields")
     roles = {
         node.node_id: node for node in definition.nodes if node.kind not in (NodeKind.COLLECT, NodeKind.REPORT)
@@ -519,6 +526,11 @@ def _playbook_options(value: object, definition: DeskDefinition) -> _PlaybookOpt
                 raise ValueError(f"{field}: both roles must be in the same stage")
             pairs.append((bull, bear))
             paired.update(ids)
+    pair_rounds = _mapping(raw.get("pair_rounds", {}), "playbook.pair_rounds")
+    if pair_rounds.keys() - {bull for bull, _ in pairs} or any(
+        type(n) is not int or not 1 <= n <= DEFAULT_DEBATE_ROUNDS for n in pair_rounds.values()
+    ):
+        raise ValueError("playbook.pair_rounds: specify one or two rounds keyed by the first seat of a blind pair")
     sections = None
     decisions = []
     if "report_sections" in raw:
@@ -537,7 +549,37 @@ def _playbook_options(value: object, definition: DeskDefinition) -> _PlaybookOpt
             raise ValueError("playbook.report_sections: decision headings must be unique")
         sections = tuple(headings)
     goal = _nonempty_text(raw["goal"], "playbook.goal") if "goal" in raw else None
-    return _PlaybookOptions(stages, required, tuple(pairs), sections, goal, tuple(decisions))
+    adaptive = raw.get("adaptive", False)
+    deliver_by = raw.get("deliver_by")
+    locked = _many(raw.get("locked", []), "playbook.locked", _nonempty_text)
+    if type(adaptive) is not bool or len(set(locked)) != len(locked) or not set(locked) <= roles.keys():
+        raise ValueError("Use a boolean adaptive flag and unique existing locked seats")
+    if deliver_by is not None and (not isinstance(deliver_by, str) or deliver_by not in roles):
+        raise ValueError("deliver_by must identify a role in the workflow")
+    synthesis_only = raw.get("synthesis_only", False)
+    supplied_only = raw.get("supplied_only", False)
+    if type(synthesis_only) is not bool or type(supplied_only) is not bool:
+        raise ValueError("synthesis_only and supplied_only must be booleans")
+    if supplied_only and any(n.handoffs or n.evidence_handoffs or n.tool_allowlist or n.skill_allowlist
+                             for n in definition.nodes):
+        raise ValueError("supplied_only cannot run explicit tools or artifact handoffs")
+    if synthesis_only:
+        if not deliver_by or len(roles) < 2:
+            raise ValueError("synthesis_only requires a named author and a separate research contributor")
+        author = roles[deliver_by]
+        downstream = any(e.source == deliver_by and e.target in roles for e in definition.edges)
+        if (author.kind is NodeKind.DEBATE or any(deliver_by in pair for pair in pairs)
+                or (stages and deliver_by not in stages[-1]) or downstream
+                or author.handoffs or author.evidence_handoffs
+                or any(h["source"] == deliver_by for node in definition.nodes
+                       for h in (*node.handoffs, *node.evidence_handoffs))):
+            raise ValueError("synthesis_only needs an individual terminal seat without research handoffs")
+    return _PlaybookOptions(
+        synthesis_only=synthesis_only, supplied_only=supplied_only,
+        adaptive=adaptive, deliver_by=deliver_by, locked=locked,
+        stages=stages, required=required, blind_pairs=tuple(pairs), pair_rounds=pair_rounds,
+        report_sections=sections, goal=goal, decision_sections=tuple(decisions),
+    )
 
 
 def compile_definition(
@@ -644,3 +686,44 @@ def load_definition(definition_id: str) -> DeskDefinition:
         raise
     except (OSError, ValueError, OverflowError, RecursionError) as exc:
         raise InvalidDeskDefinition(f"{path or definition_id}: {exc}") from exc
+
+
+@contextmanager
+def _locked_directory(lock: Path):
+    _check_regular(lock)
+    with _directory_handle(lock.parent, create=True) as directory:
+        if directory is None:
+            with locked(lock):
+                _check_directory(lock.parent)
+                yield None
+        else:
+            import fcntl
+
+            # Concurrent nonexclusive O_CREAT | O_NOFOLLOW can return ENOENT on macOS.
+            flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+            try:
+                fd = os.open(lock.name, flags | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+            except FileExistsError:
+                fd = os.open(lock.name, flags, dir_fd=directory)
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise UnsafeDeskPath("Desk definition lock must be a regular file")
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                yield directory
+            finally:
+                os.close(fd)
+
+
+def _write_document(
+    path: Path, document: dict[str, Any], definition: DeskDefinition, directory: int | None,
+) -> dict[str, Any]:
+    pinned = {
+        **document,
+        "nodes": [
+            {**raw, "role_ref": asdict(node.role_ref)} if node.role_ref is not None else raw
+            for raw, node in zip(document["nodes"], definition.nodes, strict=True)
+        ],
+    }
+    content = yaml.safe_dump(pinned, allow_unicode=True, sort_keys=False)
+    _atomic_text_at(path, content, directory)
+    return pinned

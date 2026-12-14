@@ -5,12 +5,13 @@ import { ApiError } from "@/lib/api";
 import { Desk } from "../Desk";
 import { DeskRun } from "../DeskRun";
 
-const { desk, getSwarmRun, swarmSseUrl } = vi.hoisted(() => ({
-  desk: { catalog: vi.fn(), definition: vi.fn(), runs: vi.fn(), plan: vi.fn(), copy: vi.fn(), launch: vi.fn(), debates: vi.fn() },
+const { desk, getSwarmRun, swarmSseUrl, retrySwarmRun } = vi.hoisted(() => ({
+  desk: { compose: vi.fn(), catalog: vi.fn(), definition: vi.fn(), runs: vi.fn(), plan: vi.fn(), create: vi.fn(), copy: vi.fn(), launch: vi.fn(), debates: vi.fn() },
   getSwarmRun: vi.fn(),
   swarmSseUrl: vi.fn(),
+  retrySwarmRun: vi.fn(),
 }));
-vi.mock("@/lib/api", async (original) => ({ ...await original<typeof import("@/lib/api")>(), api: { desk, getSwarmRun, swarmSseUrl } }));
+vi.mock("@/lib/api", async (original) => ({ ...await original<typeof import("@/lib/api")>(), api: { desk, getSwarmRun, swarmSseUrl, retrySwarmRun } }));
 
 async function loadDeskLocale(language: SupportedLanguageCode) {
   await i18n.changeLanguage(language);
@@ -33,10 +34,25 @@ beforeEach(async () => {
   desk.launch.mockReset().mockResolvedValue({ id: "new-run", status: "pending" });
   desk.debates.mockReset().mockResolvedValue([]);
   getSwarmRun.mockReset();
+  retrySwarmRun.mockReset().mockResolvedValue({ id: "resumed-run", status: "pending" });
   swarmSseUrl.mockReset().mockResolvedValue("/swarm/runs/new-run/events");
 });
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("opens a new workflow directly in the editor without a template", async () => {
+  desk.create.mockResolvedValue({ definition_id: "user/custom" });
+  function Editor() {
+    return <div>{useLocation().search}</div>;
+  }
+  render(<MemoryRouter><Routes><Route path="/" element={<Desk />} /><Route path="/desk/edit" element={<Editor />} /></Routes></MemoryRouter>);
+  fireEvent.click(await screen.findByText("Start from scratch"));
+  fireEvent.change(screen.getByLabelText(/Workflow ID/), { target: { value: "custom" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create workflow" }));
+  expect(await screen.findByText("?id=user%2Fcustom")).toBeVisible();
+  expect(desk.create).toHaveBeenCalledWith("user/custom");
+  expect(desk.copy).not.toHaveBeenCalled();
+});
 
 it("lists actual plans, uses a namespaced copy, and opens saved workflows and past runs", async () => {
   render(<Desk />, { wrapper: MemoryRouter });
@@ -435,4 +451,59 @@ it("stops the done retry timer when the run page is left", async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("saves a team from the question and opens the editor without starting research", async () => {
+  desk.compose.mockResolvedValue({ definition: { definition_id: "user/team-abc" } });
+  function Editor() {
+    return <div>{useLocation().search}</div>;
+  }
+  render(<MemoryRouter><Routes><Route path="/" element={<Desk />} /><Route path="/desk/edit" element={<Editor />} /></Routes></MemoryRouter>);
+  const button = await screen.findByRole("button", { name: "Build my team" });
+  expect(button).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Research question"), { target: { value: "Compare two ETFs" } });
+  fireEvent.click(button);
+  expect(await screen.findByText("?id=user%2Fteam-abc")).toBeVisible();
+  expect(desk.compose).toHaveBeenCalledWith("Compare two ETFs");
+  expect(desk.launch).not.toHaveBeenCalled();
+});
+
+
+it.each([
+  ["failed", undefined], ["cancelled", undefined], ["completed", "partial"],
+])("offers a new run for unfinished Desk status %s / %s", async (status, leadStatus) => {
+  getSwarmRun.mockResolvedValue({
+    ...runFixture, status,
+    ...(leadStatus && { lead: { status: leadStatus, usage: {}, subtasks: [], evidence_ids: [] } }),
+  });
+  function Destination() { return <p>Resumed run page</p>; }
+  render(<MemoryRouter initialEntries={["/desk/runs/new-run"]}><Routes>
+    <Route path="/desk/runs/:runId" element={<DeskRun />} />
+    <Route path="/desk/runs/resumed-run" element={<Destination />} />
+  </Routes></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: "Resume unfinished work" }));
+  expect(retrySwarmRun).toHaveBeenCalledExactlyOnceWith("new-run", true);
+  expect(await screen.findByText("Resumed run page")).toBeVisible();
+});
+
+it("can restart a failed Desk and keeps retry errors visible", async () => {
+  getSwarmRun.mockResolvedValue({ ...runFixture, status: "failed" });
+  retrySwarmRun.mockRejectedValue(new ApiError("Cannot resume", 409));
+  render(<MemoryRouter initialEntries={["/desk/runs/new-run"]}><Routes>
+    <Route path="/desk/runs/:runId" element={<DeskRun />} />
+  </Routes></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: "Run again from scratch" }));
+  expect(retrySwarmRun).toHaveBeenCalledExactlyOnceWith("new-run", false);
+  expect(await screen.findByRole("alert")).toHaveTextContent(i18n.t("desk.errors.conflict"));
+  expect(screen.getByRole("button", { name: "Resume unfinished work" })).toBeEnabled();
+});
+
+
+it("offers only supported recovery actions for history without a compatible checkpoint", async () => {
+  getSwarmRun.mockResolvedValue({ ...runFixture, status: "failed", can_resume: false, can_retry: true });
+  render(<MemoryRouter initialEntries={["/desk/runs/new-run"]}><Routes>
+    <Route path="/desk/runs/:runId" element={<DeskRun />} />
+  </Routes></MemoryRouter>);
+  expect(await screen.findByRole("button", { name: "Run again from scratch" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Resume unfinished work" })).toBeNull();
 });

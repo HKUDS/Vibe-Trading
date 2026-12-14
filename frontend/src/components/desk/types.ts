@@ -66,10 +66,29 @@ export interface DeskStepLabel {
 
 export interface DeskPosition { x: number; y: number }
 
+export interface DeskExecution {
+  model_name?: string;
+  max_iterations?: number;
+  timeout_seconds?: number;
+  max_retries?: number;
+}
+
+export interface DeskHandoff {
+  source: string;
+  path: string;
+  copy_to: string;
+  execution: boolean;
+}
+
 export interface DeskNode {
   node_id: string;
   kind: DeskKind;
   role_ref?: { role_id: string; revision: number } | null;
+  execution?: DeskExecution;
+  handoffs?: DeskHandoff[];
+  evidence_handoffs?: { source: string; kinds: string[] }[];
+  tool_allowlist?: string[];
+  skill_allowlist?: string[];
   mode?: string | null;
   position?: DeskPosition | null;
   inputs?: DeskPort[];
@@ -92,10 +111,16 @@ export interface DeskEdge {
 }
 
 export interface DeskPlaybookOptions {
+  deliver_by?: string;
+  synthesis_only?: boolean;
+  supplied_only?: boolean;
+  adaptive?: boolean;
+  locked?: string[];
   stages?: string[][];
   required?: Record<string, boolean>;
   blind_pairs?: [bull: string, bear: string][];
-  report_sections?: string[];
+  pair_rounds?: Record<string, number>;
+  report_sections?: (string | { title: string; role: "decision" })[];
   goal?: string;
 }
 
@@ -122,6 +147,19 @@ export interface DeskRunSummary {
 }
 
 export interface DeskLeadRun {
+  deliver_by?: string;
+  synthesis_only?: boolean;
+  supplied_only?: boolean;
+  workflow_changes?: {
+    action: "invite" | "consult" | "revise";
+    caller: string;
+    step_id: string;
+    role: string;
+    consulted?: string | null;
+    brief?: boolean;
+    independent?: boolean;
+    after: string[];
+  }[];
   run_id: string;
   title: string;
   status: "pending" | "running" | "complete" | "partial" | "failed";

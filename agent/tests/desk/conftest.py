@@ -1,6 +1,5 @@
 """Shared temporary Desk run storage."""
 
-from types import SimpleNamespace
 
 import pytest
 
@@ -18,5 +17,5 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
     monkeypatch.setattr(api_server, "_API_KEY", "")
     store = SwarmStore(tmp_path / ".vibe-trading" / "swarm" / "runs")
-    monkeypatch.setattr(swarm_routes, "_swarm_runtime", SimpleNamespace(_store=store))
+    monkeypatch.setattr(swarm_routes, "_get_swarm_store", lambda: store)
     return store

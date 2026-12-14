@@ -6,6 +6,7 @@ report_labels:
   unverified: {en: Unverified, zh-cn: 未核实}
   backtest_not_executed: {en: Backtest not executed, zh-cn: 回测未执行}
   gaps: {en: Gaps, zh-cn: 未完成项}
+  no_contribution: {en: No specialist completed a delegated step., zh-cn: 尚无研究员完成受托任务。}
 
 # Market OHLC units where the feed's quote currency is instrument metadata.
 market_price_units:
@@ -33,3 +34,12 @@ model_budgets:
       # FIX-R6 L08 (8ec09799): the report call stopped at 16,000 output tokens,
       # 15,536 of them reasoning. Doubled; the endpoint's own output limit is unverified.
       report: {output_tokens: 32768}
+
+# Independent authoring call, before any research starts.
+composition:
+  output_tokens: 8192
+  total_tokens: 24000
+  timeout_seconds: 90
+  max_roles: 10
+  # Most recent eligible generated plans per runtime. Zero disables reuse.
+  reuse_entries: 64

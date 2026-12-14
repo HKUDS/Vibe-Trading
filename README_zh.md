@@ -64,6 +64,10 @@
   <a href="#-快速开始"><img src="assets/pip-install.svg" height="45" alt="pip install vibe-trading-ai"></a>
 </p>
 
+<p align="center">
+  🎮 <strong>如果你是央行行长，你会怎么调利率？</strong> 在<a href="https://monetary.gameanything.cc/game/index.html?lang=zh-CN">《央行十二月》</a>里控通胀、防衰退。由我们的另一个开源项目 <a href="https://github.com/HKUDS/Game-Anything">Game-Anything</a> 构建。
+</p>
+
 ## 📰 新闻
 - **2026-12-15** 🔄 **双工 Agent 架构与事件驱动投研** — [Web 对话与 `vibe-trading duplex`](guides/cli-and-api.md#keep-chatting-during-a-task) 将前台对话与后台工具执行解耦。会话队列持久化中途指令，Agent 在下一次模型请求和工具调度前检查新增输入。
   - **后台执行与主动唤醒** — 支持异步执行的行情查询、财报检索和回测默认在 5 秒后转入后台。新指令可提前触发切换。任务完成后，系统将结果送回原会话。会话空闲时，多个相近的完成事件可合并为一次摘要，减少模型调用。
@@ -71,14 +75,15 @@
   - **[事件驱动研究](guides/cli-and-api.md#ask-a-question-when-an-event-arrives)** — 订阅规则可根据区间收益率、最大回撤或外部事件触发研究。规则默认要求确认，也可启用自动执行。Agent 根据每轮结果选择下一步分析，受事件去重、冷却时间和调用预算约束。
   - **[自动化调度](guides/cli-and-api.md#scheduled-research)** — 服务在线时，新建模拟账户和影子账户默认每日自动结算，新投资观点在 1、3、6 个月后复盘。可按任务查看宿主状态、上次结果和下次执行时间。旧版定时研究任务迁移后保持暂停。自动研究和摘要可能产生模型费用。
 
+- **2026-12-14** 🧩 **Desk 支持按需组队和独立复核** — 点击「让 Agent 组队」，或在画布上拖拽角色、锁定步骤并保存流程。研究途中，分析师可以临时邀请专家，用一次模型调用独立复算。Desk 按同一门槛核对基础与压力情景，投委会主席可只负责最终判断和成稿。中断后可复用已校验的成果继续研究。 [Desk 预览版指南](guides/research.md#desk-workflows)
 - **2026-12-13** 📊 **模拟交易与影子账户** — 让 Agent 从交割单中提炼个人策略，按策略规则复盘过去的交易，再到不同市场回测。想看策略今后的表现，可以让 Agent 建立模拟账户。想和自己的实际操作对比，可以建立影子账户，更新交割单后查看双方在共同交易日的表现。启用自动结算后，日常结算不消耗模型 Token，只有异常才交给 Agent 诊断。全程不向券商下单。
+
+<details>
+<summary>更早的新闻</summary>
 
 - **2026-12-12** 🔬 **多智能体研究台 Desk 预览** — 用 `/desk run` 发起研究后，可以继续聊天。主 Agent 把任务分给不同角色，汇总报告时列出证据来源和未核实的内容。主 Agent 和有计算权限的子 Agent 可以在隔离环境中回测买入持有和均线交叉策略。所有角色共用一份 Token 预算，系统会为最终报告预留额度。预览版尚未通过发布验收。
 
 - **2026-12-11** 🛠️ **SEC 基本面、期权、归因与 agent 循环修复** — SEC 基本面不再把公司用两种货币申报的数字放在一起算：输入混了货币的财年 Q4、近十二个月合计、增长率或比率会留空，不再硬算（曾有一家公司的营收增长是美元除以欧元得出的 30%）。由 10-K 推算的财年 Q4 在时点历史里保留，直到一年后才申报的直接 Q4 也不会把它抹掉；稀释股数按所要求的季度或年度跨度选取；短区间请求从第一天起就有增长率。期权回测里每条腿按自己标的的下一根 bar 成交，只有其他标的交易的日子不再用过期价格成交，落在这种日子的信号会作为拒单记录并写明原因。Brinson 归因计入基准的开盘 bar，也不再对持仓部分按敞口重复加权（50% 敞口下 10% 的收益曾显示为 5%）。Risk X-Ray 按每个交易时段的 bar 数年化日内数据，首个收盘价为负的基准会被保留，可选的加载器缓存不再把同一天的日内请求和整日请求混为一条。Agent 循环中，同一批里排在写操作之后的读操作会在写完之后再执行，重复 tool-call id 的响应会重新请求，swarm 节点在自己写入后不再复用旧的读取结果，PostToolUse 钩子会把工具返回的错误看作错误，与原始提问相同的追问在重启后不会丢失，长会话的交接摘要不再被压缩掉。另外：内联现金流按声明的货币校验，`BRK.B` 这类带点号的美股股份类别有各自的新闻检索，嵌套目录里的归档回测重新可以列出，超大的工具结果保存在 `read_file` 能找到的位置，BYMA 回测可以在 Research Lab 中重放。[#2542](https://github.com/HKUDS/Vibe-Trading/issues/2542) · [#2532](https://github.com/HKUDS/Vibe-Trading/issues/2532) · [#2547](https://github.com/HKUDS/Vibe-Trading/issues/2547) · [#2549](https://github.com/HKUDS/Vibe-Trading/issues/2549) · [#2529](https://github.com/HKUDS/Vibe-Trading/issues/2529)
-
-<details>
-<summary>更早的新闻</summary>
 
 - **2026-12-10** 🗂️ **研究课题项目化，以及回测与数据修复** — 每个研究课题现在是 `~/.vibe-trading/projects/` 下的一个项目，保存它的想法（假设、策略、因子）、笔记，以及与背后回测、投资论点和目标的关联。假设、策略库、策略发现和研究产物合并进项目，原来的 17 个研究工具合并为 `project` 和 `project_write` 两个；研究 autopilot 工具已移除，策略的配置和信号代码由 Agent 自己编写。网页或 CLI 会话在第一次写入研究内容时加入项目，普通提问和普通回测不会加入。项目有网页页面、REST 接口、`vibe-trading project` 命令和 MCP 工具。已有数据会一次性导入名为「Imported」的项目，旧 id 仍可使用，旧存储保持不动。我们的测试中，Agent 第一步选对操作的比例更高（82–85% 对 77–78%；留出集上 83% 对 63–71%），输入开销持平。修复：外汇持仓（单独回测或在跨市场资金池中）跌到保证金水平时会被强制平仓（新增 `stop_out_level`，默认 0.5），不再跑成负权益；Tushare 日线向前分页到起始日期，不再只返回最近 2000 行；印度券商分钟线请求和相关性时间线按 K 线数而非日历天数计算；加密货币与股票混合的风险 X 光不再丢掉周末行情；中国期货的手续费覆盖值按合约名义价值收取；分钟级回测的平均持仓天数以天为单位；退出倍数法终值按最后一年年末折现；swarm 节点又能解析代码并获取行情。启动时不再访问 OKX 和 Yahoo，Stooq 数据源已移除（共 25 个数据源），安装要求 Python 低于 3.15，记忆召回不再因「on」「no」误匹配。 [#2522](https://github.com/HKUDS/Vibe-Trading/pull/2522) · [#2523](https://github.com/HKUDS/Vibe-Trading/issues/2523) · [#2520](https://github.com/HKUDS/Vibe-Trading/issues/2520) · [#2472](https://github.com/HKUDS/Vibe-Trading/issues/2472)
 
@@ -218,7 +223,7 @@
 | 模拟交易或复盘 | 在 `/paper-trading` 跟踪每日成交与净值，用 CLI 的 `/journal` 和 `/shadow` 复盘。 |
 | 汇总账户或比较配置 | 在 `/portfolio` 查看持仓和调整建议。[券商支持](#券商支持一览) |
 | 分析期权或相关性 | 在 `/options` 查看多腿损益和希腊字母，在 `/correlation` 观察市场状态。 |
-| 组织或定时运行研究 | 运行 [Swarm 团队](guides/research.md#swarm-workflows)，或在 `/scheduled` 安排简报。 |
+| 组织或定时运行研究 | 运行 [Desk 团队](guides/research.md#desk-workflows)，或在 `/scheduled` 安排简报。 |
 | 把研究放进项目 | 打开 `/projects`，查看一个研究问题跨会话积累的想法、带日期的笔记和运行，比较笔记修订，并导出为 JSON 或 Markdown。Web 和 CLI 对话会归入首次保存所写入的项目；也可在 Web 对话中或用 `vibe-trading project attach` 关联或解除关联。[研究项目](guides/research.md#research-projects) |
 
 ## ⚡ 快速示例
@@ -299,7 +304,7 @@ vibe-trading alpha bench --zoo gtja191 --universe csi300 --period 2018-2025 --to
 
 | 功能 | 用法 |
 |---|---|
-| Swarm | 运行多空投委会或量化研究团队，查看成员报告。 |
+| Desk | 运行多空投委会或量化研究团队，查看成员报告。 |
 | 定时简报 | 选择盘前简报、财报跟踪或组合体检，设定时间后发送至已配置的 Slack、Telegram 或邮箱。 |
 | 研究历史 | 搜索旧会话并重新打开运行。把带证据和日期的结论保存到研究项目，投资逻辑变化时对照各次修订。 |
 | 运行记录 | 核对回测的数据源、模型、执行记录和指标依据，重新打开成交与净值曲线验证报告中的数字。 |

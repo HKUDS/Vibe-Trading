@@ -303,6 +303,69 @@ class ComputeJob:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class ExecutionSettings:
+    """Optional model, iteration, deadline and safe transport retry settings.
+
+    Args:
+        model_name: Model on the run's existing provider connection.
+        max_iterations: Maximum agent reasoning iterations.
+        timeout_seconds: Aggregate agent execution deadline in seconds.
+        max_retries: Retries for transport requests confirmed never sent.
+
+    Raises:
+        ValueError: If a setting is empty, nonfinite or outside its domain.
+    """
+
+    model_name: str | None = None
+    max_iterations: int | None = None
+    timeout_seconds: float | None = None
+    max_retries: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.model_name is not None and (
+            not isinstance(self.model_name, str) or not self.model_name.strip()
+            or self.model_name != self.model_name.strip() or not self.model_name.isprintable()
+            or len(self.model_name) > 256
+        ):
+            raise ValueError("execution.model_name must be a non-empty printable model ID")
+        for name in ("max_iterations", "max_retries"):
+            value = getattr(self, name)
+            if value is not None and (type(value) is not int or value < (0 if name == "max_retries" else 1)):
+                raise ValueError(f"execution.{name} must be {'nonnegative' if name == 'max_retries' else 'positive'}")
+        if self.timeout_seconds is not None and (
+            type(self.timeout_seconds) not in (int, float) or not isfinite(self.timeout_seconds)
+            or self.timeout_seconds <= 0
+        ):
+            raise ValueError("execution.timeout_seconds must be finite and positive")
+
+
+def _handoff_specs(value) -> tuple[dict, ...]:
+    if not isinstance(value, (list, tuple)):
+        raise ValueError("handoffs must be a list")
+    specs = []
+    for entry in value:
+        if not isinstance(entry, Mapping) or entry.keys() - {"source", "path", "copy_to", "execution"}:
+            raise ValueError("Invalid handoff fields")
+        entry = dict(entry)
+        if not isinstance(entry.get("source"), str) or not entry["source"].strip():
+            raise ValueError("handoff.source must name an upstream step")
+        for key in ("path", "copy_to"):
+            path = entry.get(key)
+            if key == "path" and path == "*":
+                continue
+            if (not isinstance(path, str) or not path or not path.isprintable()
+                    or path.startswith(("/", "~", "\\")) or "\\" in path or ":" in path
+                    or any(c in path for c in "*?[]")
+                    or any(part in ("", ".", "..") for part in path.split("/"))):
+                raise ValueError(f"handoff.{key} must be a relative file path")
+        if type(entry.get("execution", False)) is not bool:
+            raise ValueError("handoff.execution must be a boolean")
+        entry.setdefault("execution", False)
+        specs.append(entry)
+    return tuple(specs)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class NodeParameters:
     """Debate settings and declared computation jobs."""
 
@@ -383,6 +446,11 @@ class DeskNode:
     position: LayoutPosition | None = None
     custom_instructions: str | None = None
     migration_source: str | None = None
+    execution: ExecutionSettings | None = None
+    tool_allowlist: tuple[str, ...] | None = None
+    skill_allowlist: tuple[str, ...] | None = None
+    handoffs: tuple[dict, ...] = ()
+    evidence_handoffs: tuple[dict, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "kind", NodeKind(self.kind))
@@ -398,6 +466,35 @@ class DeskNode:
             if len(self.custom_instructions) > MAX_CUSTOM_INSTRUCTIONS_LENGTH:
                 raise ValueError(f"custom_instructions must be at most {MAX_CUSTOM_INSTRUCTIONS_LENGTH} characters")
         _check_type(self.migration_source, str, "migration_source", optional=True)
+        _check_type(self.execution, ExecutionSettings, "execution", optional=True)
+        if self.tool_allowlist is not None:
+            if not isinstance(self.tool_allowlist, (list, tuple)) or any(
+                not isinstance(name, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name)
+                for name in self.tool_allowlist
+            ) or len(set(self.tool_allowlist)) != len(self.tool_allowlist):
+                raise ValueError("tool_allowlist must contain distinct tool names")
+            object.__setattr__(self, "tool_allowlist", tuple(self.tool_allowlist))
+        if self.skill_allowlist is not None:
+            if not isinstance(self.skill_allowlist, (list, tuple)) or any(
+                not isinstance(name, str) or not name.strip() or not name.isprintable()
+                for name in self.skill_allowlist
+            ) or len(set(self.skill_allowlist)) != len(self.skill_allowlist):
+                raise ValueError("skill_allowlist must contain distinct skill names")
+            object.__setattr__(self, "skill_allowlist", tuple(self.skill_allowlist))
+        object.__setattr__(self, "handoffs", _handoff_specs(self.handoffs))
+        evidence = []
+        if not isinstance(self.evidence_handoffs, (list, tuple)):
+            raise ValueError("evidence_handoffs must be a list")
+        for entry in self.evidence_handoffs:
+            if (not isinstance(entry, Mapping) or set(entry) != {"source", "kinds"}
+                    or not isinstance(entry["source"], str) or not entry["source"].strip()
+                    or not isinstance(entry["kinds"], (list, tuple)) or not entry["kinds"]
+                    or any(not isinstance(kind, str) or kind not in {"observation", "calculation", "analysis"}
+                           for kind in entry["kinds"])
+                    or len(set(entry["kinds"])) != len(entry["kinds"])):
+                raise ValueError("evidence_handoffs must name a source and distinct valid kinds")
+            evidence.append({"source": entry["source"], "kinds": list(entry["kinds"])})
+        object.__setattr__(self, "evidence_handoffs", tuple(evidence))
         _freeze_tuples(self, lenses=LensRef, inputs=PortSpec, outputs=PortSpec, data_requirements=DataRequirement)
 
 
@@ -1224,6 +1321,7 @@ def _read_node(value: object) -> DeskNode:
         data_requirements=lambda items: _read_many(items, lambda item: _read_struct(DataRequirement, item)),
         budget_override=lambda raw: _read_struct(Allocation, raw),
         position=lambda raw: _read_struct(LayoutPosition, raw),
+        execution=lambda raw: _read_struct(ExecutionSettings, raw),
     )
 
 

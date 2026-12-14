@@ -107,10 +107,10 @@ modes:
   skills: [crypto-derivatives, okx-market, liquidation-heatmap]
   requires_compute: true
 source_refs:
-- agent/src/swarm/presets/crypto_trading_desk.yaml:16-40
-- agent/src/swarm/presets/crypto_research_lab.yaml:130-147
-- agent/src/swarm/presets/crypto_trading_desk.yaml:22-40
-- agent/src/swarm/presets/crypto_research_lab.yaml:145-160
-- agent/src/swarm/presets/crypto_research_lab.yaml:160-183
-- agent/src/swarm/presets/crypto_research_lab.yaml:123-183
-- agent/src/swarm/presets/crypto_trading_desk.yaml:9-40
+- agent/tests/fixtures/swarm_presets/crypto_trading_desk.yaml:16-40
+- agent/tests/fixtures/swarm_presets/crypto_research_lab.yaml:130-147
+- agent/tests/fixtures/swarm_presets/crypto_trading_desk.yaml:22-40
+- agent/tests/fixtures/swarm_presets/crypto_research_lab.yaml:145-160
+- agent/tests/fixtures/swarm_presets/crypto_research_lab.yaml:160-183
+- agent/tests/fixtures/swarm_presets/crypto_research_lab.yaml:123-183
+- agent/tests/fixtures/swarm_presets/crypto_trading_desk.yaml:9-40

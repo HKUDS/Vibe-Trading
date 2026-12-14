@@ -164,11 +164,11 @@ modes:
     Granger causality between legs comes from `src.quantlib.timeseries.granger_test`.
   skills: [market-microstructure, execution-model]
 source_refs:
-- agent/src/swarm/presets/statistical_arbitrage_desk.yaml:80-128
-- agent/src/swarm/presets/pairs_research_lab.yaml:231-278
-- agent/src/swarm/presets/portfolio_review_board.yaml:126-163
-- agent/src/swarm/presets/crypto_trading_desk.yaml:57-81
-- agent/src/swarm/presets/crypto_trading_desk.yaml:50-81
-- agent/src/swarm/presets/pairs_research_lab.yaml:224-278
-- agent/src/swarm/presets/portfolio_review_board.yaml:119-163
-- agent/src/swarm/presets/statistical_arbitrage_desk.yaml:73-128
+- agent/tests/fixtures/swarm_presets/statistical_arbitrage_desk.yaml:80-128
+- agent/tests/fixtures/swarm_presets/pairs_research_lab.yaml:231-278
+- agent/tests/fixtures/swarm_presets/portfolio_review_board.yaml:126-163
+- agent/tests/fixtures/swarm_presets/crypto_trading_desk.yaml:57-81
+- agent/tests/fixtures/swarm_presets/crypto_trading_desk.yaml:50-81
+- agent/tests/fixtures/swarm_presets/pairs_research_lab.yaml:224-278
+- agent/tests/fixtures/swarm_presets/portfolio_review_board.yaml:119-163
+- agent/tests/fixtures/swarm_presets/statistical_arbitrage_desk.yaml:73-128

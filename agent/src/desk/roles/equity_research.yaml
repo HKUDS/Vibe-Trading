@@ -130,13 +130,13 @@ modes:
   - 'Use factor_analysis for factor-based screening.'
   skills: [tushare, fundamental-filter, technical-basic]
 source_refs:
-- agent/src/swarm/presets/equity_research_team.yaml:59-71
-- agent/src/swarm/presets/quant_strategy_desk.yaml:9-23
-- agent/src/swarm/presets/equity_research_team.yaml:66-76
-- agent/src/swarm/presets/global_allocation_committee.yaml:9-25
-- agent/src/swarm/presets/global_allocation_committee.yaml:60-75
-- agent/src/swarm/presets/global_equities_desk.yaml:9-42
-- agent/src/swarm/presets/global_equities_desk.yaml:52-90
-- agent/src/swarm/presets/convertible_bond_team.yaml:62-76
-- agent/src/swarm/presets/convertible_bond_team.yaml:56-76
-- agent/src/swarm/presets/equity_research_team.yaml:59-76
+- agent/tests/fixtures/swarm_presets/equity_research_team.yaml:59-71
+- agent/tests/fixtures/swarm_presets/quant_strategy_desk.yaml:9-23
+- agent/tests/fixtures/swarm_presets/equity_research_team.yaml:66-76
+- agent/tests/fixtures/swarm_presets/global_allocation_committee.yaml:9-25
+- agent/tests/fixtures/swarm_presets/global_allocation_committee.yaml:60-75
+- agent/tests/fixtures/swarm_presets/global_equities_desk.yaml:9-42
+- agent/tests/fixtures/swarm_presets/global_equities_desk.yaml:52-90
+- agent/tests/fixtures/swarm_presets/convertible_bond_team.yaml:62-76
+- agent/tests/fixtures/swarm_presets/convertible_bond_team.yaml:56-76
+- agent/tests/fixtures/swarm_presets/equity_research_team.yaml:59-76

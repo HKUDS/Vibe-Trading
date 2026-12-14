@@ -1,7 +1,6 @@
 """Exercise the batch and blind-grading contracts without provider access."""
 
 import json
-from threading import Lock
 from types import SimpleNamespace
 
 import pytest
@@ -9,13 +8,10 @@ import pytest
 from evals.desk_ab import live, run_arms
 from evals.desk_ab.gate import evaluate
 from evals.desk_ab.judge_pack import JUDGES
-from evals.desk_ab.snapshot import _read, _write
-from src.swarm import runtime
-from src.swarm.node import UsageMeasure, WorkerResult
+from evals.desk_ab.snapshot import _read
 
 from .test_desk_ab import IDENTITY, _blind_scores, _charge, _report, _runner
 from .test_desk_ab import experiment as experiment
-from .test_desk_ab_r5 import _provider
 
 
 def _disclose(cases, arms):
@@ -113,35 +109,6 @@ def test_s_callback_cancels_after_threshold_and_charges_late_receipts(experiment
     assert state["jobs"][f"{cases[0]['id']}/D2"]["status"] == "skipped-budget"
 
 
-def test_classic_scheduler_binds_cancellation_before_any_worker_starts(experiment, monkeypatch):
-    root, cases = experiment
-    case = next(case for case in cases if not case["classic_replay_tools"])
-    monkeypatch.setattr(live, "resolve_config", _provider)
-    monkeypatch.setattr(live, "_prices", lambda *args: ("USD", {"input": "2", "cache_read": "1", "output": "3"}))
-    instance = live.LiveExperiment(root, {"S": 100})
-    submitted = []
-    lock = Lock()
-
-    def worker(*, record_usage, cancel_event, run_dir, task, **kwargs):
-        with lock:
-            if cancel_event.is_set():
-                return WorkerResult(status="cancelled", summary="")
-            row, = _read(root / "state.json")["usage"]
-            assert row["run_id"] == run_dir.name and row["reserved"] == 5
-            submitted.append(task.id)
-            record_usage(UsageMeasure(5, 1, 0, 0, "provider"),
-                         {"input_tokens": 5, "output_tokens": 1, "total_tokens": 6})
-            assert cancel_event.is_set()
-            return WorkerResult(status="cancelled", summary="")
-
-    monkeypatch.setattr(runtime, "run_node", worker)
-    state = run_arms._run(root, [case], {str(case["wave"]): 40}, instance.run_arm, instance.identity, None,
-                          arms=("S",), disclose=_disclose, budget_tokens=5, classic_cutoffs={case["preset"]: 5})
-    assert len(submitted) == 1
-    assert state["jobs"][f"{case['id']}/S"]["outcome"] == "failed"
-    assert run_arms._batch_accounting(state)["actual_overrun_tokens"] == 1
-
-
 @pytest.mark.parametrize("second_fits", [True, False])
 def test_judges_use_remaining_batch_capacity(experiment, monkeypatch, second_fits):
     root, cases = experiment
@@ -227,25 +194,10 @@ def test_both_judges_require_valid_material_errors_and_scores_ignore_the_finding
         assert groups["S"]["material_errors"] == {"major": 0, "minor": 0}
 
 
-def test_classic_budget_requires_measured_history_for_each_preset(experiment, monkeypatch, capsys):
-    root, cases = experiment
-    invocation = ["run_arms", root.name, "--confirmed", "--wave", "1", "--arms", "S", "D2",
-                  "--budget-tokens", "30000000"]
-    monkeypatch.setattr("sys.argv", invocation)
-    monkeypatch.setattr(run_arms, "_confirmed", lambda *args, **kwargs: pytest.fail("Missing history admitted"))
+def test_cli_rejects_retired_classic_arm(experiment, monkeypatch, capsys):
+    root, _ = experiment
+    monkeypatch.setattr("sys.argv", ["run_arms", root.name, "--confirmed", "--wave", "1", "--arms", "S", "D2"])
+    monkeypatch.setattr(run_arms, "_confirmed", lambda *args, **kwargs: pytest.fail("Classic launch admitted"))
     with pytest.raises(SystemExit, match="2"):
         run_arms.main()
-    assert "requires --classic-history" in capsys.readouterr().err
-    history_path = root / "classic-history.json"
-    _write(history_path, {case["preset"]: 7 for case in cases})
-
-    def confirmed(path, cases_arg, limits, wave, reservations, **kwargs):
-        assert path == root
-        assert kwargs["budget_tokens"] == 30_000_000
-        assert kwargs["classic_cutoffs"] == {case["preset"]: 10 for case in cases_arg}
-        return {"mode": "confirmed", "status": "wave_complete"}
-
-    monkeypatch.setattr(run_arms, "_confirmed", confirmed)
-    monkeypatch.setattr("sys.argv", [*invocation, "--classic-history", str(history_path)])
-    run_arms.main()
-    assert json.loads(capsys.readouterr().out)["status"] == "wave_complete"
+    assert "Classic Swarm" in capsys.readouterr().err

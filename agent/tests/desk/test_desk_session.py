@@ -35,7 +35,7 @@ def _tool_call(name, **arguments):
 @pytest.mark.parametrize("wake", [False, True])
 def test_main_chat_replies_while_desk_runs_then_sees_completion_once(tmp_path, monkeypatch, wake):
     import api_server
-    from src.api import state, swarm_routes
+    from src.api import state
     from src.config.accessor import get_env_config
     from src.product.tool_policy import ToolPolicy
     from src.session.events import EventBus
@@ -49,7 +49,6 @@ def test_main_chat_replies_while_desk_runs_then_sees_completion_once(tmp_path, m
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("VIBE_TRADING_HOME", str(home / ".vibe-trading"))
     monkeypatch.setenv("VIBE_TRADING_GOAL_DB_PATH", str(tmp_path / "goals.db"))
-    monkeypatch.setattr(swarm_routes, "_swarm_runtime", None)
     monkeypatch.setattr(lead, "resolve_config", lambda: ProviderConfig(
         "openai", "scripted", "openai_compatible", "", ModelOptions(),
     ))

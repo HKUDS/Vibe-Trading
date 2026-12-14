@@ -191,10 +191,10 @@ modes:
     Use the read_url tool to access the latest sector credit data from China Bond Info, Wind, and policy documents.
   skills: [credit-analysis, sector-rotation, regulatory-knowledge, financial-statement, convertible-bond]
 source_refs:
-- agent/src/swarm/presets/credit_research_team.yaml:16-81
-- agent/src/swarm/presets/credit_research_team.yaml:48-81
-- agent/src/swarm/presets/credit_research_team.yaml:148-184
-- agent/src/swarm/presets/convertible_bond_team.yaml:15-46
-- agent/src/swarm/presets/convertible_bond_team.yaml:9-46
-- agent/src/swarm/presets/credit_research_team.yaml:9-81
-- agent/src/swarm/presets/credit_research_team.yaml:141-184
+- agent/tests/fixtures/swarm_presets/credit_research_team.yaml:16-81
+- agent/tests/fixtures/swarm_presets/credit_research_team.yaml:48-81
+- agent/tests/fixtures/swarm_presets/credit_research_team.yaml:148-184
+- agent/tests/fixtures/swarm_presets/convertible_bond_team.yaml:15-46
+- agent/tests/fixtures/swarm_presets/convertible_bond_team.yaml:9-46
+- agent/tests/fixtures/swarm_presets/credit_research_team.yaml:9-81
+- agent/tests/fixtures/swarm_presets/credit_research_team.yaml:141-184

@@ -4366,7 +4366,8 @@
     "choices": [
      "import",
      "migrate",
-     "list"
+     "list",
+     "compose"
     ],
     "const": "None",
     "default": "None",
@@ -4400,6 +4401,75 @@
    }
   ],
   "help": "Manage Desk definitions"
+ },
+ "/desk/compose": {
+  "arguments": [
+   {
+    "choices": null,
+    "const": "None",
+    "default": "'==SUPPRESS=='",
+    "dest": "help",
+    "help": "show this help message and exit",
+    "kind": "_HelpAction",
+    "metavar": null,
+    "nargs": 0,
+    "option_strings": [
+     "-h",
+     "--help"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "proposal",
+    "help": "JSON file with seats, sections, deliver_by, adaptive and locked options",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--proposal"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "prompt",
+    "help": "Research question and any team preferences",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [],
+    "required": null,
+    "type": null
+   }
+  ],
+  "description": null,
+  "epilog": null,
+  "exclusive": [],
+  "groups": [
+   {
+    "description": null,
+    "dests": [
+     "prompt"
+    ],
+    "title": "positional arguments"
+   },
+   {
+    "description": null,
+    "dests": [
+     "help",
+     "proposal"
+    ],
+    "title": "options"
+   }
+  ],
+  "help": "Build and save an editable Desk team for a task"
  },
  "/desk/import": {
   "arguments": [

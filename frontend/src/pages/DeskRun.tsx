@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Link, useLocation, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { SwarmDashboard } from "@/components/chat/SwarmDashboard";
 import { DeskReport } from "@/components/desk/DeskReport";
@@ -34,6 +34,10 @@ function Run({ id }: { id: string }) {
   const { t, i18n } = useTranslation();
   const { key: locationKey } = useLocation();
   const startOperation = useDeskOperation(id);
+  const navigate = useNavigate();
+  const [retrying, setRetrying] = useState(false);
+  const [capabilities, setCapabilities] = useState({ resume: true, retry: true });
+  const [retryError, setRetryError] = useState<DeskErrorKey>();
   const [status, setStatus] = useState<SwarmRunStatus>();
   const [lead, setLead] = useState<DeskLeadRun>();
   const definitionId = status?.definition_id ?? status?.preset;
@@ -97,6 +101,7 @@ function Run({ id }: { id: string }) {
           setError("desk.notDesk");
           return;
         }
+        setCapabilities({ resume: run.can_resume !== false, retry: run.can_retry !== false });
         const leadRun = run.lead as DeskLeadRun | undefined;
         setLead(leadRun);
         const next = buildSwarmStatusFromRunDetail(run, id);
@@ -150,6 +155,7 @@ function Run({ id }: { id: string }) {
         for (const event of [
           "run_started", "task_started", "task_completed", "task_failed", "task_cancelled",
           "desk.started", "desk.step.started", "desk.step.finished", "desk.subagent.usage", "desk.finished",
+          "desk.workflow.changed", "desk.report.author",
         ]) {
           source.addEventListener(event, progress);
         }
@@ -194,6 +200,20 @@ function Run({ id }: { id: string }) {
     }
   }
 
+  async function retry(resume: boolean) {
+    const isCurrent = startOperation();
+    setRetrying(true);
+    setRetryError(undefined);
+    try {
+      const next = await api.retrySwarmRun(encodedId, resume);
+      if (isCurrent()) void navigate(`/desk/runs/${encodeURIComponent(next.id)}`);
+    } catch (error) {
+      if (isCurrent()) setRetryError(deskErrorKey(error));
+    } finally {
+      if (isCurrent()) setRetrying(false);
+    }
+  }
+
   const stepLabels = new Map(status?.agents.flatMap((agent) => {
     const step = steps && Object.prototype.hasOwnProperty.call(steps, agent.agentId) ? steps[agent.agentId] : undefined;
     const roleName = step ? deskRoleName(step, t, i18n.language) : undefined;
@@ -230,6 +250,15 @@ function Run({ id }: { id: string }) {
         </span>
         {isActive(status) && <button type="button" className={deskButton} onClick={cancel} disabled={cancelling}>{t("desk.cancel")}</button>}
       </div>
+      {!isActive(status) && (["failed", "cancelled"].includes(status.status) || lead?.status === "partial" || status.reportIsPartial) &&
+        <div className="space-y-2">
+          {capabilities.resume && <p className="text-sm text-muted-foreground">{t("desk.resumeHint")}</p>}
+          <div className="flex flex-wrap gap-2">
+            {capabilities.resume && <button type="button" className={deskButton} disabled={retrying} onClick={() => void retry(true)}>{t("desk.resumeRun")}</button>}
+            {capabilities.retry && <button type="button" className={deskButton} disabled={retrying} onClick={() => void retry(false)}>{t("desk.restartRun")}</button>}
+          </div>
+        </div>}
+      {retryError && <p className="text-sm text-destructive" role="alert">{t(retryError)}</p>}
       {cancelError && <p className="text-sm text-destructive" role="alert">{t(cancelError)}</p>}
       {lead ? <>
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-y py-3 text-sm md:grid-cols-4">
@@ -243,6 +272,18 @@ function Run({ id }: { id: string }) {
             <dd className="font-medium tabular-nums"><bdi>{value == null ? "—" : format.format(value)}</bdi></dd>
           </div>)}
         </dl>
+        {lead.deliver_by && <p className="text-sm">{t("desk.author")} · <bdi>{lead.deliver_by}</bdi></p>}
+        {!!lead.workflow_changes?.length && <details className="rounded-lg border p-3 text-sm">
+          <summary className="cursor-pointer font-medium">{t("desk.changes")} ({lead.workflow_changes.length})</summary>
+          <ol className="mt-2 space-y-2 break-words">
+            {lead.workflow_changes.map((change, i) => <li key={i}>
+              <bdi>{change.caller}</bdi> · {t(`desk.${change.action}`)} · <bdi>{change.consulted || change.role}</bdi>
+              <span dir="ltr" className="ms-2 text-muted-foreground">
+                {change.after.length > 0 && change.after.join(", ") + " → "}{change.step_id}
+              </span>
+            </li>)}
+          </ol>
+        </details>}
         {lead.subtasks.length > 0 && <div className="overflow-x-auto rounded-lg border">
           <table className="w-full text-start text-sm">
             <thead className="border-b bg-muted/40 text-muted-foreground">

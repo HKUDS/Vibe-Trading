@@ -216,11 +216,11 @@ modes:
     pulled. Any figure without a named sample window does not go in the report.
   skills: [risk-analysis, volatility, backtest-diagnose, quant-statistics]
 source_refs:
-- agent/src/swarm/presets/investment_committee.yaml:142-217
-- agent/src/swarm/presets/factor_research_committee.yaml:177-211
-- agent/src/swarm/presets/quant_strategy_desk.yaml:88-113
-- agent/src/swarm/presets/statistical_arbitrage_desk.yaml:193-239
-- agent/src/swarm/presets/factor_research_committee.yaml:170-211
-- agent/src/swarm/presets/investment_committee.yaml:135-217
-- agent/src/swarm/presets/quant_strategy_desk.yaml:81-113
-- agent/src/swarm/presets/statistical_arbitrage_desk.yaml:186-239
+- agent/tests/fixtures/swarm_presets/investment_committee.yaml:142-217
+- agent/tests/fixtures/swarm_presets/factor_research_committee.yaml:177-211
+- agent/tests/fixtures/swarm_presets/quant_strategy_desk.yaml:88-113
+- agent/tests/fixtures/swarm_presets/statistical_arbitrage_desk.yaml:193-239
+- agent/tests/fixtures/swarm_presets/factor_research_committee.yaml:170-211
+- agent/tests/fixtures/swarm_presets/investment_committee.yaml:135-217
+- agent/tests/fixtures/swarm_presets/quant_strategy_desk.yaml:81-113
+- agent/tests/fixtures/swarm_presets/statistical_arbitrage_desk.yaml:186-239

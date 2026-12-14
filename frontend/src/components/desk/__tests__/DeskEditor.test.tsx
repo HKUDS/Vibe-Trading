@@ -4,7 +4,7 @@ import { createMemoryRouter, Link, Outlet, RouterProvider } from "react-router";
 import i18n from "@/i18n";
 import { ApiError } from "@/lib/api";
 import { DeskEditor } from "../DeskEditor";
-import { ROLE_DRAG_TYPE, STEP_DRAG_TYPE } from "../DeskCanvas";
+import { REBUTTAL_DRAG_TYPE, ROLE_DRAG_TYPE, STEP_DRAG_TYPE } from "../DeskCanvas";
 import { controlStages } from "../graph";
 import type { DeskDefinition, DeskRoleLibrary } from "../types";
 
@@ -555,4 +555,191 @@ it("ignores a delete completion after leaving the editor", async () => {
   fireEvent.click(screen.getByRole("link", { name: "Other editor" }));
   await act(async () => pending.resolve());
   expect(router.state.location.search).toBe("?id=user%2Fother");
+});
+
+it("adds cross-rebuttal to a new independent debate by dropping it on the card", async () => {
+  renderEditor();
+  fireEvent.click(screen.getByRole("button", { name: "Add Bull–Bear Debate" }));
+  const toggle = screen.getByRole("checkbox", { name: "Cross-rebuttal for Bull–Bear Debate" });
+  expect(toggle).not.toBeChecked();
+  fireEvent.drop(screen.getByRole("button", { name: "Bull–Bear Debate" }), {
+    dataTransfer: { getData: (key: string) => key === REBUTTAL_DRAG_TYPE ? "2" : "" },
+  });
+  expect(toggle).toBeChecked();
+  expect(screen.getByLabelText("Debate rounds")).toHaveValue("2");
+  const save = screen.getByRole("button", { name: "Save workflow" });
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  expect(desk.save.mock.calls[0][0].nodes.find((node: { kind: string }) => node.kind === "debate").parameters.rounds).toBe(2);
+});
+
+it("lets either seat opt a saved pair out of cross-rebuttal", async () => {
+  renderEditor({ ...stagedDefinition, playbook: {
+    stages: [["first", "second"], ["third"]], blind_pairs: [["first", "second"]],
+  } });
+  const first = screen.getByLabelText("Cross-rebuttal for first");
+  expect(first).toBeChecked();
+  fireEvent.click(screen.getByLabelText("Cross-rebuttal for second"));
+  expect(first).not.toBeChecked();
+  const save = screen.getByRole("button", { name: "Save workflow" });
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  expect(desk.save.mock.calls[0][0].playbook.pair_rounds).toEqual({ first: 1 });
+});
+
+it("preserves the decision marker and edits the goal when dragging a generated seat", async () => {
+  renderEditor({
+    ...definition,
+    variables: [{ name: "goal", value_type: "string", default: "First task" }],
+    nodes: [...definition.nodes, ...["one", "two"].map((node_id) => ({
+      node_id, kind: "role" as const, role_ref: { role_id: "builtin/macro_analysis", revision: 1 },
+    }))],
+    edges: ["one", "two"].flatMap((id) => [{ source: "collect", target: id }, { source: id, target: "report" }]),
+    playbook: { report_sections: [{ title: "Vote", role: "decision" }], required: { one: true, two: true } },
+  });
+  fireEvent.change(screen.getByLabelText("Research question"), { target: { value: "Revised task" } });
+  fireEvent.change(screen.getByDisplayValue("Vote"), { target: { value: "Committee vote" } });
+  const connector = screen.getByRole("region", { name: "Stage 1" }).nextElementSibling!;
+  fireEvent.drop(connector, { dataTransfer: { getData: (type: string) => type === STEP_DRAG_TYPE ? "two" : "" } });
+  expect(screen.getByRole("region", { name: "Stage 2" })).toBeVisible();
+  const save = screen.getByRole("button", { name: "Save workflow" });
+  await waitFor(() => expect(save).toBeEnabled());
+  fireEvent.click(save);
+  expect(await screen.findByText("Workflow saved.")).toBeVisible();
+  expect(desk.save).toHaveBeenCalledWith(expect.objectContaining({
+    variables: [{ name: "goal", value_type: "string", default: "Revised task" }],
+    playbook: { report_sections: [{ title: "Committee vote", role: "decision" }], required: { one: true, two: true },
+      stages: [["one"], ["two"]] },
+  }));
+});
+
+
+it("saves execution overrides and upstream files while preserving a migrated tool allowlist", async () => {
+  vi.useFakeTimers();
+  try {
+    renderEditor({ ...definition,
+      nodes: [...definition.nodes,
+        { node_id: "macro", kind: "role", role_ref: { role_id: "builtin/macro_analysis", revision: 1 } },
+        { node_id: "review", kind: "role", role_ref: { role_id: "builtin/macro_analysis", revision: 1 }, tool_allowlist: ["read_file"], evidence_handoffs: [{ source: "macro", kinds: ["calculation"] }] },
+      ],
+      edges: [{ source: "collect", target: "macro" }, { source: "macro", target: "review" }, { source: "review", target: "report" }],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Macro Analyst (review)" }));
+    const properties = within(screen.getByRole("region", { name: "Step properties" }));
+    fireEvent.click(properties.getByText("Execution settings"));
+    fireEvent.change(properties.getByLabelText("Model"), { target: { value: "test-model" } });
+    fireEvent.change(properties.getByLabelText("Maximum iterations"), { target: { value: "15" } });
+    fireEvent.change(properties.getByLabelText("Timeout (seconds)"), { target: { value: "90" } });
+    fireEvent.change(properties.getByLabelText("Retry limit"), { target: { value: "0" } });
+    fireEvent.click(properties.getByText("Files from earlier steps"));
+    fireEvent.click(properties.getByRole("button", { name: "Add file" }));
+    expect(properties.getByLabelText("Source step")).toHaveValue("macro");
+    fireEvent.change(properties.getByLabelText("Source path"), { target: { value: "metrics.json" } });
+    fireEvent.change(properties.getByLabelText("Destination path"), { target: { value: "inputs/metrics.json" } });
+    fireEvent.click(properties.getByLabelText("Require computation receipt"));
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save workflow" })));
+    expect(desk.save).toHaveBeenCalledWith(expect.objectContaining({ nodes: expect.arrayContaining([
+      expect.objectContaining({ node_id: "review", tool_allowlist: ["read_file"], evidence_handoffs: [{ source: "macro", kinds: ["calculation"] }],
+        execution: { model_name: "test-model", max_iterations: 15, timeout_seconds: 90, max_retries: 0 },
+        handoffs: [{ source: "macro", path: "metrics.json", copy_to: "inputs/metrics.json", execution: true }],
+      }),
+    ]) }));
+  } finally { vi.useRealTimers(); }
+});
+
+it("keeps incomplete handoff paths and invalid execution limits from being saved", async () => {
+  vi.useFakeTimers();
+  try {
+    renderEditor({ ...definition,
+      nodes: [...definition.nodes,
+        { node_id: "macro", kind: "role", role_ref: { role_id: "builtin/macro_analysis", revision: 1 }, execution: { max_iterations: 0 } },
+      ],
+      edges: [{ source: "collect", target: "macro" }, { source: "macro", target: "report" }],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Macro Analyst" }));
+    fireEvent.click(screen.getByText("Execution settings"));
+    fireEvent.change(screen.getByLabelText("Maximum iterations"), { target: { value: "-2" } });
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(screen.getByRole("button", { name: "Save workflow" })).toBeDisabled();
+    expect(screen.getByText(/Check execution settings and file paths/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Add file" })).toBeDisabled();
+  } finally { vi.useRealTimers(); }
+});
+
+it("edits report execution and receipt-backed handoffs from its upstream step", async () => {
+  vi.useFakeTimers();
+  try {
+    renderEditor({ ...definition,
+      nodes: [...definition.nodes,
+        { node_id: "macro", kind: "role", role_ref: { role_id: "builtin/macro_analysis", revision: 1 } },
+      ],
+      edges: [{ source: "collect", target: "macro" }, { source: "macro", target: "report" }],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Report" }));
+    const properties = within(screen.getByRole("region", { name: "Step properties" }));
+    fireEvent.click(properties.getByText("Execution settings"));
+    fireEvent.change(properties.getByLabelText("Model"), { target: { value: "report-model" } });
+    fireEvent.click(properties.getByText("Files from earlier steps"));
+    fireEvent.click(properties.getByRole("button", { name: "Add file" }));
+    fireEvent.change(properties.getByLabelText("Source path"), { target: { value: "metrics.json" } });
+    fireEvent.change(properties.getByLabelText("Destination path"), { target: { value: "../metrics.json" } });
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(screen.getByRole("button", { name: "Save workflow" })).toBeDisabled();
+    fireEvent.change(properties.getByLabelText("Destination path"), { target: { value: "metrics.json" } });
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save workflow" })));
+    expect(desk.save).toHaveBeenCalledWith(expect.objectContaining({ nodes: expect.arrayContaining([
+      expect.objectContaining({ node_id: "report", execution: { model_name: "report-model" },
+        handoffs: [{ source: "macro", path: "metrics.json", copy_to: "metrics.json", execution: false }],
+      }),
+    ]) }));
+  } finally { vi.useRealTimers(); }
+});
+
+it("saves a selected author and a protected adaptive role without changing connections", async () => {
+  const user = userEvent.setup();
+  const edges = [{ source: "collect", target: "macro" }, { source: "macro", target: "report" }];
+  renderEditor({
+    ...definition, edges,
+    nodes: [...definition.nodes, {
+      node_id: "macro", kind: "role", role_ref: { role_id: "builtin/macro_analysis", revision: 1 },
+    }],
+  });
+  await user.selectOptions(screen.getByLabelText("Final report author"), "macro");
+  await user.click(screen.getByLabelText(/Allow agents to invite/));
+  await user.click(screen.getByRole("button", { name: "Macro Analyst" }));
+  await user.click(screen.getByLabelText(/Lock this role/));
+  const save = screen.getByRole("button", { name: "Save workflow" });
+  await waitFor(() => expect(save).toBeEnabled());
+  await user.click(save);
+  expect(desk.save).toHaveBeenCalledWith(expect.objectContaining({
+    edges, playbook: { adaptive: true, locked: ["macro"], deliver_by: "macro" },
+  }));
+});
+
+it("keeps research separate from a terminal writer and clears that choice on author change", async () => {
+  const user = userEvent.setup();
+  renderEditor({
+    ...definition,
+    edges: [{ source: "collect", target: "a" }, { source: "a", target: "b" }, { source: "b", target: "report" }],
+    nodes: [...definition.nodes, ...["a", "b"].map((node_id) => ({
+      node_id, kind: "role" as const, role_ref: { role_id: "builtin/macro_analysis", revision: 1 },
+    }))],
+  });
+  const author = screen.getByLabelText("Final report author");
+  await user.selectOptions(author, "b");
+  await user.click(screen.getByLabelText(/Author only writes/));
+  await user.selectOptions(author, "a");
+  expect(screen.getByLabelText(/Author only writes/)).toBeDisabled();
+  expect(screen.getByLabelText(/Author only writes/)).not.toBeChecked();
+  await user.selectOptions(author, "b");
+  await user.click(screen.getByLabelText(/Author only writes/));
+  await user.click(screen.getByLabelText(/Use only the facts/));
+  const save = screen.getByRole("button", { name: "Save workflow" });
+  await waitFor(() => expect(save).toBeEnabled());
+  await user.click(save);
+  expect(desk.save).toHaveBeenCalledWith(expect.objectContaining({
+    playbook: { deliver_by: "b", synthesis_only: true, supplied_only: true },
+  }));
 });

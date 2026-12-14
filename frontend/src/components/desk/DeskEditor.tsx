@@ -5,8 +5,9 @@ import { useTranslation } from "react-i18next";
 import { isRtl } from "@/i18n";
 import { api, ApiError } from "@/lib/api";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
-import { DeskCanvas, ROLE_DRAG_TYPE, type StageTarget } from "./DeskCanvas";
+import { DeskCanvas, REBUTTAL_DRAG_TYPE, ROLE_DRAG_TYPE, type StageTarget } from "./DeskCanvas";
 import { DeskConnections } from "./DeskConnections";
+import { DeskStepSettings, validStepSettings } from "./DeskStepSettings";
 import { DeskPlaybookDetails } from "./DeskPlaybookDetails";
 import { controlStages, disconnectedNodes, isEndpoint, newDeskNode, portsFor, reachable } from "./graph";
 import { deskButton, deskDefinitionIdClass, deskErrorKey, deskField, deskPage, deskPrimary, type DeskErrorKey } from "./ui";
@@ -54,6 +55,21 @@ export function DeskEditor({ initial, library }: Props) {
   const stages = playbook?.stages ?? derivedStages;
   const pairs = playbook?.blind_pairs ?? [];
   const paired = new Set(pairs.flat());
+  const pairOf = (id: string) => pairs.find((pair) => pair.includes(id));
+  const debateSteps = document.nodes.filter((node) => node.kind === "debate" || paired.has(node.node_id));
+  function debateRounds(node: DeskNode) {
+    const pair = pairOf(node.node_id);
+    return (pair ? playbook?.pair_rounds?.[pair[0]] : node.parameters?.rounds) ?? library.max_debate_rounds;
+  }
+
+  function setDebateRounds(node: DeskNode, rounds: number) {
+    const pair = pairOf(node.node_id);
+    if (pair) updatePlaybook({ pair_rounds: { ...playbook?.pair_rounds, [pair[0]]: rounds } });
+    else if (node.kind === "debate") updateNode(node.node_id, { parameters: { ...node.parameters, rounds } });
+  }
+
+  const openDebates = debateSteps.filter((node) => debateRounds(node) === 1);
+  const addTarget = openDebates.find((node) => node.node_id === selected) ?? openDebates[0];
   const activeStage = stages.findIndex((stage) => stage.includes(selected));
   // A graph-derived layout can only be restored if it keeps authored debates together.
   const canRestoreStages = Boolean(playbook?.stages) && pairs.every((pair) =>
@@ -87,8 +103,25 @@ export function DeskEditor({ initial, library }: Props) {
   }
 
   const disconnected = disconnectedNodes(document);
-  const incompleteReport = playbook?.report_sections?.some((section) => !section.trim()) ?? false;
-  const canSubmitDraft = dirty && !incompleteReport && disconnected.length === 0 && validation?.document === document && !validation.error;
+  const goal = document.variables?.find((item) => item.name === "goal" && typeof item.default === "string");
+  const incompleteReport = playbook?.report_sections?.some((section) =>
+    !(typeof section === "string" ? section : section.title).trim()) ?? false;
+  function sourceNodes(node: DeskNode) {
+    if (node.kind === "debate" || paired.has(node.node_id)) return [];
+    const at = stages.findIndex((stage) => stage.includes(node.node_id));
+    const earlier = new Set(stages.slice(0, node.kind === "report" ? stages.length : Math.max(0, at)).flat());
+    const direct = new Set(document.edges.filter((edge) => edge.target === node.node_id &&
+      (node.kind !== "report" || !edge.binding)).map((edge) => edge.source));
+    if (playbook?.stages && node.kind !== "report") {
+      direct.clear();
+      for (const id of stages[at - 1] ?? []) direct.add(id);
+      for (const edge of document.edges) if (edge.target === node.node_id && edge.binding) direct.add(edge.source);
+    }
+    return document.nodes.filter((source) => !isEndpoint(source) && source.kind !== "debate" &&
+      !paired.has(source.node_id) && earlier.has(source.node_id) && direct.has(source.node_id));
+  }
+  const settingsValid = document.nodes.every((node) => validStepSettings(node, sourceNodes(node)));
+  const canSubmitDraft = settingsValid && dirty && (!goal || !!String(goal.default).trim()) && !incompleteReport && disconnected.length === 0 && validation?.document === document && !validation.error;
   const staleDraft = validation?.document === document && validation.stale;
 
   useEffect(() => {
@@ -144,7 +177,12 @@ export function DeskEditor({ initial, library }: Props) {
 
   function updatePlaybook(changes: Partial<DeskPlaybookOptions>) {
     setNotice(false);
-    setDocument({ ...document, playbook: { ...playbook, ...changes } });
+    const options = { ...playbook, ...changes };
+    if (changes.blind_pairs && options.pair_rounds) {
+      options.pair_rounds = Object.fromEntries(Object.entries(options.pair_rounds)
+        .filter(([id]) => changes.blind_pairs!.some(([bull]) => bull === id)));
+    }
+    setDocument({ ...document, playbook: options });
   }
 
   function add(id: string, target: StageTarget = { index: stages.length, insert: true }) {
@@ -153,6 +191,7 @@ export function DeskEditor({ initial, library }: Props) {
     const report = document.nodes.find((node) => node.kind === "report");
     if (!card || !collect || !report) return;
     const node = newDeskNode(card, document.nodes);
+    if (node.kind === "debate") node.parameters = { rounds: 1 };
     const next = stages.map((stage) => [...stage]);
     if (target.insert) next.splice(target.index, 0, [node.node_id]);
     else next[target.index].push(node.node_id);
@@ -253,7 +292,12 @@ export function DeskEditor({ initial, library }: Props) {
       ...(playbook && { playbook: {
         ...playbook,
         ...(required && { required }),
+        ...(playbook.deliver_by === id && { deliver_by: undefined, synthesis_only: undefined }),
+        ...(playbook.locked && { locked: playbook.locked.filter((seat) => seat !== id) }),
         ...(playbook.stages && { stages: previousStages }),
+        ...(playbook.pair_rounds && { pair_rounds: Object.fromEntries(
+          Object.entries(playbook.pair_rounds).filter(([bull]) => bull !== pairOf(id)?.[0]),
+        ) }),
         ...(playbook.blind_pairs && { blind_pairs: playbook.blind_pairs.filter((pair) => !pair.includes(id)) }),
       } }),
     }, previousStages));
@@ -373,12 +417,65 @@ export function DeskEditor({ initial, library }: Props) {
     </section>}
     {error && <p className="break-words text-sm text-destructive" role="alert">{t(error)}</p>}
     {notice && <p className="text-sm text-primary" role="status">{t("desk.saveComplete")}</p>}
+    {goal && <label className="grid gap-1 text-sm font-semibold">{t("desk.playbook.task")}
+      <textarea className={`${deskField} resize-y font-normal`} dir="auto" rows={2} required disabled={busy}
+        value={String(goal.default)} onChange={(event) => setDocument({ ...document,
+          variables: document.variables?.map((item) => item === goal ? { ...item, default: event.target.value } : item),
+        })} />
+    </label>}
+    <fieldset disabled={busy} className="grid gap-3 rounded-lg border bg-card p-3 text-sm sm:grid-cols-2 sm:items-center">
+      <label className="grid min-w-0 gap-1 font-medium">{t("desk.author")}
+        <select className={deskField} value={playbook?.deliver_by ?? ""}
+          onChange={(event) => updatePlaybook({ deliver_by: event.target.value || undefined, synthesis_only: undefined })}>
+          <option value="">{t("desk.coordinator")}</option>
+          {document.nodes.filter((node) => !isEndpoint(node) && node.kind !== "debate").map((node) =>
+            <option key={node.node_id} value={node.node_id}>{label(node)}</option>)}
+        </select>
+      </label>
+      <label className="flex items-start gap-2">
+        <input type="checkbox" className="mt-1" checked={!!playbook?.adaptive}
+          onChange={(event) => updatePlaybook({ adaptive: event.target.checked })} />
+        {t("desk.adaptive")}
+      </label>
+      {playbook?.deliver_by && <label className="flex items-start gap-2">
+        <input type="checkbox" className="mt-1" checked={!!playbook.synthesis_only}
+          disabled={!playbook.synthesis_only && (paired.has(playbook.deliver_by) ||
+            !document.nodes.some((n) => !isEndpoint(n) && n.node_id !== playbook.deliver_by) ||
+            document.edges.some((edge) => edge.source === playbook.deliver_by &&
+              document.nodes.some((n) => n.node_id === edge.target && !isEndpoint(n))))}
+          onChange={(event) => updatePlaybook({ synthesis_only: event.target.checked || undefined })} />
+        {t("desk.synthesisOnly")}
+      </label>}
+      <label className="flex items-start gap-2">
+        <input type="checkbox" className="mt-1" checked={!!playbook?.supplied_only}
+          onChange={(event) => updatePlaybook({ supplied_only: event.target.checked || undefined })} />
+        {t("desk.suppliedOnly")}
+      </label>
+    </fieldset>
     <fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 p-0 lg:grid-cols-[minmax(0,12.5rem)_minmax(0,1fr)] lg:grid-rows-[auto_auto]">
       <section className="min-w-0 space-y-3 rounded-lg border bg-card p-3 lg:self-start" aria-labelledby="desk-library">
         <h2 id="desk-library" className="font-semibold">{t("desk.library")}</h2>
         <input type="search" className={deskField} dir="auto"
           aria-label={t("desk.searchRoles")} placeholder={t("desk.searchRoles")}
           value={search} onChange={(event) => setSearch(event.target.value)} />
+        {debateSteps.length > 0 && library.max_debate_rounds >= 2 && (
+          <div className="space-y-1 border-b pb-3">
+            <button type="button" className={`${deskButton} w-full whitespace-normal text-start md:cursor-grab`}
+              draggable={Boolean(addTarget)} disabled={!addTarget}
+              onDragStart={(event) => {
+                event.dataTransfer.effectAllowed = "copy";
+                event.dataTransfer.setData(REBUTTAL_DRAG_TYPE, "2");
+              }}
+              onClick={() => {
+                if (!addTarget) return;
+                setSelected(addTarget.node_id);
+                setDebateRounds(addTarget, 2);
+              }}>
+              {t("desk.playbook.addRebuttal")}
+            </button>
+            <p className="text-xs text-muted-foreground">{t("desk.playbook.rebuttalHint")}</p>
+          </div>
+        )}
         <div className="max-h-40 divide-y overflow-auto lg:max-h-56">
           {groups.size === 0 && <p className="py-2 text-sm text-muted-foreground" role="status">{t("desk.noRoles")}</p>}
           {Array.from(groups, ([group, cards]) => <details key={group} className="py-2" open={terms.length > 0 || openGroups.has(group)}>
@@ -417,10 +514,10 @@ export function DeskEditor({ initial, library }: Props) {
         </div>
         <DeskCanvas nodes={document.nodes} stages={stages} paired={paired} addedNode={addedNode}
           label={label} stageLabel={stageLabel} selected={selected} disabled={busy} select={setSelected}
-          add={add} move={move} />
+          add={add} move={move} rounds={debateRounds} setRounds={setDebateRounds} />
         <p className="hidden text-xs text-muted-foreground md:block">{t("desk.playbook.dragHint")}</p>
         {dirty && !staleDraft && <p role="status" className="break-words text-sm" aria-live="polite">
-          {incompleteReport ? t("desk.playbook.sectionRequired") :
+          {!settingsValid ? t("desk.execution.invalid") : incompleteReport ? t("desk.playbook.sectionRequired") :
             disconnected.length ? t("desk.disconnected", { nodes: disconnected.map(label).join(" / ") }) :
             validation?.document !== document ? t("desk.checking") : validation.error ? t(validation.error) : t("desk.valid")}
         </p>}
@@ -431,6 +528,13 @@ export function DeskEditor({ initial, library }: Props) {
         {activeNode && <>
           <p className="break-words text-sm font-medium"><bdi>{label(activeNode)}</bdi></p>
           {isEndpoint(activeNode) ? <p className="text-sm text-muted-foreground">{t("desk.fixed")}</p> : <>
+            {playbook?.adaptive && activeNode.kind !== "debate" && <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-1" checked={playbook.locked?.includes(activeNode.node_id) ?? false}
+                onChange={(event) => updatePlaybook({ locked: event.target.checked
+                  ? [...(playbook.locked ?? []), activeNode.node_id]
+                  : playbook.locked?.filter((id) => id !== activeNode.node_id) })} />
+              {t("desk.lockSeat")}
+            </label>}
             {activeStage >= 0 && <div className="space-y-2">
               <label className="grid min-w-0 gap-1 text-sm">{t("desk.playbook.moveToStage")}
                 <select className={deskField} value={activeStage} onChange={(event) => {
@@ -465,15 +569,14 @@ export function DeskEditor({ initial, library }: Props) {
                 {activeCard?.modes.map(({ name }) => <option key={name} value={name}>{deskModeName(name, t)}</option>)}
               </select>
             </label>}
-            {activeNode.kind === "debate" && <label className="grid min-w-0 gap-1 text-sm">{t("desk.rounds")}
-              <select className={deskField} value={activeNode.parameters?.rounds ?? library.max_debate_rounds}
-                onChange={(event) => updateNode(activeNode.node_id, {
-                  parameters: { ...activeNode.parameters, rounds: Number(event.target.value) },
-                })}>
-                {Array.from({ length: library.max_debate_rounds }, (_, i) => i + 1).map((n) =>
-                  <option key={n} value={n}>{new Intl.NumberFormat(i18n.resolvedLanguage).format(n)}</option>)}
-              </select>
-            </label>}
+            {(activeNode.kind === "debate" || paired.has(activeNode.node_id)) &&
+              <label className="grid min-w-0 gap-1 text-sm">{t("desk.rounds")}
+                <select className={deskField} value={debateRounds(activeNode)}
+                  onChange={(event) => setDebateRounds(activeNode, Number(event.target.value))}>
+                  <option value="1">{t("desk.playbook.openingsOnly")}</option>
+                  {library.max_debate_rounds >= 2 && <option value="2">{t("desk.playbook.withRebuttal")}</option>}
+                </select>
+              </label>}
             {library.lenses.length > 0 && <details className="space-y-1">
               <summary className="cursor-pointer text-sm font-medium">{t("desk.lenses")}</summary>
               {library.lenses.map((ref) => <label key={ref} className="flex min-h-8 items-center gap-2 text-sm">
@@ -487,6 +590,8 @@ export function DeskEditor({ initial, library }: Props) {
             </details>}
             <button type="button" className={deskButton} onClick={() => removeNode(activeNode)}>{t("desk.removeStep")}</button>
           </>}
+          {activeNode.kind !== "collect" && <DeskStepSettings node={activeNode} sources={sourceNodes(activeNode)} label={label}
+            allowHandoffs={activeNode.kind !== "debate" && !paired.has(activeNode.node_id)} change={(changes) => updateNode(activeNode.node_id, changes)} />}
           {(["input", "output"] as const).map((direction) => {
             const ports = portsFor(activeNode, library.cards, direction);
             return ports.length > 0 && <div key={direction} className="text-sm">

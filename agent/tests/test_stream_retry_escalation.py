@@ -1,11 +1,4 @@
-"""Tests for escalating stream-retry delays and Retry-After honoring.
-
-Issue #1208: both LLM stream-retry sites (``AgentRuntime.run`` and the swarm
-worker) used a constant one-shot delay, so a sustained provider outage burned
-the patience budget in seconds. The delay now escalates across consecutive
-retryable failures (capped exponential) and honors the provider's
-``Retry-After`` header on 429/529, bounded by the configured maximum.
-"""
+"""AgentRuntime stream retry delays, Retry-After handling and cancellation."""
 
 from __future__ import annotations
 
@@ -19,19 +12,16 @@ import types
 from pathlib import Path
 from time import perf_counter as _perf
 from typing import Any, Callable
-from unittest.mock import patch
 
 import pytest
 from pydantic import ValidationError
 
 import src.agent.runtime as loop_mod
 import src.agent.tuning as tuning_mod
-import src.swarm.node as worker_mod
-from src.config.env_schema import AgentTuningConfig, SwarmConfig
-from src.kernel.contracts import LLMResponse, ToolCallRequest
+from src.config.env_schema import AgentTuningConfig
+from src.kernel.contracts import LLMResponse
 from src.providers.response import ProviderStreamError
 
-# Substantive prose so _classify_deliverable accepts the tool-less worker.
 FINAL_TEXT = (
     "# BTC-USDT — Short-Term View\n\n"
     "Spot 81,704.6 (2026-05-05). 7d range 77,750-82,842.\n\n"
@@ -39,61 +29,6 @@ FINAL_TEXT = (
     "Position 3% NAV, stop 76,900, target 86,000. Funding 0.035%/8h elevated\n"
     "but not extreme; exchange reserves declining (bullish)."
 )
-
-
-class _EmptyRegistry:
-    """Minimal stand-in for the swarm ToolRegistry (execute returns ok)."""
-
-    def __init__(self) -> None:
-        self.policy = ToolPolicy.from_config(get_env_config())
-
-    def get_definitions(self) -> list[dict]:
-        """Return an empty tool-definition list."""
-        return []
-
-    def execute(self, name: str, args: dict) -> str:
-        """Execute nothing; return a canned tool result."""
-        return "ok"
-
-    def get(self, name: str):
-        """Return no tool metadata."""
-        return None
-
-    def check_policy(self, name, arguments):
-        return self.policy(name, arguments)
-
-
-class _ScriptedWorkerLLM:
-    """Scripted ChatLLM playing a per-call script of errors and responses."""
-
-    def __init__(self, script: list) -> None:
-        """Initialize the scripted stub.
-
-        Args:
-            script: One entry per ``stream_chat`` call, consumed in order:
-                an Exception to raise or an ``LLMResponse`` to return. The
-                last response repeats once the script is exhausted.
-        """
-        self._script = list(script)
-        self.calls = 0
-
-    def __call__(self, *args, **kwargs) -> "_ScriptedWorkerLLM":
-        """Support ``ChatLLM(model_name=...)`` constructor-style patching."""
-        return self
-
-    def close(self) -> None:
-        """No-op: the stub owns no HTTP client."""
-        return None
-
-    def stream_chat(self, messages, tools=None, on_text_chunk=None, timeout=None, on_waiting_chunk=None, **_callbacks):
-        """Play the next scripted entry, or repeat the final response."""
-        self.calls += 1
-        if self._script:
-            outcome = self._script.pop(0)
-            if isinstance(outcome, Exception):
-                raise outcome
-            return outcome
-        return LLMResponse(content=FINAL_TEXT)
 
 
 def _transient_error() -> ProviderStreamError:
@@ -122,153 +57,6 @@ def _bad_request_error() -> ProviderStreamError:
     return ProviderStreamError(
         provider="moonshot", model="kimi-k2.6", original=original
     )
-
-
-def _tool_response(idx: int) -> LLMResponse:
-    """Build a tool-call response that keeps the worker loop iterating."""
-    return LLMResponse(
-        content="searching...",
-        tool_calls=[
-            ToolCallRequest(id=f"tc{idx}", name="web_search", arguments={"q": "test"})
-        ],
-    )
-
-
-def _run_node(
-    monkeypatch,
-    tmp_path: Path,
-    llm: _ScriptedWorkerLLM,
-    max_iterations: int = 4,
-) -> tuple[Any, list[float]]:
-    """Run a swarm worker against the scripted LLM, recording sleep durations.
-
-    Args:
-        monkeypatch: pytest monkeypatch fixture (patches sleep + delay knobs).
-        tmp_path: Scratch run directory.
-        llm: The scripted ChatLLM stub.
-        max_iterations: Worker iteration budget.
-
-    Returns:
-        Tuple of ``(WorkerResult, sleeps)`` where sleeps lists every
-        ``time.sleep`` duration observed inside the worker.
-    """
-    sleeps: list[float] = []
-    monkeypatch.setattr(worker_mod.NodeStop, "wait", lambda self, delay: bool(sleeps.append(delay)))
-    monkeypatch.setenv("SWARM_STREAM_RETRY_DELAY_S", "1")
-    monkeypatch.setenv("SWARM_STREAM_RETRY_MAX_DELAY_S", "8")
-    agent_spec = worker_mod.SwarmAgentSpec(
-        id="analyst",
-        role="Synthesis analyst",
-        system_prompt="You synthesize upstream findings.",
-        tools=[],
-        skills=[],
-        max_iterations=max_iterations,
-        timeout_seconds=60,
-    )
-    task = worker_mod.SwarmTask(id="t1", agent_id="analyst", prompt_template="Summarize.")
-    with (
-        patch.object(worker_mod, "build_swarm_registry", lambda *a, **k: _EmptyRegistry()),
-        patch.object(worker_mod, "ChatLLM", llm),
-    ):
-        result = worker_mod.run_node(
-            policy=ToolPolicy.from_config(get_env_config()),
-            agent_spec=agent_spec,
-            task=task,
-            upstream_summaries={},
-            user_vars={},
-            run_dir=tmp_path,
-        )
-    return result, sleeps
-
-
-def test_first_failure_sleeps_configured_base(monkeypatch, tmp_path):
-    """One retryable failure → exactly one sleep of the configured base (1.0)."""
-    llm = _ScriptedWorkerLLM([_transient_error(), LLMResponse(content=FINAL_TEXT)])
-
-    result, sleeps = _run_node(monkeypatch, tmp_path, llm)
-
-    assert result.status == "completed"
-    assert sleeps == [1.0]
-
-
-def test_existing_single_failure_still_retried_once(monkeypatch, tmp_path):
-    """One retryable failure → exactly two stream_chat calls (no multi-retry)."""
-    llm = _ScriptedWorkerLLM([_transient_error(), LLMResponse(content=FINAL_TEXT)])
-
-    result, _ = _run_node(monkeypatch, tmp_path, llm)
-
-    assert result.status == "completed"
-    assert llm.calls == 2
-
-
-def test_delay_escalates_across_consecutive_iterations(monkeypatch, tmp_path):
-    """Consecutive failing iterations escalate 1.0 → 2.0 → 4.0 despite retries.
-
-    A successful retry must NOT reset the streak; only a clean first-attempt
-    success does. Iterations 0-2 each fail and retry — the first two retries
-    return tool calls so the loop continues, the final retry returns the
-    final text — pinning sleeps [1.0, 2.0, 4.0].
-    """
-    llm = _ScriptedWorkerLLM([
-        _transient_error(), _tool_response(0),
-        _transient_error(), _tool_response(1),
-        _transient_error(), LLMResponse(content=FINAL_TEXT),
-    ])
-
-    result, sleeps = _run_node(monkeypatch, tmp_path, llm, max_iterations=4)
-
-    assert result.status == "completed"
-    assert sleeps == [1.0, 2.0, 4.0]
-
-
-def test_streak_resets_after_clean_iteration(monkeypatch, tmp_path):
-    """A clean first-attempt iteration resets the streak to the base delay."""
-    llm = _ScriptedWorkerLLM([_tool_response(0), _transient_error()])
-
-    result, sleeps = _run_node(monkeypatch, tmp_path, llm, max_iterations=3)
-
-    assert result.status == "completed"
-    assert sleeps == [1.0]
-
-
-def test_non_retryable_error_no_sleep_no_escalation(monkeypatch, tmp_path):
-    """A deterministic 4xx fails the worker with no sleep recorded."""
-    llm = _ScriptedWorkerLLM([_bad_request_error()])
-
-    result, sleeps = _run_node(monkeypatch, tmp_path, llm, max_iterations=3)
-
-    assert result.status == "failed"
-    assert sleeps == []
-
-
-def test_retry_after_honored(monkeypatch, tmp_path):
-    """A 429 with Retry-After: 7 sleeps exactly 7 seconds."""
-    llm = _ScriptedWorkerLLM([_rate_limit_error("7")])
-
-    result, sleeps = _run_node(monkeypatch, tmp_path, llm)
-
-    assert result.status == "completed"
-    assert sleeps == [7.0]
-
-
-def test_retry_after_clamped_to_max(monkeypatch, tmp_path):
-    """A Retry-After larger than the configured cap is clamped to the cap."""
-    llm = _ScriptedWorkerLLM([_rate_limit_error("500")])
-
-    result, sleeps = _run_node(monkeypatch, tmp_path, llm)
-
-    assert result.status == "completed"
-    assert sleeps == [8.0]
-
-
-def test_garbage_retry_after_falls_back_to_backoff(monkeypatch, tmp_path):
-    """A non-numeric Retry-After header falls back to the exponential delay."""
-    llm = _ScriptedWorkerLLM([_rate_limit_error("soon")])
-
-    result, sleeps = _run_node(monkeypatch, tmp_path, llm)
-
-    assert result.status == "completed"
-    assert sleeps == [1.0]
 
 
 # ---------------------------------------------------------------------------
@@ -458,29 +246,14 @@ def test_loop_backoff_helper_escalates_and_caps(monkeypatch) -> None:
 
 
 def test_retry_delay_knob_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Both new max-delay knobs default to 30.0 seconds."""
+    """The max-delay knob defaults to 30.0 seconds."""
     for alias in (
-        "SWARM_STREAM_RETRY_DELAY_S",
-        "SWARM_STREAM_RETRY_MAX_DELAY_S",
         "VT_STREAM_RETRY_DELAY_S",
         "VT_STREAM_RETRY_MAX_DELAY_S",
     ):
         monkeypatch.delenv(alias, raising=False)
 
-    assert SwarmConfig().swarm_stream_retry_max_delay_s == 30.0
     assert AgentTuningConfig().vt_stream_retry_max_delay_s == 30.0
-
-
-def test_swarm_stream_retry_max_below_base_raises(monkeypatch: pytest.MonkeyPatch) -> None:
-    """SWARM_STREAM_RETRY_MAX_DELAY_S < SWARM_STREAM_RETRY_DELAY_S is rejected."""
-    with pytest.raises(ValidationError):
-        SwarmConfig(swarm_stream_retry_delay_s=5.0, swarm_stream_retry_max_delay_s=2.0)
-
-
-def test_swarm_worker_retry_pair_still_validated(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The pre-existing worker retry max>=base validation is preserved."""
-    with pytest.raises(ValidationError):
-        SwarmConfig(swarm_worker_retry_base_delay_s=40.0)
 
 
 def test_vt_stream_retry_max_below_base_raises(monkeypatch: pytest.MonkeyPatch) -> None:

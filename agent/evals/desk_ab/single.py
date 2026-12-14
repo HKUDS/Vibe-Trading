@@ -21,7 +21,7 @@ from src.desk.markdown import render_markdown, verify_markdown
 from src.desk.nodes import COMPUTE_TOOL_NAME, _RESEARCH_MODULES
 from src.kernel.contracts import PARTIAL_FINISH_REASONS
 from src.product.resources.memory import WorkspaceMemory
-from src.swarm.node import NodeStop
+from src.run_store.node import NodeStop
 from src.tools.background_tools import BackgroundScope, get_background_manager
 from src.tools.load_skill_tool import LoadSkillTool
 from src.tools.redaction import redact_text

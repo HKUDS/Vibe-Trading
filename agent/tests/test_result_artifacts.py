@@ -7,7 +7,6 @@ from src.product.tool_policy import ToolPolicy
 from src.config.accessor import get_env_config
 
 
-import copy
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -18,11 +17,8 @@ from src.agent.runtime import AgentRuntime
 from src.product.result_artifacts import deliver_tool_result
 from src.agent.tools import BaseTool, ToolRegistry
 from src.config.limits import TOOL_RESULT_LIMIT
-from src.kernel.contracts import LLMResponse, ToolCallRequest
-from src.swarm.models import SwarmAgentSpec, SwarmTask
 from src.tools.data_refs import resolve_data_refs
 from src.tools.read_file_tool import ReadFileTool
-import src.swarm.node as worker
 from tests.test_agent_loop_deterministic_cache import _drive
 
 
@@ -166,40 +162,6 @@ def test_main_fresh_and_cached_results_use_same_complete_file(tmp_path):
     paths = [json.loads(message['content'])['_result_file']['path'] for message in messages]
     assert len(set(paths)) == 1
     assert len(json.loads(Path(paths[0]).read_text())['AAPL']['data']) == 800
-
-
-def test_worker_model_can_recover_complete_result(tmp_path, monkeypatch):
-    registry = registry_with_reader()
-    registry.register(_LargeResult(large_result()))
-    seen = []
-
-    class Model:
-        def stream_chat(self, messages, **kwargs):
-            seen.append(copy.deepcopy(messages))
-            if len(seen) == 1:
-                return LLMResponse(tool_calls=[ToolCallRequest(
-                    id='large', name='large_result_probe', arguments={})])
-            receipt = json.loads(next(m['content'] for m in messages if m['role'] == 'tool'))
-            data = json.loads(Path(receipt['_result_file']['path']).read_text())
-            assert data['AAPL']['data'][-1]['close'] == 799.125
-            assert data['AAPL']['truncated'] is True
-            return LLMResponse(content='The requested source observations are available in full, with source sampling retained. ' * 5)
-
-        def close(self):
-            pass
-
-    monkeypatch.setattr(worker, 'ChatLLM', lambda **kwargs: Model())
-    monkeypatch.setattr(worker, 'build_swarm_registry', lambda *args, **kwargs: registry)
-    result = worker.run_node(
-        policy=ToolPolicy.from_config(get_env_config()),
-        agent_spec=SwarmAgentSpec(id='analyst', role='Analyst', system_prompt='Read evidence.',
-                                  tools=['large_result_probe', 'read_file'], max_iterations=3),
-        task=SwarmTask(id='t', agent_id='analyst', prompt_template='Read evidence.'),
-        upstream_summaries={}, user_vars={}, run_dir=tmp_path,
-    )
-    assert result.status == 'completed'
-    assert len(seen) == 2
-    assert 'fixture-private-key' not in json.dumps(seen)
 
 
 def _two_symbol_prices():

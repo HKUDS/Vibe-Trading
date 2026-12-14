@@ -97,7 +97,7 @@ modes:
     Required output — **Valuation Catalysts** — 3–5 positive and negative catalysts that could drive re-rating
   skills: [valuation-model, earnings-revision]
 source_refs:
-- agent/src/swarm/presets/fundamental_research_team.yaml:66-105
-- agent/src/swarm/presets/fundamental_research_team.yaml:90-132
-- agent/src/swarm/presets/fundamental_research_team.yaml:109-132
-- agent/src/swarm/presets/fundamental_research_team.yaml:60-132
+- agent/tests/fixtures/swarm_presets/fundamental_research_team.yaml:66-105
+- agent/tests/fixtures/swarm_presets/fundamental_research_team.yaml:90-132
+- agent/tests/fixtures/swarm_presets/fundamental_research_team.yaml:109-132
+- agent/tests/fixtures/swarm_presets/fundamental_research_team.yaml:60-132

@@ -150,8 +150,8 @@ modes:
   skills: [corporate-events, sentiment-analysis, valuation-model, event-driven, web-reader]
   requires_compute: true
 source_refs:
-- agent/src/swarm/presets/event_driven_task_force.yaml:15-36
-- agent/src/swarm/presets/event_driven_task_force.yaml:53-86
-- agent/src/swarm/presets/event_driven_task_force.yaml:87-123
-- agent/src/swarm/presets/event_driven_task_force.yaml:9-36
-- agent/src/swarm/presets/event_driven_task_force.yaml:46-123
+- agent/tests/fixtures/swarm_presets/event_driven_task_force.yaml:15-36
+- agent/tests/fixtures/swarm_presets/event_driven_task_force.yaml:53-86
+- agent/tests/fixtures/swarm_presets/event_driven_task_force.yaml:87-123
+- agent/tests/fixtures/swarm_presets/event_driven_task_force.yaml:9-36
+- agent/tests/fixtures/swarm_presets/event_driven_task_force.yaml:46-123

@@ -346,18 +346,18 @@ def test_cli_defaults_to_full_plan_and_requires_online_coverage(experiment, monk
     main()
     plan = json.loads(capsys.readouterr().out)
     assert plan["mode"] == "dry-run"
-    assert plan["arms"] == list(ARM_CHOICES)
+    assert plan["arms"] == [arm for arm in ARM_CHOICES if arm != "S"]
     assert plan["reservation_per_run"] == {
-        "S": 12_000_000, "D1": 600_000, "D2": 600_000, "A": 600_000, "A=": 600_000, "judge": 1_000_000,
+        "D1": 600_000, "D2": 600_000, "A": 600_000, "A=": 600_000, "judge": 1_000_000,
     }
     assert [(row["runs"], row["reserved_tokens"]) for row in plan["waves"]] == [
-        ({"S": 3, "D1": 3, "D2": 3, "A": 3, "A=": 3, "judge": 0}, 43_200_000),
-        ({"S": 3, "D1": 3, "D2": 3, "A": 3, "A=": 3, "judge": 2}, 45_200_000),
+        ({"D1": 3, "D2": 3, "A": 3, "A=": 3, "judge": 0}, 7_200_000),
+        ({"D1": 3, "D2": 3, "A": 3, "A=": 3, "judge": 2}, 9_200_000),
     ]
-    assert plan["total_planned_tokens"] == 88_400_000 <= plan["global_token_limit"]
+    assert plan["total_planned_tokens"] == 16_400_000 <= plan["global_token_limit"]
     assert set(plan["disclosure"]) == set(plan["cases"])
     for case in plan["disclosure"].values():
-        assert set(case["arms"]) == set(ARM_CHOICES)
+        assert set(case["arms"]) == set(ARM_CHOICES) - {"S"}
         assert case["arms"]["D1"]["tools"]
         assert case["arms"]["D1"]["roles"]
         assert case["basis"] == "preregistered pack" and case["snapshot"] is None
@@ -500,47 +500,6 @@ def expanded_crypto(tmp_path):
     return case, envelope
 
 
-def test_full_price_pack_clips_and_pages_same_bytes_in_both_arm_registries(expanded_crypto, monkeypatch):
-    from evals.desk_ab.live import _frozen_replay, _replay_tools
-    from src.config.accessor import get_env_config
-    from src.product.tool_policy import ToolPolicy
-    from src.swarm.node import FrozenTools, _frozen_registry
-    from src.tools.market_data_tool import MarketDataTool
-
-    case, envelope = expanded_crypto
-    policy = ToolPolicy.from_config(get_env_config())
-    replay = _replay_tools(envelope, policy)
-    from src.tools import build_swarm_registry
-
-    capabilities = build_swarm_registry(list(replay), policy=policy, include_shell_tools=False)
-    frozen = _frozen_replay(envelope, replay)
-    classic = _frozen_registry(capabilities, FrozenTools(replay, {}, "common input"), "task-onchain")
-    assert {"get_sec_filings", "get_stock_news"}.isdisjoint(classic.tool_names)
-    monkeypatch.setattr(MarketDataTool, "execute", lambda *a, **kw: pytest.fail("live bars must never execute"))
-    assert len(envelope["evidence"]["prices"]["BTC-USDT"]["1D"]["rows"]) == 365
-    assert len(envelope["evidence"]["prices"]["BTC-USDT"]["1H"]["rows"]) == 720
-
-    args = {"codes": ["BTC-USDT"], "start_date": case["day"], "end_date": "2027-01-01",
-            "interval": "1h", "adjustment": "raw", "max_rows": 5}
-    frozen_bytes = classic.execute("get_market_data", args).encode("utf-8")
-    assert frozen_bytes == frozen.handlers["get_market_data"](args).encode("utf-8")
-    page = json.loads(frozen_bytes)
-    assert page["_coverage"]["BTC-USDT"]["end_date"] == case["day"]
-    assert page["_paging"]["total"] == 24
-    assert [row["trade_date"] for row in page["BTC-USDT"]] == [
-        case["day"] + f"T{hour}:00:00+00:00" for hour in ("22", "23")
-    ]
-    following = tool_result(envelope, "get_market_data", {**args, "offset": page["_paging"]["next_offset"]})
-    assert [row["trade_date"] for row in following["BTC-USDT"]] == [
-        case["day"] + f"T{hour:02}:00:00+00:00" for hour in range(5)
-    ]
-
-    daily = tool_result(envelope, "get_market_data", {**args, "interval": "1D"})
-    bar, = daily["BTC-USDT"]
-    assert (bar["open"], bar["high"], bar["low"], bar["close"], bar["volume"]) == ("100", "150", "90", "123", "48")
-    assert datetime.fromisoformat(bar["available_at"]) == datetime.fromisoformat(case["cutoff"])
-
-
 @pytest.mark.parametrize("outside", [
     {"codes": ["SOL-USDT"]}, {"codes": ["BTC-USDT", "SOL-USDT"]}, {"interval": "5m"},
     {"start_date": "2025-01-01", "end_date": "2025-01-02"},
@@ -674,91 +633,6 @@ def _sample_filing(row, items):
         + "".join(f"<p>Item {item} passage number {number}.</p>" for number in range(6))
         for item in (*items, "9")
     )
-
-
-@pytest.mark.parametrize(("family", "task_id", "desk_id", "seat_mode"), [
-    ("equity_research", "task-stock", "stock", None),
-    ("investment_committee", "task-bull", "bull_bear_debate", "bull"),
-    ("investment_committee", "task-bear", "bull_bear_debate", "bear"),
-])
-def test_equity_documents_and_news_replay_same_bytes_without_live_tools(
-    expanded_equity, tmp_path, monkeypatch, family, task_id, desk_id, seat_mode,
-):
-    """Replay the same scoped passages and news denial from both registries."""
-    from evals.desk_ab.live import _classic_replay_grants, _frozen_replay, _replay_tools
-    from src.config.accessor import get_env_config
-    from src.config.limits import TOOL_RESULT_LIMIT
-    from src.desk.definitions import load_definition, load_role_card
-    from src.desk.lead import _role_tools
-    from src.product.tool_policy import ToolPolicy
-    from src.swarm.node import FrozenTools, _frozen_registry
-    from src.swarm.presets import build_run_from_preset
-    from src.tools.sec_filings_tool import SecFilingsTool
-    from src.tools.stock_news_tool import StockNewsTool
-
-    _, collect = expanded_equity
-    case = next(case for case in load_plan()[0] if case["family"] == family)
-    evidence = collect(_sample_filing, selected_case=case)
-    envelope = freeze(tmp_path, case, lambda _: evidence)
-    assert set(evidence["prices"]) == {"AAPL.US", "SPY.US"}
-    assert set(evidence["filings"]) == {"AAPL.US"}
-    assert evidence["coverage"]["missing"] == []
-    limitations = evidence["coverage"]["limitations"]
-    assert limitations[0]["tool"] == "get_sec_filings" and "40" in limitations[0]["reason"]
-    assert "get_financial_statements" in {row["tool"] for row in evidence["coverage"]["excluded"]}
-
-    policy = ToolPolicy.from_config(get_env_config())
-    replay = _replay_tools(envelope, policy)
-    from src.tools import build_swarm_registry
-
-    capabilities = build_swarm_registry(list(replay), policy=policy, include_shell_tools=False)
-    frozen = _frozen_replay(envelope, replay)
-    preset = build_run_from_preset(case["preset"], case["variables"], validate_variables=True)
-    grants = _classic_replay_grants(case, preset, replay)
-    classic = _frozen_registry(capabilities, FrozenTools(replay, {}, "same question", replay_grants=grants), task_id)
-    desk_node = next(node for node in load_definition(f"builtin/{case['preset']}").nodes if node.node_id == desk_id)
-    role = load_role_card(desk_node.role_ref.role_id)
-    mode = next(mode for mode in role.modes if mode.name == (seat_mode or desk_node.mode))
-    matched_tools = {"get_sec_filings", "get_stock_news"}
-    role_tools = _role_tools(role, mode)
-    assert {"get_financial_statements", "get_sec_filings"} <= role_tools
-    assert set(classic.tool_names) & matched_tools == role_tools & matched_tools
-
-    def forbidden(*args, **kwargs):
-        pytest.fail("A live research tool reached execution")
-
-    monkeypatch.setattr(SecFilingsTool, "execute", forbidden)
-    monkeypatch.setattr(StockNewsTool, "execute", forbidden)
-
-    def both(name, args):
-        result = classic.execute(name, args)
-        assert result.encode() == frozen.handlers[name](args).encode()
-        assert len(result) <= TOOL_RESULT_LIMIT
-        return json.loads(result)
-
-    index = both("get_sec_filings", {"ticker": "aapl", "form": "10-k"})
-    row, = index["data"]["filings"]
-    assert row["filing_date"] == "2025-10-31"
-    args = {"ticker": "AAPL.US", "accession_number": row["accession_number"]}
-    unscoped = both("get_sec_filings", args)
-    assert unscoped["data"]["retained_items"] == ["7", "8"]
-    assert unscoped["paging"]["total"] == 12
-    assert unscoped["paging"]["returned"] == 4
-    page = both("get_sec_filings", {**args, "item": "Item 8", "offset": 3, "limit": 2})
-    assert page["data"]["filing"]["document_url"] == row["document_url"]
-    assert [passage["text"] for passage in page["data"]["excerpts"]] == [
-        "Item 8 passage number 3.", "Item 8 passage number 4.",
-    ]
-    assert page["paging"]["next_offset"] == 5
-    with pytest.raises(KeyError, match="包外"):
-        tool_result(envelope, "get_sec_filings", {**args, "item": "9"})
-    with pytest.raises(KeyError, match="包外"):
-        tool_result(envelope, "get_sec_filings", {**args, "accession_number": "0000320193-26-000011"})
-    if family == "investment_committee":
-        news = both("get_stock_news", {"code": "AAPL.US"})
-        assert news == {"ok": False, "status": "error", "error": "本实验不提供新闻（无可证明的历史窗口）"}
-    else:
-        assert "get_stock_news" not in classic.tool_names
 
 
 def test_equity_pack_refuses_unreadable_or_omitted_primary_text(expanded_equity, tmp_path):
@@ -913,3 +787,123 @@ def test_d2_and_solo_use_real_frozen_runtime_with_common_prompt(tmp_path, monkey
     assert [row["tokens"] for row in state["usage"]] == [200, 100]
     assert [row["llm_usage"]["calls"] for row in state["usage"]] == [4, 2]
     assert all(row["run_id"] and Decimal(row["paid"]) > 0 for row in state["usage"])
+
+
+def test_full_price_pack_clips_and_pages_in_desk_replay(expanded_crypto, monkeypatch):
+    from evals.desk_ab.live import _case_playbook, _desk_tool_surface, _frozen_replay, _replay_tools
+    from src.config.accessor import get_env_config
+    from src.product.tool_policy import ToolPolicy
+    from src.tools.market_data_tool import MarketDataTool
+
+    case, envelope = expanded_crypto
+    policy = ToolPolicy.from_config(get_env_config())
+    replay = _replay_tools(envelope, policy)
+
+    frozen = _frozen_replay(envelope, replay)
+    playbook, _ = _case_playbook(case)
+    _, scopes, _, _ = _desk_tool_surface(playbook, replay, policy)
+    assert "get_market_data" in scopes["onchain_analyst"]
+    assert {"get_sec_filings", "get_stock_news"}.isdisjoint(scopes["onchain_analyst"])
+    monkeypatch.setattr(MarketDataTool, "execute", lambda *a, **kw: pytest.fail("live bars must never execute"))
+    assert len(envelope["evidence"]["prices"]["BTC-USDT"]["1D"]["rows"]) == 365
+    assert len(envelope["evidence"]["prices"]["BTC-USDT"]["1H"]["rows"]) == 720
+
+    args = {"codes": ["BTC-USDT"], "start_date": case["day"], "end_date": "2027-01-01",
+            "interval": "1h", "adjustment": "raw", "max_rows": 5}
+    frozen_bytes = frozen.handlers["get_market_data"](args).encode("utf-8")
+    page = json.loads(frozen_bytes)
+    assert page["_coverage"]["BTC-USDT"]["end_date"] == case["day"]
+    assert page["_paging"]["total"] == 24
+    assert [row["trade_date"] for row in page["BTC-USDT"]] == [
+        case["day"] + f"T{hour}:00:00+00:00" for hour in ("22", "23")
+    ]
+    following = tool_result(envelope, "get_market_data", {**args, "offset": page["_paging"]["next_offset"]})
+    assert [row["trade_date"] for row in following["BTC-USDT"]] == [
+        case["day"] + f"T{hour:02}:00:00+00:00" for hour in range(5)
+    ]
+
+    daily = tool_result(envelope, "get_market_data", {**args, "interval": "1D"})
+    bar, = daily["BTC-USDT"]
+    assert (bar["open"], bar["high"], bar["low"], bar["close"], bar["volume"]) == ("100", "150", "90", "123", "48")
+    assert datetime.fromisoformat(bar["available_at"]) == datetime.fromisoformat(case["cutoff"])
+
+
+@pytest.mark.parametrize(("family", "desk_id", "seat_mode"), [
+    ("equity_research", "stock", None),
+    ("investment_committee", "bull_bear_debate", "bull"),
+    ("investment_committee", "bull_bear_debate", "bear"),
+])
+def test_equity_documents_and_news_replay_without_live_tools(
+    expanded_equity, tmp_path, monkeypatch, family, desk_id, seat_mode,
+):
+    """Replay the same scoped passages and news denial from Desk."""
+    from evals.desk_ab.live import _case_playbook, _desk_tool_surface, _frozen_replay, _replay_tools
+    from src.config.accessor import get_env_config
+    from src.config.limits import TOOL_RESULT_LIMIT
+    from src.desk.definitions import load_definition, load_role_card
+    from src.desk.lead import _role_tools
+    from src.product.tool_policy import ToolPolicy
+    from src.tools.sec_filings_tool import SecFilingsTool
+    from src.tools.stock_news_tool import StockNewsTool
+
+    _, collect = expanded_equity
+    case = next(case for case in load_plan()[0] if case["family"] == family)
+    evidence = collect(_sample_filing, selected_case=case)
+    envelope = freeze(tmp_path, case, lambda _: evidence)
+    assert set(evidence["prices"]) == {"AAPL.US", "SPY.US"}
+    assert set(evidence["filings"]) == {"AAPL.US"}
+    assert evidence["coverage"]["missing"] == []
+    limitations = evidence["coverage"]["limitations"]
+    assert limitations[0]["tool"] == "get_sec_filings" and "40" in limitations[0]["reason"]
+    assert "get_financial_statements" in {row["tool"] for row in evidence["coverage"]["excluded"]}
+
+    policy = ToolPolicy.from_config(get_env_config())
+    replay = _replay_tools(envelope, policy)
+
+    frozen = _frozen_replay(envelope, replay)
+    playbook, _ = _case_playbook(case)
+    _, scopes, _, _ = _desk_tool_surface(playbook, replay, policy)
+    desk_node = next(node for node in load_definition(f"builtin/{case['preset']}").nodes if node.node_id == desk_id)
+    role = load_role_card(desk_node.role_ref.role_id)
+    mode = next(mode for mode in role.modes if mode.name == (seat_mode or desk_node.mode))
+    matched_tools = {"get_sec_filings", "get_stock_news"}
+    role_tools = _role_tools(role, mode)
+    assert {"get_financial_statements", "get_sec_filings"} <= role_tools
+    assert role_tools & matched_tools <= frozen.handlers.keys()
+    step_id = f"{desk_id}_{seat_mode}" if seat_mode else desk_id
+    assert set(scopes[step_id]) & matched_tools == role_tools & matched_tools
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("A live research tool reached execution")
+
+    monkeypatch.setattr(SecFilingsTool, "execute", forbidden)
+    monkeypatch.setattr(StockNewsTool, "execute", forbidden)
+
+    def read_frozen(name, args):
+        result = frozen.handlers[name](args)
+        assert len(result) <= TOOL_RESULT_LIMIT
+        return json.loads(result)
+
+    index = read_frozen("get_sec_filings", {"ticker": "aapl", "form": "10-k"})
+    row, = index["data"]["filings"]
+    assert row["filing_date"] == "2025-10-31"
+    args = {"ticker": "AAPL.US", "accession_number": row["accession_number"]}
+    unscoped = read_frozen("get_sec_filings", args)
+    assert unscoped["data"]["retained_items"] == ["7", "8"]
+    assert unscoped["paging"]["total"] == 12
+    assert unscoped["paging"]["returned"] == 4
+    page = read_frozen("get_sec_filings", {**args, "item": "Item 8", "offset": 3, "limit": 2})
+    assert page["data"]["filing"]["document_url"] == row["document_url"]
+    assert [passage["text"] for passage in page["data"]["excerpts"]] == [
+        "Item 8 passage number 3.", "Item 8 passage number 4.",
+    ]
+    assert page["paging"]["next_offset"] == 5
+    with pytest.raises(KeyError, match="包外"):
+        tool_result(envelope, "get_sec_filings", {**args, "item": "9"})
+    with pytest.raises(KeyError, match="包外"):
+        tool_result(envelope, "get_sec_filings", {**args, "accession_number": "0000320193-26-000011"})
+    if family == "investment_committee":
+        news = read_frozen("get_stock_news", {"code": "AAPL.US"})
+        assert news == {"ok": False, "status": "error", "error": "本实验不提供新闻（无可证明的历史窗口）"}
+    else:
+        assert "get_stock_news" not in scopes[step_id]

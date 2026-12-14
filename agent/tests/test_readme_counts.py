@@ -200,7 +200,7 @@ def _counts() -> dict[str, int]:
     return {
         "skills": _bundled_skill_count(),
         "brokers": EXPECTED_BROKERS,
-        "presets": len(list((AGENT_DIR / "src" / "swarm" / "presets").glob("*.yaml"))),
+        "presets": len(list((AGENT_DIR / "src" / "desk" / "templates").glob("*.yaml"))),
         "alphas": len([p for p in (AGENT_DIR / "src" / "factors" / "zoo").rglob("*.py")
                        if p.stem != "__init__"]),
         "engines": _engine_count(),
@@ -397,8 +397,8 @@ def test_the_slash_table_is_the_router(name: str) -> None:
     # Scoped to the TUI table: the IM-channels section further down has its own
     # slash table (``/new``, ``/pairing list``) for a different command set.
     lines = _read(name).splitlines()
-    first = next(i for i, l in enumerate(lines) if l.startswith("| `/help`"))
-    last = next(i for i, l in enumerate(lines) if l.startswith("| `/quit`"))
+    first = next(i for i, line in enumerate(lines) if line.startswith("| `/help`"))
+    last = next(i for i, line in enumerate(lines) if line.startswith("| `/quit`"))
     rows = [line.split("`")[1].lstrip("/") for line in lines[first:last + 1]]
     expected = [command.name for command in SLASH_COMMANDS]
 
@@ -667,7 +667,7 @@ def test_every_registered_source_appears_in_the_data_sources_table(readme: str) 
     from backtest.loaders.registry import LOADER_REGISTRY, _ensure_registered
 
     _ensure_registered()
-    rows = [l for l in _read(readme).splitlines() if l.startswith("| `")]
+    rows = [line for line in _read(readme).splitlines() if line.startswith("| `")]
     table = " ".join(rows)
     missing = sorted(n for n in LOADER_REGISTRY if f"`{n}`" not in table)
     assert not missing, f"{readme}: sources missing from the Data Sources table: {missing}"

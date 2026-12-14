@@ -220,15 +220,15 @@ modes:
   - 'Conclusions must be data-grounded and actionable.'
   requires_compute: false
 source_refs:
-- agent/src/swarm/presets/risk_committee.yaml:16-32
-- agent/src/swarm/presets/risk_committee.yaml:49-61
-- agent/src/swarm/presets/risk_committee.yaml:78-112
-- agent/src/swarm/presets/portfolio_review_board.yaml:71-109
-- agent/src/swarm/presets/etf_allocation_desk.yaml:143-205
-- agent/src/swarm/presets/risk_committee.yaml:129-138
-- agent/src/swarm/presets/etf_allocation_desk.yaml:136-205
-- agent/src/swarm/presets/portfolio_review_board.yaml:64-109
-- agent/src/swarm/presets/risk_committee.yaml:9-32
-- agent/src/swarm/presets/risk_committee.yaml:42-61
-- agent/src/swarm/presets/risk_committee.yaml:71-112
-- agent/src/swarm/presets/risk_committee.yaml:122-138
+- agent/tests/fixtures/swarm_presets/risk_committee.yaml:16-32
+- agent/tests/fixtures/swarm_presets/risk_committee.yaml:49-61
+- agent/tests/fixtures/swarm_presets/risk_committee.yaml:78-112
+- agent/tests/fixtures/swarm_presets/portfolio_review_board.yaml:71-109
+- agent/tests/fixtures/swarm_presets/etf_allocation_desk.yaml:143-205
+- agent/tests/fixtures/swarm_presets/risk_committee.yaml:129-138
+- agent/tests/fixtures/swarm_presets/etf_allocation_desk.yaml:136-205
+- agent/tests/fixtures/swarm_presets/portfolio_review_board.yaml:64-109
+- agent/tests/fixtures/swarm_presets/risk_committee.yaml:9-32
+- agent/tests/fixtures/swarm_presets/risk_committee.yaml:42-61
+- agent/tests/fixtures/swarm_presets/risk_committee.yaml:71-112
+- agent/tests/fixtures/swarm_presets/risk_committee.yaml:122-138

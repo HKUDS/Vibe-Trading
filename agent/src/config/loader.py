@@ -205,15 +205,10 @@ def load_swarm_agent_config(
     *,
     runtime_root: Path | None = None,
 ) -> AgentConfig:
-    """Load the swarm-side AgentConfig using the M3 boot resolution order.
+    """Load operator-configured MCP servers for migrated workflows.
 
-    This is the helper boot wiring (``mcp_server.py``, ``api_server.py``, CLI
-    swarm runners, in-process ``swarm_tool``) calls before constructing
-    ``SwarmRuntime``. It returns an :class:`AgentConfig` (never ``None``) so
-    every caller can pass the result through to ``SwarmRuntime(agent_config=...)``
-    without conditional unwrapping. An empty config (``mcp_servers={}``) is
-    treated identically to ``agent_config=None`` by ``build_swarm_registry``,
-    so the swarm stays strictly local-tool-only when nothing is configured.
+    Desk requests only tools explicitly named in a role's allowlist and
+    applies the child tool policy before exposing a remote tool.
 
     Args:
         runtime_root: Override the directory the on-disk lookup uses. Defaults

@@ -248,14 +248,14 @@ modes:
   skills: [pair-trading, quant-statistics, correlation-analysis, ml-strategy]
   requires_compute: true
 source_refs:
-- agent/src/swarm/presets/pairs_research_lab.yaml:16-63
-- agent/src/swarm/presets/pairs_research_lab.yaml:80-151
-- agent/src/swarm/presets/statistical_arbitrage_desk.yaml:16-63
-- agent/src/swarm/presets/ml_quant_lab.yaml:15-34
-- agent/src/swarm/presets/ml_quant_lab.yaml:44-68
-- agent/src/swarm/presets/research.yaml:14
-- agent/src/swarm/presets/research.yaml:29-35
-- agent/src/swarm/presets/ml_quant_lab.yaml:9-34
-- agent/src/swarm/presets/pairs_research_lab.yaml:9-63
-- agent/src/swarm/presets/pairs_research_lab.yaml:73-151
-- agent/src/swarm/presets/statistical_arbitrage_desk.yaml:9-63
+- agent/tests/fixtures/swarm_presets/pairs_research_lab.yaml:16-63
+- agent/tests/fixtures/swarm_presets/pairs_research_lab.yaml:80-151
+- agent/tests/fixtures/swarm_presets/statistical_arbitrage_desk.yaml:16-63
+- agent/tests/fixtures/swarm_presets/ml_quant_lab.yaml:15-34
+- agent/tests/fixtures/swarm_presets/ml_quant_lab.yaml:44-68
+- agent/tests/fixtures/swarm_presets/research.yaml:14
+- agent/tests/fixtures/swarm_presets/research.yaml:29-35
+- agent/tests/fixtures/swarm_presets/ml_quant_lab.yaml:9-34
+- agent/tests/fixtures/swarm_presets/pairs_research_lab.yaml:9-63
+- agent/tests/fixtures/swarm_presets/pairs_research_lab.yaml:73-151
+- agent/tests/fixtures/swarm_presets/statistical_arbitrage_desk.yaml:9-63

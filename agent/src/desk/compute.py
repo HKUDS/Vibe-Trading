@@ -321,7 +321,7 @@ def _contains_file_reference(value: object) -> bool:
 def _run_backtest(
     root: Path, registry: ToolRegistry, arguments: dict, records: Sequence[EvidenceRecord],
     parent_ids: frozenset[str], as_of: datetime,
-    market_inputs: Mapping[str, tuple[str, Mapping]],
+    market_inputs: Mapping[str, tuple[str, Mapping]], *, isolation_limits: Mapping | None = None,
 ) -> tuple[str, _Computation | None]:
     config_path = _local(root, _CONFIG)
     strategy_path = _local(root, _STRATEGY)
@@ -340,6 +340,8 @@ def _run_backtest(
     # The engine's frozen branch consumes the local manifest and disables live
     # enrichment. Freeze only the authorized market observations selected here.
     manifest_path = config.get("frozen_data_manifest")
+    if isolation_limits is not None and manifest_path is not None:
+        raise ValueError("Desk backtests use visible market evidence. Omit frozen_data_manifest.")
     if manifest_path is None:
         manifest, used = _freeze_observations(root, config, records, as_of, market_inputs, parent_ids)
         parent_ids |= used
@@ -362,7 +364,15 @@ def _run_backtest(
     roots = replace(registry.policy.file_roots, runs=str(root), confined_writes=root)
     started = datetime.now(timezone.utc)
     try:
-        result = json.loads(redact_tool_result(BacktestTool(roots=roots).execute(**arguments)))
+        if isolation_limits is None:
+            result = json.loads(redact_tool_result(BacktestTool(roots=roots).execute(**arguments)))
+        else:
+            from .isolated_backtest import run_authored_backtest
+
+            raw = run_authored_backtest(
+                root, inputs, _BACKTEST_OUTPUTS, timeout_seconds=isolation_limits["timeout_seconds"],
+            )
+            result = json.loads(redact_tool_result(json.dumps(raw)))
     finally:
         finished = datetime.now(timezone.utc)
         _local(root, _CONFIG)
@@ -493,6 +503,7 @@ def _execute(
         if name == "backtest":
             return _run_backtest(
                 root, registry, {"run_dir": str(root)}, records, frozenset(parents), as_of, market_inputs or {},
+                isolation_limits=backtest_limits,
             )
         if name == DECLARATIVE_BACKTEST:
             if backtest_limits is None:

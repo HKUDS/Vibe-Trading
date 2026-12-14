@@ -55,6 +55,8 @@ export interface SwarmRunStatus {
   completedAt?: number;
   finalReport?: string;
   reportIsPartial?: boolean;
+  can_resume?: boolean;
+  can_retry?: boolean;
   agents: SwarmAgentStatus[];
   // Run-level cost telemetry. Names mirror the GET /swarm/runs/{id} response,
   // but the values arrive from swarm events or, on replay, are hydrated from

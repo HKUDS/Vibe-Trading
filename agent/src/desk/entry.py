@@ -13,10 +13,10 @@ from src.config.paths import get_runtime_root
 from src.providers.registry import get_provider_capabilities, provider_requires_key
 from src.providers.request_guards import _validate_authorization_credential
 from src.providers.selection import LLM_API_KEY_PLACEHOLDERS, is_configured_secret
-from src.providers.settings import CONFIG_LOCK, current_settings, resolve_config
-from src.swarm.models import RunStatus, SwarmRun
-from src.swarm.runtime import cancel_indexed_run
-from src.swarm.store import SwarmStore, _RunStateLockError
+from src.providers.settings import CONFIG_LOCK, ProviderConfig, current_settings, resolve_config
+from src.run_store.models import RunStatus, SwarmRun
+from src.run_store.runtime import cancel_indexed_run
+from src.run_store.store import SwarmStore, _RunStateLockError
 
 from .contracts import DEFAULT_BUDGET_PROFILE, DeskDefinition
 from .definitions import InvalidDeskDefinition, _compile_document, list_definition_ids, load_definition_document
@@ -25,14 +25,11 @@ from .playbook import Playbook, compile_playbook
 from .runner import _overlay
 
 if TYPE_CHECKING:
-    from src.swarm.runtime import SwarmRuntime
-
     from .migrate import MigrationReport
 
 _LOG = logging.getLogger(__name__)
 _CARD_PATH = Path("desk") / "run_card.json"
 _MIGRATION_MODULE = "src.desk.migrate"
-DESK_RETRY_ERROR = "Desk checkpoints cannot be retried through Swarm. Start a new run explicitly."
 
 
 class DeskRevisionConflict(ValueError):
@@ -86,7 +83,7 @@ def migrate_presets_best_effort() -> MigrationReport | None:
     return None
 
 
-def _validate_model_configuration() -> None:
+def _validate_model_configuration() -> ProviderConfig:
     settings: dict[str, str] = {}
     try:
         with CONFIG_LOCK:
@@ -123,6 +120,7 @@ def _validate_model_configuration() -> None:
         raise DeskModelConfigurationError(
             "desk_model_configuration_invalid", "Check the model provider configuration in Settings.",
         ) from exc
+    return snapshot
 
 
 def _validate_launch_variables(definition: DeskDefinition, user_vars: dict[str, str]) -> None:
@@ -271,12 +269,11 @@ def cancel_desk_run_in_store(store: SwarmStore, run_id: str) -> bool:
 
 
 def cancel_swarm_run(
-    runtime: SwarmRuntime, store: SwarmStore, run_id: str, *, raise_lock_errors: bool = False,
+    store: SwarmStore, run_id: str, *, raise_lock_errors: bool = False,
 ) -> bool:
     """Cancel a run through its owner or the shared cross-process marker.
 
     Args:
-        runtime: Classic runtime available to the caller.
         store: Shared storage for the target run.
         run_id: ID of the run to cancel.
         raise_lock_errors: Propagate store lock refusals to a caller that can distinguish them.
@@ -295,7 +292,7 @@ def cancel_swarm_run(
             return cancel_desk_run_in_store(store, run_id)
         if not active:
             return False
-        return runtime.cancel_run(run_id) or cancel_indexed_run(run_id) or (active and store.request_cancel(run_id))
+        return cancel_indexed_run(run_id) or store.request_cancel(run_id)
     except _RunStateLockError:
         if raise_lock_errors:
             raise

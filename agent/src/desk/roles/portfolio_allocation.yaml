@@ -187,14 +187,14 @@ modes:
   - 'Next scheduled review date / trigger for rebalancing'
   skills: [asset-allocation, risk-analysis, hedging-strategy, strategy-generate]
 source_refs:
-- agent/src/swarm/presets/global_allocation_committee.yaml:92-108
-- agent/src/swarm/presets/global_equities_desk.yaml:145-172
-- agent/src/swarm/presets/macro_rates_fx_desk.yaml:149-184
-- agent/src/swarm/presets/etf_allocation_desk.yaml:222-258
-- agent/src/swarm/presets/fund_selection_panel.yaml:124-159
-- agent/src/swarm/presets/etf_allocation_desk.yaml:229-258
-- agent/src/swarm/presets/etf_allocation_desk.yaml:215-258
-- agent/src/swarm/presets/fund_selection_panel.yaml:117-159
-- agent/src/swarm/presets/global_allocation_committee.yaml:85-108
-- agent/src/swarm/presets/global_equities_desk.yaml:138-172
-- agent/src/swarm/presets/macro_rates_fx_desk.yaml:142-184
+- agent/tests/fixtures/swarm_presets/global_allocation_committee.yaml:92-108
+- agent/tests/fixtures/swarm_presets/global_equities_desk.yaml:145-172
+- agent/tests/fixtures/swarm_presets/macro_rates_fx_desk.yaml:149-184
+- agent/tests/fixtures/swarm_presets/etf_allocation_desk.yaml:222-258
+- agent/tests/fixtures/swarm_presets/fund_selection_panel.yaml:124-159
+- agent/tests/fixtures/swarm_presets/etf_allocation_desk.yaml:229-258
+- agent/tests/fixtures/swarm_presets/etf_allocation_desk.yaml:215-258
+- agent/tests/fixtures/swarm_presets/fund_selection_panel.yaml:117-159
+- agent/tests/fixtures/swarm_presets/global_allocation_committee.yaml:85-108
+- agent/tests/fixtures/swarm_presets/global_equities_desk.yaml:138-172
+- agent/tests/fixtures/swarm_presets/macro_rates_fx_desk.yaml:142-184

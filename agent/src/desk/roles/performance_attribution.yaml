@@ -141,8 +141,8 @@ modes:
     for the Brinson decomposition, and `factor_analysis` only for the factor IC work.
   skills: [performance-attribution, multi-factor]
 source_refs:
-- agent/src/swarm/presets/portfolio_review_board.yaml:16-54
-- agent/src/swarm/presets/portfolio_review_board.yaml:18-54
-- agent/src/swarm/presets/fund_selection_panel.yaml:49-107
-- agent/src/swarm/presets/fund_selection_panel.yaml:42-107
-- agent/src/swarm/presets/portfolio_review_board.yaml:9-54
+- agent/tests/fixtures/swarm_presets/portfolio_review_board.yaml:16-54
+- agent/tests/fixtures/swarm_presets/portfolio_review_board.yaml:18-54
+- agent/tests/fixtures/swarm_presets/fund_selection_panel.yaml:49-107
+- agent/tests/fixtures/swarm_presets/fund_selection_panel.yaml:42-107
+- agent/tests/fixtures/swarm_presets/portfolio_review_board.yaml:9-54

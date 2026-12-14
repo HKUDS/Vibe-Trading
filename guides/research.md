@@ -281,7 +281,199 @@ vibe-trading run -p "Deep dive BTC on-chain: whale flows, exchange balances, min
 
 ### Desk Workflows
 
+In **Desk**, enter a research question and choose **Build my team**. The
+configured model chooses roles, modes, dependencies and report headings. This
+saves a new workflow and opens the canvas. You can change the task, drag in
+more roles and save another revision before starting research. Each new plan
+gets its own ID. Existing workflows and completed reports stay unchanged.
+
+For manual setup, open **Desk → Start from scratch**, enter a workflow ID and choose **Create workflow**.
+This creates a saved workflow with a required `goal` input, collection and report
+endpoints. Drag a role between stages to run it later, or into a stage to run it
+alongside the other roles. You can also add roles with the keyboard and change
+their stage in the inspector. Mark the roles needed for a complete report.
+
+In chat, try “Build a team to compare two ETFs. Assess fees and drawdown
+in parallel, then have a reviewer check both. Save it for me to edit.”
+The agent can call `run_desk(action="roles")` and submit its own proposal
+with `action="compose"`. The response includes `editor_url` and `preset_name`.
+To research the saved task, call `run_desk` with that preset name and omit
+the prompt. By default the lead coordinates the team and delivers the report. Choosing an existing preset directly skips composition.
+
+The CLI command `vibe-trading desk compose "Compare ETF fees and drawdowns"`
+and `POST /api/desk/compose` with a `prompt` use the same planner. Automatic
+planning normally makes one separately budgeted model request. When only percentage
+values change or you repeat the same question, Desk can copy an unedited plan
+generated with the same model and role catalog. This skips planning, creates a
+new editable ID and uses the new question. All research runs again. Plans with
+execution overrides, file handoffs or numbers in the title or headings are
+excluded. The API and agent receipt identify the source as `reused_from`.
+Providing an explicit `proposal` always uses your graph and skips planning. Only catalog roles and modes are accepted.
+For a price comparison, the planner prefers a single analyst who can access
+prices. For a contested decision it can add a reviewer. You can change the
+seats and dependencies before running the saved workflow.
+
+#### Choosing an author and allowing collaboration
+
+Select **Final report author** on the canvas to give a specialist the final
+turn. The host schedules the required research and its prerequisites in waves.
+By default, the author contributes a research note, then writes the report using the same
+role and model settings. The author receives the team findings, open gaps,
+workflow changes and report handoffs. There is no second editorial pass.
+A two-sided debate needs a separate author or individually named seats.
+
+An analyst without delivery duties only does research. To have a separate
+chair judge the findings without writing an earlier research note, select a
+terminal author and check **Author only writes the report**. The proposal uses
+`synthesis_only: true` alongside `deliver_by`. The author needs a separate
+research contributor, cannot belong to a blind pair, produce research handoffs
+or be an upstream dependency. Direct prerequisites become required.
+The author can still read the evidence and report files.
+
+For a self-contained task, **Use only the facts in the task** sets
+`supplied_only: true`. This disables data retrieval, file tools and external
+calculation tools for the whole team. Peer discussion and local arithmetic
+checks remain available. Clear the option before adding file or evidence
+handoffs. The planner can choose both options. Review them before launching
+a saved team on a different task.
+
+On adaptive desks, a specialist can request an independent calculation when
+competing estimates fall on opposite sides of a limit. This uses the run’s
+existing research budget. The host evaluates arithmetic expressions in visible
+analyst notes and passes the results to the next reader. A successful check
+confirms the arithmetic only. The analyst still needs to justify the inputs,
+dates, units and formula. Fixed plans and locked seats retain their restrictions.
+
+For example, save the following as `committee.json` and run
+`vibe-trading desk compose "Review an ETF allocation" --proposal committee.json`.
+The API and the `run_desk` tool accept the same object as `proposal`.
+
+```json
+{
+  "title": "Allocation committee",
+  "seats": [
+    {"id": "fund", "role": "fund_selection", "mode": "etf"},
+    {"id": "risk", "role": "portfolio_risk", "mode": "drawdown"},
+    {"id": "review", "role": "independent_review", "after": ["fund", "risk"]}
+  ],
+  "sections": ["Evidence", "Vote"],
+  "decision": "Vote",
+  "deliver_by": "review",
+  "adaptive": true,
+  "locked": ["fund"]
+}
+```
+
+New compositions default to adaptive collaboration. Saved definitions without
+`adaptive` keep their original fixed graph. You can change the setting, lock a
+seat and its connections, drag roles and save a new revision before starting.
+Use explicit dependencies for mandatory reviews. A model chooses whether to
+use an optional consultation, even when the task describes a preferred team.
+
+During live research, eligible seats and the coordinator can use `collaborate`.
+
+- `inspect` lists the run's seats, status, dependencies, locks and role catalog.
+- `invite` gives a catalog specialist a question. `consult` sends a follow-up to
+  an existing role in a separate, metered turn. It includes that seat's earlier
+  note if complete. Either action can pass selected visible `evidence_ids`.
+  The requester can read the reply and its original evidence. Other readers
+  receive a consultation receipt through the requester. They need a separate
+  grant for raw evidence.
+- `revise` replaces an unstarted seat's `after` list. Desk checks for cycles and
+  protects locked connections, blind openings, rebuttal prerequisites and
+  declared file and evidence handoffs.
+
+For a narrow question, set `brief: true` on an invitation or consultation for
+one model request without tools. Set `independent: true` to omit previous
+answers and limit explicit evidence sharing to observations or computations.
+Ask a neutral question because its text and the original task remain visible.
+Inspect shows the caller’s evidence and the run’s charged tokens and ceiling.
+
+A visible analyst note can include a paired test, for example
+`SCENARIO net | USD | Q2 | given | 120-40 | 120-65 | >= 75`.
+Desk compares both decimal results before rounding. The source is `given`
+or a list of evidence IDs. Missing references remain unresolved. The
+handoff also carries open questions, disputes and rejected hypotheses marked
+`OPEN`, `DISPUTE` and `REJECTED`. These remain analyst statements.
+The host checks only complete visible lines and never promotes a calculation
+to an observed fact. Review the actual inputs, units and period separately.
+
+Consultations draw from research allocations. The report reserve, host policy,
+role tool restrictions, deadlines and cancellation still apply. The defaults in
+`lead.yaml` allow ten additional turns for specialists, three levels of delegation
+and 24 graph changes. Blind openings and frozen replays cannot initiate changes.
+Review **Workflow changes** on the run page or `workflow_changes` in the run
+payload. Changes stay with the run and its checkpoint. The saved template is
+unchanged.
+
+When the lead delegates dependent steps together with `share_daily_closes`,
+a reviewer can receive dated closes, units, source references and computed
+changes from completed direct inputs. This does not grant raw record access
+or pass prices across blind openings. In a batch where each reviewer has a
+direct price collector, Desk can shift some of the reviewers’ surplus budget
+to collection while preserving the minimum per seat and the report reserve.
+For required steps, Desk can use scheduling slack to meet the minimum if
+every remaining seat still fits after reserving tokens for the lead,
+coordination and the report.
+
+For daily comparisons, specify a single date range such as
+`2026-10-20 through 2026-10-21`. Desk uses a complete pair for those dates
+and rejects conflicting observations for a shared endpoint. Multiple
+ranges do not select a preferred pair. For a requested figures register,
+Desk computes named returns and spreads from full-precision prices.
+It fills matching formula placeholders and corrects a one-unit rounding
+difference at the fourth decimal place, including matching metric links.
+The verification record retains the model draft alongside any calculated
+version. The verifier independently checks the displayed figures.
+
+For example, this API body gives the reviewer both upstream results.
+
+```json
+{
+  "prompt": "Compare ETF fees and drawdowns",
+  "proposal": {
+    "title": "ETF review",
+    "seats": [
+      {"id": "fees", "role": "fund_selection", "mode": "etf"},
+      {"id": "risk", "role": "portfolio_risk", "mode": "drawdown"},
+      {"id": "review", "role": "independent_review", "after": ["fees", "risk"]}
+    ],
+    "sections": ["Fees", "Drawdowns", "Limitations"]
+  }
+}
+```
+
+A new Bull–Bear Debate starts with independent openings. Drag **Cross-rebuttal**
+onto that debate or check its box to let each side respond to the other.
+For two roles paired in the editor, either checkbox controls both seats.
+Add an independent risk review in a later stage if you want it. It receives the
+latest round you selected. Existing debates without an explicit round count
+keep two rounds. Copy a built-in template to edit it without changing the original.
+
+The API creates a blank workflow with `POST /api/desk/definitions?definition_id=user%2Fmy_research`.
+Use the returned revision when saving edits. For a native debate set
+`parameters.rounds` to 1 or 2. For a pair in `playbook.blind_pairs`, set
+`playbook.pair_rounds` using the first seat ID as the key. Saved workflows
+use the same role permissions and run budgets as templates.
+
+For a two-session comparison, Desk checks the two daily closes, recomputes
+signed returns and subtracts unrounded returns to get percentage-point
+differences. The instruments must share the dates, session basis, currency
+and adjustment. A first page with more history can support the comparison
+only if it contains both consecutive calendar days through the requested
+end date for each instrument. Conflicting observations remain unverified.
+
+In reports with a `figures` block, repeat a verified measurement as
+`[+1.2300%](#daily_return)` using the entry's ID, signed value, unit and
+precision. An adjacent tag such as `+1.2300% [#daily_return](#daily_return)`
+also works when its label and target agree. A price can cite its original
+field directly. A general citation to a table cannot verify which asset or session a price describes.
+A verified measurement does not certify the surrounding argument.
+
 ```bash
+# Run your saved workflow after adding roles
+vibe-trading --swarm-run user/my_research '{"goal":"Compare the two investment theses"}'
+
 # Bull/bear debate on a stock
 vibe-trading --swarm-run investment_committee '{"target":"TSLA","market":"US"}'
 
@@ -294,14 +486,72 @@ vibe-trading --swarm-run crypto_trading_desk '{"asset": "ETH-USDT", "timeframe":
 # Global macro portfolio allocation
 vibe-trading --swarm-run macro_rates_fx_desk '{"focus": "Fed pivot impact on EM bonds"}'
 
-# Classic runs only. Resume a failed or cancelled run and reuse completed tasks.
+# Resume a failed, cancelled or partial Desk run from its last verified steps.
 vibe-trading --swarm-retry <run_id> --swarm-resume
 ```
 
-Start a new run to repeat a Desk playbook. The lead and roles with compute access
+Omit `--swarm-resume` for a fresh attempt. Both commands allocate a new run ID and
+a new budget. The source run keeps its original costs and files. Resume restores
+the saved plan and role bindings, verifies evidence and artifact hashes, and
+skips completed roles whose inputs are still current. A failed blind seat can
+repeat without seeing its peers' answers. A changed role binding or damaged
+checkpoint prevents reuse. A classic Swarm archive with the original agents
+and tasks can also resume in Desk. Imported summaries count as analysis.
+Archives without the required state remain readable. If the classic preset
+still resolves to a Desk definition, it can start again from the beginning.
+
+In the editor, select a role or the report step and open **Execution settings**.
+Set a model on the configured provider, an iteration limit, a timeout in seconds
+and a retry limit. Blank fields inherit the run defaults. Retries cover requests
+known to have failed before submission. All roles share the run budget.
+
+Use **Upstream files** on a dependent step to select files from a direct
+predecessor. Paths are workspace-relative. Require a receipt for calculated
+outputs. Copying a script does not execute it. Blind peers cannot exchange files.
+An operator-enabled legacy Python step can run an authored script in a required
+offline sandbox. General shell commands remain unavailable. For authored
+backtests, write `compute/config.json` and `compute/code/signal_engine.py` and
+supply market evidence IDs. Desk builds the frozen manifest itself. The worker
+gets a separate directory containing only the strategy, configuration and frozen
+inputs. The report reads delivered files relative to the run directory.
+
+Migrated custom MCP tools require an explicit tool name and an operator-configured
+server. Desk checks the child tool policy and admits only read-only remote tools.
+A missing or denied tool is reported on the affected role.
+
+The lead and roles with compute access
 can use `backtest_declarative` for long-only buy-and-hold or moving-average
 crossovers on complete price observations they can read. The isolated worker
 returns a receipt for the calculated metrics.
+
+The lead can assign an optional analyst before a required review or include
+both in one batch. Desk protects the budget for outstanding required steps.
+Independent roles can work in parallel. Blind openings stay separate.
+A review waits for its required inputs. If a specialist fails or returns
+a partial answer, the reviewer receives the gap and the report still lists
+any incomplete required work.
+
+For the built-in investment committee, the bull and bear research independently.
+After both openings succeed, the lead can inspect their evidence and send
+both rebuttals, the independent review and the chair decision in one batch.
+The two rebuttals can run together. The reviewer waits for both, then the
+chair weighs the objections. The lead writes the report and distinguishes
+a reason to review the decision from evidence that would reverse it.
+
+Desk tracks which versions each reviewer received. A revised input or a
+newly supplied optional input puts affected reviews and downstream decisions
+back on the unfinished list. Independent conclusions remain valid. A team
+with no mandatory roles needs at least one completed specialist contribution
+for a complete report. The lead can still deliver a partial report with gaps.
+
+A reviewer can read both sides of a long debate in one request. Desk returns a
+first page for each side and a separate continuation offset for each unfinished
+answer. Numeric observations stay intact. A role must still have access to every
+requested source.
+
+When all required work is current and the next input alone is likely to
+exhaust the lead's research allowance, the lead writes from available
+evidence and names remaining gaps. The usual admission checks still apply.
 
 The lead and its children share one token limit. Set
 `VIBE_TRADING_DESK_LIVE_TOKEN_LIMIT` to a positive integer to lower the default
@@ -316,11 +566,10 @@ unsent. If the provider reports more tokens than reserved, Desk stops admitting
 requests. Provider-side formatting can change, so this limit cannot guarantee a
 particular invoice. Using the protected report reserve yields a partial report.
 
-Each task on the classic runner keeps its reports, summary and message log under
-`artifacts/<agent_id>/<task_id>/`, so tasks assigned to the same agent retain
-their own output during sequential or parallel execution. Retrying a task clears
-only that task's output; completed task artifacts remain available to downstream
-workers. Resume also preserves artifacts recorded by older runs.
+Desk keeps each attempt in `nodes/<attempt_id>/` and seals exported artifacts in
+`nodes/.handoffs/`. Legacy reports under `artifacts/<agent_id>/<task_id>/` remain
+in the same run archive. Old custom YAMLs are backed up before migration. Review
+the migration report for unknown tools, unmatched roles and local edits.
 
 ### Cross-Session Memory
 

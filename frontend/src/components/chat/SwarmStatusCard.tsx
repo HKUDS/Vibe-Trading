@@ -184,12 +184,21 @@ function runTone(status: SwarmRunStatus["status"]): string {
   }
 }
 
+function continuedRun(status: SwarmRunStatus, runId: string): SwarmRunStatus {
+  return {
+    ...status, runId, status: "pending", startedAt: Date.now(), completedAt: undefined,
+    finalReport: undefined, reportIsPartial: false, agents: [], currentLayer: 0,
+    total_input_tokens: undefined, total_output_tokens: undefined, token_source: undefined,
+    can_resume: undefined, can_retry: undefined,
+  };
+}
+
 export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalStatus }: Props) {
   const continuationKey = `swarm-continuation:${originalStatus.runId}`;
   const [continued, setContinued] = useState<SwarmRunStatus | null>(() => {
     try {
       const runId = localStorage.getItem(continuationKey);
-      return runId ? { ...originalStatus, runId, status: "pending", completedAt: undefined } : null;
+      return runId ? continuedRun(originalStatus, runId) : null;
     } catch { return null; }
   });
   const [resuming, setResuming] = useState(false);
@@ -216,13 +225,13 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
     void poll();
     return () => { disposed = true; clearTimeout(timer); };
   }, [activeRunId]);
-  const resume = async () => {
+  const resume = async (reuse = true) => {
     setResuming(true);
     setResumeError("");
     try {
-      const run = await api.retrySwarmRun(status.runId, true);
+      const run = await api.retrySwarmRun(encodeURIComponent(status.runId), reuse);
       try { localStorage.setItem(continuationKey, run.id); } catch { /* Storage may be unavailable. */ }
-      setContinued({ ...status, runId: run.id, status: "pending", completedAt: undefined });
+      setContinued(continuedRun(status, run.id));
     } catch (error) {
       setResumeError(String(error));
     } finally { setResuming(false); }
@@ -308,10 +317,15 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
             </div>
           </details>
         )}
-        {status.kind !== "desk" && ["failed", "cancelled"].includes(status.status) && (
-          <button type="button" className="mt-3 rounded border px-3 py-1 text-xs" disabled={resuming} onClick={() => void resume()}>
-            {t("swarmStatus.continueWork")}
-          </button>
+        {(["failed", "cancelled"].includes(status.status) || status.reportIsPartial) && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {status.can_resume !== false && <button type="button" className="rounded border px-3 py-1 text-xs" disabled={resuming} onClick={() => void resume()}>
+              {typedT(status.kind === "desk" ? "desk.resumeRun" : "swarmStatus.continueWork")}
+            </button>}
+            {(status.kind === "desk" ? status.can_retry !== false : status.can_retry === true) && <button type="button" className="rounded border px-3 py-1 text-xs" disabled={resuming} onClick={() => void resume(false)}>
+              {typedT("desk.restartRun")}
+            </button>}
+          </div>
         )}
         {activeRunId && (
           <button type="button" className="mt-3 rounded border px-3 py-1 text-xs" onClick={() => {

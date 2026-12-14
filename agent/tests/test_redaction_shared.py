@@ -647,20 +647,6 @@ def test_metadata_exception_is_exact_and_cannot_hide_a_credential_suffix(key: st
     assert redact_payload({key: 123}) == {key: "[redacted]"}
 
 
-def test_metadata_validation_reaches_swarm_argument_previews() -> None:
-    from src.swarm.node import _preview_tool_arguments
-
-    preview = _preview_tool_arguments({
-        "token_budget": "opaque-test-credential",
-        "token_usage": {"total_input_tokens": 7, "accessToken": "nested-test-credential"},
-        "totalOutputTokens": 12,
-    })
-    assert preview["token_budget"] == "[redacted]"
-    assert "nested-test-credential" not in json.dumps(preview)
-    assert "7" in preview["token_usage"]
-    assert preview["totalOutputTokens"] == "12"
-
-
 def test_metadata_validation_reaches_trace_events_and_result_previews(tmp_path: Path) -> None:
     payload = {"tokenBudget": "opaque-test-credential", "totalInputTokens": 23,
                "tokenUsage": {"refreshToken": "nested-test-credential", "cached": 12}}

@@ -591,20 +591,10 @@ def test_shell_tools_api_request_accepts_explicit_opt_in(
 def test_dns_rebound_swarm_run_does_not_enable_shell_tools_by_default(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    captured: dict[str, object] = {}
+    def unexpected_launch(*args, **kwargs):
+        pytest.fail("Rejected request reached Desk launch")
 
-    class FakeRuntime:
-        def start_run(self, preset_name: str, user_vars: dict, include_shell_tools: bool = False):
-            captured["preset_name"] = preset_name
-            captured["user_vars"] = user_vars
-            captured["include_shell_tools"] = include_shell_tools
-            return SimpleNamespace(
-                id="swarm-test-no-shell",
-                status=SimpleNamespace(value="running"),
-                preset_name=preset_name,
-            )
-
-    monkeypatch.setattr(api_server, "_get_swarm_runtime", lambda: FakeRuntime())
+    monkeypatch.setattr("src.api.desk_routes.launch_from_payload", unexpected_launch)
     monkeypatch.setenv("API_AUTH_KEY", "secret")
     monkeypatch.setattr(api_server, "_API_KEY", "secret")
 
@@ -622,9 +612,8 @@ def test_dns_rebound_swarm_run_does_not_enable_shell_tools_by_default(
 
     # The rebound-host middleware (#242) rejects the attacker-controlled Host
     # before /swarm/runs runs, so the request never reaches the point where shell
-    # tools would be granted — the swarm runtime is never invoked.
+    # tools would be granted — the Desk launcher is never invoked.
     assert response.status_code == 403
-    assert "include_shell_tools" not in captured
 
 
 def test_dns_rebound_session_message_does_not_enable_shell_tools_by_default(
@@ -845,7 +834,6 @@ def test_swarm_run_endpoints_reject_traversal_run_id() -> None:
         ("get", "/swarm/runs/foo.bar"),
         ("get", "/swarm/runs/foo.bar/events"),
         ("post", "/swarm/runs/foo.bar/cancel"),
-        ("post", "/swarm/runs/foo.bar/retry"),
     ):
         response = getattr(client, method)(path)
         assert response.status_code == 400, f"{method.upper()} {path} should be rejected"
