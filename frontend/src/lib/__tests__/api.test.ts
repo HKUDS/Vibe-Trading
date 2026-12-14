@@ -148,7 +148,7 @@ describe("api request helper", () => {
       removeItem: vi.fn(),
     });
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ labels: ["A", "B"], matrix: [[1, 0], [0, 1]] }), {
+      new Response(JSON.stringify({ correlation: { labels: ["A", "B"], matrix: [[1, 0], [0, 1]] } }), {
         status: 200,
         headers: { "content-type": "application/json" },
       }),
@@ -157,12 +157,11 @@ describe("api request helper", () => {
 
     const { api } = await loadApiModule();
 
-    await expect(api.getCorrelation("A,B", 90, "pearson")).resolves.toEqual({
-      labels: ["A", "B"],
-      matrix: [[1, 0], [0, 1]],
+    await expect(api.getCorrelationAnalysis("A,B", 90, "pearson", false)).resolves.toEqual({
+      correlation: { labels: ["A", "B"], matrix: [[1, 0], [0, 1]] },
     });
     expect(fetchMock).toHaveBeenCalledWith(
-      "/correlation?codes=A%2CB&days=90&method=pearson",
+      "/correlation/analysis?codes=A%2CB&days=90&method=pearson&include_regime=false",
       expect.objectContaining({
         headers: expect.objectContaining({ Authorization: "Bearer remote-test-key" }),
       }),
@@ -185,7 +184,7 @@ describe("api request helper", () => {
       params: {},
     };
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(regime), {
+      new Response(JSON.stringify({ regime }), {
         status: 200,
         headers: { "content-type": "application/json" },
       }),
@@ -194,9 +193,9 @@ describe("api request helper", () => {
 
     const { api } = await loadApiModule();
 
-    await expect(api.getCorrelationRegime("A,B", 90)).resolves.toEqual(regime);
+    await expect(api.getCorrelationAnalysis("A,B", 90, "pearson", true)).resolves.toEqual({ regime });
     expect(fetchMock).toHaveBeenCalledWith(
-      "/correlation/regime?codes=A%2CB&days=90",
+      "/correlation/analysis?codes=A%2CB&days=90&method=pearson&include_regime=true",
       expect.objectContaining({
         headers: expect.objectContaining({ Authorization: "Bearer remote-test-key" }),
       }),
@@ -225,7 +224,7 @@ describe("api request helper", () => {
     await i18n.changeLanguage("en");
 
     expect(apiModule.AUTH_REQUIRED_MESSAGE).toBe("Add an API key in Settings.");
-    await expect(apiModule.api.getCorrelation("A,B", 90, "pearson")).rejects.toMatchObject({
+    await expect(apiModule.api.getCorrelationAnalysis("A,B", 90, "pearson", false)).rejects.toMatchObject({
       status: 401,
       message: "Add an API key in Settings.",
     } satisfies Partial<ApiError>);

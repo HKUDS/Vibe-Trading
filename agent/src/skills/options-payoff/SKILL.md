@@ -26,6 +26,13 @@ multiplier, commission, chart bounds, and IV scenarios. The tool returns an
 expiry curve, a spot × IV scenario matrix, and analytic breakeven/max-risk
 results that do not depend on the display grid containing every strike.
 
+For a comparison, send a base `label` and up to five `alternatives` (each with
+`label` and `legs`) in one call. All strategies share the stock position and
+spot × IV grid. Set `baseline_index` to 0 for the base or 1–5 for an alternative.
+Read `delta_to_baseline` in each grid for P&L differences. Cap, floor and cost
+return comparisons always use the original base. Pass `expiry_spot_values`
+for exact expiry prices, including prices outside the chart.
+
 ---
 
 ## 1. Supported Strategy Types

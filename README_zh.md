@@ -286,7 +286,7 @@ vibe-trading alpha bench --zoo gtja191 --universe csi300 --period 2018-2025 --to
 |---|---|
 | Alpha Zoo | 评测 Qlib、Alpha101、GTJA、学术与基本面因子，比较不同期限的 IC，并用滚动样本外检验复核。 |
 | 回测引擎 | 模拟 A 股涨跌停、加密资产资金费率与期货保证金，跨市场共享资金池并逐笔检查成交。 |
-| 期权实验室 | 逐腿构建价差，查看到期损益、希腊字母以及现货价格与隐含波动率变化的影响。可将精确的分析请求和结果导出为 JSON，或将完整到期与情景网格导出为 CSV。 `options_strategy_compare` agent/MCP 工具可在统一现货/IV 网格上比较最多四个策略，并给出相对基准损益。 |
+| 期权实验室 | 逐腿构建价差，查看到期损益、希腊字母以及现货价格与隐含波动率变化的影响。可将精确的分析请求和结果导出为 JSON，或将完整到期与情景网格导出为 CSV。 `options_payoff` / `analyze_options_payoff` agent/MCP 工具可在统一现货/IV 网格上比较最多六个策略，并给出相对基准损益。 |
 | 组合风险 | 查看回撤、VaR 和预期损失，用 Brinson 区分配置与选股贡献。风险透视的 JSON 与 Markdown 报告列出各持仓对组合波动率的贡献，保留对冲资产的负贡献，并观察市场相关性的变化。 |
 | 策略跟踪 | 把策略或因子作为研究项目中的想法保存。带其 id 的回测构成基准历史，衰减扫描提示夏普比率或因子 IC 的下滑；只有充分且新鲜的市场状态证据才会让已存策略被推荐。 |
 
@@ -396,15 +396,15 @@ PyPI 发行包包含 CLI、API 和 MCP 服务。前端开发和本地模型配�
 | 命令 | 用途 |
 |---|---|
 | `/model` | 切换当前会话的模型或服务商。 |
-| `/history` | 浏览并继续旧对话。 |
+| `/history` | 列出已保存的会话。 |
 | `/show <run-id>` | 查看已保存的运行结果。 |
-| `/pine` | 将当前策略导出为 Pine Script 指标。 |
+| `/pine <run_id>` | 查看该次运行已有的 Pine Script 文件。 |
 
 在 shell 中用 `vibe-trading alpha list` 浏览因子库，用 `vibe-trading playbook list` 查看定时研究模板，用 `vibe-trading project list` 查看研究项目。
 
 ## 💡 示例
 
-- 比较 AAPL 与 MSFT 在 2024 年的表现，哪个月的收益差距最大？用 `/history` 继续对话。
+- 比较 AAPL 与 MSFT 在 2024 年的表现，哪个月的收益差距最大？用 `vibe-trading resume <session_id>` 继续对话。
 - 用 `/journal` 分析导出的成交记录，再用 `/shadow` 比较按规则交易的结果。
 - 选一只股票，跟随投委会的多空辩论直到最终报告。
 

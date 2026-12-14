@@ -30,6 +30,7 @@ export interface PayoffComparison {
   left_label: string;
   right_label: string;
   status: "ok" | "unavailable";
+  reason_code?: string;
   reason?: string;
   metrics?: Record<string, {
     status?: "unavailable";
@@ -42,6 +43,7 @@ export interface PayoffComparison {
 }
 
 export interface OptionsPayoffRequest {
+  baseline_index?: number;
   label?: string;
   alternatives?: PayoffAlternative[];
   legs: OptionLeg[];
@@ -94,11 +96,13 @@ export interface OptionsGreeks {
 }
 
 export interface ExpiryCurve {
+  delta_to_baseline?: number[];
   spot: number[];
   pnl: number[];
 }
 
 export interface ScenarioGrid {
+  delta_to_baseline?: number[][];
   iv_values: number[];
   spot: number[];
   /** One row per iv_values entry, each row aligned with spot. */
@@ -114,6 +118,7 @@ export type PayoffAlternativeResult = Partial<
 };
 
 export interface OptionsPayoffResponse {
+  comparison?: { baseline_index: number; baseline_name: string };
   alternatives?: PayoffAlternativeResult[];
   comparisons?: PayoffComparison[];
   status: "ok";

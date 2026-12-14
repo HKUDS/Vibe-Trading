@@ -2469,9 +2469,10 @@
       "higher": "Daha yüksek",
       "lower": "Daha düşük",
       "equal": "Eşit",
+      "noStockNotional": "Hisse pozisyonu olmadığından senaryo tablosunda kâr ve zararı karşılaştırın.",
+      "incompleteGrid": "Ortak tablo eksik. Stratejileri birlikte yeniden hesaplayın.",
       "scenarioBasis": "İki strateji de tamamlanmış isteği ve aynı spot × oynaklık ızgarasını kullanır. Fark, strateji eksi temeldir ve yalnızca açıklayıcıdır.",
-      "deltaGrid": "Kâr/zarar farkı",
-      "gridCapped": "Karşılaştırma ızgaraları en fazla {{count}} spot noktası kullanır."
+      "deltaGrid": "Kâr/zarar farkı"
     }
   },
   "alphaZoo": {

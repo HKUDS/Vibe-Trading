@@ -184,7 +184,7 @@ Use `load_skill(name)` to access full methodology docs with code templates.
 ### Research projects
 A research project keeps ideas (hypotheses, strategies, factors), versioned notes and the runs behind them across sessions, under `~/.vibe-trading/projects/`. Over MCP, `project` searches ideas with their per-regime evidence (evidence-gated by default: a strategy with missing or insufficient regime evidence is never recommended), reads notes and compares or exports their revisions; `project_write` only adapts a stored strategy or rebuilds its evidence from local runs. Projects, ideas and notes are created from the Web UI (`/projects`), the `vibe-trading project` CLI or a chat session. Load the `research-projects` skill for the workflow.
 
-## Available MCP Tools (87)
+## Available MCP Tools (86)
 
 | Tool | Description | API Key |
 |------|-------------|---------|
@@ -205,8 +205,7 @@ A research project keeps ideas (hypotheses, strategies, factors), versioned note
 | `alpha_zoo` | Browse bundled alpha metadata and registry health | None |
 | `alpha_bench` | Benchmark one alpha or a complete zoo | None* |
 | `analyze_options` | Black-Scholes price + Greeks | None |
-| `analyze_options_payoff` | Multi-leg expiry payoff + spot/IV scenarios | None |
-| `compare_options_strategies` | Compare named option strategies on shared expiry and spot/IV grids | None |
+| `analyze_options_payoff` | Multi-leg payoff, shared spot/IV scenarios and P&L deltas against `baseline_index` | None |
 | `pattern_recognition` | Detect chart patterns (H&S, double top, etc.) | None |
 | `get_market_data` | Fetch OHLCV data (auto-detect + ordered fallback across 25 sources) | None* |
 | `get_fund_flow` | Capital fund-flow (main/retail net inflow) | None* |

@@ -202,13 +202,13 @@ def test_payoff_unexpected_tool_exception_maps_to_502(
 
 def _strategy_compare_body(**over: Any) -> dict[str, Any]:
     body: dict[str, Any] = {
-        "strategies": [
+        "alternatives": [
             {
-                "name": "lower_premium",
+                "label": "lower_premium",
                 "legs": [{"option_type": "call", "strike": 100.0, "qty": 1, "premium": 5.0}],
             },
             {
-                "name": "higher_premium",
+                "label": "higher_premium",
                 "legs": [{"option_type": "call", "strike": 100.0, "qty": 1, "premium": 10.0}],
             },
         ],
@@ -220,49 +220,36 @@ def _strategy_compare_body(**over: Any) -> dict[str, Any]:
         "spot_max": 120.0,
         "spot_points": 21,
     }
+    body.update(body["alternatives"].pop(0))
     body.update(over)
     return body
 
 
 def test_strategy_compare_preserves_pair_order_and_shared_delta_grid() -> None:
-    r = _client().post("/options/strategy-compare", json=_strategy_compare_body())
+    r = _client().post("/options/payoff", json=_strategy_compare_body())
 
     assert r.status_code == 200, r.text
     payload = r.json()
     assert payload["comparison"] == {"baseline_index": 1, "baseline_name": "higher_premium"}
-    assert [entry["name"] for entry in payload["strategies"]] == ["lower_premium", "higher_premium"]
-    assert payload["expiry_curve"]["delta_to_baseline"]["lower_premium"] == pytest.approx([5.0] * 21)
-    for row in payload["scenario_grid"]["delta_to_baseline"]["lower_premium"]:
+    assert [payload["label"], payload["alternatives"][0]["label"]] == ["lower_premium", "higher_premium"]
+    assert payload["expiry_curve"]["delta_to_baseline"] == pytest.approx([5.0] * 21)
+    for row in payload["scenario_grid"]["delta_to_baseline"]:
         assert row == pytest.approx([5.0] * 21)
 
 
 def test_strategy_compare_rejects_boolean_baseline() -> None:
-    r = _client().post("/options/strategy-compare", json=_strategy_compare_body(baseline_index=True))
+    r = _client().post("/options/payoff", json=_strategy_compare_body(baseline_index=True))
     assert r.status_code == 422
 
 
 def test_strategy_compare_duplicate_names_map_to_tool_error() -> None:
     body = _strategy_compare_body()
-    body["strategies"][1]["name"] = "lower_premium"
+    body["alternatives"][0]["label"] = "lower_premium"
 
-    r = _client().post("/options/strategy-compare", json=body)
+    r = _client().post("/options/payoff", json=body)
 
     assert r.status_code == 400
-    assert "unique" in r.json()["error"]
-
-
-def test_strategy_compare_unexpected_tool_exception_maps_to_502(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def explode(self: Any, **kwargs: Any) -> str:
-        raise RuntimeError("comparison engine exploded")
-
-    monkeypatch.setattr("src.api.options_routes.OptionsStrategyCompareTool.execute", explode)
-
-    r = _client().post("/options/strategy-compare", json=_strategy_compare_body())
-
-    assert r.status_code == 502
-    assert r.json() == {"ok": False, "error": "strategy comparison failed"}
+    assert "distinct" in r.json()["error"]
 
 
 def _surface_body(**over: Any) -> dict[str, Any]:

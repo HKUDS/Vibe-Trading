@@ -2507,9 +2507,10 @@
       "higher": "Lebih tinggi",
       "lower": "Lebih rendah",
       "equal": "Sama",
+      "noStockNotional": "Tanpa posisi saham, bandingkan laba dan rugi di matriks skenario.",
+      "incompleteGrid": "Grid bersama tidak lengkap. Hitung ulang semua strategi secara bersamaan.",
       "scenarioBasis": "Kedua strategi memakai permintaan yang selesai dan grid harga × volatilitas yang sama. Delta adalah strategi dikurangi dasar, hanya deskriptif.",
-      "deltaGrid": "Selisih P&L",
-      "gridCapped": "Grid perbandingan memakai paling banyak {{count}} titik harga."
+      "deltaGrid": "Selisih P&L"
     }
   },
   "alphaZoo": {

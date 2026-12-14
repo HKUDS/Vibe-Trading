@@ -2507,9 +2507,10 @@
       "higher": "Maior",
       "lower": "Menor",
       "equal": "Igual",
+      "noStockNotional": "Sem posição em ações, compare os ganhos e as perdas na matriz de cenários.",
+      "incompleteGrid": "A grade comum está incompleta. Recalcule as estratégias juntas.",
       "scenarioBasis": "Ambas as estratégias usam a solicitação concluída e a mesma grade de preço × volatilidade. O delta é estratégia menos base, apenas descritivo.",
-      "deltaGrid": "Diferença de P&L",
-      "gridCapped": "As grades de comparação usam no máximo {{count}} pontos de preço."
+      "deltaGrid": "Diferença de P&L"
     }
   },
   "alphaZoo": {

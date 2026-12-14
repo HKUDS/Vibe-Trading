@@ -59,7 +59,6 @@ class _ResearchTools(ToolRegistry):
             raise ValueError("policy")
         from src.tools.options_pricing_tool import OptionsPricingTool
         from src.tools.options_payoff_tool import OptionsPayoffTool
-        from src.tools.options_strategy_compare_tool import OptionsStrategyCompareTool
         from src.tools.cashflow_analytics_tool import CashFlowPerformanceTool
         from src.tools.quantlib_tool import QuantlibCallTool
         from src.tools.financial_rigor_tool import FinancialRigorTool
@@ -82,7 +81,6 @@ class _ResearchTools(ToolRegistry):
             bt,
             OptionsPricingTool(),
             OptionsPayoffTool(),
-            OptionsStrategyCompareTool(),
             CashFlowPerformanceTool(),
             FinancialRigorTool(),
             QuantlibCallTool(roots=policy.file_roots),
@@ -198,7 +196,7 @@ class _ResearchTools(ToolRegistry):
     def _observation(self, name, raw):
         # Avoid feeding repeated path manifests and dense payoff surfaces to
         # every later round. Preserve real summaries before the generic text cap.
-        if name not in {"backtest", "options_strategy_compare", "options_payoff"}:
+        if name not in {"backtest", "options_payoff"}:
             return raw
         payload = json.loads(raw)
         if name == "backtest":

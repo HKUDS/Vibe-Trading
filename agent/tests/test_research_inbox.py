@@ -311,7 +311,7 @@ def test_variants_preserve_original_and_return_compact_observations(tmp_path, mo
     assert "rolling(10)" in (tmp_path / second["run_id"] / "code/signal_engine.py").read_text()
     assert json.loads(registry.execute("backtest", {"fast": 20, "slow": 60}))["status"] == "error"
     assert json.loads(registry.execute("backtest", {"fast": True}))["status"] == "error"
-    raw = json.dumps(dict(strategies=[{"price": 8}], scenario_grid=[1] * 5000))
-    brief = json.loads(registry._observation("options_strategy_compare", raw))
-    assert brief["strategies"] == [{"price": 8}]
+    raw = json.dumps(dict(alternatives=[{"summary": {"entry_cost": 8}}], scenario_grid=[1] * 5000))
+    brief = json.loads(registry._observation("options_payoff", raw))
+    assert brief["alternatives"] == [{"summary": {"entry_cost": 8}}]
     assert (root / brief["omitted"]["full_result"]).read_text() == raw

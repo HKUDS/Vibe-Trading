@@ -1,10 +1,10 @@
 """Correlation-regime timeline: edge density + hysteresis over time.
 
 Implements Mode 1 of the ``correlation-regime`` skill on top of the same
-price data the /correlation endpoint uses: rolling pairwise correlations are
+price data the /correlation/analysis endpoint uses: rolling pairwise correlations are
 reduced to an edge-density scalar per bar, the density series is smoothed
 with a trailing (causal) window, and a two-threshold hysteresis state
-machine labels each bar FUSED or not. Used by the /correlation/regime API
+machine labels each bar FUSED or not. Used by the /correlation/analysis API
 endpoint. Descriptive risk context — not a trading signal.
 """
 

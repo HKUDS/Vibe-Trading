@@ -13,7 +13,8 @@ export function PayoffComparisons({ label, alternatives, legs, comparisons, onCh
   const save = () => {
     let index = 1;
     let name = t("options.comparison.saved", { index });
-    while (name === label || alternatives.some((item) => item.label === name)) {
+    const used = new Set([label, ...alternatives.map(item => item.label)].map(value => value.trim().toLowerCase()));
+    while (used.has(name.toLowerCase())) {
       name = t("options.comparison.saved", { index: ++index });
     }
     onChange(label, [...alternatives, { label: name, legs: legs.map((leg) => ({ ...leg })) }]);
@@ -42,7 +43,7 @@ export function PayoffComparisons({ label, alternatives, legs, comparisons, onCh
       {!!comparisons?.length && <div className="mt-3 overflow-x-auto"><table className="w-full text-sm tabular-nums">
         <thead><tr>{(["metric", "alternative", "baseline", "difference"] as const).map((key) => <th key={key} className="p-2 text-start">{t(`options.comparison.${key}`)}</th>)}</tr></thead>
         <tbody>{comparisons.map((comparison) => comparison.status !== "ok"
-          ? <tr key={comparison.left_label}><td colSpan={4} className="p-2">{comparison.left_label}: {comparison.reason}</td></tr>
+          ? <tr key={comparison.left_label}><td colSpan={4} className="p-2">{comparison.left_label}: {comparison.reason_code === "no_stock_notional" ? t("options.comparison.noStockNotional") : comparison.reason}</td></tr>
           : Object.entries(comparison.metrics ?? {}).map(([metric, values]) => <tr key={`${comparison.left_label}-${metric}`} className="border-t border-border/40">
             <td className="p-2">{t(`options.comparison.${metric}`, { defaultValue: metric })}</td>
             <td className="p-2">{comparison.left_label}: {percent(values.left_decimal)}</td>

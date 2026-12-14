@@ -6,7 +6,7 @@ Zero API key required for HK/US/crypto research markets (yfinance, OKX,
 AKShare are free). Trading connector tools are profile-scoped and require the
 selected connector's own local app or OAuth setup.
 
-Surfaces 81 tools: skills, research goals, strategy discovery,
+Surfaces 86 tools: skills, research goals, strategy discovery,
 backtest/factor/options/pattern
 analysis, deterministic paper-trading matching (paper_trade_step), market data, fundamentals & capital-flow & news & discovery
 (get_fund_flow / get_dragon_tiger / get_northbound_flow / get_southbound_flow /
@@ -1337,6 +1337,7 @@ def analyze_options_payoff(
     expiry_spot_values: _lenient_float_list_opt = None,
     label: str = "base",
     alternatives: _lenient_dict_list_opt = None,
+    baseline_index: int = 0,
 ) -> str:
     """Analyze a multi-leg option strategy's payoff and spot/IV scenarios.
 
@@ -1347,6 +1348,7 @@ def analyze_options_payoff(
 
     Args:
         label: Name of the base strategy.
+        baseline_index: P&L delta reference, zero for base, then alternatives in order.
         alternatives: Named {label, legs} strategies on shared pricing assumptions;
             returns their calculations and cap/floor/cost comparisons in this call.
         legs: Option leg objects with ``option_type`` (call/put), positive
@@ -1372,6 +1374,7 @@ def analyze_options_payoff(
         "legs": legs,
         "label": label,
         "alternatives": alternatives or [],
+        "baseline_index": baseline_index,
         "entry_spot": entry_spot,
         "expiry_days": expiry_days,
         "risk_free_rate": risk_free_rate,
@@ -1392,53 +1395,6 @@ def analyze_options_payoff(
         params["scenario_iv_values"] = scenario_iv_values
     registry = _get_registry()
     return registry.execute("options_payoff", params)
-
-
-@mcp.tool
-def compare_options_strategies(
-    strategies: _lenient_dict_list,
-    entry_spot: float,
-    expiry_days: float,
-    baseline_index: int = 0,
-    risk_free_rate: float = 0.05,
-    volatility: float = 0.3,
-    multiplier: float = 1.0,
-    commission_rate: float = 0.001,
-    spot_min: float | None = None,
-    spot_max: float | None = None,
-    spot_points: int = 121,
-    scenario_iv_values: _lenient_float_list_opt = None,
-    underlying_qty: float = 0.0,
-) -> str:
-    """Compare up to four option strategies on one deterministic spot/IV grid.
-
-    Each strategy has a unique ``name`` and ``legs`` in the same form as
-    ``analyze_options_payoff``. Every strategy includes the same signed stock
-    position of ``underlying_qty * multiplier`` shares. Returns analytic
-    summaries plus expiry and scenario P&L deltas against ``baseline_index``.
-    Research only; no strategy ranking, recommendation or order path is provided.
-    """
-    params: dict[str, Any] = {
-        "strategies": strategies,
-        "entry_spot": entry_spot,
-        "expiry_days": expiry_days,
-        "baseline_index": baseline_index,
-        "risk_free_rate": risk_free_rate,
-        "volatility": volatility,
-        "multiplier": multiplier,
-        "commission_rate": commission_rate,
-        "spot_points": spot_points,
-    }
-    if spot_min is not None:
-        params["spot_min"] = spot_min
-    if spot_max is not None:
-        params["spot_max"] = spot_max
-    if scenario_iv_values is not None:
-        params["scenario_iv_values"] = scenario_iv_values
-    if underlying_qty:
-        params["underlying_qty"] = underlying_qty
-    registry = _get_registry()
-    return registry.execute("options_strategy_compare", params)
 
 
 # ---------------------------------------------------------------------------

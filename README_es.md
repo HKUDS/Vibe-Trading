@@ -278,7 +278,7 @@ También puedes elegir una fuente. Instala `vibe-trading-ai[ashare]` para consul
 |---|---|
 | Alpha Zoo | Evalúa señales de Qlib, Alpha101, GTJA y las bibliotecas académica y fundamental. Compara coeficientes de información por horizonte y valida en ventanas sucesivas. |
 | Motores de backtesting | Modela límites de precio de acciones A, financiación cripto y márgenes de futuros. Comparte capital entre mercados y revisa cada ejecución. |
-| Laboratorio de opciones | Construye spreads pata a pata. Compara el pago al vencimiento con las griegas y varía el precio al contado y la volatilidad implícita. Exporta la solicitud y el resultado exactos del análisis como JSON o toda la cuadrícula de vencimiento y escenarios como CSV. La herramienta `options_strategy_compare` del agente/MCP compara hasta cuatro estrategias en una misma cuadrícula de precio al contado/IV y muestra el P&L relativo a la estrategia base. |
+| Laboratorio de opciones | Construye spreads pata a pata. Compara el pago al vencimiento con las griegas y varía el precio al contado y la volatilidad implícita. Exporta la solicitud y el resultado exactos del análisis como JSON o toda la cuadrícula de vencimiento y escenarios como CSV. La herramienta `options_payoff` / `analyze_options_payoff` del agente/MCP compara hasta seis estrategias en una misma cuadrícula de precio al contado/IV y muestra el P&L relativo a la estrategia base. |
 | Riesgo de cartera | Analiza caídas, VaR y pérdida esperada en la cola. Separa asignación y selección con la atribución de Brinson y observa cambios en la correlación. |
 | Seguimiento de estrategias | Guarda una estrategia o un factor como idea en un proyecto de investigación. Los backtests etiquetados con su id forman su historial de mediciones, un análisis de deterioro avisa si caen el ratio de Sharpe o el coeficiente de información, y una estrategia guardada solo se recomienda con evidencia por régimen suficiente y reciente. |
 
@@ -386,15 +386,15 @@ Abre la terminal con `vibe-trading` y escribe `/help` para ver los comandos.
 | Comando | Uso |
 |---|---|
 | `/model` | Cambiar de proveedor o modelo en la sesión. |
-| `/history` | Reanudar una conversación anterior. |
+| `/history` | Listar sesiones guardadas. |
 | `/show <run-id>` | Ver una ejecución guardada. |
-| `/pine` | Exportar la estrategia como indicador de Pine Script. |
+| `/pine <run_id>` | Mostrar el archivo Pine Script existente de la ejecución. |
 
 Desde el shell, `vibe-trading alpha list` enumera las bibliotecas de factores, `vibe-trading playbook list` las plantillas de investigación periódica y `vibe-trading project list` tus proyectos de investigación.
 
 ## 💡 Ejemplos
 
-- Compara AAPL y MSFT en 2024. ¿En qué mes se produjo la mayor diferencia de rentabilidad? Retoma el chat con `/history`.
+- Compara AAPL y MSFT en 2024. ¿En qué mes se produjo la mayor diferencia de rentabilidad? Retoma el chat con `vibe-trading resume <session_id>`.
 - Analiza el historial exportado con `/journal` y contrástalo con una alternativa basada en reglas con `/shadow`.
 - Elige una acción y sigue los argumentos alcistas y bajistas hasta el informe final.
 

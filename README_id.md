@@ -278,7 +278,7 @@ Anda juga dapat memilih sumber tertentu. Instal `vibe-trading-ai[ashare]` untuk 
 |---|---|
 | Alpha Zoo | Uji sinyal Qlib, Alpha101, GTJA, serta pustaka akademis dan fundamental. Bandingkan koefisien informasi antarhorizon lalu uji dengan jendela waktu bergulir. |
 | Mesin backtest | Modelkan batas harga saham A, biaya pendanaan kripto, atau margin kontrak berjangka. Gunakan modal bersama lintas pasar dan periksa setiap eksekusi. |
-| Lab opsi | Susun spread per kaki, bandingkan hasil saat jatuh tempo dan Greeks, lalu uji perubahan harga spot dan volatilitas tersirat. Ekspor permintaan dan hasil analisis yang persis sebagai JSON atau seluruh grid jatuh tempo dan skenario sebagai CSV. Alat `options_strategy_compare` agent/MCP membandingkan hingga empat strategi pada grid spot/IV yang sama dengan P&L relatif terhadap baseline. |
+| Lab opsi | Susun spread per kaki, bandingkan hasil saat jatuh tempo dan Greeks, lalu uji perubahan harga spot dan volatilitas tersirat. Ekspor permintaan dan hasil analisis yang persis sebagai JSON atau seluruh grid jatuh tempo dan skenario sebagai CSV. Alat `options_payoff` / `analyze_options_payoff` agent/MCP membandingkan hingga enam strategi pada grid spot/IV yang sama dengan P&L relatif terhadap baseline. |
 | Risiko portofolio | Periksa drawdown, VaR, dan expected shortfall. Pisahkan pengaruh alokasi dan pemilihan saham lewat atribusi Brinson dan lihat perubahan korelasi pasar. |
 | Pemantauan strategi | Simpan strategi atau faktor sebagai ide dalam proyek riset. Backtest yang diberi id-nya membentuk riwayat pengukuran, pemindaian penurunan menandai rasio Sharpe atau koefisien informasi yang melemah, dan strategi tersimpan hanya direkomendasikan dengan bukti per rezim pasar yang memadai dan baru. |
 
@@ -386,15 +386,15 @@ Jalankan `vibe-trading` untuk membuka terminal. Ketik `/help` untuk menelusuri p
 | Perintah | Kegunaan |
 |---|---|
 | `/model` | Ganti penyedia atau model sesi. |
-| `/history` | Telusuri dan lanjutkan percakapan lama. |
+| `/history` | Tampilkan daftar sesi tersimpan. |
 | `/show <run-id>` | Periksa hasil eksekusi tersimpan. |
-| `/pine` | Ekspor strategi sebagai indikator Pine Script. |
+| `/pine <run_id>` | Tampilkan berkas Pine Script yang sudah ada untuk proses ini. |
 
 Dari shell, `vibe-trading alpha list` menampilkan pustaka faktor, `vibe-trading playbook list` menampilkan templat riset terjadwal, dan `vibe-trading project list` menampilkan proyek riset Anda.
 
 ## 💡 Contoh
 
-- Bandingkan AAPL dan MSFT selama 2024. Bulan mana yang menyumbang selisih imbal hasil terbesar? Lanjutkan dengan `/history`.
+- Bandingkan AAPL dan MSFT selama 2024. Bulan mana yang menyumbang selisih imbal hasil terbesar? Lanjutkan dengan `vibe-trading resume <session_id>`.
 - Gunakan `/journal` untuk menganalisis ekspor transaksi dan `/shadow` untuk membandingkannya dengan aturan alternatif.
 - Pilih saham dan ikuti argumen optimistis dan pesimistis hingga laporan akhir komite.
 
