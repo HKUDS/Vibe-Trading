@@ -607,7 +607,8 @@ class RunDeskTool(SwarmTool):
                 "type": "object",
                 "description": (
                     "For compose only. Supply title, seats, sections (heading strings), optional decision heading. "
-                    "Set deliver_by to the final author's seat ID. adaptive enables in-run invitations, peer "
+                    "deliver_by names the author. synthesis_only skips that terminal seat's research. "
+                    "supplied_only uses task facts without external tools. adaptive enables invitations, peer "
                     "consultation and rewiring (default true). locked contains protected seat IDs. "
                     "Each seat has unique id, role (catalog key), optional mode, after (earlier seat IDs, "
                     "omit for parallel), required (boolean), lenses (names), opponent (parallel role ID), "

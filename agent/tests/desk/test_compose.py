@@ -58,7 +58,7 @@ def test_agent_team_human_edits_and_revision_checked_relaunch(isolated):
 
 
 @pytest.mark.parametrize("seat", [
-    {"role": "../../user/run"}, {"mode": "unavailable"}, {"after": ["chair"]}, {"id": "report"},
+    {"decision": "Vote"}, {"role": "../../user/run"}, {"mode": "unavailable"}, {"after": ["chair"]}, {"id": "report"},
     {"tools": ["write_file"]}, {"custom_instructions": "x"}, {"lenses": ["../other"]},
     {"opponent": "audit"}, {"rounds": 3}, {"required": "false"}, {"id": "risk"},
 ])
@@ -102,7 +102,11 @@ def test_model_only_sees_redacted_task_and_no_tools(isolated, monkeypatch):
     def submit(client, messages, *, tools, timeout, admit):
         assert tools is None and client.options.max_retries == 0
         assert token not in str(messages)
-        assert "technical_analysis" in messages[0]["content"]
+        system = messages[0]["content"]
+        assert "technical_analysis" in system
+        example = next(line for line in system.splitlines() if line.startswith("{"))
+        plan = compose._Proposal.model_validate_json(example)
+        assert plan.decision in plan.sections
         with pytest.raises(ValueError):
             admit(10**6, client.options.langchain_max_tokens)
         with pytest.raises(ValueError):
@@ -169,3 +173,131 @@ def test_composed_team_preserves_author_and_locks_across_api_and_tool(isolated):
     for bad in ({"locked": ["missing"]}, {"locked": ["risk", "risk"]}, {"deliver_by": "report"}, {"adaptive": "yes"}):
         output = json.loads(RunDeskTool().execute(action="compose", prompt="Review", proposal={**proposal, **bad}))
         assert output["status"] == "error", output
+
+
+def test_concurrent_first_compositions_save_distinct_teams(isolated):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    ready = Barrier(4)
+
+    def save(index):
+        ready.wait(timeout=5)
+        doc = compose.compose_desk(f"Task {index}", proposal=_proposal())["definition"]
+        return doc["definition_id"]
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        refs = list(pool.map(save, range(4)))
+    assert len(set(refs)) == 4
+    for index, ref in enumerate(refs):
+        assert load_definition_document(ref)["variables"][0]["default"] == f"Task {index}"
+
+
+def test_only_matching_automatic_workflows_skip_planning(isolated, monkeypatch):
+    from src.providers.settings import ModelOptions, ProviderConfig
+
+    config = ProviderConfig("openai", "fixture", "openai_compatible", "", ModelOptions())
+    calls = []
+
+    def generate(prompt, *_):
+        calls.append(prompt)
+        return _proposal(), {"total_tokens": 20}
+
+    monkeypatch.setattr(compose, "_generate", generate)
+    monkeypatch.setattr(entry, "_validate_model_configuration", lambda: config)
+    api = TestClient(api_server.app, client=("127.0.0.1", 50000))
+    first = compose.compose_desk("Stress -6% vs 4.94%")["definition"]
+    ref = first["definition_id"]
+    result = api.post("/api/desk/compose", json={"prompt": "Stress -8% vs 7.8%"}).json()
+    assert result["reused_from"] == ref and result["usage"] is None
+    new = result["definition"]
+    assert new["definition_id"] != ref
+    assert new["variables"][0]["default"] == "Stress -8% vs 7.8%"
+    assert new["nodes"] == first["nodes"] and new["edges"] == first["edges"]
+    book, _ = entry.prepare_desk_playbook(new["definition_id"], {})
+    assert "7.8%" in book.goal and "4.94%" not in str(book)
+    assert load_definition_document(ref) == first
+    tool = json.loads(RunDeskTool().execute(action="compose", prompt="Stress -5% vs 6%"))
+    assert tool["reused_from"] == ref and "token_usage" not in tool
+    assert len(calls) == 1
+    for request in ("Stress +8% vs 7.8%", "Stress -6% vs 4.94% in 2025", "Stress -6% vs 4.94% fixed"):
+        assert "reused_from" not in compose.compose_desk(request)
+    explicit = compose.compose_desk("Stress -6% vs 4.94%", proposal=_proposal())
+    assert "reused_from" not in explicit
+    assert len(calls) == 4
+    first["display_name"] = "Human edit"
+    assert api.put(f"/api/desk/definitions/{ref}", json=first).status_code == 200
+    assert "reused_from" not in compose.compose_desk("Stress -6% vs 4.94%")
+    assert len(calls) == 5
+    original = compose.compose_desk("压力上限为4.94%，以年末为准")["definition"]
+    assert compose.compose_desk("压力上限为4.80%，以年末为准")["reused_from"] == original["definition_id"]
+    assert "reused_from" not in compose.compose_desk("压力上限为4.80%，以年初为准")
+
+
+@pytest.mark.parametrize("change", ["execution", "title", "broken_index", "model", "deleted"])
+def test_stale_or_task_specific_plan_recomposes(isolated, monkeypatch, change):
+    from dataclasses import replace
+
+    from src.providers.settings import ModelOptions, ProviderConfig
+
+    config = ProviderConfig("openai", "fixture", "openai_compatible", "", ModelOptions())
+    proposal = _proposal()
+    if change == "execution":
+        proposal["seats"][0]["execution"] = {"max_iterations": 7}
+    if change == "title":
+        proposal["title"] = "Loss at 8%"
+    monkeypatch.setattr(compose, "_generate", lambda *_: (proposal, {"total_tokens": 50}))
+    doc = compose.compose_desk("Shock 8%", snapshot=config)["definition"]
+    path = compose.definitions._path(doc["definition_id"], roles=False)
+    if change == "broken_index":
+        path.with_name(".plan-index.json").write_text("{")
+    if change == "model":
+        config = replace(config, model="another")
+    if change == "deleted":
+        path.unlink()
+    assert "reused_from" not in compose.compose_desk("Shock 9%", snapshot=config)
+
+
+def test_delivery_options_round_trip_and_reject_impossible_research(isolated):
+    client = TestClient(api_server.app, client=("127.0.0.1", 50000))
+    proposal = dict(_proposal(), deliver_by="chair", synthesis_only=True, supplied_only=True)
+    response = client.post("/api/desk/compose", json={"prompt": "Vote from supplied facts", "proposal": proposal})
+    assert response.status_code == 201
+    book, _ = entry.prepare_desk_playbook(response.json()["definition"]["definition_id"], {})
+    assert book.supplied_only and book.synthesis_only
+    assert {s.step_id for s in book.steps if s.required} == {"audit", "risk", "fund"}
+    for change in ({"deliver_by": None}, {"deliver_by": "fund"}, {"synthesis_only": 1},
+                   {"supplied_only": "yes"}, {"seats": [{"id": "chair", "role": "chair_decision"}]}):
+        with pytest.raises(ValueError):
+            compose.compose_desk("Vote", proposal={**proposal, **change})
+
+
+@pytest.mark.parametrize("first,expected", [(100, 2), (None, 1), (23000, 1)])
+@pytest.mark.parametrize("bad", ["bad output", '{"title":"x","sections":["V"],"seats":[{"id":"a","role":"valuation","brief":true}]}'])
+def test_single_json_repair_shares_budget_and_requires_known_usage(isolated, monkeypatch, first, expected, bad):
+    from src.kernel.contracts import LLMResponse
+    from src.providers.settings import ModelOptions, ProviderConfig
+
+    config = ProviderConfig("openai", "fixture", "openai_compatible", "", ModelOptions())
+    monkeypatch.setattr(compose, "ChatLLM", lambda **kwargs: SimpleNamespace(
+        close=lambda: None, options=kwargs["snapshot"].options,
+    ))
+    sent = []
+
+    def submit(client, messages, *, tools, timeout, admit):
+        assert bad not in str(messages)
+        admit(500, client.options.langchain_max_tokens)
+        sent.append(timeout)
+        n = first if len(sent) == 1 else 200
+        return LLMResponse(content=bad if len(sent) == 1 else json.dumps(_proposal()),
+                           usage_metadata={"input_tokens": n, "output_tokens": 10, "total_tokens": n + 10} if n else None)
+
+    monkeypatch.setattr(compose, "_submit_bounded_chat", submit)
+    if expected == 1:
+        with pytest.raises(ValueError):
+            compose.compose_desk("Review", snapshot=config)
+    else:
+        result = compose.compose_desk("Review", snapshot=config)
+        assert result["usage"]["total_tokens"] == 320 and result["usage"]["calls"] == 2
+        assert sent[1] <= sent[0]
+    assert len(sent) == expected

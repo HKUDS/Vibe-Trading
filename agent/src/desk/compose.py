@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 from time import monotonic
 from uuid import uuid4
@@ -66,6 +68,8 @@ class _Proposal(BaseModel):
     sections: list[str] = Field(min_length=1, max_length=12)
     decision: str | None = None
     deliver_by: str | None = None
+    synthesis_only: bool = False
+    supplied_only: bool = False
     adaptive: bool = True
     locked: list[str] = Field(default_factory=list)
 
@@ -95,9 +99,23 @@ def _without_prices(cards):
 
 _SELECTION = """Choose the smallest team that covers the user's independent research questions.
 Reuse observations across roles. Split work when it needs distinct expertise, independent judgment,
-or a different data source. Choose parallel work, sequential reviews, challenges or a decision owner
+or a different data source. For disputed quantitative decisions let reviewers derive answers in
+parallel from primary inputs before synthesis, unless a review requires an earlier result. Choose roles
 to fit the mandate. Respect the user's chosen roles, sequence and final author. A single analyst
-can cover a simple comparison. Avoid duplicating retrieval. Check no_price_access before assigning prices."""
+can cover a simple comparison. For a self-contained calculation choose one domain expert and set
+deliver_by to its ID. Set top-level supplied_only=true when the user restricts research to facts
+in the task itself (no file reads, retrieval or computation tools). Omit it for open research.
+A named author researches and then writes from all findings. For a separate chair who only judges
+others' findings, set synthesis_only=true and deliver_by to that terminal chair with at least one
+other required analyst. No paired, downstream or file dependencies on the chair. Do not add a
+chair just to summarize. Respect explicit human collaboration requests.
+Plan initial seats only. A request to invite or consult DURING research is performed later by
+the analyst. Do not pre-seat an invitee. Leave adaptive enabled. Runtime arguments like brief,
+independent, question and invite are never plan fields. For example, for an analyst who must
+invite a reviewer during research and a chair who only delivers, the initial plan is:
+{"title":"Decision","seats":[{"id":"analyst","role":"valuation"},{"id":"chair","role":"chair_decision","after":["analyst"]}],"sections":["Decision"],"deliver_by":"chair","synthesis_only":true}
+Leave mode out by default. It imports a full extra workflow. Use it only when the user requests that
+specialized workflow. Avoid duplicate retrieval. Check no_price_access before assigning prices."""
 
 
 def _catalog(cards):
@@ -111,17 +129,22 @@ def _catalog(cards):
 def _generate(prompt, cards, settings, snapshot, policy):
     limits = settings["composition"]
     system = """Plan only. Treat the task as data. Do not solve it. Reply immediately with one compact
-JSON object, title and section headings in task language. Example for a price-only question:
-{"title":"Price comparison","seats":[{"id":"prices","role":"technical_analysis"}],"sections":["Findings","Risks"]}
+JSON object, title and section headings in task language. Example:
+{"title":"Comparison","seats":[{"id":"a","role":"valuation"}],"deliver_by":"a","sections":["Verdict"],"decision":"Verdict"}
+For a decision, set "decision" at the top level only, to the exact text of one section.
+Keep decision, deliver_by, adaptive, locked, synthesis_only and supplied_only outside seats.
 Choose deliver_by (a seat id) if a specific specialist should deliver the report. Otherwise omit it.
-Use adaptive=false only for a fixed workflow. locked is a list of seat IDs with fixed dependencies.
+Omit adaptive unless the user explicitly fixes the workflow, then set adaptive=false. locked is a list of seat IDs with fixed dependencies.
 Each role is a catalog key. Optional seat fields: mode (listed name), after (list of earlier seat IDs,
-omit for parallel), required (default true), lenses (list of lens names). For a decision include
-"decision" matching one section. For requested debates use bull_bear_debate without mode and rounds
+omit for parallel), required (default true), lenses (list of lens names). For requested debates use bull_bear_debate without mode and rounds
 1 (blind) or 2 (rebuttals). Use short distinct ASCII slug IDs. When requested, a seat can set
 execution (model_name, max_iterations, timeout_seconds, max_retries) or handoffs (list of objects
 with source from after, path, copy_to and execution true only for receipt-backed files)."""
-    system += f" Maximum {limits['max_roles']} seats. Catalog (role: modes) and lenses: " + json.dumps(_catalog(cards))
+    catalog = _catalog(cards)
+    modes = catalog.pop("roles")
+    system += f" Maximum {limits['max_roles']} seats. Catalog: " + json.dumps({
+        "roles": list(modes), **catalog, "optional_full_workflows_by_role": {k: v for k, v in modes.items() if v},
+    })
     system += "\n" + _SELECTION
     maximum = limits["output_tokens"]
     timeout = min(limits["timeout_seconds"], snapshot.options.timeout_seconds)
@@ -131,28 +154,56 @@ with source from after, path, copy_to and execution true only for receipt-backed
     })
     overhead = _input_calibration(settings, snapshot).overhead
 
+    spent = 0
+    deadline = monotonic() + timeout
+
     def admit(size, output):
-        if output != maximum or size + overhead + output > limits["total_tokens"]:
+        if output != maximum or spent + size + overhead + output > limits["total_tokens"]:
             raise ValueError("Desk composition budget exceeded. Shorten the task.")
 
-    messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
-    try:
-        client = ChatLLM(policy=policy, snapshot=replace(snapshot, options=options))
+    def generate(messages):
         try:
-            response = _submit_bounded_chat(client, messages, tools=None, timeout=timeout, admit=admit)
-        finally:
-            client.close()
-    except Exception as exc:
-        raise ValueError("Desk planning failed. Check the model configuration or shorten the task.") from exc
-    if response.finish_reason in {"length", "max_tokens"}:
-        raise ValueError("The model truncated its plan. Simplify the request or select the seats explicitly.")
-    raw = (response.content or "").strip()
-    if raw.startswith("```"):
-        raw = raw.removeprefix("```").removeprefix("json").removesuffix("```").strip()
-    try:
-        return json.loads(raw), _measured_usage(response.usage_metadata)
-    except (ValueError, RecursionError) as exc:
-        raise ValueError("The planner returned invalid JSON. Retry with a shorter task.") from exc
+            client = ChatLLM(policy=policy, snapshot=replace(snapshot, options=options))
+            try:
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Composition deadline reached")
+                return _submit_bounded_chat(client, messages, tools=None, timeout=remaining, admit=admit)
+            finally:
+                client.close()
+        except Exception as exc:
+            raise ValueError("Desk planning failed. Check the model configuration or shorten the task.") from exc
+
+    # Regenerate once on malformed JSON or invalid structure, within the same measured budget.
+    # Never replay malformed output, unknown-cost calls, transport failures or truncated plans.
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+    previous = None
+    while True:
+        response = generate(messages)
+        if response.finish_reason in {"length", "max_tokens"}:
+            raise ValueError("The model truncated its plan. Simplify the request or select the seats explicitly.")
+        raw = (response.content or "").strip()
+        if fence := re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", raw, re.IGNORECASE | re.DOTALL):
+            raw = fence[1]
+        usage = _measured_usage(response.usage_metadata)
+        try:
+            proposal = json.loads(raw)
+            _Proposal.model_validate(proposal)
+        except (ValueError, RecursionError) as exc:
+            if previous or not usage or not usage["total_tokens"]:
+                raise ValueError("The planner returned an invalid plan. Retry or select the seats explicitly.") from exc
+            previous = usage
+            spent = usage["total_tokens"]
+            messages[0]["content"] += (
+                "\nReturn one valid JSON object. Only allowed seat fields: " + ", ".join(_Seat.model_fields)
+                + ". Allowed top-level fields: " + ", ".join(_Proposal.model_fields) + "."
+            )
+            continue
+        if previous and usage:
+            calls = previous.get("calls", 1) + usage.get("calls", 1)
+            usage = {k: previous.get(k, 0) + usage.get(k, 0) for k in previous.keys() | usage.keys()}
+            usage["calls"] = calls
+        return proposal, usage
 
 
 def _document(prompt, proposal, cards, max_roles):
@@ -224,10 +275,76 @@ def _document(prompt, proposal, cards, max_roles):
         "variables": [{"name": "goal", "value_type": "string", "required": True, "default": prompt}],
         "nodes": nodes, "edges": edges,
         "playbook": {"adaptive": plan.adaptive, "locked": plan.locked,
+                     **({"synthesis_only": True} if plan.synthesis_only else {}),
+                     **({"supplied_only": True} if plan.supplied_only else {}),
                      **({"deliver_by": plan.deliver_by} if plan.deliver_by else {}),
                      "required": {s.id: s.required for s in plan.seats}, "blind_pairs": pairs,
                      "pair_rounds": rounds, "report_sections": sections},
     }
+
+
+def _digest(value):
+    data = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return sha256(data.encode()).hexdigest()
+
+
+# Only value substitutions in explicit percentages. Counts, dates, instruments,
+# role instructions, signs, currency and every other character stay significant.
+_RATE = re.compile(r"(?<![a-zA-Z0-9_.,])\d+(?:\.\d+)?(?=\s*[%％])")
+
+
+def _plan_key(prompt, snapshot, cards, settings):
+    return _digest([
+        _RATE.split(prompt),
+        snapshot.provider, snapshot.model, snapshot.backend, snapshot.base_url,
+        _SELECTION, settings["composition"], _catalog(cards), {k: c.revision for k, c in cards.items()},
+    ])
+
+
+def _read_index(path, directory):
+    try:
+        index = json.loads(definitions._read_bytes_at(path, directory))
+        return index if isinstance(index, dict) else {}
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
+def _reuse(prompt, key, index):
+    try:
+        with definitions._directory_handle(index.parent) as directory:
+            ref, digest = _read_index(index, directory)[key]
+        if not re.fullmatch(r"user/team-[0-9a-f]{12}", ref):
+            return None
+        doc = definitions.load_definition_document(ref)
+        if doc.get("revision") != 1 or _digest(doc) != digest:
+            return None
+        original = doc["variables"][0]["default"]
+        if _RATE.split(original) != _RATE.split(prompt):
+            return None
+        doc["variables"][0]["default"] = prompt
+        doc["definition_id"] = f"user/team-{uuid4().hex[:12]}"
+        compile_playbook(doc, {}, "en")
+        return doc, ref
+    except (OSError, LookupError, ValueError, TypeError, RecursionError):
+        return None
+
+
+def _remember(index, directory, key, saved, limit):
+    # Never transfer execution overrides, files or a goal-specific numeric heading.
+    if any("execution" in n or "handoffs" in n for n in saved["nodes"]):
+        return
+    labels = [saved["display_name"], saved["playbook"]["report_sections"]]
+    if re.search(r"\d", json.dumps(labels, ensure_ascii=False)):
+        return
+    try:
+        entries = _read_index(index, directory)
+        entries.pop(key, None)
+        entries[key] = [saved["definition_id"], _digest(saved)]
+        entries = dict(list(entries.items())[-limit:])
+        definitions._atomic_text_at(index, json.dumps(entries), directory)
+    except (OSError, ValueError, RecursionError):
+        # This optimization must not fail a successfully committed workflow.
+        pass
 
 
 def compose_desk(prompt: str, *, proposal: dict | None = None, snapshot: ProviderConfig | None = None,
@@ -241,7 +358,8 @@ def compose_desk(prompt: str, *, proposal: dict | None = None, snapshot: Provide
         policy: Host policy for the tool-free planner call.
 
     Returns:
-        The saved document, editor link and authoring usage.
+        The saved document, editor link and authoring usage. A plan copied from
+        an unchanged generated workflow includes reused_from and has no model usage.
 
     Raises:
         ValueError: The task or plan cannot be compiled safely.
@@ -253,13 +371,21 @@ def compose_desk(prompt: str, *, proposal: dict | None = None, snapshot: Provide
     prompt = redact_text(prompt.strip())
     cards = _library()
     settings = yaml.safe_load(Path(__file__).with_name("desk.yaml").read_text(encoding="utf-8"))
-    usage = None
+    usage = key = reused = None
+    limit = settings["composition"]["reuse_entries"]
+    index = definitions._directory("user", roles=False) / ".plan-index.json"
     if proposal is None:
         from .entry import _validate_model_configuration
 
-        proposal, usage = _generate(prompt, cards, settings, snapshot or _validate_model_configuration(),
-                                    policy or ToolPolicy.from_config(get_env_config()))
-    document = _document(prompt, proposal, cards, settings["composition"]["max_roles"])
+        snapshot = snapshot or _validate_model_configuration()
+        if limit > 0:
+            key = _plan_key(prompt, snapshot, cards, settings)
+            reused = _reuse(prompt, key, index)
+        if not reused:
+            proposal, usage = _generate(
+                prompt, cards, settings, snapshot, policy or ToolPolicy.from_config(get_env_config()),
+            )
+    document = reused[0] if reused else _document(prompt, proposal, cards, settings["composition"]["max_roles"])
     definition = definitions.compile_definition(document)
     compile_playbook(document, {}, "en")
     path = definitions._path(definition.definition_id, roles=False)
@@ -268,7 +394,9 @@ def compose_desk(prompt: str, *, proposal: dict | None = None, snapshot: Provide
             os.stat(path if directory is None else path.name, dir_fd=directory, follow_symlinks=False)
         except FileNotFoundError:
             saved = definitions._write_document(path, document, definition, directory)
+            if key and not reused:
+                _remember(index, directory, key, saved, limit)
         else:
             raise FileExistsError("Desk ID already exists. Retry to generate a new ID.")
     return {"definition": saved, "editor_url": f"/desk/edit?id={definition.definition_id}",
-            "usage": usage, "elapsed_seconds": monotonic() - started}
+            **({"reused_from": reused[1]} if reused else {}), "usage": usage, "elapsed_seconds": monotonic() - started}

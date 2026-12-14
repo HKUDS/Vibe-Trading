@@ -302,8 +302,13 @@ the prompt. By default the lead coordinates the team and delivers the report. Ch
 
 The CLI command `vibe-trading desk compose "Compare ETF fees and drawdowns"`
 and `POST /api/desk/compose` with a `prompt` use the same planner. Automatic
-planning makes one separately budgeted model request. Providing an explicit
-`proposal` avoids this extra request. Only catalog roles and modes are accepted.
+planning normally makes one separately budgeted model request. When only percentage
+values change or you repeat the same question, Desk can copy an unedited plan
+generated with the same model and role catalog. This skips planning, creates a
+new editable ID and uses the new question. All research runs again. Plans with
+execution overrides, file handoffs or numbers in the title or headings are
+excluded. The API and agent receipt identify the source as `reused_from`.
+Providing an explicit `proposal` always uses your graph and skips planning. Only catalog roles and modes are accepted.
 For a price comparison, the planner prefers a single analyst who can access
 prices. For a contested decision it can add a reviewer. You can change the
 seats and dependencies before running the saved workflow.
@@ -312,10 +317,32 @@ seats and dependencies before running the saved workflow.
 
 Select **Final report author** on the canvas to give a specialist the final
 turn. The host schedules the required research and its prerequisites in waves.
-The author contributes a research note, then writes the report using the same
+By default, the author contributes a research note, then writes the report using the same
 role and model settings. The author receives the team findings, open gaps,
 workflow changes and report handoffs. There is no second editorial pass.
 A two-sided debate needs a separate author or individually named seats.
+
+An analyst without delivery duties only does research. To have a separate
+chair judge the findings without writing an earlier research note, select a
+terminal author and check **Author only writes the report**. The proposal uses
+`synthesis_only: true` alongside `deliver_by`. The author needs a separate
+research contributor, cannot belong to a blind pair, produce research handoffs
+or be an upstream dependency. Direct prerequisites become required.
+The author can still read the evidence and report files.
+
+For a self-contained task, **Use only the facts in the task** sets
+`supplied_only: true`. This disables data retrieval, file tools and external
+calculation tools for the whole team. Peer discussion and local arithmetic
+checks remain available. Clear the option before adding file or evidence
+handoffs. The planner can choose both options. Review them before launching
+a saved team on a different task.
+
+On adaptive desks, a specialist can request an independent calculation when
+competing estimates fall on opposite sides of a limit. This uses the run’s
+existing research budget. The host evaluates arithmetic expressions in visible
+analyst notes and passes the results to the next reader. A successful check
+confirms the arithmetic only. The analyst still needs to justify the inputs,
+dates, units and formula. Fixed plans and locked seats retain their restrictions.
 
 For example, save the following as `committee.json` and run
 `vibe-trading desk compose "Review an ETF allocation" --proposal committee.json`.
@@ -355,6 +382,21 @@ During live research, eligible seats and the coordinator can use `collaborate`.
 - `revise` replaces an unstarted seat's `after` list. Desk checks for cycles and
   protects locked connections, blind openings, rebuttal prerequisites and
   declared file and evidence handoffs.
+
+For a narrow question, set `brief: true` on an invitation or consultation for
+one model request without tools. Set `independent: true` to omit previous
+answers and limit explicit evidence sharing to observations or computations.
+Ask a neutral question because its text and the original task remain visible.
+Inspect shows the caller’s evidence and the run’s charged tokens and ceiling.
+
+A visible analyst note can include a paired test, for example
+`SCENARIO net | USD | Q2 | given | 120-40 | 120-65 | >= 75`.
+Desk compares both decimal results before rounding. The source is `given`
+or a list of evidence IDs. Missing references remain unresolved. The
+handoff also carries open questions, disputes and rejected hypotheses marked
+`OPEN`, `DISPUTE` and `REJECTED`. These remain analyst statements.
+The host checks only complete visible lines and never promotes a calculation
+to an observed fact. Review the actual inputs, units and period separately.
 
 Consultations draw from research allocations. The report reserve, host policy,
 role tool restrictions, deadlines and cancellation still apply. The defaults in

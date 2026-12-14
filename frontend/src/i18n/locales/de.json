@@ -499,6 +499,8 @@
     "restartRun": "Von vorn starten",
     "author": "Schlussbericht von",
     "coordinator": "Teamleitung",
+    "synthesisOnly": "Der Autor schreibt nur den Bericht, sobald die anderen Rollen ihre Recherche beendet haben",
+    "suppliedOnly": "Nur Angaben aus der Aufgabe verwenden und Daten-, Datei- und Rechenwerkzeuge deaktivieren",
     "adaptive": "Fachleute einladen, Rückfragen stellen und Abhängigkeiten ausstehender Aufgaben ändern lassen",
     "lockSeat": "Rolle und Verbindungen während der Analyse sperren",
     "changes": "Ablaufänderungen",

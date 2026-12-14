@@ -499,6 +499,8 @@
     "restartRun": "从头重新运行",
     "author": "最终报告撰写人",
     "coordinator": "研究负责人",
+    "synthesisOnly": "其他角色完成研究后，主笔只负责判断和撰写报告",
+    "suppliedOnly": "仅使用题内信息，停用取数、文件和计算工具",
     "adaptive": "允许成员邀请专家、互相追问和调整待执行任务的依赖",
     "lockSeat": "研究期间锁定此角色及其连线",
     "changes": "协作记录",

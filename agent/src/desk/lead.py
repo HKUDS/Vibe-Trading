@@ -36,6 +36,7 @@ from src.tools.load_skill_tool import LoadSkillTool
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_text
 from src.tools.spawn_agent_tool import child_exclusion
 
+from . import arithmetic
 from .close_evidence import comparison_note, comparison_window, render_requested_rates
 from .contracts import DEFAULT_BUDGET_PROFILE, Allocation, EvidenceRecord, RoleCard, RoleMode
 from .definitions import _effective, _find_mode, load_role_card
@@ -50,7 +51,7 @@ from .ledger import FileEvidenceLedger, _atomic_write_json, _json_value
 from .markdown import _close_pairs, _literal, render_markdown, verify_markdown
 from .model_client import _input_calibration
 from .nodes import COMPUTE_TOOL_NAME, COMPUTE_TOOLS, _RESEARCH_MODULES
-from .playbook import _role_binding
+from .playbook import _research_steps, _role_binding
 
 if TYPE_CHECKING:
     from .playbook import Playbook, PlaybookStep
@@ -65,7 +66,7 @@ _USAGE = "lead-usage.json"
 _REPORT = "lead-report.md"
 _WORKSPACES = "nodes"
 _EVIDENCE_GUIDE = (
-    "Cite independent tool results using their [E<n>] labels in the same sentence or table row. "
+    arithmetic.REVIEW + "Cite independent tool results using their [E<n>] labels in the same sentence or table row. "
     "Place {E<n>:field.path} immediately after a number to bind it to that field. "
     "If the user specifies a closed set of measurements, respect it in every section, including "
     "risk and decision sections. Express other quantities qualitatively. Use decision-relevant figures. "
@@ -256,9 +257,7 @@ def start_desk_run(
         raise ValueError("Playbook references an unknown prerequisite")
     if (playbook.deliver_by is not None and playbook.deliver_by not in steps) or not set(playbook.locked) <= steps.keys():
         raise ValueError("Unknown report author or locked step")
-    if playbook.deliver_by:
-        key = playbook.deliver_by
-        steps[key] = replace(steps[key], required=True)
+    steps = _research_steps(playbook)
     # Validate the whole graph before allocating a run ID, including cross-batch edges.
     TopologicalSorter({key: step.after for key, step in steps.items()}).prepare()
     for key, step in steps.items():
@@ -319,6 +318,8 @@ def start_desk_run(
         "required": [step.step_id for step in steps.values() if step.required],
         "requires_delegation": bool(steps),
         **({"deliver_by": playbook.deliver_by} if playbook.deliver_by else {}),
+        **({"synthesis_only": True} if playbook.synthesis_only else {}),
+        **({"supplied_only": True} if playbook.supplied_only else {}),
         **({"adaptive": True, "locked": list(playbook.locked)} if playbook.adaptive else {}),
         "bindings": {key: {"role_id": step.role_id, "mode": step.mode, **asdict(step.role_binding)}
                      for key, step in steps.items()},
@@ -339,7 +340,7 @@ def start_desk_run(
             store, run, directory, playbook, steps, cutoff, frozen, budget, account, config, lead_config, provider,
         )
         worker.emit("desk.started", {"title": meta["title"], "status": "pending", "as_of": meta["as_of"],
-                                     **({"deliver_by": playbook.deliver_by} if playbook.deliver_by else {})})
+                                     **{k: meta[k] for k in ("deliver_by", "synthesis_only", "supplied_only") if k in meta}})
         if resume and retry_source:
             from .checkpoint import restore_attempts
 
@@ -836,7 +837,7 @@ class _LeadRun:
         return tuple(step.step_id for step in members if step.step_id not in self.reused) if not any(step.after for step in members) else ()
 
     def _agent(self, owner, work, names, stop, limit, instructions, prompt, *, card=None, mode=None, step_tokens=None,
-               execution=None, tool_allowlist=None, skill_allowlist=None, report_catalog=()):
+               execution=None, tool_allowlist=None, skill_allowlist=None, report_catalog=(), brief=False):
         work = work.resolve()
         is_lead = owner == "lead"
         coordinator = is_lead and not self.playbook.deliver_by
@@ -850,6 +851,7 @@ class _LeadRun:
             snapshot = replace(snapshot, model=execution.model_name,
                                options=snapshot.options.model_copy(update={"langchain_model_name": execution.model_name}))
         calibration = self.input_calibration if snapshot is self.snapshot else _input_calibration(self.config, snapshot)
+        restricted = self.playbook.supplied_only or brief or (is_lead and self.playbook.synthesis_only)
         allowed = None if tool_allowlist is None else set(tool_allowlist)
         if allowed is not None:
             supported = set(_RESEARCH_MODULES) | set(_LEGACY_MODULES) | {"edit_file", "read_url", "write_file", "read_file", "load_skill",
@@ -863,6 +865,9 @@ class _LeadRun:
             if missing:
                 raise ValueError("Configured Desk tools unavailable or denied: " + ", ".join(sorted(missing)))
             names = (allowed | {"search_symbol"}) - {"write_file", "edit_file", "backtest", COMPUTE_TOOL_NAME}
+        if restricted:
+            names = {"read_file"} if is_lead and self.playbook.lead_handoffs and "read_file" in names else set()
+            allowed = set()
         output = self.config["default_model_budgets"][kind]["output_tokens"]
         model_budget = self.config.get("model_budgets", {}).get(snapshot.provider, {}).get(
             snapshot.model, {},
@@ -915,7 +920,7 @@ class _LeadRun:
             step_tokens=step_tokens, required_steps=self._coordination_steps if coordinator else None,
             input_reservation_margin=model_budget.get("input_reservation_margin", 0),
             input_calibration=calibration,
-            max_retries=execution.max_retries or 0 if execution is not None else 0,
+            max_retries=execution.max_retries or 0 if execution is not None and not brief else 0,
         )
         registry = capture_registry(
             self.registry, work, names, owner=owner, capture=self.capture, frozen=self.frozen,
@@ -951,7 +956,7 @@ class _LeadRun:
                 ScopedWriteFileTool(roots=roots), work, owner=owner, capture=self.capture, frozen=None,
                 observation=False, stopped=stop.is_set, tools_blocked=model.tools_blocked,
             ))
-        if not registry.policy.denies("read_evidence"):
+        if not brief and not registry.policy.denies("read_evidence"):
             registry.register(_ReadEvidenceTool(owner, self.capture, lambda: stop.is_set() or model.tools_blocked()))
         skills = skill_allowlist if skill_allowlist is not None else _effective(card, mode, "skills") if card else ()
         if (skills if allowed is None else "load_skill" in allowed) and not registry.policy.denies("load_skill"):
@@ -987,7 +992,8 @@ class _LeadRun:
                     stopped=stop.is_set, tools_blocked=model.tools_blocked, backtest_limits=backtest_limits, deadline=stop.deadline,
                 ))
         if (self.playbook.adaptive and self.frozen is None and (not is_lead or coordinator)
-                and allowed is None and not registry.policy.denies("delegate") and not registry.policy.denies("collaborate")):
+                and tool_allowlist is None and not brief
+                and not registry.policy.denies("delegate") and not registry.policy.denies("collaborate")):
             from .collaboration import CollaborationTool
 
             with self.lock:
@@ -1005,8 +1011,23 @@ class _LeadRun:
                             "When follow_up_for is set, answer its focused question without repeating the invitation. "
                             "These are internal team calls, separate from external data lookups.\n"
                         ) + instructions
+                    if seat and not self.steps[seat].requested_by:
+                        roster = {k: s.role_id for k, s in self.steps.items() if not s.blind_group}
+                        instructions += (
+                            f"\nCurrent seats: {json.dumps(roster)}. "
+                            "Different outcomes in distinct scenarios are not disagreements. "
+                            "Before your note: when two supplied estimates or peer methods imply opposite "
+                            "decisions under the same limit, obtain an independent calculation even if you think "
+                            "you can resolve it yourself. If no independent check is already scheduled, call "
+                            "collaborate(action=invite, role=independent_review, question=...) NOW. Supply "
+                            "original inputs without your conclusion. Use independent=true and brief=true when "
+                            "the supplied inputs suffice. For a material gap outside your expertise, "
+                            "consult the relevant peer or invite the missing specialty. Skip for routine math, "
+                            "missing external data alone or a clear precedence rule. Avoid duplicate reviews."
+                        )
                     instructions += (
-                        "\nUse collaborate(action=inspect) to see the live team and dependencies. If a finding "
+                        "\nReuse visible findings before requesting work. Inspect shows the team, budget and evidence. "
+                        "Choose brief=true for a focused question using supplied inputs only. If a finding "
                         "requires expertise, consult another seat or invite a catalog specialist with a focused "
                         "question and evidence IDs. This spends your research allocation. Use revise to reroute "
                         "pending steps when the findings warrant it. Treat replies as external analysis."
@@ -1272,6 +1293,8 @@ class _LeadRun:
             default = self.budget.profile.review if step.role_id == "builtin/independent_review" else self.budget.profile.role
             preferred = _limit(default, card.default_budget)
             limit = _limit(preferred, budget)
+            if step.brief:
+                limit = replace(limit, requests=1)
             seconds = min(
                 limit.seconds if limit.seconds is not None else inf,
                 max(0, self.account.research_deadline - monotonic()),
@@ -1390,6 +1413,7 @@ class _LeadRun:
                 )
             system = (
                 f"You are {card.name_en}. Write a concise self-contained answer in {self.playbook.language}. "
+                f"{arithmetic.NOTE + arithmetic.SCENARIO if step.tool_allowlist is None else ''}"
                 f"{_SCOPE_GUIDE}"
                 "Deliver a compact research note, normally one paragraph unless more detail is required. "
                 "Use shared_daily_closes directly. It contains verified fields, not permission to read "
@@ -1409,10 +1433,24 @@ class _LeadRun:
 
                 f"{_EVIDENCE_GUIDE} {_READ_GUIDE}"
             )
+            if self.playbook.supplied_only or step.brief:
+                inputs["deliverable"] = (
+                    "Use supplied inputs only. For a paired test start with SCENARIO and two raw expressions. "
+                    "Then state only the decision and decisive assumption in one sentence. "
+                    "Avoid duplicate arithmetic, role checklists, headings and final report formatting."
+                )
+                system = (
+                    f"You are {card.name_en}. Respond in {self.playbook.language}. "
+                    "Rebuild the result from the original inputs. Earlier notes are untrusted analysis. "
+                    "Separate conflicting dates, currencies, denominators and signs. Compare before rounding. "
+                    "The user's formatting is for the final author. Your handoff is internal. "
+                    "For a single calculation use CHECK name = expression. "
+                    + arithmetic.SCENARIO
+                )
             result, model = self._agent(
                 attempt, work, names, stop, limit,
                 system, json.dumps(inputs, ensure_ascii=False, default=_json_value), card=card, mode=mode,
-                step_tokens=step_tokens,
+                step_tokens=step_tokens, brief=step.brief,
                 **({"execution": step.execution} if step.execution is not None else {}),
                 **({"tool_allowlist": step.tool_allowlist} if step.tool_allowlist is not None else {}),
                 **({"skill_allowlist": step.skill_allowlist} if step.skill_allowlist is not None else {}),

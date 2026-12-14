@@ -499,6 +499,8 @@
     "restartRun": "Jalankan ulang dari awal",
     "author": "Penulis laporan akhir",
     "coordinator": "Ketua tim",
+    "synthesisOnly": "Penulis hanya menyusun laporan setelah peran lain menyelesaikan riset",
+    "suppliedOnly": "Gunakan hanya fakta dalam tugas. Nonaktifkan alat data, berkas, dan perhitungan.",
     "adaptive": "Izinkan agen mengundang pakar, berkonsultasi dengan rekan, dan mengubah dependensi tugas tertunda",
     "lockSeat": "Kunci peran ini dan koneksinya selama riset",
     "changes": "Perubahan alur kerja",

@@ -499,6 +499,8 @@
     "restartRun": "Baştan yeniden çalıştır",
     "author": "Nihai rapor yazarı",
     "coordinator": "Ekip lideri",
+    "synthesisOnly": "Diğer roller araştırmayı bitirdikten sonra yazar yalnızca raporu hazırlar",
+    "suppliedOnly": "Yalnızca görevdeki bilgileri kullan ve veri, dosya ve hesaplama araçlarını devre dışı bırak",
     "adaptive": "Uzman davetine, ekip içi danışmaya ve bekleyen görev bağımlılıklarının değiştirilmesine izin ver",
     "lockSeat": "Araştırma sırasında rolü ve bağlantılarını kilitle",
     "changes": "İş akışı değişiklikleri",

@@ -453,6 +453,8 @@ def _collect_requirements(requirements: Iterable[DataRequirement]) -> tuple[Data
 class _PlaybookOptions:
     adaptive: bool = False
     deliver_by: str | None = None
+    synthesis_only: bool = False
+    supplied_only: bool = False
     locked: tuple[str, ...] = ()
     stages: tuple[tuple[str, ...], ...] | None = None
     required: Mapping[str, bool] | None = None
@@ -489,7 +491,7 @@ def _control_stages(definition: DeskDefinition) -> tuple[tuple[str, ...], ...]:
 
 def _playbook_options(value: object, definition: DeskDefinition) -> _PlaybookOptions:
     raw = _mapping(value, "playbook")
-    if raw.keys() - {"stages", "required", "blind_pairs", "pair_rounds", "report_sections", "goal", "adaptive", "deliver_by", "locked"}:
+    if raw.keys() - {"stages", "required", "blind_pairs", "pair_rounds", "report_sections", "goal", "adaptive", "deliver_by", "locked", "synthesis_only", "supplied_only"}:
         raise ValueError("playbook: unknown fields")
     roles = {
         node.node_id: node for node in definition.nodes if node.kind not in (NodeKind.COLLECT, NodeKind.REPORT)
@@ -554,7 +556,26 @@ def _playbook_options(value: object, definition: DeskDefinition) -> _PlaybookOpt
         raise ValueError("Use a boolean adaptive flag and unique existing locked seats")
     if deliver_by is not None and (not isinstance(deliver_by, str) or deliver_by not in roles):
         raise ValueError("deliver_by must identify a role in the workflow")
+    synthesis_only = raw.get("synthesis_only", False)
+    supplied_only = raw.get("supplied_only", False)
+    if type(synthesis_only) is not bool or type(supplied_only) is not bool:
+        raise ValueError("synthesis_only and supplied_only must be booleans")
+    if supplied_only and any(n.handoffs or n.evidence_handoffs or n.tool_allowlist or n.skill_allowlist
+                             for n in definition.nodes):
+        raise ValueError("supplied_only cannot run explicit tools or artifact handoffs")
+    if synthesis_only:
+        if not deliver_by or len(roles) < 2:
+            raise ValueError("synthesis_only requires a named author and a separate research contributor")
+        author = roles[deliver_by]
+        downstream = any(e.source == deliver_by and e.target in roles for e in definition.edges)
+        if (author.kind is NodeKind.DEBATE or any(deliver_by in pair for pair in pairs)
+                or (stages and deliver_by not in stages[-1]) or downstream
+                or author.handoffs or author.evidence_handoffs
+                or any(h["source"] == deliver_by for node in definition.nodes
+                       for h in (*node.handoffs, *node.evidence_handoffs))):
+            raise ValueError("synthesis_only needs an individual terminal seat without research handoffs")
     return _PlaybookOptions(
+        synthesis_only=synthesis_only, supplied_only=supplied_only,
         adaptive=adaptive, deliver_by=deliver_by, locked=locked,
         stages=stages, required=required, blind_pairs=tuple(pairs), pair_rounds=pair_rounds,
         report_sections=sections, goal=goal, decision_sections=tuple(decisions),
@@ -678,8 +699,12 @@ def _locked_directory(lock: Path):
         else:
             import fcntl
 
-            flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
-            fd = os.open(lock.name, flags, 0o600, dir_fd=directory)
+            # Concurrent nonexclusive O_CREAT | O_NOFOLLOW can return ENOENT on macOS.
+            flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+            try:
+                fd = os.open(lock.name, flags | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+            except FileExistsError:
+                fd = os.open(lock.name, flags, dir_fd=directory)
             try:
                 if not stat.S_ISREG(os.fstat(fd).st_mode):
                     raise UnsafeDeskPath("Desk definition lock must be a regular file")

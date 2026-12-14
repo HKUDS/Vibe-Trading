@@ -74,6 +74,8 @@ def evidence_catalog(
     replies = {key for key, record in records.items()
                if record.source == "delegate_reply" and isinstance(record.value, str)}
     share = reply_chars // len(replies) if replies else 0
+    sources = {k for k, row in records.items() if row.source != "delegate_reply"
+               and row.kind in (EvidenceKind.OBSERVATION, EvidenceKind.COMPUTATION)} if share else set()
     for key, record in records.items():
         value = record.value
         if share and key in replies:
@@ -92,6 +94,15 @@ def evidence_catalog(
             "time": (record.observed_at or record.available_at or record.retrieved_at).isoformat(),
             "summary": summary if share and key in replies else " ".join(summary.split())[:_SUMMARY_CHARS],
         })
+        if share and key in replies:
+            from .arithmetic import check_handoff, research_state
+
+            # A cut expression could be valid but mean something else.
+            visible = summary if len(value) <= share else summary.rpartition("\n")[0]
+            if checks := check_handoff(visible):
+                entries[-1]["arithmetic_checks"] = checks
+            if state := research_state(visible, sources):
+                entries[-1]["analysis"] = state
         if share and key in replies and len(value) > share:
             entries[-1]["next_offset"] = share
     return entries

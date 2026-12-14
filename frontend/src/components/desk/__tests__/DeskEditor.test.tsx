@@ -717,3 +717,29 @@ it("saves a selected author and a protected adaptive role without changing conne
     edges, playbook: { adaptive: true, locked: ["macro"], deliver_by: "macro" },
   }));
 });
+
+it("keeps research separate from a terminal writer and clears that choice on author change", async () => {
+  const user = userEvent.setup();
+  renderEditor({
+    ...definition,
+    edges: [{ source: "collect", target: "a" }, { source: "a", target: "b" }, { source: "b", target: "report" }],
+    nodes: [...definition.nodes, ...["a", "b"].map((node_id) => ({
+      node_id, kind: "role" as const, role_ref: { role_id: "builtin/macro_analysis", revision: 1 },
+    }))],
+  });
+  const author = screen.getByLabelText("Final report author");
+  await user.selectOptions(author, "b");
+  await user.click(screen.getByLabelText(/Author only writes/));
+  await user.selectOptions(author, "a");
+  expect(screen.getByLabelText(/Author only writes/)).toBeDisabled();
+  expect(screen.getByLabelText(/Author only writes/)).not.toBeChecked();
+  await user.selectOptions(author, "b");
+  await user.click(screen.getByLabelText(/Author only writes/));
+  await user.click(screen.getByLabelText(/Use only the facts/));
+  const save = screen.getByRole("button", { name: "Save workflow" });
+  await waitFor(() => expect(save).toBeEnabled());
+  await user.click(save);
+  expect(desk.save).toHaveBeenCalledWith(expect.objectContaining({
+    playbook: { deliver_by: "b", synthesis_only: true, supplied_only: true },
+  }));
+});
