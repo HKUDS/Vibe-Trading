@@ -65,6 +65,7 @@
 </p>
 
 ## 📰 Noticias
+- **2026-12-15** 🔄 **Investigación en segundo plano y seguimiento automático** — Mientras se ejecuta un backtest, puedes seguir conversando y pedir «Compáralo también con SPY». El agente te enviará un resumen en el mismo chat. Con el servicio en línea, las nuevas cuentas simuladas y sombra se actualizan a diario y las nuevas tesis de inversión se revisan al cabo de 1, 3 y 6 meses. Consulta el último resultado y la próxima actualización en [Automatizaciones](guides/cli-and-api.md#scheduled-research). En la [Bandeja de tareas](guides/cli-and-api.md#research-task-inbox) puedes revisar alertas e informes y definir reglas para iniciar nuevos análisis automáticamente.
 
 - **2026-12-13** 📊 **Simulación de operaciones y cuentas sombra** — Pide al agente que extraiga una estrategia de tu historial, revise las operaciones pasadas con esas reglas y la pruebe en distintos mercados. Sigue su rendimiento futuro en una cuenta simulada o compáralo con tus operaciones reales en una cuenta sombra al actualizar el historial. Con la liquidación automática activada, el proceso diario habitual no consume tokens del modelo. El agente solo diagnostica incidencias. No se envían órdenes al bróker.
 

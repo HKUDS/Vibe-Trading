@@ -65,6 +65,7 @@
 </p>
 
 ## 📰 Berita
+- **2026-12-15** 🔄 **Riset di latar belakang dan pemantauan otomatis** — Saat backtest berjalan, Anda bisa terus mengobrol dan menambahkan permintaan seperti “Bandingkan juga dengan SPY”. Agen akan merangkum hasilnya di percakapan yang sama. Selama layanan aktif, akun simulasi dan akun bayangan baru diperbarui setiap hari secara otomatis. Tesis investasi baru ditinjau setelah 1, 3, dan 6 bulan. Lihat hasil terakhir dan jadwal pembaruan berikutnya di [Otomatisasi](guides/cli-and-api.md#scheduled-research). Buka [Kotak tugas](guides/cli-and-api.md#research-task-inbox) untuk memeriksa pemberitahuan dan laporan atau mengatur aturan untuk memulai riset lanjutan secara otomatis.
 
 - **2026-12-13** 📊 **Simulasi perdagangan dan akun bayangan** — Minta agen menyusun strategi dari jurnal transaksi, meninjau transaksi lama dengan aturan tersebut, lalu menguji strategi di berbagai pasar. Pantau kinerjanya ke depan lewat akun simulasi atau bandingkan dengan transaksi nyata melalui akun bayangan setiap kali jurnal diperbarui. Jika penyelesaian otomatis diaktifkan, proses rutin harian tidak memakai token model. Agen hanya mendiagnosis masalah. Tidak ada pesanan yang dikirim ke broker.
 

@@ -72,6 +72,7 @@
 </p>
 
 ## 📰 News
+- **2026-12-15** 🔄 **Background research and automatic tracking** — Keep chatting while a backtest runs, add a request like “Compare it with SPY too,” and get a summary in the same chat when results arrive. In [Automations](guides/cli-and-api.md#scheduled-research), see the last result and next update for each task. While the service is online, new paper and shadow accounts settle automatically and new investment theses get reviews after 1, 3 and 6 months. Open the [Task inbox](guides/cli-and-api.md#research-task-inbox) to review alerts, find reports or set rules that trigger follow-up research.
 
 - **2026-12-13** 📊 **Paper trading and shadow accounts** — Ask the agent to turn your trade journal into a strategy, replay past trades under its rules and backtest it across markets. Start a paper account to see how the strategy performs going forward, or a shadow account to compare it with your own trades as you update the journal. With automatic settlement enabled, routine daily updates use zero model tokens. The agent diagnoses exceptions. No orders go to a broker.
 
