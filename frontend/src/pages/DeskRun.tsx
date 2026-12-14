@@ -155,6 +155,7 @@ function Run({ id }: { id: string }) {
         for (const event of [
           "run_started", "task_started", "task_completed", "task_failed", "task_cancelled",
           "desk.started", "desk.step.started", "desk.step.finished", "desk.subagent.usage", "desk.finished",
+          "desk.workflow.changed", "desk.report.author",
         ]) {
           source.addEventListener(event, progress);
         }
@@ -271,6 +272,18 @@ function Run({ id }: { id: string }) {
             <dd className="font-medium tabular-nums"><bdi>{value == null ? "—" : format.format(value)}</bdi></dd>
           </div>)}
         </dl>
+        {lead.deliver_by && <p className="text-sm">{t("desk.author")} · <bdi>{lead.deliver_by}</bdi></p>}
+        {!!lead.workflow_changes?.length && <details className="rounded-lg border p-3 text-sm">
+          <summary className="cursor-pointer font-medium">{t("desk.changes")} ({lead.workflow_changes.length})</summary>
+          <ol className="mt-2 space-y-2 break-words">
+            {lead.workflow_changes.map((change, i) => <li key={i}>
+              <bdi>{change.caller}</bdi> · {t(`desk.${change.action}`)} · <bdi>{change.consulted || change.role}</bdi>
+              <span dir="ltr" className="ms-2 text-muted-foreground">
+                {change.after.length > 0 && change.after.join(", ") + " → "}{change.step_id}
+              </span>
+            </li>)}
+          </ol>
+        </details>}
         {lead.subtasks.length > 0 && <div className="overflow-x-auto rounded-lg border">
           <table className="w-full text-start text-sm">
             <thead className="border-b bg-muted/40 text-muted-foreground">

@@ -451,6 +451,9 @@ def _collect_requirements(requirements: Iterable[DataRequirement]) -> tuple[Data
 
 @dataclass(frozen=True)
 class _PlaybookOptions:
+    adaptive: bool = False
+    deliver_by: str | None = None
+    locked: tuple[str, ...] = ()
     stages: tuple[tuple[str, ...], ...] | None = None
     required: Mapping[str, bool] | None = None
     blind_pairs: tuple[tuple[str, str], ...] = ()
@@ -486,7 +489,7 @@ def _control_stages(definition: DeskDefinition) -> tuple[tuple[str, ...], ...]:
 
 def _playbook_options(value: object, definition: DeskDefinition) -> _PlaybookOptions:
     raw = _mapping(value, "playbook")
-    if raw.keys() - {"stages", "required", "blind_pairs", "pair_rounds", "report_sections", "goal"}:
+    if raw.keys() - {"stages", "required", "blind_pairs", "pair_rounds", "report_sections", "goal", "adaptive", "deliver_by", "locked"}:
         raise ValueError("playbook: unknown fields")
     roles = {
         node.node_id: node for node in definition.nodes if node.kind not in (NodeKind.COLLECT, NodeKind.REPORT)
@@ -544,7 +547,15 @@ def _playbook_options(value: object, definition: DeskDefinition) -> _PlaybookOpt
             raise ValueError("playbook.report_sections: decision headings must be unique")
         sections = tuple(headings)
     goal = _nonempty_text(raw["goal"], "playbook.goal") if "goal" in raw else None
+    adaptive = raw.get("adaptive", False)
+    deliver_by = raw.get("deliver_by")
+    locked = _many(raw.get("locked", []), "playbook.locked", _nonempty_text)
+    if type(adaptive) is not bool or len(set(locked)) != len(locked) or not set(locked) <= roles.keys():
+        raise ValueError("Use a boolean adaptive flag and unique existing locked seats")
+    if deliver_by is not None and (not isinstance(deliver_by, str) or deliver_by not in roles):
+        raise ValueError("deliver_by must identify a role in the workflow")
     return _PlaybookOptions(
+        adaptive=adaptive, deliver_by=deliver_by, locked=locked,
         stages=stages, required=required, blind_pairs=tuple(pairs), pair_rounds=pair_rounds,
         report_sections=sections, goal=goal, decision_sections=tuple(decisions),
     )

@@ -298,8 +298,7 @@ in parallel, then have a reviewer check both. Save it for me to edit.”
 The agent can call `run_desk(action="roles")` and submit its own proposal
 with `action="compose"`. The response includes `editor_url` and `preset_name`.
 To research the saved task, call `run_desk` with that preset name and omit
-the prompt. The lead chooses when to dispatch work within the dependencies
-you set. Choosing an existing preset directly skips composition.
+the prompt. By default the lead coordinates the team and delivers the report. Choosing an existing preset directly skips composition.
 
 The CLI command `vibe-trading desk compose "Compare ETF fees and drawdowns"`
 and `POST /api/desk/compose` with a `prompt` use the same planner. Automatic
@@ -308,6 +307,62 @@ planning makes one separately budgeted model request. Providing an explicit
 For a price comparison, the planner prefers a single analyst who can access
 prices. For a contested decision it can add a reviewer. You can change the
 seats and dependencies before running the saved workflow.
+
+#### Choosing an author and allowing collaboration
+
+Select **Final report author** on the canvas to give a specialist the final
+turn. The host schedules the required research and its prerequisites in waves.
+The author contributes a research note, then writes the report using the same
+role and model settings. The author receives the team findings, open gaps,
+workflow changes and report handoffs. There is no second editorial pass.
+A two-sided debate needs a separate author or individually named seats.
+
+For example, save the following as `committee.json` and run
+`vibe-trading desk compose "Review an ETF allocation" --proposal committee.json`.
+The API and the `run_desk` tool accept the same object as `proposal`.
+
+```json
+{
+  "title": "Allocation committee",
+  "seats": [
+    {"id": "fund", "role": "fund_selection", "mode": "etf"},
+    {"id": "risk", "role": "portfolio_risk", "mode": "drawdown"},
+    {"id": "review", "role": "independent_review", "after": ["fund", "risk"]}
+  ],
+  "sections": ["Evidence", "Vote"],
+  "decision": "Vote",
+  "deliver_by": "review",
+  "adaptive": true,
+  "locked": ["fund"]
+}
+```
+
+New compositions default to adaptive collaboration. Saved definitions without
+`adaptive` keep their original fixed graph. You can change the setting, lock a
+seat and its connections, drag roles and save a new revision before starting.
+Use explicit dependencies for mandatory reviews. A model chooses whether to
+use an optional consultation, even when the task describes a preferred team.
+
+During live research, eligible seats and the coordinator can use `collaborate`.
+
+- `inspect` lists the run's seats, status, dependencies, locks and role catalog.
+- `invite` gives a catalog specialist a question. `consult` sends a follow-up to
+  an existing role in a separate, metered turn. It includes that seat's earlier
+  note if complete. Either action can pass selected visible `evidence_ids`.
+  The requester can read the reply and its original evidence. Other readers
+  receive a consultation receipt through the requester. They need a separate
+  grant for raw evidence.
+- `revise` replaces an unstarted seat's `after` list. Desk checks for cycles and
+  protects locked connections, blind openings, rebuttal prerequisites and
+  declared file and evidence handoffs.
+
+Consultations draw from research allocations. The report reserve, host policy,
+role tool restrictions, deadlines and cancellation still apply. The defaults in
+`lead.yaml` allow ten additional turns for specialists, three levels of delegation
+and 24 graph changes. Blind openings and frozen replays cannot initiate changes.
+Review **Workflow changes** on the run page or `workflow_changes` in the run
+payload. Changes stay with the run and its checkpoint. The saved template is
+unchanged.
 
 When the lead delegates dependent steps together with `share_daily_closes`,
 a reviewer can receive dated closes, units, source references and computed

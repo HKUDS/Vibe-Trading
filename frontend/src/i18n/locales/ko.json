@@ -497,6 +497,14 @@
     },
     "resumeRun": "미완료 작업 이어서 실행",
     "restartRun": "처음부터 다시 실행",
+    "author": "최종 보고서 작성자",
+    "coordinator": "리서치 책임자",
+    "adaptive": "전문가 초대, 동료에게 질문 및 대기 작업의 의존 관계 변경 허용",
+    "lockSeat": "조사 중 이 역할과 연결 잠금",
+    "changes": "워크플로 변경",
+    "invite": "초대",
+    "consult": "질문",
+    "revise": "의존 관계 변경",
     "resumeHint": "완료된 단계는 유지하고 새 실행에서 미완료 작업을 다시 시도합니다."
   },
   "gildata": {

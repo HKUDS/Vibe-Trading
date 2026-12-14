@@ -156,3 +156,16 @@ def test_repeated_task_stays_complete_without_copying_report_contract_to_childre
     assert _specialist_objective(wrapped) == task
     extended = replace(wrapped, goal=wrapped.goal + "\nAlso consider tracking errors")
     assert _specialist_objective(extended) == extended.goal
+
+
+def test_composed_team_preserves_author_and_locks_across_api_and_tool(isolated):
+    client = TestClient(api_server.app, client=("127.0.0.1", 50000))
+    proposal = dict(_proposal(), deliver_by="risk", adaptive=True, locked=["fund"])
+    response = client.post("/api/desk/compose", json={"prompt": "Fund review", "proposal": proposal})
+    assert response.status_code == 201
+    ref = response.json()["definition"]["definition_id"]
+    book, _ = entry.prepare_desk_playbook(ref, {})
+    assert book.adaptive and book.deliver_by == "risk" and book.locked == ("fund",)
+    for bad in ({"locked": ["missing"]}, {"locked": ["risk", "risk"]}, {"deliver_by": "report"}, {"adaptive": "yes"}):
+        output = json.loads(RunDeskTool().execute(action="compose", prompt="Review", proposal={**proposal, **bad}))
+        assert output["status"] == "error", output

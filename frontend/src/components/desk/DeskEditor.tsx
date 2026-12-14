@@ -292,6 +292,8 @@ export function DeskEditor({ initial, library }: Props) {
       ...(playbook && { playbook: {
         ...playbook,
         ...(required && { required }),
+        ...(playbook.deliver_by === id && { deliver_by: undefined }),
+        ...(playbook.locked && { locked: playbook.locked.filter((seat) => seat !== id) }),
         ...(playbook.stages && { stages: previousStages }),
         ...(playbook.pair_rounds && { pair_rounds: Object.fromEntries(
           Object.entries(playbook.pair_rounds).filter(([bull]) => bull !== pairOf(id)?.[0]),
@@ -421,6 +423,21 @@ export function DeskEditor({ initial, library }: Props) {
           variables: document.variables?.map((item) => item === goal ? { ...item, default: event.target.value } : item),
         })} />
     </label>}
+    <fieldset disabled={busy} className="grid gap-3 rounded-lg border bg-card p-3 text-sm sm:grid-cols-2 sm:items-center">
+      <label className="grid min-w-0 gap-1 font-medium">{t("desk.author")}
+        <select className={deskField} value={playbook?.deliver_by ?? ""}
+          onChange={(event) => updatePlaybook({ deliver_by: event.target.value || undefined })}>
+          <option value="">{t("desk.coordinator")}</option>
+          {document.nodes.filter((node) => !isEndpoint(node) && node.kind !== "debate").map((node) =>
+            <option key={node.node_id} value={node.node_id}>{label(node)}</option>)}
+        </select>
+      </label>
+      <label className="flex items-start gap-2">
+        <input type="checkbox" className="mt-1" checked={!!playbook?.adaptive}
+          onChange={(event) => updatePlaybook({ adaptive: event.target.checked })} />
+        {t("desk.adaptive")}
+      </label>
+    </fieldset>
     <fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 p-0 lg:grid-cols-[minmax(0,12.5rem)_minmax(0,1fr)] lg:grid-rows-[auto_auto]">
       <section className="min-w-0 space-y-3 rounded-lg border bg-card p-3 lg:self-start" aria-labelledby="desk-library">
         <h2 id="desk-library" className="font-semibold">{t("desk.library")}</h2>
@@ -497,6 +514,13 @@ export function DeskEditor({ initial, library }: Props) {
         {activeNode && <>
           <p className="break-words text-sm font-medium"><bdi>{label(activeNode)}</bdi></p>
           {isEndpoint(activeNode) ? <p className="text-sm text-muted-foreground">{t("desk.fixed")}</p> : <>
+            {playbook?.adaptive && activeNode.kind !== "debate" && <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-1" checked={playbook.locked?.includes(activeNode.node_id) ?? false}
+                onChange={(event) => updatePlaybook({ locked: event.target.checked
+                  ? [...(playbook.locked ?? []), activeNode.node_id]
+                  : playbook.locked?.filter((id) => id !== activeNode.node_id) })} />
+              {t("desk.lockSeat")}
+            </label>}
             {activeStage >= 0 && <div className="space-y-2">
               <label className="grid min-w-0 gap-1 text-sm">{t("desk.playbook.moveToStage")}
                 <select className={deskField} value={activeStage} onChange={(event) => {

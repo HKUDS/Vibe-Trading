@@ -497,6 +497,14 @@
     },
     "resumeRun": "Resume unfinished work",
     "restartRun": "Run again from scratch",
+    "author": "Final report author",
+    "coordinator": "Desk lead",
+    "adaptive": "Allow agents to invite specialists, consult peers and change pending dependencies",
+    "lockSeat": "Lock this role and its connections during research",
+    "changes": "Workflow changes",
+    "invite": "Invited",
+    "consult": "Consulted",
+    "revise": "Changed dependencies",
     "resumeHint": "Resume keeps completed steps and retries unfinished work in a new run."
   },
   "gildata": {

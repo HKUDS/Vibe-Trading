@@ -2111,6 +2111,7 @@ async def run_desk(
         action: Use roles for the catalog, compose to save, or run to start research.
         proposal: Optional title, seats, sections and decision heading. Seats use id,
             role, optional mode, after (earlier IDs), lenses, opponent and rounds.
+            Set deliver_by to an author seat ID, adaptive to allow runtime changes and locked to protected IDs.
             Optional seat execution sets model_name, max_iterations, timeout_seconds and max_retries.
             Each handoffs entry sets source (in after), path, copy_to and optional execution for a receipt.
             Omit the proposal for automatic team selection.

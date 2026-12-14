@@ -4346,6 +4346,21 @@
     "choices": null,
     "const": "None",
     "default": "None",
+    "dest": "proposal",
+    "help": "JSON file with seats, sections, deliver_by, adaptive and locked options",
+    "kind": "_StoreAction",
+    "metavar": null,
+    "nargs": null,
+    "option_strings": [
+     "--proposal"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
     "dest": "prompt",
     "help": "Research question and any team preferences",
     "kind": "_StoreAction",
@@ -4370,7 +4385,8 @@
    {
     "description": null,
     "dests": [
-     "help"
+     "help",
+     "proposal"
     ],
     "title": "options"
    }

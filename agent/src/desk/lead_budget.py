@@ -223,6 +223,45 @@ class RunAccounting:
             self._child_reserves.update(amounts)
             return amounts
 
+    def lend(self, parent: str, child: str, fraction: float, minimum: int) -> int:
+        """Split an idle worker's unused reservation without spending report funds.
+
+        Args:
+            parent: Calling attempt ID.
+            child: New attempt ID.
+            fraction: Share of the unspent allocation.
+            minimum: Minimum tokens retained for either side.
+
+        Returns:
+            Child allocation or zero when the split cannot be funded.
+        """
+        with self._lock:
+            if (self._phase() != "research" or parent in self._active_children
+                    or parent in self._closing_children or child in self._child_reserves):
+                return 0
+            left = self._child_reserves.get(parent, 0)
+            amount = int(left * fraction)
+            if min(amount, left - amount) < max(1, minimum):
+                return 0
+            self._child_reserves[parent] -= amount
+            self._child_reserves[child] = amount
+            return amount
+
+    def reclaim(self, parent: str, child: str) -> None:
+        """Return only unspent child tokens after a synchronous consultation.
+
+        Args:
+            parent: Caller that supplied the reservation.
+            child: Attempt that used the reservation.
+        """
+        with self._lock:
+            if child in self._active_children:
+                self._closing_children.add(child)
+            else:
+                unused = self._child_reserves.pop(child, 0)
+                if parent in self._child_reserves:
+                    self._child_reserves[parent] += unused
+
     def release_batch(self, owners: tuple[str, ...]) -> None:
         """Release unspent reservations for children that have returned.
 
@@ -937,7 +976,10 @@ class DeskModel:
         if self._final_instructions and messages and messages[0]["role"] == "system":
             # Replace the lead's earlier instruction to dispatch work. A final
             # user message alone cannot override that system instruction.
-            system = f"You are the lead of an isolated research desk. {directive}"
+            role = messages[0]["content"].splitlines()[0]
+            if not role.startswith("Designated report author:"):
+                role = "You are the lead of an isolated research desk."
+            system = f"{role} {directive}"
             messages = [{"role": "system", "content": system}, *messages[1:]]
             # The system message already carries the full contract. Repeating
             # it here can evict the very observations the writer needs.

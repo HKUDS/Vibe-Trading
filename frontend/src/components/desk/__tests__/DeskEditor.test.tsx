@@ -696,3 +696,24 @@ it("edits report execution and receipt-backed handoffs from its upstream step", 
     ]) }));
   } finally { vi.useRealTimers(); }
 });
+
+it("saves a selected author and a protected adaptive role without changing connections", async () => {
+  const user = userEvent.setup();
+  const edges = [{ source: "collect", target: "macro" }, { source: "macro", target: "report" }];
+  renderEditor({
+    ...definition, edges,
+    nodes: [...definition.nodes, {
+      node_id: "macro", kind: "role", role_ref: { role_id: "builtin/macro_analysis", revision: 1 },
+    }],
+  });
+  await user.selectOptions(screen.getByLabelText("Final report author"), "macro");
+  await user.click(screen.getByLabelText(/Allow agents to invite/));
+  await user.click(screen.getByRole("button", { name: "Macro Analyst" }));
+  await user.click(screen.getByLabelText(/Lock this role/));
+  const save = screen.getByRole("button", { name: "Save workflow" });
+  await waitFor(() => expect(save).toBeEnabled());
+  await user.click(save);
+  expect(desk.save).toHaveBeenCalledWith(expect.objectContaining({
+    edges, playbook: { adaptive: true, locked: ["macro"], deliver_by: "macro" },
+  }));
+});

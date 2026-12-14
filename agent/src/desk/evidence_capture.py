@@ -268,22 +268,26 @@ class EvidenceCapture:
             self.calls[owner, call_id] = short_id
         return short_id
 
-    def share(self, owner: str, workspace: Path, shared: Mapping) -> None:
+    def share(self, owner: str, workspace: Path, shared: Mapping, *, receipt: str | None = None) -> None:
         """Grant a child the exact IDs in its sealed run-local catalog.
 
         Args:
             owner: Child attempt ID.
             workspace: This child's workspace.
             shared: Catalog entries indexed by short evidence ID.
+            receipt: Host-generated follow-up ID for a separate immutable catalog.
         """
         with self.lock:
             if self.closed:
                 raise ValueError("Desk evidence is sealed")
             self.grants[owner] = True
             if shared:
+                if receipt is not None and (len(receipt) != 32 or any(ch not in "0123456789abcdef" for ch in receipt)):
+                    raise ValueError("Invalid collaboration receipt")
+                locator = f"shared-evidence-{receipt}.json" if receipt else "shared-evidence.json"
                 ref = ArtifactRef(
                     node_id=_LEAD, port="shared_evidence", schema="desk_evidence_catalog/v1", revision=1,
-                    locator="shared-evidence.json", content_hash=_digest(shared), snapshot_id=self.head,
+                    locator=locator, content_hash=_digest(shared), snapshot_id=self.head,
                 )
                 _atomic_write_json(workspace / ref.locator, shared)
                 self.head = self.ledger._grant_citations(ref, tuple(shared), node_id=owner).snapshot_id

@@ -111,6 +111,9 @@ export interface DeskEdge {
 }
 
 export interface DeskPlaybookOptions {
+  deliver_by?: string;
+  adaptive?: boolean;
+  locked?: string[];
   stages?: string[][];
   required?: Record<string, boolean>;
   blind_pairs?: [bull: string, bear: string][];
@@ -142,6 +145,15 @@ export interface DeskRunSummary {
 }
 
 export interface DeskLeadRun {
+  deliver_by?: string;
+  workflow_changes?: {
+    action: "invite" | "consult" | "revise";
+    caller: string;
+    step_id: string;
+    role: string;
+    consulted?: string | null;
+    after: string[];
+  }[];
   run_id: string;
   title: string;
   status: "pending" | "running" | "complete" | "partial" | "failed";

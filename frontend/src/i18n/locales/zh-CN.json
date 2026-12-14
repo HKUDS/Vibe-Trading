@@ -497,6 +497,14 @@
     },
     "resumeRun": "续跑未完成任务",
     "restartRun": "从头重新运行",
+    "author": "最终报告撰写人",
+    "coordinator": "研究负责人",
+    "adaptive": "允许成员邀请专家、互相追问和调整待执行任务的依赖",
+    "lockSeat": "研究期间锁定此角色及其连线",
+    "changes": "协作记录",
+    "invite": "邀请专家",
+    "consult": "追问同事",
+    "revise": "调整依赖",
     "resumeHint": "续跑会在新一轮中保留已完成步骤，重试未完成工作。"
   },
   "gildata": {

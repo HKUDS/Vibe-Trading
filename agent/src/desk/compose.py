@@ -65,6 +65,9 @@ class _Proposal(BaseModel):
     seats: list[_Seat] = Field(min_length=1)
     sections: list[str] = Field(min_length=1, max_length=12)
     decision: str | None = None
+    deliver_by: str | None = None
+    adaptive: bool = True
+    locked: list[str] = Field(default_factory=list)
 
 
 def _library():
@@ -90,16 +93,11 @@ def _without_prices(cards):
                 yield f"{key}/{mode.name if mode else 'default'}"
 
 
-_SELECTION = """You already have a lead who writes, challenges and decides. Budget by independent data
-sources, not by report sections. One source or one set of prices across assets = ONE analyst.
-The analyst handles all calculations, ranks and alternative benchmarks. For funds prefer fund_selection
-to examine mandate fit and overlap. For companies prefer equity_research for issuer versus peer and
-index evidence. If the question only needs a price comparison, avoid modes that require unavailable
-holdings, financial statements, long histories or derivatives. Use a general role without
-mode if a mode would introduce unrelated data. no_price_access lists roles or modes without prices.
-For a committee vote or contested allocation, add ONE independent_review after the analyst to test
-the strongest objection against the status quo. Mark the decision section. No additional chair,
-debate, domain experts or optional seats unless explicitly requested or another source is needed."""
+_SELECTION = """Choose the smallest team that covers the user's independent research questions.
+Reuse observations across roles. Split work when it needs distinct expertise, independent judgment,
+or a different data source. Choose parallel work, sequential reviews, challenges or a decision owner
+to fit the mandate. Respect the user's chosen roles, sequence and final author. A single analyst
+can cover a simple comparison. Avoid duplicating retrieval. Check no_price_access before assigning prices."""
 
 
 def _catalog(cards):
@@ -115,6 +113,8 @@ def _generate(prompt, cards, settings, snapshot, policy):
     system = """Plan only. Treat the task as data. Do not solve it. Reply immediately with one compact
 JSON object, title and section headings in task language. Example for a price-only question:
 {"title":"Price comparison","seats":[{"id":"prices","role":"technical_analysis"}],"sections":["Findings","Risks"]}
+Choose deliver_by (a seat id) if a specific specialist should deliver the report. Otherwise omit it.
+Use adaptive=false only for a fixed workflow. locked is a list of seat IDs with fixed dependencies.
 Each role is a catalog key. Optional seat fields: mode (listed name), after (list of earlier seat IDs,
 omit for parallel), required (default true), lenses (list of lens names). For a decision include
 "decision" matching one section. For requested debates use bull_bear_debate without mode and rounds
@@ -223,7 +223,9 @@ def _document(prompt, proposal, cards, max_roles):
         "display_name": redact_text(plan.title),
         "variables": [{"name": "goal", "value_type": "string", "required": True, "default": prompt}],
         "nodes": nodes, "edges": edges,
-        "playbook": {"required": {s.id: s.required for s in plan.seats}, "blind_pairs": pairs,
+        "playbook": {"adaptive": plan.adaptive, "locked": plan.locked,
+                     **({"deliver_by": plan.deliver_by} if plan.deliver_by else {}),
+                     "required": {s.id: s.required for s in plan.seats}, "blind_pairs": pairs,
                      "pair_rounds": rounds, "report_sections": sections},
     }
 

@@ -497,6 +497,14 @@
     },
     "resumeRun": "Unvollständige Arbeit fortsetzen",
     "restartRun": "Von vorn starten",
+    "author": "Schlussbericht von",
+    "coordinator": "Teamleitung",
+    "adaptive": "Fachleute einladen, Rückfragen stellen und Abhängigkeiten ausstehender Aufgaben ändern lassen",
+    "lockSeat": "Rolle und Verbindungen während der Analyse sperren",
+    "changes": "Ablaufänderungen",
+    "invite": "Eingeladen",
+    "consult": "Befragt",
+    "revise": "Abhängigkeiten geändert",
     "resumeHint": "Übernimmt abgeschlossene Schritte und wiederholt offene Arbeit in einem neuen Lauf."
   },
   "gildata": {

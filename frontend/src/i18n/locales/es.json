@@ -497,6 +497,14 @@
     },
     "resumeRun": "Reanudar trabajo pendiente",
     "restartRun": "Volver a ejecutar desde cero",
+    "author": "Autor del informe final",
+    "coordinator": "Responsable del equipo",
+    "adaptive": "Permitir que los agentes inviten a especialistas, consulten a colegas y cambien dependencias pendientes",
+    "lockSeat": "Bloquear este rol y sus conexiones durante el análisis",
+    "changes": "Cambios del flujo",
+    "invite": "Invitó a",
+    "consult": "Consultó a",
+    "revise": "Cambió dependencias",
     "resumeHint": "Conserva los pasos completados y reintenta el trabajo pendiente en una nueva ejecución."
   },
   "gildata": {

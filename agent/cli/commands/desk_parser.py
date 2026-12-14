@@ -19,4 +19,5 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     commands.add_parser("migrate", help="Migrate all user Swarm presets")
     commands.add_parser("list", help="List Desk definitions")
     compose = commands.add_parser("compose", help="Build and save an editable Desk team for a task")
+    compose.add_argument("--proposal", help="JSON file with seats, sections, deliver_by, adaptive and locked options")
     compose.add_argument("prompt", help="Research question and any team preferences")

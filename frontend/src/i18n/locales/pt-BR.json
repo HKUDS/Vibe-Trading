@@ -497,6 +497,14 @@
     },
     "resumeRun": "Retomar trabalho pendente",
     "restartRun": "Executar novamente do início",
+    "author": "Autor do relatório final",
+    "coordinator": "Líder da equipe",
+    "adaptive": "Permitir que agentes convidem especialistas, consultem colegas e alterem dependências pendentes",
+    "lockSeat": "Bloquear esta função e suas conexões durante a pesquisa",
+    "changes": "Mudanças no fluxo",
+    "invite": "Convidou",
+    "consult": "Consultou",
+    "revise": "Alterou dependências",
     "resumeHint": "Mantém as etapas concluídas e tenta novamente o trabalho pendente em uma nova execução."
   },
   "gildata": {

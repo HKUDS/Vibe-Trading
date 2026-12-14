@@ -497,6 +497,14 @@
     },
     "resumeRun": "Lanjutkan pekerjaan yang belum selesai",
     "restartRun": "Jalankan ulang dari awal",
+    "author": "Penulis laporan akhir",
+    "coordinator": "Ketua tim",
+    "adaptive": "Izinkan agen mengundang pakar, berkonsultasi dengan rekan, dan mengubah dependensi tugas tertunda",
+    "lockSeat": "Kunci peran ini dan koneksinya selama riset",
+    "changes": "Perubahan alur kerja",
+    "invite": "Mengundang",
+    "consult": "Berkonsultasi",
+    "revise": "Mengubah dependensi",
     "resumeHint": "Mempertahankan langkah yang selesai dan mengulangi pekerjaan tersisa dalam proses baru."
   },
   "gildata": {

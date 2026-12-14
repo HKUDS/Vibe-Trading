@@ -24,7 +24,16 @@ def dispatch(args: Namespace) -> int:
         if args.desk_command == "compose":
             from src.desk.compose import compose_desk
 
-            result = compose_desk(args.prompt)
+            if path := getattr(args, "proposal", None):
+                import json
+                from pathlib import Path
+
+                proposal = json.loads(Path(path).read_text(encoding="utf-8"))
+                if not isinstance(proposal, dict):
+                    raise ValueError("Expected a JSON proposal object")
+                result = compose_desk(args.prompt, proposal=proposal)
+            else:
+                result = compose_desk(args.prompt)
             document = result["definition"]
             common.console.print(f"{document['display_name']}  {document['definition_id']}", markup=False)
             for node in document["nodes"]:

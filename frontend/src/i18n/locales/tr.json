@@ -497,6 +497,14 @@
     },
     "resumeRun": "Tamamlanmamış işe devam et",
     "restartRun": "Baştan yeniden çalıştır",
+    "author": "Nihai rapor yazarı",
+    "coordinator": "Ekip lideri",
+    "adaptive": "Uzman davetine, ekip içi danışmaya ve bekleyen görev bağımlılıklarının değiştirilmesine izin ver",
+    "lockSeat": "Araştırma sırasında rolü ve bağlantılarını kilitle",
+    "changes": "İş akışı değişiklikleri",
+    "invite": "Davet etti",
+    "consult": "Danıştı",
+    "revise": "Bağımlılıkları değiştirdi",
     "resumeHint": "Tamamlanan adımları korur ve kalan işi yeni bir çalıştırmada yeniden dener."
   },
   "gildata": {

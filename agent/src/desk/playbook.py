@@ -54,6 +54,8 @@ class PlaybookStep:
         after: Step IDs whose results are expected to inform this step.
         mode: Selected role-card mode, including the seat of a native debate.
         role_binding: Effective role capabilities captured at compile or submission time.
+        requested_by: Seat that initiated this follow-up, or the lead.
+        consulted: Original seat when a follow-up addresses a peer.
     """
 
     step_id: str
@@ -70,6 +72,8 @@ class PlaybookStep:
     skill_allowlist: tuple[str, ...] | None = None
     handoffs: tuple[dict, ...] = ()
     evidence_handoffs: tuple[dict, ...] = ()
+    requested_by: str | None = None
+    consulted: str | None = None
 
 
 @dataclass(frozen=True)
@@ -88,6 +92,9 @@ class Playbook:
         final_report_instruction: Caller-supplied requirements for the final report.
         research_task: Resolved objective before a caller adds report instructions.
         identity_request: Original user text and explicit inputs trusted to seed the run's identity.
+        adaptive: Allow bounded cooperation and edits to pending dependencies.
+        deliver_by: Seat that authors the report after research, or None for the lead.
+        locked: Seats whose connections and scope are protected during research.
     """
 
     definition_id: str
@@ -104,6 +111,9 @@ class Playbook:
     lead_execution: ExecutionSettings | None = None
     lead_handoffs: tuple[dict, ...] = ()
     lead_evidence_handoffs: tuple[dict, ...] = ()
+    adaptive: bool = False
+    deliver_by: str | None = None
+    locked: tuple[str, ...] = ()
 
 
 def _variables(definition: DeskDefinition, user_vars: dict[str, str]) -> dict[str, str]:
@@ -349,11 +359,20 @@ def compile_playbook(
         if len(origins) != 1 or handoff["source"] not in parents[report.node_id]:
             raise ValueError("Report handoff must name a direct upstream step")
         lead_handoffs.append({**handoff, "source": origins[0]})
+    writer = options.deliver_by if options else None
+    # A debate node expands into two seats. A named pair keeps the selected side.
+    if writer and nodes[writer].kind is NodeKind.DEBATE:
+        raise ValueError("Choose an individual seat for delivery, not a two-sided debate")
+    locked = tuple(dict.fromkeys(
+        seat for key in (options.locked if options else ())
+        for seat in ((key,) if nodes[key].kind is not NodeKind.DEBATE else ()) + completed_by[key]
+    ))
     return Playbook(
         graph.definition_id, graph.revision, title, task,
         tuple(steps), tuple(_render(section, values) for section in sections), language,
         tuple(_render(section, values) for section in decisions),
         identity_request=identity_request, research_task=task,
+        adaptive=bool(options and options.adaptive), deliver_by=writer, locked=locked,
         lead_execution=report.execution, lead_handoffs=tuple(lead_handoffs),
         lead_evidence_handoffs=tuple(lead_evidence_handoffs),
     )

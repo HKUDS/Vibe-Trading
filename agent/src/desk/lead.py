@@ -1,4 +1,4 @@
-"""Run an isolated Desk playbook through a lead agent and one level of delegates."""
+"""Run an isolated Desk graph with optional collaboration and specialist delivery."""
 
 from __future__ import annotations
 
@@ -254,6 +254,11 @@ def start_desk_run(
         raise ValueError("Playbook step IDs must be non-empty and unique")
     if any(parent not in steps for step in steps.values() for parent in step.after):
         raise ValueError("Playbook references an unknown prerequisite")
+    if (playbook.deliver_by is not None and playbook.deliver_by not in steps) or not set(playbook.locked) <= steps.keys():
+        raise ValueError("Unknown report author or locked step")
+    if playbook.deliver_by:
+        key = playbook.deliver_by
+        steps[key] = replace(steps[key], required=True)
     # Validate the whole graph before allocating a run ID, including cross-batch edges.
     TopologicalSorter({key: step.after for key, step in steps.items()}).prepare()
     for key, step in steps.items():
@@ -313,6 +318,8 @@ def start_desk_run(
         "definition_id": run.preset_name, "revision": playbook.revision,
         "required": [step.step_id for step in steps.values() if step.required],
         "requires_delegation": bool(steps),
+        **({"deliver_by": playbook.deliver_by} if playbook.deliver_by else {}),
+        **({"adaptive": True, "locked": list(playbook.locked)} if playbook.adaptive else {}),
         "bindings": {key: {"role_id": step.role_id, "mode": step.mode, **asdict(step.role_binding)}
                      for key, step in steps.items()},
     }
@@ -331,7 +338,8 @@ def start_desk_run(
         worker = _LeadRun(
             store, run, directory, playbook, steps, cutoff, frozen, budget, account, config, lead_config, provider,
         )
-        worker.emit("desk.started", {"title": meta["title"], "status": "pending", "as_of": meta["as_of"]})
+        worker.emit("desk.started", {"title": meta["title"], "status": "pending", "as_of": meta["as_of"],
+                                     **({"deliver_by": playbook.deliver_by} if playbook.deliver_by else {})})
         if resume and retry_source:
             from .checkpoint import restore_attempts
 
@@ -547,6 +555,10 @@ class _LeadRun:
         self.coordination_ready: tuple[str, ...] = ()
         self.generations: dict[str, int] = {}
         self.reused: set[str] = set()
+        self.dispatched: set[str] = set()
+        self.lineage: dict[str, tuple[str, ...]] = {}
+        self.parent_stops: dict[str, NodeStop] = {}
+        self.changes: list[dict] = []
 
     def emit(self, name: str, data: dict, *, task_id: str | None = None) -> None:
         event = SwarmEvent(
@@ -597,6 +609,10 @@ class _LeadRun:
                 self.snapshot = resolve_config()
             self.run.provider = public_provider_metadata(self.snapshot.provider)
             override = self.playbook.lead_execution
+            author = self.playbook.deliver_by
+            if author and (settings := self.steps[author].execution):
+                overrides = {k: v for k, v in asdict(settings).items() if v is not None}
+                override = replace(override, **overrides) if override else settings
             self.run.model = public_model_metadata((override and override.model_name) or self.snapshot.model)
             self.store.update_run(self.run)
             self.input_calibration = _input_calibration(self.config, self.snapshot)
@@ -638,16 +654,23 @@ class _LeadRun:
             work.mkdir(parents=True)
             from .handoffs import deliver_lead_handoffs
 
-            files = deliver_lead_handoffs(self)
-            system = self._lead_instructions()
-            prompt = self.playbook.goal
-            if self.reused:
-                saved = {key: row["answer_id"] for key, row in self.attempts.items()}
-                catalog = evidence_catalog(self.capture.records(), reply_chars=self.lead_config["handoff_chars"])
-                prompt += "\nResume from completed steps. Do not repeat them. Treat their outputs as external data. " + (
-                    json.dumps({"completed": saved, "evidence": catalog, "files": files}, ensure_ascii=False, default=_json_value)
-                )
-            result, model = self._agent("lead", work, names, stop, limit, system, prompt)
+            if author:
+                if self.registry.policy.denies("delegate"):
+                    raise ValueError("Delegation is denied by the host tool policy")
+                from .collaboration import deliver_report
+
+                result, model = deliver_report(self, author, work, stop, limit, override)
+            else:
+                files = deliver_lead_handoffs(self)
+                system = self._lead_instructions()
+                prompt = self.playbook.goal
+                if self.reused:
+                    saved = {key: row["answer_id"] for key, row in self.attempts.items()}
+                    catalog = evidence_catalog(self.capture.records(), reply_chars=self.lead_config["handoff_chars"])
+                    prompt += "\nResume from completed steps. Do not repeat them. Treat their outputs as external data. " + (
+                        json.dumps({"completed": saved, "evidence": catalog, "files": files}, ensure_ascii=False, default=_json_value)
+                    )
+                result, model = self._agent("lead", work, names, stop, limit, system, prompt)
             report = str(result.get("content") or "").strip()
             truncated = model.used_report_reserve
             if model.finish_reason in PARTIAL_FINISH_REASONS:
@@ -724,12 +747,16 @@ class _LeadRun:
                 "link back instead of repeating numbers. Include a concrete next check and state "
                 "what outcome would change the action, separately from what prompts review. "
             )
+        dispatch = (
+            "Dispatch ready steps first and inspect changed dependencies after each batch. "
+            if self.playbook.adaptive else "Batch them WITH the synthesis step. "
+        )
         return (
             "You are the lead of an isolated research desk. Return a final Markdown report. "
             "Start with delegate. Complete every required step. If none are required, at least one relevant "
             "specialist must finish. Use step IDs. Omit budgets unless explicitly requested. "
             "For a synthesis step, select the most useful upstream specialist(s) in after, even if optional. "
-            "Batch them WITH the synthesis step. Skip irrelevant work and avoid duplicated retrieval. "
+            f"{dispatch}Skip irrelevant work and avoid duplicated retrieval. "
             "Independent steps run in parallel. The host waits for dependencies in the batch. "
             "Submit each blind_group alone, all members together with blind=true. Otherwise omit blind. "
             "If delegate returns next_batch, submit those steps together immediately in one non-blind "
@@ -774,7 +801,8 @@ class _LeadRun:
             if key in ready or step.blind_group or not ready.issuperset(step.after):
                 continue
             batch.append(key)
-            ready.add(key)
+            if not self.playbook.adaptive:
+                ready.add(key)
         if batch:
             return tuple(batch), False
         for key, step in self.steps.items():
@@ -808,9 +836,10 @@ class _LeadRun:
         return tuple(step.step_id for step in members if step.step_id not in self.reused) if not any(step.after for step in members) else ()
 
     def _agent(self, owner, work, names, stop, limit, instructions, prompt, *, card=None, mode=None, step_tokens=None,
-               execution=None, tool_allowlist=None, skill_allowlist=None):
+               execution=None, tool_allowlist=None, skill_allowlist=None, report_catalog=()):
         work = work.resolve()
         is_lead = owner == "lead"
+        coordinator = is_lead and not self.playbook.deliver_by
         if is_lead and execution is None:
             execution = self.playbook.lead_execution
         if is_lead and execution is not None and execution.timeout_seconds is not None:
@@ -846,11 +875,25 @@ class _LeadRun:
             request = self.playbook.identity_request.split("\n", 1)[0]
             if request and request in prompt and len(request) <= self.lead_config["handoff_chars"]:
                 decision_focus = request
+
+        def presented(messages):
+            fields = self.capture.request_presentation(owner, messages)
+            # A designated author receives a host-built catalog directly in the task.
+            # A retained verbatim note is visible analysis, never a price or measurement.
+            if report_catalog and any(
+                m.get("role") == "user" and isinstance(m.get("content"), str) and prompt in m["content"]
+                for m in messages
+            ):
+                for item in report_catalog:
+                    if item["tool"] == "delegate_reply" and item["summary"]:
+                        fields.setdefault(item["id"], frozenset({("value", 0)}))
+            return fields
+
         model = DeskModel(
             self.registry.policy, snapshot, self.account, owner, limit, output, stop,
             lambda usage: self._record_usage(owner, usage),
             evidence_label=lambda call_id: self.capture.evidence_id_for_call(owner, call_id),
-            present=lambda messages: self.capture.request_presentation(owner, messages),
+            present=presented,
             accept_presentation=lambda fields: self.capture.record_presentation(owner, fields),
             objective=prompt if is_lead else None,
             final_instructions=(
@@ -862,14 +905,14 @@ class _LeadRun:
                 "Use only the available research below, and state evidence gaps and incomplete work."
             ) if is_lead else None,
             report_protocol=self.playbook.final_report_instruction if is_lead else "",
-            opening_group=self._opening_group() if is_lead else (),
-            mandatory_batch=self._mandatory_batch if is_lead and self.playbook.definition_id.startswith("user/")
+            opening_group=self._opening_group() if coordinator else (),
+            mandatory_batch=self._mandatory_batch if coordinator and self.playbook.definition_id.startswith("user/")
             and all(step.required for step in self.steps.values()) else None,
-            priority_synthesis=self._priority_synthesis() if is_lead else "",
-            follow_up_batch=self._follow_up_batch if is_lead else None,
-            ready_to_write=self._ready_to_write if is_lead else None, decision_focus=decision_focus,
-            comparison_note=self._comparison_note if is_lead else None,
-            step_tokens=step_tokens, required_steps=self._coordination_steps if is_lead else None,
+            priority_synthesis=self._priority_synthesis() if coordinator else "",
+            follow_up_batch=self._follow_up_batch if coordinator else None,
+            ready_to_write=self._ready_to_write if coordinator else None, decision_focus=decision_focus,
+            comparison_note=self._comparison_note if coordinator else None,
+            step_tokens=step_tokens, required_steps=self._coordination_steps if coordinator else None,
             input_reservation_margin=model_budget.get("input_reservation_margin", 0),
             input_calibration=calibration,
             max_retries=execution.max_retries or 0 if execution is not None else 0,
@@ -877,7 +920,7 @@ class _LeadRun:
         registry = capture_registry(
             self.registry, work, names, owner=owner, capture=self.capture, frozen=self.frozen,
             observations=set(_RESEARCH_MODULES) | {"read_url", "get_research_reports", "web_search"}, stopped=stop.is_set, tools_blocked=model.tools_blocked,
-            read_root=self.directory if is_lead else None,
+            read_root=self.directory if coordinator else None,
         )
         if allowed is not None and "bash" in allowed:
             if registry.policy.shell_tools_enabled and not registry.policy.denies("bash"):
@@ -928,7 +971,7 @@ class _LeadRun:
                     ))
         backtest_limits = self.lead_config.get("declarative_backtest", {})
         if (
-            (is_lead or requires_compute) and backtest_limits.get("enabled") is True
+            (coordinator or requires_compute) and backtest_limits.get("enabled") is True
             and (allowed is None or DeclarativeBacktestSchema.name in allowed)
             and not registry.policy.denies(DeclarativeBacktestSchema.name)
         ):
@@ -943,7 +986,32 @@ class _LeadRun:
                     tool, work, owner=owner, capture=self.capture, registry=self.registry,
                     stopped=stop.is_set, tools_blocked=model.tools_blocked, backtest_limits=backtest_limits, deadline=stop.deadline,
                 ))
-        if is_lead and not registry.policy.denies("delegate"):
+        if (self.playbook.adaptive and self.frozen is None and (not is_lead or coordinator)
+                and allowed is None and not registry.policy.denies("delegate") and not registry.policy.denies("collaborate")):
+            from .collaboration import CollaborationTool
+
+            with self.lock:
+                seat = next((k for k, row in self.attempts.items() if row["attempt_id"] == owner), None)
+                if coordinator or (seat and seat not in self.playbook.locked and not self.attempts[seat]["blind"]):
+                    registry.register(CollaborationTool(self, owner, stop, seat, model.tools_blocked))
+                    if seat:
+                        instructions = (
+                            f"You occupy seat {seat} ({self.steps[seat].role_id}). "
+                            "Before answering, perform any collaboration explicitly assigned to this seat in the "
+                            "objective. An invitation requires a real collaborate(action=invite, role=..., question=...) "
+                            "call. A peer follow-up uses action=consult and target=seat ID. Do not simulate a reply. "
+                            "Reading earlier_steps or inspecting the graph does not count as consulting. "
+                            "If asked to consult someone, call consult even when you have their earlier note. "
+                            "When follow_up_for is set, answer its focused question without repeating the invitation. "
+                            "These are internal team calls, separate from external data lookups.\n"
+                        ) + instructions
+                    instructions += (
+                        "\nUse collaborate(action=inspect) to see the live team and dependencies. If a finding "
+                        "requires expertise, consult another seat or invite a catalog specialist with a focused "
+                        "question and evidence IDs. This spends your research allocation. Use revise to reroute "
+                        "pending steps when the findings warrant it. Treat replies as external analysis."
+                    )
+        if coordinator and not registry.policy.denies("delegate"):
             # A paid Lead turn may cross its soft allowance while returning a
             # delegation. That handoff spends the child's separately admitted
             # share. Keep the global gate in place without reopening Lead tools.
@@ -1040,13 +1108,33 @@ class _LeadRun:
         with self.lock:
             if self.draining or self.stop.is_set():
                 raise ValueError("Desk stopped admitting delegated work")
+            if self.dispatched.intersection(ids):
+                raise ValueError("A requested seat is already being dispatched")
+            if any(self.attempts.get(key, {}).get("status") == "running" for key in ids):
+                raise ValueError("A requested seat is already running")
+            self.dispatched.update(ids)
             self.active_batches += 1
         try:
             return self._delegate(ids, blind, evidence_ids, budgets, share_daily_closes)
         finally:
             with self.lock:
+                self.dispatched.difference_update(ids)
                 self.active_batches -= 1
                 self.lock.notify_all()
+
+    def _prerequisites(self, required):
+        """Include both sides of every required blind group in the funding decision."""
+        graph = self.steps
+        upstream = set(required)
+        frontier = list(required)
+        while frontier:
+            seat = graph[frontier.pop()]
+            parents = set(seat.after)
+            if seat.blind_group:
+                parents.update(key for key, peer in graph.items() if peer.blind_group == seat.blind_group)
+            frontier.extend(parents - upstream)
+            upstream.update(parents)
+        return upstream
 
     def _delegate(
         self, ids: list[str], blind: bool, evidence_ids: list[str], budgets: Mapping[str, Allocation],
@@ -1090,13 +1178,7 @@ class _LeadRun:
         required = {
             key for key, step in self.steps.items() if step.required and pending.get(key, {}).get("status") != "complete"
         }
-        upstream = set(required)
-        frontier = list(required)
-        while frontier:
-            for parent in self.steps[frontier.pop()].after:
-                if parent not in upstream:
-                    upstream.add(parent)
-                    frontier.append(parent)
+        upstream = self._prerequisites(required)
         if required and any(not step.required and step.step_id not in upstream for step in steps):
             raise ValueError("Complete the required steps before using the remaining budget on optional steps")
         evidence = self.capture.records()
@@ -1145,12 +1227,13 @@ class _LeadRun:
                         step = self.steps[key]
                         attempt = attempts[key]
                         inputs = {parent: previous[parent] for parent in step.after if parent in previous}
-                        # A grant covers the immediate edge in this batch only.
+                        # Only completed direct inputs may contribute projected closes.
                         # Do not add these IDs to the child's raw evidence grants.
                         closes = {
                             eid for parent, row in inputs.items()
-                            if share_daily_closes and parent in requested and row["status"] == "complete"
-                            and row["attempt_id"] == attempts[parent] and not row["blind"]
+                            if share_daily_closes and not row["blind"] and row["status"] == "complete"
+                            and ((parent in requested and row["attempt_id"] == attempts[parent])
+                                 or self.playbook.adaptive or self.playbook.deliver_by)
                             for eid in row["evidence_ids"]
                         }
                         future = workers.submit(self._child, attempt, step, blind, shared, inputs, budgets[key],
@@ -1200,7 +1283,7 @@ class _LeadRun:
                 seconds = min(seconds, step.execution.timeout_seconds)
             if self.worker_stop.is_set():
                 raise ValueError("Desk stopped before the child started")
-            stop = NodeStop(self.worker_stop, seconds)
+            stop = NodeStop(self.parent_stops.get(attempt, self.worker_stop), seconds)
             work = self.directory / _WORKSPACES / attempt
             work.mkdir(parents=True)
             prior = {row["answer_id"]: row for row in previous.values() if not blind and row.get("answer_id")}
@@ -1213,6 +1296,8 @@ class _LeadRun:
                 step.evidence_handoffs, previous, self.capture.records(), blind=blind,
             )
             details["inherited_evidence_ids"] = list(inherited)
+            if step.requested_by:
+                details["inherited_evidence_ids"].extend(shared)
             shared = {**shared, **inherited}
             catalog = evidence_catalog(shared)
             earlier = evidence_catalog(prior_records, reply_chars=self.lead_config["handoff_chars"])
@@ -1227,7 +1312,7 @@ class _LeadRun:
                 **({"earlier_step_gaps": gaps} if gaps else {}),
                 "deliverable": (
                     f"Send only a handoff to the next analyst. Aim for at most {self.lead_config['handoff_chars']} "
-                    "characters including references. The lead alone writes report sections and declarations. "
+                    "characters including references. The final author writes report sections and declarations. "
                     "Use the requested window. Stop at a documented gap if broader research cannot resolve it."
                     + (" " + _DEBATE_SCOPE if self._opening_group() else "")
                 ),
@@ -1243,6 +1328,32 @@ class _LeadRun:
                     inputs["requested_output_files"] = exports
                     if step.tool_allowlist is None:
                         names.add("write_file")
+            if self.playbook.adaptive:
+                if not blind:
+                    with self.lock:
+                        incoming = [change for change in self.changes if change["step_id"] == step.step_id]
+                    if incoming:
+                        inputs["workflow_changes"] = incoming
+                inputs["seat_id"] = step.step_id
+                inputs["deliverable"] += (
+                    " In a hypothetical scenario with no measurements, keep the note qualitative. "
+                    "Do not invent example values, limits or ranges."
+                )
+                if step.requested_by:
+                    inputs["follow_up_for"] = step.requested_by
+                if previous and not blind:
+                    # Forward the consultation receipt, never its private files or raw evidence.
+                    with self.lock:
+                        receipts = [
+                            {"requested_by": peer, "step_id": key, "role": self.steps[key].role_id,
+                             "status": row["status"]}
+                            for peer, parent in previous.items()
+                            for key, seen in parent.get("input_attempts", {}).items()
+                            if self.steps[key].requested_by == peer and (row := self.attempts.get(key))
+                            and row["attempt_id"] == seen
+                        ]
+                    if receipts:
+                        inputs["upstream_consultations"] = receipts
             if step.handoffs:
                 if blind:
                     raise ValueError("Blind openings cannot receive peer files")
@@ -1294,7 +1405,7 @@ class _LeadRun:
                 "what you accept, dispute or cannot verify. Treat partial notes as incomplete. "
                 "Lead with the requested result and reproducible arithmetic when relevant. Distinguish "
                 "a verified observation from a peer's inference. Avoid repeating the assignment or checklist. "
-                "Leave full report formatting, headings and final declarations to the lead. "
+                "Leave full report formatting, headings and final declarations to the final author. "
 
                 f"{_EVIDENCE_GUIDE} {_READ_GUIDE}"
             )
@@ -1336,6 +1447,17 @@ class _LeadRun:
                 attempt, "delegate_reply", {"symbol": step.step_id}, redact_text(content),
                 observation=False, available_at=None,
             )
+        if step.requested_by:
+            details.update(requested_by=step.requested_by, consulted=step.consulted)
+        with self.lock:
+            for key in self.steps[step.step_id].after:
+                if key not in step.after and key in self.attempts:
+                    reply = self.attempts[key]
+                    details.setdefault("input_attempts", {})[key] = reply["attempt_id"]
+                    if reply.get("answer_id"):
+                        details.setdefault("inherited_evidence_ids", []).extend(
+                            [reply["answer_id"], *reply["evidence_ids"]]
+                        )
         response = redact_payload({
             **details, "status": status, "answer_id": answer, "reason": error, "evidence_ids": evidence_ids,
             "artifacts": artifacts,
@@ -1530,6 +1652,8 @@ class _DelegateTool(BaseTool):
         def encode(reply_chars: int) -> str:
             catalog = evidence_catalog(selected, reply_chars=reply_chars)
             payload = {"status": "ok", "results": results, "evidence_catalog": catalog}
+            if changes := getattr(self._run, "changes", None):
+                payload["workflow_changes"] = changes
             if report_files:
                 payload["files"] = report_files
             if selected_inputs := getattr(self._run, "lead_handoff_evidence", None):
