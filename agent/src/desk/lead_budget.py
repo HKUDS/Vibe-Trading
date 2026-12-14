@@ -182,7 +182,7 @@ class RunAccounting:
         Args:
             owners: Unique attempt IDs in the batch.
             remaining: Number of steps entitled to a share of the research pool.
-            factor: Fraction of the available pool reserved for workers.
+            factor: Target fraction of the available pool reserved for workers.
             minimum: Minimum pool share for dispatch.
             collectors: Evidence owners supplying downstream roles in this batch.
             acquisition_fraction: Portion of reader surplus assigned to collectors.
@@ -197,7 +197,13 @@ class RunAccounting:
                 return {}
             lead_remaining = max(0, self.lead_tokens - self._owners["lead"]["total_tokens"])
             available = self._available_research() - lead_remaining - self._coordination_remaining()
-            share = int(max(0, available) * factor / max(remaining, len(owners), 1))
+            seats = max(remaining, len(owners), 1)
+            share = int(max(0, available) * factor / seats)
+            # For required work only, use scheduling slack before abandoning
+            # research. Every remaining seat must fit at its full minimum,
+            # outside the lead, coordination and final report reserves.
+            if report_on_shortfall and available >= minimum * seats:
+                share = max(share, minimum)
             if share < max(1, minimum):
                 if report_on_shortfall and not self._child_reserves:
                     self._report_only = True
@@ -882,6 +888,8 @@ class DeskModel:
             "computed changes. If they cover the question, write now without reading them again. "
             "Copy the supplied register rows exactly, including signs, precision and prior-price IDs. "
             "Never subtract rounded returns. Each comparison needs its own ordered operands. "
+            "Name each spread as A minus B. For equal notionals that is long A, short B. "
+            "Reversing the trade reverses the sign. Never cite that row as the reverse trade's return. "
             "Use the requested citation syntax. Otherwise repeat measures only as "
             "[signed value with unit](#metric_id). Show formulas with named operands.\n"
             + note +

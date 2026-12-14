@@ -307,6 +307,9 @@ changes from completed direct inputs. This does not grant raw record access
 or pass prices across blind openings. In a batch where each reviewer has a
 direct price collector, Desk can shift some of the reviewers’ surplus budget
 to collection while preserving the minimum per seat and the report reserve.
+For required steps, Desk can use scheduling slack to meet the minimum if
+every remaining seat still fits after reserving tokens for the lead,
+coordination and the report.
 
 For daily comparisons, specify a single date range such as
 `2026-10-20 through 2026-10-21`. Desk uses a complete pair for those dates

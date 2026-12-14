@@ -1338,10 +1338,17 @@ def test_blind_child_cannot_read_peers_or_share_prior_summary(sandbox, monkeypat
     assert len(view.evidence) == 3
 
 
-def test_role_compute_runs_quantlib_and_binds_verified_receipt(sandbox, monkeypatch):
+@pytest.mark.parametrize("alias", [False, True])
+def test_role_compute_runs_quantlib_and_binds_verified_receipt(sandbox, monkeypatch, tmp_path, alias):
     from src.config.accessor import get_env_config
     from src.product.tool_policy import ToolPolicy
     from src.tools.quantlib_tool import QuantlibCallTool
+
+    if alias:
+        sandbox.base_dir.mkdir(parents=True, exist_ok=True)
+        linked = tmp_path / "linked-runs"
+        linked.symlink_to(sandbox.base_dir, target_is_directory=True)
+        monkeypatch.setattr(lead, "swarm_runs_root", lambda: linked)
 
     policy = ToolPolicy.from_config(get_env_config())
     registry = ToolRegistry(policy=policy)
@@ -2525,6 +2532,26 @@ def test_incomplete_blind_opening_recommends_one_fresh_group_before_review(sandb
         assert calls[2]["next_batch"] == ["review"] and view.status == "complete"
     else:
         assert "next_batch" not in calls[2] and view.status == "partial"
+
+@pytest.mark.parametrize("pool", [83_817, 80_000, 79_999])
+def test_required_batch_can_use_slack_only_if_all_remaining_seats_fit(pool):
+    profile = replace(DEFAULT_BUDGET_PROFILE, report_reserve=Allocation(tokens=51_647))
+    account = RunAccounting(lead.RunBudget(profile), ceiling=pool + 51_647 + 2 * 29_027,
+                            lead_tokens=29_027, coordination_tokens=29_027)
+    options = dict(remaining=4, factor=0.95, minimum=20_000)
+    assert not account.reserve_steps(("optional",), **options)
+    assert account.phase() == "research"
+    shares = account.reserve_steps(("prices", "analysis"), report_on_shortfall=True, **options)
+    if pool < 80_000:
+        assert not shares and account.phase() == "report"
+        return
+    assert shares == {"prices": 20_000, "analysis": 20_000}
+    second = 20_813 if pool == 83_817 else 20_000
+    assert account.reserve_steps(("review", "chair"), remaining=2, factor=0.95,
+                                 minimum=20_000, report_on_shortfall=True) == {"review": second, "chair": second}
+    assert account._available_research() >= 2 * 29_027
+    assert account._quote_output(report=True, input_tokens=1, output_tokens=60_000) == 51_646
+
 
 def test_collector_rebalances_only_surplus_within_batch():
     profile = replace(DEFAULT_BUDGET_PROFILE, report_reserve=Allocation(tokens=50))
