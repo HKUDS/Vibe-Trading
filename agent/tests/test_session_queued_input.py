@@ -656,7 +656,7 @@ def test_background_batch_wakes_once_and_keeps_owner(tmp_path, monkeypatch):
         await harness.run_until_idle("Start", queue_if_busy=True)
         bg = harness.service._background_handles[harness.sid]
         for owner, run in [("another", "foreign"), (harness.sid, "first"), (harness.sid, "second"), (harness.sid, "first")]:
-            bg.finish_desk(owner, {"run_id": run, "run_status": "completed", "summary": run + "-summary"})
+            bg.finish_desk(owner, {"run_id": run, "run_status": "completed", "title": run + "-title"})
         for _ in range(300):
             if len(harness.llm.requests) >= 2:
                 break
@@ -664,7 +664,7 @@ def test_background_batch_wakes_once_and_keeps_owner(tmp_path, monkeypatch):
         await harness.wait_idle()
         assert len(harness.llm.requests) == 2
         content = harness.llm.requests[-1][-1]["content"]
-        assert content.count("first-summary") == content.count("second-summary") == 1
+        assert content.count("first-title") == content.count("second-title") == 1
         assert "foreign" not in content
         assert len(harness.registry_kwargs) == 1
         assert not bg.pending_completion()
@@ -707,11 +707,11 @@ def test_idle_wake_opt_out_leaves_result_for_next_input(tmp_path, monkeypatch):
     async def scenario():
         await harness.run_until_idle("Start", queue_if_busy=True)
         bg = harness.service._background_handles[harness.sid]
-        bg.finish_desk(harness.sid, {"run_id": "desk", "run_status": "completed", "summary": "test-summary"})
+        bg.finish_desk(harness.sid, {"run_id": "desk", "run_status": "completed", "title": "test-title"})
         await asyncio.sleep(0.3)
         assert len(harness.llm.requests) == 1 and bg.pending_completion()
         await harness.run_until_idle("Continue", queue_if_busy=True)
-        assert "test-summary" in str(harness.llm.requests[-1])
+        assert "test-title" in str(harness.llm.requests[-1])
         assert not bg.pending_completion()
 
     try:
@@ -754,3 +754,24 @@ def test_failed_wake_cannot_dispatch_or_stop_sibling_tasks(tmp_path, monkeypatch
             bg.cancel_all(timeout=2)
 
     asyncio.run(scenario())
+
+
+def test_desk_session_receives_terminal_event_when_background_delivery_fails(monkeypatch):
+    from src.desk import lead
+
+    deliveries = []
+
+    def unavailable(session_id, data):
+        deliveries.append(("background", session_id, data))
+        raise OSError("result storage unavailable")
+
+    from src.tools import desk_runs_tool
+
+    monkeypatch.setattr(lead, "read_desk_run", lambda _: None)
+    monkeypatch.setattr(desk_runs_tool, "desk_completion_payload", lambda *_: {"run_id": "demo"})
+    run = SimpleNamespace(run=SimpleNamespace(session_id="owner", id="demo", status=SimpleNamespace(value="completed")),
+                          store=None, _parent=SimpleNamespace(finish_desk=unavailable))
+    event = SimpleNamespace(type="desk.finished", data={"run_id": "demo"})
+    monkeypatch.setattr(lead, "_notify_session", lambda sid, item: deliveries.append(("session", sid, item)))
+    lead._LeadRun._notify(run, event)
+    assert deliveries == [("background", "owner", {"run_id": "demo", "run_status": "completed"}), ("session", "owner", event)]

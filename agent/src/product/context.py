@@ -219,6 +219,11 @@ def _recorded_desk_completions(session_id: str, session_workspace: str | None) -
     delivered = set()
     try:
         for item in ThreadLog(workspace.with_name(THREAD_FILENAME)).read():
+            if item.type == "inject":
+                content = item.get("content")
+                if isinstance(content, str):
+                    delivered.update(notice["run_id"] for notice in _desk_notices(content).values())
+                continue
             if item.type != "user":
                 continue
             content = item.get("llm_content")
@@ -227,6 +232,39 @@ def _recorded_desk_completions(session_id: str, session_workspace: str | None) -
     except OSError:
         logger.warning("Could not confirm Desk delivery for session %s", session_id, exc_info=True)
     return delivered
+
+
+def desk_notification_block(session_id: str, workspace: str | None, results: list[str]) -> str:
+    """Render Desk completions not already recorded by the normal turn context.
+
+    Args:
+        session_id: Owning conversation.
+        workspace: Session workspace used to locate its thread.
+        results: Serialized terminal metadata from the background queue.
+
+    Returns:
+        Agent state for the model, or an empty string after duplicate delivery.
+    """
+    delivered = _recorded_desk_completions(session_id, workspace)
+    lines = []
+    for result in results:
+        try:
+            data = json.loads(result)
+        except ValueError:
+            continue  # Truncated recovery previews fall back to normal Desk discovery.
+        if not isinstance(data, dict) or not isinstance(data.get("run_id"), str) or data["run_id"] in delivered:
+            continue
+        delivered.add(data["run_id"])
+        # Old task previews could contain report text. Never replay that text.
+        for key in ("summary", "error", "missing_steps"):
+            data.pop(key, None)
+        lines.append(_desk_notice_line(data))
+    return _AGENT_STATE_START + "\n".join(lines) + _AGENT_STATE_END if lines else ""
+
+
+def _desk_notice_line(data: dict) -> str:
+    notice = json.dumps(data, ensure_ascii=False)
+    return _DESK_NOTICE_PREFIX + notice.replace("<", "\\u003c").replace(">", "\\u003e")
 
 
 def _desk_completion_lines(session_id: str, session_workspace: str | None) -> list[str]:
@@ -251,8 +289,7 @@ def _desk_completion_lines(session_id: str, session_workspace: str | None) -> li
             view = read_lead_view(run.id)
             if view is None or view.status not in {"complete", "partial", "failed"}:
                 continue
-            notice = json.dumps(desk_completion_payload(view, store, settled), ensure_ascii=False)
-            notices.append(_DESK_NOTICE_PREFIX + notice.replace("<", "\\u003c").replace(">", "\\u003e"))
+            notices.append(_desk_notice_line(desk_completion_payload(view, store, settled)))
         except (OSError, ValueError, KeyError):
             logger.warning("Could not read Desk completion for %s", run.id, exc_info=True)
     return notices

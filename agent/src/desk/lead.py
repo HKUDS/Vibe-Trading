@@ -447,9 +447,15 @@ class _LeadRun:
             self._notify(event)
 
     def _notify(self, event: SwarmEvent) -> None:
+        if event.type == "desk.finished" and self._parent:
+            try:
+                from src.tools.desk_runs_tool import desk_completion_payload
+
+                payload = desk_completion_payload(read_desk_run(self.run.id), self.store, self.run)
+                self._parent.finish_desk(self.run.session_id, dict(payload, run_status=self.run.status.value))
+            except Exception:
+                _LOG.warning("Desk background result delivery failed", exc_info=True)
         try:
-            if event.type == "desk.finished" and self._parent:
-                self._parent.finish_desk(self.run.session_id, event.data)
             _notify_session(self.run.session_id, event)
         except Exception:
             _LOG.warning("Desk session event delivery failed", exc_info=True)

@@ -298,6 +298,9 @@ class BackgroundManager:
             ))
             self._notifications[:0] = [(record.owner_id, {
                 "task_id": record.task_id, "status": record.status,
+                # A shell command can also be named run_desk. Only Desk uses
+                # deterministic 24-character task ids (shell ids are shorter).
+                **({"tool": "run_desk"} if record.command_preview == "run_desk" and len(record.task_id) == 24 else {}),
                 "command": record.command_preview[:80],
                 "result": (record.result_preview or "(no output)")[:500],
                 "exit_code": record.exit_code,
@@ -323,7 +326,7 @@ class BackgroundManager:
                                    command="run_desk", tool="run_desk", status="running",
                                    notification_pending=True, started_wall_time=time.time())
         status = "completed" if data.get("run_status") == "completed" else "error"
-        output = {k: data.get(k) for k in ("run_id", "status", "summary", "error", "missing_steps")}
+        output = {key: value for key, value in data.items() if key != "run_status"}
         self._finish(tid, redact_tool_result(json.dumps(output, ensure_ascii=False))[:10000], status, None, None)
 
     def active_tools(self) -> list[dict]:
