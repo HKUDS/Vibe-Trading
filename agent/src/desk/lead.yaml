@@ -21,6 +21,8 @@ terminal_wait_seconds: 2
 handoff_chars: 2400
 # Leave capacity for settlement variance across parallel requests.
 step_share_factor: 0.95
+# Fraction of a dependent reader's surplus for fetching its inputs.
+acquisition_fraction: 0.35
 # Opening receipts in r3 ranged up to about 22K, including prompted context.
 min_step_tokens: 20000
 

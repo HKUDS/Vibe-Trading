@@ -175,14 +175,17 @@ class RunAccounting:
     def reserve_steps(
         self, owners: tuple[str, ...], *, remaining: int, factor: float, minimum: int,
         report_on_shortfall: bool = False,
+        collectors: tuple[str, ...] = (), acquisition_fraction: float = 0,
     ) -> dict[str, int]:
-        """Calculate and reserve equal shares before any worker in the batch starts.
+        """Calculate and reserve worker shares before any worker in the batch starts.
 
         Args:
             owners: Unique attempt IDs in the batch.
             remaining: Number of steps entitled to a share of the research pool.
-            factor: Maximum fraction of an equal share that can be assigned.
+            factor: Fraction of the available pool reserved for workers.
             minimum: Minimum pool share for dispatch.
+            collectors: Evidence owners supplying downstream roles in this batch.
+            acquisition_fraction: Portion of reader surplus assigned to collectors.
             report_on_shortfall: Switch to the protected report if no required
                 batch can be funded and no other batch is holding capacity.
 
@@ -200,6 +203,17 @@ class RunAccounting:
                     self._report_only = True
                 return {}
             amounts = dict.fromkeys(owners, share)
+            if collectors and acquisition_fraction:
+                # Redistribute within this batch only. Leave unrequested seats,
+                # the lead, coordination and report reserves untouched.
+                if not 0 < acquisition_fraction <= 1 or not set(collectors) <= amounts.keys():
+                    raise ValueError("Invalid Desk collection allocation")
+                readers = amounts.keys() - set(collectors)
+                transfer = int((share - max(1, minimum)) * acquisition_fraction)
+                for owner in readers:
+                    amounts[owner] -= transfer
+                for owner in collectors:
+                    amounts[owner] += transfer * len(readers) // len(collectors)
             self._child_reserves.update(amounts)
             return amounts
 
@@ -486,6 +500,7 @@ class DeskModel:
         ready_to_write: Whether current specialist contributions cover required work.
         follow_up_batch: Pending assignments after a successful independent opening.
         opening_group: Mandatory blind opening to dispatch before lead research.
+        initial_batch: Self-contained mandatory steps that can run in a single delegation.
         priority_synthesis: Mandatory decision to batch with optional inputs under a small lead allowance.
         required_steps: Ready, incomplete steps that can use the lead's coordination reserve.
         input_reservation_margin: Fractional input buffer for provider token-count variance.
@@ -504,6 +519,7 @@ class DeskModel:
         required_steps: Callable[[], tuple[str, ...]] | None = None,
         opening_group: tuple[str, ...] = (),
         priority_synthesis: str = "",
+        initial_batch: tuple[str, ...] = (),
         follow_up_batch: Callable[[], tuple[str, ...]] | None = None,
         ready_to_write: Callable[[], bool] | None = None,
         decision_focus: str = "",
@@ -533,6 +549,7 @@ class DeskModel:
         self._step_tokens = step_tokens
         self._required_steps = required_steps
         self._opening_group = opening_group
+        self._initial_batch = initial_batch
         self._priority_synthesis = priority_synthesis
         self._reminded_synthesis = False
         self._follow_up_batch = follow_up_batch
@@ -611,7 +628,18 @@ class DeskModel:
                 raise SummaryUnavailable("Desk is preserving the step's closing answer")
         original_messages = messages
         coordinate = False
-        if turn and self._priority_synthesis and not exhausted and not report_only:
+        if (turn and self._initial_batch and not exhausted and not report_only
+                and not self._account.spent(self._owner)[1]):
+            selected = [schema for schema in tools or [] if schema["function"]["name"] == "delegate"]
+            if selected:
+                tools = selected
+                messages = [*messages, {"role": "user", "content": (
+                    "<system>Delegate all required steps in ONE call now: "
+                    f"{', '.join(self._initial_batch)}. The scheduler waits for each dependency. "
+                    "For daily price work set share_daily_closes=true to pass verified fields "
+                    "along dependencies. Omit blind and budgets.</system>"
+                )}]
+        elif turn and self._priority_synthesis and not exhausted and not report_only:
             # Leave the analyst choice to the lead. Limit the first offer and
             # one reminder only. The normal scheduler still validates the batch.
             initial = not self._account.spent(self._owner)[1]
@@ -835,7 +863,8 @@ class DeskModel:
     @staticmethod
     def _comparison_message(note):
         return {"role": "user", "content": (
-            "Dated fields and independently computed rows follow. Check scope and write now if sufficient. "
+            "Dated fields and independently computed rows follow. These are original observations and "
+            "computed changes. If they cover the question, write now without reading them again. "
             "Respect the original template, including prior-price IDs. Repeat measures only as "
             "[signed value with unit](#metric_id). Show formulas with named operands.\n"
             + note +

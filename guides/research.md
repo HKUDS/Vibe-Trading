@@ -297,6 +297,17 @@ The CLI command `vibe-trading desk compose "Compare ETF fees and drawdowns"`
 and `POST /api/desk/compose` with a `prompt` use the same planner. Automatic
 planning makes one separately budgeted model request. Providing an explicit
 `proposal` avoids this extra request. Only catalog roles and modes are accepted.
+For a price comparison, the planner prefers a single analyst who can access
+prices. For a contested decision it can add a reviewer. You can change the
+seats and dependencies before running the saved workflow.
+
+When the lead delegates dependent steps together with `share_daily_closes`,
+a reviewer can receive dated closes, units, source references and computed
+changes from completed direct inputs. This does not grant raw record access
+or pass prices across blind openings. In a batch where each reviewer has a
+direct price collector, Desk can shift some of the reviewers’ surplus budget
+to collection while preserving the minimum per seat and the report reserve.
+
 For example, this API body gives the reviewer both upstream results.
 
 ```json

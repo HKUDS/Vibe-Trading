@@ -111,6 +111,12 @@ def _specialist_objective(playbook: Playbook) -> str:
         return playbook.goal
     # The lead retains the complete protocol. Never edit the actual user
     # objective following it, or a short phrase that might occur in prose.
+    # Some callers prepend a report contract containing unrelated role cards.
+    # Only remove it when the complete task is repeated verbatim at its start.
+    objective = playbook.research_task
+    if (objective and protocol.startswith(objective + "\n")
+            and playbook.goal[len(protocol):].endswith("\n" + objective)):
+        return objective
     brief = protocol + "\n"
     embedded = [
         step for step in playbook.steps
@@ -271,7 +277,8 @@ def start_desk_run(
         raise ValueError("Invalid Desk handoff character limit")
     lead_fraction = lead_config["lead_research_fraction"]
     share_factor = lead_config["step_share_factor"]
-    if not all(type(value) in (float, int) and 0 < value <= 1 for value in (lead_fraction, share_factor)):
+    acquisition = lead_config["acquisition_fraction"]
+    if not all(type(value) in (float, int) and 0 < value <= 1 for value in (lead_fraction, share_factor, acquisition)):
         raise ValueError("Invalid Desk budget allocation fraction")
     actual_ceiling = min(value for value in (ceiling, budget.actual_token_limit, budget.profile.run.tokens)
                          if value is not None)
@@ -642,6 +649,7 @@ class _LeadRun:
             "delegate call with the relevant original observation IDs in shared_evidence. "
             "Let the specialists check those fields before doing extra research yourself. "
             f"{_SCOPE_GUIDE}{scope}"
+            "For price comparisons set share_daily_closes=true on a non-blind batch. "
             "Downstream roles receive prior notes automatically. If inputs change, repeat affected reviews "
             "before deciding. Treat failed or partial inputs as gaps. "
             "Use your own tools only to fill decisive gaps. Do not re-fetch verified fields. "
@@ -651,6 +659,9 @@ class _LeadRun:
             "Treat role notes as analysis. Confirm material facts against original observations. "
             "Follow any requested output format exactly in the final report, including required declarations. "
 
+            "For a vote, compare the action with keeping the current position. State the mandate, "
+            "give the strongest case against your choice and explain why it loses or changes the vote. "
+            "Define a falsifiable test with a baseline, direction, time and resulting action. "
             "Distinguish the event that prompts a review from the evidence that would reverse the decision. "
             "Tie both to dated observations and explain the resulting action. Preserve precise source links "
             "in each section. Explain material limitations in research terms without internal tool diagnostics. "
@@ -718,6 +729,9 @@ class _LeadRun:
             ) if is_lead else None,
             report_protocol=self.playbook.final_report_instruction if is_lead else "",
             opening_group=self._opening_group() if is_lead else (),
+            initial_batch=tuple(self.steps) if is_lead and all(
+                step.required and not step.blind_group for step in self.steps.values()
+            ) else (),
             priority_synthesis=self._priority_synthesis() if is_lead else "",
             follow_up_batch=self._follow_up_batch if is_lead else None,
             ready_to_write=self._ready_to_write if is_lead else None, decision_focus=decision_focus,
@@ -846,13 +860,16 @@ class _LeadRun:
             ))
             return self.coordination_ready
 
-    def delegate(self, ids: list[str], blind: bool, evidence_ids: list[str], budgets: Mapping[str, Allocation]) -> list[dict]:
+    def delegate(
+        self, ids: list[str], blind: bool, evidence_ids: list[str], budgets: Mapping[str, Allocation],
+        share_daily_closes: bool = False,
+    ) -> list[dict]:
         with self.lock:
             if self.draining or self.stop.is_set():
                 raise ValueError("Desk stopped admitting delegated work")
             self.active_batches += 1
         try:
-            return self._delegate(ids, blind, evidence_ids, budgets)
+            return self._delegate(ids, blind, evidence_ids, budgets, share_daily_closes)
         finally:
             with self.lock:
                 self.active_batches -= 1
@@ -860,7 +877,10 @@ class _LeadRun:
 
     def _delegate(
         self, ids: list[str], blind: bool, evidence_ids: list[str], budgets: Mapping[str, Allocation],
+        share_daily_closes: bool,
     ) -> list[dict]:
+        if share_daily_closes and blind:
+            raise ValueError("Blind steps cannot share daily closes within a batch")
         if not ids or len(set(ids)) != len(ids) or not all(key in self.steps for key in ids):
             raise ValueError("delegate requires distinct playbook step IDs")
         steps = [self.steps[key] for key in ids]
@@ -915,9 +935,21 @@ class _LeadRun:
         remaining = len(required | requested) if required else sum(
             key in requested or previous.get(key, {}).get("status") != "complete" for key in self.steps
         )
+        # Only rebalance when every dependent has a direct price source in this
+        # batch and every root collects for one of those dependents.
+        roots = {s.step_id for s in steps if not requested.intersection(s.after)}
+        readers = [s for s in steps if s.step_id not in roots]
+        rebalance = (
+            share_daily_closes and bool(readers)
+            and all(roots.intersection(s.after) for s in readers)
+            and all("get_market_data" in self.steps[key].role_binding.tools
+                    and any(key in s.after for s in readers) for key in roots)
+        )
         shares = self.account.reserve_steps(
             tuple(attempts.values()), remaining=remaining, factor=self.lead_config["step_share_factor"],
             minimum=min(self.lead_config["min_step_tokens"], self.account.report_tokens // 2),
+            collectors=tuple(attempts[k] for k in roots) if rebalance else (),
+            acquisition_fraction=self.lead_config["acquisition_fraction"],
             report_on_shortfall=bool(required) and requested <= required,
         )
         if not shares:
@@ -935,8 +967,16 @@ class _LeadRun:
                         step = self.steps[key]
                         attempt = attempts[key]
                         inputs = {parent: previous[parent] for parent in step.after if parent in previous}
+                        # A grant covers the immediate edge in this batch only.
+                        # Do not add these IDs to the child's raw evidence grants.
+                        closes = {
+                            eid for parent, row in inputs.items()
+                            if share_daily_closes and parent in requested and row["status"] == "complete"
+                            and row["attempt_id"] == attempts[parent] and not row["blind"]
+                            for eid in row["evidence_ids"]
+                        }
                         future = workers.submit(self._child, attempt, step, blind, shared, inputs, budgets[key],
-                                                shares[attempt], generations[key])
+                                                shares[attempt], generations[key], closes)
                         pending[future] = key
                     done, _ = wait(pending, return_when=FIRST_COMPLETED)
                     for future in done:
@@ -949,7 +989,7 @@ class _LeadRun:
 
     def _child(
         self, attempt: str, step: PlaybookStep, blind: bool, shared: Mapping, previous: Mapping, budget: Allocation,
-        step_tokens: int, generation: int,
+        step_tokens: int, generation: int, closes: set[str],
     ) -> dict:
         details = {"step_id": step.step_id, "role_id": step.role_id, "attempt_id": attempt, "blind": blind,
                    "token_budget": step_tokens, "generation": generation, "blind_group": step.blind_group}
@@ -1005,15 +1045,17 @@ class _LeadRun:
                     + (" " + _DEBATE_SCOPE if self._opening_group() else "")
                 ),
             }
-            # Only summarize explicitly granted observations that have already
-            # been delivered. A prior answer grants no access to its sources.
-            if shared and not blind and (note := self._comparison_note(shared)):
+            # Project only verified, actually presented daily fields. Neither
+            # peer prose nor the projection grants permission to read the rows.
+            fields = {**shared, **{key: available[key] for key in closes if key in available}}
+            if fields and not blind and (note := self._comparison_note(fields)):
                 inputs["shared_daily_closes"] = note
             system = (
                 f"You are {card.name_en}. Write a concise self-contained answer in {self.playbook.language}. "
                 f"{_SCOPE_GUIDE}"
                 "Deliver a compact research note, normally one paragraph unless more detail is required. "
-                "Use shared_daily_closes directly when it covers the assignment. Only read missing or "
+                "Use shared_daily_closes directly. It contains verified fields, not permission to read "
+                "the source files. If sufficient, answer immediately. Only read missing or "
                 "disputed inputs, together. Distinguish absolute direction from relative rank. Spreads "
                 "sharing a leg are dependent. Do not infer positioning or adoption from spot alone. "
                 "Give dated operands, units and source, and say what would change the decision. "
@@ -1175,6 +1217,10 @@ class _DelegateTool(BaseTool):
                                  "tokens": {"type": "integer", "minimum": 1},
                                  "requests": {"type": "integer", "minimum": 1},
                                  "seconds": {"type": "number", "exclusiveMinimum": 0}}}},
+            "share_daily_closes": {
+                "type": "boolean",
+                "description": "Pass verified daily pairs from completed direct parents in this non-blind batch only.",
+            },
             "shared_evidence": {"type": "array", "items": {"type": "string"},
                                 "description": "Short evidence IDs shared with each agent."},
             "budget": {"type": "object", "description": "Optional ceilings for each child in the batch.",
@@ -1194,9 +1240,10 @@ class _DelegateTool(BaseTool):
         ids = kwargs.get("steps")
         evidence_ids = kwargs.get("shared_evidence", [])
         blind = kwargs.get("blind", False)
+        share = kwargs.get("share_daily_closes", False)
         if (not isinstance(ids, list) or not all(isinstance(key, str) for key in ids)
                 or not isinstance(evidence_ids, list) or not all(isinstance(key, str) for key in evidence_ids)
-                or type(blind) is not bool):
+                or type(blind) is not bool or type(share) is not bool):
             return json.dumps({"status": "error", "error": "Invalid delegate arguments"})
         try:
             budget = Allocation(**kwargs.get("budget", {}))
@@ -1204,7 +1251,7 @@ class _DelegateTool(BaseTool):
             if not isinstance(overrides, dict) or overrides.keys() - set(ids):
                 raise ValueError("step_budgets must refer to the requested steps")
             budgets = {key: _limit(budget, Allocation(**overrides.get(key, {}))) for key in ids}
-            results = self._run.delegate(ids, blind, evidence_ids, budgets)
+            results = self._run.delegate(ids, blind, evidence_ids, budgets, share)
         except (TypeError, ValueError) as exc:
             return json.dumps({"status": "error", "error": redact_text(exc)})
         records = self._run.capture.records()

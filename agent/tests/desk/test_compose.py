@@ -30,6 +30,8 @@ def test_agent_team_human_edits_and_revision_checked_relaunch(isolated):
     library = json.loads(tool.execute(action="roles"))
     client = TestClient(api_server.app, client=("127.0.0.1", 50000))
     cards = client.get("/api/desk/roles").json()
+    assert "crypto_derivatives" in library["no_price_access"]
+    assert "technical_analysis" not in library["no_price_access"]
     assert library["roles"] == {card["role_id"].split("/")[1]: [m["name"] for m in card["modes"]]
                                 for card in cards["cards"]}
     assert library["lenses"] == cards["lenses"]
@@ -139,3 +141,18 @@ def test_repeated_compose_never_overwrites_an_existing_team(isolated, monkeypatc
     with pytest.raises(FileExistsError):
         compose.compose_desk("Other task", proposal=_proposal())
     assert load_definition_document(first["definition_id"]) == first
+
+def test_repeated_task_stays_complete_without_copying_report_contract_to_children(isolated):
+    from dataclasses import replace
+
+    from src.desk.lead import _specialist_objective
+
+    task = "Compare ETFs.\nOnly use the supplied dates."
+    ref = compose.compose_desk(task, proposal=_proposal())["definition"]["definition_id"]
+    book, _ = entry.prepare_desk_playbook(ref, {}, revision=1)
+    assert book.goal == task
+    protocol = task + "\nReport sections and other role cards"
+    wrapped = replace(book, final_report_instruction=protocol, goal=f"{protocol}\nObjective\n{task}")
+    assert _specialist_objective(wrapped) == task
+    extended = replace(wrapped, goal=wrapped.goal + "\nAlso consider tracking errors")
+    assert _specialist_objective(extended) == extended.goal

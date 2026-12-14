@@ -81,6 +81,7 @@ class Playbook:
         language: Requested output language.
         decision_sections: Exact report section headings declared as decisions.
         final_report_instruction: Caller-supplied requirements for the final report.
+        research_task: Resolved objective before a caller adds report instructions.
         identity_request: Original user text and explicit inputs trusted to seed the run's identity.
     """
 
@@ -94,6 +95,7 @@ class Playbook:
     decision_sections: tuple[str, ...] = ()
     final_report_instruction: str = ""
     identity_request: str = ""
+    research_task: str = ""
 
 
 def _variables(definition: DeskDefinition, user_vars: dict[str, str]) -> dict[str, str]:
@@ -186,7 +188,10 @@ def compile_playbook(
     else:
         graph, options = _compile_document(definition)
     values = _variables(graph, user_vars)
-    inputs = "\n".join(f"{name}: {value}" for name, value in values.items())
+    # A task-only workflow already supplies the literal goal as the objective.
+    # Do not repeat it in every assignment and again in the lead's input.
+    named_inputs = {} if values.keys() == {"goal"} and not (options and options.goal) else values
+    inputs = "\n".join(f"{name}: {value}" for name, value in named_inputs.items())
     context = f"Research inputs:\n{inputs}" if inputs else ""
     title = (graph.display_name or "").strip() or _heading(graph.definition_id.rsplit("/", 1)[-1])
     objective = options.goal if options and options.goal else values.get("goal") or values.get("analysis_request")
@@ -307,9 +312,10 @@ def compile_playbook(
     if user_request is not None:
         trusted_inputs = (redact_payload(user_request), *(values[name] for name in user_vars))
         identity_request = "\n".join(filter(None, trusted_inputs))
+    task = "\n\n".join(part for part in (goal, context) if part)
     return Playbook(
-        graph.definition_id, graph.revision, title, "\n\n".join(part for part in (goal, context) if part),
+        graph.definition_id, graph.revision, title, task,
         tuple(steps), tuple(_render(section, values) for section in sections), language,
         tuple(_render(section, values) for section in decisions),
-        identity_request=identity_request,
+        identity_request=identity_request, research_task=task,
     )

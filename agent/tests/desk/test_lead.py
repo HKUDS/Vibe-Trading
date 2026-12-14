@@ -2424,7 +2424,7 @@ def test_small_lead_budget_prioritizes_the_authored_join_then_restores_research(
     assert received == ["Assignment: market", "Assignment: decision"]
 
 
-@pytest.mark.parametrize("grant", [False, True])
+@pytest.mark.parametrize("grant", ["none", "explicit", "batch", "batch_without_grant", "later"])
 def test_daily_handoff_requires_grant_even_after_the_analyst_finished(sandbox, monkeypatch, grant):
     build = lead._build_desk_registry
 
@@ -2451,13 +2451,21 @@ def test_daily_handoff_requires_grant_even_after_the_analyst_finished(sandbox, m
         result = _tool_message(messages)
         if messages[0]["content"].startswith("You are the lead"):
             if result is None:
+                if grant.startswith("batch"):
+                    return _call("delegate", steps=["market", "review"], share_daily_closes=grant == "batch")
                 return _call("delegate", steps=["market"])
             if "review" not in seen:
-                return _call("delegate", steps=["review"], shared_evidence=["E1"] if grant else [])
+                return _call("delegate", steps=["review"], shared_evidence=["E1"] if grant == "explicit" else [],
+                             share_daily_closes=grant == "later")
             return _answer("Review complete.")
         payload = json.loads(next(m["content"] for m in messages if m["role"] == "user"))
         step = payload["assignment"].split(": ")[-1]
         seen[step] = payload.get("shared_daily_closes")
+        if step == "review" and grant == "batch":
+            assert not payload["shared_evidence"]
+            if not result:
+                return _call("read_evidence", ids=["E1"])
+            assert "unavailable to this agent" in result
         if step == "market" and not result:
             return _call("get_market_data", codes=["AAPL.US"], start_date="2026-10-05",
                          end_date="2026-10-06", interval="1D")
@@ -2471,7 +2479,7 @@ def test_daily_handoff_requires_grant_even_after_the_analyst_finished(sandbox, m
     view = _await_finish(sandbox, run_id)
     assert view.status == "complete", view.error
     assert seen["market"] is None
-    if grant:
+    if grant in {"explicit", "batch"}:
         assert "AAPL.US" in seen["review"] and "+5.0000%" in seen["review"]
     else:
         assert seen["review"] is None
@@ -2517,3 +2525,12 @@ def test_incomplete_blind_opening_recommends_one_fresh_group_before_review(sandb
         assert calls[2]["next_batch"] == ["review"] and view.status == "complete"
     else:
         assert "next_batch" not in calls[2] and view.status == "partial"
+
+def test_collector_rebalances_only_surplus_within_batch():
+    profile = replace(DEFAULT_BUDGET_PROFILE, report_reserve=Allocation(tokens=50))
+    account = RunAccounting(lead.RunBudget(profile), ceiling=400, lead_tokens=25, coordination_tokens=25)
+    shares = account.reserve_steps(("fetch", "review"), remaining=3, factor=1, minimum=80,
+                                   collectors=("fetch",), acquisition_fraction=0.5)
+    assert shares == {"fetch": 110, "review": 90}
+    assert account.reserve_steps(("future",), remaining=1, factor=1, minimum=80) == {"future": 100}
+    assert not account.reserve_steps(("excess",), remaining=1, factor=1, minimum=1)

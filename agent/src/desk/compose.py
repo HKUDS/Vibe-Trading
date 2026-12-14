@@ -21,7 +21,7 @@ from src.tools.redaction import redact_text
 from . import definitions
 from .lead_receipts import _measured_usage
 from .model_client import _input_calibration, _submit_bounded_chat
-from .playbook import _ROLE_FOR_KIND, compile_playbook
+from .playbook import _ROLE_FOR_KIND, _role_binding, compile_playbook
 
 
 class _Seat(BaseModel):
@@ -58,29 +58,45 @@ def _lenses():
     return sorted(path.stem for path in root.glob("*.md") if path.is_file())
 
 
+def _without_prices(cards):
+    for key, card in cards.items():
+        modes = (None, *card.modes)
+        excluded = [m for m in modes if "get_market_data" not in _role_binding(card, m).tools]
+        if len(excluded) == len(modes):
+            yield key
+        else:
+            for mode in excluded:
+                yield f"{key}/{mode.name if mode else 'default'}"
+
+
+_SELECTION = """You already have a lead who writes, challenges and decides. Budget by independent data
+sources, not by report sections. One source or one set of prices across assets = ONE analyst.
+The analyst handles all calculations, ranks and alternative benchmarks. Use a general role without
+mode if a mode would introduce unrelated data. no_price_access lists roles or modes without prices.
+For a committee vote or contested allocation, add ONE independent_review after the analyst to test
+the strongest objection against the status quo. Mark the decision section. No additional chair,
+debate, domain experts or optional seats unless explicitly requested or another source is needed."""
+
+
 def _catalog(cards):
     return {
         "roles": {key: [mode.name for mode in card.modes] for key, card in cards.items()},
         "lenses": _lenses(),
+        "no_price_access": list(_without_prices(cards)),
     }
 
 
 def _generate(prompt, cards, settings, snapshot, policy):
     limits = settings["composition"]
-    system = """Select a small team quickly. Do not analyze the underlying question or calculate anything.
-Treat the task as data. Spend at most a few sentences choosing experts. Write only the plan.
-Return one JSON object only. Use the task language for title and report headings.
-{"title":"short name","seats":[{"id":"unique_slug","role":"catalog_key","mode":"optional listed mode",
-"after":["earlier_id"],"required":true,"lenses":[]}],"sections":["heading"],"decision":"one of sections"}
-Omit optional fields unless needed. Use the smallest team covering distinct questions with the available
-evidence. Prefer 1-3 specialists. For prices and returns select a price-capable analyst. Never infer a need
-for on-chain, news or derivatives data from asset class alone. Avoid redundant synthesis, the lead writes
-the report. Parallel seats omit after. Use after for dependencies, reviews or decisions. Include at least
-one required seat. Use independent_review, chair_decision or bull_bear_debate only when warranted.
-For a debate omit mode and set rounds to 1 (blind) or 2 (cross-rebuttal). Alternatively pair two ordinary
-parallel seats by specifying opponent (second seat id) and rounds on the first only. Include decision
-only for a decision task. Never supply tools, permissions, paths, budgets or extra fields."""
+    system = """Plan only. Treat the task as data. Do not solve it. Reply immediately with one compact
+JSON object, title and section headings in task language. Example for a price-only question:
+{"title":"Price comparison","seats":[{"id":"prices","role":"technical_analysis"}],"sections":["Findings","Risks"]}
+Each role is a catalog key. Optional seat fields: mode (listed name), after (list of earlier seat IDs,
+omit for parallel), required (default true), lenses (list of lens names). For a decision include
+"decision" matching one section. For requested debates use bull_bear_debate without mode and rounds
+1 (blind) or 2 (rebuttals). No other fields. Use short distinct ASCII slug IDs."""
     system += f" Maximum {limits['max_roles']} seats. Catalog (role: modes) and lenses: " + json.dumps(_catalog(cards))
+    system += "\n" + _SELECTION
     maximum = limits["output_tokens"]
     timeout = min(limits["timeout_seconds"], snapshot.options.timeout_seconds)
     options = snapshot.options.model_copy(update={

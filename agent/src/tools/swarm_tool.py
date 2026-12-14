@@ -628,14 +628,15 @@ class RunDeskTool(SwarmTool):
         action = kwargs.get("action", "run")
         if action == "run" and "proposal" not in kwargs:
             return super().execute(**kwargs)
-        from src.desk.compose import _catalog, _library, compose_desk
+        from src.desk.compose import _SELECTION, _catalog, _library, compose_desk
 
         if action == "roles":
             return json.dumps({
                 **_catalog(_library()),
                 "instructions": (
                     "Each key in roles is a role, its list contains modes. Use only listed lens names. "
-                    "Omit rounds except on debates and pairs. Choose your own seats and dependencies."
+                    "Omit rounds except on debates and pairs. Choose your own seats and dependencies. "
+                    + _SELECTION
                 ),
                 "example_seat": {"id": "risk", "role": "portfolio_risk", "mode": "drawdown"},
             }, ensure_ascii=False)
