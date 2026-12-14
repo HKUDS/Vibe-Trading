@@ -11,7 +11,7 @@ from decimal import Decimal, DecimalException
 from itertools import islice
 from pathlib import Path
 
-from src.desk.close_evidence import close_register
+from src.desk.close_evidence import close_register, comparison_window
 from src.desk.figures import _RATE_SCALES, _REPORT_NUMBER, _evidence_figure, _figure, _matches_display
 from src.desk.frozen import _at
 from src.desk.lead import _ledger
@@ -27,6 +27,8 @@ def _read(path: Path):
 
 
 def _raw_answer(run: Path, audit: dict) -> str:
+    if isinstance(audit.get("calculated_report"), str):
+        return audit["calculated_report"]
     if isinstance(audit.get("raw_report"), str):
         return audit["raw_report"]
     thread = run / "nodes/lead/thread.jsonl"
@@ -128,7 +130,7 @@ def _foreign_value(display, rng, pool, cited):
     return None
 
 
-def _calibrate(blocks, checked, records, presented, decisions, intervals, sample_size, seed):
+def _calibrate(blocks, checked, records, presented, decisions, intervals, sample_size, seed, window=None):
     rng = random.Random(seed)
     sites = [
         (index, figure) for index, block in enumerate(checked.paragraphs) for figure in block.figures
@@ -138,7 +140,7 @@ def _calibrate(blocks, checked, records, presented, decisions, intervals, sample
     pool = _other_values(records, presented)
     evidence = {key: row for key, row in records.items() if presented.get(key)}
     price_ranges = _price_ranges(evidence)
-    pairs = _close_pairs(evidence, presented, intervals)
+    pairs = _close_pairs(evidence, presented, intervals, window=window)
     results = {"drift": [], "foreign": []}
 
     def audit(kind, index, figure, replacement, foreign=None):
@@ -211,11 +213,15 @@ def replay(run: Path, *, sample_size: int = 0, seed: int = 7, decision_sections=
     try:
         raw, records, presented, saved_decisions, intervals = _inputs(run)
         decisions = saved_decisions if saved_decisions is not None else decision_sections
-        checked = verify_markdown(raw, records, presented=presented, decision_sections=decisions, market_intervals=intervals)
+        window = comparison_window(_read(run / "lead-verification.json").get("close_window", ""))
+        checked = verify_markdown(raw, records, presented=presented, decision_sections=decisions,
+                                  market_intervals=intervals, window=window)
     except (OSError, ValueError, LookupError, TypeError) as exc:
         return {**result, "status": "not_evaluable", "reason": str(exc)}
     blocks = tuple(_blocks(raw))
-    mutations = _calibrate(blocks, checked, records, presented, decisions, intervals, sample_size, seed) if sample_size else None
+    mutations = _calibrate(
+        blocks, checked, records, presented, decisions, intervals, sample_size, seed, window,
+    ) if sample_size else None
     return {
         **result, "status": "replayed", "decision_sections": list(decisions),
         "decision_sections_archived": saved_decisions is not None, "calibration": mutations,

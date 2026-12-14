@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal, DecimalException
+from decimal import Decimal, DecimalException, localcontext
 from itertools import combinations
 
 from .figures import _REPORT_NUMBER, _figure, _matches_display, _unit
@@ -16,6 +17,31 @@ _METRIC_LINK = re.compile(r"\]\(#([A-Za-z0-9_.-]+)\)")
 _METRIC_TAG = re.compile(
     r"(?:\*{1,3}|_{1,3})?[ \t]*\[#?([A-Za-z0-9_.-]+)\]\(#([A-Za-z0-9_.-]+)\)"
 )
+
+
+_DATE_RANGE = re.compile(
+    r"(?<![\d-])(\d{4}-\d{2}-\d{2})[ \t]*(?:through|to|至|到|–|→|~)[ \t]*(\d{4}-\d{2}-\d{2})(?![\d-])",
+    re.I,
+)
+
+
+def comparison_window(request: str) -> tuple[date, date] | None:
+    """Read a single explicit ISO session range from the task, never the answer.
+
+    Args:
+        request: Original research scope, including any requested comparison.
+
+    Returns:
+        Ordered dates, or no selection for missing or competing ranges.
+    """
+    ranges = set(_DATE_RANGE.findall(request))
+    if len(ranges) != 1:
+        return None
+    try:
+        first, last = map(date.fromisoformat, ranges.pop())
+    except ValueError:
+        return None
+    return (first, last) if first < last else None
 
 
 @dataclass(frozen=True)
@@ -34,7 +60,9 @@ class ClosePair:
     @property
     def change(self) -> Decimal:
         """Return the signed change in percent from the first observation."""
-        return (self.prices[1] / self.prices[0] - 1) * 100
+        with localcontext() as ctx:
+            ctx.prec = max(ctx.prec, sum(len(x.as_tuple().digits) for x in self.prices) + 16)
+            return (self.prices[1] - self.prices[0]) * 100 / self.prices[0]
 
 
 def _daily_page(data, paging):
@@ -83,12 +111,13 @@ def _sessions(rows, source, cutoff):
     return (first.date(), last.date()), "exchange date"
 
 
-def close_pairs(inputs, presented, *, cutoffs=None) -> dict[str, ClosePair]:
+def close_pairs(inputs, presented, *, cutoffs=None, window=None) -> dict[str, ClosePair]:
     """Resolve complete daily pairs without guessing dates or mixing sources.
 
     Args:
         inputs: Market observations with intervals recorded by EvidenceCapture.
         presented: Paths delivered to agents in their current contexts.
+        window: Explicit session pair from the request, if unambiguous.
         cutoffs: Availability limits for timestamped market responses by ID.
 
     Returns:
@@ -97,6 +126,7 @@ def close_pairs(inputs, presented, *, cutoffs=None) -> dict[str, ClosePair]:
     """
     pairs = {}
     conflicts = set()
+    endpoints = {}
     for key, (interval, data) in inputs.items():
         if interval != "1D" or () not in presented.get(key, ()):
             continue
@@ -128,10 +158,10 @@ def close_pairs(inputs, presented, *, cutoffs=None) -> dict[str, ClosePair]:
                     continue
                 (first, second), session = sessions
                 if paging is not None and not paging["complete"]:
-                    window = data["_coverage"][symbol]
-                    if (not isinstance(window, Mapping) or (second - first).days != 1
-                            or second.isoformat() != window["end_date"]
-                            or first < date.fromisoformat(window["start_date"])):
+                    coverage = data["_coverage"][symbol]
+                    if (not isinstance(coverage, Mapping) or (second - first).days != 1
+                            or second.isoformat() != coverage["end_date"]
+                            or first < date.fromisoformat(coverage["start_date"])):
                         continue
                 previous, current = (Decimal(str(r["close"])) for r in rows)
                 if first >= second or any(not p.is_finite() or p <= 0 or abs(p.adjusted()) > 30
@@ -141,6 +171,16 @@ def close_pairs(inputs, presented, *, cutoffs=None) -> dict[str, ClosePair]:
                 continue
             pair = ClosePair(symbol, (first, second), (previous, current), currency, source, adjustment,
                              (f'{key}:["{symbol}"][0].close', f'{key}:["{symbol}"][1].close'), session)
+            if window is not None:
+                # Check overlapping dates even on a neighbouring page. Never
+                # splice rows across calls or choose a price by majority vote.
+                for day, price in zip(pair.dates, pair.prices, strict=True):
+                    if day in window:
+                        value = price, currency, source, adjustment, session
+                        if endpoints.setdefault((symbol, day), value) != value:
+                            conflicts.add(symbol)
+                if pair.dates != window:
+                    continue
             old = pairs.setdefault(symbol, pair)
             if (old.dates, old.prices, old.currency, old.source, old.adjustment, old.session) != (
                 pair.dates, pair.prices, pair.currency, pair.source, pair.adjustment, pair.session
@@ -171,7 +211,7 @@ def _requested_figures(request, pairs):
     if not pairs:
         return
     entries = {}
-    for block in re.findall(r"^```figures\n(.*?)^```[ \t]*$", request, re.M | re.S):
+    for block in _REGISTER.findall(request):
         for line in block.splitlines():
             cells = [cell.strip() for cell in line.split("|")]
             if len(cells) != 4 or not re.fullmatch(r"[A-Za-z0-9_.-]+", cells[3]):
@@ -190,6 +230,78 @@ def _requested_figures(request, pairs):
                 if derived := _derive(expression, unit, pairs):
                     entries[name] = f"{derived[0]:+.4f}{unit} | derived | {expression} | {name}"
     yield from filter(None, entries.values())
+
+
+_REGISTER = re.compile(r"^```figures\n(.*?)^```[ \t]*$", re.M | re.S)
+_RATE = re.compile(r"([+−-]?\d{1,32}\.\d{4})(%|pp)")
+
+
+def render_requested_rates(report: str, request: str, pairs: dict[str, ClosePair]) -> str:
+    """Render requested formula slots from delivered prices before verification.
+
+    Args:
+        report: Redacted draft, with a single figures register.
+        request: User-specified register and named operands.
+        pairs: Unambiguous prices for the assigned dates.
+
+    Returns:
+        Report with explicit placeholders filled and last-place rounding
+        normalized. Other claims, signs and unsupported expressions stay intact.
+    """
+    blocks = list(_REGISTER.finditer(report))
+    if len(blocks) != 1 or not pairs:
+        return report
+    block = blocks[0]
+    lines = block[1].splitlines(keepends=True)
+    names = Counter(line.rsplit("|", 1)[-1].strip() for line in lines)
+    # A value in the request is never an operand. Only a formula slot is writable.
+    slots = [
+        tuple(part.strip() for part in row.split("|"))
+        for text in _REGISTER.findall(request) for row in text.splitlines()
+        if row.lstrip().startswith(("NUMBER%", "NUMBERpp"))
+    ]
+    requested = Counter(slot[3] for slot in slots if len(slot) == 4)
+    slots = set(slots)
+    changes = {}
+    for i, line in enumerate(lines):
+        cells = [part.strip() for part in line.split("|")]
+        if len(cells) != 4 or cells[1] != "derived":
+            continue
+        amount, role, expression, name = cells
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or names[name] != 1 or requested[name] != 1:
+            continue
+        unit = "%" if amount.endswith("%") else "pp"
+        slot = "NUMBER" + unit
+        if (slot, role, expression, name) not in slots:
+            continue
+        result = _derive(expression, unit, pairs)
+        if not result:
+            continue
+        value = result[0]
+        rounded = f"{value:.4f}"
+        if amount != slot:
+            match = _RATE.fullmatch(amount)
+            if not match:
+                continue
+            old = Decimal(match[1].replace("−", "-"))
+            if old.is_signed() != value.is_signed() or abs(old - Decimal(rounded)) != Decimal("0.0001"):
+                continue
+        rendered = ("+" if amount.startswith("+") else "") + rounded + unit
+        lines[i] = line.replace(amount, rendered, 1)
+        changes[name] = amount, rendered
+    if not changes:
+        return report
+    # Update only explicit links carrying the original display and exact ID.
+    # Bare values, even if numerically identical, can refer to another asset.
+    def update_links(text):
+        for name, (before, after) in changes.items():
+            for key in (name, f"frozen-{name}"):
+                if key != name and key in names:
+                    continue
+                text = text.replace(f"[{before}](#{key})", f"[{after}](#{key})")
+        return text
+
+    return update_links(report[:block.start(1)]) + "".join(lines) + update_links(report[block.end(1):])
 
 
 def comparison_note(pairs: dict[str, ClosePair], limit: int, *, request: str = "") -> str:
@@ -300,7 +412,9 @@ def _derive(expression, unit, pairs):
         left, right = selected
         if not _comparable(left, right):
             return None
-        expected = left.change - right.change
+        with localcontext() as ctx:
+            ctx.prec = max(ctx.prec, 40)
+            expected = left.change - right.change
     else:
         return None
     return expected, tuple(ref for pair in selected for ref in reversed(pair.refs))
@@ -364,7 +478,12 @@ def linked_close(block, figure, register):
             return ()
     if not link:
         return None
-    if not (entry := register.get(link[1])):
+    name = link[1]
+    # Frozen reports namespace links while retaining the unprefixed register.
+    # An explicit or duplicate declaration always takes precedence.
+    if name not in register:
+        name = name.removeprefix("frozen-")
+    if not (entry := register.get(name)):
         return ()
     other, refs = entry
     if (figure.number, figure.unit, figure.tolerance) != (other.number, other.unit, other.tolerance):

@@ -35,7 +35,7 @@ from src.tools.load_skill_tool import LoadSkillTool
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_text
 from src.tools.spawn_agent_tool import child_exclusion
 
-from .close_evidence import comparison_note
+from .close_evidence import comparison_note, comparison_window, render_requested_rates
 from .contracts import DEFAULT_BUDGET_PROFILE, Allocation, EvidenceRecord, RoleCard, RoleMode
 from .definitions import _effective, _find_mode, load_role_card
 from .evidence_capture import (
@@ -470,6 +470,7 @@ class _LeadRun:
         self.run = run
         self.directory = directory
         self.playbook = playbook
+        self.close_window = comparison_window(playbook.goal)
         self.steps = steps
         self.cutoff = cutoff
         self.frozen = frozen
@@ -639,6 +640,11 @@ class _LeadRun:
         ], "report_sections": self.playbook.report_sections, "decision_sections": self.playbook.decision_sections}
         if self.playbook.definition_id.startswith("user/"):
             scope += (
+                "For equity and fund comparisons, rank signed returns and check the base case against "
+                "each comparator separately. Explain which decision changes if the benchmark changes. "
+                "Separate price performance from distributions and common exposure from independent "
+                "confirmation. Treat fund holdings, weights, valuation and causes as unknown unless observed. "
+                "Address the best competing explanation with a discriminating test. "
                 "Use the task to limit each role's checklist. For a bounded comparison, treat missing "
                 "controls as research gaps, not facts about availability. Do not extend the period. "
                 "When the requested figures are covered, write immediately. State which evidence "
@@ -842,7 +848,7 @@ class _LeadRun:
             records = self.capture.records()
         inputs = self.capture.market_inputs(tuple(records.values()))
         intervals = {key: interval for key, (interval, _) in inputs.items()}
-        pairs = _close_pairs(records, self.capture.report_presentation(), intervals)
+        pairs = _close_pairs(records, self.capture.report_presentation(), intervals, window=self.close_window)
         return comparison_note(pairs, self.lead_config["handoff_chars"], request=self.playbook.goal)
 
     def _ready_to_write(self) -> bool:
@@ -1085,6 +1091,8 @@ class _LeadRun:
                 inputs["shared_daily_closes"] = note
             if self.playbook.definition_id.startswith("user/"):
                 inputs["deliverable"] += (
+                    " For a stock or ETF, test the best counterfactual and explain what the comparator "
+                    "fails to control. Avoid unsupported claims about holdings or flows."
                     " Treat the objective as the boundary of the assignment. Role checklists are optional "
                     "methods. For an assigned daily move, use only the requested pair of sessions, "
                     "including in rebuttals. Never broaden the price history to test persistence unless "
@@ -1176,12 +1184,16 @@ class _LeadRun:
                 raw_report = redact_text(report)
                 evidence = self.capture.records()
                 intervals = {key: item[0] for key, item in self.capture.market_inputs(tuple(evidence.values())).items()}
+                pairs = _close_pairs(evidence, presented, intervals, window=self.close_window)
+                calculated = render_requested_rates(raw_report, self.playbook.goal, pairs)
                 checked = verify_markdown(
-                    raw_report, evidence, presented=presented, market_intervals=intervals,
+                    calculated, evidence, presented=presented, market_intervals=intervals, window=self.close_window,
                     decision_sections=self.playbook.decision_sections,
                 )
                 _atomic_write_json(self.directory / "lead-verification.json", {
                     "raw_report": raw_report, "decision_sections": self.playbook.decision_sections,
+                    **({"calculated_report": calculated} if calculated != raw_report else {}),
+                    **({"close_window": " through ".join(map(str, self.close_window))} if self.close_window else {}),
                     "market_intervals": intervals,
                     "presented": {key: sorted(fields, key=repr) for key, fields in presented.items()},
                     "paragraphs": [asdict(block) for block in checked.paragraphs if block.unverified],

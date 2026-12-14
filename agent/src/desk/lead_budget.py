@@ -880,7 +880,9 @@ class DeskModel:
         return {"role": "user", "content": (
             "Dated fields and independently computed rows follow. These are original observations and "
             "computed changes. If they cover the question, write now without reading them again. "
-            "Respect the original template, including prior-price IDs. Repeat measures only as "
+            "Copy the supplied register rows exactly, including signs, precision and prior-price IDs. "
+            "Never subtract rounded returns. Each comparison needs its own ordered operands. "
+            "Use the requested citation syntax. Otherwise repeat measures only as "
             "[signed value with unit](#metric_id). Show formulas with named operands.\n"
             + note +
             "\nDecide first. Resolve the strongest objection. Distinguish absolute gains from relative "

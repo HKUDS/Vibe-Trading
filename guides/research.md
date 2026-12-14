@@ -308,6 +308,16 @@ or pass prices across blind openings. In a batch where each reviewer has a
 direct price collector, Desk can shift some of the reviewers’ surplus budget
 to collection while preserving the minimum per seat and the report reserve.
 
+For daily comparisons, specify a single date range such as
+`2026-10-20 through 2026-10-21`. Desk uses a complete pair for those dates
+and rejects conflicting observations for a shared endpoint. Multiple
+ranges do not select a preferred pair. For a requested figures register,
+Desk computes named returns and spreads from full-precision prices.
+It fills matching formula placeholders and corrects a one-unit rounding
+difference at the fourth decimal place, including matching metric links.
+The verification record retains the model draft alongside any calculated
+version. The verifier independently checks the displayed figures.
+
 For example, this API body gives the reviewer both upstream results.
 
 ```json

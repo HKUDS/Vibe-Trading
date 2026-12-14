@@ -886,3 +886,56 @@ def test_ranking_keeps_ties_and_uses_unrounded_signed_changes_not_prices():
         assert "| observed |" not in comparison_note(pairs, 1200, request=bad)
     pairs["B"] = replace(pairs["B"], session="different")
     assert "Signed returns" not in comparison_note(pairs, 1200)
+
+
+@pytest.mark.parametrize("separator", [" through ", " to ", "至", " → "])
+def test_daily_pair_uses_explicit_window_but_refuses_disagreeing_endpoint(separator):
+    from src.desk.close_evidence import close_pairs, comparison_window
+
+    window = comparison_window("2026-10-05" + separator + "2026-10-06")
+    page = _recent_page()
+    other = _recent_page()
+    other["NVDA.US"] = [{"trade_date": "2026-10-04", "close": "97"},
+                        {"trade_date": "2026-10-05", "close": "100"}]
+    other["_coverage"]["NVDA.US"]["end_date"] = "2026-10-05"
+    entries = {"E1": ("1D", other), "E2": ("1D", page)}
+    visible = {"E1": {()}, "E2": {()}}
+    assert not close_pairs(entries, visible)
+    assert not close_pairs(entries, {"E1": {()}}, window=window)
+    pair = close_pairs(entries, visible, window=window)["NVDA.US"]
+    assert pair.dates == window and all(ref.startswith("E2:") for ref in pair.refs)
+    other["NVDA.US"][1]["close"] = "99"
+    assert not close_pairs(entries, visible, window=window)
+
+
+@pytest.mark.parametrize("text", [
+    "2026-10-06 and 2026-10-05",
+    "2026-10-06 to 2026-10-05",
+    "2026-02-30 through 2026-03-01",
+    "2026-10-05 to 2026-10-06 vs 2026-10-04 to 2026-10-05",
+])
+def test_comparison_window_never_guesses(text):
+    from src.desk.close_evidence import comparison_window
+
+    assert comparison_window(text) is None
+
+
+def test_render_only_requested_rates_and_recheck_displayed_value():
+    from src.desk.close_evidence import close_pairs, render_requested_rates
+
+    pairs = close_pairs({"E1": ("1D", _recent_page())}, {"E1": {()}})
+    form = "```figures\nNUMBER% | derived | return of NVDA.US.close, NVDA.US.prior_close | ret\n```"
+    draft = form.replace("NUMBER", "4.9999") + "\n\n[4.9999%](#ret) and unrelated 4.9999%."
+    expected = form.replace("NUMBER", "5.0000") + "\n\n[5.0000%](#ret) and unrelated 4.9999%."
+    assert render_requested_rates(draft, form, pairs) == expected
+    assert render_requested_rates(form, form, pairs) == form.replace("NUMBER", "5.0000")
+    assert render_requested_rates(draft, form, {}) == draft
+    assert render_requested_rates(draft, form + "\n" + form, pairs) == draft
+    for invalid in ("-5.0000", "4.90", "5.0020", "5.00001"):
+        altered = draft.replace("4.9999", invalid)
+        assert render_requested_rates(altered, form, pairs) == altered
+    for invalid in (draft.replace("%", "pp"), draft.replace("NVDA", "NVDB"), draft + "\n" + form):
+        assert render_requested_rates(invalid, form, pairs) == invalid
+    # The verifier and mutation replay never round a bad display into a pass.
+    assert _registered_metric("[4.99%](#frozen-gain)").unverified_count
+    assert not _registered_metric("[5.00%](#frozen-gain)").unverified_count

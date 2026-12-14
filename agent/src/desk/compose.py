@@ -71,7 +71,10 @@ def _without_prices(cards):
 
 _SELECTION = """You already have a lead who writes, challenges and decides. Budget by independent data
 sources, not by report sections. One source or one set of prices across assets = ONE analyst.
-The analyst handles all calculations, ranks and alternative benchmarks. Use a general role without
+The analyst handles all calculations, ranks and alternative benchmarks. For funds prefer fund_selection
+to examine mandate fit and overlap. For companies prefer equity_research for issuer versus peer and
+index evidence. If the question only needs a price comparison, avoid modes that require unavailable
+holdings, financial statements, long histories or derivatives. Use a general role without
 mode if a mode would introduce unrelated data. no_price_access lists roles or modes without prices.
 For a committee vote or contested allocation, add ONE independent_review after the analyst to test
 the strongest objection against the status quo. Mark the decision section. No additional chair,

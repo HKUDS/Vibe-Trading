@@ -8,6 +8,7 @@ import re
 from collections.abc import Iterator, Mapping, Sequence
 from bisect import bisect_right
 from dataclasses import dataclass, replace
+from datetime import date
 from decimal import Decimal, DecimalException
 
 from src.product.identity.normalize import _CANONICAL_SYMBOL_RE
@@ -774,13 +775,13 @@ def _paragraph(
     )
 
 
-def _close_pairs(evidence, presented, market_intervals):
+def _close_pairs(evidence, presented, market_intervals, *, window=None):
     return close_pairs({
         key: (interval, evidence[key].value) for key, interval in (market_intervals or {}).items()
         if key in evidence and evidence[key].source == "get_market_data"
         and evidence[key].kind is EvidenceKind.OBSERVATION and _eligible(evidence[key])
         and isinstance(evidence[key].value, Mapping)
-    }, presented or {}, cutoffs={
+    }, presented or {}, window=window, cutoffs={
         key: min(record.retrieved_at, record.available_at or record.retrieved_at)
         for key, record in evidence.items() if key in (market_intervals or {})
     })
@@ -791,6 +792,7 @@ def verify_markdown(
     presented: Mapping[str, set[tuple]] | None = None,
     decision_sections: Sequence[str] = (),
     market_intervals: Mapping[str, str] | None = None,
+    window: tuple[date, date] | None = None,
 ) -> MarkdownOutput:
     """Verify the figures in a final report without changing its section order.
 
@@ -800,6 +802,7 @@ def verify_markdown(
         presented: Field paths present in the final context of the run’s agents. An empty path denotes
             the entire evidence value. Defaults to treating inputs as delivered.
         decision_sections: Exact headings declared as decisions by the playbook.
+        window: Explicit session pair from the research request.
         market_intervals: Original market tool intervals keyed by captured observation ID.
 
     Returns:
@@ -807,7 +810,7 @@ def verify_markdown(
     """
     if presented is not None:
         evidence = {key: record for key, record in evidence.items() if presented.get(key)}
-    pairs = _close_pairs(evidence, presented, market_intervals)
+    pairs = _close_pairs(evidence, presented, market_intervals, window=window)
     price_ranges = _price_ranges(evidence)
     paragraphs = []
     has_gaps = False
