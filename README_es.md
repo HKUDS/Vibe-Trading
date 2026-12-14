@@ -66,7 +66,7 @@
 
 ## 📰 Noticias
 
-- **2026-12-14** 🧩 **Crea tu propio equipo de investigación en Desk** — Escribe una pregunta y elige «Formar equipo» para que el agente seleccione especialistas y reparta el trabajo. También puedes empezar desde cero. Arrastra los roles al lienzo para realizar análisis en paralelo, añade una ronda de réplicas cruzadas o una revisión independiente y guarda el flujo para reutilizarlo. Al comparar rendimientos diarios, Desk comprueba las fechas y los precios de cierre originales y calcula la diferencia antes de redondear. [Guía de la vista previa de Desk](guides/research.md#desk-workflows)
+- **2026-12-14** 🧩 **Adapta tu equipo en Desk durante la investigación** — Elige «Formar equipo» o arrastra los roles al lienzo. Designa a quien redactará el informe final, bloquea los pasos clave y guarda el flujo. Con la colaboración activa, si un analista detecta un riesgo de refinanciación, puede invitar a un especialista en crédito, pedir aclaraciones a un colega y hacer que la revisión espere a ambos resultados. Si se interrumpe la investigación, puedes reanudarla y conservar el trabajo verificado. [Guía de la vista previa de Desk](guides/research.md#desk-workflows)
 - **2026-12-13** 📊 **Simulación de operaciones y cuentas sombra** — Pide al agente que extraiga una estrategia de tu historial, revise las operaciones pasadas con esas reglas y la pruebe en distintos mercados. Sigue su rendimiento futuro en una cuenta simulada o compáralo con tus operaciones reales en una cuenta sombra al actualizar el historial. Con la liquidación automática activada, el proceso diario habitual no consume tokens del modelo. El agente solo diagnostica incidencias. No se envían órdenes al bróker.
 
 - **2026-12-12** 🔬 **Vista previa de Desk para investigar con varios agentes** — Inicia un estudio con `/desk run` y sigue conversando mientras se ejecuta. El agente principal reparte el trabajo entre especialistas, cita las fuentes del informe y señala qué falta por verificar. Tanto el agente principal como los especialistas con permisos de cálculo pueden probar estrategias de compra y mantenimiento y de cruce de medias móviles en un entorno aislado. Comparten un presupuesto de tokens que reserva una parte para el informe final. La vista previa aún no ha superado las pruebas de lanzamiento.
@@ -214,7 +214,7 @@ Vibe-Trading convierte preguntas financieras en informes, pruebas históricas ej
 | Simular y revisar operaciones | Sigue las ejecuciones diarias y el valor liquidativo en `/paper-trading`. Revisa el diario con `/journal` y `/shadow` en la CLI. |
 | Agregar cuentas y comparar pesos | Abre `/portfolio` para ver posiciones y cambios de asignación. [Brókeres compatibles](#compatibilidad-por-bróker) |
 | Explorar opciones y correlaciones | Usa `/options` para pagos y griegas de varias patas, o `/correlation` para identificar regímenes de mercado. |
-| Coordinar investigaciones | Inicia un [equipo Swarm](guides/research.md#swarm-workflows) o programa un informe en `/scheduled`. |
+| Coordinar investigaciones | Inicia un [equipo Desk](guides/research.md#desk-workflows) o programa un informe en `/scheduled`. |
 | Guardar la investigación en un proyecto | Abre `/projects` para ver las ideas, notas fechadas y ejecuciones que una pregunta de investigación ha reunido entre sesiones, compara revisiones de notas y expórtalas como JSON o Markdown. Un chat web o de la CLI se une al proyecto en el que guarda por primera vez; puedes vincularlo o desvincularlo desde el chat web o con `vibe-trading project attach`. [Proyectos de investigación](guides/research.md#research-projects) |
 
 ## ⚡ Ejemplo rápido
@@ -285,7 +285,7 @@ También puedes elegir una fuente. Instala `vibe-trading-ai[ashare]` para consul
 
 | Función | Uso |
 |---|---|
-| Swarm | Convoca un comité alcista y bajista o un equipo cuantitativo y lee sus informes. |
+| Desk | Convoca un comité alcista y bajista o un equipo cuantitativo y lee sus informes. |
 | Informes programados | Elige un informe de apertura, un seguimiento de resultados o una revisión de cartera. Programa el envío a Slack, Telegram o correo configurados. |
 | Historial de análisis | Busca sesiones y reabre ejecuciones. Guarda conclusiones fechadas con su evidencia en un proyecto de investigación y compara revisiones de una tesis. |
 | Registro de ejecución | Consulta los datos, el modelo, el registro y las referencias de las métricas. Reabre operaciones y curva de capital para comprobar una cifra. |

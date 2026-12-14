@@ -66,7 +66,7 @@
 
 ## 📰 Berita
 
-- **2026-12-14** 🧩 **Susun tim riset sendiri di Desk** — Masukkan pertanyaan dan pilih «Susun tim» agar agen memilih spesialis dan membagi tugas. Anda juga bisa memulai dari nol. Seret peran ke kanvas untuk menjalankan analisis secara paralel, tambahkan sesi sanggahan silang atau tinjauan independen, lalu simpan alur kerja untuk digunakan kembali. Saat membandingkan imbal hasil harian, Desk memeriksa tanggal dan harga penutupan asli serta menghitung selisih sebelum membulatkan hasilnya. [Panduan pratinjau Desk](guides/research.md#desk-workflows)
+- **2026-12-14** 🧩 **Sesuaikan tim di Desk saat riset berlangsung** — Pilih «Susun tim» atau seret peran ke kanvas. Tentukan penulis laporan akhir, kunci langkah penting, lalu simpan alur kerja. Saat kolaborasi aktif, analis yang menemukan risiko pembiayaan kembali dapat mengundang pakar kredit, mengajukan pertanyaan lanjutan kepada rekan, dan menunda peninjauan hingga kedua hasil tersedia. Jika riset terhenti, Anda dapat melanjutkannya dengan hasil yang sudah terverifikasi. [Panduan pratinjau Desk](guides/research.md#desk-workflows)
 - **2026-12-13** 📊 **Simulasi perdagangan dan akun bayangan** — Minta agen menyusun strategi dari jurnal transaksi, meninjau transaksi lama dengan aturan tersebut, lalu menguji strategi di berbagai pasar. Pantau kinerjanya ke depan lewat akun simulasi atau bandingkan dengan transaksi nyata melalui akun bayangan setiap kali jurnal diperbarui. Jika penyelesaian otomatis diaktifkan, proses rutin harian tidak memakai token model. Agen hanya mendiagnosis masalah. Tidak ada pesanan yang dikirim ke broker.
 
 - **2026-12-12** 🔬 **Pratinjau Desk untuk riset multiagen** — Mulai riset dengan `/desk run` dan lanjutkan obrolan selama riset berlangsung. Agen utama membagi tugas kepada para spesialis, mencantumkan sumber dalam laporan, dan menandai hal yang belum terverifikasi. Agen utama dan spesialis dengan akses komputasi dapat menguji strategi beli dan tahan serta persilangan rata-rata bergerak di lingkungan terisolasi. Semua agen berbagi satu anggaran token dengan sebagian disisihkan untuk laporan akhir. Versi pratinjau ini belum lulus pengujian prarilis.
@@ -214,7 +214,7 @@ Ubah pertanyaan keuangan menjadi laporan riset, backtest yang dapat dijalankan, 
 | Simulasi dan evaluasi transaksi | Pantau eksekusi harian dan nilai aset bersih di `/paper-trading`. Gunakan `/journal` dan `/shadow` di CLI untuk evaluasi. |
 | Menggabungkan akun atau membandingkan alokasi | Buka `/portfolio` untuk melihat posisi dan usulan alokasi. [Dukungan broker](#dukungan-broker) |
 | Meneliti opsi dan korelasi | Buka `/options` untuk profil laba rugi dan Greeks strategi multikaki, atau `/correlation` untuk kondisi pasar. |
-| Mengatur riset berulang | Jalankan [tim Swarm](guides/research.md#swarm-workflows) atau jadwalkan laporan di `/scheduled`. |
+| Mengatur riset berulang | Jalankan [tim Desk](guides/research.md#desk-workflows) atau jadwalkan laporan di `/scheduled`. |
 | Simpan riset dalam proyek | Buka `/projects` untuk melihat ide, catatan bertanggal, dan hasil eksekusi yang dikumpulkan sebuah pertanyaan riset lintas sesi, bandingkan revisi catatan, dan ekspor sebagai JSON atau Markdown. Percakapan Web atau CLI bergabung ke proyek tempat penyimpanan pertamanya; Anda dapat menautkan atau melepasnya dari percakapan Web atau dengan `vibe-trading project attach`. [Proyek riset](guides/research.md#research-projects) |
 
 ## ⚡ Contoh singkat
@@ -285,7 +285,7 @@ Anda juga dapat memilih sumber tertentu. Instal `vibe-trading-ai[ashare]` untuk 
 
 | Fitur | Kegunaan |
 |---|---|
-| Swarm | Jalankan komite investasi dengan tesis berlawanan atau tim kuantitatif, lalu baca laporan anggota. |
+| Desk | Jalankan komite investasi dengan tesis berlawanan atau tim kuantitatif, lalu baca laporan anggota. |
 | Laporan terjadwal | Pilih laporan prapembukaan, pelacak laba, atau pemeriksaan portofolio. Jadwalkan pengiriman ke Slack, Telegram, atau surel yang telah diatur. |
 | Riwayat riset | Cari percakapan lama dan buka hasil tersimpan. Simpan kesimpulan bertanggal beserta bukti ke proyek riset dan bandingkan revisi tesis investasi. |
 | Catatan eksekusi | Periksa sumber data, model, log, dan rujukan metrik di balik backtest. Buka kembali transaksi dan kurva ekuitas untuk memeriksa angka. |

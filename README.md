@@ -73,7 +73,7 @@
 
 ## 📰 News
 
-- **2026-12-14** 🧩 **Build your own research team in Desk** — Enter a question and choose **Build my team** to let the agent pick specialists and plan their work. You can also start from scratch. Drag roles onto the canvas to run analyses in parallel, add a round of rebuttals or an independent review, then save the workflow for reuse. For daily returns, Desk checks the dates and source prices and calculates spreads before rounding. [Desk preview guide](guides/research.md#desk-workflows)
+- **2026-12-14** 🧩 **Build a research team that can adapt in Desk** — Choose **Build my team** or drag roles onto the canvas. Pick the final author, lock key steps and save the workflow. With collaboration enabled, an analyst who spots a refinancing risk can invite a credit specialist, ask a colleague a follow-up question and make the review wait for both findings. If a run stops, resume it with verified work intact. [Desk preview guide](guides/research.md#desk-workflows)
 - **2026-12-13** 📊 **Paper trading and shadow accounts** — Ask the agent to turn your trade journal into a strategy, replay past trades under its rules and backtest it across markets. Start a paper account to see how the strategy performs going forward, or a shadow account to compare it with your own trades as you update the journal. With automatic settlement enabled, routine daily updates use zero model tokens. The agent diagnoses exceptions. No orders go to a broker.
 
 - **2026-12-12** 🔬 **Desk preview for multi-agent research** — Start a study with `/desk run` and keep chatting while it runs. A lead agent assigns work to specialists, cites the evidence behind the report and flags gaps. The lead and specialists with compute access can backtest buy-and-hold and moving-average crossovers in isolation. They share one token budget, with a portion reserved for the final report. The preview has yet to pass the release checks.
@@ -223,7 +223,7 @@ Vibe-Trading turns finance questions into research reports, runnable backtests a
 | Simulate trading or replay a journal | Track daily fills and NAV in `/paper-trading`. Use `/journal` and `/shadow` in the CLI to review your trades. |
 | Combine accounts or compare allocations | Open `/portfolio` for holdings and proposed allocation changes. [Broker support](#broker-support-at-a-glance) |
 | Explore options and correlations | Open `/options` for multi-leg payoffs and Greeks, or `/correlation` for market regimes. |
-| Coordinate or repeat research | Run a [Swarm team](guides/research.md#swarm-workflows) or schedule a brief in `/scheduled`. |
+| Coordinate or repeat research | Run a [Desk team](guides/research.md#desk-workflows) or schedule a brief in `/scheduled`. |
 | Keep research in a project | Open `/projects` to see the ideas, dated notes and runs a research question has collected across sessions, compare note revisions and export them as JSON or Markdown. A Web or CLI chat joins the project its first save goes to; attach or detach it from the Web chat or with `vibe-trading project attach`. [Research projects](guides/research.md#research-projects) |
 
 For image attachments, `analyze_image` accepts browser handles such as
@@ -316,7 +316,7 @@ Risk X-Ray includes `risk_contributions` in the Agent tool response and saved JS
 
 | Feature | What you can do |
 |---|---|
-| Swarm | Run a bull–bear investment committee or a quant research desk and inspect the workers’ reports. |
+| Desk | Run a bull–bear investment committee or a quant research desk and inspect the workers’ reports. |
 | Scheduled briefs | Start from a premarket brief, an earnings tracker or a portfolio checkup. Choose a schedule and send the report to a configured channel such as Slack, Telegram or email. |
 | Research history | Search older sessions and reopen a saved run. Copy prompts or answers to the clipboard, save a dated conclusion with its evidence to a research project, and compare revisions when the investment case changes. |
 | Run records | Inspect the data source, model, execution record and metric references behind a backtest. Reopen the saved trades and equity curve to check a reported figure. |
