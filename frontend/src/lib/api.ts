@@ -2808,6 +2808,7 @@ export interface ToolTrailItem {
 
 export interface PaperPosition { symbol: string; qty: number; avg_cost: number | string }
 export interface PaperSummary {
+  interval?: "1D" | "5m";
   shadow?:number;
   id: string; label: string; base_currency: string; mode: "manual" | "strategy";
   cursor_utc: string; hidden: number; legacy_market: string | null;
@@ -2831,7 +2832,7 @@ export interface PaperAccount extends PaperSummary {
   cash: Record<string, string>; positions: PaperPosition[]; nav: PaperPoint[];
   report: { total_return: number | null; max_drawdown: number | null };
   orders: {id: string; symbol: string; side: string; qty: number; status: string; reason_code?: string}[];
-  fills: {id: string; session_date: string; symbol: string; side: string; qty: number; price: string; fee: string}[];
+  fills: {id: string; fill_instant?: string; session_date: string; symbol: string; side: string; qty: number; price: string; fee: string}[];
   events: {id: number; instant: string; code: string; detail: Record<string,unknown>}[];
   versions: {binding_id: string; sha256: string; stored_at_utc: string}[];
 }

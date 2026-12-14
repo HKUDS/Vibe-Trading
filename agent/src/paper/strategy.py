@@ -64,14 +64,12 @@ class Strategy:
 
 
 def _validate_source(source, method="generate"):
-    from backtest.runner import _validate_signal_engine_source
     from backtest.signal_timing import validate_signal_timing
+    from .matching.strategy_exec import _SourceView, _validate_source as validate_strategy
 
-    with TemporaryDirectory() as directory:
-        path = Path(directory) / "signal_engine.py"
-        path.write_text(source, encoding="utf-8")
-        _validate_signal_engine_source(path)
-        validate_signal_timing(path)
+    path = Path("signal_engine.py")
+    validate_strategy(path, source)
+    validate_signal_timing(_SourceView(path, source))
     tree = ast.parse(source)
     classes = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "SignalEngine"]
     if len(classes) != 1 or not any(
@@ -161,7 +159,7 @@ def load_run(run_dir: str | Path) -> Strategy:
 
     candidate = Path(run_dir).expanduser()
     if candidate.suffix == ".py":
-        from src.tools.paper_trade.strategy_exec import _resolve_strategy_source, _declared_universe
+        from src.paper.matching.strategy_exec import _resolve_strategy_source, _declared_universe
         from .migration import _symbol
 
         _, source = _resolve_strategy_source(str(candidate))
@@ -217,7 +215,7 @@ def load_run(run_dir: str | Path) -> Strategy:
     return Strategy(source, encode(config))
 
 
-def compute_weights(
+def evaluate_strategy(
     strategy: Strategy, bars: dict, day: date, timeout: float, *, state=None
 ) -> tuple[dict | list, str]:
     """Compute a target from previous sessions, keeping strategy code in a child.
@@ -230,7 +228,7 @@ def compute_weights(
         timeout: Subprocess timeout in seconds.
 
     Returns:
-        Normalized long-only weights by execution symbol and isolation status.
+        Normalized long-only weights or account orders, and isolation status.
 
     Raises:
         ValueError: Missing history, malformed protocol or invalid weights.
@@ -250,20 +248,19 @@ def compute_weights(
     with TemporaryDirectory(prefix="paper-signal-") as directory:
         path = Path(directory)
         (path / "signal_engine.py").write_text(strategy.source, encoding="utf-8")
-        payload = [strategy.config.get("signal_parameters", {}), inputs]
+        payload = {"parameters": strategy.config.get("signal_parameters", {}), "bars": inputs, "day": day.isoformat()}
         if "order_symbols" in strategy.config:
-            payload.append({"day": day.isoformat(), "state": state or {"cash": 0, "positions": []}})
+            payload["state"] = state or {"cash": 0, "positions": []}
         (path / "inputs.json").write_text(encode(payload), encoding="utf-8")
         raw, level = run_strategy(path, sys.executable, Path(__file__).with_name("_signal.py"), timeout)
     values = json.loads(raw)
     if "order_symbols" in strategy.config:
-        from src.tools.paper_trade.strategy_exec import _convert_order
+        from .matching.strategy_api import parse_orders
 
         if not isinstance(values, list):
             raise ValueError("expected_strategy_orders")
         orders = []
-        for i, item in enumerate(values):
-            order = _convert_order(item, str(day), i)
+        for order in parse_orders(values, str(day)):
             if order["limit"] is not None and (not math.isfinite(order["limit"]) or order["limit"] <= 0):
                 raise ValueError("invalid_strategy_limit")
             if (

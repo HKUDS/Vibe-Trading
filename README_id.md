@@ -76,10 +76,11 @@
   - **[Otomatisasi](guides/cli-and-api.md#scheduled-research)** — Selama layanan aktif, akun simulasi dan akun bayangan baru diperbarui otomatis setiap hari. Tesis investasi baru ditinjau setelah 1, 3, dan 6 bulan. Setiap tugas menampilkan status server, hasil terakhir, dan jadwal berikutnya. Jadwal riset yang diimpor dijeda. Riset otomatis dan ringkasan dapat dikenai biaya penggunaan model.
 
 - **2026-12-14** 🧩 **Susun tim dan minta pemeriksaan independen di Desk** — Pilih «Susun tim» atau seret peran ke kanvas, kunci langkah, lalu simpan alur kerja. Saat riset berlangsung, analis bisa mengundang pakar untuk menghitung ulang secara independen dengan satu panggilan model. Desk memeriksa skenario dasar dan skenario stres dengan ambang yang sama. Ketua komite dapat berfokus pada keputusan dan laporan akhir. Jika terhenti, lanjutkan dari hasil yang sudah diverifikasi. [Panduan pratinjau Desk](guides/research.md#desk-workflows)
-- **2026-12-13** 📊 **Simulasi perdagangan dan akun bayangan** — Minta agen menyusun strategi dari jurnal transaksi, meninjau transaksi lama dengan aturan tersebut, lalu menguji strategi di berbagai pasar. Pantau kinerjanya ke depan lewat akun simulasi atau bandingkan dengan transaksi nyata melalui akun bayangan setiap kali jurnal diperbarui. Jika penyelesaian otomatis diaktifkan, proses rutin harian tidak memakai token model. Agen hanya mendiagnosis masalah. Tidak ada pesanan yang dikirim ke broker.
 
 <details>
 <summary>Berita sebelumnya</summary>
+
+- **2026-12-13** 📊 **Simulasi perdagangan dan akun bayangan** — Minta agen menyusun strategi dari jurnal transaksi, meninjau transaksi lama dengan aturan tersebut, lalu menguji strategi di berbagai pasar. Pantau kinerjanya ke depan lewat akun simulasi atau bandingkan dengan transaksi nyata melalui akun bayangan setiap kali jurnal diperbarui. Jika penyelesaian otomatis diaktifkan, proses rutin harian tidak memakai token model. Agen hanya mendiagnosis masalah. Tidak ada pesanan yang dikirim ke broker.
 
 - **2026-12-12** 🔬 **Pratinjau Desk untuk riset multiagen** — Mulai riset dengan `/desk run` dan lanjutkan obrolan selama riset berlangsung. Agen utama membagi tugas kepada para spesialis, mencantumkan sumber dalam laporan, dan menandai hal yang belum terverifikasi. Agen utama dan spesialis dengan akses komputasi dapat menguji strategi beli dan tahan serta persilangan rata-rata bergerak di lingkungan terisolasi. Semua agen berbagi satu anggaran token dengan sebagian disisihkan untuk laporan akhir. Versi pratinjau ini belum lulus pengujian prarilis.
 

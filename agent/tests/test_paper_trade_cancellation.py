@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from src.tools.paper_trade.schema import parse_request
+from src.paper.matching.schema import parse_request
 from src.tools.paper_trade.tool import run_paper_trade_step
 from tests.test_paper_trade_5m_partial_fills import (
     _DAY,

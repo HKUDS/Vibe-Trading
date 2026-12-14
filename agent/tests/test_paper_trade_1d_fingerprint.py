@@ -15,7 +15,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 import pandas as pd
 
-from src.tools.paper_trade.data import fetch_market_data
+from src.paper.matching.data import fetch_market_data
 from src.tools.paper_trade.tool import run_paper_trade_step
 
 _DAY_A = "2026-10-19"

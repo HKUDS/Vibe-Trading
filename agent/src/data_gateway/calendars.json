@@ -59,7 +59,7 @@
     },
     "tushare": {
       "timezone": "Asia/Shanghai", "timestamp_basis": "bar_end",
-      "evidence": "observed in repo probe 2026-10-21 (src/tools/paper_trade/data_5m.py T1): 600519.SH 5m labels 09:30 (opening auction print), 09:35..11:30, 13:05..15:00 Beijing wall time, each the bar end"
+      "evidence": "observed in repo probe 2026-10-21 (src/paper/matching/data_5m.py T1): 600519.SH 5m labels 09:30 (opening auction print), 09:35..11:30, 13:05..15:00 Beijing wall time, each the bar end"
     },
     "futu": {
       "timezone": "exchange", "timestamp_basis": "bar_end",

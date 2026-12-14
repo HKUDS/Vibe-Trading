@@ -18,9 +18,9 @@ from pathlib import Path
 
 import pytest
 
-from src.tools.paper_trade import rules, schema as schema_module, state_hash, wire
-from src.tools.paper_trade.engine import MatchOutcome
-from src.tools.paper_trade.schema import (
+from src.paper.matching import rules, schema as schema_module, state_hash, wire
+from src.paper.matching.engine import MatchOutcome
+from src.paper.matching.schema import (
     CANCELED_REASON_CODE,
     DEFAULT_FILL_MODEL,
     DEFAULT_INTERVAL,
@@ -51,7 +51,7 @@ from src.tools.paper_trade.schema import (
 )
 from src.tools.paper_trade.tool import PaperTradeStepTool, run_paper_trade_step
 
-_CONTRACT_DIR = Path(__file__).resolve().parents[1] / "src" / "tools" / "paper_trade"
+_CONTRACT_DIR = Path(__file__).resolve().parents[1] / "src" / "paper" / "matching"
 _PUBLISHED_CONTRACT_DIR = Path(__file__).resolve().parents[2] / "schema" / "tool_contracts"
 _V12_KEYS = {"engine_fingerprint", "canceled_orders", "events"}
 _V11_KEYS = {
@@ -501,7 +501,7 @@ def test_packaged_contracts_mirror_the_published_copies() -> None:
 
 
 def test_loader_resolves_contracts_from_inside_the_package() -> None:
-    # The wheel/sdist ships ``tools/paper_trade/*.json`` as package-data; a
+    # The wheel/sdist ships ``paper/matching/*.json`` as package-data; a
     # loader that reached the repository root would work in CI and break in an
     # installed copy.
     package_dir = Path(schema_module.__file__).resolve().parent

@@ -13,7 +13,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from src.tools.paper_trade.calendar import is_trading_day, trading_days_in_range
+from src.paper.matching.calendar import is_trading_day, trading_days_in_range
 
 _COLUMNS = ["exchange", "cal_date", "is_open", "pretrade_date"]
 

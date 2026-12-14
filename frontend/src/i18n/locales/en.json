@@ -3359,6 +3359,11 @@
     "stopToEdit": "Stop the runner before editing these settings."
   },
   "paper": {
+    "snapshot": "Account snapshot",
+    "previewOnly": "Simulate without saving",
+    "matchInterval": "Matching interval",
+    "minuteNote": "Replay one Shanghai or Shenzhen stock after close. Requires Tushare 5-minute data.",
+    "audit": "Check ledger",
     "title": "Paper trading",
     "description": "Ask the agent to set up or update a simulation. View holdings, fills and shadow comparisons here. No broker orders are sent.",
     "askAgent": "Ask Agent",

@@ -193,7 +193,7 @@ SIDES: tuple[str, ...] = ("buy", "sell")
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
-#: Contract jsonschemas ship INSIDE the package (``tools/paper_trade/*.json`` is
+#: Contract jsonschemas ship INSIDE the package (``paper/matching/*.json`` is
 #: declared package-data) so an installed wheel or sdist resolves them without
 #: the repository root.  ``schema/tool_contracts/`` keeps the published mirror;
 #: a test pins the two copies byte-identical.

@@ -32,9 +32,9 @@ import pandas as pd
 import pytest
 
 from src.config.paths import get_runtime_root
-from src.tools.paper_trade import engine, state_hash
+from src.paper.matching import engine, state_hash
 from src.tools.paper_trade import tool as tool_module
-from src.tools.paper_trade.schema import (
+from src.paper.matching.schema import (
     MARKETS,
     load_contract_schema,
     parse_request,
@@ -302,10 +302,10 @@ def test_strategy_path_routes_to_run_strategy_path(monkeypatch: pytest.MonkeyPat
         universe_calls.append(path)
         return ()
 
-    fake_module = types.ModuleType("src.tools.paper_trade.strategy_exec")
+    fake_module = types.ModuleType("src.paper.matching.strategy_exec")
     fake_module.run_strategy_path = _fake_run_strategy_path
     fake_module.strategy_universe = _fake_strategy_universe
-    monkeypatch.setitem(sys.modules, "src.tools.paper_trade.strategy_exec", fake_module)
+    monkeypatch.setitem(sys.modules, "src.paper.matching.strategy_exec", fake_module)
 
     payload = _payload(market="hk", orders=None, strategy_path="agent/strategies/x.py",
                        from_date=_HK_DAY, to_date=_HK_DAY, fee_model=dict(_HK_FEES),
@@ -338,9 +338,9 @@ def test_orders_mode_never_consults_strategy_universe(monkeypatch: pytest.Monkey
     def _boom(path):
         raise AssertionError("orders mode must not consult strategy_universe")
 
-    fake_module = types.ModuleType("src.tools.paper_trade.strategy_exec")
+    fake_module = types.ModuleType("src.paper.matching.strategy_exec")
     fake_module.strategy_universe = _boom
-    monkeypatch.setitem(sys.modules, "src.tools.paper_trade.strategy_exec", fake_module)
+    monkeypatch.setitem(sys.modules, "src.paper.matching.strategy_exec", fake_module)
 
     payload = _payload(market="hk", from_date=_HK_DAY, to_date=_HK_DAY,
                        fee_model=dict(_HK_FEES),
@@ -489,7 +489,7 @@ def test_mcp_wrapper_description_carries_the_frozen_phrase() -> None:
 
 def test_mcp_wrapper_end_to_end_matches_the_core_offline(monkeypatch: pytest.MonkeyPatch) -> None:
     # Drive the real wrapper → real core for hk, stubbing only the network leg.
-    from src.tools.paper_trade import data as data_layer
+    from src.paper.matching import data as data_layer
 
     monkeypatch.setattr(data_layer, "_resolve_network_loader",
                         lambda *_a, **_k: FakeLoader({"00700.HK": _frame([(_HK_DAY, 417.8)])}, "tencent"))

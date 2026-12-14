@@ -3359,6 +3359,11 @@
     "stopToEdit": "Pare o executor antes de alterar as configurações."
   },
   "paper": {
+    "snapshot": "Resumo da conta",
+    "previewOnly": "Simular sem salvar",
+    "matchInterval": "Intervalo de execução",
+    "minuteNote": "Reproduz uma ação de Xangai ou Shenzhen após o fechamento. Requer dados de 5 minutos da Tushare.",
+    "audit": "Conferir lançamentos",
     "title": "Negociação simulada",
     "description": "Peça ao agente para criar ou atualizar a simulação. Consulte posições, execuções e comparações com a conta sombra. Nenhuma ordem é enviada à corretora.",
     "askAgent": "Pedir ao agente",

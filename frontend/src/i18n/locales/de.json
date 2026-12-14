@@ -3359,6 +3359,11 @@
     "stopToEdit": "Vor Änderungen den Runner stoppen."
   },
   "paper": {
+    "snapshot": "Kontostand importieren",
+    "previewOnly": "Ohne Speichern simulieren",
+    "matchInterval": "Ausführungsintervall",
+    "minuteNote": "Nach Börsenschluss wird eine Aktie aus Shanghai oder Shenzhen simuliert. Erfordert 5-Minuten-Daten von Tushare.",
+    "audit": "Konto abgleichen",
     "title": "Simulierter Handel",
     "description": "Der Agent richtet die Simulation ein und aktualisiert sie auf Anfrage. Hier sehen Sie Positionen, Ausführungen und Schattenvergleiche. Keine Brokeraufträge.",
     "askAgent": "Agent fragen",

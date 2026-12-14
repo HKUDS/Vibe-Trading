@@ -1,3 +1,4 @@
+import { PaperSnapshot } from "./PaperSnapshot";
 import { AutomationPanel } from "./AutomationPanel";
 import { PersonalStrategy, Curve } from "./PersonalStrategy";
 import { useEffect, useState } from "react";
@@ -145,6 +146,7 @@ export function PaperTrading() {
         <PersonalStrategy />
       ) : (
         <>
+          <PaperSnapshot onCreated={(id) => { select(id); setRefresh((n) => n + 1); }} />
           {accounts.filter((a) => a.shadow).length >= 2 && (
             <CombinedShadows accounts={accounts.filter((a) => a.shadow)} />
           )}
@@ -163,7 +165,7 @@ export function PaperTrading() {
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.shadow ? t("paper.shadow") + " · " : ""}
-                    {a.label} · {a.base_currency}
+                    {a.label} · {a.base_currency}{a.interval === "5m" ? " · 5m" : ""}
                   </option>
                 ))}
               </select>
@@ -326,7 +328,7 @@ export function PaperTrading() {
                   <tbody>
                     {account.fills.map((f) => (
                       <tr key={f.id}>
-                        <td>{f.session_date}</td>
+                        <td>{account.interval === "5m" && f.fill_instant ? new Date(f.fill_instant).toLocaleString() : f.session_date}</td>
                         <td>{f.symbol}</td>
                         <td>
                           {t(f.side === "buy" ? "paper.buy" : "paper.sell")}
@@ -415,7 +417,7 @@ function CombinedShadows({ accounts }: { accounts: PaperSummary[] }) {
                 )
               }
             />{" "}
-            {a.label} · {a.base_currency}
+            {a.label} · {a.base_currency}{a.interval === "5m" ? " · 5m" : ""}
           </label>
         ))}
         <select

@@ -72,8 +72,8 @@ echo "Backtest 000001.SZ RSI" | vibe-trading run
 ```bash
 vibe-trading -p "your prompt"
 vibe-trading --skills
-vibe-trading --swarm-presets
-vibe-trading --swarm-run investment_committee '{"target":"TSLA","market":"US"}'
+vibe-trading desk presets
+vibe-trading desk run investment_committee '{"target":"TSLA","market":"US"}'
 vibe-trading --list
 vibe-trading --show <run_id>
 vibe-trading --code <run_id>
@@ -84,10 +84,12 @@ vibe-trading run -p "Re-test the idea on 2025 data" --project <project_id>   # w
 vibe-trading --upload report.pdf
 ```
 
-`--swarm-run` starts a Desk lead from a preset and prints its report when the run ends.
+`desk run` starts a Desk lead and prints the report when the run ends.
+Use `desk inspect PRESET` to see inputs, `desk runs` to list runs, and `desk show RUN_ID` or `desk cancel RUN_ID` to inspect or stop one.
+Existing scripts can keep using `--swarm-presets`, `--swarm-inspect`, `--swarm-run`, `--swarm-list`, `--swarm-show` and `--swarm-cancel`.
 In chat, `/desk run` returns a run ID immediately. Use `vibe-trading desk compose "Compare two ETFs"` to save an editable workflow. MCP clients can use `run_desk` with action `roles`, `compose`, or `run` and `desk_runs` to list, inspect, read, or cancel runs.
 
-Use `/desk retry <id> --resume`, `/swarm retry <id> --resume` or
+Use `vibe-trading desk retry <id> --resume`, `/desk retry <id> --resume`, `/swarm retry <id> --resume` or
 `vibe-trading --swarm-retry <id> --swarm-resume` to keep completed Desk steps.
 Omit the resume flag for a fresh run. Agent and MCP clients can call
 `desk_runs` with `action="retry"` or `action="resume"`. The MCP alias

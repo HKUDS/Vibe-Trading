@@ -3359,6 +3359,11 @@
     "stopToEdit": "Ayarları değiştirmeden önce çalıştırıcıyı durdurun."
   },
   "paper": {
+    "snapshot": "Hesap anlık görüntüsü",
+    "previewOnly": "Kaydetmeden simüle et",
+    "matchInterval": "Eşleştirme aralığı",
+    "minuteNote": "Kapanıştan sonra tek bir Şanghay veya Shenzhen hissesi oynatılır. Tushare 5 dakikalık verileri gereklidir.",
+    "audit": "Defteri kontrol et",
     "title": "Sanal işlem",
     "description": "Simülasyonu oluşturmasını veya güncellemesini ajandan isteyin. Pozisyonları, işlemleri ve gölge hesap karşılaştırmasını burada izleyin. Aracı kuruma emir gönderilmez.",
     "askAgent": "Ajana sor",

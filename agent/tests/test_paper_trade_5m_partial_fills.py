@@ -34,9 +34,9 @@ from decimal import ROUND_HALF_UP, Decimal
 import pandas as pd
 import pytest
 
-from src.tools.paper_trade import engine
-from src.tools.paper_trade.data import fetch_market_data
-from src.tools.paper_trade.schema import CANCELED_REASON_CODE, parse_request
+from src.paper.matching import engine
+from src.paper.matching.data import fetch_market_data
+from src.paper.matching.schema import CANCELED_REASON_CODE, parse_request
 from src.tools.paper_trade.tool import run_paper_trade_step
 
 _DAY = "2026-10-20"

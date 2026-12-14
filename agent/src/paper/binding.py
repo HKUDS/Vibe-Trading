@@ -13,7 +13,7 @@ from .calendar import local_day, next_session, session
 from .fees import decimal, schedule_defaults, snapshot
 from .ledger import Ledger, encode, timestamp
 from .prices import Instrument, Prices, last_completed_day, lookup, normalize
-from .strategy import Strategy, compute_weights, load_run
+from .strategy import Strategy, evaluate_strategy, load_run
 
 
 @dataclass(frozen=True)
@@ -275,7 +275,7 @@ def prepare(
         deadline=deadline,
     )
     history = _history(prices.ledger.connection, data, symbols, day.day)
-    targets, level = compute_weights(strategy, history, day.day, _timeout(deadline))
+    targets, level = evaluate_strategy(strategy, history, day.day, _timeout(deadline))
     if strategy.source == SOURCE:
         targets = _personal(strategy, history, day.day)
     if "order_symbols" in strategy.config:
@@ -354,7 +354,7 @@ def decisions(ledger, account, prices, as_of, timeline, deadline):
                             )
                         ],
                     }
-                targets, level = compute_weights(strategy, history, day, _timeout(deadline), state=state)
+                targets, level = evaluate_strategy(strategy, history, day, _timeout(deadline), state=state)
             with ledger.transaction():
                 if ledger.account(account["id"])["ledger_seq"] != account["ledger_seq"]:
                     return {}

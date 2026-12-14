@@ -31,9 +31,9 @@ from pathlib import Path
 import pandas as pd
 
 from src.config.paths import get_runtime_root
-from src.tools.paper_trade import engine, state_hash, strategy_exec
-from src.tools.paper_trade.data import fetch_market_data
-from src.tools.paper_trade.schema import parse_request
+from src.paper.matching import engine, state_hash, strategy_exec
+from src.paper.matching.data import fetch_market_data
+from src.paper.matching.schema import parse_request
 
 _FIXTURE = Path(__file__).parent / "fixtures" / "paper_trade" / "market" / "synthetic_split_4to1.json"
 _SYM = "SYNTH-4TO1"

@@ -27,16 +27,16 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from src.tools.paper_trade import engine, wire
-from src.tools.paper_trade.data import fetch_market_data
-from src.tools.paper_trade.schema import (
+from src.paper.matching import engine, wire
+from src.paper.matching.data import fetch_market_data
+from src.paper.matching.schema import (
     DateRange,
     ErrorEnvelope,
     load_contract_schema,
     parse_request,
     validate_payload,
 )
-from src.tools.paper_trade.state_hash import effective_fee_model, state_hash
+from src.paper.matching.state_hash import effective_fee_model, state_hash
 
 _GOLDEN_DIR = Path(__file__).parent / "fixtures" / "paper_trade" / "golden"
 _MARKET_DIR = Path(__file__).parent / "fixtures" / "paper_trade" / "market"

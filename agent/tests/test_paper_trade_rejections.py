@@ -15,10 +15,10 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from src.tools.paper_trade import engine
-from src.tools.paper_trade.data import fetch_market_data
-from src.tools.paper_trade.rules import REJECTION_ORDER
-from src.tools.paper_trade.schema import REASON_CODES, AccountState, Order, Position, parse_request
+from src.paper.matching import engine
+from src.paper.matching.data import fetch_market_data
+from src.paper.matching.rules import REJECTION_ORDER
+from src.paper.matching.schema import REASON_CODES, AccountState, Order, Position, parse_request
 
 _DAY = "2026-10-20"
 _PREV = "2026-10-19"

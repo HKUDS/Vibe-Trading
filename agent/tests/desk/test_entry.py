@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 from time import monotonic, sleep
-from types import SimpleNamespace
+from src.tools import build_registry
 from unittest.mock import AsyncMock
 
 import mcp_server
@@ -43,7 +43,7 @@ def offline_startup(isolated, monkeypatch):
 
 @pytest.fixture
 def registry():
-    return SimpleNamespace(policy=ToolPolicy.from_config(get_env_config()))
+    return build_registry(policy=ToolPolicy.from_config(get_env_config()), session_id="desk-agent")
 
 
 def _wait_for_terminal(store, run_id):
@@ -66,8 +66,8 @@ def test_agent_alias_and_canonical_tool_launch_the_same_playbook(monkeypatch, re
 
     monkeypatch.setattr("src.desk.lead.start_desk_run", start)
     args = {"prompt": "Review MSFT.US", "preset_name": EQUITY, "variables": EQUITY_VARIABLES}
-    alias = json.loads(swarm_tool.SwarmTool(policy=registry.policy, session_id="desk-agent").execute(**args))
-    canonical = json.loads(swarm_tool.RunDeskTool(policy=registry.policy, session_id="desk-agent").execute(**args))
+    alias = json.loads(registry.get("run_swarm").execute(**args))
+    canonical = json.loads(registry.get("run_desk").execute(**args))
     assert alias == canonical
     assert alias["status"] == "pending"
     assert alias["run_id"] == "lead-run"

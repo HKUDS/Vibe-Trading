@@ -21,7 +21,7 @@ from src.run_store.store import SwarmStore, _RunStateLockError
 from .contracts import DEFAULT_BUDGET_PROFILE, DeskDefinition
 from .definitions import InvalidDeskDefinition, _compile_document, list_definition_ids, load_definition_document
 from .model_client import _report_language
-from .playbook import Playbook, compile_playbook
+from .playbook import Playbook
 from .runner import _overlay
 
 if TYPE_CHECKING:
@@ -179,7 +179,8 @@ def resolve_desk_definition(preset_id: str) -> str:
 
 def prepare_desk_playbook(
     preset_id: str, user_vars: dict[str, str], *, revision: int | None = None,
-    language: str | None = None,
+    language: str | None = None, prompt: str | None = None,
+    user_authored: bool = True, inferred: dict[str, str] | None = None,
 ) -> tuple[Playbook, DeskDefinition]:
     """Load and compile exactly one revision of a saved Desk definition.
 
@@ -188,6 +189,9 @@ def prepare_desk_playbook(
         user_vars: Values for the definition inputs.
         revision: Optional revision last viewed by the caller.
         language: Report locale.
+        prompt: Original request from a conversational entry point.
+        user_authored: Whether the prompt can supply instrument identity.
+        inferred: Extracted inputs, filtered against the exact revision being compiled.
 
     Returns:
         The compiled playbook and its validated definition.
@@ -197,6 +201,8 @@ def prepare_desk_playbook(
         DeskRevisionConflict: If the requested revision is stale.
         ValueError: If the reference, definition, variables or locale is invalid.
     """
+    from .playbook import compile_playbook
+
     reference = resolve_desk_definition(preset_id)
     try:
         document = load_definition_document(reference)
@@ -212,8 +218,65 @@ def prepare_desk_playbook(
             raise DeskRevisionConflict(
                 f"Desk definition revision changed from {revision} to {definition.revision}. Refresh the plan and try again."
             )
+    if inferred:
+        declared = {spec.name for spec in definition.variables}
+        user_vars = {**{k: v for k, v in inferred.items() if k in declared}, **user_vars}
     _validate_launch_variables(definition, user_vars)
-    return compile_playbook(document, user_vars, _report_language(language), user_request=""), definition
+    playbook = compile_playbook(
+        document, user_vars, _report_language(language), user_request=(prompt or "") if user_authored else None,
+    )
+    if prompt:
+        from src.tools.redaction import redact_text
+
+        request = redact_text(prompt.strip())
+        if request and request not in playbook.goal:
+            playbook = replace(playbook, goal=f"{playbook.goal}\n\n{request}")
+    return playbook, definition
+
+
+def launch_desk(
+    preset_id: str, user_vars: dict[str, str], *, revision: int | None = None,
+    as_of: str | None = None, language: str | None = None, session_id: str | None = None,
+    prompt: str | None = None, user_authored: bool = True, inferred: dict[str, str] | None = None,
+    identity_snapshot: dict | None = None,
+) -> tuple[str, Playbook]:
+    """Compile and launch a Desk run for CLI, API, MCP and agent callers.
+
+    Args:
+        preset_id: Saved or built-in definition.
+        user_vars: Explicit definition inputs.
+        revision: Optional expected revision.
+        as_of: Historical cutoff, refused without trusted replay.
+        language: Report locale.
+        session_id: Hosting session from the caller.
+        prompt: Original conversational input, absent on direct launches.
+        user_authored: Whether the host trusts the prompt for instrument identity.
+        inferred: Candidate inputs extracted from the prompt.
+        identity_snapshot: Turn ledger supplied by the host, never by tool arguments.
+
+    Returns:
+        Run ID and the exact compiled playbook used to launch it.
+
+    Raises:
+        ValueError: Invalid definition, configuration, inputs or cutoff.
+        OSError: Run storage or definition access failed.
+    """
+    from .lead import RunBudget, start_desk_run as launch
+
+    playbook, definition = prepare_desk_playbook(
+        preset_id, user_vars, revision=revision, language=language, prompt=prompt,
+        user_authored=user_authored, inferred=inferred,
+    )
+    if as_of is not None or definition.as_of is not None:
+        raise ValueError("Historical Desk runs require a cutoff and matching frozen replay")
+    bindings = {}
+    if prompt is None:
+        _validate_model_configuration()
+    else:
+        bindings["identity_snapshot"] = identity_snapshot
+    profile = DEFAULT_BUDGET_PROFILE
+    budget = RunBudget(replace(profile, run=_overlay(profile.run, definition.budget_override)))
+    return launch(playbook, as_of=None, budget=budget, origin_session=session_id, **bindings), playbook
 
 
 def start_desk_run(
@@ -237,15 +300,10 @@ def start_desk_run(
         ValueError: If the inputs, revision, cutoff or provider cannot be used.
         OSError: If the definition or run storage cannot be accessed.
     """
-    from .lead import RunBudget, start_desk_run as launch
-
-    playbook, definition = prepare_desk_playbook(preset_id, user_vars, revision=revision, language=language)
-    if as_of is not None or definition.as_of is not None:
-        raise ValueError("Historical Desk runs require a cutoff and matching frozen replay")
-    _validate_model_configuration()
-    profile = DEFAULT_BUDGET_PROFILE
-    budget = RunBudget(replace(profile, run=_overlay(profile.run, definition.budget_override)))
-    return launch(playbook, as_of=None, budget=budget, origin_session=session_id)
+    run_id, _ = launch_desk(
+        preset_id, user_vars, revision=revision, as_of=as_of, language=language, session_id=session_id,
+    )
+    return run_id
 
 
 def cancel_desk_run_in_store(store: SwarmStore, run_id: str) -> bool:

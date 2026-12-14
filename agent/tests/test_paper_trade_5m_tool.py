@@ -28,8 +28,8 @@ from typing import Any, Iterable, Mapping, Sequence
 
 import pytest
 
-from src.tools.paper_trade import tool as tool_module
-from src.tools.paper_trade.schema import CANCELED_REASON_CODE
+from src.paper.matching import simulation as tool_module
+from src.paper.matching.schema import CANCELED_REASON_CODE
 from src.tools.paper_trade.tool import PaperTradeDocument, run_paper_trade_step
 from tests.paper_trade_5m_fixtures import (
     DispersedFirstBarLoader,

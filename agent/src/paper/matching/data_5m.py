@@ -94,7 +94,7 @@ ENGINE RULE — the day-level session bar (D1, binding for T3/T4)
 
 Reproduce (repository root, once the daily ``stk_mins`` quota has reset):
 
-    PYTHONPATH=agent conda run -n legonanobot python -m src.tools.paper_trade.data_5m
+    PYTHONPATH=agent conda run -n legonanobot python -m src.paper.matching.data_5m
 
 It prints the per-day label lists, the lunch boundary, the auction row, and
 the 48 continuous rows of the first probed day as CSV. Pass

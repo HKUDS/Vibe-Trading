@@ -1,4 +1,4 @@
-"""pt-v1.1 ``strategy_path`` execution for ``paper_trade_step`` (Step 7 / T7).
+"""pt-v1.1 ``strategy_path`` execution for paper simulation (Step 7 / T7).
 
 Deterministic strategy replay (REQUIREMENTS R2 / AM-8): the strategy file is
 resolved once, AST-validated by the EXISTING backtest sandbox
@@ -71,17 +71,18 @@ import logging
 import math
 import sys
 import types
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Collection, Mapping
 
 import pandas as pd
 
-from . import calendar, data, schema, wire
+from . import calendar, data
 from .engine import (
     EngineError, MatchOutcome, build_day_plan, error_outcome, readiness_error, run_day_loop)
 from .limits_cn_a import CnALimitsClient
 from .schema import AccountState, Order, PaperTradeStepRequest
+from .strategy_api import StrategyContext, StrategyContractError, StrategyExecutor, StrategyOrderError, parse_orders
 from .strategy_process import start_strategy_process
 
 __all__ = [
@@ -101,20 +102,11 @@ _JOIN_TIMEOUT_SECONDS = 10.0
 _MAX_STRATEGY_BYTES = 1_000_000
 _STRATEGIES_DIRNAME = "strategies"
 _STRATEGY_MODULE_NAME = "paper_trade_strategy"
-_OHLCV_COLUMNS = ("open", "high", "low", "close", "volume")
 _UNIVERSE_NAME = "UNIVERSE"
 
 
 class StrategyPathError(ValueError):
     """strategy_path violated the path policy, or the source is not valid Python."""
-
-
-class StrategyContractError(ValueError):
-    """The loaded module does not expose the paper-trade strategy contract."""
-
-
-class StrategyOrderError(ValueError):
-    """generate_signals returned a malformed order list."""
 
 
 class StrategyProcessError(RuntimeError):
@@ -127,53 +119,6 @@ class StrategyOrder(Order):
     # wire.strategy_fill_reason at the fill boundary; plain orders-mode Orders
     # lack the attribute and keep "".
     reason: str = ""
-
-
-@dataclass(frozen=True, eq=False)
-class StrategyContext:
-    """Read-only current ledger and prior completed bars for close execution.
-
-    History is copied and excludes the execution day. The child receives no
-    current or future bars, including through the private frame mapping.
-    """
-
-    account_state: AccountState
-    trade_date: str
-    symbols: tuple[str, ...]
-    _frames: Mapping[str, pd.DataFrame] = field(repr=False)
-
-    def history(self, symbol: str) -> pd.DataFrame:
-        frame = self._frames.get(symbol)
-        if frame is None or frame.empty:
-            return _empty_history()
-        return frame.loc[frame.index < pd.Timestamp(self.trade_date)].copy()
-
-    def sma(self, close: pd.Series, period: int) -> float | None:
-        from src.tools.technical_indicator_tool import _compute_sma
-        return _compute_sma(close, period)
-
-    def ema(self, close: pd.Series, period: int) -> float | None:
-        from src.tools.technical_indicator_tool import _compute_ema
-        return _compute_ema(close, period)
-
-    def rsi(self, close: pd.Series, period: int | None = None) -> float | None:
-        from src.tools.technical_indicator_tool import _compute_rsi
-        return _compute_rsi(close) if period is None else _compute_rsi(close, period)
-
-    def macd(self, close: pd.Series) -> dict[str, float | None] | None:
-        from src.tools.technical_indicator_tool import _compute_macd
-        return _compute_macd(close)
-
-    def bollinger(self, close: pd.Series) -> dict[str, float | None] | None:
-        from src.tools.technical_indicator_tool import _compute_bollinger
-        return _compute_bollinger(close)
-
-
-def _empty_history() -> pd.DataFrame:
-    # Fresh frame per call (never a shared mutable constant), canonical shape
-    # mirroring data._empty_frame.
-    columns = {column: pd.Series(dtype="float64") for column in _OHLCV_COLUMNS}
-    return pd.DataFrame(columns, index=pd.DatetimeIndex([], name="trade_date"))
 
 
 class _SourceView:
@@ -317,41 +262,6 @@ def _load_validated_source(source: str, filename: str) -> types.ModuleType:
     return module
 
 
-def _discover_entry(module: types.ModuleType):
-    engine_cls = getattr(module, "SignalEngine", None)
-    if not isinstance(engine_cls, type):
-        raise StrategyContractError(
-            "strategy module must define a SignalEngine class "
-            "(contract: generate_signals(self, ctx, trade_date))")
-    generate = getattr(engine_cls, "generate_signals", None)
-    if not callable(generate):
-        raise StrategyContractError(
-            "SignalEngine must define a callable generate_signals(self, ctx, trade_date)")
-    return engine_cls().generate_signals
-
-
-def _convert_order(item: Any, day: str, index: int) -> dict[str, Any]:
-    if not isinstance(item, dict):
-        raise StrategyOrderError(
-            f"orders[{index}] on {day} must be an object, got {type(item).__name__}")
-    try:
-        # Same boundary parser as the tool input (schema.parse_request) — one
-        # order-shape enforcement, not a second weaker one.
-        order = schema._parse_order(item, f"strategy orders[{index}] ({day})")
-    except schema.PaperTradeSchemaError as exc:
-        raise StrategyOrderError(str(exc)) from exc
-    reason = item.get("reason")
-    if reason is not None and not isinstance(reason, str):
-        raise StrategyOrderError(
-            f"orders[{index}].reason on {day} must be a string or null, "
-            f"got {type(reason).__name__}")
-    # Truncate in the child (bounded pipe payloads) AND at the engine's fill
-    # boundary (single Fill.reason enforcement); strategy_fill_reason is
-    # idempotent, so the double pass is safe.
-    return {"symbol": order.symbol, "side": order.side, "qty": order.qty,
-            "limit": order.limit, "reason": wire.strategy_fill_reason(reason)}
-
-
 def _child_main(conn: Any, payload: dict[str, Any]) -> None:
     # Runs in the spawned child: the strategy's top-level code and every
     # generate_signals call execute HERE, never in the MCP server process
@@ -362,7 +272,7 @@ def _child_main(conn: Any, payload: dict[str, Any]) -> None:
     days = payload["days"]
     try:
         module = _load_validated_source(payload["source"], payload["filename"])
-        generate = _discover_entry(module)
+        executor = StrategyExecutor(getattr(module, "SignalEngine", None), orders=True)
     except Exception as exc:
         conn.send(("error", days[0], type(exc).__name__))
         return
@@ -370,14 +280,7 @@ def _child_main(conn: Any, payload: dict[str, Any]) -> None:
     for day in days:
         try:
             state, frames = conn.recv()
-            ctx = StrategyContext(account_state=state, trade_date=day,
-                                  symbols=payload["symbols"], _frames=frames)
-            raw = generate(ctx, day)
-            if not isinstance(raw, (list, tuple)):
-                raise StrategyOrderError(
-                    f"generate_signals must return a list of order objects on {day}, "
-                    f"got {type(raw).__name__}")
-            orders = [_convert_order(item, day, index) for index, item in enumerate(raw)]
+            orders = executor.execute(day, frames, account=state, symbols=payload["symbols"])
         except Exception as exc:
             conn.send(("error", day, type(exc).__name__))
             return
@@ -420,7 +323,6 @@ class _UniverseViolation(RuntimeError):
 
 
 def _execute_days(
-    request: PaperTradeStepRequest,
     market_data: data.MarketDataResult,
     days: tuple[str, ...],
     path: Path,
@@ -467,7 +369,7 @@ def _execute_days(
                 raise _StrategyDayFailure(msg[1], msg[2])
             if msg[0] != "day" or msg[1] != day:
                 raise _StrategyDayFailure(day, StrategyProcessError.__name__)
-            orders = tuple(StrategyOrder(**item) for item in msg[2])
+            orders = tuple(StrategyOrder(**item) for item in parse_orders(msg[2], day))
             if allowed_five is not None:
                 outside = sorted({order.symbol for order in orders} - allowed_five)
                 if outside:
@@ -563,7 +465,7 @@ def run_strategy_path(
         ctx_symbols = tuple(sorted(set(market_data.symbols) | set(_declared_universe(source))))
         try:
             return _execute_days(
-                request, market_data, days, path, source, day_timeout, ctx_symbols, run_loop,
+                market_data, days, path, source, day_timeout, ctx_symbols, run_loop,
                 allowed_five=allowed_five)
         except _UniverseViolation as violation:
             message = (

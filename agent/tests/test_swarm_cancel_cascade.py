@@ -17,7 +17,9 @@ from src.swarm.models import (
     SwarmRun,
     SwarmTask,
 )
-from src.tools.swarm_tool import SwarmTool
+from src.tools import build_registry
+from src.product.tool_policy import ToolPolicy
+from src.config.accessor import get_env_config
 
 
 def _indexed_run_ids(rt, session_id: str) -> list[str]:
@@ -73,7 +75,8 @@ def test_desk_launch_does_not_bind_the_conversation_cancel_flag(monkeypatch):
     monkeypatch.setattr("src.desk.lead.start_desk_run", start)
     stop = threading.Event()
     stop.set()
-    payload = json.loads(SwarmTool(session_id="sess-1", cancel_event=stop).execute(
+    registry = build_registry(policy=ToolPolicy.from_config(get_env_config()), session_id="sess-1", cancel_event=stop)
+    payload = json.loads(registry.get("run_swarm").execute(
         prompt="Review NVDA.US with the investment committee",
         variables={"target": "NVDA.US", "market": "US"},
     ))

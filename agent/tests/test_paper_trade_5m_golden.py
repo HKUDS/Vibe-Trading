@@ -33,7 +33,7 @@ from typing import Any
 
 import pandas as pd
 
-from src.tools.paper_trade.schema import (
+from src.paper.matching.schema import (
     CANCELED_REASON_CODE,
     REASON_CODES,
     load_contract_schema,

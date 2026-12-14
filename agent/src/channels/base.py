@@ -200,7 +200,6 @@ class BaseChannel(ABC):
         self,
         chat_id: str,
         edits: list[dict[str, Any]],
-        metadata: dict[str, Any] | None = None,
     ) -> None:
         """Deliver structured live file-edit events.
 

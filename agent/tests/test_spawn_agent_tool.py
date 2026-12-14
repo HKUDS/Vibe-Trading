@@ -37,7 +37,8 @@ from src.tools.spawn_agent_tool import (
     child_registry,
     is_trading_state_tool,
 )
-from src.tools.swarm_tool import SwarmTool
+from src.tools.swarm_tool import RunDeskTool, SwarmTool
+from src.tools.desk_runs_tool import DeskRunsTool
 
 USAGE = {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
 
@@ -236,7 +237,9 @@ def test_child_progress_carries_tool_names_and_statuses_only(run_root: Path) -> 
 def test_a_child_cannot_spawn_or_run_a_swarm(run_root: Path) -> None:
     child_llm = ScriptedLLM([call("spawn_agent", task="nested"), answer("Could not nest.")])
     registry = parent_registry(child_llm)
-    registry.register(SwarmTool(policy=ToolPolicy.from_config(get_env_config())))
+    registry.register(SwarmTool())
+    registry.register(RunDeskTool())
+    registry.register(DeskRunsTool())
     spawned: list[str] = []
     original = SpawnAgentTool.execute
 
@@ -252,7 +255,7 @@ def test_a_child_cannot_spawn_or_run_a_swarm(run_root: Path) -> None:
     assert payload["status"] == "ok"
     assert spawned == ["Try to delegate further."]
     offered = child_llm.requests[0]["tools"]
-    assert "spawn_agent" not in offered and "run_swarm" not in offered
+    assert not {"spawn_agent", "run_swarm", "run_desk", "desk_runs"}.intersection(offered)
     nested = json.loads(child_llm.requests[1]["messages"][-1]["content"])
     assert nested["status"] == "error" and "not found" in nested["error"]
 

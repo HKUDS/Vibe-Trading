@@ -80,7 +80,7 @@ def start_strategy_process(payload: dict[str, Any]):
     # -B keeps research execution from writing bytecode into a caller's cwd.
     bootstrap = (
         f"import sys; sys.path[:] = {sys.path!r}; "
-        "from src.tools.paper_trade.strategy_process import worker_main; worker_main()"
+        "from src.paper.matching.strategy_process import worker_main; worker_main()"
     )
     process = subprocess.Popen(
         [sys.executable, "-B", "-u", "-c", bootstrap],

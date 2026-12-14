@@ -10,7 +10,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from src.tools.paper_trade.limits_cn_a import (
+from src.paper.matching.limits_cn_a import (
     PROV_LIMITS_HEURISTIC,
     PROV_LIMITS_TABLE,
     PROV_LIMITS_UNAVAILABLE,

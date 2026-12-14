@@ -40,9 +40,9 @@ import pandas as pd
 import pytest
 
 from src.config.paths import get_runtime_root
-from src.tools.paper_trade import engine, strategy_exec
-from src.tools.paper_trade.data import fetch_market_data
-from src.tools.paper_trade.schema import parse_request
+from src.paper.matching import engine, strategy_exec
+from src.paper.matching.data import fetch_market_data
+from src.paper.matching.schema import parse_request
 
 _FIXTURES = Path(__file__).parent / "fixtures" / "paper_trade"
 _SPLIT_FIXTURE = _FIXTURES / "market" / "synthetic_split_4to1.json"

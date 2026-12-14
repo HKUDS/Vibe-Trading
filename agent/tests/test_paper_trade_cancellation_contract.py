@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from src.tools.paper_trade import schema, wire
+from src.paper.matching import schema, wire
 from tests.test_paper_trade_cancellation import _cancel, _payload, _run
 
 _ROOT = Path(__file__).resolve().parents[2]
-_PACKAGED = _ROOT / "agent/src/tools/paper_trade/paper_trade_step-v1.4.json"
+_PACKAGED = _ROOT / "agent/src/paper/matching/paper_trade_step-v1.4.json"
 _MIRROR = _ROOT / "schema/tool_contracts/paper_trade_step-v1.4.json"
 
 

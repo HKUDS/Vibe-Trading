@@ -114,7 +114,7 @@ def test_same_time_receipts_follow_schedule_order_not_order_submission_order():
 
 
 def test_strategy_orders_keep_their_existing_positional_reason_argument():
-    from src.tools.paper_trade.strategy_exec import StrategyOrder
+    from src.paper.matching.strategy_exec import StrategyOrder
 
     order = StrategyOrder(_SYM, "buy", 100.0, 10.0, "legacy strategy reason")
     assert order.reason == "legacy strategy reason"

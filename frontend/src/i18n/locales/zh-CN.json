@@ -3359,6 +3359,11 @@
     "stopToEdit": "请先停止 runner，再修改设置。"
   },
   "paper": {
+    "snapshot": "账户快照",
+    "previewOnly": "单次试算（不保存）",
+    "matchInterval": "撮合周期",
+    "minuteNote": "收盘后按 5 分钟行情回放，限一只沪深股票，需 Tushare 分钟数据权限。",
+    "audit": "核对账本",
     "title": "模拟交易",
     "description": "让 Agent 建立或更新模拟账户。在这里查看持仓、成交和影子对照。不会向券商下单。",
     "askAgent": "交给 Agent",

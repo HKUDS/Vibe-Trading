@@ -3359,6 +3359,11 @@
     "stopToEdit": "Hentikan runner sebelum mengubah pengaturan."
   },
   "paper": {
+    "snapshot": "Snapshot akun",
+    "previewOnly": "Simulasi tanpa menyimpan",
+    "matchInterval": "Interval eksekusi",
+    "minuteNote": "Putar ulang satu saham Shanghai atau Shenzhen setelah pasar tutup. Memerlukan data 5 menit Tushare.",
+    "audit": "Periksa buku besar",
     "title": "Trading simulasi",
     "description": "Minta agen membuat atau memperbarui simulasi. Lihat posisi, transaksi dan perbandingan akun bayangan di sini. Tidak ada pesanan yang dikirim ke broker.",
     "askAgent": "Tanya agen",

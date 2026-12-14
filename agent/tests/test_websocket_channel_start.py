@@ -20,7 +20,8 @@ def test_websocket_channel_starts_on_a_unix_socket():
     from src.channels.bus.queue import MessageBus
 
     # macOS caps unix socket paths at 104 chars, so keep it short
-    import tempfile, uuid as _uuid
+    import tempfile
+    import uuid as _uuid
 
     sock = f"{tempfile.gettempdir()}/vt-{_uuid.uuid4().hex[:8]}.sock"
     channel = WebSocketChannel(
@@ -44,5 +45,53 @@ def test_websocket_channel_starts_on_a_unix_socket():
         assert channel.is_running
         await channel.stop()
         await asyncio.wait_for(task, timeout=5)
+
+    asyncio.run(run())
+
+
+def test_websocket_only_buffers_active_streams_and_preserves_turn_metadata(tmp_path):
+    import json
+
+    from src.channels.bus.queue import MessageBus
+
+    class Client:
+        def __init__(self):
+            self.frames = []
+
+        async def send(self, raw):
+            self.frames.append(json.loads(raw))
+
+    async def run():
+        bus = MessageBus()
+        gateway = build_gateway_services(workspace_path=tmp_path)
+        channel = WebSocketChannel({"allow_from": ["client"]}, bus, gateway=gateway)
+        client, peer = Client(), Client()
+        for path, event in ((tmp_path / "research", "session_updated"), (tmp_path.parent, "error")):
+            await channel._dispatch_envelope(client, "client", {
+                "type": "set_workspace_scope", "chat_id": "one", "workspace_scope": {"root": str(path)},
+            })
+            assert client.frames[-1]["event"] == event
+        assert client.frames[-1]["detail"] == "workspace_scope_rejected"
+        assert gateway.workspaces.resolve({}, "one").root == str((tmp_path / "research").resolve())
+        await channel._dispatch_envelope(client, "client", {
+            "type": "message", "chat_id": "one", "content": "hello", "webui": True, "turn_id": "t1",
+        })
+        message = await asyncio.wait_for(bus.consume_inbound(), timeout=2)
+        assert message.content == "hello"
+        assert message.metadata["turn_id"] == "t1"
+        assert not hasattr(gateway, "transcripts")
+        channel._attach(peer, "one")
+        channel._attach(peer, "two")
+        await channel.send_delta("absent", "ignored")
+        await channel.send_delta("one", "part", {"_stream_id": "a"})
+        await channel.send_delta("two", "other")
+        channel._cleanup_connection(client)
+        await channel.send_delta("one", "!", {"_stream_id": "a", "_stream_end": True})
+        assert peer.frames[-1]["text"] == "part!"
+        await channel.send_delta("one", "interrupted")
+        await channel.send_turn_end("one")
+        assert channel._stream_text_buffers == {("two", ""): ["other"]}
+        channel._cleanup_connection(peer)
+        assert not channel._stream_text_buffers
 
     asyncio.run(run())

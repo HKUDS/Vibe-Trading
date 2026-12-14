@@ -1,4 +1,4 @@
-"""Trading-calendar seam for ``paper_trade_step`` (pt-v1.1 R3 / AM-6, VD-5).
+"""Trading-calendar seam for paper simulation (pt-v1.1 R3 / AM-6, VD-5).
 
 Market strategy matrix (AM-6):
 

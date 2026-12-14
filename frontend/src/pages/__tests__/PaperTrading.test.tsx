@@ -179,3 +179,34 @@ it("opens the account linked by the Agent without writing or selecting the first
   expect(paperApi.get).not.toHaveBeenCalledWith(account.id);
   expect(paperApi.write).not.toHaveBeenCalled();
 });
+
+test("replays a five-minute snapshot without creating an account and audits the exact receipt", async () => {
+  const receipt = { status: "ok", tool: "paper_trade", fills: [] };
+  vi.mocked(paperApi.write).mockResolvedValueOnce(receipt).mockResolvedValueOnce({ status: "ok" });
+  renderPage();
+  await screen.findByText(account.id);
+  fireEvent.click(screen.getByText("paper.snapshot"));
+  fireEvent.change(screen.getByLabelText("paper.matchInterval"), { target: { value: "5m" } });
+  fireEvent.change(screen.getByLabelText("paper.date"), { target: { value: "2026-12-04" } });
+  fireEvent.click(screen.getAllByRole("button", {name:"paper.previewOnly"})[1]);
+  fireEvent.click(await screen.findByRole("button", {name:"paper.audit"}));
+  const state = { cash: 100000, positions: [] };
+  expect(paperApi.write).toHaveBeenNthCalledWith(1, {action:"simulate",simulation:{
+    interval:"5m",market:"cn_a",account_state:state,orders:[],from_date:"2026-12-04",to_date:"2026-12-04",fill_model:"volume_share"
+  }});
+  expect(paperApi.write).toHaveBeenNthCalledWith(2, {action:"reconcile",account_state:state,result:receipt});
+});
+
+test("snapshot creation is explicit and scoped to a new account", async () => {
+  vi.mocked(paperApi.write).mockResolvedValueOnce({id:"fresh"});
+  renderPage();
+  await screen.findByText(account.id);
+  fireEvent.click(screen.getByText("paper.snapshot"));
+  fireEvent.click(screen.getByRole("button",{name:"paper.newAccount"}));
+  fireEvent.change(screen.getByLabelText("paper.label"), {target:{value:"Test"}});
+  expect(paperApi.write).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button",{name:"paper.create"}));
+  await screen.findByText(/paper.saved/);
+  expect(paperApi.write).toHaveBeenCalledWith({action:"create",base_currency:"CNY",label:"Test",
+    interval:"1D",automatic:false,snapshot:{cash:100000,positions:[]},request_id:expect.any(String)});
+});

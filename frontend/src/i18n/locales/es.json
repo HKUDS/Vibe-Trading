@@ -3359,6 +3359,11 @@
     "stopToEdit": "Detenga el ejecutor antes de cambiar estos ajustes."
   },
   "paper": {
+    "snapshot": "Instantánea de cuenta",
+    "previewOnly": "Simular sin guardar",
+    "matchInterval": "Intervalo de ejecución",
+    "minuteNote": "Se reproduce una acción de Shanghái o Shenzhen después del cierre. Requiere datos de 5 minutos de Tushare.",
+    "audit": "Conciliar el libro",
     "title": "Trading simulado",
     "description": "Pide al agente que cree o actualice la simulación. Consulta posiciones, ejecuciones y comparaciones con la cuenta sombra. No se envían órdenes al bróker.",
     "askAgent": "Pedir al agente",

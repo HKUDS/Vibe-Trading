@@ -85,32 +85,21 @@ class WorkspaceService:
             restrict_to_workspace=self.default_restrict_to_workspace,
         )
 
-    def scope_for_new_chat(self, envelope: dict[str, Any], *, controls_available: bool) -> WorkspaceScope:
-        """Build a scope for a new chat envelope."""
-        del controls_available
-        return self._scope_from_envelope(envelope) or self._default_scope()
+    def resolve(self, envelope: dict[str, Any], chat_id: str | None = None) -> WorkspaceScope:
+        """Resolve a requested workspace, falling back to the chat or host default.
 
-    def scope_for_set_request(
-        self,
-        envelope: dict[str, Any],
-        *,
-        chat_id: str,
-        controls_available: bool,
-    ) -> WorkspaceScope:
-        """Build a scope update from a client request."""
-        del controls_available
-        return self._scope_from_envelope(envelope) or self._scopes.get(chat_id) or self._default_scope()
+        Args:
+            envelope: Client message with an optional workspace scope.
+            chat_id: Existing chat, absent for a new conversation.
 
-    def scope_for_message(
-        self,
-        envelope: dict[str, Any],
-        *,
-        chat_id: str,
-        controls_available: bool,
-    ) -> WorkspaceScope:
-        """Return the active scope for a message."""
-        del controls_available
-        return self._scope_from_envelope(envelope) or self._scopes.get(chat_id) or self._default_scope()
+        Returns:
+            Validated scope for the request.
+
+        Raises:
+            WorkspaceScopeError: A requested root escapes the host workspace.
+        """
+        existing = self._scopes.get(chat_id) if chat_id is not None else None
+        return self._scope_from_envelope(envelope) or existing or self._default_scope()
 
     def persist_scope(self, chat_id: str, scope: WorkspaceScope) -> None:
         """Persist an in-memory scope for the current gateway process."""
@@ -133,11 +122,6 @@ class WorkspaceService:
 
 class SimpleHttpRouter:
     """Small HTTP fallback router for WebSocket server requests."""
-
-    def workspace_controls_available(self, connection: Any) -> bool:
-        """Return whether workspace controls may be shown to this connection."""
-        del connection
-        return True
 
     async def dispatch(self, connection: Any, request: Any) -> Any:
         """Return a compact JSON 404 for non-WebSocket HTTP requests."""
@@ -164,62 +148,6 @@ class MediaService:
         if not resolved.exists() or not resolved.is_file():
             return None
         return {"name": resolved.name, "path": str(resolved)}
-
-
-@dataclass
-class TranscriptService:
-    """In-process transcript event bridge for the WebSocket channel."""
-
-    events: list[dict[str, Any]] = field(default_factory=list)
-
-    def client_turn_metadata(self, turn_id: Any) -> dict[str, Any]:
-        """Return metadata derived from a client turn id."""
-        return {"turn_id": turn_id} if isinstance(turn_id, str) and turn_id else {}
-
-    def append_user_message(
-        self,
-        chat_id: str,
-        content: str,
-        *,
-        metadata: dict[str, Any] | None = None,
-        media_paths: list[str] | None = None,
-        cli_apps: list[str] | None = None,
-        mcp_presets: list[str] | None = None,
-    ) -> None:
-        """Record a user-message transcript event for the current process."""
-        self.events.append(
-            {
-                "phase": "user",
-                "chat_id": chat_id,
-                "content": content,
-                "metadata": metadata or {},
-                "media_paths": media_paths or [],
-                "cli_apps": cli_apps or [],
-                "mcp_presets": mcp_presets or [],
-            }
-        )
-
-    def prepare_and_append(
-        self,
-        chat_id: str,
-        payload: dict[str, Any],
-        *,
-        metadata: dict[str, Any] | None = None,
-        phase: str = "",
-        include_source: bool = False,
-        transcript_overrides: dict[str, Any] | None = None,
-    ) -> None:
-        """Record a generated transcript event for the current process."""
-        self.events.append(
-            {
-                "phase": phase,
-                "chat_id": chat_id,
-                "payload": payload,
-                "metadata": metadata or {},
-                "include_source": include_source,
-                "transcript_overrides": transcript_overrides or {},
-            }
-        )
 
 
 class GatewaySessionManagerAdapter:
@@ -253,40 +181,26 @@ class GatewayServices:
     """Service bundle required by :class:`src.channels.websocket.WebSocketChannel`."""
 
     session_manager: Any = None
-    runtime_model_name: Any = None
-    static_dist_path: Any = None
-    workspace_path: Path | None = None
-    default_restrict_to_workspace: bool = True
-    disabled_skills: set[str] = field(default_factory=set)
-    logger: Any = None
-    runtime_surface: str = "browser"
-    runtime_capabilities: dict[str, Any] = field(default_factory=dict)
     http: SimpleHttpRouter = field(default_factory=SimpleHttpRouter)
     tokens: WebSocketTokenIssuer = field(default_factory=WebSocketTokenIssuer)
     media: MediaService = field(default_factory=MediaService)
-    transcripts: TranscriptService = field(default_factory=TranscriptService)
     workspaces: WorkspaceService = field(default_factory=WorkspaceService)
 
 
-def build_gateway_services(**kwargs: Any) -> GatewayServices:
-    """Build a gateway service bundle from optional overrides."""
-    allowed = {
-        key: value
-        for key, value in kwargs.items()
-        if key in GatewayServices.__dataclass_fields__
-    }
-    session_manager = allowed.get("session_manager")
+def build_gateway_services(*, session_manager: Any = None, workspace_path: Path | None = None) -> GatewayServices:
+    """Bind WebSocket hydration and per-chat workspace resolution.
+
+    Args:
+        session_manager: SessionService or a reader exposing read_session_file.
+        workspace_path: Host workspace root, defaulting to the application workspace.
+
+    Returns:
+        Services for a single gateway instance.
+    """
     if session_manager is not None and not hasattr(session_manager, "read_session_file"):
-        allowed["session_manager"] = GatewaySessionManagerAdapter(session_manager)
-    workspace_path = allowed.get("workspace_path")
-    if workspace_path is not None and "workspaces" not in allowed:
-        allowed["workspaces"] = WorkspaceService(
-            workspace_path=Path(workspace_path),
-            default_restrict_to_workspace=bool(
-                allowed.get("default_restrict_to_workspace", True)
-            ),
-        )
-    return GatewayServices(**allowed)
+        session_manager = GatewaySessionManagerAdapter(session_manager)
+    workspaces = WorkspaceService() if workspace_path is None else WorkspaceService(Path(workspace_path))
+    return GatewayServices(session_manager=session_manager, workspaces=workspaces)
 
 
 def _is_relative_to(path: Path, root: Path) -> bool:

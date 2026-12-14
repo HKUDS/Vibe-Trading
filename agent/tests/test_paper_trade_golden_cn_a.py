@@ -13,10 +13,10 @@ from decimal import Decimal
 import pandas as pd
 import pytest
 
-from src.tools.paper_trade import engine
-from src.tools.paper_trade.data import fetch_market_data
-from src.tools.paper_trade.rules import MarketRules
-from src.tools.paper_trade.schema import parse_request
+from src.paper.matching import engine
+from src.paper.matching.data import fetch_market_data
+from src.paper.matching.rules import MarketRules
+from src.paper.matching.schema import parse_request
 
 # §4 cn_a default fee matrix (state_hash._DEFAULT_FEE_MODELS terminal values).
 _FEE_MODEL = {

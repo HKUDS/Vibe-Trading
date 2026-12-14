@@ -116,12 +116,13 @@ CREATE TABLE IF NOT EXISTS fx_orders (
     linked_order_id TEXT REFERENCES orders(id)
 );
 CREATE TABLE IF NOT EXISTS fills (
-    id TEXT PRIMARY KEY, order_id TEXT NOT NULL UNIQUE REFERENCES orders(id),
+    id TEXT PRIMARY KEY, order_id TEXT NOT NULL REFERENCES orders(id),
     account_id TEXT NOT NULL REFERENCES accounts(id), session_date TEXT NOT NULL,
     fill_instant TEXT NOT NULL, price TEXT NOT NULL, qty INTEGER NOT NULL,
     fee TEXT NOT NULL, fee_breakdown TEXT NOT NULL, data_source TEXT NOT NULL,
     rules_version TEXT NOT NULL, hindsight INTEGER NOT NULL DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS fills_by_order ON fills(order_id);
 CREATE TABLE IF NOT EXISTS nav (
     account_id TEXT NOT NULL REFERENCES accounts(id), date TEXT NOT NULL, nav_base TEXT NOT NULL,
     cash_base TEXT NOT NULL, market_value_base TEXT NOT NULL, fx TEXT NOT NULL,
@@ -198,9 +199,21 @@ class Ledger:
             if meta.get("schema_version") == _SCHEMA_VERSION and meta.get("ddl_digest") == _DDL_DIGEST:
                 return
         with self.transaction():
+            # A five-minute limit order can fill on several bars. Rebuild only
+            # older ledgers whose order_id still has a UNIQUE constraint.
+            single_fill = any(
+                idx["unique"] and [col["name"] for col in connection.execute(
+                    "SELECT name FROM pragma_index_info(?)", (idx["name"],)
+                )] == ["order_id"] for idx in connection.execute("PRAGMA index_list(fills)")
+            )
+            if single_fill:
+                connection.execute("ALTER TABLE fills RENAME TO single_fills")
             for statement in _SCHEMA.split(";"):
                 if statement.strip():
                     connection.execute(statement)
+            if single_fill:
+                connection.execute("INSERT INTO fills SELECT * FROM single_fills")
+                connection.execute("DROP TABLE single_fills")
             connection.execute("INSERT OR IGNORE INTO meta VALUES ('schema_version', ?)", (_SCHEMA_VERSION,))
             connection.execute("INSERT OR REPLACE INTO meta VALUES('ddl_digest',?)", (_DDL_DIGEST,))
             version = connection.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0]

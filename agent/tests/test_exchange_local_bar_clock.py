@@ -448,7 +448,7 @@ def test_runner_a_share_intraday_backtest_writes_shanghai_times(offline, monkeyp
 
 def test_paper_trade_5m_leg_keeps_its_measured_bar_end_contract():
     """The 5m paper engine reads Tushare's bar ENDS (data_5m.py T1)."""
-    from src.tools.paper_trade.data_5m import _canonical_intraday_frame
+    from src.paper.matching.data_5m import _canonical_intraday_frame
 
     opens, ends = _a_share_session("2026-01-05", 5)
     served = label_intraday_bars(_frame(ends.tz_localize(None)), source="tushare", code="600519.SH", interval="5m")

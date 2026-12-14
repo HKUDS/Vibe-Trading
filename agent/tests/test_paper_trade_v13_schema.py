@@ -32,10 +32,10 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from src.tools.paper_trade import engine, state_hash, wire
-import src.tools.paper_trade.schema as schema_module
-from src.tools.paper_trade.data import fetch_market_data
-from src.tools.paper_trade.schema import (
+from src.paper.matching import engine, state_hash, wire
+import src.paper.matching.schema as schema_module
+from src.paper.matching.data import fetch_market_data
+from src.paper.matching.schema import (
     CANCELED_REASON_CODE,
     SCHEMA_VERSION_V1_2,
     SCHEMA_VERSION_V1_3,
