@@ -24,11 +24,6 @@ def enabled():
     return "vibe_trading_paper_auto_settle" in config.model_fields_set and config.vibe_trading_paper_auto_settle
 
 
-def interval():
-    """Return the system scheduler interval in milliseconds."""
-    return str(int(_INTERVAL.total_seconds() * 1000))
-
-
 def _diagnose(reason):
     # The specialist receives only a fixed reason code. No journal, identifiers,
     # file access, broker, shell, strategy execution or action tools.

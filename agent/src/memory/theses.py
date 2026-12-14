@@ -11,7 +11,6 @@ numbers are laid out for the session or the pre-market brief to judge.
 from __future__ import annotations
 
 import calendar
-import logging
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -31,7 +30,6 @@ from src.memory.store import (
 )
 from src.product.resources.frontmatter import parse_frontmatter
 
-logger = logging.getLogger(__name__)
 
 #: (symbol, start, end) -> ([(bar date, close), ...] ascending, source name)
 PriceFetcher = Callable[[str, date, date], tuple[list[tuple[date, float]], str]]
@@ -421,9 +419,3 @@ def review_theses(
     if written:
         store.rebuild_index()
     return written
-
-
-def scheduled_review() -> None:
-    """Entry point of the ``system:thesis-review`` job: review every open thesis."""
-    rows = review_theses(MemoryStore())
-    logger.info("thesis review wrote %d row(s)", len(rows))

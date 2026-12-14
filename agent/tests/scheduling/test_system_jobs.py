@@ -615,7 +615,7 @@ def test_retired_memory_consolidation_row_is_cancelled_once(tmp_path: Path) -> N
     )
     ensure_system_jobs(store, now_fn=lambda: 1000)
     assert store.get("system:memory-consolidation").status is JobStatus.CANCELLED
-    assert store.get("system:thesis-review").internal_callable == "memory.review_theses"
+    assert store.get("system:thesis-review") is None
     # A second pass leaves the cancelled row alone.
     before = store.path.read_bytes()
     ensure_system_jobs(store, now_fn=lambda: 1000)

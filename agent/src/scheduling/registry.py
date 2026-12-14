@@ -44,7 +44,7 @@ from typing import Awaitable, Callable
 #: parameters; the run contract above is what the executor guarantees.
 InternalRunnable = Callable[..., Awaitable[None] | None]
 
-#: Dotted-identifier shape allowlist, e.g. ``memory.review_theses``. Being an
+#: Dotted-identifier shape allowlist, e.g. ``br_data.run_sync``. Being an
 #: allowlist (not a denylist) is the point: path separators, ``..``, ``:``,
 #: whitespace and shell metacharacters (``; | & $ < > ( )`` and backtick)
 #: fail the shape check by construction and never reach the dict.
@@ -144,24 +144,6 @@ def is_registered(name: object) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _paper_settle() -> None:
-    """Run the deterministic paper sweep and analyze only persistent incidents."""
-    from src.paper.daily import run_daily
-
-    run_daily()
-
-
-def _memory_review_theses() -> None:
-    """Review every open investment thesis at its due horizons (deferred domain import).
-
-    Backs the ``memory.review_theses`` key: daily, through the scheduler; a
-    no-op when no thesis is due (see :mod:`src.memory.theses`).
-    """
-    from src.memory.theses import scheduled_review
-
-    scheduled_review()
-
-
 def _br_data_run_sync() -> None:
     """Run one Brazilian official-dataset sync (deferred domain import).
 
@@ -193,7 +175,5 @@ def _br_data_run_sync() -> None:
 # dispatch-failure path (``failure_kind="dispatch"``).
 # ---------------------------------------------------------------------------
 _INTERNAL_CALLABLES: dict[str, InternalRunnable] = {
-    "paper.settle": _paper_settle,
-    "memory.review_theses": _memory_review_theses,
     "br_data.run_sync": _br_data_run_sync,
 }

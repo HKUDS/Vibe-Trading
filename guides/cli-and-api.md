@@ -384,6 +384,8 @@ Closing a browser leaves a running server alone. Desktop can minimize on close f
 
 Set `VIBE_TRADING_ENABLE_SCHEDULER=0` to opt out on a host, or `VIBE_TRADING_PAPER_AUTO_SETTLE=0` for Paper and Shadow only. Existing JSON research jobs are imported once into SQLite and paused for review. Existing theses and accounts without prior tracking consent stay paused. Resume from Automations. Pausing prevents new runs and leaves active work alone.
 
+Before upgrading, stop older servers and external schedulers and back up the runtime directory. The first import preserves the JSON file. Later changes live in SQLite only. If you roll back, restore the matching backup and review any deliveries since the backup before restarting timers.
+
 Paper catches up in trading order. Reviews use closes on or before the 1/3/6 month horizons. Missed research slots more than one hour late are skipped. The default concurrency limit is two research sessions. An unverified outcome after 24 hours pauses the task. See `agent/.env.example` for overrides. Delivery retries use the existing briefing.
 
 `GET /api/automations` accepts an optional exact `key`, `offset`, and `limit` (25 by default). Tracking timestamps are UTC epoch seconds. `POST /api/automations?key=paper:ACCOUNT_ID&action=check` acknowledges queued work. Other actions are `pause`, `resume`, `ai_on`, and `ai_off`. Use `POST /scheduled-runs/{id}/automation?action=pause` for research with `resume` or `retry` as alternatives. Research timestamps remain epoch milliseconds.

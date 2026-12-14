@@ -11,7 +11,7 @@ from src.config.accessor import reset_env_config
 from src.paper.ledger import Ledger
 from src.scheduling import automation as runtime
 from src.scheduled_research.models import ScheduledResearchJob
-from src.scheduled_research.store import ScheduledResearchJobStore
+from src.scheduled_research.store import LegacyImportError, ScheduledResearchJobStore
 from src.scheduled_research.executor import ScheduledResearchExecutor
 from src.scheduled_research import proposals
 
@@ -223,3 +223,40 @@ def test_agent_creation_respects_tracking_choice(home):
         ))
         task = runtime.snapshot("paper:" + created["id"])["tasks"][0]
         assert bool(task["enabled"]) == (label == "default")
+
+
+def test_failed_import_keeps_source_until_repaired(home):
+    legacy = ScheduledResearchJobStore(home / "scheduled_research/scheduled_research_jobs.json")
+    legacy.upsert(ScheduledResearchJob(id="old", prompt="scan", schedule="60000", next_run_at=1))
+    original = legacy.path.read_bytes()
+    legacy.path.write_bytes(original[:-1])
+    for _ in range(2):
+        with pytest.raises(LegacyImportError, match="Repair or restore"):
+            ScheduledResearchJobStore().load()
+        assert legacy.path.read_bytes() == original[:-1]
+    legacy.path.write_bytes(original)
+    assert ScheduledResearchJobStore().get("old").paused
+
+
+def test_import_retires_global_sweeps_before_crash_recovery(home):
+    from src.scheduled_research.models import JobStatus
+    from src.scheduling.registry import is_registered
+    from src.scheduling.system_jobs import ensure_system_jobs
+
+    legacy = ScheduledResearchJobStore(home / "scheduled_research/scheduled_research_jobs.json")
+    retired = {"system:paper-settle": "paper.settle", "system:thesis-review": "memory.review_theses"}
+    for key, name in retired.items():
+        legacy.upsert(ScheduledResearchJob(
+            id=key, prompt="", schedule="60000", next_run_at=1, status=JobStatus.RUNNING,
+            source_type="system", executor_kind="internal", internal_callable=name, last_run_at=42,
+        ), validate=False)
+    original = legacy.path.read_bytes()
+    for _ in range(2):
+        store = ScheduledResearchJobStore()
+        ensure_system_jobs(store, enabled_predicate=lambda _: False)
+        assert ScheduledResearchExecutor(store, None).recover_stale_running() == 0
+        for key, name in retired.items():
+            assert not is_registered(name)
+            job = store.get(key)
+            assert job.status is JobStatus.CANCELLED and job.last_run_at == 42
+        assert legacy.path.read_bytes() == original

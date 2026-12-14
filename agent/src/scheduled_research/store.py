@@ -59,6 +59,10 @@ class CorruptStoreError(RuntimeError):
         self.cause = cause
 
 
+class LegacyImportError(RuntimeError):
+    """The original job file needs repair before SQLite can take ownership."""
+
+
 class ScheduledResearchJobStore:
     """Durable, crash-safe persistence for scheduled research jobs.
 
@@ -93,7 +97,17 @@ class ScheduledResearchJobStore:
                 db.execute("BEGIN IMMEDIATE")
                 if not db.execute("PRAGMA user_version").fetchone()[0]:
                     db.execute("CREATE TABLE jobs(id TEXT PRIMARY KEY, row TEXT NOT NULL)")
-                    legacy = ScheduledResearchJobStore(self.path.with_suffix(".json")).load()
+                    # A failed import must keep the source in place. Quarantining
+                    # it would let the next startup accept an empty database.
+                    source = self.path.with_suffix(".json")
+                    try:
+                        legacy = ScheduledResearchJobStore(source)._read_json()
+                    except (OSError, ValueError, KeyError, TypeError) as exc:
+                        raise LegacyImportError(
+                            f"Cannot import scheduled research from {source}. "
+                            "Repair or restore the JSON file and restart. "
+                            "To start without scheduled research, set VIBE_TRADING_ENABLE_SCHEDULER=0."
+                        ) from exc
                     for job in legacy.values():
                         if job.executor_kind == "prompt":
                             job.paused = True
@@ -119,26 +133,28 @@ class ScheduledResearchJobStore:
             written.
 
         Raises:
-            CorruptStoreError: When the file exists but cannot be parsed.
+            CorruptStoreError: When an explicit JSON store cannot be parsed.
+            LegacyImportError: When the first SQLite import cannot read the old store.
         """
         if self.sqlite:
             with self._connection() as db:
                 return {key: ScheduledResearchJob.from_dict(json.loads(raw))
                         for key, raw in db.execute("SELECT id,row FROM jobs")}
-        if not self.path.exists():
-            return {}
         try:
-            raw = self.path.read_text(encoding="utf-8")
-            envelope = json.loads(raw)
-            jobs_raw = self._extract_jobs(envelope)
-            result: Dict[str, ScheduledResearchJob] = {}
-            for item in jobs_raw:
-                job = ScheduledResearchJob.from_dict(item)
-                result[job.id] = job
-            return result
+            return self._read_json()
         except (OSError, ValueError, KeyError, TypeError) as exc:
             quarantined = self._quarantine(str(exc))
             raise CorruptStoreError(self.path, quarantined, str(exc)) from exc
+
+    def _read_json(self) -> Dict[str, ScheduledResearchJob]:
+        """Read a legacy store without renaming or modifying the source."""
+        try:
+            raw = self.path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return {}
+        rows = self._extract_jobs(json.loads(raw))
+        jobs = (ScheduledResearchJob.from_dict(item) for item in rows)
+        return {job.id: job for job in jobs}
 
     def save(self, jobs: Dict[str, ScheduledResearchJob]) -> None:
         """Atomically persist the full job set.

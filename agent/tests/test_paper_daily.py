@@ -91,20 +91,17 @@ def test_agent_unavailable_and_account_isolation(accounts, monkeypatch):
     assert daily.run_daily(now=END + timedelta(days=2), diagnose=offline)["calls"] == 1
 
 
-def test_integration_with_protected_jobs(accounts, monkeypatch, tmp_path):
+def test_explicit_tracking_does_not_seed_a_second_global_sweep(accounts, monkeypatch, tmp_path):
     from src.config.accessor import reset_env_config
     from src.scheduling.system_jobs import ensure_system_jobs
     from src.scheduled_research.store import ScheduledResearchJobStore
-    from src.scheduled_research.internal_dispatch import resolve_scheduled_internal_callable
 
     monkeypatch.setenv("VIBE_TRADING_PAPER_AUTO_SETTLE", "1")
     reset_env_config()
     try:
         store = ScheduledResearchJobStore(path=tmp_path / "jobs.json")
         ensure_system_jobs(store)
-        job = store.get("system:paper-settle")
-        assert job.schedule == daily.interval()
-        resolve_scheduled_internal_callable(job)()
-        assert read("show", accounts[0])["daily"]["status"] in ("settled", "waiting")
+        assert daily.enabled()
+        assert store.get("system:paper-settle") is None
     finally:
         reset_env_config()

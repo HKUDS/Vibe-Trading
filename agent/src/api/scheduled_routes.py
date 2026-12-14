@@ -208,13 +208,7 @@ def _start_scheduled_research_executor() -> None:
     from src.scheduling.system_jobs import ensure_system_jobs
 
     store = _get_scheduled_research_store()
-    if store.sqlite:
-        # Per-account and per-thesis queues replace the old global sweeps.
-        ensure_system_jobs(store, enabled_predicate=lambda spec: (
-            spec.id not in {"system:paper-settle", "system:thesis-review"} and spec.enabled_predicate()
-        ))
-    else:
-        ensure_system_jobs(store)
+    ensure_system_jobs(store)
     _get_scheduled_research_executor().start()
 
 
