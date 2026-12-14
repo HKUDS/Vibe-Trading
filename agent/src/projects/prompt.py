@@ -130,8 +130,19 @@ def _summary(store: Any, project_id: str) -> str:
     lines = [f'<project-state id="{project_id}" note="Saved project records, not evidence from this turn.">']
     if ideas:
         lines.append("ideas:")
+        local_ids = {item.idea_id for item in ideas}
         for idea in ideas[:_IDEA_ROWS]:
             status = f"stage {idea.stage}" + (f", lifecycle {idea.lifecycle}" if idea.lifecycle else "")
+            # Follow saved links without scanning bench histories or exposing
+            # unrooted paths and identifiers from a different project.
+            parent = getattr(idea, "derived_from", None)
+            if isinstance(parent, str) and parent in local_ids and parent != idea.idea_id:
+                status += f", derived from {escape(parent, 80)}"
+            ref = getattr(idea, "run_ref", None)
+            if isinstance(ref, dict) and ref.get("root") == "runs" and not ref.get("unrooted"):
+                run = ref.get("path")
+                if isinstance(run, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,100}", run):
+                    status += f", run {run}"
             lines.append(f"- {idea.idea_id} [{idea.kind}] «{escape(idea.title, _TITLE_CHARS)}» — {status}")
         if len(ideas) > _IDEA_ROWS:
             lines.append(f"- … {len(ideas) - _IDEA_ROWS} more (project action search)")

@@ -28,7 +28,7 @@ from src.paper.matching.schema import (
     PaperTradeSchemaError,
     parse_request,
 )
-from src.tools.paper_trade.tool import run_paper_trade_step
+from src.paper.matching.simulation import simulate
 
 _DAY = "2026-10-20"
 
@@ -129,7 +129,7 @@ def test_ratio_without_volume_share_is_rejected(overrides) -> None:
 
 def test_volume_share_outside_five_minutes_is_rejected_before_any_fetch() -> None:
     document = json.loads(
-        run_paper_trade_step(
+        simulate(
             _payload(fill_model="volume_share", order_volume_ratio=0.5),
             loader=_ExplodingLoader(),
         )
@@ -143,7 +143,7 @@ def test_volume_share_outside_five_minutes_is_rejected_before_any_fetch() -> Non
 @pytest.mark.parametrize("market", ["hk", "us"])
 def test_volume_share_outside_cn_a_is_rejected_before_any_fetch(market: str) -> None:
     document = json.loads(
-        run_paper_trade_step(
+        simulate(
             _payload(
                 market=market,
                 interval="5m",

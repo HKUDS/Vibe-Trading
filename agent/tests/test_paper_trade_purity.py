@@ -2,7 +2,7 @@
 
 Four surfaces (plan §T8, REQUIREMENTS §7 T9, §9 red lines):
 
-1. FILE-TREE PURITY (dynamic): real ``run_paper_trade_step`` calls — orders
+1. FILE-TREE PURITY (dynamic): real ``simulate`` calls — orders
    mode (us single-leg AND the cn_a federated path) and strategy_path mode
    (real spawned child) — leave the sandboxed runtime root
    (``get_runtime_root()``, the conftest-redirected ``~/.vibe-trading``) and
@@ -45,11 +45,11 @@ import pytest
 
 from src.config.paths import get_runtime_root
 from src.paper.matching import simulation as tool_module
-from src.tools.paper_trade.tool import run_paper_trade_step
+from src.paper.matching.simulation import simulate
 
 _PACKAGE_DIR = Path(tool_module.__file__).resolve().parent
 _TESTS_DIR = Path(__file__).resolve().parent
-_CONTRACT_JSON = _TESTS_DIR.parents[1] / "schema" / "tool_contracts" / "paper_trade_step-v1.1.json"
+_CONTRACT_JSON = _TESTS_DIR / "fixtures" / "paper_trade" / "contracts" / "paper_trade_step-v1.1.json"
 
 # Runtime-assembled so the contiguous literal exists in neither this file's
 # source nor its .pyc (see module docstring §4) — the acceptance grep over
@@ -157,7 +157,7 @@ def test_orders_mode_us_leaves_runtime_root_and_cwd_byte_identical(controlled_cw
     runtime_before = _snapshot_tree(get_runtime_root())
     cwd_before = _snapshot_tree(controlled_cwd)
 
-    doc = json.loads(run_paper_trade_step(payload, loader=loader))
+    doc = json.loads(simulate(payload, loader=loader))
 
     assert "status" not in doc, doc  # the guarded call really succeeded
     assert doc["fills"][0]["fee"] == 0.99
@@ -181,7 +181,7 @@ def test_orders_mode_cn_a_federated_leaves_runtime_root_and_cwd_byte_identical(
     runtime_before = _snapshot_tree(get_runtime_root())
     cwd_before = _snapshot_tree(controlled_cwd)
 
-    doc = json.loads(run_paper_trade_step(
+    doc = json.loads(simulate(
         payload, loader=loader, ch_client=ch_client,
         calendar_client=calendar_client, limits_client=None))
 
@@ -221,7 +221,7 @@ def test_strategy_path_mode_leaves_runtime_root_and_cwd_byte_identical(controlle
     runtime_before = _snapshot_tree(get_runtime_root())
     cwd_before = _snapshot_tree(controlled_cwd)
 
-    doc = json.loads(run_paper_trade_step(payload, loader=loader))
+    doc = json.loads(simulate(payload, loader=loader))
 
     assert "status" not in doc, doc
     assert [f["reason"] for f in doc["fills"]] == ["purity probe"]

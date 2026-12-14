@@ -33,13 +33,13 @@ from typing import Any
 
 import pandas as pd
 
+from tests.paper_contracts import validate_payload, load_contract_schema
 from src.paper.matching.schema import (
     CANCELED_REASON_CODE,
     REASON_CODES,
-    load_contract_schema,
-    validate_payload,
+
 )
-from src.tools.paper_trade.tool import run_paper_trade_step
+from src.paper.matching.simulation import simulate
 from tests.paper_trade_5m_fixtures import (
     FIXTURE_ROOT,
     FixtureCalendar,
@@ -81,7 +81,7 @@ def _payload(day: str = _DAY, **overrides: Any) -> dict[str, Any]:
 
 def _run(payload: dict[str, Any], *, loader: Any = None) -> tuple[str, dict[str, Any]]:
     loader = FixtureLoader() if loader is None else loader
-    raw = run_paper_trade_step(
+    raw = simulate(
         payload,
         loader=loader,
         ch_client=None,

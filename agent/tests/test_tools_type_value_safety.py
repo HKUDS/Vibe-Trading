@@ -324,28 +324,6 @@ def test_web_search_absent_max_results_defaults_to_five(monkeypatch: pytest.Monk
 # ── shadow account ───────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("field", ["min_support", "max_rules"])
-def test_extract_shadow_strategy_rejects_malformed_integers(
-    monkeypatch: pytest.MonkeyPatch, tmp_path, field: str
-) -> None:
-    """A malformed rule-mining option errors before the journal is parsed."""
-    journal = tmp_path / "journal.csv"
-    journal.write_text("x\n", encoding="utf-8")
-
-    def fail_extract(*args: Any, **kwargs: Any) -> Any:
-        raise AssertionError("the journal must not be parsed for malformed options")
-
-    monkeypatch.setattr(sat, "extract_shadow_profile", fail_extract)
-    monkeypatch.setattr(sat, "safe_user_path", lambda raw, *, roots: journal)
-
-    payload = json.loads(
-        sat.ExtractShadowStrategyTool(roots=FileRoots.from_config(get_env_config().api)).execute(journal_path=str(journal), **{field: float("inf")})
-    )
-
-    assert payload["status"] == "error"
-    assert f"{field} must be an integer" in payload["error"]
-
-
 def test_scan_shadow_signals_rejects_malformed_per_market(monkeypatch: pytest.MonkeyPatch) -> None:
     """per_market is validated before the profile load, so the branch is reached."""
 

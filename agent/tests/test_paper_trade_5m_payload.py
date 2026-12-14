@@ -8,7 +8,7 @@ the engine's existing halted path rejects orders ``suspended``.  A partial
 5m session keeps the existing ``<48`` warning and still fills, and the
 auction-only halt (no continuous bar, daily bar present) stays a halt.
 
-Every case drives the public ``run_paper_trade_step`` surface with a fake
+Every case drives the public ``simulate`` surface with a fake
 loader and calendar: one symbol, one cn_a day, no network.
 """
 
@@ -20,7 +20,7 @@ from typing import Any
 
 import pandas as pd
 
-from src.tools.paper_trade.tool import run_paper_trade_step
+from src.paper.matching.simulation import simulate
 
 _DAY = "2026-10-20"
 _PREV = "2026-10-19"
@@ -125,7 +125,7 @@ def _payload(orders: list[dict[str, Any]] | None = None) -> dict[str, Any]:
 
 
 def _run(loader: _Loader, orders: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    document = run_paper_trade_step(
+    document = simulate(
         _payload(orders),
         loader=loader,
         ch_client=None,

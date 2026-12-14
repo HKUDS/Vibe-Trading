@@ -1,12 +1,6 @@
 """Bench runner: compute IC stats for every alpha in a zoo over one universe.
 
-Extracted from ``agent/scripts/w4a_run_benches.py`` so the same pipeline can be
-called by:
-
-- the CLI bench driver (``w4a_run_benches.py``)
-- the Web UI background worker (``src/api/alpha_routes.py``)
-
-The math is unchanged — only the carrier moved. Categorisation thresholds:
+The CLI and Web UI share this pipeline. Categories use the following thresholds.
 
 - ``alive``     : ic_mean > 0.02 and ic_positive_ratio >= 0.55 and |t| > 2
 - ``reversed``  : ic_mean < -0.02 and |t| > 2

@@ -107,11 +107,6 @@ def _format_tool_result_preview(tool: str, status: str, preview: str) -> str:
         if ret:
             parts.append(f"return={float(ret.group(1))*100:.1f}%")
         return ", ".join(parts) if parts else ""
-    if tool == "render_shadow_report":
-        url = common.re.search(r'"report_url":\s*"([^"]+)"', preview)
-        if url:
-            return f"[bold cyan]report:[/bold cyan] [link]{url.group(1)}[/link]"
-        return ""
     if tool in ("paper_trade", "paper_account"):
         try:
             receipt = common.json.loads(preview)

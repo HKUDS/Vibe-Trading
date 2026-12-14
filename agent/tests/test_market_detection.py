@@ -240,7 +240,7 @@ class TestBareUsTickerRouting:
         assert _detect_market("EUR/USD") == "forex"
 
     def test_shadow_liquid_baskets_route_to_their_own_market(self) -> None:
-        from src.shadow_account.backtester import _LIQUID_BASKETS
+        from src.shadow_account.scanner import _LIQUID_BASKETS
 
         expected = {
             "china_a": "a_share",

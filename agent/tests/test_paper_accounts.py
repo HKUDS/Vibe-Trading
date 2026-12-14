@@ -83,7 +83,7 @@ def test_api_write_auth_cannot_be_bypassed_by_read_auth(tmp_path, monkeypatch):
         ).status_code
         == 403
     )
-    assert client.post("/api/paper-trade/step", json={}).status_code == 403
+    assert client.post("/api/paper-trade/step", json={}).status_code == 404
 
 
 def test_import_into_daily_ledger_is_read_only_and_idempotent(tmp_path):

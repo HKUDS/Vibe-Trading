@@ -25,7 +25,7 @@ from src.tools.write_file_tool import WriteFileTool
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_text, redact_tool_result
 
 from .contracts import EvidenceKind, EvidenceRecord
-from .figures import _RATE_SCALES, _displayed_figures, _matches_display, _observed_figure, _window
+from .figures import _displayed_figures, _window
 from .ledger import _atomic_write_json, _digest
 
 _CONFIG = Path("config.json")
@@ -514,25 +514,6 @@ def _execute(
         return _run_quantlib(root, registry, arguments, frozenset(parents))
     except (AttributeError, KeyError, OSError, TypeError, ValueError) as exc:
         return _error(f"Desk compute rejected the request: {exc}"), None
-
-
-def _unmatched_backtest_figures(
-    text: str, evidence_ids: tuple[str, ...], records: Sequence[EvidenceRecord],
-) -> list[tuple[int, int]]:
-    metrics = [
-        record.value for record in records if record.evidence_id in evidence_ids
-        and record.kind is EvidenceKind.COMPUTATION and record.execution_receipt is not None
-        and record.source == "backtest" and isinstance(record.value, Mapping)
-    ]
-    unmatched = []
-    for start, end, field, figure in _backtest_figures(text):
-        observations = (_observed_figure(record.get(field), None) for record in metrics)
-        valid_unit = figure.unit not in _RATE_SCALES or field in _RATE_METRICS
-        if not valid_unit or field is None or not any(
-            observed is not None and _matches_display(figure, *observed) for observed in observations
-        ):
-            unmatched.append((start, end))
-    return unmatched
 
 
 _METRIC_LABELS = (*_METRIC_FIELDS, *(

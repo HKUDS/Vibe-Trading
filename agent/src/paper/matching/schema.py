@@ -1,35 +1,11 @@
-"""Versioned ``paper_trade_step`` shapes and frozen vocabularies.
-
-pt-v1.1 is frozen by ``PAPER_TRADING_ENGINE_AMENDMENT_PT_V1.1.md`` §2 and
-G1's written RM approval of 2026-10-19. Vocabulary or field-set changes need
-a major bump and RM confirmation; additive fields use a minor bump.
-
-pt-v1.2 adds optional interval/session/path/fill selectors and fingerprint,
-cancel and event outputs. Defaults keep v1.1 bytes and hashes unchanged
-(D4/D8). pt-v1.3 adds volume share and seven-field lifecycle rows. pt-v1.4
-adds caller ids and scheduled cancellation for orders-mode 5m research.
-Every earlier version keeps its own field set and closed vocabularies;
-new cancel tokens never extend the frozen pt-v1.1 rejection table.
-
-Packaged ``paper_trade_step-v1.*.json`` files and their published mirrors in
-``schema/tool_contracts/`` resolve through :func:`load_contract_schema`.
-``state_hash.py`` owns coverage and fingerprints; ``wire.py`` owns success
-and error serialization. The engine owns Decimal settlement, while this
-boundary parses inputs into typed values.
-
-``jsonschema`` is not a runtime dependency (REQUIREMENTS §9).
-:func:`validate_payload` implements the skeleton's small keyword subset;
-the artifacts remain standard draft-2020-12 documents for external validators.
-"""
+"""Validation and data structures for deterministic paper simulations."""
 
 from __future__ import annotations
 
-import json
 import math
 import re
 from dataclasses import dataclass, field
 from decimal import Decimal
-from pathlib import Path
 from typing import Any
 
 from .cancellation import (
@@ -76,11 +52,9 @@ __all__ = [
     "RejectedOrder",
     "SessionEvent",
     "SkippedDay",
-    "load_contract_schema",
     "parse_account_state",
     "parse_order_volume_ratio",
     "parse_request",
-    "validate_payload",
 ]
 
 #: Wire contract version — FROZEN: pt-v1.1 is the first frozen implementation
@@ -96,9 +70,7 @@ SCHEMA_VERSION_V1_2 = "pt-v1.2"
 
 #: Additive bump version (volume-share plan T7): emitted when the request
 #: selects ``fill_model="volume_share"`` or a non-default
-#: ``order_volume_ratio``.  Its JSON contract ships as
-#: ``paper_trade_step-v1.3.json`` (packaged + published mirror) and is
-#: registered below with the other resolvable versions.
+#: ``order_volume_ratio``.
 SCHEMA_VERSION_V1_3 = "pt-v1.3"
 SCHEMA_VERSION_V1_4 = "pt-v1.4"
 
@@ -151,7 +123,7 @@ SESSION_EVENT_TYPES: tuple[str, ...] = (
 #: (D2). Deliberately NOT a member of ``REASON_CODES``, which stays frozen.
 CANCELED_REASON_CODE = "canceled_after_failed_match"
 
-#: Bare MCP tool name (RM observer whitelists bare + ``vibe-trading_`` prefix).
+#: Frozen internal receipt tag for historical replay. Public responses use paper_trade.
 TOOL_NAME = "paper_trade_step"
 
 # FROZEN (G1 approved 2026-10-19): the three vocabularies below are the AM-14
@@ -192,19 +164,6 @@ MARKETS: tuple[str, ...] = ("cn_a", "hk", "us")
 SIDES: tuple[str, ...] = ("buy", "sell")
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-
-#: Contract jsonschemas ship INSIDE the package (``paper/matching/*.json`` is
-#: declared package-data) so an installed wheel or sdist resolves them without
-#: the repository root.  ``schema/tool_contracts/`` keeps the published mirror;
-#: a test pins the two copies byte-identical.
-_CONTRACT_SCHEMA_DIR = Path(__file__).resolve().parent
-_CONTRACT_SCHEMA_PATHS: dict[str, Path] = {
-    SCHEMA_VERSION: _CONTRACT_SCHEMA_DIR / "paper_trade_step-v1.1.json",
-    SCHEMA_VERSION_V1_2: _CONTRACT_SCHEMA_DIR / "paper_trade_step-v1.2.json",
-    SCHEMA_VERSION_V1_3: _CONTRACT_SCHEMA_DIR / "paper_trade_step-v1.3.json",
-    SCHEMA_VERSION_V1_4: _CONTRACT_SCHEMA_DIR / "paper_trade_step-v1.4.json",
-}
-
 
 class PaperTradeSchemaError(ValueError):
     """Raised when a tool input violates the pt-v1.1 in-param contract.
@@ -248,7 +207,7 @@ class Order:
 
 @dataclass(frozen=True, slots=True)
 class PaperTradeStepRequest:
-    """Parsed ``paper_trade_step`` in-params.
+    """Parsed simulation inputs.
 
     ``orders`` XOR ``strategy_path`` and the orders-mode single-day rule
     (AM-3) are SEMANTIC gates owned by tool.py (Step 6, INVALID_REQUEST);
@@ -691,99 +650,3 @@ class ErrorEnvelope:
     message: str
     received_state_hash: str | None = None
     status: str = "error"
-
-
-# ── Contract schema loading + dependency-free subset validation ──
-
-
-def load_contract_schema(
-    name: str = "result", *, version: str = SCHEMA_VERSION
-) -> dict[str, Any]:
-    """Load one named jsonschema from a VD-13 contract file.
-
-    ``name`` is ``"result"`` (success out-param) or ``"error_envelope"``;
-    ``version`` is one of :data:`SCHEMA_VERSIONS` and defaults to the frozen
-    pt-v1.1 file, so every existing caller keeps reading the same document.
-    A v1.1 result validates ONLY against ``version="pt-v1.1"``; a v1.2 result
-    (``engine_fingerprint`` present) validates against ``version="pt-v1.2"``;
-    a v1.3 result additionally carries ``order_states`` and validates against
-    ``version="pt-v1.3"``.  Read-only.
-    """
-    try:
-        path = _CONTRACT_SCHEMA_PATHS[version]
-    except KeyError:
-        raise KeyError(
-            f"unknown contract version {version!r}; available: {list(SCHEMA_VERSIONS)}"
-        ) from None
-    document = json.loads(path.read_text(encoding="utf-8"))
-    schemas = document.get("schemas", {})
-    if name not in schemas:
-        raise KeyError(f"unknown contract schema {name!r}; available: {sorted(schemas)}")
-    return schemas[name]
-
-
-_TYPE_CHECKS: dict[str, tuple[type, ...]] = {
-    "object": (dict,),
-    "array": (list, tuple),
-    "string": (str,),
-    "boolean": (bool,),
-}
-
-
-def _type_matches(instance: Any, json_type: str) -> bool:
-    if json_type == "null":
-        return instance is None
-    if json_type == "integer":
-        return isinstance(instance, int) and not isinstance(instance, bool)
-    if json_type == "number":
-        return isinstance(instance, (int, float)) and not isinstance(instance, bool)
-    if json_type == "boolean":
-        return isinstance(instance, bool)
-    expected = _TYPE_CHECKS.get(json_type)
-    if expected is None or (json_type == "object" and isinstance(instance, bool)):
-        return True  # unknown keyword value — not this validator's call
-    return isinstance(instance, expected)
-
-
-def _validate_node(instance: Any, schema: dict[str, Any], path: str, errors: list[str]) -> None:
-    """Recursive subset validator: type/const/enum/required/properties/items/
-    additionalProperties(bool).  Unknown keywords are ignored — the skeleton
-    stays inside this subset so the hand-rolled pass is faithful."""
-    if not isinstance(schema, dict):
-        return
-    json_type = schema.get("type")
-    if isinstance(json_type, str) and not _type_matches(instance, json_type):
-        errors.append(f"{path}: expected type {json_type!r}, got {type(instance).__name__}")
-        return
-    if "const" in schema and instance != schema["const"]:
-        errors.append(f"{path}: expected const {schema['const']!r}, got {instance!r}")
-    if "enum" in schema and instance not in schema["enum"]:
-        errors.append(f"{path}: value {instance!r} not in enum {schema['enum']}")
-    if isinstance(instance, dict):
-        for key in schema.get("required", ()):
-            if key not in instance:
-                errors.append(f"{path}: missing required property {key!r}")
-        properties = schema.get("properties", {})
-        for key, sub_schema in properties.items():
-            if key in instance:
-                _validate_node(instance[key], sub_schema, f"{path}.{key}", errors)
-        if schema.get("additionalProperties") is False and properties:
-            unknown = sorted(set(instance) - set(properties))
-            for key in unknown:
-                errors.append(f"{path}: additional property {key!r} is not allowed")
-    if isinstance(instance, (list, tuple)):
-        items_schema = schema.get("items")
-        if isinstance(items_schema, dict):
-            for i, item in enumerate(instance):
-                _validate_node(item, items_schema, f"{path}[{i}]", errors)
-
-
-def validate_payload(payload: Any, schema: dict[str, Any]) -> list[str]:
-    """Validate ``payload`` against a contract schema; return error strings.
-
-    Empty list = valid.  Deterministic order: schema-declared order for
-    required/properties, index order for arrays.
-    """
-    errors: list[str] = []
-    _validate_node(payload, schema, "$", errors)
-    return errors

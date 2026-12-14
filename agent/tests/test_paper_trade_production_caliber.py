@@ -69,13 +69,13 @@ def test_tencent_execution_adapter_reads_only_the_raw_endpoint(monkeypatch):
 
 def test_missing_calendar_is_retryable_not_a_closed_day():
     import json
-    from src.tools.paper_trade.tool import run_paper_trade_step
+    from src.paper.matching.simulation import simulate
 
     class IncompleteCalendar:
         def get_trade_calendar(self, *args):
             return pd.DataFrame(columns=["cal_date", "is_open"])
 
-    document = json.loads(run_paper_trade_step({"account_id": "a", "market": "cn_a",
+    document = json.loads(simulate({"account_id": "a", "market": "cn_a",
         "account_state": {"cash": 1000}, "from_date": "2026-10-20", "to_date": "2026-10-20", "orders": []},
         calendar_client=IncompleteCalendar(), limits_client=None, ch_client=None, loader=None))
     assert document["code"] == "PAPER_DATA_NOT_READY"

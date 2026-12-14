@@ -185,3 +185,23 @@ def test_scan_today_signals_no_match_when_rsi_history_insufficient() -> None:
 
     assert scan_today_signals(profile, target_date="2026-04-06", price_frames=frames) == []
 
+
+
+def test_scan_tool_reads_existing_profile_without_overwriting_it(tmp_path, monkeypatch):
+    import json
+
+    from src.config.accessor import get_env_config
+    from src.tools.path_utils import FileRoots
+    from src.tools.shadow_account_tool import ScanShadowSignalsTool
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    profile = _profile()
+    path = tmp_path / "shadow_accounts" / f"{profile.shadow_id}.json"
+    path.parent.mkdir()
+    original = json.dumps(profile.to_dict())
+    path.write_text(original, encoding="utf-8")
+    tool = ScanShadowSignalsTool(roots=FileRoots.from_config(get_env_config().api))
+    result = json.loads(tool.execute(shadow_id=profile.shadow_id))
+    assert result["status"] == "ok"
+    assert result["shadow_id"] == profile.shadow_id
+    assert path.read_text(encoding="utf-8") == original

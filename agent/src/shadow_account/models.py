@@ -1,28 +1,14 @@
-"""Shadow Account data contracts (frozen dataclasses).
-
-See `docs/shadow-account-spec.md` for the full contract. These types are the
-stable boundary between extractor / codegen / backtester / reporter.
-"""
+"""Frozen data contracts for previously saved Shadow Account profiles."""
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass
 from typing import Any
 
-#: Deterministic price-context feature names shared across the pipeline.
-#: The extractor computes these as-of ``buy_dt``, codegen flattens their
-#: ``{min,max}`` bounds into the template, and the scanner evaluates them in
-#: real time. Defining the names here — on the stable data-contract boundary —
-#: keeps the three modules from drifting apart.
+# Price features recognized in existing profiles.
 PRICE_FEATURES: tuple[str, ...] = ("entry_rsi14", "prior_5d_return")
 
 #: Canonical comparison spellings accepted inside an ``entry_condition`` value.
-#: This is the shared *spelling* vocabulary: the live scanner and the generated
-#: signal engine both parse operators through this table, so neither side
-#: invents its own names. Honouring an operator is a separate matter —
-#: ``scanner._compare`` evaluates every canonical operator, whereas the
-#: generated engine expresses the inclusive subset (``>=`` / ``<=``) only and
-#: raises for anything else.
 COMPARISON_ALIASES: dict[str, str] = {
     ">": ">",
     "gt": ">",
@@ -122,47 +108,3 @@ class ShadowProfile:
     def to_dict(self) -> dict[str, Any]:
         """Serialize to JSON-safe dict."""
         return asdict(self)
-
-
-@dataclass(frozen=True)
-class AttributionBreakdown:
-    """Delta PnL attribution between user's realized trades and shadow.
-
-    All PnL fields are in the journal's account currency.
-    """
-
-    missed_signals_pnl: float
-    noise_trades_pnl: float
-    early_exit_pnl: float
-    late_exit_pnl: float
-    overtrading_pnl: float
-    counterfactual_trades: tuple[dict[str, Any], ...] = field(default_factory=tuple)
-    # Roundtrips settled in other currencies than the shadow pool's, kept out
-    # of the comparison (currency -> count). Empty for single-currency journals.
-    excluded_currencies: dict[str, int] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class ShadowBacktestResult:
-    """Output of multi-market shadow backtest + attribution.
-
-    Each PnL is None when that side of the comparison was not measured:
-    ``shadow_total_pnl`` when the runner produced no usable metrics, and
-    ``real_total_pnl`` when no usable journal was available. A failed
-    comparison must never render as 0.0, which would read as a measured
-    break-even.
-    """
-
-    shadow_id: str
-    per_market: dict[str, dict[str, float]]
-    combined: dict[str, float]
-    equity_curves: dict[str, list[tuple[str, float]]]
-    attribution: AttributionBreakdown
-    shadow_total_pnl: float | None
-    real_total_pnl: float | None
-    delta_pnl: float | None
-
-    @property
-    def comparison_available(self) -> bool:
-        """True only when both sides were measured, so a delta is meaningful."""
-        return self.shadow_total_pnl is not None and self.real_total_pnl is not None

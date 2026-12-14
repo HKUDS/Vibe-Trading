@@ -1,4 +1,4 @@
-"""T6 gate — the 5m strategy-mode gates of the public ``paper_trade_step``.
+"""T6 gate — the 5m strategy-mode gates of ``paper_trade`` simulation.
 
 A 5m strategy step is driven by the strategy file the caller points at, so the
 declared UNIVERSE is the only thing that can bound the order set.  These tests

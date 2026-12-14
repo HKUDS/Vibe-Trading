@@ -41,7 +41,6 @@ LIST_DICT_PARAMS = {
     "get_market_data": ("codes",),
     "get_fund_flow": ("codes",),
     "get_stock_profile": ("sections",),
-    "run_shadow_backtest": ("markets",),
 }
 
 
@@ -148,7 +147,7 @@ def test_run_desk_composes_without_launching(mcp_server, tmp_path, monkeypatch):
 
 
 def test_optional_string_list_is_coerced(mcp_server, tmp_path, monkeypatch) -> None:
-    """run_shadow_backtest.markets as a JSON string must not fail validation."""
+    """start_research_goal.criteria as a JSON string must not fail validation."""
     from src.goal import GoalStore
 
     monkeypatch.setattr(mcp_server, "_goal_store", GoalStore(db_path=tmp_path / "g.db"))

@@ -37,7 +37,7 @@ from typing import Any, Iterable, Mapping, Sequence
 import pandas as pd
 
 from src.config.paths import get_runtime_root
-from src.tools.paper_trade.tool import run_paper_trade_step
+from src.paper.matching.simulation import simulate
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "paper_trade" / "5m"
 
@@ -304,7 +304,7 @@ def _payload(**overrides: Any) -> dict[str, Any]:
 def _run(payload: dict[str, Any], *, loader: Any = None, calendar: Any = None):
     loader = FixtureLoader() if loader is None else loader
     calendar = FixtureCalendar((payload["to_date"],)) if calendar is None else calendar
-    document = run_paper_trade_step(
+    document = simulate(
         payload,
         loader=loader,
         ch_client=None,

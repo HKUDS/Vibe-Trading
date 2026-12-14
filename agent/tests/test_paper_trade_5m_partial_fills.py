@@ -37,7 +37,7 @@ import pytest
 from src.paper.matching import engine
 from src.paper.matching.data import fetch_market_data
 from src.paper.matching.schema import CANCELED_REASON_CODE, parse_request
-from src.tools.paper_trade.tool import run_paper_trade_step
+from src.paper.matching.simulation import simulate
 
 _DAY = "2026-10-20"
 _PREV = "2026-10-19"
@@ -550,7 +550,7 @@ def test_manual_qa_market_partial() -> None:
         "fill_model": "volume_share",
         "order_volume_ratio": 0.1,
     }
-    raw = run_paper_trade_step(
+    raw = simulate(
         payload,
         loader=_FakeLoader({_SYM: _partial_market_day()}),
         ch_client=_FakeChClient(),

@@ -167,7 +167,7 @@ def reconcile_document(account_state: Any, result: Any) -> dict[str, Any]:
         or result.get("tool") not in ("paper_trade", "paper_trade_step")
         or result.get("status") not in (None, "ok")
     ):
-        raise ValueError("result must be a successful paper_trade_step or paper_trade simulation document")
+        raise ValueError("result must be a successful paper_trade simulation document")
     market = _text(result.get("market"), "result.market")
     fee_model = result.get("effective_fee_model")
     if not isinstance(fee_model, dict):

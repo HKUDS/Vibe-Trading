@@ -1054,14 +1054,7 @@ export const api = {
     },
   },
 
-  // Swarm API
-  listSwarmPresets: () => request<SwarmPreset[]>("/swarm/presets"),
-  createSwarmRun: (preset_name: string, user_vars: Record<string, string>) =>
-    request<{ id: string; status: string }>("/swarm/runs", {
-      method: "POST",
-      body: JSON.stringify({ preset_name, user_vars, language: i18n.resolvedLanguage }),
-    }),
-  listSwarmRuns: () => request<SwarmRunSummary[]>("/swarm/runs"),
+  // Desk and historical Swarm run details, events and cancellation.
   getSwarmRun: (id: string) => request<Record<string, unknown>>(`/swarm/runs/${id}`),
   swarmSseUrl: (id: string, lastIndex = 0) => {
     const url = `${BASE}/swarm/runs/${id}/events`;
@@ -1070,7 +1063,7 @@ export const api = {
   cancelSwarmRun: (id: string) =>
     request<{ status: string }>(`/swarm/runs/${id}/cancel`, { method: "POST" }),
   retrySwarmRun: (id: string, resume = false) =>
-    request<{ id: string; status: string; preset_name: string }>(`/swarm/runs/${id}/retry${resume ? "?resume=true" : ""}`, { method: "POST" }),
+    request<{ id: string; status: string; preset_name: string }>(`/api/desk/runs/${id}/retry${resume ? "?resume=true" : ""}`, { method: "POST" }),
   getLLMSettings: () => request<LLMSettings>("/settings/llm"),
   updateLLMSettings: (settings: UpdateLLMSettingsRequest) =>
     request<LLMSettings>("/settings/llm", {
@@ -1350,25 +1343,6 @@ export interface ScheduledResearchProposal {
   job: ScheduledResearchProposalJob;
   job_id?: string | null;
   committed_job_id?: string | null;
-}
-
-// --- Swarm types ---
-
-export interface SwarmPreset {
-  name: string;
-  title: string;
-  description: string;
-  agent_count: number;
-  variables: { name: string; description: string; required: boolean }[];
-}
-
-export interface SwarmRunSummary {
-  id: string;
-  preset_name: string;
-  status: string;
-  created_at: string;
-  task_count: number;
-  completed_count: number;
 }
 
 export interface LLMProviderOption {

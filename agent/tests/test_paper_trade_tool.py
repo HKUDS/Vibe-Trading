@@ -33,14 +33,9 @@ import pytest
 
 from src.config.paths import get_runtime_root
 from src.paper.matching import engine, state_hash
-from src.tools.paper_trade import tool as tool_module
-from src.paper.matching.schema import (
-    MARKETS,
-    load_contract_schema,
-    parse_request,
-    validate_payload,
-)
-from src.tools.paper_trade.tool import PaperTradeStepTool, run_paper_trade_step
+from src.paper.matching import simulation as tool_module
+from tests.paper_contracts import validate_payload, load_contract_schema
+from src.paper.matching.simulation import simulate
 
 _CN_A_DAY = "2026-10-20"  # Tuesday
 _CN_A_PREV = "2026-10-19"
@@ -145,7 +140,7 @@ def _cn_a_fakes(*, target_bar: float | None = 1421.0, prev_bar: float | None = 1
 
 
 def test_orders_mode_returns_the_success_document() -> None:
-    text = run_paper_trade_step(_payload(), **_cn_a_fakes())
+    text = simulate(_payload(), **_cn_a_fakes())
     doc = json.loads(text)
     assert doc["schema_version"] == "pt-v1.1"
     assert doc["tool"] == "paper_trade_step"
@@ -164,8 +159,8 @@ def test_orders_mode_returns_the_success_document() -> None:
 
 
 def test_success_document_is_byte_deterministic_across_runs() -> None:
-    first = run_paper_trade_step(_payload(), **_cn_a_fakes())
-    second = run_paper_trade_step(_payload(), **_cn_a_fakes())
+    first = simulate(_payload(), **_cn_a_fakes())
+    second = simulate(_payload(), **_cn_a_fakes())
     assert first == second
 
 
@@ -175,7 +170,7 @@ def test_success_document_is_byte_deterministic_across_runs() -> None:
 def test_target_day_without_a_bar_returns_in_band_not_ready() -> None:
     # Neither leg serves the target day → readiness fails → in-band envelope.
     fakes = _cn_a_fakes(target_bar=None, prev_bar=1418.0)
-    doc = json.loads(run_paper_trade_step(_payload(), **fakes))
+    doc = json.loads(simulate(_payload(), **fakes))
     assert doc["status"] == "error"
     assert doc["code"] == "PAPER_DATA_NOT_READY"
     assert doc["account_id"] == "pa_t6"  # verbatim even on error (AM-4-4)
@@ -190,7 +185,7 @@ def test_target_day_without_a_bar_returns_in_band_not_ready() -> None:
 
 
 def test_malformed_market_is_invalid_request_echoed_verbatim() -> None:
-    doc = json.loads(run_paper_trade_step(_payload(market="xyz")))
+    doc = json.loads(simulate(_payload(market="xyz")))
     assert doc["status"] == "error"
     assert doc["code"] == "INVALID_REQUEST"
     # T5 decision 5: the raw malformed market is echoed verbatim (honest
@@ -207,14 +202,14 @@ def test_malformed_market_is_invalid_request_echoed_verbatim() -> None:
 def test_missing_account_id_is_invalid_request_with_empty_echo() -> None:
     payload = _payload()
     del payload["account_id"]
-    doc = json.loads(run_paper_trade_step(payload))
+    doc = json.loads(simulate(payload))
     assert doc["code"] == "INVALID_REQUEST"
     assert doc["account_id"] == ""  # non-string degrades to "" (never leaks)
     assert "account_id" in doc["message"]
 
 
 def test_non_dict_payload_is_invalid_request() -> None:
-    doc = json.loads(run_paper_trade_step(["not", "an", "object"]))
+    doc = json.loads(simulate(["not", "an", "object"]))
     assert doc["code"] == "INVALID_REQUEST"
     assert doc["account_id"] == "" and doc["market"] == ""
     assert "received_state_hash" not in doc
@@ -222,7 +217,7 @@ def test_non_dict_payload_is_invalid_request() -> None:
 
 def test_both_orders_and_strategy_path_violates_the_xor_gate() -> None:
     payload = _payload(strategy_path="agent/strategies/x.py")
-    doc = json.loads(run_paper_trade_step(payload))
+    doc = json.loads(simulate(payload))
     assert doc["code"] == "INVALID_REQUEST"
     assert "got both" in doc["message"]
     assert doc["account_id"] == "pa_t6" and doc["market"] == "cn_a"
@@ -230,7 +225,7 @@ def test_both_orders_and_strategy_path_violates_the_xor_gate() -> None:
 
 def test_neither_orders_nor_strategy_path_violates_the_xor_gate() -> None:
     payload = _payload(orders=None)
-    doc = json.loads(run_paper_trade_step(payload))
+    doc = json.loads(simulate(payload))
     assert doc["code"] == "INVALID_REQUEST"
     assert "got neither" in doc["message"]
 
@@ -240,7 +235,7 @@ def test_reversed_range_is_invalid_request() -> None:
     payload = _payload(market="hk", from_date=_HK_DAY, to_date="2026-10-15",
                        fee_model=dict(_HK_FEES),
                        orders=[{"symbol": "00700.HK", "side": "buy", "qty": 100}])
-    doc = json.loads(run_paper_trade_step(payload))
+    doc = json.loads(simulate(payload))
     assert doc["code"] == "INVALID_REQUEST"
     assert "from_date" in doc["message"] and "to_date" in doc["message"]
 
@@ -251,7 +246,7 @@ def test_orders_mode_multiday_is_invalid_request() -> None:
                        fee_model=dict(_HK_FEES),
                        orders=[{"symbol": "00700.HK", "side": "buy", "qty": 100}])
     loader = FakeLoader({"00700.HK": _frame([("2026-10-15", 416.0), (_HK_DAY, 417.8)])}, "tencent")
-    doc = json.loads(run_paper_trade_step(payload, loader=loader))
+    doc = json.loads(simulate(payload, loader=loader))
     assert doc["code"] == "INVALID_REQUEST"
     assert "from_date == to_date" in doc["message"]
 
@@ -264,7 +259,7 @@ def _hk_success_hash(account_state: dict) -> str:
                        to_date=_HK_DAY, fee_model=dict(_HK_FEES),
                        orders=[{"symbol": "00700.HK", "side": "buy", "qty": 100}])
     loader = FakeLoader({"00700.HK": _frame([(_HK_DAY, 417.8)])}, "tencent")
-    doc = json.loads(run_paper_trade_step(payload, loader=loader))
+    doc = json.loads(simulate(payload, loader=loader))
     assert "received_state_hash" in doc, doc
     return doc["received_state_hash"]
 
@@ -312,7 +307,7 @@ def test_strategy_path_routes_to_run_strategy_path(monkeypatch: pytest.MonkeyPat
                        account_state={"cash": 100000.0,
                                       "positions": [{"symbol": "00700.HK", "qty": 100, "avg_cost": 400.0}]})
     loader = FakeLoader({"00700.HK": _frame([(_HK_DAY, 417.8)])}, "tencent")
-    doc = json.loads(run_paper_trade_step(payload, loader=loader, timeout_seconds=12.5))
+    doc = json.loads(simulate(payload, loader=loader, timeout_seconds=12.5))
 
     # The T7 seam receives exactly the contracted kwargs.
     assert set(recorded) == {
@@ -346,7 +341,7 @@ def test_orders_mode_never_consults_strategy_universe(monkeypatch: pytest.Monkey
                        fee_model=dict(_HK_FEES),
                        orders=[{"symbol": "00700.HK", "side": "buy", "qty": 100}])
     loader = FakeLoader({"00700.HK": _frame([(_HK_DAY, 417.8)])}, "tencent")
-    doc = json.loads(run_paper_trade_step(payload, loader=loader))
+    doc = json.loads(simulate(payload, loader=loader))
     assert "status" not in doc  # success document, not an error envelope
     assert doc["fills"][0]["symbol"] == "00700.HK"
 
@@ -379,7 +374,7 @@ def test_strategy_path_cash_only_account_fills_via_declared_universe() -> None:
         from_date=_US_DAY, to_date=_US_DAY, fee_model=dict(_US_FEES),
     )
     loader = FakeLoader({"SYNTH-4TO1": _synth_frame()}, "sina")
-    doc = json.loads(run_paper_trade_step(payload, loader=loader))
+    doc = json.loads(simulate(payload, loader=loader))
 
     assert "status" not in doc, doc  # success document, not an error envelope
     # Hand-computed us golden: close 128.5, fee max(100×0.0049, 0.99) = 0.99;
@@ -395,124 +390,6 @@ def test_strategy_path_cash_only_account_fills_via_declared_universe() -> None:
     assert validate_payload(doc, load_contract_schema("result")) == []
 
 
-# ── the hand-written MCP wrapper (VD-12) ──
-
-
-def _mcp_wrapper():
-    import mcp_server
-
-    return mcp_server, (
-        getattr(mcp_server.paper_trade_step, "fn", None)
-        or getattr(mcp_server.paper_trade_step, "__wrapped__", mcp_server.paper_trade_step)
-    )
-
-
-def test_mcp_wrapper_builds_the_payload_and_delegates(monkeypatch: pytest.MonkeyPatch) -> None:
-    captured: dict = {}
-
-    def _recorder(payload, **kwargs):
-        captured["payload"] = payload
-        captured["kwargs"] = kwargs
-        return "SENTINEL"
-
-    monkeypatch.setattr(tool_module, "run_paper_trade_step", _recorder)
-    _mcp_server, wrapper = _mcp_wrapper()
-    out = wrapper(
-        account_id="pa_mcp", market="hk",
-        account_state={"cash": 1.0, "positions": []},
-        from_date=_HK_DAY, to_date=_HK_DAY,
-        orders=[{"symbol": "00700.HK", "side": "buy", "qty": 100}],
-        fee_model={"commission_min": 3.0},
-    )
-    assert out == "SENTINEL"
-    payload = captured["payload"]
-    assert payload["account_id"] == "pa_mcp" and payload["market"] == "hk"
-    assert payload["orders"] == [{"symbol": "00700.HK", "side": "buy", "qty": 100}]
-    assert payload["fee_model"] == {"commission_min": 3.0}
-    # Optional keys absent from the call are absent from the payload (never null).
-    assert "strategy_path" not in payload
-
-
-def test_mcp_wrapper_omits_absent_optional_keys(monkeypatch: pytest.MonkeyPatch) -> None:
-    captured: dict = {}
-
-    def _recorder(payload, **kwargs):
-        captured["payload"] = payload
-        return "X"
-
-    monkeypatch.setattr(tool_module, "run_paper_trade_step", _recorder)
-    _mcp_server, wrapper = _mcp_wrapper()
-    wrapper(account_id="a", market="us", account_state={"cash": 0.0, "positions": []},
-            from_date=_HK_DAY, to_date=_HK_DAY)
-    payload = captured["payload"]
-    assert "orders" not in payload and "strategy_path" not in payload and "fee_model" not in payload
-    assert "order_volume_ratio" not in payload
-
-
-def test_mcp_wrapper_forwards_order_volume_ratio_into_the_parsed_request(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    captured: dict = {}
-
-    def _recorder(payload, **kwargs):
-        captured["payload"] = payload
-        # The real boundary parser, so the assertion is about the request
-        # contract rather than the wrapper's dict literal.
-        captured["request"] = parse_request(payload)
-        return "SENTINEL"
-
-    monkeypatch.setattr(tool_module, "run_paper_trade_step", _recorder)
-    _mcp_server, wrapper = _mcp_wrapper()
-    out = wrapper(
-        account_id="pa_mcp_v13", market="cn_a",
-        account_state={"cash": 100000.0, "positions": []},
-        from_date=_CN_A_DAY, to_date=_CN_A_DAY,
-        orders=[],
-        interval="5m",
-        fill_model="volume_share",
-        order_volume_ratio=0.25,
-    )
-    assert out == "SENTINEL"
-    assert captured["payload"]["order_volume_ratio"] == 0.25
-    request = captured["request"]
-    assert request.fill_model == "volume_share"
-    assert request.order_volume_ratio == 0.25
-    assert request.uses_v1_3 is True
-
-
-def test_mcp_wrapper_description_carries_the_frozen_phrase() -> None:
-    mcp_server, _wrapper = _mcp_wrapper()
-    phrase = "deterministic paper-trading matching engine; never places real orders"
-    assert phrase in (mcp_server.paper_trade_step.__doc__ or "")
-    assert phrase in PaperTradeStepTool.description
-
-
-def test_mcp_wrapper_end_to_end_matches_the_core_offline(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Drive the real wrapper → real core for hk, stubbing only the network leg.
-    from src.paper.matching import data as data_layer
-
-    monkeypatch.setattr(data_layer, "_resolve_network_loader",
-                        lambda *_a, **_k: FakeLoader({"00700.HK": _frame([(_HK_DAY, 417.8)])}, "tencent"))
-    _mcp_server, wrapper = _mcp_wrapper()
-    via_wrapper = wrapper(
-        account_id="pa_e2e", market="hk",
-        account_state={"cash": 100000.0, "positions": []},
-        from_date=_HK_DAY, to_date=_HK_DAY,
-        orders=[{"symbol": "00700.HK", "side": "buy", "qty": 100}],
-        fee_model=dict(_HK_FEES),
-    )
-    via_core = run_paper_trade_step(
-        {"account_id": "pa_e2e", "market": "hk",
-         "account_state": {"cash": 100000.0, "positions": []},
-         "from_date": _HK_DAY, "to_date": _HK_DAY,
-         "orders": [{"symbol": "00700.HK", "side": "buy", "qty": 100}],
-         "fee_model": dict(_HK_FEES)},
-        loader=FakeLoader({"00700.HK": _frame([(_HK_DAY, 417.8)])}, "tencent"),
-    )
-    assert via_wrapper == via_core
-    assert json.loads(via_wrapper)["fills"][0]["fee"] == 55.79  # hk golden cents
-
-
 # ── research-only red line (REQUIREMENTS R1) ──
 
 
@@ -521,34 +398,3 @@ def test_tool_module_exposes_no_trading_connector_or_order_surface() -> None:
     scoped = re.compile(r"trading_(account|orders|positions|quote|history|check|connections|select|place|cancel)")
     assert not scoped.search(source)
     assert "place_order" not in source and "cancel_order" not in source
-
-
-def test_tool_is_registered_readonly_and_available() -> None:
-    tool = PaperTradeStepTool()
-    assert tool.name == "paper_trade_step"
-    assert tool.is_readonly is True
-    assert tool.check_available() is True
-    assert tool.parameters["required"] == [
-        "account_id", "market", "account_state", "from_date", "to_date",
-    ]
-    assert set(tool.parameters["properties"]["market"]["enum"]) == set(MARKETS)
-
-
-def test_execute_delegates_the_kwargs_payload_to_the_core(monkeypatch: pytest.MonkeyPatch) -> None:
-    # execute() carries no injection seams, so stub the core to prove the
-    # BaseTool hands its kwargs through as the raw payload dict (offline).
-    captured: dict = {}
-
-    def _recorder(payload, **kwargs):
-        captured["payload"] = payload
-        return "DOC"
-
-    monkeypatch.setattr(tool_module, "run_paper_trade_step", _recorder)
-    out = PaperTradeStepTool().execute(
-        account_id="a", market="hk", account_state={"cash": 0.0, "positions": []},
-        from_date=_HK_DAY, to_date=_HK_DAY, orders=[],
-    )
-    assert out == "DOC"
-    assert captured["payload"]["account_id"] == "a"
-    assert captured["payload"]["market"] == "hk"
-    assert captured["payload"]["orders"] == []

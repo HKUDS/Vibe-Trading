@@ -29,12 +29,11 @@ import pytest
 
 from src.paper.matching import engine, wire
 from src.paper.matching.data import fetch_market_data
+from tests.paper_contracts import validate_payload, load_contract_schema
 from src.paper.matching.schema import (
     DateRange,
     ErrorEnvelope,
-    load_contract_schema,
     parse_request,
-    validate_payload,
 )
 from src.paper.matching.state_hash import effective_fee_model, state_hash
 

@@ -1,6 +1,5 @@
 """Account reads and authenticated, simulation-only paper mutations."""
 
-import json
 from subprocess import SubprocessError
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -63,9 +62,3 @@ def register_paper_trade_routes(app: FastAPI):
     @app.get("/api/paper-accounts/{account_id}/history", dependencies=[Depends(require_auth)])
     def account_history(account_id: str, offset: int = 0, limit: int = 100):
         return _call(read, "history", account_id, offset=offset, limit=limit)
-
-    @app.post("/api/paper-trade/step", dependencies=[Depends(require_settings_write_auth)])
-    def pure_step(body: dict):
-        from src.tools.paper_trade.tool import run_paper_trade_step
-
-        return json.loads(run_paper_trade_step(body))

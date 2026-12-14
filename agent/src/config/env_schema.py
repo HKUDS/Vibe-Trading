@@ -438,47 +438,14 @@ class APIConfig(_EnvBase):
 
 
 class SwarmConfig(_EnvBase):
-    """Multi-agent swarm execution parameters.
+    """Desk concurrency, run heartbeat and file handoff limits."""
 
-    Sources: ``src/swarm/node.py``, ``src/tools/swarm_tool.py``,
-    ``src/swarm/runtime.py``, ``src/swarm/grounding.py``,
-    ``src/swarm/evidence_handoff.py``.
-    """
-
-    swarm_worker_timeout: int = Field(alias="SWARM_WORKER_TIMEOUT", default=300)
-    swarm_worker_max_iter: int = Field(alias="SWARM_WORKER_MAX_ITER", default=50)
     swarm_max_workers: int = Field(alias="SWARM_MAX_WORKERS", default=4)
-    swarm_timeout: int = Field(alias="SWARM_TIMEOUT", default=1800)
     swarm_heartbeat_interval_s: float = Field(alias="SWARM_HEARTBEAT_INTERVAL_S", default=3.0)
-    swarm_stream_retry_delay_s: float = Field(alias="SWARM_STREAM_RETRY_DELAY_S", default=1.0)
-    swarm_stream_retry_max_delay_s: float = Field(
-        alias="SWARM_STREAM_RETRY_MAX_DELAY_S", default=30.0, ge=0
-    )
-    swarm_worker_retry_base_delay_s: float = Field(
-        alias="SWARM_WORKER_RETRY_BASE_DELAY_S", default=1.0, ge=0
-    )
-    swarm_worker_retry_max_delay_s: float = Field(
-        alias="SWARM_WORKER_RETRY_MAX_DELAY_S", default=30.0, ge=0
-    )
-    swarm_grounding_max_symbols: int = Field(alias="SWARM_GROUNDING_MAX_SYMBOLS", default=8)
     # Total bytes of upstream-produced files copied into one consumer's workspace.
     swarm_handoff_max_file_bytes: int = Field(
         alias="SWARM_HANDOFF_MAX_FILE_BYTES", default=64 * 1024 * 1024, ge=0
     )
-
-    @model_validator(mode="after")
-    def _validate_retry_delays(self) -> SwarmConfig:
-        if self.swarm_worker_retry_max_delay_s < self.swarm_worker_retry_base_delay_s:
-            raise ValueError(
-                "SWARM_WORKER_RETRY_MAX_DELAY_S must be greater than or equal to "
-                "SWARM_WORKER_RETRY_BASE_DELAY_S"
-            )
-        if self.swarm_stream_retry_max_delay_s < self.swarm_stream_retry_delay_s:
-            raise ValueError(
-                "SWARM_STREAM_RETRY_MAX_DELAY_S must be greater than or equal to "
-                "SWARM_STREAM_RETRY_DELAY_S"
-            )
-        return self
 
 
 # ---------------------------------------------------------------------------
@@ -505,9 +472,6 @@ class AgentTuningConfig(_EnvBase):
     vibe_trading_agent_max_iterations: int = Field(
         alias="VIBE_TRADING_AGENT_MAX_ITERATIONS", default=50, ge=1,
     )
-    # spawn_agent child: one focused task in a fresh context, the shape of a
-    # swarm worker, so it gets a swarm worker's budget (SWARM_WORKER_MAX_ITER
-    # and SWARM_WORKER_TIMEOUT; every shipped preset agent declares 50).
     subagent_max_iter: int = Field(alias="SUBAGENT_MAX_ITER", default=50, ge=1)
     # Seconds after which the child is cancelled; 0 disables. Cooperative: the
     # child stops at its next checkpoint, so a tool call it is running finishes
@@ -682,7 +646,7 @@ class EnvConfig(_EnvBase):
 
         cfg = EnvConfig()
         cfg.llm.timeout_seconds   # 120
-        cfg.swarm.swarm_timeout   # 1800
+        cfg.swarm.swarm_max_workers   # 4
     """
 
     llm: LLMConfig = Field(default_factory=LLMConfig)

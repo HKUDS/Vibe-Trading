@@ -85,9 +85,6 @@ def add_parser(subparsers):
             cmd.add_argument("--portfolio-source")
             cmd.add_argument("--label", required=True)
             cmd.add_argument("--request-id")
-    commands.add_parser("step", help="Run a pure step from a caller-owned JSON payload").add_argument(
-        "payload"
-    )
     commands.add_parser("simulate", help="Match a snapshot without saving it").add_argument("payload")
     commands.add_parser("reconcile", help="Audit an initial account_state and simulation result").add_argument("payload")
 
@@ -122,10 +119,6 @@ def dispatch(args):
             if action == "track":
                 params.setdefault("request_id", uuid4().hex)
             result = execute(PersonalAction(action=action, **params), timeout=None)
-        elif action == "step":
-            from src.tools.paper_trade.tool import run_paper_trade_step
-
-            result = json.loads(run_paper_trade_step(json.loads(Path(args.payload).read_text())))
         elif action in ("simulate", "reconcile"):
             payload = json.loads(Path(args.payload).read_text(encoding="utf-8"))
             if not isinstance(payload, dict):

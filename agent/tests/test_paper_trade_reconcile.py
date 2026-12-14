@@ -33,9 +33,9 @@ DAY = "2026-10-20"
 
 
 def _tool():
-    from src.tools.paper_trade_reconcile_tool import PaperTradeReconcileTool
+    from src.tools.paper_account_tool import PaperTradeTool
 
-    return PaperTradeReconcileTool()
+    return PaperTradeTool()
 
 
 def _document(**overrides):
@@ -69,7 +69,7 @@ def _document(**overrides):
 
 def _execute(document, account_state=None):
     return json.loads(
-        _tool().execute(
+        _tool().execute(action="reconcile",
             account_state=account_state or {"cash": 100000.0, "positions": []},
             result=document,
         )
@@ -376,7 +376,7 @@ def test_nonfinite_fill_is_contained_in_a_stable_error_envelope() -> None:
     payload = _execute(document)
 
     assert payload["status"] == "error"
-    assert payload["tool"] == "paper_trade_reconcile"
+    assert payload["tool"] == "paper_trade"
     assert "finite" in payload["error"]
 
 
@@ -384,28 +384,21 @@ def test_error_result_is_not_misreported_as_a_success_document() -> None:
     payload = _execute({"status": "error", "code": "INVALID_REQUEST"})
 
     assert payload["status"] == "error"
-    assert "successful paper_trade_step" in payload["error"]
+    assert "successful paper_trade simulation" in payload["error"]
 
 
-def test_tool_is_auto_discovered_as_readonly() -> None:
+def test_reconcile_is_only_available_on_unified_tool():
     from src.tools import build_registry
-
-    tool = build_registry(policy=ToolPolicy.from_config(get_env_config())).get("paper_trade_reconcile")
-
-    assert tool is not None
-    assert tool.is_readonly is True
+    names = build_registry(policy=ToolPolicy.from_config(get_env_config())).tool_names
+    assert "paper_trade" in names
+    assert not {"paper_trade_step", "paper_trade_reconcile"}.intersection(names)
 
 
-def test_mcp_wrapper_delegates_the_same_document() -> None:
+def test_mcp_wrapper_delegates_the_same_document():
     import mcp_server
-
-    payload = json.loads(
-        mcp_server.paper_trade_reconcile(
-            account_state={"cash": 100000.0, "positions": []},
-            result=_document(),
-        )
-    )
-
+    payload = json.loads(mcp_server.paper_trade("reconcile", {
+        "account_state": {"cash": 100000.0, "positions": []}, "result": _document(),
+    }))
     assert payload["status"] == "ok"
     assert payload["reconciled"] is True
 
@@ -415,10 +408,10 @@ def test_reconciliation_is_byte_deterministic_for_unrelated_field_order() -> Non
     second = copy.deepcopy(first)
     second["zzz_future_extension"] = {"b": 1, "a": 2}
 
-    left = _tool().execute(
+    left = _tool().execute(action="reconcile",
         account_state={"cash": 100000.0, "positions": []}, result=first
     )
-    right = _tool().execute(
+    right = _tool().execute(action="reconcile",
         account_state={"cash": 100000.0, "positions": []}, result=second
     )
 
@@ -480,7 +473,7 @@ def _price_frame(days):
 
 @pytest.mark.parametrize("side", ["buy", "sell"])
 def test_real_step_output_reconciles_end_to_end_offline(side) -> None:
-    from src.tools.paper_trade.tool import run_paper_trade_step
+    from src.paper.matching.simulation import simulate
 
     account_state = {"cash": 100000.0, "positions": []}
     if side == "sell":
@@ -488,7 +481,7 @@ def test_real_step_output_reconciles_end_to_end_offline(side) -> None:
             {"symbol": "600519.SH", "qty": 100, "avg_cost": 9.0}
         ]
     result = json.loads(
-        run_paper_trade_step(
+        simulate(
             {
                 "account_id": "pa_reconcile",
                 "market": "cn_a",

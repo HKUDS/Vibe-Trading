@@ -6,9 +6,9 @@ Zero API key required for HK/US/crypto research markets (yfinance, OKX,
 AKShare are free). Trading connector tools are profile-scoped and require the
 selected connector's own local app or OAuth setup.
 
-Surfaces 86 tools: skills, research goals, strategy discovery,
+Surfaces 81 tools: skills, research goals, strategy discovery,
 backtest/factor/options/pattern
-analysis, deterministic paper-trading matching (paper_trade_step), market data, fundamentals & capital-flow & news & discovery
+analysis, deterministic paper matching, market data, fundamentals & capital-flow & news & discovery
 (get_fund_flow / get_dragon_tiger / get_northbound_flow / get_southbound_flow /
 get_margin_trading /
 get_block_trades / get_shareholder_count / get_lockup_expiry / get_sector_info /
@@ -955,7 +955,7 @@ def paper_trade(action: str, params: dict) -> str:
     """Manage paper and shadow accounts, learn personal strategies, review history and backtest. No broker orders.
 
     Args:
-        action: create, order, cancel, settle, fx, attach, detach, hide, import, backtest, review, track, switch, combine or stop.
+        action: simulate, reconcile, create, order, cancel, settle, fx, attach, detach, hide, import, backtest, review, track, switch, combine or stop.
         params: Supply account_id for existing-account operations only. Create with label, base_currency, cash and optional
             strategy_ref (backtest run ID). Use request_id for create, order, attach and detach.
             Combine takes account_ids and base_currency. Import accepts transfers keyed by date then
@@ -965,6 +965,9 @@ def paper_trade(action: str, params: dict) -> str:
             Import uses journal_path, cash, through and optional flows. Omit source_id until updating. Backtest/review use
             source_id and version, optional target, cash and robustness. Track adds label and request_id.
             Switch uses account_id and version. Stop uses account_id.
+            Create also accepts positions or a snapshot containing cash and positions, and interval 1D or 5m.
+            Simulate uses simulation with market, account_state, from_date, to_date and orders or strategy_path.
+            Reconcile uses account_state and result. Neither action writes the ledger.
             Order uses symbol, side, qty and optional limit_price. Cancel uses order_id. Hide uses hidden.
 
     Returns:
@@ -972,119 +975,7 @@ def paper_trade(action: str, params: dict) -> str:
     """
     from src.tools.paper_account_tool import PaperTradeTool
 
-    return PaperTradeTool().execute(**dict(params,action=action))
-
-
-@mcp.tool
-def paper_trade_step(
-    account_id: str,
-    market: str,
-    account_state: _lenient_dict_any,
-    from_date: str,
-    to_date: str,
-    orders: _lenient_dict_list_opt = None,
-    strategy_path: str | None = None,
-    fee_model: _lenient_dict_any_opt = None,
-    interval: str | None = None,
-    session: str | None = None,
-    path_model: str | None = None,
-    fill_model: str | None = None,
-    order_volume_ratio: float | None = None,
-    cancel_schedule: _lenient_dict_list_opt = None,
-) -> str:
-    """Run one step of the deterministic paper-trading matching engine; never places real orders.
-
-    Matches the injected ``orders`` (or, in Step 7, a ``strategy_path``'s
-    per-day orders) against bars under the market's frozen rules (T+1, price
-    limits, board lots, fees) and returns ONE in-band JSON document on
-    ``result.content[0].text``: the pt-v1.1/pt-v1.2/pt-v1.3/pt-v1.4 success result, or an AM-5
-    error envelope (``PAPER_DATA_NOT_READY`` retryable / ``INVALID_REQUEST``
-    non-retryable) on the SAME channel — never a transport error. Research-only:
-    it reads market data and the injected ledger, matches on paper, and writes
-    nothing; no broker or trading-connector order path exists here.
-
-    Args:
-        account_id: Account identifier, echoed verbatim in the result.
-        market: One of ``cn_a`` / ``hk`` / ``us`` — selects the frozen rule set.
-        account_state: RM-injected ledger snapshot ``{cash, positions:[{symbol,
-            qty, avg_cost}]}``. Hashed raw for ``received_state_hash``.
-        from_date: Inclusive range start ``YYYY-MM-DD``. Orders mode requires
-            ``from_date == to_date`` (single day); multi-day ranges are
-            strategy_path mode only.
-        to_date: Inclusive range end ``YYYY-MM-DD`` (the target trading day).
-        orders: Orders-mode array of ``{symbol, side, qty, limit?, order_id?}``.
-            Non-null ids select v1.4 (single-day 5m cn_a only). Exactly one of
-            ``orders`` / ``strategy_path`` must be given; an empty array
-            is the zero-order pure-valuation path.
-        strategy_path: Strategy mode — path to an AST-hardened strategy whose
-            per-day orders are matched. Exactly one of ``orders`` /
-            ``strategy_path``.
-        fee_model: Optional per-key fee overrides merged over the market
-            defaults (AM-4-3: RM always injects it explicitly).
-        interval: Optional pt-v1.2 bar interval — ``1d`` (default) or ``5m``;
-            ``5m`` is cn_a-only.
-        session: Optional pt-v1.2 session selector — ``auto`` (default) or
-            ``cn_a``; ``cn_a`` requires market ``cn_a``.
-        path_model: Optional pt-v1.2 reference-price model — ``bar_median``
-            (default) or ``bar_close``; ignored for ``1d``.
-        fill_model: Optional fill model — ``all_or_none`` (default) or
-            ``volume_share`` (pt-v1.3; requires ``interval='5m'`` and cn_a).
-        order_volume_ratio: Optional pt-v1.3 per-order share of available
-            volume, ``0 < r <= 1``; only with ``fill_model='volume_share'``.
-            Omitted means 1.0.
-        cancel_schedule: Optional pt-v1.4 ``[{order_id, at}]`` for single-day
-            5m cn_a orders mode. Times are same-day five-minute session boundaries
-            in ``YYYY-MM-DDTHH:MM:00+08:00``. Cancels precede same-label matching,
-            stop further fills as pending_cancel and settle at day end. Omitted
-            or null keeps the legacy model; [] selects v1.4. No broker writes.
-    """
-    from src.tools.paper_trade.tool import run_paper_trade_step
-
-    payload: dict[str, Any] = {
-        "account_id": account_id,
-        "market": market,
-        "account_state": account_state,
-        "from_date": from_date,
-        "to_date": to_date,
-    }
-    if orders is not None:
-        payload["orders"] = orders
-    if strategy_path is not None:
-        payload["strategy_path"] = strategy_path
-    if fee_model is not None:
-        payload["fee_model"] = fee_model
-    if interval is not None:
-        payload["interval"] = interval
-    if session is not None:
-        payload["session"] = session
-    if path_model is not None:
-        payload["path_model"] = path_model
-    if fill_model is not None:
-        payload["fill_model"] = fill_model
-    if order_volume_ratio is not None:
-        payload["order_volume_ratio"] = order_volume_ratio
-    if cancel_schedule is not None:
-        payload["cancel_schedule"] = cancel_schedule
-    return run_paper_trade_step(payload)
-
-
-@mcp.tool
-def paper_trade_reconcile(account_state: _lenient_dict_any, result: _lenient_dict_any) -> str:
-    """Independently reconcile a paper-trading result without market or broker access.
-
-    Replays the supplied fills from the initial ledger and checks fees, cash,
-    positions, cn_a T+1 availability, end_state and NAV arithmetic. The report
-    distinguishes verified ledger facts from market-value and hash checks that
-    the result alone cannot establish. Research only; no orders are placed.
-
-    Args:
-        account_state: Initial ``{cash, positions}`` ledger supplied to the step.
-        result: Successful ``paper_trade_step`` document to audit.
-    """
-    registry = _get_registry()
-    return registry.execute(
-        "paper_trade_reconcile", {"account_state": account_state, "result": result}
-    )
+    return PaperTradeTool().execute(**dict(params, action=action))
 
 
 # ---------------------------------------------------------------------------
@@ -3356,112 +3247,7 @@ def analyze_trade_journal(
 
 
 # ---------------------------------------------------------------------------
-# Shadow Account tools (4)
-# ---------------------------------------------------------------------------
-
-
-@mcp.tool
-def extract_shadow_strategy(
-    journal_path: str,
-    min_support: int = 3,
-    max_rules: int = 5,
-) -> str:
-    """Legacy profiles only. For personal strategies and forward accounts use paper_trade and paper_account.
-
-    Extract a Shadow Account profile (3-5 human-readable if-then rules)
-    from the user's profitable roundtrips in a trade journal.
-
-    Run `analyze_trade_journal` first if the journal hasn't been parsed.
-    Returns shadow_id + rules preview. Profile persists to
-    ~/.vibe-trading/shadow_accounts/.
-
-    Args:
-        journal_path: Path to the CSV/Excel broker export.
-        min_support: Minimum profitable roundtrips required to back one rule.
-        max_rules: Maximum rules to return (typically 3-5).
-    """
-    registry = _get_registry()
-    return registry.execute(
-        "extract_shadow_strategy",
-        {
-            "journal_path": journal_path,
-            "min_support": min_support,
-            "max_rules": max_rules,
-        },
-    )
-
-
-@mcp.tool
-def run_shadow_backtest(
-    shadow_id: str,
-    window_start: str = "",
-    window_end: str = "",
-    markets: _lenient_str_list_opt = None,
-    journal_path: str = "",
-) -> str:
-    """Legacy profiles only. For personal strategies and forward accounts use paper_trade and paper_account.
-
-    Run a multi-market backtest (A股/港股/美股/crypto) on a Shadow Account
-    profile and compute delta-PnL attribution vs the user's realized trades.
-
-    Markets are backtested per settlement currency (CNY / HKD / USD pools;
-    us + crypto share the USD pool); the headline PnL uses the profile's
-    source-market currency.
-
-    Requires `extract_shadow_strategy` to have run first.
-
-    Args:
-        shadow_id: ID returned by extract_shadow_strategy.
-        window_start: ISO date, default today-1y.
-        window_end: ISO date, default today.
-        markets: Subset of ["china_a", "hk", "us", "crypto"], default all four.
-        journal_path: Original journal path (enables attribution), optional.
-    """
-    registry = _get_registry()
-    params: dict[str, Any] = {"shadow_id": shadow_id}
-    if window_start:
-        params["window_start"] = window_start
-    if window_end:
-        params["window_end"] = window_end
-    if markets:
-        params["markets"] = markets
-    if journal_path:
-        params["journal_path"] = journal_path
-    return registry.execute("run_shadow_backtest", params)
-
-
-@mcp.tool
-def render_shadow_report(
-    shadow_id: str,
-    include_today_signals: bool = True,
-    window_start: str = "",
-    window_end: str = "",
-    journal_path: str = "",
-) -> str:
-    """Legacy profiles only. For personal strategies and forward accounts use paper_trade and paper_account.
-
-    Render the Shadow Account HTML/PDF report (8 sections + charts) for
-    a shadow_id. If no cached backtest, one is run automatically.
-
-    Args:
-        shadow_id: Shadow Account ID.
-        include_today_signals: Include today's market scan section.
-        window_start: Optional backtest window override.
-        window_end: Optional backtest window override.
-        journal_path: Original journal path (for attribution), optional.
-    """
-    registry = _get_registry()
-    params: dict[str, Any] = {
-        "shadow_id": shadow_id,
-        "include_today_signals": include_today_signals,
-    }
-    if window_start:
-        params["window_start"] = window_start
-    if window_end:
-        params["window_end"] = window_end
-    if journal_path:
-        params["journal_path"] = journal_path
-    return registry.execute("render_shadow_report", params)
+# Existing Shadow Account profiles
 
 
 @mcp.tool

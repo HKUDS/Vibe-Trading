@@ -3,37 +3,31 @@
 from __future__ import annotations
 
 import copy
-from pathlib import Path
 
 import pytest
 
 from src.paper.matching import schema, wire
 from tests.test_paper_trade_cancellation import _cancel, _payload, _run
 
-_ROOT = Path(__file__).resolve().parents[2]
-_PACKAGED = _ROOT / "agent/src/paper/matching/paper_trade_step-v1.4.json"
-_MIRROR = _ROOT / "schema/tool_contracts/paper_trade_step-v1.4.json"
+from tests import paper_contracts
 
 
 def _contract():
-    assert _PACKAGED.is_file(), "the selected v1.4 version must ship its contract"
-    return schema.load_contract_schema(version="pt-v1.4")
+    return paper_contracts.load_contract_schema(version="pt-v1.4")
 
 
-def test_new_contract_has_a_byte_identical_published_mirror():
-    assert _PACKAGED.is_file() and _MIRROR.is_file()
-    assert _PACKAGED.read_bytes() == _MIRROR.read_bytes()
+def test_archived_cancellation_contract():
     assert "pt-v1.4" in schema.SCHEMA_VERSIONS
     assert _contract()["properties"]["schema_version"]["const"] == "pt-v1.4"
 
 
 def test_actual_cancel_document_closes_against_the_new_schema():
     document, _ = _run(_payload(cancel_schedule=[_cancel()]))
-    assert schema.validate_payload(document, _contract()) == []
+    assert paper_contracts.validate_payload(document, _contract()) == []
     for key in ("cancel_results", "order_states", "engine_fingerprint"):
         missing = copy.deepcopy(document)
         del missing[key]
-        errors = schema.validate_payload(missing, _contract())
+        errors = paper_contracts.validate_payload(missing, _contract())
         assert any(
             f"'{key}'" in error and "missing" in error for error in errors
         ), errors
@@ -46,9 +40,9 @@ def test_new_version_requires_ids_on_each_result_row(key):
         payload = _payload(account_state={"cash": 0, "positions": []})
         document, _ = _run(payload)
     assert document[key], key
-    assert schema.validate_payload(document, _contract()) == []
+    assert paper_contracts.validate_payload(document, _contract()) == []
     del document[key][0]["order_id"]
-    errors = schema.validate_payload(document, _contract())
+    errors = paper_contracts.validate_payload(document, _contract())
     assert any("order_id" in error and "missing" in error for error in errors), errors
 
 
@@ -67,8 +61,8 @@ def test_success_and_error_paths_use_the_same_schedule_coverage():
     assert error["received_state_hash"] == document["received_state_hash"]
     assert "schema_version" not in error
     assert (
-        schema.validate_payload(
-            error, schema.load_contract_schema("error_envelope", version="pt-v1.4")
+        paper_contracts.validate_payload(
+            error, paper_contracts.load_contract_schema("error_envelope", version="pt-v1.4")
         )
         == []
     )
@@ -91,7 +85,7 @@ def test_explicit_empty_schedule_is_distinct_from_the_legacy_model():
     assert selected["cancel_results"] == []
     assert selected["received_state_hash"] != legacy["received_state_hash"]
     assert selected["engine_fingerprint"] != legacy["engine_fingerprint"]
-    assert schema.validate_payload(selected, _contract()) == []
+    assert paper_contracts.validate_payload(selected, _contract()) == []
 
 
 def test_all_or_none_and_cash_only_calls_still_expose_v14_lifecycle_rows():
@@ -100,10 +94,10 @@ def test_all_or_none_and_cash_only_calls_still_expose_v14_lifecycle_rows():
     document, _ = _run(payload)
     assert document["schema_version"] == "pt-v1.4"
     assert document["order_states"][0]["status"] == "canceled"
-    assert schema.validate_payload(document, _contract()) == []
+    assert paper_contracts.validate_payload(document, _contract()) == []
     empty, _ = _run({**payload, "orders": [], "cancel_schedule": []})
     assert empty["cancel_results"] == empty["order_states"] == []
-    assert schema.validate_payload(empty, _contract()) == []
+    assert paper_contracts.validate_payload(empty, _contract()) == []
 
 
 def test_identical_new_requests_are_byte_deterministic():

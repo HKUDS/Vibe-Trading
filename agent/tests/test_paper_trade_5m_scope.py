@@ -1,4 +1,4 @@
-"""T6 gate — the 5m input-scope gates of the public ``paper_trade_step``.
+"""T6 gate — the 5m input-scope gates of ``paper_trade`` simulation.
 
 Everything here is refused (or resolved) BEFORE any provider work, so each
 test asserts the in-band error shape and that the loader saw no call at all:
@@ -25,7 +25,7 @@ import pytest
 from src.paper.matching import data as data_module
 from src.paper.matching import data_5m
 from src.paper.matching import simulation as tool_module
-from src.tools.paper_trade.tool import run_paper_trade_step
+from src.paper.matching.simulation import simulate
 from tests.paper_trade_5m_fixtures import (
     FixtureCalendar,
     FixtureLoader,
@@ -293,7 +293,7 @@ def test_the_calendar_is_snapshotted_once_and_passed_to_the_engine(monkeypatch) 
     monkeypatch.setattr(tool_module, "_default_cn_a_connector", _build)
 
     document = json.loads(
-        run_paper_trade_step(
+        simulate(
             _payload(),
             loader=FixtureLoader(),
             ch_client=None,

@@ -84,16 +84,16 @@ entries and the assumed exits and sizing. Choose historical replay, original or
 cross-market backtesting, a new ordinary simulation, or a forward shadow account
 from the latest reconciled source. A shadow account follows its frozen strategy
 independently. Compare only shared closes after activation. See the
-[CLI examples and data requirements](../agent/src/tools/paper_trade/README.md).
+[CLI examples and data requirements](../agent/src/paper/README.md).
 
 **Daily paper trading** is available in the Web sidebar (`/paper-trading`),
 `vibe-trading paper`, and the authenticated `/api/paper-accounts` API. Ask the agent to set up an account with starting cash and optional holdings.
 With automatic settlement enabled, completed daily bars update the ledger
 without model calls. Check fills, rejections and NAV history in the dashboard. Strategy history stops before the
 execution date, and each day receives the ledger after preceding fills. The
-agent/MCP `paper_trade_step` remains a stateless research primitive.
+agent/MCP tool `paper_trade` supports new accounts from external opening cash and positions, unsaved simulations and reconciliation.
 
-**Five-minute A-share simulation (since 0.1.19).** `paper_trade_step` accepts `interval="5m"`. Saved paper accounts still settle daily. Each step covers one
+**Five-minute A-share simulation.** Saved CNY accounts can use `interval="5m"` to match orders chronologically after the session closes. Strategy signals and NAV remain daily. With `action="simulate"`, each five-minute replay covers one
 completed session and matches bar by bar against its 48 continuous five-minute
 bars. The 09:30 label is the opening
 call-auction print, single-priced on 4 of 5 probed days, and is excluded by
@@ -130,7 +130,7 @@ calendar. Unavailable data/calendar and
 unverified split-like events fail visibly without committing a saved ledger;
 price/volume ratios never authorize multiplying a position. Cash dividends and
 automatic corporate-action reconciliation are not implemented. See the
-[paper-trading guide](../agent/src/tools/paper_trade/README.md) for CLI/API examples and model limits.
+[paper-trading guide](../agent/src/paper/README.md) for CLI/API examples and model limits.
 
 Daily-engine backtests report engine-specific unused settings in the run-card
 warnings. For example, crypto reads `maker_rate` and `taker_rate`, so supplying

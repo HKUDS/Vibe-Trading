@@ -87,10 +87,7 @@ dependencies = [
     "mistune>=3.0.0",
     "nh3>=0.2.18",
     "weasyprint>=60.0",
-    # weasyprint needs system pango/cairo libraries pip cannot install; where
-    # they are missing the shadow report degraded to HTML-only. reportlab
-    # ships binary wheels everywhere and backs the pure-Python PDF fallback
-    # (shadow_account/pdf_fallback.py) so the PDF renders on any host.
+    # ReportLab renders PDFs when WeasyPrint lacks native system libraries.
     "reportlab>=4.0",
     "arabic-reshaper>=3.0.1",
     "python-bidi>=0.6.11",
@@ -126,11 +123,10 @@ include = ["src*", "backtest*", "cli*", "evals.harness", "vibe_trading*"]
     "providers/*.json",
     "memory/*.yaml",
     "product/*.json",
-    "paper/matching/*.json",
     "data_gateway/*.json",
     "paper/*.yaml",
     "personal/*.yaml",
-    "tools/paper_trade/*.md",
+    "paper/*.md",
     "scheduled_research/playbooks/*.md",
     "desk/template_labels.yaml",
     "desk/desk.yaml",
@@ -138,9 +134,6 @@ include = ["src*", "backtest*", "cli*", "evals.harness", "vibe_trading*"]
     "desk/lead.yaml",
     "desk/roles/*.yaml",
     "desk/templates/*.yaml",
-    "shadow_account/templates/*.j2",
-    "shadow_account/templates/*.html",
-    "shadow_account/templates/*.css",
     "shadow_account/assets/*.ttf",
     "shadow_account/assets/*.txt",
     "shadow_account/assets/*.md",
