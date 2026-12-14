@@ -73,6 +73,7 @@
 
 ## 📰 News
 
+- **2026-12-14** 🧩 **Build your own research team in Desk** — Enter a question and choose **Build my team** to let the agent pick specialists and plan their work. You can also start from scratch. Drag roles onto the canvas to run analyses in parallel, add a round of rebuttals or an independent review, then save the workflow for reuse. For daily returns, Desk checks the dates and source prices and calculates spreads before rounding. [Desk preview guide](guides/research.md#desk-workflows)
 - **2026-12-13** 📊 **Paper trading and shadow accounts** — Ask the agent to turn your trade journal into a strategy, replay past trades under its rules and backtest it across markets. Start a paper account to see how the strategy performs going forward, or a shadow account to compare it with your own trades as you update the journal. With automatic settlement enabled, routine daily updates use zero model tokens. The agent diagnoses exceptions. No orders go to a broker.
 
 - **2026-12-12** 🔬 **Desk preview for multi-agent research** — Start a study with `/desk run` and keep chatting while it runs. A lead agent assigns work to specialists, cites the evidence behind the report and flags gaps. The lead and specialists with compute access can backtest buy-and-hold and moving-average crossovers in isolation. They share one token budget, with a portion reserved for the final report. The preview has yet to pass the release checks.
