@@ -71,6 +71,10 @@
   <a href="#-quick-start"><img src="assets/pip-install.svg" height="45" alt="pip install vibe-trading-ai"></a>
 </p>
 
+<p align="center">
+  🎮 <strong>What if you ran the central bank?</strong> Set interest rates, fight inflation, and avoid a recession in <a href="https://monetary.gameanything.cc/game/index.html?lang=en">Twelve Months at the Bank</a>, built with <a href="https://github.com/HKUDS/Game-Anything">Game-Anything</a>.
+</p>
+
 ## 📰 News
 
 - **2026-12-14** 🧩 **Build a research team that can adapt in Desk** — Choose **Build my team** or drag roles onto the canvas. Pick the final author, lock key steps and save the workflow. With collaboration enabled, an analyst who spots a refinancing risk can invite a credit specialist, ask a colleague a follow-up question and make the review wait for both findings. If a run stops, resume it with verified work intact. [Desk preview guide](guides/research.md#desk-workflows)

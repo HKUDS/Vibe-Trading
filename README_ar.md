@@ -64,6 +64,10 @@
   <a href="#-البدء-السريع"><img src="assets/pip-install.svg" height="45" alt="pip install vibe-trading-ai"></a>
 </p>
 
+<p align="center" dir="rtl">
+  🎮 <strong>ماذا لو كنت محافظ البنك المركزي؟</strong> حدّد أسعار الفائدة واكبح التضخم وتجنّب الركود في لعبة <a href="https://monetary.gameanything.cc/game/index.html?lang=en">Twelve Months at the Bank</a> التي طوّرناها باستخدام <a href="https://github.com/HKUDS/Game-Anything">Game-Anything</a>.
+</p>
+
 ## 📰 الأخبار
 
 - **2026-12-14** 🧩 **عدّل توزيع العمل في Desk أثناء البحث** — اختر «تشكيل الفريق» أو اسحب الأدوار إلى اللوحة. حدّد كاتب التقرير النهائي وثبّت الخطوات الأساسية واحفظ سير العمل. عند تفعيل التعاون، يستطيع المحلل الذي يرصد مخاطر إعادة التمويل دعوة مختص ائتمان وطرح سؤال إضافي على زميل وتأجيل المراجعة حتى تصل النتيجتان. إذا انقطع البحث، يمكنك استئنافه مع الاحتفاظ بالعمل الذي اجتاز التحقق. [دليل معاينة Desk](guides/research.md#desk-workflows)

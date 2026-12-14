@@ -64,6 +64,10 @@
   <a href="#-mulai-cepat"><img src="assets/pip-install.svg" height="45" alt="pip install vibe-trading-ai"></a>
 </p>
 
+<p align="center">
+  🎮 <strong>Bagaimana jika kamu memimpin bank sentral?</strong> Atur suku bunga, kendalikan inflasi, dan cegah resesi di <a href="https://monetary.gameanything.cc/game/index.html?lang=en">Twelve Months at the Bank</a>, gim yang kami buat dengan <a href="https://github.com/HKUDS/Game-Anything">Game-Anything</a>.
+</p>
+
 ## 📰 Berita
 
 - **2026-12-14** 🧩 **Sesuaikan tim di Desk saat riset berlangsung** — Pilih «Susun tim» atau seret peran ke kanvas. Tentukan penulis laporan akhir, kunci langkah penting, lalu simpan alur kerja. Saat kolaborasi aktif, analis yang menemukan risiko pembiayaan kembali dapat mengundang pakar kredit, mengajukan pertanyaan lanjutan kepada rekan, dan menunda peninjauan hingga kedua hasil tersedia. Jika riset terhenti, Anda dapat melanjutkannya dengan hasil yang sudah terverifikasi. [Panduan pratinjau Desk](guides/research.md#desk-workflows)

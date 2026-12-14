@@ -64,6 +64,10 @@
   <a href="#-快速开始"><img src="assets/pip-install.svg" height="45" alt="pip install vibe-trading-ai"></a>
 </p>
 
+<p align="center">
+  🎮 <strong>如果你是央行行长，你会怎么调利率？</strong> 在<a href="https://monetary.gameanything.cc/game/index.html?lang=zh-CN">《央行十二月》</a>里控通胀、防衰退。由我们的另一个开源项目 <a href="https://github.com/HKUDS/Game-Anything">Game-Anything</a> 构建。
+</p>
+
 ## 📰 新闻
 
 - **2026-12-14** 🧩 **Desk 支持研究途中请专家、调整分工** — 点击「让 Agent 组队」，或在画布上拖拽角色，指定谁写最终报告、锁定关键步骤，再保存工作流。开启动态协作后，分析师如果发现再融资风险，可以临时邀请信用专家、向同事追问，让风控等两份意见到齐后再复核。研究中断后可断点续跑，复用已通过校验的成果。[Desk 预览版指南](guides/research.md#desk-workflows)

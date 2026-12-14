@@ -64,6 +64,10 @@
   <a href="#-빠른-시작"><img src="assets/pip-install.svg" height="45" alt="pip install vibe-trading-ai"></a>
 </p>
 
+<p align="center">
+  🎮 <strong>내가 중앙은행 총재라면?</strong> <a href="https://github.com/HKUDS/Game-Anything">Game-Anything</a>으로 만든 <a href="https://monetary.gameanything.cc/game/index.html?lang=en">Twelve Months at the Bank</a>에서 기준금리를 조정해 물가를 잡고 경기 침체를 막아 보세요.
+</p>
+
 ## 📰 뉴스
 
 - **2026-12-14** 🧩 **Desk에서 리서치 도중에도 전문가 초대** — ‘팀 구성’을 선택하거나 캔버스에 역할을 끌어다 놓으세요. 최종 보고서 작성자를 지정하고 핵심 단계를 잠근 뒤 워크플로를 저장할 수 있습니다. 협업을 켜면 차환 위험을 발견한 애널리스트가 신용 분석 전문가를 초대하고 동료에게 추가 질문을 한 뒤 두 의견이 모두 도착하면 검토를 시작하도록 변경할 수 있습니다. 리서치가 중단되면 검증된 결과를 유지한 채 이어갈 수 있습니다. [Desk 미리 보기 가이드](guides/research.md#desk-workflows)

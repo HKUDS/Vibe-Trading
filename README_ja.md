@@ -64,6 +64,10 @@
   <a href="#-クイックスタート"><img src="assets/pip-install.svg" height="45" alt="pip install vibe-trading-ai"></a>
 </p>
 
+<p align="center">
+  🎮 <strong>あなたが中央銀行の総裁なら？</strong> <a href="https://github.com/HKUDS/Game-Anything">Game-Anything</a> で作った <a href="https://monetary.gameanything.cc/game/index.html?lang=en">Twelve Months at the Bank</a> で政策金利を決め、インフレを抑えながら景気後退を防ぎましょう。
+</p>
+
 ## 📰 ニュース
 
 - **2026-12-14** 🧩 **Desk で調査の途中でも専門家を追加** — 「チームを編成」を選ぶか、キャンバスに役割をドラッグします。最終レポートの執筆者を指定し、重要な手順を固定してワークフローを保存できます。連携を有効にすると、借り換えリスクに気づいたアナリストが信用分析の専門家を招き、同僚に追加の質問をして、両方の回答がそろってから審査を始めるように変更できます。中断後も検証済みの成果を引き継いで再開できます。[Desk プレビュー版ガイド](guides/research.md#desk-workflows)

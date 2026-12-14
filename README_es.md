@@ -64,6 +64,10 @@
   <a href="#-inicio-rápido"><img src="assets/pip-install.svg" height="45" alt="pip install vibe-trading-ai"></a>
 </p>
 
+<p align="center">
+  🎮 <strong>¿Y si dirigieras el banco central?</strong> Fija los tipos de interés, controla la inflación y evita una recesión en <a href="https://monetary.gameanything.cc/game/index.html?lang=en">Twelve Months at the Bank</a>, un juego creado con <a href="https://github.com/HKUDS/Game-Anything">Game-Anything</a>.
+</p>
+
 ## 📰 Noticias
 
 - **2026-12-14** 🧩 **Adapta tu equipo en Desk durante la investigación** — Elige «Formar equipo» o arrastra los roles al lienzo. Designa a quien redactará el informe final, bloquea los pasos clave y guarda el flujo. Con la colaboración activa, si un analista detecta un riesgo de refinanciación, puede invitar a un especialista en crédito, pedir aclaraciones a un colega y hacer que la revisión espere a ambos resultados. Si se interrumpe la investigación, puedes reanudarla y conservar el trabajo verificado. [Guía de la vista previa de Desk](guides/research.md#desk-workflows)
