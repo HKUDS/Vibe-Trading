@@ -43,6 +43,8 @@ def display_item(item: ThreadItem) -> Optional[Dict[str, Any]]:
         "type": item.type,
     }
     view.update((field, item.get(field)) for field in _DISPLAY_FIELDS[item.type])
+    if item.type == "turn_start" and item.get("origin") == "background":
+        view["origin"] = "background"
     if item.type == "assistant":
         view["tool_calls"] = [
             {

@@ -5,8 +5,30 @@ This project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Automations** shows the last outcome, next update and host availability
+  for paper accounts, forward shadows, thesis reviews and scheduled research.
+  Pause, resume or check an individual task from the dashboard or CLI.
+- **Task inbox** brings research, tracking and chat activity together. An
+  independent worker can process eligible research tools and backtests after
+  the client disconnects. Event rules can request review or start research
+  automatically. The worker's computer must stay awake. See the
+  [self-hosting guide](guides/cli-and-api.md#research-task-inbox).
+- Web chat and `vibe-trading duplex` accept corrections during research.
+  Eligible long calls continue in the background. Idle chats can summarize
+  completed results, which may incur model fees. Set
+  `VIBE_TRADING_BACKGROUND_WAKE=0` to wait for the next user message.
+
 ### Changed
 
+- **Upgrade note.** The API scheduler and automatic settlement now default
+  to enabled. New paper accounts and forward shadows track automatically,
+  and new investment theses receive 1/3/6-month reviews. Existing accounts
+  and theses without prior consent stay paused. Legacy JSON research jobs
+  migrate to SQLite paused for review. Confirmed research may incur model
+  fees. Set `VIBE_TRADING_ENABLE_SCHEDULER=0` to disable host scheduling
+  or `VIBE_TRADING_PAPER_AUTO_SETTLE=0` to disable Paper and Shadow updates.
 - Server and `vibe-trading run` startup no longer contact OKX or Yahoo. The
   preflight table only printed those probes, and nothing read them; a data
   source is tried when a request needs it. From mainland China `www.okx.com`

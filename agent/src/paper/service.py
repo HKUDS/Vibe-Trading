@@ -88,6 +88,7 @@ class PaperAction(BaseModel):
     to_ccy: Literal["CNY", "HKD", "USD"] | None = None
     cash: Decimal | None = Field(default=None, ge=0, max_digits=18, decimal_places=2)
     positions: list[OpeningPosition] | None = Field(default=None, max_length=200)
+    automatic: bool | None = None
     start: Literal["today", "next_session"] | None = None
     strategy_ref: str | None = Field(default=None, min_length=1)
     symbol: str | None = Field(default=None, min_length=1, max_length=64)
@@ -269,7 +270,7 @@ def _check(req):
         "detach": ("account_id", "request_id"),
         "hide": ("account_id", "hidden"),
     }[req.action]
-    extra = {"create": ("strategy_ref", "positions", "start"), "order": ("limit_price", "lot_size")}.get(
+    extra = {"create": ("strategy_ref", "positions", "start", "automatic"), "order": ("limit_price", "lot_size")}.get(
         req.action, ()
     )
     missing = [k for k in required if getattr(req, k) is None]
@@ -299,7 +300,7 @@ def _apply(ledger, req, now, deadline):
             inventory[symbol] = (pos, item)
         opening = _Opening(list(inventory.values()), binding, req.start or "today")
         aid = ledger.create(
-            req.label, req.base_currency, req.cash, now, request_id=req.request_id, opening=opening
+            req.label, req.base_currency, req.cash, now, request_id=req.request_id, opening=opening, automatic=req.automatic is not False
         )
         return _detail(ledger, aid)
     account = ledger.account(aid)

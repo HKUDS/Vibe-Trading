@@ -13,6 +13,6 @@ export function DeskMarkdown({ children, link, strong, remarkPlugins = [] }: Pro
     components={{
       a: link ?? (({ href, children }) => <a href={href} rel="noreferrer">{children}</a>),
       img: ({ alt }) => <span>{alt}</span>,
-      strong,
+      ...(strong ? { strong } : {}),
     }}>{children}</ReactMarkdown>;
 }

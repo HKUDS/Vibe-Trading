@@ -279,6 +279,7 @@ def test_scheduler_status_resolves_both_attribute_paths(
 def test_flag_off_start_early_returns_without_seeding_or_starting(
     store: ScheduledResearchJobStore, monkeypatch: pytest.MonkeyPatch, env_flags: Callable[..., None]
 ) -> None:
+    env_flags(**{_SCHEDULER_ENV: "0"})
     ensure_calls: list[object] = []
     monkeypatch.setattr(
         system_jobs, "ensure_system_jobs", lambda *a, **k: ensure_calls.append((a, k))
@@ -295,7 +296,8 @@ def test_flag_off_start_early_returns_without_seeding_or_starting(
 def test_flag_off_crud_works_and_status_reports_all_false(
     client: TestClient, env_flags: Callable[..., None]
 ) -> None:
-    """Without the flag the API still creates/lists/deletes; nothing executes."""
+    """With explicit opt-out the API still supports CRUD."""
+    env_flags(**{_SCHEDULER_ENV: "0"})
     created = client.post(
         "/scheduled-runs",
         json={"id": "job-off", "prompt": "scan", "schedule": "60000"},

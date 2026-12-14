@@ -48,7 +48,7 @@ class PaperAccountTool(BaseTool):
 
     name = "paper_account"
     description = (
-        "Read paper accounts. Use show for balances, fills, performance and daily settlement diagnostics. History is newest first."
+        "Read paper accounts. Use show for balances, fills, performance and daily settlement diagnostics. Newest first. For automatic updates use scheduled_research status with job_id paper:<id>."
     )
     catalog_summary = "Read paper accounts, personal strategy versions, shadow comparisons, holdings, fills and NAV history."
     is_readonly = True
@@ -119,6 +119,7 @@ class PaperTradeTool(FileBoundTool, BaseTool):
             },
             "account_id": {"type": "string", "description": "Paper account ID except for create."},
             "request_id": {"type": "string", "description": "Unique stable request ID."},
+            "automatic": {"type": "boolean", "description": "Create only. Daily catch-up while hosted (default true)."},
             "label": {"type": "string", "description": "New account label."},
             "base_currency": {"type": "string", "enum": ["CNY", "HKD", "USD"]},
             "from_ccy": {"type": "string", "enum": ["CNY", "HKD", "USD"]},

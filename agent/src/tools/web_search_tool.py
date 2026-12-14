@@ -136,6 +136,7 @@ class WebSearchTool(BaseTool):
     """Search configured providers and free engines, returning top results."""
 
     name = "web_search"
+    background_safe = True
 
     @classmethod
     def check_available(cls) -> bool:

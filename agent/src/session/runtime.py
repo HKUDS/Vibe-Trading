@@ -60,6 +60,8 @@ class TurnRecorder:
         self.session_workspace = workspace if isinstance(workspace, str) else None
         self.usage: Optional[Dict[str, Any]] = None
         self.degraded = False
+        self.background_wake = False
+        self.lookup_results: list[str] = []
         self.started = False
         self.max_seq = 0
         self._closed = False
@@ -92,6 +94,10 @@ class TurnRecorder:
         if self.started:
             return
         self.started = True
+        if self.background_wake:
+            self._write("turn_start", None, prompt="", model=model, provider=provider, origin="background")
+            self.inject(message)
+            return
         self._write("turn_start", None, prompt=prompt, model=model, provider=provider)
         self._write_user(message, prompt, self.queued_input_id, self.answer_to_question_id)
 
@@ -433,6 +439,7 @@ class SessionRuntime:
         queued_input_id: Optional[str] = None,
         provider: Optional[str] = None,
         model: Optional[str] = None,
+        reporting_turns: set[str] | None = None,
     ) -> TurnRecorder:
         """Close stale turns as interrupted before replay and return the new recorder.
 
@@ -441,6 +448,7 @@ class SessionRuntime:
             queued_input_id: Queued input ID if delivery started this turn.
             provider: Target provider used to replay history and label assistant items.
             model: Target model used to replay history and label assistant items.
+            reporting_turns: Source attempts for a text-only wake, or None for normal replay.
 
         Returns:
             The turn's recorder, carrying its replayed history.
@@ -449,7 +457,15 @@ class SessionRuntime:
         for stale in open_turns(items):
             if stale != turn_id:
                 self._append_safely("turn_end", stale, status="interrupted")
-        history, history_seqs, user_history = self.replay_history(provider=provider, model=model)
+        if reporting_turns is None:
+            history, history_seqs, user_history = self.replay_history(provider=provider, model=model)
+        else:
+            # Reuse the thread scan. Do not reconstruct provider tool exchanges
+            # for a notification. Keep the original requests and later edits.
+            history, history_seqs = [], []
+            first = next((i.seq for i in items if i.turn_id in reporting_turns), 0)
+            user_history = [{"role": "user", "content": i.get("content")} for i in items
+                            if i.type == "user" and i.seq >= first and isinstance(i.get("content"), str)]
         recorder = TurnRecorder(
             self,
             turn_id,
@@ -460,6 +476,11 @@ class SessionRuntime:
             provider=provider,
             model=model,
         )
+        if reporting_turns is not None:
+            recorder.background_wake = True
+            recorder.lookup_results = [i.get("content") for i in items
+                                       if i.turn_id in reporting_turns and i.type == "tool_result"
+                                       and i.get("name") == "search_symbol" and i.get("status") == "ok"]
         with self._lock:
             self._recorders[turn_id] = recorder
         return recorder
@@ -480,6 +501,7 @@ class SessionRuntime:
         pending_inputs: Optional[list[Dict[str, Any]]] = None,
         metadata: Optional[Dict[str, Any]] = None,
         display: Optional[Dict[str, Any]] = None,
+        background_wake: bool = False,
     ) -> None:
         """Close a turn once, recording the prompt if execution never opened it.
 
@@ -497,6 +519,7 @@ class SessionRuntime:
             pending_inputs: Client-facing snapshot of the pending input queue, when available.
             metadata: Derived reply metadata for transcript readers.
             display: Client-facing turn facts carried on the terminal event, when any.
+            background_wake: Preserve system origin even when setup failed.
         """
         with self._lock:
             recorder = self._recorders.pop(turn_id, None)
@@ -504,7 +527,9 @@ class SessionRuntime:
             recorder.close()
         items = self.thread.read()
         turn_types = {item.type for item in items if item.turn_id == turn_id}
-        if "turn_start" not in turn_types:
+        if "turn_start" not in turn_types and background_wake:
+            self._append_safely("turn_start", turn_id, prompt="", origin="background")
+        elif "turn_start" not in turn_types:
             self._append_safely("turn_start", turn_id, prompt=prompt)
             self._append_safely("user", turn_id, content=prompt, llm_content=prompt)
         if "turn_end" not in turn_types:

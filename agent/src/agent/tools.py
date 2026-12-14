@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from contextvars import ContextVar
 from abc import ABC, abstractmethod
 from collections.abc import Collection
 from typing import Any, Dict, List, Optional, TYPE_CHECKING
@@ -14,6 +15,9 @@ if TYPE_CHECKING:
     from src.tools.path_utils import FileRoots
 
 logger = logging.getLogger(__name__)
+
+# One invocation only. Nested tool calls must not inherit the transfer.
+durable_context = ContextVar("durable_context", default=None)
 
 
 class BaseTool(ABC):
@@ -271,6 +275,14 @@ class ToolRegistry:
             allowed, reason, params = self.check_policy(name, params)
             if not allowed:
                 return json.dumps({"status": "error", "skipped": True, "error": reason})
+            context = durable_context.get()
+            if context and context[0] == name:
+                from src.scheduling.inbox import delegate
+
+                durable_context.set(None)
+                remote = delegate(tool, params, self.policy.file_roots, context[1:])
+                if remote is not None:
+                    return remote
             return tool.execute(**params)
         except Exception as exc:
             logger.exception("Tool %s failed", name)

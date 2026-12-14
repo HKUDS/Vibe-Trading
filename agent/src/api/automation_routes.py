@@ -1,0 +1,58 @@
+"""Read-only automation snapshots and authenticated user controls."""
+
+from typing import Literal, Optional
+
+from fastapi import Depends, HTTPException, Query
+
+from src.api.security import require_settings_write_auth
+
+
+def register_automation_routes(app, require_auth, get_store, response):
+    """Mount the automation controls beside scheduled research.
+
+    Args:
+        app: FastAPI application.
+        require_auth: Read authorization dependency.
+        get_store: Live research store accessor.
+        response: Public research response adapter.
+    """
+
+    from src.api.inbox_routes import register
+
+    register(app, require_auth)
+
+    @app.post("/scheduled-runs/{job_id}/automation", dependencies=[Depends(require_auth), Depends(require_settings_write_auth)])
+    async def change_research(job_id: str, action: Literal["pause", "resume", "retry"]):
+        from src.api.scheduled_guards import guard_system_job_mutation
+        from src.scheduling.automation import change_research as change
+
+        store = get_store()
+        job = store.get(job_id)
+        if job is None:
+            raise HTTPException(404)
+        guard_system_job_mutation(job.id, job.source_type)
+        try:
+            job = change(store, job_id, action)
+        except ValueError as exc:
+            raise HTTPException(409, detail=str(exc)) from exc
+        return response(job)
+
+    @app.get("/api/automations", dependencies=[Depends(require_auth)])
+    def automation_state(key: Optional[str] = None, offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=100)):
+        from src.scheduling.automation import snapshot
+
+        from src.scheduled_research.service import scheduler_status
+
+        return {**snapshot(key, offset=offset, limit=limit), "research": scheduler_status()}
+
+    @app.post("/api/automations", dependencies=[Depends(require_settings_write_auth)], status_code=202)
+    def automation_action(key: str, action: str):
+        from src.scheduling.automation import control
+
+        try:
+            if not key.startswith(("paper:", "thesis:")):
+                raise ValueError("invalid_task")
+            control(key, action)
+        except ValueError as exc:
+            raise HTTPException(409, detail=str(exc)) from exc
+        return {"accepted": True}

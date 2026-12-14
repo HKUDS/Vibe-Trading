@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS accounts (
 CREATE TABLE IF NOT EXISTS daily_diagnostics (
     id INTEGER PRIMARY KEY, instant TEXT NOT NULL, reason TEXT NOT NULL, accounts INTEGER NOT NULL, tokens INTEGER
 );
+CREATE TABLE IF NOT EXISTS tracking_defaults(account_id TEXT PRIMARY KEY REFERENCES accounts(id), enabled INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS daily_reports (
     account_id TEXT PRIMARY KEY REFERENCES accounts(id), report TEXT NOT NULL
 );
@@ -257,6 +258,7 @@ class Ledger:
         fee_overrides: dict | None = None,
         hk_lot_sizes: dict | None = None,
         opening=None,
+        automatic=True,
     ) -> str:
         """Open an idempotent manual account with starting cash.
 
@@ -269,6 +271,7 @@ class Ledger:
             fee_schedule: Fee schedule name.
             fee_overrides: Fee overrides by market.
             hk_lot_sizes: HK board-lot overrides by normalized symbol.
+            automatic: Initial automatic settlement preference.
             opening: Optional prevalidated account setup applied in the same transaction.
 
         Returns:
@@ -294,6 +297,8 @@ class Ledger:
         inputs = [label, currency, amount, fee_schedule, overrides, lots]
         if opening is not None:
             inputs.append(opening.identity)
+        if not automatic:
+            inputs.append("manual")
         request = encode(inputs)
         with self.transaction() as db:
             prior = db.execute(
@@ -325,6 +330,7 @@ class Ledger:
                 "INSERT INTO requests VALUES (?, 'create', ?, ?, ?)",
                 (account_id, request_id, request, account_id),
             )
+            db.execute("INSERT INTO tracking_defaults VALUES (?,?)", (account_id, int(automatic)))
             self.set_cash(account_id, currency, amount)
             self.event(account_id, as_of, "lifecycle", "create", state)
             if opening is not None:

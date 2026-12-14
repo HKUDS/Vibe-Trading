@@ -67,6 +67,7 @@ class _Field:
 # loaded tool names, workspace) are owned by the session runtime.
 _SCHEMA: Dict[str, Optional[Dict[str, _Field]]] = {
     "turn_start": {
+        "origin": _Field(lambda value: value == "background"),
         "prompt": _Field(_is_message_content, required=True),
         "model": _Field(_optional(_is_str)),
         "provider": _Field(_optional(_is_str)),
@@ -181,6 +182,8 @@ def _validate_payload(item_type: str, payload: Mapping[str, Any]) -> Dict[str, A
         if not spec.check(value):
             raise ThreadItemError(f"{item_type} item has an invalid {name!r}")
         result[name] = copy.deepcopy(value)
+    if item_type == "turn_start" and "origin" not in payload:
+        result.pop("origin", None)
     if item_type == "assistant" and result.get("llm_content") is None:
         result.pop("llm_content", None)
     if item_type == "turn_end":

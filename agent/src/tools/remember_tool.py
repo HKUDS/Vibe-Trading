@@ -120,10 +120,16 @@ class RememberTool(BaseTool):
             str(kwargs.get("invalidation") or ""), status=kwargs.get("status"),
             session_id=current_llm_session_id(),
         )
+        from src.memory.theses import add_months
+        from src.memory.store import settings
+
         return _ok(
             f"Thesis saved: {thesis.symbol}", symbol=thesis.symbol, opened_at=thesis.opened_at.isoformat(),
             entry_price=thesis.entry_price, entry_as_of=thesis.entry_as_of, benchmark=thesis.benchmark,
-            thesis_status=thesis.status,
+            thesis_status=thesis.status, automation_id="thesis:" + thesis.symbol,
+            horizons={f"{m}M": add_months(thesis.opened_at, m).isoformat()
+                      for m in settings()["review_horizon_months"]},
+            review_policy="New theses schedule 1/3/6M reviews while a worker runs. Check scheduled_research status for effective state.",
         )
 
     def _review(self, kwargs: dict) -> str:

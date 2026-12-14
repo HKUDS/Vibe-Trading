@@ -407,6 +407,8 @@ class _LeadRun:
         self.store = store
         self.run = run
         self.directory = directory
+        from src.product.tool_invocation import desk_parent
+        self._parent = desk_parent.get()
         self.playbook = playbook
         self.steps = steps
         self.cutoff = cutoff
@@ -446,6 +448,8 @@ class _LeadRun:
 
     def _notify(self, event: SwarmEvent) -> None:
         try:
+            if event.type == "desk.finished" and self._parent:
+                self._parent.finish_desk(self.run.session_id, event.data)
             _notify_session(self.run.session_id, event)
         except Exception:
             _LOG.warning("Desk session event delivery failed", exc_info=True)

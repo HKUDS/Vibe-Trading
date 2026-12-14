@@ -21,7 +21,9 @@ STOPPED_TURN_NOTES = {
     status: (
         f"<system>{opening} Tool results recorded above for that turn are still valid and can be used. "
         "A tool call marked interrupted may have partly run; check its effect "
-        "before repeating anything it could have changed.</system>"
+        "before repeating anything it could have changed. Inspect saved artifacts and task status first. "
+        "For an uncertain order, reconcile the broker order and fill history before any further action. "
+        "Never resubmit an order solely because a response is missing.</system>"
     )
     for status, opening in {
         "cancelled": "The user stopped the previous turn before it finished.",

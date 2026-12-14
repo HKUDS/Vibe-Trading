@@ -1,3 +1,5 @@
+import { TaskInbox } from "./TaskInbox";
+import { AutomationPanel, ResearchControls } from "./AutomationPanel";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
@@ -139,7 +141,7 @@ export function Scheduled() {
     try {
       const rows = await api.listScheduledRuns(controller.signal);
       if (seq !== refreshSeq.current) return;
-      setRuns(rows);
+      setRuns(rows.filter(row => !["system:thesis-review","system:paper-settle","system:memory-consolidation"].includes(row.id)));
       setListError(null);
     } catch (error) {
       if (seq !== refreshSeq.current || controller.signal.aborted) return;
@@ -393,6 +395,15 @@ export function Scheduled() {
   }
 
   function statusLabel(run: ScheduledRun): { label: string; tone: "success" | "danger" | "warning" | "neutral" } {
+    if (run.paused) return { label: t("automation.paused"), tone: "neutral" };
+    if (run.execution_result && run.status === "completed") {
+      switch (run.execution_result) {
+        case "queued": return { label: t("automation.queued"), tone: "warning" };
+        case "skipped": return { label: t("automation.skipped"), tone: "neutral" };
+        case "completed": return { label: t("scheduled.statusCompleted"), tone: "success" };
+        default: return { label: t("scheduled.statusFailed"), tone: "danger" };
+      }
+    }
     switch (run.status) {
       case "completed":
         return { label: t("scheduled.statusCompleted"), tone: "success" };
@@ -437,6 +448,8 @@ export function Scheduled() {
         </div>
       </header>
 
+      <TaskInbox />
+      <AutomationPanel />
       <form onSubmit={handleSubmit} className="space-y-4 rounded-lg border bg-card p-4">
         {editingId && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-2">
@@ -789,7 +802,7 @@ export function Scheduled() {
                     </div>
                     <p className="line-clamp-2 break-words text-sm text-muted-foreground">{run.prompt}</p>
                     <p className={hintClass}>
-                      {run.status === "expired"
+                      {run.paused || run.status === "expired" || run.status === "failed"
                         ? t("scheduled.noFurtherRuns", { defaultValue: "No further runs" })
                         : t("scheduled.nextRun", {
                             when: formatInZone(run.next_run_at, zone, locale),
@@ -857,8 +870,26 @@ export function Scheduled() {
                       </>
                     )}
                     {verdictCell(run)}
+                    {!!run.run_history?.length && (
+                      <details className={hintClass}>
+                        <summary className="cursor-pointer">{t("automation.history")}</summary>
+                        {run.run_history.map((entry, index) => (
+                          <div key={index} className="mt-2 flex flex-wrap gap-3">
+                            {entry.session_id ? (
+                              <Link className="underline" to={"/?session=" + encodeURIComponent(entry.session_id)}>
+                                {formatInZone(entry.at, zone, locale)}
+                              </Link>
+                            ) : formatInZone(entry.at, zone, locale)}
+                            <span>{entry.result === "queued" ? t("automation.queued") :
+                              entry.result === "completed" ? t("scheduled.statusCompleted") : t("scheduled.statusFailed")}</span>
+                            {entry.tokens != null && <span>{entry.tokens.toLocaleString()} {t("agent.tokenUsage.live")}</span>}
+                          </div>
+                        ))}
+                      </details>
+                    )}
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  {run.source_type!=="system"&&<div className="flex flex-wrap items-center gap-1.5">
+                    {!["expired","cancelled","running"].includes(run.status)&&<ResearchControls id={run.id} paused={run.paused} failed={run.status==="failed"} refresh={refresh} />}
                     <button
                       type="button"
                       onClick={() => beginEdit(run)}
@@ -905,7 +936,7 @@ export function Scheduled() {
                         {t("scheduled.delete")}
                       </button>
                     )}
-                  </div>
+                  </div>}
                 </li>
               );
             })}

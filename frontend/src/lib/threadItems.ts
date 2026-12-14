@@ -721,7 +721,7 @@ export function buildTranscript(
           type: "answer",
           content: finalEntry ? withReportLinks(answer, turn) : answer,
           elapsed_ms: asNumber(end?.item.elapsed_ms),
-          meta: { turnId: turn.turnId },
+          meta: { turnId: turn.turnId, ...(start?.item.origin === "background" && { background: true }) },
           timestamp: finalEntry ? entryTime(finalEntry) : lastTs,
         });
       }

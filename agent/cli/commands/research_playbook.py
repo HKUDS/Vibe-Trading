@@ -201,7 +201,7 @@ def _scheduler_enabled() -> bool:
 def _schedule_note(job: Any) -> str:
     """Return the one-line caveat printed after a job is stored."""
     if _scheduler_enabled():
-        return "The scheduler is enabled; the API server will fire this job."
+        return "The scheduler is enabled. Keep the API server running and verify execution in Automations."
     return (
         "The scheduler is OFF — set VIBE_TRADING_ENABLE_SCHEDULER=1 and run "
         "`vibe-trading serve` for stored jobs to fire."

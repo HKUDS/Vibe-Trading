@@ -20,6 +20,7 @@ export type DesktopMessages = {
   menuApplication: string;
   menuRestartService: string;
   menuOpenLogs: string;
+  menuBackground: string;
   menuQuit: string;
   menuView: string;
   menuReload: string;
@@ -79,6 +80,7 @@ const messages: Record<DesktopLocale, DesktopMessages> = {
     menuApplication: "Application",
     menuRestartService: "Restart local service",
     menuOpenLogs: "Open log folder",
+    menuBackground: "Keep running when window closes (minimize)",
     menuQuit: "Quit",
     menuView: "View",
     menuReload: "Reload",
@@ -114,6 +116,7 @@ const messages: Record<DesktopLocale, DesktopMessages> = {
     menuApplication: "应用",
     menuRestartService: "重启本地服务",
     menuOpenLogs: "打开日志文件夹",
+    menuBackground: "关闭窗口时继续运行（最小化）",
     menuQuit: "退出",
     menuView: "视图",
     menuReload: "刷新",
@@ -149,6 +152,7 @@ const messages: Record<DesktopLocale, DesktopMessages> = {
     menuApplication: "アプリケーション",
     menuRestartService: "ローカルサービスを再起動",
     menuOpenLogs: "ログフォルダーを開く",
+    menuBackground: "閉じるときに最小化して実行を続ける",
     menuQuit: "終了",
     menuView: "表示",
     menuReload: "再読み込み",
@@ -184,6 +188,7 @@ const messages: Record<DesktopLocale, DesktopMessages> = {
     menuApplication: "애플리케이션",
     menuRestartService: "로컬 서비스 다시 시작",
     menuOpenLogs: "로그 폴더 열기",
+    menuBackground: "창을 닫으면 최소화하여 계속 실행",
     menuQuit: "종료",
     menuView: "보기",
     menuReload: "새로 고침",
@@ -219,6 +224,7 @@ const messages: Record<DesktopLocale, DesktopMessages> = {
     menuApplication: "التطبيق",
     menuRestartService: "إعادة تشغيل الخدمة المحلية",
     menuOpenLogs: "فتح مجلد السجلات",
+    menuBackground: "متابعة التشغيل عند إغلاق النافذة (تصغير)",
     menuQuit: "إنهاء",
     menuView: "عرض",
     menuReload: "إعادة تحميل",

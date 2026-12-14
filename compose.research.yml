@@ -1,0 +1,40 @@
+# Single-owner, single Linux host. Keep SQLite and all artifacts on a local volume.
+x-runtime: &runtime
+  image: ${VT_RESEARCH_IMAGE:-vibe-trading-research:local}
+  env_file: ["${VT_RESEARCH_ENV:-./agent/.env}"]
+  environment: &env
+    VIBE_TRADING_HOME: /home/vibe/.vibe-trading
+    VIBE_TRADING_MANAGED_WORKER: "1"
+    VIBE_TRADING_CHANNELS_AUTO_START: "0"
+  volumes:
+    - research-home:/home/vibe/.vibe-trading
+  read_only: true
+  tmpfs: [/tmp, /home/vibe/.cache, /home/vibe/.config]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  init: true
+  restart: unless-stopped
+  pids_limit: 512
+  mem_limit: 4g
+  cpus: 2
+
+services:
+  api:
+    <<: *runtime
+    build: .
+    ports: ["127.0.0.1:${VT_RESEARCH_PORT:-8899}:8899"]
+    environment:
+      <<: *env
+      VIBE_TRADING_TRUST_DOCKER_LOOPBACK: "1"
+  worker:
+    <<: *runtime
+    command: ["python", "-m", "src.scheduling.inbox_worker"]
+    stop_grace_period: 5m
+    healthcheck:
+      test: ["CMD", "python", "-c", "from src.scheduling.inbox_worker import online; assert online()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  research-home:

@@ -198,6 +198,99 @@ Saves write the `channels.<name>` section of `~/.vibe-trading/agent.json` atomic
 
 </details>
 
+## Keep chatting during a task
+
+Web chat accepts follow-ups while a response or tool is running. In a terminal,
+run `vibe-trading duplex` or resume with `vibe-trading duplex --session ID`.
+Use one host per session directory. The regular terminal UI and scripted runs
+keep their synchronous behavior.
+
+- Send a correction at any time. The agent checks for new input before the
+  next model request and before dispatching proposed calls. A reply already
+  streaming can finish first. A correction cannot undo work already dispatched.
+- Eligible market data, financial statements, document, paper and web lookups,
+  backtests and delegated agent calls move to the background after five seconds
+  or sooner on new input. The original worker keeps its deadline. Orders and
+  unclassified tools stay in the foreground.
+- The task strip above the composer and `/jobs` show active work. **Stop waiting**
+  or `/cancel TASK_ID` suppresses an automatic reply for that task. A Python
+  worker can still finish and write files. Check its output before retrying.
+  `/cancel` stops the current session's work. `/quit` exits the terminal host.
+- Closing a browser tab leaves a running API host in charge. Stopping the host
+  or powering off its computer interrupts local work. Incomplete calls are
+  never automatically resubmitted. Reopen the same session for saved results.
+- The elapsed time beside a task starts when the tool begins. A completed
+  backtest refreshes the card on the originating turn. The report can use
+  evaluated dates, recorded data sources, signal delay and fills from the run.
+  A fill is one execution. A closed trade can contain multiple executions.
+  Large data responses use the same saved result files as foreground calls.
+- When continuing after interruption, review saved artifacts and external
+  state before repeating a write. A missing reply cannot establish failure.
+- An idle chat groups nearby completions into one text-only update. This can
+  incur an extra model call. Set `VIBE_TRADING_BACKGROUND_WAKE=0` to receive
+  results on the next interaction. Set `VIBE_TRADING_BACKGROUND_AFTER_SECONDS=0`
+  to disable automatic handoff. `VIBE_TRADING_BACKGROUND_LIMIT` defaults to four
+  simultaneous background tasks per session (1–32). Overflow waits in the foreground.
+
+## Research task inbox
+
+Open **Automations → Task inbox** to review outstanding decisions first, check the worker, and follow a task back to its conversation or backtest report. Scheduled research, tracking receipts and chat background activity keep their original owners. The Agent can inspect the feed with `scheduled_research(action="inbox")`. Use the UI, CLI or settings-authorized HTTP client to make changes.
+
+Start the worker on the same awake computer and with the same absolute `VIBE_TRADING_HOME` as the API. **Start worker** launches it separately. For a foreground process use `vibe-trading inbox worker`. Only one worker owns this queue, with two execution slots. **Finish and stop** or `vibe-trading inbox stop` drains running jobs and preserves the queue. Neither installs a login service. Sleep suspends execution. After a reboot start the worker again. It marks abandoned jobs interrupted and takes queued jobs. Inspect any existing report before manually retrying a standalone task. A chat tool should be reconsidered in its conversation.
+
+While online the worker also takes eligible duplex calls to stateless built-in research tools and backtests in session run directories. Closing the API leaves accepted jobs and their receipts intact. It can interrupt the conversation waiting for them. Check the inbox after reconnecting. The worker applies its own tool policy again. The worker can also take non-broker MCP tools explicitly listed in the operator's `readonlyTools` in `agent.json`. The worker resolves the server locally, checks the configuration fingerprint and rediscovers the matching tool schema without an interactive sign-in. Server hints alone do not qualify. Session-bound tools, broker calls, other writes and the recurring scheduler retain their original execution paths. A lost worker leaves interrupted work for inspection. It cannot resume an in-flight model call.
+
+For example, from another terminal run
+
+```bash
+vibe-trading inbox subscribe '{"source":"local","topic":"return_pct","symbol":"AAPL.US","operator":"gte","threshold":8,"mode":"review","kind":"backtest","days":729}'
+vibe-trading inbox submit '{"kind":"research","symbol":"AAPL.US","start":"2025-01-02","end":"2025-12-31"}'
+vibe-trading inbox status
+```
+
+Local rules evaluate completed research (first-to-last close return in percentage points) or single-symbol backtests (signed drawdown in percentage points, topic `drawdown_pct`). They do not poll markets. Generated jobs cannot trigger another job. The standalone actions use yfinance US daily bars, with a fixed long/cash MA20/60 backtest, 150 calendar days of warm-up, USD 100,000 and 5 bps slippage. No order tools are available to an event.
+
+For external observations, subscribe with your own source and topic, for example `daily` and `return_pct`. Send `vibe-trading inbox event '<JSON>'` with source, topic, symbol, a stable key, numeric value, observed (Unix seconds), and optional as_of (YYYY-MM-DD). Repeat the identical payload to retrieve the same decision IDs. A changed payload under that key conflicts. The observation must be within the last 24 hours with at most 60 seconds of forward clock skew. The research window ends no later than the observation date, today or the supplied historical cutoff. Match operators are gte, lte and abs_gte. Rules default to review, one hour cooldown and two decisions per rolling 24 hours. Select auto explicitly for unattended research. Pausing affects future decisions.
+
+HTTP clients read `GET /api/inbox?view=attention&offset=0&limit=30` (also all, active, history). POST the same JSON to `/api/inbox/tasks`, `/api/inbox/rules` or `/api/inbox/events`. POST controls to `/api/inbox/items/{id}/{action}` (approve, cancel, retry, pause, resume) or `/api/inbox/worker/{action}` (start, stop). The CLI accepts the item actions as `vibe-trading inbox <action> <id>`.
+
+### Run on a server while the client is offline
+
+Use [compose.research.yml](../compose.research.yml) on one always-on Linux host with Docker Compose. The API and independent research worker share a local named volume at the same absolute path. Submit work to the server before disconnecting. A laptop-only inbox stays on that laptop. Avoid network-mounted SQLite or multiple replicas.
+
+Configure the server's own model and data environment using `agent/.env.example` as a reference. Set `VT_RESEARCH_ENV` to an absolute path to a private environment file outside the checkout or use the default `agent/.env`. Use only research credentials. Both containers read the file at startup. Desktop keychain entries stay on the desktop. An empty file allows a keyless backtest, while **Agent research** requires a working model provider. To update settings recreate both containers.
+
+From the checkout on the server run
+
+```bash
+docker compose -f compose.research.yml build api
+docker compose -f compose.research.yml up -d --no-build
+docker compose -f compose.research.yml ps
+docker compose -f compose.research.yml exec worker vibe-trading inbox status
+```
+
+The UI listens on server loopback port 8899. For a private single-user server, connect from the client with `ssh -N -L 8899:127.0.0.1:8899 user@server`, then open **http://127.0.0.1:8899/scheduled**. Keep the loopback binding. The compose file trusts the Docker loopback bridge. Do not publish it to untrusted clients. Stop the worker with `docker compose -f compose.research.yml stop worker` and resume with `docker compose -f compose.research.yml start worker`. The deployment manager owns start and stop in this mode. Retain the volume when upgrading. Reconnect to see the same receipts and reports. Closing the browser or disconnecting SSH leaves the server running. The host and Docker must remain available. Recurring schedules still use their own enablement settings.
+
+### Ask a question when an event arrives
+
+Select **Agent research** in New task or Event rules, enter a question and choose the review or automatic policy. For example, to run once from the CLI with the same runtime home as the worker
+
+```bash
+vibe-trading inbox submit '{"kind":"agent","symbol":"MSFT.US","start":"2024-01-02","end":"2025-12-31","objective":"Did MA20/60 outperform the benchmark? Check the data basis and explain the main limitation."}'
+```
+
+For an event rule, set `kind` to `agent` and include the same `objective` in the subscription. Incoming events provide observations only. Rules determine eligibility and approval. The model chooses its next analysis after each observation. It can compare MA crossover periods, review daily prices and trailing indicators, price options, study payoff scenarios, evaluate cash flows, check financial calculations and call the quantitative library. Repeated tools can use different inputs. Identical normalized requests are suppressed within the same task. The configured `VIBE_TRADING_AGENT_MAX_ITERATIONS` (default 50) limits both model rounds and distinct tool calls per investigation. Model fees may apply. The built-in market tools use the requested US ticker and cutoff. MA runs use a warm-up window and separate reports. Inspect each linked report before relying on a generated summary.
+
+For extra research calculators, set `VIBE_TRADING_RESEARCH_MCP_TOOLS=risk/realized_vol` on the worker. Use a comma-separated list of exact server/remote names already enabled and declared read-only in `agent.json`. Only add trusted services suitable for unattended use. Each service can receive model-selected arguments including research data and must enforce its own input and data-access boundaries. Misconfigured entries block the investigation. No shell or order tool is offered.
+
+**Tool calls** shows the history and elapsed time. Use **Add instructions** on a queued or running investigation. The model receives these at a safe request boundary. Cancel requests stop further analysis cooperatively, so a tool in progress can finish first. A message arriving after the last model request starts a linked follow-up, as does **Continue in a new task**. A follow-up retains the ticker, dates and a prior summary for context. It has its own budget and obtains fresh evidence.
+
+```bash
+vibe-trading inbox steer '{"id":"TASK_ID","message":"Compare MA10/40 and explain the difference in drawdown."}'
+```
+
+The authenticated API accepts `POST /api/inbox/items/{id}/steer` with `{"message":"..."}`. It returns the receiving task ID. Inspect `GET /api/inbox` for queued input count, parent task, tool history and completed variants. Acknowledgement confirms queueing. Check the new findings for the answer.
+
 ## 🌐 API Server
 
 ```bash
@@ -211,6 +304,8 @@ vibe-trading serve --port 8899
 | `GET` | `/runs/{run_id}/pine` | Multi-platform indicator export |
 | `POST` | `/sessions` | Create session |
 | `POST` | `/sessions/{id}/messages` | Send message |
+| `GET` | `/sessions/{id}/background` | List active tasks in this session without arguments or results |
+| `POST` | `/sessions/{id}/background/{task_id}/cancel` | Stop waiting for one task |
 | `GET` | `/sessions/{id}/events` | SSE event stream |
 | `POST` | `/upload` | Upload a document, data file, or image |
 | `GET` | `/swarm/presets` | List Desk presets |
@@ -272,11 +367,26 @@ The same Settings page includes an **IM Channels** panel for local operators. It
 
 ### Scheduled research
 
-Run a research prompt or backtest on a repeating schedule — from the **Scheduled** page in the web UI or over REST. The background executor is **off by default** — start the server with `VIBE_TRADING_ENABLE_SCHEDULER=1` to enable it:
+**Automations** shows the last business outcome, next expected update in your local time, worker availability, and recent history. New paper accounts, active forward shadows, new investment theses and confirmed research tasks run automatically while the service is online. Research can use paid models. Incident diagnosis requires separate consent for each account. Brazilian dataset sync still requires `VIBE_BR_SYNC_ENABLED=1`.
 
 ```bash
-VIBE_TRADING_ENABLE_SCHEDULER=1 vibe-trading serve --port 8899
+vibe-trading serve --port 8899
+# Alternative for tracking and thesis reviews without an API
+vibe-trading automation worker
+# Inspect or change one task using the ID from status
+vibe-trading automation status
+vibe-trading automation pause paper:ACCOUNT_ID
+vibe-trading automation resume thesis:AAPL
+vibe-trading automation check paper:ACCOUNT_ID
 ```
+
+Closing a browser leaves a running server alone. Desktop can minimize on close from the Application menu. Quit stops its service. When the host sleeps or shuts down, updates wait until restart. For always-on execution run the server on an always-on machine. The optional Compose profile starts a tracking-only process with `docker compose --profile tracking up -d tracking-worker`. Stop it with `docker compose --profile tracking stop tracking-worker`. Use one local runtime volume, never two independent copies of a ledger. External timers cannot be verified from the app.
+
+Set `VIBE_TRADING_ENABLE_SCHEDULER=0` to opt out on a host, or `VIBE_TRADING_PAPER_AUTO_SETTLE=0` for Paper and Shadow only. Existing JSON research jobs are imported once into SQLite and paused for review. Existing theses and accounts without prior tracking consent stay paused. Resume from Automations. Pausing prevents new runs and leaves active work alone.
+
+Paper catches up in trading order. Reviews use closes on or before the 1/3/6 month horizons. Missed research slots more than one hour late are skipped. The default concurrency limit is two research sessions. An unverified outcome after 24 hours pauses the task. See `agent/.env.example` for overrides. Delivery retries use the existing briefing.
+
+`GET /api/automations` accepts an optional exact `key`, `offset`, and `limit` (25 by default). Tracking timestamps are UTC epoch seconds. `POST /api/automations?key=paper:ACCOUNT_ID&action=check` acknowledges queued work. Other actions are `pause`, `resume`, `ai_on`, and `ai_off`. Use `POST /scheduled-runs/{id}/automation?action=pause` for research with `resume` or `retry` as alternatives. Research timestamps remain epoch milliseconds.
 
 Then create jobs over REST. Send `schedule` as a JSON **string** containing an interval in milliseconds or a cron expression. For a six-hour interval, use `{"prompt":"Summarize market news","schedule":"21600000"}`. For wall-clock scheduling, use a five-field cron expression (`min hour dom mon dow`; each field takes `*`, `*/n`, numbers, comma lists, or low-high ranges like `1-5`). Cron runs on the wall clock of the job's optional `timezone` (an IANA key), so the cadence holds across DST transitions — a spring-forward gap time is skipped, and a fall-back ambiguous time runs once, at its first occurrence. Jobs without a `timezone` keep plain UTC semantics:
 
@@ -296,10 +406,10 @@ curl http://localhost:8899/scheduled-runs
 curl -X DELETE http://localhost:8899/scheduled-runs/<job_id>
 ```
 
-Each fire runs the `prompt` through a fresh agent session (optional backtest parameters go in `config`), and jobs persist under `~/.vibe-trading/` so they survive restarts. Without the flag, the `/scheduled-runs` endpoints still record jobs but nothing fires. Add `-H "Authorization: Bearer <key>"` to each call when `API_AUTH_KEY` is set.
+Each fire runs the `prompt` through a fresh agent session (optional backtest parameters go in `config`), and jobs persist under `~/.vibe-trading/` so they survive restarts. With the scheduler explicitly disabled, the `/scheduled-runs` endpoints still record jobs but nothing fires. Add `-H "Authorization: Bearer <key>"` to each call when `API_AUTH_KEY` is set.
 
 The agent sees exactly one scheduling tool, `scheduled_research`. Its read
-actions inspect status/jobs/playbooks; `propose_create` and `propose_cancel`
+actions inspect status/jobs/playbooks. `propose_pause`, `propose_resume`, `propose_check` (tracking only), `propose_create` and `propose_cancel`
 only persist a short-lived confirmation proposal. They never mutate the job
 store. Web renders a deterministic confirmation card, CLI asks `y/N`, and IM
 conversations require an exact `confirm` (`确认`) or `cancel` (`取消`); only
@@ -311,7 +421,7 @@ Scheduled delivery is channel-agnostic. Configure reusable opaque target refs
 under `channels.deliveryTargets`; the agent tool and its confirmation surfaces
 expose the ref, label, and channel but never the provider's raw chat/user id.
 For Email PDF reports, an operator can set the private `pdf_password` field in
-Settings → IM Channels → Email. The Scheduled page then offers optional PDF
+Settings → IM Channels → Email. The Automations page then offers optional PDF
 protection only for PDF delivery. The password stays in Email channel config;
 jobs persist only the protection boolean, and requesting protection without a
 configured password is rejected.

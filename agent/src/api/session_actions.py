@@ -432,6 +432,21 @@ def register_session_actions(app: FastAPI, host) -> None:
             )
         return {"status": "discarded", "session_id": session_id, "input": removed}
 
+    @app.get("/sessions/{session_id}/background", dependencies=[Depends(host.require_auth)])
+    async def background_tasks(session_id: str):
+        host._validate_path_param(session_id, "session_id")
+        svc, _ = existing_session(host, session_id)
+        return {"tasks": svc.background_tasks(session_id)}
+
+    @app.post("/sessions/{session_id}/background/{task_id}/cancel", dependencies=[Depends(host.require_auth)])
+    async def cancel_background(session_id: str, task_id: str):
+        host._validate_path_param(session_id, "session_id")
+        host._validate_path_param(task_id, "task_id")
+        svc, _ = existing_session(host, session_id)
+        if not svc.cancel_background(session_id, task_id):
+            raise HTTPException(404, detail="Task no longer active. Refresh the session task list.")
+        return {"task_id": task_id, "status": "cancelling"}
+
     @app.post("/sessions/{session_id}/cancel", dependencies=[Depends(host.require_auth)])
     async def cancel_session(session_id: str):
         """Cancel the in-flight agent loop for this session."""

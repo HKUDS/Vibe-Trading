@@ -46,6 +46,7 @@ export function deriveActivityVerb(tool: string | undefined): ActivityVerb {
 }
 
 export interface AgentMessageMeta {
+  background?: boolean;
   attachment?: { filename: string };
   attachments?: Array<{ filename: string }>;
   swarmMode?: boolean;

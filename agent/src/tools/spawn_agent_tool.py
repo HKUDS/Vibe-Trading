@@ -429,6 +429,7 @@ class SpawnAgentTool(BaseTool):
     """Run one child agent on a self-contained task and return its final answer."""
 
     name = "spawn_agent"
+    background_safe = True
     description = (
         "Delegate one self-contained sub-task to a child agent and wait for its final answer. "
         "The child starts with an empty conversation: it is given ONLY the task text, not this "
@@ -623,8 +624,10 @@ class SpawnAgentTool(BaseTool):
 
         progress("subagent_started", label or "sub-task")
         finished = threading.Event()
+        from src.product.tool_invocation import invocation_stop
+
         watcher = threading.Thread(
-            target=self._watch, args=(child, finished, timeout, stop_reason),
+            target=self._watch, args=(child, finished, timeout, stop_reason, invocation_stop.get()),
             name="spawn-agent-cancel", daemon=True,
         )
         watcher.start()
@@ -684,10 +687,14 @@ class SpawnAgentTool(BaseTool):
             background_manager=background,
         )
 
-    def _watch(self, child: Any, finished: threading.Event, timeout: float, stop_reason: dict[str, str]) -> None:
+    def _watch(self, child: Any, finished: threading.Event, timeout: float, stop_reason: dict[str, str], local_stop=None) -> None:
         """Cancel the child when the parent is cancelled or its time runs out."""
         deadline = time.monotonic() + timeout if timeout > 0 else None
         while not finished.is_set():
+            if local_stop is not None and local_stop.is_set():
+                stop_reason.setdefault("reason", "cancelled")
+                child.cancel()
+                return
             if self._cancel_event is not None:
                 if self._cancel_event.wait(_CANCEL_POLL_SECONDS):
                     stop_reason.setdefault("reason", "cancelled")

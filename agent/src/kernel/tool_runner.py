@@ -64,6 +64,7 @@ def wait_for_tool(
     cancelled: Callable[[], bool], heartbeat: Callable[[Callable], ContextManager],
     set_emitter: Callable,
     progress: Callable[..., None], post_result: Callable[[str, str], None] | None,
+    handoff: Callable | None = None,
 ) -> tuple[str, int]:
     """Run a tool in a worker thread and monitor its progress until the wait ends.
 
@@ -78,6 +79,7 @@ def wait_for_tool(
         heartbeat: Context manager factory that accepts the waiting-event callback.
         set_emitter: Worker-local setter called with a progress callback and cleared on exit.
         progress: Sink for progress and waiting events, including the heartbeat flag.
+        handoff: Optionally transfer the existing worker queue and deadline to the host.
         post_result: Optional callback receiving the result payload and its status.
 
     Returns:
@@ -127,7 +129,7 @@ def wait_for_tool(
         return elapsed_ms
 
     # Discard late daemon-worker results because Python cannot safely stop a blocked thread.
-    result_queue: queue.Queue[tuple[str | None, BaseException | None]] = queue.Queue(maxsize=1)
+    result_queue: queue.Queue[tuple[str | None, BaseException | None]] = queue.Queue(maxsize=2)  # One worker result plus an optional stop signal.
 
     def _worker() -> None:
         set_emitter(_on_progress)
@@ -205,6 +207,11 @@ def wait_for_tool(
                 result, exc = result_queue.get(timeout=wait)
                 break
             except queue.Empty:
+                if handoff is not None and detachable and not cancelled():
+                    receipt = handoff(result_queue, deadline, _elapsed_ms())
+                    if receipt is not None:
+                        timed_out.set()  # Late progress must not mutate a closed turn.
+                        return receipt, _elapsed_ms()
                 continue
     if exc is not None:
         if post_result is not None:

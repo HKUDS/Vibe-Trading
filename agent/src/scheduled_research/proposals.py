@@ -140,6 +140,42 @@ def propose_cancel(job_id: str, *, session_id: str | None = None) -> dict[str, A
     return public_proposal(payload)
 
 
+def propose_control(job_id: str, operation: str, *, session_id: str | None = None) -> dict[str, Any]:
+    """Prepare a user-confirmable tracking or research change.
+
+    Args:
+        job_id: Exact task key.
+        operation: Requested control.
+        session_id: Originating conversation.
+
+    Returns:
+        Public proposal with an immutable action and target.
+
+    Raises:
+        ProposalError: Unknown target or operation.
+    """
+    from src.scheduling.automation import snapshot
+
+    if operation not in ("pause", "resume", "check"):
+        raise ProposalError("unsupported operation")
+    if job_id.startswith(("paper:", "thesis:")):
+        items = snapshot(job_id)["tasks"]
+        if not items:
+            raise ProposalError("unknown automation")
+        job = {"id": job_id, "title": items[0]["label"] + " · " + job_id}
+    else:
+        target = default_store().get(job_id)
+        if not target or operation == "check":
+            raise ProposalError("unknown or unsupported research operation")
+        _ensure_not_system_job(job_id, target.source_type, operation)
+        job = public_job(target)
+    now = int(time.time() * 1000)
+    payload = dict(proposal_id=f"srp_{uuid.uuid4().hex}", operation=operation, status="pending",
+                   session_id=session_id, created_at=now, expires_at=now + _TTL_MS, job_id=job_id, job=job)
+    _write(_path(payload["proposal_id"]), payload)
+    return public_proposal(payload)
+
+
 def load_proposal(proposal_id: str) -> dict[str, Any]:
     return public_proposal(_read(proposal_id))
 
@@ -181,7 +217,7 @@ def commit_proposal(proposal_id: str) -> dict[str, Any]:
             _write(_path(proposal_id), payload)
             raise ProposalError("proposal has expired")
         runtime = scheduler_status()
-        if not runtime["executable"]:
+        if not runtime["executable"] and payload["operation"] in ("create","cancel"):
             raise ProposalError(
                 "scheduled research executor is not enabled and running"
             )
@@ -208,6 +244,14 @@ def commit_proposal(proposal_id: str) -> dict[str, Any]:
                     raise ProposalError("PDF protection requested but no PDF password is configured")
             store.upsert(job)
             payload["committed_job_id"] = job.id
+        elif payload["operation"] in ("pause", "resume", "check"):
+            from src.scheduling.automation import control
+            key = payload["job_id"]
+            try:
+                control(key, payload["operation"])
+            except ValueError as exc:
+                raise ProposalError(str(exc)) from exc
+            payload["committed_job_id"] = key
         elif payload["operation"] == "cancel":
             target = store.get(payload["job_id"])
             if target is not None:

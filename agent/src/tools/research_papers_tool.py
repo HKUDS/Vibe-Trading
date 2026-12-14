@@ -1463,6 +1463,7 @@ class ResearchPapersTool(BaseTool):
     """Search academic finance papers and convert them into factor briefs."""
 
     name = "research_papers"
+    background_safe = True
     repeatable = True
     description = (
         "Search academic finance/ML papers (arxiv preprints; openalex journal literature, including "

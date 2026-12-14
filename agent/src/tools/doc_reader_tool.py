@@ -468,6 +468,7 @@ class DocReaderTool(FileBoundTool, BaseTool):
     """Universal document reader — PDF/Word/Excel/PowerPoint/images/text."""
 
     name = "read_document"
+    background_safe = True
     description = (
         "Read a document of any common format: PDF, Word (.docx), Excel "
         "(.xlsx/.xls), PowerPoint (.pptx), images (OCR), or plain text "

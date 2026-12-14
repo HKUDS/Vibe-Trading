@@ -39,6 +39,7 @@ let desktopMessages = getDesktopMessages(desktopLocale);
 const apiAuthKey = randomBytes(32).toString("base64url");
 const productName = "Vibe-Trading Desktop (Unofficial Community Build)";
 const testUserData = process.env.VIBE_TRADING_DESKTOP_TEST_USER_DATA;
+let keepRunning = false;
 let credentialStore: SecureCredentialStore | undefined;
 
 if (testUserData) app.setPath("userData", path.resolve(testUserData));
@@ -116,6 +117,10 @@ function createWindow(): void {
   mainWindow.on("close", (event) => {
     if (quitting) return;
     event.preventDefault();
+    if (keepRunning) {
+      mainWindow?.minimize();
+      return;
+    }
     void shutdownAndQuit();
   });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -265,7 +270,9 @@ function createMenu(): void {
         { label: desktopMessages.menuRestartService, click: () => void boot() },
         { label: desktopMessages.menuOpenLogs, click: () => void shell.openPath(app.getPath("logs")) },
         { type: "separator" },
-        { role: "quit", label: desktopMessages.menuQuit },
+        { label: desktopMessages.menuBackground, type: "checkbox", checked: keepRunning,
+          click: item => { keepRunning = item.checked; } },
+        { label: desktopMessages.menuQuit, accelerator: "CmdOrCtrl+Q", click: () => void shutdownAndQuit() },
       ],
     },
     {
@@ -392,6 +399,13 @@ function safeOrigin(rawUrl: string): string | undefined {
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+app.on("before-quit", (event) => {
+  if (!quitting && !updateBusy) {
+    event.preventDefault();
+    void shutdownAndQuit();
+  }
+});
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") void shutdownAndQuit();

@@ -6,14 +6,15 @@ For a new journal omit `source_id`. The agent can use `include_review=true` on i
 
 Review the execution assumptions. Paper uses raw prices and whole shares. Backtests can include slippage and fractional US shares. Daily strategies receive prior bars and target the next eligible open.
 
-Automatic settlement is optional. Run one of these against the same runtime root as the account creator.
+New accounts and forward shadows use automatic settlement by default. For a one-off simulation use `paper create --manual` or `automatic=false` on create. Existing accounts without tracking consent stay paused unless their operator explicitly enabled the legacy sweep. Check the actual task in Automations.
 
-- On a running API host set `VIBE_TRADING_ENABLE_SCHEDULER=1` and `VIBE_TRADING_PAPER_AUTO_SETTLE=1`. This also enables the host's other scheduled jobs.
-- For independent execution schedule `vibe-trading paper daily` or `python -m src.paper.daily` from the agent directory every 15 minutes. No API process is required.
+- Run the API or `vibe-trading automation worker` against the same local runtime root. No external cron is needed. The standalone worker handles tracking and thesis reviews only.
+- Explicit `VIBE_TRADING_ENABLE_SCHEDULER=0` disables automatic work on that host. `VIBE_TRADING_PAPER_AUTO_SETTLE=0` disables its Paper and Shadow execution. An external invocation of `paper daily` remains a one-shot manual sweep that respects pauses.
+- Use `vibe-trading automation status paper:<id>` and `pause`, `resume`, or `check` with the same key. A manual check does not change the recurring preference.
 
 The worker waits until 30 minutes after the last applicable market close, skips completed dates and stopped shadows, and catches up in batches on restart. Hidden accounts continue to settle. Read the last check in the dashboard or the `daily` field of `paper_account` show. It records the last settlement check, not a heartbeat. Manual settlement remains available.
 
-Routine work uses no model. Three consecutive transient failures, a journal lag of three valued sessions, or an integrity incident trigger read-only diagnosis. The configured model receives a reason code and fixed context only. Calls are grouped by reason per sweep. An unresolved issue with a diagnosis is not sent again. Failed diagnostics retry after 24 hours. Count usage once per row in `daily_diagnostics` as affected accounts share the same call. Missing usage stays unknown. File comparisons still require complete updated exports from the same source.
+Routine work uses no model. AI diagnosis is a separate per-account opt-in and may cost money. When enabled, three consecutive transient failures, a journal lag of three valued sessions, or an integrity incident trigger read-only diagnosis. The configured model receives a reason code and fixed context only. Calls are grouped by reason per sweep. An unresolved issue with a diagnosis is not sent again. Failed diagnostics retry after 24 hours. Count usage once per row in `daily_diagnostics` as affected accounts share the same call. Missing usage stays unknown. File comparisons still require complete updated exports from the same source.
 
 No broker receives orders. The database lives under `<runtime_root>/paper/paper.db`. Existing paper accounts are copied from the old database on first write. Their historical NAV stays separate from forward performance.
 

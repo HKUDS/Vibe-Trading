@@ -124,6 +124,7 @@ class Thesis:
     reason: str
     invalidation: str
     reviews: tuple[str, ...]
+    auto_review: bool = False
 
     @property
     def user_owned(self) -> bool:
@@ -217,6 +218,7 @@ def _read(path: Path) -> Optional[Thesis]:
         reason=sections.get("Reason", ""),
         invalidation=sections.get("Invalidation", ""),
         reviews=reviews,
+        auto_review=meta.get("auto_review") is True,
     )
 
 
@@ -327,6 +329,7 @@ def save_thesis(
             bench_entry = _last_close(bench_closes, entry[0])
         meta = {
             "symbol": canonical,
+            "auto_review": True,
             "opened_at": entry[0].isoformat(),
             "entry_price": round(entry[1], 6),
             "entry_as_of": entry[0].isoformat(),
@@ -399,8 +402,21 @@ def review_theses(
             )
         if not rows:
             continue
-        with thesis.path.open("a", encoding="utf-8") as handle:
-            handle.write("\n".join(rows) + "\n")
+        # Revalidate after network I/O. Concurrent manual and scheduled reviews
+        # may fetch the same horizon, but only one can publish it.
+        import sqlite3
+        from contextlib import closing
+
+        with closing(sqlite3.connect(store.root / ".reviews.lock")) as lock:
+            lock.execute("BEGIN IMMEDIATE")
+            current = _read(thesis.path)
+            if not current or current.status != "open" or current.opened_at != thesis.opened_at:
+                continue
+            rows = [row for row in rows if row.split("|")[1].strip() not in current.reviewed()]
+            if not rows:
+                continue
+            original = thesis.path.read_text(encoding="utf-8")
+            write_atomic(thesis.path, original.rstrip() + "\n" + "\n".join(rows) + "\n")
         written += [f"{thesis.symbol} {row}" for row in rows]
     if written:
         store.rebuild_index()

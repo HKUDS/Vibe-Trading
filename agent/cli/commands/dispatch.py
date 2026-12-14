@@ -140,6 +140,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "playbook":
         from cli.commands.research_playbook import dispatch as _playbook_dispatch
         return execution._coerce_exit_code(_playbook_dispatch(args))
+    if args.command == "duplex":
+        from cli.commands.duplex import run
+        return run(args.session)
+    if args.command == "inbox":
+        from cli.commands.inbox import run
+        return run(args.operation, args.payload)
+    if args.command == "automation":
+        from src.scheduling.automation import cli
+        return cli(args.operation, args.key)
     if args.command == "paper":
         from cli.commands.paper_trade import dispatch as dispatch_paper
         return dispatch_paper(args)

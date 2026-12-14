@@ -240,7 +240,7 @@ def finish_outcome(state, *, iterations, activity, runtime, max_iterations, budg
 
     state.trace.write(build_end_event(outcome, activity.iteration, iterations))
     record_turn = getattr(state.context, "record_turn", None)
-    if record_turn is not None:
+    if record_turn is not None and getattr(state.trace, "background_wake", False) is not True:
         record_turn(state.user_message, status=outcome.status, session_id=state.session_id,
                     run_dir=str(run_dir) if (run_dir / "artifacts").is_dir() else None)
 

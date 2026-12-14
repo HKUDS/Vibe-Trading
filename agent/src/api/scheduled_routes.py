@@ -163,6 +163,19 @@ async def _send_scheduled_briefing(
     )
 
 
+def _research_tokens(session_id: str) -> int | None:
+    host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+    service = host._get_session_service()
+    # Each firing creates a fresh session. Later interactive follow-ups do
+    # not count against that firing.
+    for event in service.runtime(session_id).thread.read():
+        if event.type == "turn_end":
+            usage = event.get("usage") or {}
+            count = usage.get("totals", usage).get("total_tokens")
+            return count if type(count) is int and count > 0 else None
+    return None
+
+
 def _get_scheduled_research_executor():
     """Return the singleton scheduled research executor."""
     global _scheduled_research_executor
@@ -175,6 +188,7 @@ def _get_scheduled_research_executor():
             _dispatch_scheduled_research_job,
             enabled=_scheduled_research_scheduler_enabled(),
             briefing_reader=_read_scheduled_briefing,
+            usage_reader=_research_tokens,
             channel_sender=_send_scheduled_briefing,
             internal_dispatcher=resolve_scheduled_internal_callable,
         )
@@ -182,7 +196,7 @@ def _get_scheduled_research_executor():
 
 
 def _start_scheduled_research_executor() -> None:
-    """Start scheduled research execution when explicitly enabled.
+    """Start scheduled research execution unless explicitly disabled.
 
     Single-writer invariant: the FastAPI lifespan is the SOLE owner of this
     call (``src/scheduled_research/store.py``); a duplicate ``start()`` is a
@@ -193,7 +207,14 @@ def _start_scheduled_research_executor() -> None:
         return
     from src.scheduling.system_jobs import ensure_system_jobs
 
-    ensure_system_jobs(_get_scheduled_research_store())
+    store = _get_scheduled_research_store()
+    if store.sqlite:
+        # Per-account and per-thesis queues replace the old global sweeps.
+        ensure_system_jobs(store, enabled_predicate=lambda spec: (
+            spec.id not in {"system:paper-settle", "system:thesis-review"} and spec.enabled_predicate()
+        ))
+    else:
+        ensure_system_jobs(store)
     _get_scheduled_research_executor().start()
 
 
@@ -391,6 +412,10 @@ class CreateRunFromPlaybookRequest(BaseModel):
 class ScheduledRunResponse(BaseModel):
     """API response for a single scheduled job."""
 
+    paused: bool = False
+    execution_result: Optional[str] = None
+    run_history: list[dict[str, Any]] = Field(default_factory=list)
+
     id: str
     prompt: str
     title: str = ""
@@ -516,6 +541,9 @@ def register_scheduled_routes(
         h = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
         h._validate_path_param(value, kind)
 
+    from src.api.automation_routes import register_automation_routes
+
+    register_automation_routes(app, require_auth, _get_scheduled_research_store, _job_to_response)
     # --- Routes ---
 
     @app.post(

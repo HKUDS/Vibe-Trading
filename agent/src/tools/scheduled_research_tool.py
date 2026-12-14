@@ -17,14 +17,13 @@ class ScheduledResearchTool(BaseTool):
 
     name = "scheduled_research"
     description = (
-        "Inspect scheduled research and prepare create/cancel proposals. This is "
+        "Use inbox for cross-session task decisions, worker state and research results. Use status for Paper, Shadow and thesis automation state, optionally by job_id. Inspect scheduled research and prepare create/cancel proposals. This is "
         "the only scheduled-research tool and is READ-ONLY: propose_create and "
         "propose_cancel never change jobs. A human must confirm the proposal in "
         "the current surface before it is committed."
     )
     catalog_summary = (
-        "List or inspect scheduled research jobs and playbooks, and draft create/cancel proposals "
-        "a human must confirm."
+        "Check the task inbox, scheduled research and playbooks, or draft changes for human confirmation."
     )
     parameters = {
         "type": "object",
@@ -32,15 +31,16 @@ class ScheduledResearchTool(BaseTool):
             "action": {
                 "type": "string",
                 "enum": [
-                    "status",
+                    "status", "inbox",
                     "list_jobs",
                     "get_job",
                     "list_playbooks",
                     "propose_create",
                     "propose_cancel",
+                    "propose_pause", "propose_resume", "propose_check",
                 ],
             },
-            "job_id": {"type": "string", "description": "Job ID; required for get_job and propose_cancel."},
+            "job_id": {"type": "string", "description": "Exact task ID for controls. Use paper:<id> or thesis:<symbol> for tracking. Check is tracking only."},
             "draft": {
                 "type": "object",
                 "description": "Create draft; required for propose_create.",
@@ -110,8 +110,15 @@ class ScheduledResearchTool(BaseTool):
             str(kwargs.get("session_id") or self._default_session_id or "").strip()
             or None
         )
-        if action == "status":
+        if action == "inbox":
+            from src.scheduling.inbox import snapshot
+
+            payload = snapshot(limit=10)
+        elif action == "status":
+            from src.scheduling.automation import snapshot
+
             payload = scheduler_status()
+            payload["automation"] = snapshot(kwargs.get("job_id"), limit=10)
             payload["delivery_targets"] = [
                 target.public_dict() for target in list_delivery_targets()
             ]
@@ -134,6 +141,10 @@ class ScheduledResearchTool(BaseTool):
             if not isinstance(draft, dict):
                 raise ValueError("draft is required for propose_create")
             payload = propose_create(draft, session_id=session_id)
+        elif action in ("propose_pause", "propose_resume", "propose_check"):
+            from src.scheduled_research.proposals import propose_control
+
+            payload = propose_control(str(kwargs.get("job_id") or ""), action.removeprefix("propose_"), session_id=session_id)
         elif action == "propose_cancel":
             job_id = str(kwargs.get("job_id") or "").strip()
             if not job_id:

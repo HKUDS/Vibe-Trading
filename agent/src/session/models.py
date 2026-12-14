@@ -205,6 +205,8 @@ class Attempt:
     error: Optional[str] = None
     metrics: Optional[Dict[str, Any]] = None
     queued_input_id: Optional[str] = None
+    background_wake: bool = False
+    duplex: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialize the attempt to a dictionary.
@@ -213,6 +215,10 @@ class Attempt:
             Attempt fields with the status value and queued_input_id when set.
         """
         data = asdict(self)
+        if not self.duplex:
+            data.pop("duplex")
+        if not self.background_wake:
+            data.pop("background_wake")
         if self.queued_input_id is None:
             data.pop("queued_input_id")
         data["status"] = self.status.value

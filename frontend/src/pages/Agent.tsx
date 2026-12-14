@@ -11,6 +11,7 @@ import {
   type AgentMessageMeta,
 } from "@/stores/agent";
 import { useSessionsStore } from "@/stores/sessions";
+import { BackgroundTasks } from "@/components/chat/BackgroundTasks";
 import { useSSE } from "@/hooks/useSSE";
 import { useLlmUsageCounter } from "@/hooks/useLlmUsageCounter";
 import { ApiError, AUTH_REQUIRED_MESSAGE, api, isAuthRequiredError, isQueuedMessage, type GoalSnapshot, type MandateProposal, type MandateCommitted, type ScheduledResearchProposal, type LiveAction, type LiveHalted, type LLMSettings, type SessionModelSelection } from "@/lib/api";
@@ -310,6 +311,7 @@ export function Agent() {
   const queuedInputs = useAgentStore(s => s.thread.queued);
   const previousStatusRef = useRef(status);
 
+  const [taskRevision, refreshTasks] = useState(0);
   const { connect, disconnect, onStatusChange } = useSSE();
 
   /* Live token totals for the in-flight attempt, fed by `llm_usage` events. */
@@ -515,6 +517,7 @@ export function Agent() {
     onStatusChange((s) => {
       act().setSseStatus(s);
       if (s === "connected") {
+        refreshTasks(n => n + 1);
         const connectedSid = sseSessionRef.current;
         window.clearTimeout(replayCheckTimerRef.current);
         replayCheckTimerRef.current = window.setTimeout(() => {
@@ -573,8 +576,9 @@ export function Agent() {
       ]);
       if (genRef.current !== gen) return false;
       const previewIds = new Set<string>();
+      const starts = new Map(thread.items.filter(item => item.type === "turn_start").map(item => [item.turn_id, item]));
       for (const item of thread.items) {
-        if (item.type !== "turn_end") continue;
+        if (item.type !== "turn_end" || starts.get(item.turn_id)?.origin === "background") continue;
         const runId = item.display?.run_id || runIdFromDir(item.run_dir);
         if (runId) previewIds.add(runId);
       }
@@ -609,7 +613,7 @@ export function Agent() {
             ? { metrics: item.display!.metrics } : runCardFields(previews.get(runId) ?? null);
           if (turnMeta.card && !turnMeta.card.equityCurve) turnMeta.card.equityCurve = [];
         }
-        const start = thread.items.find((candidate) => candidate.type === "turn_start" && candidate.turn_id === item.turn_id);
+        const start = starts.get(item.turn_id);
         if (start?.ts) turnMeta.startedAt = start.ts * 1000;
         historyMeta[item.turn_id] = turnMeta;
       }
@@ -899,12 +903,14 @@ export function Agent() {
         });
       }
       endTurnHere(turnId);
-      if (userMessageCount() === 1 && eventType === "run.completed") {
+      const reporting = act().thread.entries.some(entry =>
+        entry.turnId === turnId && entry.type === "turn_start" && entry.item.origin === "background");
+      if (!reporting && userMessageCount() === 1 && eventType === "run.completed") {
         api.autoTitleSession(sid).then(() => useSessionsStore.getState().refresh()).catch(() => {});
       }
-      if (runId) {
+      if (runId && !reporting) {
         const card = runCardFields(await api.getRunPreview(runId).catch(() => null));
-        if (card) act().setTurnMeta(turnId, { card });
+        if (card && act().sessionId === sid) act().setTurnMeta(turnId, { card });
       }
       scrollToBottom();
     };
@@ -922,6 +928,17 @@ export function Agent() {
       "item.delta": onItem("item.delta"),
       "item.completed": onItem("item.completed"),
 
+      "background.started": () => refreshTasks(n => n + 1),
+      "background.completed": async (d) => {
+        refreshTasks(n => n + 1);
+        // The initial turn may have closed before the backtest wrote its artifacts.
+        if (d.tool !== "backtest" || d.status !== "completed" || act().sessionId !== sid) return;
+        const turnId = String(d.attempt_id || "");
+        const runId = act().turnMeta[turnId]?.runId;
+        if (!runId) return;
+        const card = runCardFields(await api.getRunPreview(runId).catch(() => null));
+        if (card && act().sessionId === sid) act().setTurnMeta(turnId, { card });
+      },
       "run.started": (d) => {
         touch();
         replayAttemptSeenRef.current = true;
@@ -1849,6 +1866,7 @@ export function Agent() {
                 data-msg-idx={g.msgIdx}
                 className={shouldAnimate ? "msg-enter" : undefined}
               >
+                {g.msg.meta?.background && <p className="mb-2 text-xs font-medium text-muted-foreground">{t("agent.taskResult")}</p>}
                 <MessageBubble msg={g.msg} onRetry={g.msg.type === "error" ? handleRetry : undefined} />
                 {g.msg.type === "answer" && g.msg.meta?.turnId && (
                   <button
@@ -1906,6 +1924,7 @@ export function Agent() {
         data-agent-composer
         className="border-t p-4 bg-background/80 backdrop-blur-sm"
       >
+        {sessionId && <BackgroundTasks key={sessionId} sid={sessionId} revision={taskRevision} />}
         <div className="max-w-3xl mx-auto">
           <LiveRuntimePanel
             ref={liveRuntimeRef}

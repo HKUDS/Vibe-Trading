@@ -144,6 +144,9 @@ async def _run_startup_preflight() -> None:
     # scheduled-research kernel, exactly once per process, and it seeds the
     # protected system jobs into the store before the first tick can run
     # (order + flag-off early-return documented on the callee).
+    from src.scheduling import automation
+
+    automation.start()
     _start_scheduled_research_executor()
     from src.config.accessor import get_env_config
 
@@ -158,7 +161,12 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
         await _run_startup_preflight()
         yield
     finally:
-        await _stop_scheduled_research_on_shutdown()
+        from src.scheduling import automation
+
+        try:
+            await _stop_scheduled_research_on_shutdown()
+        finally:
+            await automation.stop()
         # Reap background work this host owns before its runtime disappears.
         # Read the existing service rather than _get_session_service(): a
         # shutdown must not create the very object it is trying to release.

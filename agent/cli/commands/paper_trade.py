@@ -20,6 +20,7 @@ def add_parser(subparsers):
     create.add_argument("--cash", required=True)
     create.add_argument("--strategy-ref", help="Backtest run directory")
     create.add_argument("--request-id")
+    create.add_argument("--manual", dest="automatic", action="store_false", help="Disable automatic settlement")
     for name in ("list", "show", "history", "settle", "order", "cancel", "attach", "detach", "hide"):
         cmd = commands.add_parser(name)
         if name == "list":

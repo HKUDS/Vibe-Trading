@@ -807,6 +807,7 @@ class FinancialStatementsTool(BaseTool):
     """Fetch a stock's three financial statements or key per-period indicators."""
 
     name = "get_financial_statements"
+    background_safe = True
     description = (
         "Fetch a single stock's balance sheet, income statement, cash-flow statement "
         "or key per-period indicators (margins, ROE, EPS, etc.), newest first as flat "
