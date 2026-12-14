@@ -25,7 +25,7 @@ from src.live.advisory import (
     clear_advisory_providers,
     register_advisory_provider,
 )
-from src.live.advisory.mock import MockAdvisory
+from .mock_advisory import MockAdvisory
 from src.live.mandate.model import (
     MANDATE_SCHEMA_VERSION,
     AssetClass,

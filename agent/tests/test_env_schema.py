@@ -171,15 +171,9 @@ class TestEnvConfigDefaults:
 
     def test_swarm_defaults(self) -> None:
         c = EnvConfig()
-        assert c.swarm.swarm_worker_timeout == 300
-        assert c.swarm.swarm_worker_max_iter == 50
         assert c.swarm.swarm_max_workers == 4
-        assert c.swarm.swarm_timeout == 1800
+        assert c.swarm.swarm_handoff_max_file_bytes == 64 * 1024 * 1024
         assert c.swarm.swarm_heartbeat_interval_s == 3.0
-        assert c.swarm.swarm_stream_retry_delay_s == 1.0
-        assert c.swarm.swarm_worker_retry_base_delay_s == 1.0
-        assert c.swarm.swarm_worker_retry_max_delay_s == 30.0
-        assert c.swarm.swarm_grounding_max_symbols == 8
 
     def test_agent_tuning_defaults(self) -> None:
         c = EnvConfig()

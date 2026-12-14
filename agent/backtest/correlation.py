@@ -374,7 +374,11 @@ def _fetch_price_series(
     return price_series
 
 
-def compute_correlation_analysis(codes: list[str], days: int = 90, method: str = "pearson", include_regime: bool = False) -> dict:
+def compute_correlation_analysis(
+    codes: list[str], days: int = 90, method: str = "pearson", include_regime: bool = False,
+    *, corr_window: int = REGIME_CORR_WINDOW, edge_threshold: float = 0.5,
+    smooth_window: int = 5, enter_threshold: float = 0.65, exit_threshold: float = 0.45,
+) -> dict:
     """Compute independent analysis outputs from one observed price snapshot.
 
     Args:
@@ -382,6 +386,11 @@ def compute_correlation_analysis(codes: list[str], days: int = 90, method: str =
         days: Trailing observation count requested by the user.
         method: Correlation estimator for the static matrix.
         include_regime: Also compute the Pearson-based regime timeline.
+        corr_window: Rolling correlation window in bars.
+        edge_threshold: Absolute correlation cutoff.
+        smooth_window: Density smoothing window.
+        enter_threshold: Density opening a fused episode.
+        exit_threshold: Density closing the episode.
 
     Returns:
         Matrix, optional regime, coverage and independent errors.
@@ -395,7 +404,7 @@ def compute_correlation_analysis(codes: list[str], days: int = 90, method: str =
     end = datetime.now().strftime("%Y-%m-%d")
     # ``days`` counts bars; the regime timeline also needs its correlation
     # window of history behind its first bar (#2505).
-    needed = days + (REGIME_CORR_WINDOW if include_regime else 0) + 1
+    needed = days + (corr_window if include_regime else 0) + 1
     start = (datetime.now() - timedelta(days=calendar_days_for_bars(needed))).strftime("%Y-%m-%d")
     diagnostics: dict = {}
     frames = _fetch_price_series(codes, start, end, diagnostics)
@@ -416,7 +425,10 @@ def compute_correlation_analysis(codes: list[str], days: int = 90, method: str =
         output["errors"]["correlation"] = str(exc)
     if include_regime:
         try:
-            output["regime"] = compute_regime_timeline(codes, days, price_series=frames)
+            output["regime"] = compute_regime_timeline(
+                codes, days, price_series=frames, corr_window=corr_window, edge_threshold=edge_threshold,
+                smooth_window=smooth_window, enter_threshold=enter_threshold, exit_threshold=exit_threshold,
+            )
         except ValueError as exc:
             output["errors"]["regime"] = str(exc)
     return output

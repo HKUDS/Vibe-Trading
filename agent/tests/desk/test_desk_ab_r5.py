@@ -6,6 +6,7 @@ import json
 from dataclasses import replace
 from datetime import datetime, timezone
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -244,7 +245,10 @@ def d1_archive(tmp_path, monkeypatch):
     from evals.desk_ab import legacy
 
     archive = tmp_path / "archive"
-    packed = subprocess.check_output(["git", "archive", legacy.REVISION, "agent/src", "agent/evals"])
+    packed = subprocess.check_output(
+        ["git", "archive", legacy.REVISION, "agent/src", "agent/evals"],
+        cwd=Path(__file__).resolve().parents[3],
+    )
     with tarfile.open(fileobj=io.BytesIO(packed)) as snapshot:
         snapshot.extractall(archive, filter="data")
     monkeypatch.setattr(legacy, "verify_d1_worktree", lambda path: archive)

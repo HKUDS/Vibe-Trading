@@ -2507,9 +2507,10 @@
       "higher": "Höher",
       "lower": "Niedriger",
       "equal": "Gleich",
+      "noStockNotional": "Ohne Aktienposition kannst du Gewinn und Verlust in der Szenariomatrix vergleichen.",
+      "incompleteGrid": "Das gemeinsame Raster ist unvollständig. Berechne die Strategien zusammen neu.",
       "scenarioBasis": "Beide Strategien verwenden die abgeschlossene Anfrage und ein gemeinsames Spot-×-IV-Raster. Delta ist Strategie minus Basis, rein deskriptiv.",
-      "deltaGrid": "P&L-Differenz",
-      "gridCapped": "Vergleichsraster verwenden höchstens {{count}} Kurs­punkte."
+      "deltaGrid": "P&L-Differenz"
     }
   },
   "alphaZoo": {

@@ -2501,9 +2501,10 @@
       "higher": "高于",
       "lower": "低于",
       "equal": "相等",
+      "noStockNotional": "没有股票仓位，无法按股票名义本金计算收益率。可在情景矩阵中比较损益。",
+      "incompleteGrid": "结果缺少完整的共享网格，请一起重新计算这些策略。",
       "scenarioBasis": "两个方案使用同一份已完成请求和统一的标的价 × 波动率网格。差值为备选方案减基准方案，仅作描述，不构成推荐。",
-      "deltaGrid": "盈亏差值",
-      "gridCapped": "比较网格最多使用 {{count}} 个标的价点。"
+      "deltaGrid": "盈亏差值"
     }
   },
   "alphaZoo": {

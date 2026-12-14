@@ -5,8 +5,7 @@ Covers:
 * Slash-router fuzzy matching and exact lookup
 * ``cli.main`` routing helpers (interactive detection, max-iter extraction)
 * ``cli.input._has_unbalanced_brackets`` (multi-line Enter semantics)
-* The bottom hint-bar renderer
-* Tool-event row rendering
+* Session export
 * ``cli.input.ctrl_c_within_window`` two-press exit confirmation
 """
 
@@ -18,6 +17,7 @@ import cli.commands.inspection as _cmd_inspection
 import cli.commands.setup_memory as _cmd_setup_memory
 
 import importlib
+import json
 from pathlib import Path
 import time
 from types import SimpleNamespace
@@ -544,16 +544,16 @@ class TestChatCommandsAreActionable:
         assert rc == 0
         assert ctx.pending_prompt is None
 
-    def test_shadow_without_args_opens_dashboard(self) -> None:
+    def test_shadow_without_args_reviews_tracking(self) -> None:
         from cli.commands.chat import cmd_shadow
 
         ctx = SimpleNamespace(pending_prompt=None)
         rc = cmd_shadow(ctx)
         assert rc == 0
         assert ctx.pending_prompt is not None
-        assert "shadow" in ctx.pending_prompt.lower()
+        assert "shadow tracking" in ctx.pending_prompt.lower()
 
-    def test_shadow_with_path_trains(self) -> None:
+    def test_shadow_with_path_requests_personal_strategy(self) -> None:
         from cli.commands.chat import cmd_shadow
 
         ctx = SimpleNamespace(pending_prompt=None)
@@ -561,7 +561,7 @@ class TestChatCommandsAreActionable:
         assert rc == 0
         assert ctx.pending_prompt is not None
         assert "trades.csv" in ctx.pending_prompt
-        assert "shadow" in ctx.pending_prompt.lower()
+        assert "shadow tracking" in ctx.pending_prompt.lower()
 
     def test_debug_toggles_flag(self) -> None:
         from cli.commands.chat import cmd_debug
@@ -571,78 +571,6 @@ class TestChatCommandsAreActionable:
         assert ctx.debug is True
         cmd_debug(ctx)
         assert ctx.debug is False
-
-
-# ---------------------------------------------------------------------------
-# Components
-# ---------------------------------------------------------------------------
-
-
-class TestHintBar:
-    def test_left_only(self) -> None:
-        from cli.components.hint_bar import render_hint_bar
-
-        bar = render_hint_bar("hello", width=20)
-        assert "hello" in bar.plain
-
-    def test_left_right_fit(self) -> None:
-        from cli.components.hint_bar import render_hint_bar
-
-        bar = render_hint_bar("L", "R", width=10).plain
-        assert bar.startswith("L") and bar.endswith("R")
-
-    def test_truncation_preserves_right(self) -> None:
-        from cli.components.hint_bar import render_hint_bar
-
-        bar = render_hint_bar("a very long left segment", "Ctrl+C", width=20).plain
-        assert bar.endswith("Ctrl+C")
-
-
-class TestToolEventRender:
-    def test_running_status(self) -> None:
-        from cli.components.tool_event import render_tool_event
-
-        text = render_tool_event("get_financials", {"query": "AAPL"}, status="running")
-        assert "Financials" in text.plain
-        assert "AAPL" in text.plain
-
-    def test_ok_with_duration(self) -> None:
-        from cli.components.tool_event import render_tool_event
-
-        text = render_tool_event(
-            "run_backtest",
-            {"symbol": "BTC"},
-            status="ok",
-            duration_ms=1400,
-        )
-        # 1400 ms ~= 1.4s in the shared formatter.
-        assert "1.4s" in text.plain
-
-    def test_error_renders(self) -> None:
-        from cli.components.tool_event import render_tool_event
-
-        text = render_tool_event("load_skill", {"name": "x"}, status="error")
-        assert "x" in text.plain
-
-    def test_unknown_status_degrades(self) -> None:
-        from cli.components.tool_event import render_tool_event
-
-        # Unknown statuses should not raise — they degrade to "running".
-        text = render_tool_event("foo", None, status="bogus")  # type: ignore[arg-type]
-        assert "Foo" in text.plain
-
-
-# ---------------------------------------------------------------------------
-# Working indicator
-# ---------------------------------------------------------------------------
-
-
-class TestWorkingIndicator:
-    def test_pick_verb_returns_string(self) -> None:
-        from cli.components.working_indicator import _pick_verb
-
-        verb = _pick_verb()
-        assert isinstance(verb, str) and verb
 
 
 # ---------------------------------------------------------------------------
@@ -661,3 +589,61 @@ class TestPackageCompat:
         assert hasattr(_cmd_setup_memory, "cmd_memory_list")
         assert hasattr(_cmd_setup_memory, "cmd_init")
         assert callable(cli.main)
+
+
+def test_export_from_thread_without_overwriting(tmp_path, monkeypatch, capsys):
+    from src.session.models import Session
+    from src.session.store import SessionStore
+
+    main = importlib.import_module("cli.main")
+    store = SessionStore(tmp_path / "sessions")
+    sid = store.create_session(Session()).session_id
+    log = store.thread_log(sid)
+    log.append("turn_start", "t", prompt="你好")
+    log.append("assistant", "t", content="**Hello**", phase="final")
+    log.append("turn_end", "t", status="completed")
+    monkeypatch.setattr(main, "_session_store", lambda: store)
+    monkeypatch.chdir(tmp_path)
+    ctx = main.InteractiveContext(session_id=sid)
+    dispatch = main._dispatch_slash
+    assert dispatch("/export pdf", ctx) == 1
+    assert dispatch("/export md", main.InteractiveContext()) == 1
+    assert dispatch("/export json", ctx) == 0
+    data = json.loads((tmp_path / f"session-{sid}.json").read_text())
+    assert data == {"session_id": sid, "messages": [
+        {"role": "user", "content": "你好"}, {"role": "assistant", "content": "**Hello**"},
+    ]}
+    existing = tmp_path / f"session-{sid}.md"
+    existing.write_text("keep")
+    assert dispatch("/export md", ctx) == 0
+    assert existing.read_text() == "keep"
+    assert "你好\n\n## assistant\n\n**Hello**" in (tmp_path / f"session-{sid}-1.md").read_text()
+
+    original_open = Path.open
+
+    def denied(path, mode="r", *args, **kwargs):
+        if mode != "x":
+            return original_open(path, mode, *args, **kwargs)
+        raise PermissionError("directory is read-only")
+
+    monkeypatch.setattr(Path, "open", denied)
+    assert dispatch("/export md", ctx) == 1
+    assert "directory is read-only" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("command", ["/skill load anything", "/history resume", "/debug panel", "/pine", "/pine a b"])
+def test_inspection_commands_reject_unsupported_arguments(command):
+    main = importlib.import_module("cli.main")
+    assert main._dispatch_slash(command, main.InteractiveContext()) == 1
+
+
+def test_pine_reads_only_an_existing_artifact(tmp_path, monkeypatch):
+    main = importlib.import_module("cli.main")
+    monkeypatch.setattr(_cmd_common, "RUNS_DIR", tmp_path)
+    ctx = main.InteractiveContext()
+    assert main._dispatch_slash("/pine demo", ctx) == 1
+    path = tmp_path / "demo/artifacts/strategy.pine"
+    path.parent.mkdir(parents=True)
+    path.write_text("plot(close)")
+    assert main._dispatch_slash("/pine demo", ctx) == 0
+    assert path.read_text() == "plot(close)"

@@ -1,4 +1,4 @@
-"""Tests for backtest/regime.py and the /correlation/regime route.
+"""Tests for backtest/regime.py and the /correlation/analysis route.
 
 The math tests pin the Mode 1 semantics of the correlation-regime skill:
 edge density in [0, 1] with NaN warmup, hysteresis that suppresses dead-band
@@ -242,7 +242,7 @@ class TestComputeRegimeTimeline:
 
 
 # ---------------------------------------------------------------------------
-# /correlation/regime route (mirrors test_system_routes.py)
+# /correlation/analysis route (mirrors test_system_routes.py)
 # ---------------------------------------------------------------------------
 
 
@@ -265,24 +265,25 @@ def _reset_correlation_limiter():
     system_routes._correlation_rate_limiter.reset()
 
 
-_STUB_RESULT = {
-    "labels": ["AAPL", "SPY"],
-    "dates": ["2024-01-01"],
-    "density": [0.5],
-    "smoothed": [0.5],
-    "fused": [0],
-    "episodes": [],
-    "params": {},
-}
+def test_regime_route_uses_one_snapshot_and_custom_parameters(local_client, monkeypatch):
+    import backtest.correlation as corr
 
+    calls = []
+    def fetch(codes, start, end, diagnostics):
+        calls.append((start, end))
+        return {code: pd.DataFrame({"close": np.arange(1, 401, dtype=float) ** power},
+                                   index=pd.date_range("2024-01-01", periods=400))
+                for power, code in enumerate(codes, 1)}
 
-def test_regime_route_returns_computation_result(local_client, monkeypatch):
-    import backtest.regime as regime
-
-    monkeypatch.setattr(regime, "compute_regime_timeline", lambda **_kwargs: _STUB_RESULT)
-    resp = local_client.get("/correlation/regime", params={"codes": "AAPL,SPY"})
+    monkeypatch.setattr(corr, "_fetch_price_series", fetch)
+    options = dict(corr_window=180, edge_threshold=0.7, smooth_window=8, enter_threshold=0.8, exit_threshold=0.3)
+    resp = local_client.get("/correlation/analysis", params={"codes": "AAPL,SPY", "include_regime": True, **options})
     assert resp.status_code == 200
-    assert resp.json() == _STUB_RESULT
+    assert len(calls) == 1
+    start, end = map(pd.Timestamp, calls[0])
+    assert (end - start).days == corr.calendar_days_for_bars(90 + 180 + 1)
+    assert resp.json()["correlation"]["labels"] == ["AAPL", "SPY"]
+    assert resp.json()["regime"]["params"].items() >= options.items()
 
 
 def test_regime_route_requires_auth_for_remote_client(monkeypatch):
@@ -291,67 +292,43 @@ def test_regime_route_requires_auth_for_remote_client(monkeypatch):
 
     monkeypatch.setattr(api_server, "_API_KEY", "server-secret")
     remote = TestClient(api_server.app, client=("203.0.113.9", 51000))
-    resp = remote.get("/correlation/regime", params={"codes": "AAPL,SPY"})
+    resp = remote.get("/correlation/analysis", params={"codes": "AAPL,SPY"})
     assert resp.status_code == 401
 
 
 def test_regime_route_validates_code_count(local_client):
-    too_few = local_client.get("/correlation/regime", params={"codes": "AAPL"})
+    too_few = local_client.get("/correlation/analysis", params={"codes": "AAPL"})
     assert too_few.status_code == 400
     too_many = local_client.get(
-        "/correlation/regime", params={"codes": ",".join(f"S{i}" for i in range(21))}
+        "/correlation/analysis", params={"codes": ",".join(f"S{i}" for i in range(21))}
     )
     assert too_many.status_code == 400
 
 
 def test_regime_route_rejects_inverted_thresholds(local_client):
     resp = local_client.get(
-        "/correlation/regime",
+        "/correlation/analysis",
         params={"codes": "AAPL,SPY", "enter_threshold": 0.5, "exit_threshold": 0.6},
     )
     assert resp.status_code == 400
     assert resp.json()["detail"] == "exit_threshold must be below enter_threshold"
 
 
-def test_regime_route_rejects_days_below_floor(local_client):
-    # days < 30 with a 60-bar correlation window yields an empty timeline, so
-    # the route floors days at 30 (FastAPI validation → 422).
-    resp = local_client.get(
-        "/correlation/regime", params={"codes": "AAPL,SPY", "days": 20}
-    )
-    assert resp.status_code == 422
-
-
-def test_regime_route_value_error_surfaces_and_generic_is_masked(
-    local_client, monkeypatch
-):
-    import backtest.regime as regime
-
-    def _bad(**_kwargs):
-        raise ValueError("Not enough overlapping history")
-
-    monkeypatch.setattr(regime, "compute_regime_timeline", _bad)
-    resp = local_client.get("/correlation/regime", params={"codes": "AAPL,SPY"})
-    assert resp.status_code == 400
-    assert resp.json()["detail"] == "Not enough overlapping history"
-
-    def _boom(**_kwargs):
-        raise RuntimeError("sensitive internal detail: db=prod host=10.0.0.5")
-
-    monkeypatch.setattr(regime, "compute_regime_timeline", _boom)
-    resp = local_client.get("/correlation/regime", params={"codes": "AAPL,SPY"})
-    assert resp.status_code == 500
-    assert resp.json()["detail"] == "Regime timeline computation failed"
+@pytest.mark.parametrize("field,value", [("corr_window", 251), ("smooth_window", 0), ("edge_threshold", 1),
+                                         ("enter_threshold", 0), ("exit_threshold", 1), ("days", 6)])
+def test_regime_query_bounds(local_client, field, value):
+    response = local_client.get("/correlation/analysis", params={"codes": "AAPL,SPY", "include_regime": True, field: value})
+    assert response.status_code == 422
 
 
 def test_regime_route_shares_correlation_rate_limit_budget(local_client, monkeypatch):
-    """One budget across /correlation and /correlation/regime, per maintainer ask."""
+    """Matrix and timeline requests share a budget."""
     import backtest.correlation as corr
     from src.api import system_routes
 
     monkeypatch.setattr(
         corr,
-        "compute_correlation_matrix",
+        "compute_correlation_analysis",
         lambda **_kwargs: {"labels": ["AAPL", "SPY"], "matrix": [[1.0, 0.5], [0.5, 1.0]]},
     )
     monkeypatch.setattr(
@@ -360,7 +337,7 @@ def test_regime_route_shares_correlation_rate_limit_budget(local_client, monkeyp
         system_routes._SlidingWindowRateLimiter(max_requests=1, window_seconds=60.0),
     )
 
-    ok = local_client.get("/correlation", params={"codes": "AAPL,SPY"})
-    blocked = local_client.get("/correlation/regime", params={"codes": "AAPL,SPY"})
+    ok = local_client.get("/correlation/analysis", params={"codes": "AAPL,SPY"})
+    blocked = local_client.get("/correlation/analysis", params={"include_regime": True, "codes": "AAPL,SPY"})
     assert ok.status_code == 200
     assert blocked.status_code == 429

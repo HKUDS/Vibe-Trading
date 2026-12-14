@@ -2507,9 +2507,10 @@
       "higher": "Mayor",
       "lower": "Menor",
       "equal": "Igual",
+      "noStockNotional": "Sin una posición en acciones, compara las ganancias y pérdidas en la matriz de escenarios.",
+      "incompleteGrid": "La cuadrícula común está incompleta. Vuelve a calcular las estrategias juntas.",
       "scenarioBasis": "Ambas estrategias usan la solicitud completada y una cuadrícula compartida de precio × volatilidad. La diferencia es estrategia menos base, solo descriptiva.",
-      "deltaGrid": "Diferencia de P&L",
-      "gridCapped": "Las cuadrículas comparativas usan como máximo {{count}} puntos de precio."
+      "deltaGrid": "Diferencia de P&L"
     }
   },
   "alphaZoo": {

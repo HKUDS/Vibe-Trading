@@ -523,3 +523,18 @@ def test_a_save_that_outlives_its_turn_cannot_attach(home, store, roots, monkeyp
     assert "ended" in tool.replies[0]["error"]
     assert store.list_projects() == [], "a save after the turn ended writes nothing"
     assert session_state_project(session_id, home / "sessions") is None
+
+
+def test_project_recall_links_only_in_project_and_rooted_runs(store):
+    record = store.create_project("Signals", "")
+    sid = record.project_id
+    project = SessionProject("s", "t", state={"id": sid})
+    parent = store.create_idea(sid, kind="strategy", universe="US", title="Base")
+    store.create_idea(sid, kind="strategy", universe="US", title="Variation", derived_from=parent.idea_id,
+                      run_ref={"root": "runs", "path": "20261214_test"})
+    store.create_idea(sid, kind="strategy", universe="US", title="Imported", derived_from="foreign_parent",
+                      run_ref={"root": "abs", "path": "/private/foreign_run"})
+    block = prompt.state_block(store, project, compacted=False)
+    assert f"derived from {parent.idea_id}" in block and "run 20261214_test" in block
+    assert "foreign_parent" not in block and "foreign_run" not in block
+    assert prompt.state_block(store, project, compacted=False) == ""

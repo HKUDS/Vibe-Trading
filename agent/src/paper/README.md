@@ -97,11 +97,9 @@ History contains **only dates strictly before execution**. For a one-off daily s
 
 Saved accounts start an isolated invocation for each decision. Bind an order strategy with a declared `UNIVERSE` or a daily backtest with `SignalEngine.generate(frames)` returning one dated series per symbol. The shared executor validates the output before the account applies its sizing and execution rules. Both paths enforce source validation and timeouts.
 
-Existing callers can still use `paper_trade_step`, `paper_trade_reconcile` and `vibe-trading paper step`. These use the same matching and reconciliation code as `simulate` and `reconcile`.
-
 ## Five-minute cn_a steps
 
-`paper_trade_step` accepts `interval="5m"` for A-shares. One step covers exactly
+The simulation accepts `interval="5m"` for A-shares. One step covers exactly
 one completed session and matches bar by bar against its 48 continuous
 five-minute bars. The 09:30 label is the opening
 call-auction print, single-priced on 4 of 5 probed days, and is excluded by
@@ -198,11 +196,7 @@ daily leg and follows the `interval="1d"` contract exactly: without the target
 daily bar it returns the same `PAPER_DATA_NOT_READY`; with the target daily bar
 it produces the NAV row from that day's closes.
 
-The 5m leg is stateless. It is exposed through the agent/MCP step tool,
-`POST /api/paper-trade/step` and `vibe-trading paper step`; saved accounts
-remain daily-only. The persistent v1.2 runner/account/store layer is a follow-up
-branch (`paper-trade-v12-persistence`) and is not wired to any CLI, API or MCP
-surface in this PR.
+The options below apply to a one-off simulation. Saved accounts use the ledger rules above.
 
 Daily data supplies the prior close for price-limit bands and the final NAV.
 The band and cash gates check the price the fill would execute at, so a 5m
@@ -236,7 +230,7 @@ For example, a complete step payload can name an order and stop its future match
 }
 ```
 
-The prices and date above are illustrative, not a current quote or a recommendation. The usual market-data readiness and provider limits still apply. The same payload works through the Agent/MCP tool, `POST /api/paper-trade/step`, and `vibe-trading paper step`.
+The prices and date above are illustrative, not a current quote or a recommendation. The usual market-data readiness and provider limits still apply. Pass the payload as `simulation` in the `simulate` action, or use `vibe-trading paper simulate replay.json`.
 
 IDs are opaque, valid-Unicode strings of 1 to 128 characters; unpaired surrogate escapes are rejected before hashing or transport. Without an explicit ID, the existing lifecycle assigns `pt-<index>` in submission order. Duplicate IDs, including collisions between explicit and positional IDs, and unknown cancel targets are rejected before a provider is resolved or fetched. IDs belong to this batch; this is not a persistent platform order registry.
 
@@ -244,7 +238,7 @@ IDs are opaque, valid-Unicode strings of 1 to 128 characters; unpaired surrogate
 
 **Timing is a discrete model convention:** cancellation runs before matching at the same bar-end label. A 09:40 request prevents the model's 09:40 match; it does not establish that a real venue could cancel a fill already executed during the 09:35 to 09:40 interval. No intrabar queue, latency or exchange acknowledgement is simulated. The existing `request_cancel` state stops further matching as `pending_cancel`; `settle_day` confirms it as `canceled` at session end. Already executed shares and their fees remain booked. Repeated pending requests are idempotent. A request against `held`, `rejected` or already `canceled` returns a rejected cancel receipt without reversing the ledger or relabeling an existing price-limit or volume-cap cancel.
 
-A v1.4 result always includes the existing seven-field `order_states` plus `cancel_results`. Each cancel receipt has `order_id`, `at`, `status`, `filled`, `remaining` and `reason`, describing the state at request time; final states are reported separately after settlement. `fills`, `rejected_orders` and `canceled_orders` also carry `order_id` so equal-symbol orders remain distinguishable. Caller-canceled residuals use the v1.4-only `canceled_by_caller` token. No frozen rejection or session-event vocabulary changes, and earlier result versions do not gain these keys. The new contract is packaged in [paper_trade_step-v1.4.json](../../paper/matching/paper_trade_step-v1.4.json) with a byte-identical published mirror.
+A v1.4 result always includes the existing seven-field `order_states` plus `cancel_results`. Each cancel receipt has `order_id`, `at`, `status`, `filled`, `remaining` and `reason`, describing the state at request time; final states are reported separately after settlement. `fills`, `rejected_orders` and `canceled_orders` also carry `order_id` so equal-symbol orders remain distinguishable. Caller-canceled residuals use the v1.4-only `canceled_by_caller` token. No frozen rejection or session-event vocabulary changes, and earlier result versions do not gain these keys.
 
 The new model covers the supplied schedule in both `received_state_hash` and `engine_fingerprint`; an ID-only request covers an empty schedule. The state hash still excludes `orders`, including their IDs. It is state/model evidence, not a digest of every trading instruction. Error envelopes use the same schedule parser and omit the hash when its coverage is not computable. The old schemas, fixtures, fee defaults and `RULES_VERSION` remain unchanged.
 
@@ -311,8 +305,8 @@ fee would make cash negative; projected cash exactly zero is allowed. Legacy
 
 ## Independent ledger reconciliation
 
-The `paper_trade_reconcile` agent and MCP tool accepts the initial
-`{cash, positions}` ledger and a successful `paper_trade_step` document. It
+The `reconcile` action of `paper_trade` accepts the initial
+`{cash, positions}` ledger and a successful simulation document. It
 replays the returned fills with Decimal arithmetic, independently checks the
 per-fill fee schedule, cash, position quantities and fee-exclusive average
 costs, cn_a T+1 availability, `end_state`, and each NAV row's cash and

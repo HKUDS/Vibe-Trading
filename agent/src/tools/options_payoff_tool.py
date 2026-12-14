@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 import math
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
-from backtest.options_payoff import OptionLeg, expiry_payoff, scenario_grid
+from backtest.options_payoff import OptionLeg, _validate_legs, expiry_payoff, scenario_grid
 from src.agent.tools import BaseTool
 from src.quantlib.units import compare_rates
 
@@ -62,10 +62,15 @@ class OptionsPayoffTool(BaseTool):
     )
     catalog_summary = "Payoff, breakevens, max profit/loss and spot/IV scenarios for multi-leg option strategies, several compared at once."
     repeatable = True
+    deterministic = True
     parameters = {
         "type": "object",
         "properties": {
             "legs": _LEGS_SCHEMA,
+            "baseline_index": {
+                "type": "integer", "minimum": 0, "maximum": _MAX_ALTERNATIVES, "default": 0,
+                "description": "Expiry and IV grid P&L delta reference: 0 for base, 1 for first alternative, etc.",
+            },
             "label": {"type": "string", "description": "Base strategy name.", "default": "base"},
             "alternatives": {
                 "type": "array",
@@ -181,87 +186,98 @@ class OptionsPayoffTool(BaseTool):
             return _error("label must be a nonempty string")
         if not isinstance(alternatives, list) or len(alternatives) > _MAX_ALTERNATIVES:
             return _error(f"alternatives must be an array of at most {_MAX_ALTERNATIVES} named leg sets")
-        labels = {label}
+        baseline = kwargs.get("baseline_index", 0)
+        if type(baseline) is not int or not 0 <= baseline <= len(alternatives):
+            return _error(f"baseline_index must be an integer between 0 and {len(alternatives)}")
+        labels = {label.strip().casefold()}
         for alternative in alternatives:
             if not isinstance(alternative, dict) or set(alternative) != {"label", "legs"}:
                 return _error("Each alternative needs label and legs only; pricing assumptions are shared")
             name = alternative["label"]
-            if not isinstance(name, str) or not name.strip() or name in labels:
+            if not isinstance(name, str) or not name.strip() or name.strip().casefold() in labels:
                 return _error("Strategy labels must be nonempty and distinct")
-            labels.add(name)
-        result = json.loads(self._execute_single(**kwargs))
-        if not alternatives or result.get("status") != "ok":
-            return json.dumps(result, ensure_ascii=False, allow_nan=False)
-        result.update(label=label, alternatives=[], comparisons=[])
-        for alternative in alternatives:
-            calculated = json.loads(self._execute_single(**{**kwargs, "legs": alternative["legs"]}))
-            result["alternatives"].append({"label": alternative["label"], **calculated})
-            result["comparisons"].append(_compare_payoffs(result, calculated, label, alternative["label"]))
-        return json.dumps(result, ensure_ascii=False, allow_nan=False)
-
-    def _execute_single(self, **kwargs: Any) -> str:
-        """Run payoff and scenario analysis.
-
-        Args:
-            **kwargs: Inputs described by :attr:`parameters`.
-
-        Returns:
-            JSON envelope with summary, expiry curve, scenario grid, and model
-            limitations. Invalid inputs return a JSON error envelope.
-        """
+            labels.add(name.strip().casefold())
         try:
             legs = _coerce_legs(kwargs.get("legs"))
-            entry_spot = _required_float(kwargs, "entry_spot")
-            underlying_qty = _optional_float(kwargs, "underlying_qty", 0.0)
-            expiry_days = _required_float(kwargs, "expiry_days")
-            rate = _optional_float(kwargs, "risk_free_rate", 0.05)
-            volatility = _optional_float(kwargs, "volatility", 0.3)
-            multiplier = _optional_float(kwargs, "multiplier", 1.0)
-            commission_rate = _optional_float(kwargs, "commission_rate", 0.001)
-            spot_points = _spot_points(kwargs.get("spot_points"))
-            spot_min, spot_max = _spot_bounds(kwargs, legs, entry_spot)
-            iv_values = _scenario_ivs(kwargs.get("scenario_iv_values"), volatility)
-
-            exact_spots = kwargs.get("expiry_spot_values")
-            if exact_spots is not None:
-                if not isinstance(exact_spots, (list, tuple)) or not 1 <= len(exact_spots) <= _MAX_SPOT_POINTS:
-                    raise ValueError(f"expiry_spot_values must contain 1 to {_MAX_SPOT_POINTS} prices")
-                if any(
-                    isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0
-                    for v in exact_spots
-                ):
-                    raise ValueError("expiry_spot_values must contain non-negative finite prices")
-            display_spots = np.linspace(spot_min, spot_max, spot_points)
-            # One engine call prices both the display grid and the requested
-            # scenarios; no second payoff formula or interpolation path.
-            spots = np.concatenate((display_spots, exact_spots or []))
-            time_to_expiry = expiry_days / 365.0
-            report = expiry_payoff(
-                legs,
-                spots,
-                entry_spot=entry_spot,
-                time_to_expiry=time_to_expiry,
-                rate=rate,
-                iv=volatility,
-                multiplier=multiplier,
-                commission_rate=commission_rate,
-                underlying_qty=underlying_qty,
-            )
-            scenarios = scenario_grid(
-                legs,
-                display_spots,
-                iv_values,
-                entry_spot=entry_spot,
-                time_to_expiry=time_to_expiry,
-                rate=rate,
-                entry_iv=volatility,
-                multiplier=multiplier,
-                commission_rate=commission_rate,
-                underlying_qty=underlying_qty,
-            )
+            parsed: list[list[OptionLeg] | str] = []
+            for alternative in alternatives:
+                try:
+                    parsed.append(_coerce_legs(alternative["legs"]))
+                except ValueError as exc:
+                    parsed.append(str(exc))
+            all_legs = legs + [leg for group in parsed if isinstance(group, list) for leg in group]
+            grid = _shared_grid(kwargs, all_legs)
+            result = self._execute_single(legs, grid, kwargs)
+            if alternatives:
+                result.update(label=label, alternatives=[], comparisons=[])
+                for item, group in zip(alternatives, parsed, strict=True):
+                    try:
+                        if isinstance(group, str):
+                            raise ValueError(group)
+                        calculated = self._execute_single(group, grid, kwargs)
+                        json.dumps(calculated, allow_nan=False)
+                    except (ValueError, TypeError, OverflowError) as exc:
+                        calculated = {"status": "error", "tool": self.name, "error": str(exc)}
+                    result["alternatives"].append({"label": item["label"], **calculated})
+                    result["comparisons"].append(_compare_payoffs(result, calculated, label, item["label"]))
+                rows = [result, *result["alternatives"]]
+                reference = rows[baseline]
+                if reference["status"] != "ok":
+                    return _error(f"baseline_index selects a failed alternative: {reference['error']}")
+                result["comparison"] = {"baseline_index": baseline, "baseline_name": reference["label"]}
+                for row in rows:
+                    if row["status"] != "ok":
+                        continue
+                    for key in ("expiry_curve", "scenario_grid"):
+                        delta = np.subtract(row[key]["pnl"], reference[key]["pnl"])
+                        row[key]["delta_to_baseline"] = delta.round(6).tolist()
+            for row in [result, *result.get("alternatives", [])]:
+                if row["status"] == "ok":
+                    for key in ("expiry_curve", "scenario_grid"):
+                        row[key]["pnl"] = np.round(row[key]["pnl"], 6).tolist()
         except (KeyError, TypeError, ValueError, OverflowError) as exc:
             return _error(str(exc))
+        try:
+            return json.dumps(result, ensure_ascii=False, allow_nan=False)
+        except ValueError as exc:
+            return _error(f"non-serializable numeric result: {exc}")
 
+    def _execute_single(self, legs: list[OptionLeg], grid: _Grid, kwargs: dict) -> dict:
+        """Keep full precision until the shared-grid deltas have been computed."""
+        entry_spot = _required_float(kwargs, "entry_spot")
+        underlying_qty = _optional_float(kwargs, "underlying_qty", 0.0)
+        expiry_days = _required_float(kwargs, "expiry_days")
+        rate = _optional_float(kwargs, "risk_free_rate", 0.05)
+        volatility = _optional_float(kwargs, "volatility", 0.3)
+        multiplier = _optional_float(kwargs, "multiplier", 1.0)
+        commission_rate = _optional_float(kwargs, "commission_rate", 0.001)
+        display_spots, spots, iv_values = grid
+        spot_points = len(display_spots)
+        exact_spots = kwargs.get("expiry_spot_values")
+        time_to_expiry = expiry_days / 365.0
+        report = expiry_payoff(
+            legs,
+            spots,
+            entry_spot=entry_spot,
+            time_to_expiry=time_to_expiry,
+            rate=rate,
+            iv=volatility,
+            multiplier=multiplier,
+            commission_rate=commission_rate,
+            underlying_qty=underlying_qty,
+        )
+        scenarios = scenario_grid(
+            legs,
+            display_spots,
+            iv_values,
+            entry_spot=entry_spot,
+            time_to_expiry=time_to_expiry,
+            rate=rate,
+            entry_iv=volatility,
+            multiplier=multiplier,
+            commission_rate=commission_rate,
+            underlying_qty=underlying_qty,
+        )
         denominator = abs(underlying_qty * multiplier * entry_spot)
         expiry_scenarios = [
             {
@@ -337,12 +353,12 @@ class OptionsPayoffTool(BaseTool):
             "expiry_scenarios": expiry_scenarios,
             "expiry_curve": {
                 "spot": _rounded_array(display_spots),
-                "pnl": _rounded_array(report.payoff[:spot_points]),
+                "pnl": report.payoff[:spot_points].tolist(),
             },
             "scenario_grid": {
                 "iv_values": _rounded_array(iv_values),
                 "spot": _rounded_array(display_spots),
-                "pnl": [_rounded_array(row) for row in np.asarray(scenarios, dtype=float)],
+                "pnl": np.asarray(scenarios, dtype=float).tolist(),
             },
             "limitations": [
                 "European Black-Scholes marks with constant rate and volatility per scenario.",
@@ -350,12 +366,35 @@ class OptionsPayoffTool(BaseTool):
                 "Scenario P&L is mark-to-market and does not deduct a hypothetical exit commission.",
             ],
         }
-        try:
-            return json.dumps(payload, ensure_ascii=False, allow_nan=False)
-        except ValueError as exc:
-            # Extreme finite inputs (e.g. a ~1e308 multiplier) overflow to inf
-            # in the results; report that instead of raising out of execute().
-            return _error(f"non-serializable numeric result: {exc}")
+        return payload
+
+
+class _Grid(NamedTuple):
+    display: np.ndarray
+    expiry: np.ndarray
+    iv: np.ndarray
+
+
+def _shared_grid(kwargs: dict, legs: list[OptionLeg]) -> _Grid:
+    """Cover all valid strikes and append exact expiry prices only to the payoff input."""
+    spot_points = _spot_points(kwargs.get("spot_points"))
+    spot_min, spot_max = _spot_bounds(kwargs, legs, _required_float(kwargs, "entry_spot"))
+    iv_values = _scenario_ivs(kwargs.get("scenario_iv_values"), _optional_float(kwargs, "volatility", 0.3))
+
+    exact_spots = kwargs.get("expiry_spot_values")
+    if exact_spots is not None:
+        if not isinstance(exact_spots, (list, tuple)) or not 1 <= len(exact_spots) <= _MAX_SPOT_POINTS:
+            raise ValueError(f"expiry_spot_values must contain 1 to {_MAX_SPOT_POINTS} prices")
+        if any(
+            isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0
+            for v in exact_spots
+        ):
+            raise ValueError("expiry_spot_values must contain non-negative finite prices")
+    display_spots = np.linspace(spot_min, spot_max, spot_points)
+    # One engine call prices both the display grid and the requested
+    # scenarios; no second payoff formula or interpolation path.
+    spots = np.concatenate((display_spots, exact_spots or []))
+    return _Grid(display_spots, spots, iv_values)
 
 
 def _compare_payoffs(base: dict, alternative: dict, base_label: str, label: str) -> dict:
@@ -365,7 +404,10 @@ def _compare_payoffs(base: dict, alternative: dict, base_label: str, label: str)
         return {**comparison, "status": "unavailable", "reason": alternative.get("error", "Calculation failed")}
     lhs, rhs = alternative["calculation_basis"], base["calculation_basis"]
     if not rhs["return_denominator"]:
-        return {**comparison, "status": "unavailable", "reason": "No entry stock notional for rate comparison"}
+        return {
+            **comparison, "status": "unavailable", "reason_code": "no_stock_notional",
+            "reason": "No entry stock notional for rate comparison",
+        }
     metrics = {}
     for field in ("max_profit_return", "max_loss_return", "entry_cost_return"):
         left, right = lhs[field], rhs[field]
@@ -406,6 +448,7 @@ def _coerce_legs(raw: Any) -> list[OptionLeg]:
         except (TypeError, ValueError, OverflowError) as exc:
             raise ValueError(f"legs[{index}].premium must be numeric or null") from exc
         legs.append(OptionLeg(option_type, strike, qty, premium))
+    _validate_legs(legs)
     return legs
 
 

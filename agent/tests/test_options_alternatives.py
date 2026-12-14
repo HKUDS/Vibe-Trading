@@ -62,9 +62,11 @@ def test_joint_results_match_independent_cap_floor_cost_arithmetic(entry, fee):
         assert row["relation"] == "higher"
     # Same financial implementation as separate calls, including full curves.
     for legs, observed in [(A, output), (B, output["alternatives"][0])]:
-        single = json.loads(OptionsPayoffTool().execute(**{**params, "legs": legs, "alternatives": []}))
+        single = json.loads(OptionsPayoffTool().execute(**{
+            **params, "legs": legs, "alternatives": [], "spot_min": 75, "spot_max": 315,
+        }))
         for key in ("summary", "expiry_curve", "calculation_basis", "scenario_grid"):
-            assert observed[key] == single[key]
+            assert {k: v for k, v in observed[key].items() if k != "delta_to_baseline"} == single[key]
 
 
 def test_reordering_and_equal_strategies_do_not_change_label_meaning():
@@ -92,6 +94,7 @@ def test_no_stock_denominator_and_unbounded_values_are_not_zero():
     params["underlying_qty"] = 0
     output = json.loads(OptionsPayoffTool().execute(**params))
     assert output["comparisons"][0]["status"] == "unavailable"
+    assert output["comparisons"][0]["reason_code"] == "no_stock_notional"
     params = request()
     params["alternatives"] = [{"label": "uncapped", "legs": [A[0]]}]
     output = json.loads(OptionsPayoffTool().execute(**params))

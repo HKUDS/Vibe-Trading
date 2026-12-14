@@ -11,13 +11,21 @@ from typing import Any, Callable
 
 import pandas as pd
 
-from src.shadow_account.backtester import _LIQUID_BASKETS, SUPPORTED_MARKETS
 from src.quantlib.indicators import RSI_PERIOD as _RSI_PERIOD, compute_rsi as _compute_rsi
 from src.shadow_account.models import (
     ShadowProfile,
     ShadowRule,
     canonical_comparison,
 )
+
+SUPPORTED_MARKETS: tuple[str, ...] = ("china_a", "hk", "us", "crypto")
+
+_LIQUID_BASKETS: dict[str, list[str]] = {
+    "china_a": ["600519.SH", "000858.SZ", "300750.SZ", "600036.SH", "000001.SZ"],
+    "hk":      ["00700.HK", "09988.HK", "03690.HK", "00388.HK", "01810.HK"],
+    "us":      ["AAPL.US", "MSFT.US", "NVDA.US", "AMZN.US", "GOOGL.US"],
+    "crypto":  ["BTC-USDT", "ETH-USDT", "SOL-USDT", "BNB-USDT", "XRP-USDT"],
+}
 
 PriceFetcher = Callable[..., pd.DataFrame | None]
 

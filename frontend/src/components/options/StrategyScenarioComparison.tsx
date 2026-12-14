@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api } from "@/lib/api";
 import type {
   OptionsPayoffRequest,
+  OptionsPayoffResponse,
   OptionsStrategyCompareRequest,
   OptionsStrategyCompareResponse,
 } from "@/lib/options";
@@ -12,29 +12,68 @@ import {
   buildOptionsStrategyComparisonJson,
 } from "@/lib/optionsComparisonExport";
 
-const COMPARE_SPOT_LIMIT = 201;
 const comparisonKey = (index: number) => `strategy-${index}`;
 
-interface CompletedComparison {
-  request: OptionsStrategyCompareRequest;
-  result: OptionsStrategyCompareResponse;
+type Props = { request: OptionsPayoffRequest; payoff: OptionsPayoffResponse };
+
+function selectPair(payoff: OptionsPayoffResponse, baseline: number, target: number): OptionsStrategyCompareResponse | null {
+  const rows = [payoff, ...(payoff.alternatives ?? [])];
+  const base = rows[baseline];
+  const other = rows[target];
+  if (base?.status !== "ok" || other?.status !== "ok" || !base.summary || !other.summary) return null;
+  const a = base.expiry_curve, b = other.expiry_curve;
+  const x = base.scenario_grid, y = other.scenario_grid;
+  if (!a || !b || !x || !y) return null;
+  const validRow = (values: number[] | undefined, n: number) =>
+    Array.isArray(values) && values.length === n && values.every(Number.isFinite);
+  const same = (left: number[], right: number[]) =>
+    Array.isArray(left) && left.length > 0 && validRow(right, left.length)
+    && left.every((value, i) => value === right[i]);
+  // Older saved analyses may have independently chosen strike bounds.
+  if (!same(a.spot, b.spot) || !same(a.spot, x.spot) || !same(a.spot, y.spot)
+      || !same(x.iv_values, y.iv_values)) return null;
+  const validGrid = (values: number[][] | undefined) =>
+    Array.isArray(values) && values.length === x.iv_values.length
+    && values.every(row => validRow(row, a.spot.length));
+  if (![a, b].every(curve => validRow(curve.pnl, a.spot.length))
+      || ![x, y].every(grid => validGrid(grid.pnl))) return null;
+  const left = comparisonKey(baseline), right = comparisonKey(target);
+  const subtract = (values: number[], reference: number[]) =>
+    values.map((value, i) => Number((value - reference[i]).toFixed(6)));
+  const selected = payoff.comparison?.baseline_index === baseline;
+  if (selected && (
+    (b.delta_to_baseline !== undefined && !validRow(b.delta_to_baseline, a.spot.length))
+    || (y.delta_to_baseline !== undefined && !validGrid(y.delta_to_baseline))
+  )) return null;
+  const expiryDelta = selected && b.delta_to_baseline ? b.delta_to_baseline : subtract(b.pnl, a.pnl);
+  const scenarioDelta = selected && y.delta_to_baseline ? y.delta_to_baseline : y.pnl.map((row, i) => subtract(row, x.pnl[i]));
+  const strategies = [{ name: left, summary: base.summary }, { name: right, summary: other.summary }];
+  if (baseline > target) strategies.reverse();
+  return {
+    status: "ok", strategies, limitations: payoff.limitations,
+    comparison: { baseline_index: baseline > target ? 1 : 0, baseline_name: left },
+    expiry_curve: {
+      spot: a.spot, pnl: { [left]: a.pnl, [right]: b.pnl },
+      delta_to_baseline: { [left]: a.pnl.map(() => 0), [right]: expiryDelta },
+    },
+    scenario_grid: {
+      spot: x.spot, iv_values: x.iv_values, pnl: { [left]: x.pnl, [right]: y.pnl },
+      delta_to_baseline: { [left]: x.pnl.map(row => row.map(() => 0)), [right]: scenarioDelta },
+    },
+  };
 }
 
-export function StrategyScenarioComparison({ request }: { request: OptionsPayoffRequest }) {
-  if (!request.alternatives?.length) return null;
-  return <ComparisonPairs request={request} />;
+export function StrategyScenarioComparison(props: Props) {
+  if (!props.request.alternatives?.length) return null;
+  return <ComparisonPairs {...props} />;
 }
 
-function ComparisonPairs({ request }: { request: OptionsPayoffRequest }) {
+function ComparisonPairs({ request, payoff }: Props) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const [baselineIndex, setBaselineIndex] = useState(0);
+  const [baselineIndex, setBaselineIndex] = useState(request.baseline_index ?? 0);
   const [targetIndex, setTargetIndex] = useState(1);
-  const [retry, setRetry] = useState(0);
-  const [completed, setCompleted] = useState<CompletedComparison | null>(null);
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const generation = useRef(0);
 
   const strategies = useMemo(() => [
     { name: (request.label ?? t("options.comparison.current")).trim(), legs: request.legs },
@@ -44,9 +83,6 @@ function ComparisonPairs({ request }: { request: OptionsPayoffRequest }) {
   const baseline = Math.min(baselineIndex, strategies.length - 1);
   let target = Math.min(targetIndex, strategies.length - 1);
   if (target === baseline) target = baseline === 0 ? 1 : 0;
-  const requestedSpotPoints = request.spot_points ?? 121;
-  const gridCapped = requestedSpotPoints > COMPARE_SPOT_LIMIT;
-
   const compareRequest = useMemo<OptionsStrategyCompareRequest>(() => {
     const order = [baseline, target].sort((a, b) => a - b);
     return {
@@ -64,45 +100,11 @@ function ComparisonPairs({ request }: { request: OptionsPayoffRequest }) {
       commission_rate: request.commission_rate,
       spot_min: request.spot_min,
       spot_max: request.spot_max,
-      spot_points: Math.min(requestedSpotPoints, COMPARE_SPOT_LIMIT),
+      spot_points: request.spot_points ?? 121,
       scenario_iv_values: request.scenario_iv_values,
     };
-  }, [baseline, request, strategies, target, requestedSpotPoints]);
-  const signature = JSON.stringify(compareRequest);
-  const currentSignature = useRef(signature);
-  currentSignature.current = signature;
-
-  useEffect(() => {
-    if (!open) return;
-    const gen = ++generation.current;
-    const controller = new AbortController();
-    setCompleted(null);
-    setError(null);
-    setLoading(true);
-    api.compareOptionsStrategies(compareRequest, controller.signal)
-      .then((response) => {
-        if (generation.current === gen && currentSignature.current === signature) {
-          setCompleted({ request: compareRequest, result: response });
-        }
-      })
-      .catch((reason: unknown) => {
-        if (!controller.signal.aborted && generation.current === gen) {
-          setError(reason instanceof Error ? reason.message : t("options.errorGeneric"));
-        }
-      })
-      .finally(() => {
-        if (generation.current === gen) setLoading(false);
-      });
-    return () => {
-      generation.current += 1;
-      controller.abort();
-    };
-    // Only pricing inputs should trigger a comparison. Labels come from the completed payoff request.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, signature, retry]);
-
-  const completedSnapshot = completed && JSON.stringify(completed.request) === signature ? completed : null;
-  const result = completedSnapshot?.result ?? null;
+  }, [baseline, request, strategies, target]);
+  const result = useMemo(() => open ? selectPair(payoff, baseline, target) : null, [open, payoff, baseline, target]);
   const baselineName = strategies[baseline].name;
   const targetName = strategies[target].name;
   const targetKey = comparisonKey(target);
@@ -111,7 +113,8 @@ function ComparisonPairs({ request }: { request: OptionsPayoffRequest }) {
   const deltaGrid = grid?.delta_to_baseline[targetKey];
 
   const exportComparison = (format: "json" | "csv") => {
-    if (!completedSnapshot) return;
+    if (!result) return;
+    setError(null);
     try {
       const context = {
         source_request: request,
@@ -121,8 +124,8 @@ function ComparisonPairs({ request }: { request: OptionsPayoffRequest }) {
       };
       const json = format === "json";
       const content = json
-        ? buildOptionsStrategyComparisonJson(completedSnapshot.request, completedSnapshot.result, context)
-        : buildOptionsStrategyComparisonCsv(completedSnapshot.request, completedSnapshot.result, context);
+        ? buildOptionsStrategyComparisonJson(compareRequest, result, context)
+        : buildOptionsStrategyComparisonCsv(compareRequest, result, context);
       const blob = new Blob([content], { type: json ? "application/json;charset=utf-8" : "text/csv;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -150,7 +153,6 @@ function ComparisonPairs({ request }: { request: OptionsPayoffRequest }) {
       {open && (
         <div className="mt-3">
           <p className="text-xs text-muted-foreground">{t("options.comparison.scenarioBasis")}</p>
-          {gridCapped && <p className="mt-1 text-xs text-muted-foreground">{t("options.comparison.gridCapped", { count: COMPARE_SPOT_LIMIT })}</p>}
           <div className="my-3 flex flex-wrap gap-3 text-sm">
             <label className="flex items-center gap-2">
               {t("options.comparison.baseline")}
@@ -158,7 +160,7 @@ function ComparisonPairs({ request }: { request: OptionsPayoffRequest }) {
                 aria-label={t("options.comparison.baseline")}
                 className="rounded border bg-background px-2 py-1"
                 value={baseline}
-                onChange={(event) => setBaselineIndex(Number(event.target.value))}
+                onChange={(event) => { setError(null); setBaselineIndex(Number(event.target.value)); }}
               >
                 {strategies.map((strategy, index) => <option key={`${strategy.name}-${index}`} value={index}>{strategy.name}</option>)}
               </select>
@@ -169,19 +171,13 @@ function ComparisonPairs({ request }: { request: OptionsPayoffRequest }) {
                 aria-label={t("options.comparison.alternative")}
                 className="rounded border bg-background px-2 py-1"
                 value={target}
-                onChange={(event) => setTargetIndex(Number(event.target.value))}
+                onChange={(event) => { setError(null); setTargetIndex(Number(event.target.value)); }}
               >
                 {strategies.map((strategy, index) => <option key={`${strategy.name}-${index}`} value={index}>{strategy.name}</option>)}
               </select>
             </label>
           </div>
-          {loading && <p role="status" className="text-sm text-muted-foreground">{t("analysis.updating")}</p>}
-          {error && (
-            <div role="alert" className="flex items-center gap-3 text-sm text-danger">
-              {error}
-              <button type="button" onClick={() => setRetry((value) => value + 1)}>{t("connection.retry")}</button>
-            </div>
-          )}
+          {(!result || error) && <p role="alert" className="text-sm text-danger">{error ?? t("options.comparison.incompleteGrid")}</p>}
           {result && grid && rawGrid && deltaGrid && (
             <>
               <div data-testid="comparison-export" className="mb-3 flex gap-2">

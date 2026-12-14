@@ -8,7 +8,7 @@ import json
 import pytest
 
 from src.paper.matching.schema import parse_request
-from src.tools.paper_trade.tool import run_paper_trade_step
+from src.paper.matching.simulation import simulate
 from tests.test_paper_trade_5m_partial_fills import (
     _DAY,
     _FEE_MODEL,
@@ -53,7 +53,7 @@ def _run(payload, *, five=None):
     if five is None:
         five = _intraday(_DAY, ((10.2, 10.3, 9.8, 10.2, 1000.0),) * 3)
     loader = _FakeLoader({_SYM: five})
-    document = run_paper_trade_step(
+    document = simulate(
         payload,
         loader=loader,
         ch_client=_FakeChClient(),

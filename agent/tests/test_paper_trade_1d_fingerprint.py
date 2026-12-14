@@ -16,7 +16,7 @@ from typing import Any, Iterable, Mapping, Sequence
 import pandas as pd
 
 from src.paper.matching.data import fetch_market_data
-from src.tools.paper_trade.tool import run_paper_trade_step
+from src.paper.matching.simulation import simulate
 
 _DAY_A = "2026-10-19"
 _DAY_B = "2026-10-20"
@@ -95,7 +95,7 @@ def test_a_v1_1_document_still_has_no_engine_fingerprint() -> None:
     }
 
     document = json.loads(
-        run_paper_trade_step(payload, loader=loader, ch_client=None, calendar_client=None, limits_client=None)
+        simulate(payload, loader=loader, ch_client=None, calendar_client=None, limits_client=None)
     )
 
     assert document["schema_version"] == "pt-v1.1"

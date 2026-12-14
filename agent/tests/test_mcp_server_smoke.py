@@ -62,7 +62,7 @@ REQUIRED_TOOL_NAMES = {
     "trading_history",
     "alpha_zoo",
     "alpha_bench",
-    "paper_trade_step",
+    "paper_trade",
 }
 
 
@@ -194,6 +194,8 @@ def test_mcp_server_happy_path() -> None:
             f"expected at least {EXPECTED_MIN_TOOL_COUNT} tools, got {len(tools)}"
         )
         tool_names = {t["name"] for t in tools}
+        assert {"scan_shadow_signals", "paper_trade", "retry_run"} <= tool_names
+        assert tool_names.isdisjoint({"paper_trade_step", "paper_trade_reconcile", "extract_shadow_strategy", "run_shadow_backtest", "render_shadow_report"})
         missing = REQUIRED_TOOL_NAMES - tool_names
         assert not missing, f"required tools missing from catalogue: {sorted(missing)}"
 

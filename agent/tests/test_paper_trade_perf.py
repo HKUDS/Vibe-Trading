@@ -28,7 +28,7 @@ import pandas as pd
 import pytest
 
 from src.config.paths import get_runtime_root
-from src.tools.paper_trade.tool import run_paper_trade_step
+from src.paper.matching.simulation import simulate
 
 pytestmark = pytest.mark.slow
 
@@ -115,7 +115,7 @@ def test_single_day_ten_positions_ten_orders_under_budget() -> None:
     loader = FakeLoader(_flat_frames(_SYMBOLS, _SINGLE_DAY))
 
     started = time.perf_counter()
-    doc = json.loads(run_paper_trade_step(payload, loader=loader))
+    doc = json.loads(simulate(payload, loader=loader))
     elapsed = time.perf_counter() - started
 
     assert elapsed < _SINGLE_DAY_BUDGET_S, (
@@ -139,7 +139,7 @@ def test_five_day_orders_catchup_under_budget() -> None:
 
     started = time.perf_counter()
     for day, orders in zip(_CATCHUP_DAYS, _SCHEDULE, strict=True):
-        doc = json.loads(run_paper_trade_step(
+        doc = json.loads(simulate(
             _payload(account_state=state, orders=orders, from_date=day, to_date=day),
             loader=loader))
         assert "status" not in doc, doc
@@ -194,7 +194,7 @@ def test_five_day_strategy_path_single_call_under_budget() -> None:
     )
 
     started = time.perf_counter()
-    doc = json.loads(run_paper_trade_step(payload, loader=loader))
+    doc = json.loads(simulate(payload, loader=loader))
     elapsed = time.perf_counter() - started
 
     assert elapsed < _CATCHUP_BUDGET_S, (

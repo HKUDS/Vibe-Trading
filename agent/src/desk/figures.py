@@ -263,32 +263,6 @@ def _observed_figure(value: object, unit: str | None) -> tuple[Decimal, str | No
     return None
 
 
-def _count_scope(text: str, value: object, path: tuple[str, ...] | None) -> tuple[int, bool] | None:
-    if path is None or not re.fullmatch(r"\d{1,3}(?:,\d{3})*|\d+", text.strip()):
-        return None
-    pages = []
-    for key in (*path, None):
-        if isinstance(value, Mapping):
-            pages.extend(value[name] for name in ("paging", "_paging", "pagination") if name in value)
-        if key is not None:
-            if not key or key.startswith("_") or not isinstance(value, Mapping):
-                return None
-            value = value.get(key)
-    if not isinstance(value, (list, tuple)) or Decimal(text.strip().replace(",", "")) != len(value):
-        return None
-    # A paginated result is a total only when it certifies the first and last
-    # record are on this page. Unknown or malformed paging stays page-local.
-    complete = bool(pages) and all(
-        isinstance(page, Mapping) and page.get("complete") is True
-        and type(page.get("offset")) is int and page["offset"] == 0
-        and type(page.get("returned")) is int and type(page.get("total")) is int
-        and page["returned"] == page["total"] >= len(value)
-        and page.get("next_offset") is None
-        for page in pages
-    )
-    return len(value), complete
-
-
 def _observed_date(value: object) -> date | None:
     if isinstance(value, date):
         return date(value.year, value.month, value.day)

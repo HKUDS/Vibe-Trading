@@ -31,8 +31,8 @@ controls are available at the existing `/history-storage` page.
 Install the normal project environment, then from this checkout:
 
 ```sh
-PYTHONPATH=agent python -m src.data_gateway.dev_server
-# Read-only loopback server: http://127.0.0.1:8910/docs
+vibe-trading serve --port 8899
+# In another terminal, or use http://127.0.0.1:8899/docs
 PYTHONPATH=agent python -m src.data_gateway capabilities
 PYTHONPATH=agent python -m src.data_gateway options AAPL --full
 PYTHONPATH=agent python -m src.data_gateway watch crypto:BTC-USDT options:AAPL bars:00700.HK:1D --events 10
@@ -42,7 +42,7 @@ PYTHONPATH=agent python -m src.data_gateway prune
 ```
 
 The main API mounts these routes through its existing authenticated options
-registration. The standalone server checks both loopback client and Host.
+registration.
 
 | Route | Meaning |
 | --- | --- |

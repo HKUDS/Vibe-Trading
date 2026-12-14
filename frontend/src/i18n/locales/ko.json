@@ -2501,9 +2501,10 @@
       "higher": "높음",
       "lower": "낮음",
       "equal": "같음",
+      "noStockNotional": "주식 포지션이 없어 수익률을 계산할 수 없습니다. 시나리오 표에서 손익을 비교하세요.",
+      "incompleteGrid": "공통 그리드가 불완전합니다. 전략을 함께 다시 계산하세요.",
       "scenarioBasis": "두 전략은 완료된 요청과 동일한 스팟×IV 그리드를 사용합니다. 차이는 전략에서 기준을 뺀 값이며 설명용입니다.",
-      "deltaGrid": "손익 차이",
-      "gridCapped": "비교 그리드는 최대 {{count}}개의 스팟 포인트를 사용합니다."
+      "deltaGrid": "손익 차이"
     }
   },
   "alphaZoo": {

@@ -184,7 +184,7 @@ Use `load_skill(name)` to access full methodology docs with code templates.
 ### Research projects
 A research project keeps ideas (hypotheses, strategies, factors), versioned notes and the runs behind them across sessions, under `~/.vibe-trading/projects/`. Over MCP, `project` searches ideas with their per-regime evidence (evidence-gated by default: a strategy with missing or insufficient regime evidence is never recommended), reads notes and compares or exports their revisions; `project_write` only adapts a stored strategy or rebuilds its evidence from local runs. Projects, ideas and notes are created from the Web UI (`/projects`), the `vibe-trading project` CLI or a chat session. Load the `research-projects` skill for the workflow.
 
-## Available MCP Tools (87)
+## Available MCP Tools (81)
 
 | Tool | Description | API Key |
 |------|-------------|---------|
@@ -198,15 +198,12 @@ A research project keeps ideas (hypotheses, strategies, factors), versioned note
 | `research_lab` | Frozen-input cost scenarios, training-only parameter selection and OOS/holdout, factor contracts and offline task replay | None |
 | `backtest` | Run vectorized backtest engine | None* |
 | `paper_account` | Inspect personal strategies, simulations, NAV history and forward comparisons | None |
-| `paper_trade` | Import journals, review or test strategies, manage simulations and settle forward shadow accounts | None* |
-| `paper_trade_step` | Deterministic paper matching; optional caller IDs and scheduled cancellation for single-day cn_a 5m orders-mode research; never places real orders | None* |
-| `paper_trade_reconcile` | Independently replay paper fills, fees, positions and NAV continuity | None* |
+| `paper_trade` | Import journals, test personal strategies, simulate or reconcile snapshots, and settle saved paper and shadow accounts | None* |
 | `factor_analysis` | IC/IR analysis + layered backtest | None* |
 | `alpha_zoo` | Browse bundled alpha metadata and registry health | None |
 | `alpha_bench` | Benchmark one alpha or a complete zoo | None* |
 | `analyze_options` | Black-Scholes price + Greeks | None |
-| `analyze_options_payoff` | Multi-leg expiry payoff + spot/IV scenarios | None |
-| `compare_options_strategies` | Compare named option strategies on shared expiry and spot/IV grids | None |
+| `analyze_options_payoff` | Multi-leg payoff, shared spot/IV scenarios and P&L deltas against `baseline_index` | None |
 | `pattern_recognition` | Detect chart patterns (H&S, double top, etc.) | None |
 | `get_market_data` | Fetch OHLCV data (auto-detect + ordered fallback across 25 sources) | None* |
 | `get_fund_flow` | Capital fund-flow (main/retail net inflow) | None* |
@@ -243,9 +240,6 @@ A research project keeps ideas (hypotheses, strategies, factors), versioned note
 | `project` | Read research projects: evidence-gated idea search, per-regime evidence, versioned notes (search / get / compare / export / decay_check) | None |
 | `project_write` | Adapt a stored strategy or rebuild its regime-evidence cache (`adapt` / `refresh_evidence` only); writes only the research-project store, never an order | None |
 | `analyze_trade_journal` | Parse broker CSV → profile + behavior diagnostics | None |
-| `extract_shadow_strategy` | Legacy reports only. Distill 3-5 if-then rules from profitable roundtrips | None |
-| `run_shadow_backtest` | Legacy reports only. Multi-market backtest + delta-PnL attribution | None* |
-| `render_shadow_report` | Legacy reports only. HTML/PDF shadow report (8 sections + charts) | None |
 | `scan_shadow_signals` | Legacy reports only. Today's symbols matching the shadow's cadence | None |
 | `list_swarm_presets` | List multi-agent team presets | None |
 | `run_desk` | Start a background research run | LLM key |

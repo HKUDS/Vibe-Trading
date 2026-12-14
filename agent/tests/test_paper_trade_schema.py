@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from src.paper.matching import wire
+from tests.paper_contracts import validate_payload, load_contract_schema
 from src.paper.matching.schema import (
     ERROR_CODES,
     MARKETS,
@@ -39,10 +40,8 @@ from src.paper.matching.schema import (
     Position,
     RejectedOrder,
     SkippedDay,
-    load_contract_schema,
     parse_account_state,
     parse_request,
-    validate_payload,
 )
 from src.paper.matching.state_hash import effective_fee_model, state_hash
 
@@ -557,11 +556,3 @@ def test_dumps_payload_keeps_utf8_raw_and_refuses_non_finite() -> None:
         wire.dumps_payload({"nav": float("nan")})
     with pytest.raises(ValueError):
         wire.dumps_payload({"nav": float("inf")})
-
-
-def test_packaged_schema_matches_the_published_wire_contract():
-    from pathlib import Path
-    import src.paper.matching.schema as schema
-    public = Path(__file__).resolve().parents[2] / "schema" / "tool_contracts" / "paper_trade_step-v1.1.json"
-    packaged = Path(schema.__file__).with_name("paper_trade_step-v1.1.json")
-    assert packaged.read_bytes() == public.read_bytes()

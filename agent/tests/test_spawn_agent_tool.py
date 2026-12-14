@@ -642,14 +642,14 @@ def test_subagent_budget_rejects_out_of_range_values(monkeypatch, name: str, val
         get_env_config()
 
 
-def test_subagent_budget_defaults_match_a_swarm_worker(monkeypatch) -> None:
-    for name in ("SUBAGENT_MAX_ITER", "SUBAGENT_TIMEOUT", "SWARM_WORKER_MAX_ITER", "SWARM_WORKER_TIMEOUT"):
+def test_subagent_budget_defaults(monkeypatch) -> None:
+    for name in ("SUBAGENT_MAX_ITER", "SUBAGENT_TIMEOUT"):
         monkeypatch.delenv(name, raising=False)
     reset_env_config()
     config = get_env_config()
 
-    assert config.agent_tuning.subagent_max_iter == config.swarm.swarm_worker_max_iter == 50
-    assert config.agent_tuning.subagent_timeout == config.swarm.swarm_worker_timeout == 300
+    assert config.agent_tuning.subagent_max_iter == 50
+    assert config.agent_tuning.subagent_timeout == 300
 
 
 @pytest.fixture

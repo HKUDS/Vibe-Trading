@@ -874,68 +874,6 @@ class RefetchRequest:
     reason: str
 
 
-class EvidenceLedger(Protocol):
-    """Run-scoped ledger with controller-only writes and authorized node projections."""
-
-    def publish(self, records: tuple[EvidenceRecord, ...], *, parent_snapshot_id: str | None) -> Snapshot:
-        """Validate a batch and atomically publish a successor to the current head.
-
-        Args:
-            records: New evidence the collect controller has verified.
-            parent_snapshot_id: Expected head, or None for the first publication.
-
-        Returns:
-            Published snapshot, with prior evidence retained.
-
-        Raises:
-            ValueError: If the parent is stale or evidence cannot be appended.
-        """
-        ...
-
-    def get_snapshot(self, snapshot_id: str | None = None) -> Snapshot:
-        """Look up a published version for the controller.
-
-        Args:
-            snapshot_id: Pinned snapshot ID, or None for the current head.
-
-        Returns:
-            Stored snapshot membership.
-
-        Raises:
-            LookupError: If the requested snapshot has not been published.
-        """
-        ...
-
-    def project(self, snapshot_id: str, *, node_id: str) -> EvidenceProjection:
-        """Return a pinned evidence view for an authorized node.
-
-        Args:
-            snapshot_id: Published snapshot to read.
-            node_id: Consumer selected by the controller.
-
-        Returns:
-            Projection filtered by current grants, evidence visibility and the run's
-            point-in-time cutoff. Unknown availability cannot establish a historical fact.
-
-        Raises:
-            LookupError: If the snapshot or node is unknown.
-            PermissionError: If the consumer is not authorized to request a projection.
-        """
-        ...
-
-    def submit_refetch(self, request: RefetchRequest) -> None:
-        """Queue an authorized request for the collect controller, idempotently.
-
-        Args:
-            request: Request scoped to a registered need and the consumer's bound port.
-
-        Raises:
-            ValueError: If the request falls outside its declared selector or refetch limits.
-            PermissionError: If the requesting node cannot request data at that port.
-        """
-        ...
-
-
 class NumericRole(StrEnum):
     """Declare how to interpret numbers in a paragraph."""
 
@@ -1099,34 +1037,6 @@ class DebateOutcome:
 
     def __post_init__(self) -> None:
         _freeze_tuples(self, rounds=DebateRound, unresolved=UnresolvedIssue)
-
-
-class DebateSpeaker(Protocol):
-    """Model-independent interface for one seat, with read-only evidence."""
-
-    def speak(
-        self,
-        *,
-        topic: str,
-        side: DebateSide,
-        round_number: int,
-        projection: EvidenceProjection,
-        opponent_claims: tuple[Claim, ...],
-    ) -> DebateSpeech:
-        """Submit a seat's material for one round.
-
-        Args:
-            topic: Question fixed by the controller for both seats.
-            side: Speaking seat.
-            round_number: One-based round number.
-            projection: The authorized evidence shared by both seats.
-            opponent_claims: Empty in the opening round. Later rounds receive the
-                other side's sealed claims only after the opening barrier.
-
-        Returns:
-            Proposed claims, responses and any request for shared evidence.
-        """
-        ...
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

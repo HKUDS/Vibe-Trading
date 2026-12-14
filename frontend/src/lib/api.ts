@@ -4,8 +4,6 @@ import type {
   OptionsChainResponse,
   OptionsPayoffRequest,
   OptionsPayoffResponse,
-  OptionsStrategyCompareRequest,
-  OptionsStrategyCompareResponse,
   VolatilitySurfaceRequest,
   VolatilitySurfaceResponse,
 } from "@/lib/options";
@@ -792,7 +790,6 @@ export const api = {
   historyStorage: () => request<HistoryStorage>("/data/history/storage"),
   saveHistoryStorage: (quota_bytes: number, retention_days: number) => request<HistoryStorage>("/data/history/storage", { method: "PUT", body: JSON.stringify({ quota_bytes, retention_days }) }),
   historyJobs: () => request<HistoryJob[]>("/data/history/jobs"),
-  historyJob: (id: string) => request<HistoryJob>(`/data/history/jobs/${encodeURIComponent(id)}`),
   planHistory: (spec: HistorySpec) => request<HistoryPlan>("/data/history/plan", { method: "POST", body: JSON.stringify(spec) }),
   createHistory: (spec: HistorySpec) => request<HistoryJob>("/data/history/jobs", { method: "POST", body: JSON.stringify(spec) }),
   historyAction: (id: string, action: "resume" | "cancel") => request<HistoryJob>(`/data/history/jobs/${encodeURIComponent(id)}/${action}`, { method: "POST" }),
@@ -844,14 +841,6 @@ export const api = {
     request<{ projects: LinkedProject[] }>(`/api/projects/linked?${new URLSearchParams(target)}`),
   getCorrelationAnalysis: (codes: string, days: number, method: "pearson" | "spearman", includeRegime: boolean, signal?: AbortSignal) =>
     request<CorrelationAnalysisResponse>(`/correlation/analysis?${new URLSearchParams({ codes, days: String(days), method, include_regime: String(includeRegime) })}`, { signal }),
-  getCorrelation: (codes: string, days: number, method: "pearson" | "spearman") =>
-    request<CorrelationResponse>(
-      `/correlation?codes=${encodeURIComponent(codes)}&days=${encodeURIComponent(String(days))}&method=${encodeURIComponent(method)}`,
-    ),
-  getCorrelationRegime: (codes: string, days: number) =>
-    request<CorrelationRegimeResponse>(
-      `/correlation/regime?codes=${encodeURIComponent(codes)}&days=${encodeURIComponent(String(days))}`,
-    ),
   getPortfolio: () => request<{ status: string; snapshot: PortfolioSnapshot | null }>("/api/portfolio"),
   getPortfolioAnalysisContext: (snapshotId: string) =>
     request<{ status: string; context: Record<string, unknown> }>(`/api/portfolio/analysis-context?snapshot_id=${encodeURIComponent(snapshotId)}`),
@@ -972,7 +961,6 @@ export const api = {
   backgroundTasks: (sid: string) => request<{ tasks: BackgroundTask[] }>(`/sessions/${encodeURIComponent(sid)}/background`),
   stopBackground: (sid: string, id: string) => request(`/sessions/${encodeURIComponent(sid)}/background/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
   cancelSession: (sid: string) => request<CancelSessionResult>(`/sessions/${sid}/cancel`, { method: "POST" }),
-  getSessionMessages: (sid: string) => request<MessageItem[]>(`/sessions/${sid}/messages`),
   /** One page of the session's conversation thread, as display items ordered by seq. */
   getSessionThread: (sid: string, options: { after?: number; limit?: number } = {}) => {
     let path = `/sessions/${sid}/thread`;
@@ -995,11 +983,6 @@ export const api = {
   updateGoal: (sid: string, body: UpdateGoalRequest) =>
     request<UpdateGoalResponse>(`/sessions/${sid}/goal`, {
       method: "PATCH",
-      body: JSON.stringify(body),
-    }),
-  addGoalEvidence: (sid: string, body: AddGoalEvidenceRequest) =>
-    request<AddGoalEvidenceResponse>(`/sessions/${sid}/goal/evidence`, {
-      method: "POST",
       body: JSON.stringify(body),
     }),
   updateGoalStatus: (sid: string, body: UpdateGoalStatusRequest) =>
@@ -1071,14 +1054,7 @@ export const api = {
     },
   },
 
-  // Swarm API
-  listSwarmPresets: () => request<SwarmPreset[]>("/swarm/presets"),
-  createSwarmRun: (preset_name: string, user_vars: Record<string, string>) =>
-    request<{ id: string; status: string }>("/swarm/runs", {
-      method: "POST",
-      body: JSON.stringify({ preset_name, user_vars, language: i18n.resolvedLanguage }),
-    }),
-  listSwarmRuns: () => request<SwarmRunSummary[]>("/swarm/runs"),
+  // Desk and historical Swarm run details, events and cancellation.
   getSwarmRun: (id: string) => request<Record<string, unknown>>(`/swarm/runs/${id}`),
   swarmSseUrl: (id: string, lastIndex = 0) => {
     const url = `${BASE}/swarm/runs/${id}/events`;
@@ -1087,7 +1063,7 @@ export const api = {
   cancelSwarmRun: (id: string) =>
     request<{ status: string }>(`/swarm/runs/${id}/cancel`, { method: "POST" }),
   retrySwarmRun: (id: string, resume = false) =>
-    request<{ id: string; status: string; preset_name: string }>(`/swarm/runs/${id}/retry${resume ? "?resume=true" : ""}`, { method: "POST" }),
+    request<{ id: string; status: string; preset_name: string }>(`/api/desk/runs/${id}/retry${resume ? "?resume=true" : ""}`, { method: "POST" }),
   getLLMSettings: () => request<LLMSettings>("/settings/llm"),
   updateLLMSettings: (settings: UpdateLLMSettingsRequest) =>
     request<LLMSettings>("/settings/llm", {
@@ -1127,11 +1103,6 @@ export const api = {
   getChannelStatus: () => request<ChannelRuntimeStatus>("/channels/status"),
   startChannels: () => request<ChannelRuntimeActionResponse>("/channels/start", { method: "POST" }),
   stopChannels: () => request<ChannelRuntimeActionResponse>("/channels/stop", { method: "POST" }),
-  runChannelPairingCommand: (body: ChannelPairingCommandRequest) =>
-    request<ChannelPairingCommandResponse>("/channels/pairing/command", {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
   // Web-based IM channel configuration; non-2xx (400/422) throws ApiError.
   getChannelsConfig: () => request<ChannelsConfigResponse>("/channels/config"),
   putChannelConfig: (name: string, body: ChannelPutBody) =>
@@ -1177,12 +1148,6 @@ export const api = {
   // Options Lab
   analyzeOptionsPayoff: (body: OptionsPayoffRequest, signal?: AbortSignal) =>
     request<OptionsPayoffResponse>("/options/payoff", {
-      method: "POST",
-      body: JSON.stringify(body),
-      signal,
-    }),
-  compareOptionsStrategies: (body: OptionsStrategyCompareRequest, signal?: AbortSignal) =>
-    request<OptionsStrategyCompareResponse>("/options/strategy-compare", {
       method: "POST",
       body: JSON.stringify(body),
       signal,
@@ -1380,25 +1345,6 @@ export interface ScheduledResearchProposal {
   committed_job_id?: string | null;
 }
 
-// --- Swarm types ---
-
-export interface SwarmPreset {
-  name: string;
-  title: string;
-  description: string;
-  agent_count: number;
-  variables: { name: string; description: string; required: boolean }[];
-}
-
-export interface SwarmRunSummary {
-  id: string;
-  preset_name: string;
-  status: string;
-  created_at: string;
-  task_count: number;
-  completed_count: number;
-}
-
 export interface LLMProviderOption {
   backend?: string;
   automatic_model_list?: boolean;
@@ -1577,16 +1523,6 @@ export interface ChannelRuntimeStatus {
 
 export interface ChannelRuntimeActionResponse extends ChannelRuntimeStatus {
   status: string;
-}
-
-export interface ChannelPairingCommandRequest {
-  channel: string;
-  command: string;
-}
-
-export interface ChannelPairingCommandResponse {
-  channel: string;
-  reply: string;
 }
 
 export interface ChannelFieldHint {
@@ -2263,31 +2199,6 @@ export interface CreateGoalRequest {
   time_budget_seconds?: number;
 }
 
-export interface AddGoalEvidenceRequest {
-  goal_id: string;
-  expected_goal_id: string;
-  text: string;
-  criterion_id?: string | null;
-  claim_id?: string | null;
-  evidence_type?: string;
-  tool_call_id?: string | null;
-  run_id?: string | null;
-  source_provider?: string | null;
-  source_type?: string | null;
-  source_uri?: string | null;
-  symbol_universe?: string[];
-  benchmark?: string[];
-  timeframe?: string | null;
-  method?: string | null;
-  assumptions?: Record<string, unknown>;
-  artifact_path?: string | null;
-  artifact_hash?: string | null;
-  data_as_of?: string | null;
-  confidence?: string | null;
-  caveat?: string | null;
-  contradicts_claim_ids?: string[];
-}
-
 export interface UpdateGoalRequest {
   goal_id: string;
   expected_goal_id: string;
@@ -2297,11 +2208,6 @@ export interface UpdateGoalRequest {
 
 export interface UpdateGoalResponse {
   goal: GoalRecord;
-  snapshot: GoalSnapshot;
-}
-
-export interface AddGoalEvidenceResponse {
-  evidence: GoalEvidence;
   snapshot: GoalSnapshot;
 }
 
@@ -2673,17 +2579,6 @@ export interface LiveRunnerResponse {
   already_running?: boolean;
   stopped?: boolean;
   was_running?: boolean;
-}
-
-export interface MessageItem {
-  message_id: string;
-  session_id: string;
-  role: string;
-  content: string;
-  created_at: string;
-  linked_attempt_id?: string;
-  metadata?: Record<string, unknown>;
-  tool_trail?: ToolTrailItem[];
 }
 
 /** A turn that started (HTTP 200). */

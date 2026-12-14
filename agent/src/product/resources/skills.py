@@ -363,7 +363,7 @@ def find_sections(sections: List[SkillSection], wanted: str) -> List[SkillSectio
     leaf_exact = " ".join(parts[-1].replace("#", " ").split())
     key = leaf_exact.casefold()
     wanted_ancestors = [_normalize_title(part) for part in parts[:-1]]
-    if not key:
+    if not key.replace("`", "").strip():
         return []
 
     def ancestors_match(index: int) -> bool:
@@ -377,7 +377,11 @@ def find_sections(sections: List[SkillSection], wanted: str) -> List[SkillSectio
         # A case-exact qualified address must disambiguate headings that differ only by case.
         lambda title: " ".join(title.replace("#", " ").split()) == leaf_exact,
         lambda title: _normalize_title(title) == key,
+        # The outline uses inline Markdown for code identifiers. Preserve
+        # literal address priority and refuse ambiguous unformatted matches.
+        lambda title: _normalize_title(title).replace("`", "") == key.replace("`", ""),
         lambda title: _normalize_title(title).startswith(key),
+        lambda title: _normalize_title(title).replace("`", "").startswith(key.replace("`", "")),
     ):
         matches = [
             section

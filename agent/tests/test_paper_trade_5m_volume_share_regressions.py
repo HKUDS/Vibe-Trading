@@ -11,12 +11,12 @@ from decimal import Decimal
 
 import pandas as pd
 
+from tests.paper_contracts import validate_payload, load_contract_schema
 from src.paper.matching.schema import (
     CANCELED_REASON_CODE,
-    load_contract_schema,
-    validate_payload,
+
 )
-from src.tools.paper_trade.tool import run_paper_trade_step
+from src.paper.matching.simulation import simulate
 from tests.test_paper_trade_5m_partial_fills import (
     _DAY,
     _FEE_MODEL,
@@ -375,7 +375,7 @@ def test_zero_cap_limit_up_v13_document_replays_and_validates() -> None:
 
     # When: two independent calls replay the same request.
     def _raw() -> str:
-        return run_paper_trade_step(
+        return simulate(
             payload,
             loader=_FakeLoader({_SYM: _zero_cap_limit_up_day()}),
             ch_client=_FakeChClient(),

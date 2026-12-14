@@ -236,13 +236,9 @@ Paper-vs-live is a **structural per-broker runtime guard** (account-id format, h
 | `risk_committee` | Drawdown + tail risk + regime review → sign-off |
 | `global_allocation_committee` | A-shares + crypto + HK/US → cross-market allocation |
 
-<sub>Plus 20+ additional specialist presets — run vibe-trading --swarm-presets to explore all.
-Bring your own: drop preset YAMLs into <code>~/.vibe-trading/swarm/presets/</code> — they are listed
-alongside the bundled roster (same-name files override it, like user skills) and survive upgrades.
+Run `vibe-trading desk presets` to list the Desk templates. Desk can import saved YAML presets from `~/.vibe-trading/swarm/presets/`.
 
-</sub>
-
-Each task runs in its own agent workspace. The run record retains task summaries and lists the deliverables. Continuation reuses completed tasks and saved observations from runs created with the current node runtime. Earlier runs remain available in the dashboard. To repeat one, start a fresh run explicitly.
+Use `vibe-trading desk retry RUN_ID --resume` to reuse verified completed work. Older Swarm runs remain readable. Resuming an archive requires its original agents, tasks and usable checkpoints. See [Desk workflows](research.md#desk-workflows).
 
 </details>
 
@@ -419,7 +415,7 @@ Vibe-Trading/
 ├── agent/                          # Backend (Python)
 │   ├── cli/                        # CLI package — interactive TUI + subcommands
 │   ├── api_server.py               # FastAPI server — runs, sessions, upload, Desk, SSE
-│   ├── mcp_server.py               # MCP server — 87 tools for OpenClaw / Claude Desktop
+│   ├── mcp_server.py               # MCP server — 81 tools for OpenClaw / Claude Desktop
 │   │
 │   ├── src/
 │   │   ├── agent/                  # ReAct agent core
@@ -443,7 +439,7 @@ Vibe-Trading/
 │   │   │   ├── decay_scan.py       #   decay scan over active / monitoring ideas
 │   │   │   └── importer.py         #   one-time import of the pre-#2518 research stores
 │   │   │
-│   │   ├── tools/                  # 111 auto-discovered agent tools
+│   │   ├── tools/                  # 105 auto-discovered agent tools
 │   │   │   ├── backtest_tool.py    #   run backtests
 │   │   │   ├── remember_tool.py    #   memory: save/recall/forget notes, open/review theses
 │   │   │   ├── skill_writer_tool.py #  skill CRUD (save/patch/delete/file)
@@ -462,8 +458,8 @@ Vibe-Trading/
 │   │   │   └── alpha_routes.py     #   /alpha/list, /alpha/{id}, /alpha/bench, SSE stream
 │   │   │
 │   │   ├── skills/                 # 86 finance skills in 9 categories (SKILL.md each)
-│   │   ├── swarm/                  # Classic DAG engine for Desk presets
-│   │   │   └── presets/            #   31 classic preset YAML definitions
+│   │   ├── desk/                   # Desk research workflows
+│   │   │   └── templates/          #   31 Desk templates
 │   │   ├── session/                # Multi-turn chat + FTS5 session search
 │   │   └── providers/              # LLM provider abstraction
 │   │

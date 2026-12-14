@@ -25,19 +25,19 @@ vibe-trading provider list    # shared provider catalog as JSON (no credentials)
 | `/model` | Switch LLM provider and model |
 | `/compact` | Summarize the current session context |
 | `/memory` | List, show, search, edit or forget memory; `/memory theses` lists theses |
-| `/history` | Browse and resume prior sessions |
+| `/history` | List sessions. Resume from the shell with `vibe-trading resume <session_id>` |
 | `/goal` | Start / inspect a finance research goal |
 | `/search` | Full-text search across all sessions |
 | `/swarm` | Desk (formerly swarm) presets for committee, quant, and risk (also `/desk`) |
-| `/skill` | List / load / unload skills |
+| `/skill` | List available skills |
 | `/show` | Show prior run by id |
 | `/clear` | Clear current conversation |
-| `/pine` | Export current strategy as Pine Script |
+| `/pine` | `/pine <run_id>` shows an existing strategy.pine file |
 | `/journal` | Analyze trade journal CSV |
-| `/shadow` | Train / view shadow account |
-| `/export` | Export current session (md / json) |
+| `/shadow` | [journal]  Ask about personal strategies and shadow tracking |
+| `/export` | Use `/export md` or `/export json` to save the current conversation in the working directory. Existing files are kept. |
 | `/fork` | Fork the current session from a turn |
-| `/debug` | Toggle debug panel (token usage / latency) |
+| `/debug` | Toggle per-turn statistics |
 | `/comps` | Comparable company analysis (peer multiples -> implied range) |
 | `/dcf` | Discounted cash flow valuation with sensitivity grid |
 | `/attrib` | Brinson-Fachler attribution (allocation vs selection) |
@@ -347,7 +347,8 @@ vibe-trading serve --port 8899
 | `POST` | `/sessions/{id}/title/auto` | Summarize the first exchange into a session title (never overwrites a manual rename) |
 | `GET` · `PUT` | `/sessions/{id}/project` | Read, attach (pinned) or detach (`null`) the session's research project |
 | `GET` | `/api/projects` | List research projects with idea, note and run counts ([more routes](#research-projects)) |
-| `GET` | `/correlation/regime` | Correlation edge-density regime timeline |
+| `POST` | `/options/payoff` | Send `legs` and up to five named `alternatives`. Choose `baseline_index` for expiry and scenario deltas, and `expiry_spot_values` for exact expiry results. |
+| `GET` | `/correlation/analysis` | Matrix for codes, days and method. Set `include_regime=true` for a timeline from the same prices. Configure corr_window, edge_threshold, smooth_window, enter_threshold and exit_threshold. |
 | `GET` | `/agents.json` · `POST` `/v1/query` | OpenBB Workspace bridge — registered only with the optional `openbb` extra; `/v1/query` requires auth |
 
 Interactive docs are available at `http://localhost:8899/docs` in keyless

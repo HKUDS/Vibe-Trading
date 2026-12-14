@@ -208,21 +208,25 @@ def cmd_code(run_id: str) -> None:
             common.console.print()
 
 
-def cmd_pine(run_id: str) -> None:
+def cmd_pine(run_id: str) -> int:
     """Show Pine Script for a run.
 
     Args:
         run_id: ID of the run whose strategy.pine artifact should be printed.
+
+    Returns:
+        Zero on success or one if the file is missing.
     """
     pine_path = common.RUNS_DIR / run_id / "artifacts" / "strategy.pine"
-    if not pine_path.exists():
+    if not pine_path.is_file():
         common.console.print(f"[red]{run_id}/artifacts/strategy.pine not found[/red]")
         common.console.print("[dim]Ask the agent: \"export this strategy to Pine Script\"[/dim]")
-        return
+        return 1
     code = pine_path.read_text(encoding="utf-8")
     common.console.print(common.Syntax(code, "javascript", theme="monokai", line_numbers=True), width=120)
     common.console.print()
     common.console.print("[dim]Copy and paste into TradingView Pine Editor, then Add to Chart[/dim]")
+    return 0
 
 
 def cmd_skills() -> None:

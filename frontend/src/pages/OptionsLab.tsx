@@ -295,7 +295,7 @@ export function OptionsLab() {
         label={label} alternatives={alternatives} legs={legs} comparisons={result?.comparisons}
         onChange={(label, alternatives) => setDraft((d) => ({ ...d, label, alternatives }))}
       />
-      {resultRequest && <StrategyScenarioComparison request={resultRequest} />}
+      {result && resultRequest && <StrategyScenarioComparison request={resultRequest} payoff={result} />}
 
       {/* Portfolio Greeks */}
       {result && <GreeksCards greeks={result.greeks} />}

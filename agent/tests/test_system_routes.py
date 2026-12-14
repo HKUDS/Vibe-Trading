@@ -134,7 +134,7 @@ def test_readiness_helper_missing_provider(monkeypatch: pytest.MonkeyPatch):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("endpoint", ["/correlation", "/api/system/update"])
+@pytest.mark.parametrize("endpoint", ["/correlation/analysis", "/api/system/update"])
 def test_system_routes_require_auth_for_remote_client(monkeypatch: pytest.MonkeyPatch, endpoint):
     """A non-loopback caller with a configured key but no token is rejected."""
     monkeypatch.setattr(api_server, "_API_KEY", "server-secret")
@@ -152,11 +152,11 @@ def test_correlation_allows_local_and_masks_generic_error(
     def _boom(**_kwargs):
         raise RuntimeError("sensitive internal detail: db=prod host=10.0.0.5")
 
-    monkeypatch.setattr(corr, "compute_correlation_matrix", _boom)
-    resp = local_client.get("/correlation", params={"codes": "AAPL,SPY"})
-    assert resp.status_code == 500
+    monkeypatch.setattr(corr, "compute_correlation_analysis", _boom)
+    resp = local_client.get("/correlation/analysis", params={"codes": "AAPL,SPY"})
+    assert resp.status_code == 502
     detail = resp.json()["detail"]
-    assert detail == "Correlation computation failed"
+    assert detail == "Data request failed. Check data-source connectivity and retry."
     assert "sensitive internal detail" not in detail
 
 
@@ -169,8 +169,8 @@ def test_correlation_value_error_still_surfaces_message(
     def _bad(**_kwargs):
         raise ValueError("Not enough overlapping history")
 
-    monkeypatch.setattr(corr, "compute_correlation_matrix", _bad)
-    resp = local_client.get("/correlation", params={"codes": "AAPL,SPY"})
+    monkeypatch.setattr(corr, "compute_correlation_analysis", _bad)
+    resp = local_client.get("/correlation/analysis", params={"codes": "AAPL,SPY"})
     assert resp.status_code == 400
     assert resp.json()["detail"] == "Not enough overlapping history"
 
@@ -183,7 +183,7 @@ def test_correlation_rate_limit_returns_429(
 
     monkeypatch.setattr(
         corr,
-        "compute_correlation_matrix",
+        "compute_correlation_analysis",
         lambda **_kwargs: {"labels": ["AAPL", "SPY"], "matrix": [[1.0, 0.5], [0.5, 1.0]]},
     )
     # Tighten the limiter to make the boundary cheap and deterministic.
@@ -193,9 +193,9 @@ def test_correlation_rate_limit_returns_429(
         system_routes._SlidingWindowRateLimiter(max_requests=2, window_seconds=60.0),
     )
 
-    ok1 = local_client.get("/correlation", params={"codes": "AAPL,SPY"})
-    ok2 = local_client.get("/correlation", params={"codes": "AAPL,SPY"})
-    blocked = local_client.get("/correlation", params={"codes": "AAPL,SPY"})
+    ok1 = local_client.get("/correlation/analysis", params={"codes": "AAPL,SPY"})
+    ok2 = local_client.get("/correlation/analysis", params={"codes": "AAPL,SPY"})
+    blocked = local_client.get("/correlation/analysis", params={"codes": "AAPL,SPY"})
 
     assert ok1.status_code == 200
     assert ok2.status_code == 200
@@ -214,8 +214,6 @@ def test_correlation_rate_limiter_is_per_client(monkeypatch: pytest.MonkeyPatch)
 @pytest.mark.parametrize(
     ("path", "module_name", "function_name"),
     [
-        ("/correlation", "backtest.correlation", "compute_correlation_matrix"),
-        ("/correlation/regime", "backtest.regime", "compute_regime_timeline"),
         ("/correlation/analysis", "backtest.correlation", "compute_correlation_analysis"),
     ],
 )

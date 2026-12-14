@@ -45,12 +45,15 @@ def cmd_skill(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
 
     Args:
         ctx: Unused interactive context.
-        *args: Unused slash-command arguments.
+        *args: Extra arguments are rejected.
 
     Returns:
         Zero after listing skills, or one if the listing raises an exception.
     """
     console = _resolve_console()
+    if args:
+        console.print(Text("Usage: /skill", style="bold red"))
+        return 1
     try:
         from cli.commands.inspection import cmd_skills
 
@@ -69,18 +72,16 @@ def cmd_pine(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
         *args: Run ID as the first argument.
 
     Returns:
-        Zero when the inspection handler returns, or one if the ID is omitted or inspection raises
-        an exception.
+        Zero when the file is shown, or one for invalid input or a missing file.
     """
     console = _resolve_console()
-    if not args:
+    if len(args) != 1:
         console.print(Text("Usage: /pine <run_id>", style="bold red"))
         return 1
     try:
         from cli.commands.inspection import cmd_pine as show_pine
 
-        show_pine(args[0])
-        return 0
+        return show_pine(args[0])
     except Exception as exc:  # noqa: BLE001
         console.print(Text(f"/pine failed: {exc}", style="bold red"))
         return 1

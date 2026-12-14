@@ -5,7 +5,7 @@ import json
 import pandas as pd
 import pytest
 
-from src.tools.paper_trade.tool import run_paper_trade_step
+from src.paper.matching.simulation import simulate
 
 
 @pytest.mark.parametrize("column", ["open", "high", "low", "close"])
@@ -29,7 +29,7 @@ def test_nonfinite_price_rejects_order_and_keeps_finite_valuation(column, value)
         def fetch(self, *args, **kwargs):
             return {"AAPL": frame}
 
-    document = run_paper_trade_step(
+    document = simulate(
         {
             "account_id": "finite-prices",
             "market": "us",

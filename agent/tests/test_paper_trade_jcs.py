@@ -21,12 +21,12 @@ from pathlib import Path
 
 import pytest
 
+from tests.paper_contracts import validate_payload, load_contract_schema
 from src.paper.matching.schema import (
     ERROR_CODES,
     REASON_CODES,
     SKIPPED_DAY_REASONS,
-    load_contract_schema,
-    validate_payload,
+
 )
 from src.paper.matching.state_hash import (
     canonicalize,
