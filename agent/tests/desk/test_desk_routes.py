@@ -616,3 +616,17 @@ def test_legacy_and_editor_posts_launch_the_revised_playbook(client, monkeypatch
         assert report.status_code == 200
         assert report.text == view.report_markdown
         assert "The valuation was reviewed." in report.text
+
+
+def test_blank_workflow_has_no_implicit_roles_and_cannot_overwrite(client):
+    def create(name):
+        return client.post(f"{BASE}/definitions", params={"definition_id": name})
+
+    response = create(USER)
+    assert response.status_code == 201, response.text
+    doc = response.json()
+    assert [node["kind"] for node in doc["nodes"]] == ["collect", "report"]
+    assert create(USER).status_code == 409
+    assert create(TEMPLATE).status_code in (400, 403)
+    assert client.get(f"{BASE}/definitions/{USER}").json() == doc
+    assert client.put(f"{BASE}/definitions/{USER}", json=doc).json()["revision"] == 2

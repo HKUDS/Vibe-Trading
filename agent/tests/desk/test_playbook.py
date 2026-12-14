@@ -210,3 +210,30 @@ def test_decision_section_metadata_is_structural():
     document["playbook"]["report_sections"].append("vote {target}")
     with pytest.raises(ValueError, match="decision headings must be unique"):
         compile_playbook(document, variables, "en")
+
+
+def test_opening_only_feeds_both_seats_to_review_and_allows_removing_review(desk_home):
+    document = load_definition_document("builtin/investment_committee")
+    document["nodes"][1]["parameters"]["rounds"] = 1
+    values = {"target": "DEMO", "market": "US"}
+    bull, bear, review, chair = compile_playbook(document, values, "en").steps
+    assert bull.blind_group == bear.blind_group and bull.blind_group
+    assert review.after == (bull.step_id, bear.step_id)
+    assert review.step_id in chair.after
+    document["nodes"] = [node for node in document["nodes"] if node["kind"] != "review"]
+    document["edges"] = [edge for edge in document["edges"] if review.step_id not in (edge["source"], edge["target"])]
+    document["edges"].append({"source": "bull_bear_debate", "target": "chair_decision"})
+    first, second, decision = compile_playbook(document, values, "en").steps
+    assert decision.after == (first.step_id, second.step_id)
+
+
+def test_custom_blind_pair_uses_authored_seat_order_for_rounds(edited):
+    edited["playbook"]["pair_rounds"] = {"financial_analyst": 1}
+    values = {"target": "DEMO", "market": "US"}
+    first, bull, bear = compile_playbook(edited, values, "en").steps
+    assert bull.after == bear.after == (first.step_id,)
+    assert bull.blind_group and bull.blind_group == bear.blind_group
+    for invalid in ({"financial_analyst": True}, {"financial_analyst": 3}, {"valuation_analyst": 1}):
+        edited["playbook"]["pair_rounds"] = invalid
+        with pytest.raises(ValueError, match="pair_rounds"):
+            compile_playbook(edited, values, "en")

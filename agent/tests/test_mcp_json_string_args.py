@@ -37,7 +37,7 @@ LIST_DICT_PARAMS = {
     "update_research_goal_status": ("audit",),
     "analyze_options_payoff": ("legs", "scenario_iv_values", "expiry_spot_values", "alternatives"),
     "run_swarm": ("variables",),
-    "run_desk": ("variables",),
+    "run_desk": ("variables", "proposal"),
     "get_market_data": ("codes",),
     "get_fund_flow": ("codes",),
     "get_stock_profile": ("sections",),
@@ -134,6 +134,17 @@ def test_run_desk_accepts_structured_variables_sent_as_json(mcp_server, monkeypa
         "variables": '{"target":"NVDA.US","market":"US"}',
     }))
     assert '"run_id": "mcp-desk"' in _text(result)
+
+
+def test_run_desk_composes_without_launching(mcp_server, tmp_path, monkeypatch):
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    result = asyncio.run(mcp_server.mcp.call_tool("run_desk", {
+        "action": "compose", "prompt": "Compare funds",
+        "proposal": '{"title":"Review","seats":[{"id":"fund","role":"fund_selection"}],"sections":["Risk"]}',
+    }))
+    assert '"status": "saved"' in _text(result)
+    assert "/desk/edit?id=user/" in _text(result)
+    assert not (tmp_path / "swarm" / "runs").exists()
 
 
 def test_optional_string_list_is_coerced(mcp_server, tmp_path, monkeypatch) -> None:

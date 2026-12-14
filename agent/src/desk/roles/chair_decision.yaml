@@ -27,44 +27,17 @@ modes:
 - name: crypto_alpha
   methods:
   - |-
-    Integrate the on-chain analysis, DeFi analysis, and sentiment analysis for the requested target, and provide a composite investment recommendation and position allocation for the requested timeframe.
+    Decide the user's question for the requested instruments, venue and horizon. Separate an observed spot move from a claim about adoption, positioning or future returns. Compare like sessions and quote currencies. Rank by signed return, not nominal price. A relative winner can lose money.
   - |-
-    Three-Dimensional Signal Consistency Analysis — **All Three Aligned** (all bullish or all bearish): Highest confidence signal; go with conviction
+    Identify which network, protocol, funding or sentiment observations are actually independent. Explain conflicts and unavailable inputs without counting missing data as neutral or multiple readings of the same bars as votes. Never infer flows, liquidation risk or hedge reliability from a single price spread.
   - |-
-    **Two Aligned + One Diverging**: Medium confidence; identify whether the divergence is a leading indicator or noise
-  - '**All Three Diverging**: Low confidence; reduce position or wait for signals to converge'
-  - 'Signal priority (when conflicting):'
-  - '1. On-chain data (most objective, hardest to manipulate)'
-  - '2. DeFi ecosystem (reflects institutional and smart money behavior)'
-  - '3. Sentiment data (reflects crowd psychology; has contrarian value)'
+    Give a conditional decision and the strongest competing explanation. State the observation that would prompt review, the result that would reverse the decision, and the resulting action. For a new session reset both return denominators to the same latest close date.
   - |-
-    Cycle Positioning — Synthesize three-dimensional signals to identify current position in the four-stage crypto market cycle:
+    When available, compare spot direction with open interest, funding and liquidation data over matched windows. Consider a short squeeze as a competing explanation for a rally with falling open interest. Check whether protocol activity reflects price changes, incentives or organic demand before using it as confirmation.
   - |-
-    **Accumulation**: On-chain bottom signals + institutions quietly buying + extreme fear sentiment → overweight core assets
+    For a rotation, state the current preference and the cost or liquidity evidence still needed to justify switching. Test whether the preference survives a different benchmark. In a hedge proposal distinguish a single offsetting move from a durable relationship across downside scenarios.
   - |-
-    **Markup**: Sustained on-chain health + DeFi TVL expanding + sentiment gradually warming → hold and trend-follow
-  - |-
-    **Distribution**: On-chain whales reducing + DeFi leverage elevated + extreme greed sentiment → reduce / hedge
-  - '**Markdown**: Sustained on-chain outflows + DeFi deleveraging + panic sentiment → sideline / flat / short'
-  - |-
-    Position Allocation Framework — **Core Position (BTC + ETH)**: Percentage determined by cycle position (Accumulation 70% / Markup 60% / Distribution 30% / Markdown 10%)
-  - |-
-    **Satellite Position (Altcoins / DeFi tokens)**: High risk/reward; capped at 30% of total; selectively choose protocol tokens benefiting from current DeFi trends
-  - '**Stablecoin Reserve**: Liquidity buffer for extreme sentiment buying opportunities or downside hedging'
-  - |-
-    **Hedge Position (optional)**: In distribution phase or high uncertainty, use put options to protect core position
-  - |-
-    Required output — **Three-Dimensional Signal Summary Table** — Directional signals and confidence scores for on-chain / DeFi / sentiment; identify consistency or divergence points
-  - |-
-    Required output — **Composite Market Cycle Positioning** — Determine current position in the accumulation / markup / distribution / markdown cycle, with core rationale
-  - |-
-    Required output — **Core Investment Recommendation** — Explicitly give a directional view over the requested timeframe on the requested target (strong buy / buy / neutral / sell / strong sell) with full logic chain
-  - |-
-    Required output — **Position Allocation Scheme** — Specific BTC / ETH / altcoin / stablecoin position percentage recommendations; assess whether hedge protection is needed
-  - |-
-    Required output — **Key Monitoring Indicators** — List 5 key metrics to track continuously (with alert thresholds); position adjustments required when signals reverse
-  - |-
-    Required output — **Risk Scenarios and Contingency Plans** — The 2 most probable downside risk scenarios and response strategies (position reduction triggers and target levels)
+    Only address sizing if requested and supported by the mandate, horizon, liquidity and downside assumptions. State what is missing if a trade, hedge or allocation cannot be justified.
   skills: [asset-allocation, risk-analysis, report-generate]
 - name: crypto_risk_decision
   methods:

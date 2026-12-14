@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from src.desk.contracts import (
-    DebateSeat, DebateSide, DeskDefinition, DeskNode, NodeKind, RoleCard, RoleMode, validate_definition,
+    DEFAULT_DEBATE_ROUNDS, DebateSeat, DebateSide, DeskDefinition, DeskNode, NodeKind, RoleCard, RoleMode, validate_definition,
 )
 from src.desk.definitions import (
     _compile_document, _control_predecessors, _control_stages, _effective, _find_mode, load_role_card,
@@ -81,6 +81,7 @@ class Playbook:
         language: Requested output language.
         decision_sections: Exact report section headings declared as decisions.
         final_report_instruction: Caller-supplied requirements for the final report.
+        research_task: Resolved objective before a caller adds report instructions.
         identity_request: Original user text and explicit inputs trusted to seed the run's identity.
     """
 
@@ -94,6 +95,7 @@ class Playbook:
     decision_sections: tuple[str, ...] = ()
     final_report_instruction: str = ""
     identity_request: str = ""
+    research_task: str = ""
 
 
 def _variables(definition: DeskDefinition, user_vars: dict[str, str]) -> dict[str, str]:
@@ -186,7 +188,11 @@ def compile_playbook(
     else:
         graph, options = _compile_document(definition)
     values = _variables(graph, user_vars)
-    inputs = "\n".join(f"{name}: {value}" for name, value in values.items())
+    # A task-only workflow already supplies the literal goal as the objective.
+    # Do not repeat it in every assignment and again in the lead's input.
+    task_only = graph.definition_id.startswith("user/") and values.keys() == {"goal"} and not (options and options.goal)
+    named_inputs = {} if task_only else values
+    inputs = "\n".join(f"{name}: {value}" for name, value in named_inputs.items())
     context = f"Research inputs:\n{inputs}" if inputs else ""
     title = (graph.display_name or "").strip() or _heading(graph.definition_id.rsplit("/", 1)[-1])
     objective = options.goal if options and options.goal else values.get("goal") or values.get("analysis_request")
@@ -207,6 +213,7 @@ def compile_playbook(
             bindings[edge.target].append(edge.source)
     required = (options.required or {}) if options else {}
     pair_by_role = {node_id: pair for pair in (options.blind_pairs if options else ()) for node_id in pair}
+    pair_rounds = (options.pair_rounds or {}) if options else {}
     interpolate, card_values = _card_variables(values)
     cards: dict[str, RoleCard] = {}
     completed_by: dict[str, tuple[str, ...]] = {}
@@ -289,25 +296,27 @@ def compile_playbook(
                 continue
             bull, bear = (node_id, node_id) if pair is None else pair
             openings = (reserve(f"{node_id}_bull"), reserve(f"{node_id}_bear")) if native_debate else (bull, bear)
-            rebuttals = tuple(reserve(f"{opening}_rebuttal") for opening in openings)
-            # The first member in stage order identifies the pair throughout both batches.
-            for blind, batch, prerequisites in (
-                (True, openings, dependencies), (False, rebuttals, openings),
-            ):
+            rounds = nodes[node_id].parameters.rounds if native_debate else pair_rounds.get(bull)
+            batches = [(True, openings, dependencies)]
+            if (rounds or DEFAULT_DEBATE_ROUNDS) > 1:
+                rebuttals = tuple(reserve(f"{opening}_rebuttal") for opening in openings)
+                batches.append((False, rebuttals, openings))
+            for blind, batch, prerequisites in batches:
                 debate_group = f"{'blind' if blind else 'rebuttal'}:{node_id}"
                 steps.extend(step(member, step_id, debate_group, prerequisites, side=side, blind=blind)
                              for member, step_id, side in zip((bull, bear), batch, DebateSide, strict=True))
             for member in members:
-                completed_by[member] = rebuttals
+                completed_by[member] = batches[-1][1]
 
     goal = _render(objective, values) if options and options.goal else objective or title
     identity_request = ""
     if user_request is not None:
         trusted_inputs = (redact_payload(user_request), *(values[name] for name in user_vars))
         identity_request = "\n".join(filter(None, trusted_inputs))
+    task = "\n\n".join(part for part in (goal, context) if part)
     return Playbook(
-        graph.definition_id, graph.revision, title, "\n\n".join(part for part in (goal, context) if part),
+        graph.definition_id, graph.revision, title, task,
         tuple(steps), tuple(_render(section, values) for section in sections), language,
         tuple(_render(section, values) for section in decisions),
-        identity_request=identity_request,
+        identity_request=identity_request, research_task=task,
     )

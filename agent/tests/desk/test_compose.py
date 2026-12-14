@@ -1,0 +1,158 @@
+"""Exercise actual Desk tool, definitions, API revision checks and compiled handoffs."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+import api_server
+from src.desk import compose, entry
+from src.desk.definitions import list_definition_ids, load_definition_document
+from src.tools.swarm_tool import RunDeskTool
+
+
+def _proposal():
+    return {
+        "title": "Allocation review",
+        "seats": [
+            {"id": "fund", "role": "fund_selection", "mode": "etf"},
+            {"id": "risk", "role": "portfolio_risk", "mode": "drawdown"},
+            {"id": "audit", "role": "independent_review", "after": ["risk"]},
+            {"id": "chair", "role": "chair_decision", "after": ["fund", "audit"]},
+        ],
+        "sections": ["Evidence", "Vote"], "decision": "Vote",
+    }
+
+
+def test_agent_team_human_edits_and_revision_checked_relaunch(isolated):
+    tool = RunDeskTool()
+    library = json.loads(tool.execute(action="roles"))
+    client = TestClient(api_server.app, client=("127.0.0.1", 50000))
+    cards = client.get("/api/desk/roles").json()
+    assert "crypto_derivatives" in library["no_price_access"]
+    assert "technical_analysis" not in library["no_price_access"]
+    assert library["roles"] == {card["role_id"].split("/")[1]: [m["name"] for m in card["modes"]]
+                                for card in cards["cards"]}
+    assert library["lenses"] == cards["lenses"]
+    receipt = json.loads(tool.execute(action="compose", prompt="Compare ETFs", proposal=_proposal()))
+    assert receipt["status"] == "saved" and "run_id" not in receipt
+    ref = receipt["preset_name"]
+    assert receipt["editor_url"] == f"/desk/edit?id={ref}"
+    first, _ = entry.prepare_desk_playbook(ref, {}, revision=1)
+    assert [step.after for step in first.steps] == [(), (), ("risk",), ("fund", "audit")]
+    assert first.steps[0].parallel_group == first.steps[1].parallel_group
+    url = f"/api/desk/definitions/{ref}"
+    doc = client.get(url).json()
+    doc["variables"][0]["default"] = "Compare allocation risk"
+    doc["playbook"]["stages"] = [["fund"], ["risk"], ["audit"], ["chair"]]
+    assert client.put(url, json=doc).json()["revision"] == 2
+    assert client.put(url, json=doc).status_code == 409
+    with pytest.raises(entry.DeskRevisionConflict):
+        entry.prepare_desk_playbook(ref, {}, revision=1)
+    edited, _ = entry.prepare_desk_playbook(ref, {}, revision=2)
+    assert edited.steps[1].after == ("fund",)
+    assert edited.decision_sections == ("Vote",)
+    assert "Compare allocation risk" in edited.goal
+    assert "Compare ETFs" not in edited.goal
+
+
+@pytest.mark.parametrize("seat", [
+    {"role": "../../user/run"}, {"mode": "unavailable"}, {"after": ["chair"]}, {"id": "report"},
+    {"tools": ["write_file"]}, {"custom_instructions": "x"}, {"lenses": ["../other"]},
+    {"opponent": "audit"}, {"rounds": 3}, {"required": "false"}, {"id": "risk"},
+])
+def test_invalid_proposal_leaves_no_workflow(isolated, seat):
+    before = list_definition_ids()
+    proposal = _proposal()
+    proposal["seats"][0].update(seat)
+    result = json.loads(RunDeskTool().execute(action="compose", prompt="test", proposal=proposal))
+    assert result["status"] == "error"
+    assert list_definition_ids() == before
+
+
+def test_compose_api_pair_and_debate_rounds(isolated):
+    client = TestClient(api_server.app, client=("127.0.0.1", 50000))
+    proposal = _proposal()
+    proposal["seats"][0].update(opponent="risk", rounds=2)
+    response = client.post("/api/desk/compose", json={"prompt": "Make a decision", "proposal": proposal})
+    assert response.status_code == 201
+    doc = response.json()["definition"]
+    compiled, _ = entry.prepare_desk_playbook(doc["definition_id"], {})
+    assert [s.step_id for s in compiled.steps][:4] == ["fund", "risk", "fund_rebuttal", "risk_rebuttal"]
+    assert compiled.steps[4].after == ("fund_rebuttal", "risk_rebuttal")
+    proposal["seats"] = [{"id": "debate", "role": "bull_bear_debate", "rounds": 1}]
+    other = compose.compose_desk("Debate", proposal=proposal)["definition"]
+    assert other["definition_id"] != doc["definition_id"]
+    assert len(entry.prepare_desk_playbook(other["definition_id"], {})[0].steps) == 2
+
+
+def test_model_only_sees_redacted_task_and_no_tools(isolated, monkeypatch):
+    from src.kernel.contracts import LLMResponse
+    from src.providers.settings import ModelOptions, ProviderConfig
+
+    token = "ghp_" + "A" * 36
+    closed = []
+    config = ProviderConfig("openai", "fixture", "openai_compatible", "", ModelOptions())
+    monkeypatch.setattr(entry, "_validate_model_configuration", lambda: config)
+    monkeypatch.setattr(compose, "ChatLLM", lambda **kwargs: SimpleNamespace(
+        close=lambda: closed.append(True), options=kwargs["snapshot"].options,
+    ))
+
+    def submit(client, messages, *, tools, timeout, admit):
+        assert tools is None and client.options.max_retries == 0
+        assert token not in str(messages)
+        assert "technical_analysis" in messages[0]["content"]
+        with pytest.raises(ValueError):
+            admit(10**6, client.options.langchain_max_tokens)
+        with pytest.raises(ValueError):
+            admit(10, client.options.langchain_max_tokens + 1)
+        admit(500, client.options.langchain_max_tokens)
+        return LLMResponse(content=json.dumps(_proposal()), usage_metadata={
+            "input_tokens": 111, "output_tokens": 22, "total_tokens": 133,
+        })
+
+    monkeypatch.setattr(compose, "_submit_bounded_chat", submit)
+    result = json.loads(RunDeskTool().execute(action="compose", prompt=f"Compare funds {token}"))
+    assert closed == [True]
+    assert result["token_usage"]["total"] == 133
+    assert token not in str(load_definition_document(result["preset_name"]))
+
+
+def test_planning_failure_does_not_fall_back_to_a_template_or_write_a_file(isolated, monkeypatch):
+    from src.kernel.contracts import LLMResponse
+    from src.providers.settings import ModelOptions, ProviderConfig
+
+    config = ProviderConfig("openai", "fixture", "openai_compatible", "", ModelOptions())
+    monkeypatch.setattr(entry, "_validate_model_configuration", lambda: config)
+    monkeypatch.setattr(compose, "ChatLLM", lambda **kwargs: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(compose, "_submit_bounded_chat", lambda *args, **kwargs: LLMResponse(
+        content='{"seats": [', finish_reason="length",
+    ))
+    before = list_definition_ids()
+    result = json.loads(RunDeskTool().execute(action="compose", prompt="Investment committee"))
+    assert result["status"] == "error" and "truncated" in result["error"]
+    assert list_definition_ids() == before
+
+
+def test_repeated_compose_never_overwrites_an_existing_team(isolated, monkeypatch):
+    monkeypatch.setattr(compose, "uuid4", lambda: SimpleNamespace(hex="f" * 32))
+    first = compose.compose_desk("First task", proposal=_proposal())["definition"]
+    with pytest.raises(FileExistsError):
+        compose.compose_desk("Other task", proposal=_proposal())
+    assert load_definition_document(first["definition_id"]) == first
+
+def test_repeated_task_stays_complete_without_copying_report_contract_to_children(isolated):
+    from dataclasses import replace
+
+    from src.desk.lead import _specialist_objective
+
+    task = "Compare ETFs.\nOnly use the supplied dates."
+    ref = compose.compose_desk(task, proposal=_proposal())["definition"]["definition_id"]
+    book, _ = entry.prepare_desk_playbook(ref, {}, revision=1)
+    assert book.goal == task
+    protocol = task + "\nReport sections and other role cards"
+    wrapped = replace(book, final_report_instruction=protocol, goal=f"{protocol}\nObjective\n{task}")
+    assert _specialist_objective(wrapped) == task
+    extended = replace(wrapped, goal=wrapped.goal + "\nAlso consider tracking errors")
+    assert _specialist_objective(extended) == extended.goal

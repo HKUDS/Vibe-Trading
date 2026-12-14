@@ -281,7 +281,102 @@ vibe-trading run -p "Deep dive BTC on-chain: whale flows, exchange balances, min
 
 ### Desk Workflows
 
+In **Desk**, enter a research question and choose **Build my team**. The
+configured model chooses roles, modes, dependencies and report headings. This
+saves a new workflow and opens the canvas. You can change the task, drag in
+more roles and save another revision before starting research. Each new plan
+gets its own ID. Existing workflows and completed reports stay unchanged.
+
+For manual setup, open **Desk → Start from scratch**, enter a workflow ID and choose **Create workflow**.
+This creates a saved workflow with a required `goal` input, collection and report
+endpoints. Drag a role between stages to run it later, or into a stage to run it
+alongside the other roles. You can also add roles with the keyboard and change
+their stage in the inspector. Mark the roles needed for a complete report.
+
+In chat, try “Build a team to compare two ETFs. Assess fees and drawdown
+in parallel, then have a reviewer check both. Save it for me to edit.”
+The agent can call `run_desk(action="roles")` and submit its own proposal
+with `action="compose"`. The response includes `editor_url` and `preset_name`.
+To research the saved task, call `run_desk` with that preset name and omit
+the prompt. The lead chooses when to dispatch work within the dependencies
+you set. Choosing an existing preset directly skips composition.
+
+The CLI command `vibe-trading desk compose "Compare ETF fees and drawdowns"`
+and `POST /api/desk/compose` with a `prompt` use the same planner. Automatic
+planning makes one separately budgeted model request. Providing an explicit
+`proposal` avoids this extra request. Only catalog roles and modes are accepted.
+For a price comparison, the planner prefers a single analyst who can access
+prices. For a contested decision it can add a reviewer. You can change the
+seats and dependencies before running the saved workflow.
+
+When the lead delegates dependent steps together with `share_daily_closes`,
+a reviewer can receive dated closes, units, source references and computed
+changes from completed direct inputs. This does not grant raw record access
+or pass prices across blind openings. In a batch where each reviewer has a
+direct price collector, Desk can shift some of the reviewers’ surplus budget
+to collection while preserving the minimum per seat and the report reserve.
+For required steps, Desk can use scheduling slack to meet the minimum if
+every remaining seat still fits after reserving tokens for the lead,
+coordination and the report.
+
+For daily comparisons, specify a single date range such as
+`2026-10-20 through 2026-10-21`. Desk uses a complete pair for those dates
+and rejects conflicting observations for a shared endpoint. Multiple
+ranges do not select a preferred pair. For a requested figures register,
+Desk computes named returns and spreads from full-precision prices.
+It fills matching formula placeholders and corrects a one-unit rounding
+difference at the fourth decimal place, including matching metric links.
+The verification record retains the model draft alongside any calculated
+version. The verifier independently checks the displayed figures.
+
+For example, this API body gives the reviewer both upstream results.
+
+```json
+{
+  "prompt": "Compare ETF fees and drawdowns",
+  "proposal": {
+    "title": "ETF review",
+    "seats": [
+      {"id": "fees", "role": "fund_selection", "mode": "etf"},
+      {"id": "risk", "role": "portfolio_risk", "mode": "drawdown"},
+      {"id": "review", "role": "independent_review", "after": ["fees", "risk"]}
+    ],
+    "sections": ["Fees", "Drawdowns", "Limitations"]
+  }
+}
+```
+
+A new Bull–Bear Debate starts with independent openings. Drag **Cross-rebuttal**
+onto that debate or check its box to let each side respond to the other.
+For two roles paired in the editor, either checkbox controls both seats.
+Add an independent risk review in a later stage if you want it. It receives the
+latest round you selected. Existing debates without an explicit round count
+keep two rounds. Copy a built-in template to edit it without changing the original.
+
+The API creates a blank workflow with `POST /api/desk/definitions?definition_id=user%2Fmy_research`.
+Use the returned revision when saving edits. For a native debate set
+`parameters.rounds` to 1 or 2. For a pair in `playbook.blind_pairs`, set
+`playbook.pair_rounds` using the first seat ID as the key. Saved workflows
+use the same role permissions and run budgets as templates.
+
+For a two-session comparison, Desk checks the two daily closes, recomputes
+signed returns and subtracts unrounded returns to get percentage-point
+differences. The instruments must share the dates, session basis, currency
+and adjustment. A first page with more history can support the comparison
+only if it contains both consecutive calendar days through the requested
+end date for each instrument. Conflicting observations remain unverified.
+
+In reports with a `figures` block, repeat a verified measurement as
+`[+1.2300%](#daily_return)` using the entry's ID, signed value, unit and
+precision. An adjacent tag such as `+1.2300% [#daily_return](#daily_return)`
+also works when its label and target agree. A price can cite its original
+field directly. A general citation to a table cannot verify which asset or session a price describes.
+A verified measurement does not certify the surrounding argument.
+
 ```bash
+# Run your saved workflow after adding roles
+vibe-trading --swarm-run user/my_research '{"goal":"Compare the two investment theses"}'
+
 # Bull/bear debate on a stock
 vibe-trading --swarm-run investment_committee '{"target":"TSLA","market":"US"}'
 
@@ -302,6 +397,35 @@ Start a new run to repeat a Desk playbook. The lead and roles with compute acces
 can use `backtest_declarative` for long-only buy-and-hold or moving-average
 crossovers on complete price observations they can read. The isolated worker
 returns a receipt for the calculated metrics.
+
+The lead can assign an optional analyst before a required review or include
+both in one batch. Desk protects the budget for outstanding required steps.
+Independent roles can work in parallel. Blind openings stay separate.
+A review waits for its required inputs. If a specialist fails or returns
+a partial answer, the reviewer receives the gap and the report still lists
+any incomplete required work.
+
+For the built-in investment committee, the bull and bear research independently.
+After both openings succeed, the lead can inspect their evidence and send
+both rebuttals, the independent review and the chair decision in one batch.
+The two rebuttals can run together. The reviewer waits for both, then the
+chair weighs the objections. The lead writes the report and distinguishes
+a reason to review the decision from evidence that would reverse it.
+
+Desk tracks which versions each reviewer received. A revised input or a
+newly supplied optional input puts affected reviews and downstream decisions
+back on the unfinished list. Independent conclusions remain valid. A team
+with no mandatory roles needs at least one completed specialist contribution
+for a complete report. The lead can still deliver a partial report with gaps.
+
+A reviewer can read both sides of a long debate in one request. Desk returns a
+first page for each side and a separate continuation offset for each unfinished
+answer. Numeric observations stay intact. A role must still have access to every
+requested source.
+
+When all required work is current and the next input alone is likely to
+exhaust the lead's research allowance, the lead writes from available
+evidence and names remaining gaps. The usual admission checks still apply.
 
 The lead and its children share one token limit. Set
 `VIBE_TRADING_DESK_LIVE_TOKEN_LIMIT` to a positive integer to lower the default

@@ -95,7 +95,8 @@ export interface DeskPlaybookOptions {
   stages?: string[][];
   required?: Record<string, boolean>;
   blind_pairs?: [bull: string, bear: string][];
-  report_sections?: string[];
+  pair_rounds?: Record<string, number>;
+  report_sections?: (string | { title: string; role: "decision" })[];
   goal?: string;
 }
 

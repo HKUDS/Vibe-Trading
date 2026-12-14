@@ -17,8 +17,12 @@ lead_research_fraction: 0.15
 # Fund multiple delegate-only handoffs, including the review and chair.
 coordination_reserve_tokens: 75000
 terminal_wait_seconds: 2
+# Share one bounded excerpt allowance across all replies in a handoff.
+handoff_chars: 2400
 # Leave capacity for settlement variance across parallel requests.
 step_share_factor: 0.95
+# Fraction of a dependent reader's surplus for fetching its inputs.
+acquisition_fraction: 0.35
 # Opening receipts in r3 ranged up to about 22K, including prompted context.
 min_step_tokens: 20000
 

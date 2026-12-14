@@ -44,12 +44,16 @@ export function Desk() {
   const [runError, setRunError] = useState<DeskErrorKey>();
   const [plan, setPlan] = useState<DeskPlan>();
   const [planError, setPlanError] = useState<DeskErrorKey>();
+  const [createError, setCreateError] = useState<DeskErrorKey>();
   const [copyError, setCopyError] = useState<DeskErrorKey>();
   const [launchError, setLaunchError] = useState<ApiError>();
   const [asOf, setAsOf] = useState("");
   const [pinnedAsOf, setPinnedAsOf] = useState<string | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [copyName, setCopyName] = useState("");
+  const [task, setTask] = useState("");
+  const [composing, setComposing] = useState(false);
+  const [composeError, setComposeError] = useState(false);
   const [copyBusy, setCopyBusy] = useState(false);
   const [planBusy, setPlanBusy] = useState(false);
   const [launchBusy, setLaunchBusy] = useState(false);
@@ -93,6 +97,7 @@ export function Desk() {
 
   useLayoutEffect(() => {
     setCopyBusy(false);
+    setComposing(false);
     setPlanBusy(false);
     setLaunchBusy(false);
   }, [locationKey]);
@@ -139,18 +144,45 @@ export function Desk() {
     }
   }
 
-  async function copyTemplate(event: FormEvent<HTMLFormElement>) {
+  async function composeWorkflow(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!task.trim() || copyBusy || planBusy || launchBusy) return;
+    const isCurrent = startOperation();
+    setCopyBusy(true);
+    setComposing(true);
+    setComposeError(false);
+    try {
+      const { definition } = await api.desk.compose(task.trim());
+      if (isCurrent()) void navigate(`/desk/edit?${new URLSearchParams({ id: definition.definition_id })}`);
+    } catch {
+      if (isCurrent()) setComposeError(true);
+    } finally {
+      if (isCurrent()) {
+        setComposing(false);
+        setCopyBusy(false);
+      }
+    }
+  }
+
+  async function createWorkflow(event: FormEvent<HTMLFormElement>, blank = false) {
     event.preventDefault();
     const isCurrent = startOperation();
     setCopyBusy(true);
     setCopyError(undefined);
+    setCreateError(undefined);
     try {
+      if (blank) {
+        const slug = String(new FormData(event.currentTarget).get("slug") ?? "").trim();
+        const created = await api.desk.create(`user/${slug}`);
+        if (isCurrent()) void navigate(`/desk/edit?${new URLSearchParams({ id: created.definition_id })}`);
+        return;
+      }
       const definition = await api.desk.copy(selected, `user/${copyName.trim()}`);
       if (!isCurrent()) return;
       setCatalog((current) => current && { ...current, definitions: [...current.definitions, definition.definition_id] });
       setQuery({ definition: definition.definition_id });
     } catch (error) {
-      if (isCurrent()) setCopyError(deskErrorKey(error));
+      if (isCurrent()) (blank ? setCreateError : setCopyError)(deskErrorKey(error));
     } finally {
       if (isCurrent()) setCopyBusy(false);
     }
@@ -173,6 +205,29 @@ export function Desk() {
         <div className="min-w-0 space-y-5">
           {loadError && <p role="alert" className="text-sm text-destructive">{t(loadError)}</p>}
           {!catalog && !loadError && <p role="status">{t("desk.loading")}</p>}
+          {catalog && <form className="grid gap-2" onSubmit={composeWorkflow} aria-busy={composing}>
+            <label className="grid gap-2 text-sm font-semibold">{t("desk.playbook.task")}
+              <textarea className={`${deskField} resize-y font-normal`} dir="auto" rows={3} required
+                value={task} disabled={composing} onChange={(event) => setTask(event.target.value)} />
+            </label>
+            <p className="text-xs leading-relaxed text-muted-foreground">{t("desk.playbook.composeHint")}</p>
+            <button type="submit" className={deskPrimary} disabled={!task.trim() || copyBusy || planBusy || launchBusy}>
+              {t(composing ? "desk.playbook.composing" : "desk.playbook.compose")}
+            </button>
+            {composeError && <p role="alert" className="text-sm text-destructive">{t("desk.playbook.composeError")}</p>}
+          </form>}
+          {catalog && <details className="rounded-lg border bg-card p-3">
+            <summary className="cursor-pointer text-sm font-semibold">{t("desk.playbook.startBlank")}</summary>
+            <form className="mt-3 grid gap-3" onSubmit={(event) => createWorkflow(event, true)}>
+              <label className="grid gap-1 text-sm">{t("desk.playbook.workflowId")}
+                <input className={deskField} dir="ltr" name="slug" pattern="[A-Za-z0-9_\-]+" required />
+              </label>
+              <button type="submit" className={deskPrimary} disabled={copyBusy || planBusy || launchBusy}>
+                {t("desk.playbook.createBlank")}
+              </button>
+              {createError && <p role="alert" className="text-sm text-destructive">{t(createError)}</p>}
+            </form>
+          </details>}
           {catalog && ([["templates", catalog.templates], ["saved", catalog.definitions]] as const).map(([label, ids]) =>
             <section key={label} className="space-y-2">
               <h2 className="text-sm font-semibold">{t(`desk.${label}`)}</h2>
@@ -297,7 +352,7 @@ export function Desk() {
             {selected.startsWith("user/") ? (
               <Link to={`/desk/edit?${new URLSearchParams({ id: selected })}`} className={deskButton}>{t("desk.edit")}</Link>
             ) : (
-              <form onSubmit={copyTemplate} className="flex flex-wrap items-end gap-2 border-t pt-4">
+              <form onSubmit={createWorkflow} className="flex flex-wrap items-end gap-2 border-t pt-4">
                 <label className="grid min-w-0 flex-1 basis-40 gap-1 text-sm">
                   {t("desk.copyName")}
                   <input className={deskField} dir="ltr" value={copyName} onChange={(event) => setCopyName(event.target.value)}

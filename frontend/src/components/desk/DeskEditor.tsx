@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { isRtl } from "@/i18n";
 import { api, ApiError } from "@/lib/api";
 import { ConfirmDialog } from "@/components/common/ConfirmDialog";
-import { DeskCanvas, ROLE_DRAG_TYPE, type StageTarget } from "./DeskCanvas";
+import { DeskCanvas, REBUTTAL_DRAG_TYPE, ROLE_DRAG_TYPE, type StageTarget } from "./DeskCanvas";
 import { DeskConnections } from "./DeskConnections";
 import { DeskPlaybookDetails } from "./DeskPlaybookDetails";
 import { controlStages, disconnectedNodes, isEndpoint, newDeskNode, portsFor, reachable } from "./graph";
@@ -54,6 +54,21 @@ export function DeskEditor({ initial, library }: Props) {
   const stages = playbook?.stages ?? derivedStages;
   const pairs = playbook?.blind_pairs ?? [];
   const paired = new Set(pairs.flat());
+  const pairOf = (id: string) => pairs.find((pair) => pair.includes(id));
+  const debateSteps = document.nodes.filter((node) => node.kind === "debate" || paired.has(node.node_id));
+  function debateRounds(node: DeskNode) {
+    const pair = pairOf(node.node_id);
+    return (pair ? playbook?.pair_rounds?.[pair[0]] : node.parameters?.rounds) ?? library.max_debate_rounds;
+  }
+
+  function setDebateRounds(node: DeskNode, rounds: number) {
+    const pair = pairOf(node.node_id);
+    if (pair) updatePlaybook({ pair_rounds: { ...playbook?.pair_rounds, [pair[0]]: rounds } });
+    else if (node.kind === "debate") updateNode(node.node_id, { parameters: { ...node.parameters, rounds } });
+  }
+
+  const openDebates = debateSteps.filter((node) => debateRounds(node) === 1);
+  const addTarget = openDebates.find((node) => node.node_id === selected) ?? openDebates[0];
   const activeStage = stages.findIndex((stage) => stage.includes(selected));
   // A graph-derived layout can only be restored if it keeps authored debates together.
   const canRestoreStages = Boolean(playbook?.stages) && pairs.every((pair) =>
@@ -87,8 +102,10 @@ export function DeskEditor({ initial, library }: Props) {
   }
 
   const disconnected = disconnectedNodes(document);
-  const incompleteReport = playbook?.report_sections?.some((section) => !section.trim()) ?? false;
-  const canSubmitDraft = dirty && !incompleteReport && disconnected.length === 0 && validation?.document === document && !validation.error;
+  const goal = document.variables?.find((item) => item.name === "goal" && typeof item.default === "string");
+  const incompleteReport = playbook?.report_sections?.some((section) =>
+    !(typeof section === "string" ? section : section.title).trim()) ?? false;
+  const canSubmitDraft = dirty && (!goal || !!String(goal.default).trim()) && !incompleteReport && disconnected.length === 0 && validation?.document === document && !validation.error;
   const staleDraft = validation?.document === document && validation.stale;
 
   useEffect(() => {
@@ -144,7 +161,12 @@ export function DeskEditor({ initial, library }: Props) {
 
   function updatePlaybook(changes: Partial<DeskPlaybookOptions>) {
     setNotice(false);
-    setDocument({ ...document, playbook: { ...playbook, ...changes } });
+    const options = { ...playbook, ...changes };
+    if (changes.blind_pairs && options.pair_rounds) {
+      options.pair_rounds = Object.fromEntries(Object.entries(options.pair_rounds)
+        .filter(([id]) => changes.blind_pairs!.some(([bull]) => bull === id)));
+    }
+    setDocument({ ...document, playbook: options });
   }
 
   function add(id: string, target: StageTarget = { index: stages.length, insert: true }) {
@@ -153,6 +175,7 @@ export function DeskEditor({ initial, library }: Props) {
     const report = document.nodes.find((node) => node.kind === "report");
     if (!card || !collect || !report) return;
     const node = newDeskNode(card, document.nodes);
+    if (node.kind === "debate") node.parameters = { rounds: 1 };
     const next = stages.map((stage) => [...stage]);
     if (target.insert) next.splice(target.index, 0, [node.node_id]);
     else next[target.index].push(node.node_id);
@@ -254,6 +277,9 @@ export function DeskEditor({ initial, library }: Props) {
         ...playbook,
         ...(required && { required }),
         ...(playbook.stages && { stages: previousStages }),
+        ...(playbook.pair_rounds && { pair_rounds: Object.fromEntries(
+          Object.entries(playbook.pair_rounds).filter(([bull]) => bull !== pairOf(id)?.[0]),
+        ) }),
         ...(playbook.blind_pairs && { blind_pairs: playbook.blind_pairs.filter((pair) => !pair.includes(id)) }),
       } }),
     }, previousStages));
@@ -373,12 +399,36 @@ export function DeskEditor({ initial, library }: Props) {
     </section>}
     {error && <p className="break-words text-sm text-destructive" role="alert">{t(error)}</p>}
     {notice && <p className="text-sm text-primary" role="status">{t("desk.saveComplete")}</p>}
+    {goal && <label className="grid gap-1 text-sm font-semibold">{t("desk.playbook.task")}
+      <textarea className={`${deskField} resize-y font-normal`} dir="auto" rows={2} required disabled={busy}
+        value={String(goal.default)} onChange={(event) => setDocument({ ...document,
+          variables: document.variables?.map((item) => item === goal ? { ...item, default: event.target.value } : item),
+        })} />
+    </label>}
     <fieldset disabled={busy} className="m-0 grid min-w-0 gap-4 p-0 lg:grid-cols-[minmax(0,12.5rem)_minmax(0,1fr)] lg:grid-rows-[auto_auto]">
       <section className="min-w-0 space-y-3 rounded-lg border bg-card p-3 lg:self-start" aria-labelledby="desk-library">
         <h2 id="desk-library" className="font-semibold">{t("desk.library")}</h2>
         <input type="search" className={deskField} dir="auto"
           aria-label={t("desk.searchRoles")} placeholder={t("desk.searchRoles")}
           value={search} onChange={(event) => setSearch(event.target.value)} />
+        {debateSteps.length > 0 && library.max_debate_rounds >= 2 && (
+          <div className="space-y-1 border-b pb-3">
+            <button type="button" className={`${deskButton} w-full whitespace-normal text-start md:cursor-grab`}
+              draggable={Boolean(addTarget)} disabled={!addTarget}
+              onDragStart={(event) => {
+                event.dataTransfer.effectAllowed = "copy";
+                event.dataTransfer.setData(REBUTTAL_DRAG_TYPE, "2");
+              }}
+              onClick={() => {
+                if (!addTarget) return;
+                setSelected(addTarget.node_id);
+                setDebateRounds(addTarget, 2);
+              }}>
+              {t("desk.playbook.addRebuttal")}
+            </button>
+            <p className="text-xs text-muted-foreground">{t("desk.playbook.rebuttalHint")}</p>
+          </div>
+        )}
         <div className="max-h-40 divide-y overflow-auto lg:max-h-56">
           {groups.size === 0 && <p className="py-2 text-sm text-muted-foreground" role="status">{t("desk.noRoles")}</p>}
           {Array.from(groups, ([group, cards]) => <details key={group} className="py-2" open={terms.length > 0 || openGroups.has(group)}>
@@ -417,7 +467,7 @@ export function DeskEditor({ initial, library }: Props) {
         </div>
         <DeskCanvas nodes={document.nodes} stages={stages} paired={paired} addedNode={addedNode}
           label={label} stageLabel={stageLabel} selected={selected} disabled={busy} select={setSelected}
-          add={add} move={move} />
+          add={add} move={move} rounds={debateRounds} setRounds={setDebateRounds} />
         <p className="hidden text-xs text-muted-foreground md:block">{t("desk.playbook.dragHint")}</p>
         {dirty && !staleDraft && <p role="status" className="break-words text-sm" aria-live="polite">
           {incompleteReport ? t("desk.playbook.sectionRequired") :
@@ -465,15 +515,14 @@ export function DeskEditor({ initial, library }: Props) {
                 {activeCard?.modes.map(({ name }) => <option key={name} value={name}>{deskModeName(name, t)}</option>)}
               </select>
             </label>}
-            {activeNode.kind === "debate" && <label className="grid min-w-0 gap-1 text-sm">{t("desk.rounds")}
-              <select className={deskField} value={activeNode.parameters?.rounds ?? library.max_debate_rounds}
-                onChange={(event) => updateNode(activeNode.node_id, {
-                  parameters: { ...activeNode.parameters, rounds: Number(event.target.value) },
-                })}>
-                {Array.from({ length: library.max_debate_rounds }, (_, i) => i + 1).map((n) =>
-                  <option key={n} value={n}>{new Intl.NumberFormat(i18n.resolvedLanguage).format(n)}</option>)}
-              </select>
-            </label>}
+            {(activeNode.kind === "debate" || paired.has(activeNode.node_id)) &&
+              <label className="grid min-w-0 gap-1 text-sm">{t("desk.rounds")}
+                <select className={deskField} value={debateRounds(activeNode)}
+                  onChange={(event) => setDebateRounds(activeNode, Number(event.target.value))}>
+                  <option value="1">{t("desk.playbook.openingsOnly")}</option>
+                  {library.max_debate_rounds >= 2 && <option value="2">{t("desk.playbook.withRebuttal")}</option>}
+                </select>
+              </label>}
             {library.lenses.length > 0 && <details className="space-y-1">
               <summary className="cursor-pointer text-sm font-medium">{t("desk.lenses")}</summary>
               {library.lenses.map((ref) => <label key={ref} className="flex min-h-8 items-center gap-2 text-sm">

@@ -106,10 +106,11 @@ export function DeskPlaybookDetails({ definition, stages, pairs, paired, label, 
           const args = { number: number.format(index + 1) };
           return <li key={index} className="flex flex-wrap gap-1">
             <input type="text" className={`${deskField} w-auto min-w-[7rem] flex-1`} dir="auto" required
-              aria-label={t("desk.playbook.sectionTitle", args)} value={section}
+              aria-label={t("desk.playbook.sectionTitle", args)} value={typeof section === "string" ? section : section.title}
               ref={index === sections.length - 1 ? lastSection : undefined}
               onChange={(event) => change({
-                report_sections: sections.map((title, i) => i === index ? event.target.value : title),
+                report_sections: sections.map((item, i) => i !== index ? item :
+                  typeof item === "string" ? event.target.value : { ...item, title: event.target.value }),
               })} />
             <div className="flex gap-1">
               <button type="button" className={deskButton} aria-label={t("desk.playbook.moveSectionUp", args)}

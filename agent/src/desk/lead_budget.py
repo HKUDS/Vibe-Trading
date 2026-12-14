@@ -175,14 +175,17 @@ class RunAccounting:
     def reserve_steps(
         self, owners: tuple[str, ...], *, remaining: int, factor: float, minimum: int,
         report_on_shortfall: bool = False,
+        collectors: tuple[str, ...] = (), acquisition_fraction: float = 0,
     ) -> dict[str, int]:
-        """Calculate and reserve equal shares before any worker in the batch starts.
+        """Calculate and reserve worker shares before any worker in the batch starts.
 
         Args:
             owners: Unique attempt IDs in the batch.
             remaining: Number of steps entitled to a share of the research pool.
-            factor: Maximum fraction of an equal share that can be assigned.
+            factor: Target fraction of the available pool reserved for workers.
             minimum: Minimum pool share for dispatch.
+            collectors: Evidence owners supplying downstream roles in this batch.
+            acquisition_fraction: Portion of reader surplus assigned to collectors.
             report_on_shortfall: Switch to the protected report if no required
                 batch can be funded and no other batch is holding capacity.
 
@@ -194,12 +197,29 @@ class RunAccounting:
                 return {}
             lead_remaining = max(0, self.lead_tokens - self._owners["lead"]["total_tokens"])
             available = self._available_research() - lead_remaining - self._coordination_remaining()
-            share = int(max(0, available) * factor / max(remaining, len(owners), 1))
+            seats = max(remaining, len(owners), 1)
+            share = int(max(0, available) * factor / seats)
+            # For required work only, use scheduling slack before abandoning
+            # research. Every remaining seat must fit at its full minimum,
+            # outside the lead, coordination and final report reserves.
+            if report_on_shortfall and available >= minimum * seats:
+                share = max(share, minimum)
             if share < max(1, minimum):
                 if report_on_shortfall and not self._child_reserves:
                     self._report_only = True
                 return {}
             amounts = dict.fromkeys(owners, share)
+            if collectors and acquisition_fraction:
+                # Redistribute within this batch only. Leave unrequested seats,
+                # the lead, coordination and report reserves untouched.
+                if not 0 < acquisition_fraction <= 1 or not set(collectors) <= amounts.keys():
+                    raise ValueError("Invalid Desk collection allocation")
+                readers = amounts.keys() - set(collectors)
+                transfer = int((share - max(1, minimum)) * acquisition_fraction)
+                for owner in readers:
+                    amounts[owner] -= transfer
+                for owner in collectors:
+                    amounts[owner] += transfer * len(readers) // len(collectors)
             self._child_reserves.update(amounts)
             return amounts
 
@@ -481,6 +501,13 @@ class DeskModel:
         final_instructions: Lead report instructions for a text-only request, or None for a child.
         report_protocol: Caller requirements for the closing system message.
         step_tokens: Allocated child share, including the closing answer.
+        comparison_note: Current dated operands for a bounded comparison.
+        decision_focus: Original question to revisit once debate reviews are current.
+        ready_to_write: Whether current specialist contributions cover required work.
+        follow_up_batch: Pending assignments after a successful independent opening.
+        opening_group: Mandatory blind opening to dispatch before lead research.
+        mandatory_batch: Suggest the next dependency batch of an all-required user graph.
+        priority_synthesis: Mandatory decision to batch with optional inputs under a small lead allowance.
         required_steps: Ready, incomplete steps that can use the lead's coordination reserve.
         input_reservation_margin: Fractional input buffer for provider token-count variance.
         input_calibration: Deployment overhead used to bound serialized requests.
@@ -496,6 +523,13 @@ class DeskModel:
         objective: str | None = None, final_instructions: str | None = None,
         report_protocol: str = "", step_tokens: int | None = None,
         required_steps: Callable[[], tuple[str, ...]] | None = None,
+        opening_group: tuple[str, ...] = (),
+        priority_synthesis: str = "",
+        mandatory_batch: Callable[[], tuple[tuple[str, ...], bool]] | None = None,
+        follow_up_batch: Callable[[], tuple[str, ...]] | None = None,
+        ready_to_write: Callable[[], bool] | None = None,
+        decision_focus: str = "",
+        comparison_note: Callable[[], str] | None = None,
         input_reservation_margin: float = 0,
         provider: Callable[..., ChatLLM] = ChatLLM,
     ) -> None:
@@ -520,6 +554,15 @@ class DeskModel:
         self._report_protocol = report_protocol
         self._step_tokens = step_tokens
         self._required_steps = required_steps
+        self._opening_group = opening_group
+        self._mandatory_batch = mandatory_batch
+        self._offered_batches: set[tuple[str, ...]] = set()
+        self._priority_synthesis = priority_synthesis
+        self._reminded_synthesis = False
+        self._follow_up_batch = follow_up_batch
+        self._ready_to_write = ready_to_write
+        self._decision_focus = decision_focus
+        self._comparison_note = comparison_note
         self._input_reservation_margin = input_reservation_margin
         self._input_calibration = input_calibration
         self._coordination_attempts: set[tuple[str, ...]] = set()
@@ -592,6 +635,72 @@ class DeskModel:
                 raise SummaryUnavailable("Desk is preserving the step's closing answer")
         original_messages = messages
         coordinate = False
+        batch, sealed = (), False
+        if turn and self._mandatory_batch and not exhausted and not report_only:
+            batch, sealed = self._mandatory_batch()
+        if batch and batch not in self._offered_batches:
+            selected = [schema for schema in tools or [] if schema["function"]["name"] == "delegate"]
+            if selected:
+                self._offered_batches.add(batch)
+                tools = selected
+                guidance = (
+                    "Set blind=true, shared_evidence=[]. Omit share_daily_closes. Each side collects independently."
+                    if sealed else
+                    "The scheduler waits for each dependency. For daily price work set share_daily_closes=true "
+                    "to pass verified fields along dependencies. Omit blind and budgets."
+                )
+                messages = [*messages, {"role": "user", "content": (
+                    f"<system>Delegate this batch in ONE call now: {', '.join(batch)}. {guidance}</system>"
+                )}]
+        elif turn and self._priority_synthesis and not exhausted and not report_only:
+            # Leave the analyst choice to the lead. Limit the first offer and
+            # one reminder only. The normal scheduler still validates the batch.
+            initial = not self._account.spent(self._owner)[1]
+            selected = [schema for schema in tools or [] if schema["function"]["name"] == "delegate"]
+            if selected and (initial or (
+                not self._reminded_synthesis and self._follow_up_batch and self._follow_up_batch()
+            )):
+                tools = selected
+                self._reminded_synthesis = not initial
+                instruction = (
+                    "Include the most relevant analyst who can retrieve the requested fields in the SAME call. "
+                    "Skip optional steps that would repeat those sources or have no relevant data."
+                    if initial else "Use the existing notes. Disclose gaps in any partial inputs."
+                )
+                messages = [*messages, {"role": "user", "content": (
+                    f"<system>Delegate required step {self._priority_synthesis} now. {instruction} "
+                    "The scheduler waits for its inputs. Omit blind.</system>"
+                )}]
+        elif turn and self._opening_group and not exhausted and not report_only and not self._account.spent(self._owner)[1]:
+            # A large first retrieval can consume the lead allowance before either
+            # side starts. Narrow the first offer only; never add a denied tool.
+            selected = [schema for schema in tools or [] if schema["function"]["name"] == "delegate"]
+            if selected:
+                tools = deepcopy(selected)
+                tools[0]["function"]["parameters"]["properties"]["steps"]["items"]["enum"] = list(self._opening_group)
+                messages = [*messages, {"role": "user", "content": (
+                    "<system>Open the independent debate now. Use one delegate call with blind=true "
+                    f"and all of these steps: {', '.join(self._opening_group)}. Each side collects its own "
+                    "evidence. After the opening, use the returned sources to check only missing facts.</system>"
+                )}]
+        elif turn and self._opening_group and not exhausted and not report_only and self._follow_up_batch:
+            # Give the reviewers their turn before the lead broadens the search.
+            # Reading the opening sources remains available for selecting what to share.
+            batch = self._follow_up_batch()
+            if batch == self._opening_group and any(t["function"]["name"] == "delegate" for t in tools or []):
+                tools = [t for t in tools if t["function"]["name"] == "delegate"]
+                messages = [*messages, {"role": "user", "content": (
+                    "<system>The independent opening is incomplete. Use retry_opening now in a single "
+                    f"delegate call: steps={', '.join(batch)}, blind=true, shared_evidence=[]. "
+                    "Do not pass observations from the previous opening.</system>"
+                )}]
+            elif batch and any(t["function"]["name"] == "delegate" for t in tools or []):
+                tools = [t for t in tools if t["function"]["name"] in {"delegate", "read_evidence"}]
+                messages = [*messages, {"role": "user", "content": (
+                    "<system>Both sides have finished. Delegate the remaining required steps together now: "
+                    f"{', '.join(batch)}. Omit blind. Share the relevant original evidence IDs. "
+                    "The scheduler waits for each prerequisite. Check remaining gaps after review.</system>"
+                )}]
         if turn and exhausted and not report_only and self._required_steps is not None:
             ready = self._required_steps()
             if ready and ready not in self._coordination_attempts:
@@ -608,7 +717,41 @@ class DeskModel:
                         "to non-blind steps by the runtime.</system>"
                     )}]
         final = turn and (exhausted or report_only or close_step) and not coordinate
-        if not final and not coordinate and turn and (
+        ready = turn and not coordinate and not final and self._ready_to_write and self._ready_to_write()
+        if ready and self._decision_focus:
+            # Restore the question after long evidence pages, before sizing
+            # the call. Never promote user-supplied text to a system message.
+            messages = [*messages, {"role": "user", "content": (
+                "Return to the original research focus after review:\n" + self._decision_focus +
+                "\nKeep all required sections. Give each a distinct finding that changes the decision. "
+                "For each decisive fact give source, observation date, unit and original field. "
+                "Use the specified measures throughout. Express alternatives qualitatively. "
+                "Explain which objection prevailed, when to review and what action follows reversal. "
+                "Leave out unrelated metrics, other assets, tool attempts and access diagnostics. "
+                "Preserve material gaps about the requested evidence."
+            )}]
+        note = self._comparison_note() if ready and self._comparison_note else ""
+        if note:
+            messages = [*messages, self._comparison_message(note)]
+        # If the input alone is likely to use up the lead allowance, the
+        # next tool call would be refused by tools_blocked after settlement.
+        # Write on the ordinary research turn while it still fits. Admission
+        # and the protected fallback below remain unchanged.
+        # With verified prices and all seats finished, another tool call
+        # also commits the lead to reading the context again to write.
+        close_now = False
+        if ready and tools and self._budget.tokens is not None:
+            projected = self._estimate(messages, tools)[1]
+            if note and self._mandatory_batch:
+                projected = 2 * projected + output
+            close_now = self._account.spent(self._owner)[0] + projected >= self._budget.tokens
+        if close_now:
+            tools = None
+            messages = [*messages, {"role": "user", "content": (
+                "<system>Required reviews are in. No further tool use fits the estimated research budget. "
+                "Write the complete final report now from the available evidence and identify any gaps.</system>"
+            )}]
+        elif not final and not coordinate and turn and (
             warning or (self._owner == "lead" and self._account.spent()[0] * 5 >= self._account.research_tokens * 4)
         ):
             messages = [*messages, {
@@ -738,6 +881,25 @@ class DeskModel:
             estimate = max(size, prior_input + size - prior_size)
         return size, ceil(estimate * (1 + self._input_reservation_margin))
 
+    @staticmethod
+    def _comparison_message(note):
+        return {"role": "user", "content": (
+            "Dated fields and independently computed rows follow. These are original observations and "
+            "computed changes. If they cover the question, write now without reading them again. "
+            "Copy the supplied register rows exactly, including signs, precision and prior-price IDs. "
+            "Never subtract rounded returns. Each comparison needs its own ordered operands. "
+            "Name each spread as A minus B. For equal notionals that is long A, short B. "
+            "Reversing the trade reverses the sign. Never cite that row as the reverse trade's return. "
+            "Use the requested citation syntax. Otherwise repeat measures only as "
+            "[signed value with unit](#metric_id). Show formulas with named operands.\n"
+            + note +
+            "\nDecide first. Resolve the strongest objection. Distinguish absolute gains from relative "
+            "leadership. Shared legs make spreads dependent. One window cannot show persistence. "
+            "Test the proposed reversal against the ranking. Next session each asset starts from its "
+            "own latest close. Specify which must outperform which and the action if it does. "
+            "Keep review and reversal distinct. Preserve required headings and lengths."
+        )}
+
     def _closing_messages(self, messages, *, report: bool) -> list[dict]:
         instructions = self._final_instructions or "Write your final answer using the evidence already available."
         if report and self._report_protocol:
@@ -780,6 +942,11 @@ class DeskModel:
             if self._estimate(closing, None)[1] <= input_target:
                 break
             closing[index] = {**message, "content": omitted}
+        if self._comparison_note and (note := self._comparison_note()):
+            # Never displace original evidence to make room for a summary.
+            enriched = [*closing[:-1], self._comparison_message(note), closing[-1]]
+            if self._estimate(enriched, None)[1] <= input_target:
+                return enriched
         return closing
 
     def stream_chat(
