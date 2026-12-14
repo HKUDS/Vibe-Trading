@@ -1,7 +1,7 @@
 """Local automation queue. Domain files remain authoritative for business progress."""
 
 import asyncio
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from datetime import UTC, datetime, time, timedelta
 import json
 import logging
@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from src.config.accessor import get_env_config
 from src.config.paths import get_runtime_root
+from src.scheduling._queue_db import open_queue
 from src.scheduling.kernel import SchedulerKernel
 
 log = logging.getLogger(__name__)
@@ -48,16 +49,8 @@ def _paper_allowed():
 def _db():
     folder = get_runtime_root() / "scheduled_research"
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / "automation.db"
-    if not path.exists():
-        path.touch(mode=0o600, exist_ok=True)
-    with closing(sqlite3.connect(path, timeout=5)) as db:
-        db.row_factory = sqlite3.Row
-        if not db.execute("PRAGMA user_version").fetchone()[0]:
-            db.execute("PRAGMA journal_mode=WAL")
-            db.executescript(_SCHEMA + "PRAGMA user_version=1;")
-        with db:
-            yield db
+    with open_queue(folder / "automation.db", _SCHEMA, 1) as db:
+        yield db
 
 
 def _paper_rows(now):
@@ -231,7 +224,8 @@ def change_research(store, key, action):
         job.consecutive_failures = 0
         job.last_error = job.failure_kind = None
         job.next_run_at = now if action == "retry" else next_due(job.schedule, now, job.timezone)
-    store.upsert(job)
+    if not store.update_current(job):
+        raise ValueError("inactive_or_busy")
     return job
 
 

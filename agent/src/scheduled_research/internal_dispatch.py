@@ -145,7 +145,8 @@ class InternalRunSupervisor:
         job.status = JobStatus.RUNNING
         # Lifecycle writes bypass validation: this record is already persisted,
         # and a write that cannot land would strand the job mid-flight.
-        self._store.upsert(job, validate=False)
+        if not self._store.update_current(job, validate=False):
+            return
         task = asyncio.create_task(
             self._run_to_terminal(job, runnable),
             name=f"scheduled-research-internal-{job.id}",

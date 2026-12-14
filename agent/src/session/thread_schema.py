@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Mapping, Optional
 
+from src.session.models import WAKE_PREFIX
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_text, redact_tool_result
 
 ASSISTANT_PHASES = frozenset({"commentary", "final"})
@@ -250,12 +251,15 @@ class ThreadItem:
         Returns:
             Common record fields followed by a deep copy of the payload fields.
         """
+        payload = copy.deepcopy(self.data)
+        if self.type == "turn_start" and self.turn_id.startswith(WAKE_PREFIX):
+            payload.pop("origin", None)
         return {
             "seq": self.seq,
             "ts": self.ts,
             "turn_id": self.turn_id,
             "type": self.type,
-            **copy.deepcopy(self.data),
+            **payload,
         }
 
     @classmethod
@@ -284,6 +288,8 @@ class ThreadItem:
         if not isinstance(item_type, str):
             raise ThreadItemError("type must be a string")
         payload = {k: v for k, v in record.items() if k not in _COMMON_FIELDS}
+        if item_type == "turn_start" and turn_id.startswith(WAKE_PREFIX):
+            payload.setdefault("origin", "background")
         return cls(
             seq=seq,
             ts=float(ts),

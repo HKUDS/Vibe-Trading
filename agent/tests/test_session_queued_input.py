@@ -775,3 +775,27 @@ def test_desk_session_receives_terminal_event_when_background_delivery_fails(mon
     monkeypatch.setattr(lead, "_notify_session", lambda sid, item: deliveries.append(("session", sid, item)))
     lead._LeadRun._notify(run, event)
     assert deliveries == [("background", "owner", {"run_id": "demo", "run_status": "completed"}), ("session", "owner", event)]
+
+
+def test_wake_and_duplex_storage_keep_legacy_field_sets(tmp_path):
+    from src.session.models import Attempt
+    from src.session.store import SessionStore
+
+    store = SessionStore(tmp_path)
+    normal = Attempt(session_id="session", prompt="research", duplex=True)
+    wake = Attempt.wake(normal.session_id, normal.attempt_id, "report")
+    log = store.thread_log(normal.session_id)
+    for attempt in (normal, wake):
+        store.create_attempt(attempt)
+        attempt.mark_completed()
+        store.update_attempt(attempt)
+        record = json.loads(store._attempt_file(attempt.session_id, attempt.attempt_id).read_text())
+        assert "background_wake" not in record and "duplex" not in record
+        assert store.get_attempt(attempt.session_id, attempt.attempt_id).background_wake == attempt.background_wake
+    log.append("turn_start", wake.attempt_id, prompt="", origin="background")
+    assert "origin" not in json.loads(log.path.read_text())
+    assert log.read(strict=True)[0].get("origin") == "background"
+    # Keep reading the explicit markers an earlier branch build wrote.
+    assert Attempt.from_dict({"attempt_id": "earlier", "background_wake": True}).background_wake
+    log.append("turn_start", "earlier", prompt="", origin="background")
+    assert log.read(strict=True)[-1].get("origin") == "background"

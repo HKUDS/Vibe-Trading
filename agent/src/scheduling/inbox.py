@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import json
 from functools import lru_cache
-import sqlite3
 import time
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from datetime import date, timedelta
 from typing import Literal
 from uuid import uuid4
@@ -14,6 +13,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.config.paths import get_runtime_root
+from src.scheduling._queue_db import open_queue
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS research_inputs(
@@ -27,7 +27,7 @@ CREATE INDEX IF NOT EXISTS queue ON tickets(state,created);
 CREATE INDEX IF NOT EXISTS linked ON tickets(session,attempt,kind) WHERE session IS NOT NULL;
 CREATE INDEX IF NOT EXISTS timeline ON tickets(updated DESC,id);
 CREATE INDEX IF NOT EXISTS event_lookup ON tickets(event);
-CREATE INDEX IF NOT EXISTS outbox ON tickets(emitted) WHERE state="completed" AND emitted=0 AND event IS NULL;
+CREATE INDEX IF NOT EXISTS outbox ON tickets(emitted) WHERE state='completed' AND emitted=0 AND event IS NULL;
 CREATE INDEX IF NOT EXISTS budgets ON tickets(rule,created);
 CREATE TABLE IF NOT EXISTS policies(id TEXT PRIMARY KEY, spec TEXT UNIQUE, enabled INTEGER);
 CREATE INDEX IF NOT EXISTS subscriptions ON policies(json_extract(spec,'$.source'),json_extract(spec,'$.topic'),json_extract(spec,'$.symbol')) WHERE enabled=1;
@@ -105,18 +105,10 @@ def _folder():
 
 @contextmanager
 def _db(write=False):
-    path = _folder() / "inbox.db"
-    if not path.exists():
-        path.touch(mode=0o600, exist_ok=True)
-    with closing(sqlite3.connect(path, timeout=5)) as db:
-        db.row_factory = sqlite3.Row
-        if db.execute("pragma user_version").fetchone()[0] < 2:
-            db.execute("pragma journal_mode=WAL")
-            db.executescript(_SCHEMA + "PRAGMA user_version=2;")
-        with db:
-            if write:
-                db.execute("BEGIN IMMEDIATE")
-            yield db
+    with open_queue(_folder() / "inbox.db", _SCHEMA, 2) as db:
+        if write:
+            db.execute("BEGIN IMMEDIATE")
+        yield db
 
 
 def _insert(db, spec, state="queued", reason="manual", *, event=None, rule=None, session=None, attempt=None):

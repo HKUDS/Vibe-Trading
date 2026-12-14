@@ -367,8 +367,7 @@ class ScheduledResearchExecutor:
             }:
                 continue
             job.status = JobStatus.EXPIRED
-            self._store.upsert(job, validate=False)
-            changed += 1
+            changed += int(self._store.update_current(job, validate=False))
         return changed
 
     def recover_stale_running(self) -> int:
@@ -390,7 +389,8 @@ class ScheduledResearchExecutor:
                 job.paused = True
                 job.execution_result = "interrupted"
             job.status = JobStatus.PENDING
-            self._store.upsert(job, validate=False)
+            if not self._store.update_current(job, validate=False):
+                continue
             recovered += 1
             logger.warning("recovering stale scheduled research job %s from running to pending", job.id)
 
@@ -434,7 +434,7 @@ class ScheduledResearchExecutor:
                     pass
                 else:
                     job.execution_result = "skipped"
-                    self._store.upsert(job, validate=False)
+                    self._store.update_current(job, validate=False)
                     return
 
         # A persisted schedule the current grammar rejects (an older release
@@ -464,7 +464,8 @@ class ScheduledResearchExecutor:
         job.status = JobStatus.RUNNING
         # Lifecycle writes bypass validation: this record is already persisted,
         # and a write that cannot land would strand the job mid-flight.
-        self._store.upsert(job, validate=False)
+        if not self._store.update_current(job, validate=False):
+            return
 
         dispatch_error: Exception | None = None
         try:
@@ -644,6 +645,9 @@ class ScheduledResearchExecutor:
             if job is None or not job.delivery.session_id:
                 continue
             now = self._now_fn()
+            if self._store.sqlite and job.status == JobStatus.RUNNING:
+                continue  # The previous session must not overwrite a fresh claim.
+            result = None
             if job.execution_result == "queued" and self._store.sqlite:
                 try:
                     result = self._briefing_reader(job.delivery.session_id)
@@ -658,21 +662,28 @@ class ScheduledResearchExecutor:
                                 job.run_history[0]["tokens"] = self._usage_reader(job.delivery.session_id)
                             except Exception:
                                 logger.debug("Scheduled research usage unavailable", exc_info=True)
-                    self._store.upsert(job, validate=False)
+                    if not self._store.update_current(job, validate=False):
+                        continue
                 elif job.last_run_at and now - job.last_run_at > get_env_config().agent_tuning.vibe_trading_research_timeout_ms:
                     # Unknown execution outcome must not trigger another paid run.
                     job.execution_result = "interrupted"
                     if job.run_history:
                         job.run_history[0]["result"] = "interrupted"
                     job.paused = True
-                    self._store.upsert(job, validate=False)
+                    if job.delivery.status == DeliveryStatus.PENDING:
+                        job.delivery.status = DeliveryStatus.FAILED
+                        job.delivery.error = "Scheduled run timed out without a confirmed briefing."
+                    if not self._store.update_current(job, validate=False):
+                        continue
+                else:
+                    continue  # Still running. Do not read the same thread twice in one sweep.
             if job.paused:
                 continue
             if job.delivery.status is DeliveryStatus.NONE:
                 # No briefing is owed to a channel, but this sweep is the only
                 # terminal-observer a channel-less monitor has: read the run's
                 # end state here and persist its verdict once it lands.
-                changed += self._record_verdict_if_terminal(job, now)
+                changed += self._record_verdict_if_terminal(job, now, result)
                 continue
             if not job.delivery_channel:
                 continue
@@ -681,7 +692,7 @@ class ScheduledResearchExecutor:
             if self._channel_sender is None:
                 continue
             try:
-                outcome = self._briefing_reader(job.delivery.session_id)
+                outcome = result or self._briefing_reader(job.delivery.session_id)
             except Exception as exc:
                 logger.error("briefing read failed for job %s", job.id, exc_info=True)
                 self._mark_delivery_failed(job, exc, retryable=True)
@@ -712,7 +723,8 @@ class ScheduledResearchExecutor:
                 continue
             current.delivery.status = DeliveryStatus.SENDING
             current.delivery.updated_at = now
-            self._store.upsert(current, validate=False)
+            if not self._store.update_current(current, validate=False):
+                continue
 
             receipt = None
             send_error: Exception | None = None
@@ -779,8 +791,7 @@ class ScheduledResearchExecutor:
                 or current.last_verdict.session_id != current.delivery.session_id
             ):
                 self._record_verdict_on(current, current.delivery.session_id, text, now)
-            self._store.upsert(current, validate=False)
-            changed += 1
+            changed += int(self._store.update_current(current, validate=False))
         return changed
 
     def _record_verdict_on(
@@ -808,7 +819,9 @@ class ScheduledResearchExecutor:
 
             job.project_note_id = save_briefing(job, session_id, text, now_ms) or job.project_note_id
 
-    def _record_verdict_if_terminal(self, job: ScheduledResearchJob, now_ms: int) -> int:
+    def _record_verdict_if_terminal(
+        self, job: ScheduledResearchJob, now_ms: int, result: tuple[str, str] | None = None
+    ) -> int:
         """Persist the run's verdict once its session reaches a terminal state.
 
         Channel-less jobs have no outbox, so this sweep is the only place their
@@ -825,7 +838,7 @@ class ScheduledResearchExecutor:
         if job.last_verdict is not None and job.last_verdict.session_id == session_id:
             return 0  # this firing is already recorded
         try:
-            outcome = self._briefing_reader(session_id) if self._briefing_reader else None
+            outcome = result or (self._briefing_reader(session_id) if self._briefing_reader else None)
         except Exception:
             logger.error("verdict read failed for job %s", job.id, exc_info=True)
             return 0
@@ -835,8 +848,7 @@ class ScheduledResearchExecutor:
         if status != "completed":
             return 0
         self._record_verdict_on(job, session_id, text, now_ms)
-        self._store.upsert(job, validate=False)
-        return 1
+        return int(self._store.update_current(job, validate=False))
 
     def _mark_delivery_failed(
         self, job: ScheduledResearchJob, exc: Exception, *, retryable: bool
@@ -857,10 +869,10 @@ class ScheduledResearchExecutor:
             job.delivery.attempts += 1
             if job.delivery.attempts < self._max_consecutive_failures:
                 job.delivery.status = DeliveryStatus.PENDING
-                self._store.upsert(job, validate=False)
+                self._store.update_current(job, validate=False)
                 return
         job.delivery.status = DeliveryStatus.FAILED
-        self._store.upsert(job, validate=False)
+        self._store.update_current(job, validate=False)
 
     def _retry_delay_ms(self, consecutive_failures: int) -> int:
         """Return bounded exponential backoff for a dispatch failure count."""
@@ -892,4 +904,4 @@ class ScheduledResearchExecutor:
         if not self._same_record(current, job):
             logger.info("scheduled research job %s replaced during dispatch; skipping completion write", job.id)
             return
-        self._store.upsert(job, validate=False)
+        self._store.update_current(job, validate=False)

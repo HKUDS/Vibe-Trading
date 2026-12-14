@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from src.config.paths import get_runtime_root
-from src.scheduled_research.models import ScheduledResearchJob, validate_schedule, validate_timezone_shape
+from src.scheduled_research.models import DeliveryStatus, ScheduledResearchJob, validate_schedule, validate_timezone_shape
 
 logger = logging.getLogger(__name__)
 
@@ -111,10 +111,53 @@ class ScheduledResearchJobStore:
                     for job in legacy.values():
                         if job.executor_kind == "prompt":
                             job.paused = True
+                            # Resuming a schedule authorizes future runs only.
+                            # A pre-upgrade send may already have reached its target.
+                            if job.delivery.status in (DeliveryStatus.SENDING, DeliveryStatus.PENDING):
+                                job.delivery.status = DeliveryStatus.FAILED
+                                job.delivery.error = (
+                                    "Delivery unconfirmed during upgrade. Check the previous session "
+                                    "and destination before sending the briefing manually."
+                                )
                         self._put(db, job)
                     db.execute("PRAGMA user_version=1")
                 db.commit()
             yield db
+
+    @staticmethod
+    def _decode(raw: str) -> ScheduledResearchJob:
+        job = ScheduledResearchJob.from_dict(json.loads(raw))
+        # Transient compare-and-swap token. Never include it in the job schema
+        # or compare reserialized JSON from a different application version.
+        job._stored_row = raw
+        return job
+
+    def update_current(self, job: ScheduledResearchJob, *, validate: bool = True) -> bool:
+        """Update a loaded job only if another writer has not changed it.
+
+        Args:
+            job: Mutable snapshot returned by get or load.
+            validate: Validate authored schedules. Lifecycle writes skip this.
+
+        Returns:
+            False if the SQLite row was edited, replaced or deleted since the read.
+            Explicit JSON files retain the original single-writer behavior.
+        """
+        if not self.sqlite:
+            self.upsert(job, validate=validate)
+            return True
+        if validate:
+            validate_schedule(job.schedule)
+            validate_timezone_shape(job.timezone)
+        raw = json.dumps(job.to_dict(), ensure_ascii=False)
+        with self._connection() as db:
+            changed = db.execute(
+                "UPDATE jobs SET row=? WHERE id=? AND row=?",
+                (raw, job.id, getattr(job, "_stored_row", None)),
+            ).rowcount
+        if changed:
+            job._stored_row = raw
+        return bool(changed)
 
     @staticmethod
     def _put(db, job):
@@ -138,7 +181,7 @@ class ScheduledResearchJobStore:
         """
         if self.sqlite:
             with self._connection() as db:
-                return {key: ScheduledResearchJob.from_dict(json.loads(raw))
+                return {key: self._decode(raw)
                         for key, raw in db.execute("SELECT id,row FROM jobs")}
         try:
             return self._read_json()
@@ -236,7 +279,7 @@ class ScheduledResearchJobStore:
         if self.sqlite:
             with self._connection() as db:
                 row = db.execute("SELECT row FROM jobs WHERE id=?", (job_id,)).fetchone()
-                return ScheduledResearchJob.from_dict(json.loads(row[0])) if row else None
+                return self._decode(row[0]) if row else None
         return self.load().get(job_id)
 
     def list_jobs(

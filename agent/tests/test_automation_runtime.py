@@ -260,3 +260,120 @@ def test_import_retires_global_sweeps_before_crash_recovery(home):
             job = store.get(key)
             assert job.status is JobStatus.CANCELLED and job.last_run_at == 42
         assert legacy.path.read_bytes() == original
+
+
+@pytest.mark.parametrize("status", ["pending", "sending", "sent", "accepted", "failed"])
+def test_resume_imported_schedule_never_sends_a_previous_briefing(home, status):
+    from src.scheduled_research.models import DeliveryRecord, DeliveryStatus
+
+    old = ScheduledResearchJobStore(home / "scheduled_research/scheduled_research_jobs.json")
+    old.upsert(ScheduledResearchJob(
+        id="old", prompt="review", schedule="60000", next_run_at=1,
+        delivery_channel="email", delivery_target="test@example.invalid",
+        delivery=DeliveryRecord(status=DeliveryStatus(status), session_id="previous", key="prior", attempts=1),
+    ))
+    original = old.path.read_bytes()
+    store = ScheduledResearchJobStore()
+    job = runtime.change_research(store, "old", "resume")
+    assert job.delivery.status.value == ("failed" if status in ("pending", "sending") else status)
+    assert (job.delivery.session_id, job.delivery.key, job.delivery.attempts) == ("previous", "prior", 1)
+    sent = []
+
+    async def send(*args):
+        sent.append(args)
+
+    async def dispatch(_):
+        return "next"
+
+    executor = ScheduledResearchExecutor(
+        store, dispatch, briefing_reader=lambda sid: ("completed", sid), channel_sender=send,
+    )
+    asyncio.run(executor.sweep_deliveries())
+    assert not sent and old.path.read_bytes() == original
+    asyncio.run(executor.tick(job.next_run_at))
+    assert [args[2] for args in sent] == ["next"]
+
+
+@pytest.mark.parametrize("action", ["pause", "delete"])
+def test_sweep_does_not_undo_another_clients_action(home, action):
+    worker, client = ScheduledResearchJobStore(), ScheduledResearchJobStore()
+    worker.upsert(ScheduledResearchJob(id="job", prompt="review", schedule="60000", next_run_at=1))
+
+    async def dispatch(_):
+        return "session"
+
+    def read(_):
+        if action == "pause":
+            runtime.change_research(client, "job", action)
+        else:
+            client.delete("job")
+        return "completed", "briefing"
+
+    asyncio.run(ScheduledResearchExecutor(worker, dispatch).tick(1))
+    executor = ScheduledResearchExecutor(worker, dispatch, briefing_reader=read)
+    asyncio.run(executor.sweep_deliveries())
+    current = worker.get("job")
+    assert current is None if action == "delete" else current.paused
+
+
+def test_first_open_and_schema_failure_are_atomic(home):
+    import sqlite3
+    from threading import Barrier
+
+    from src.scheduling import inbox
+    from src.scheduling._queue_db import open_queue
+
+    path = home / "test.db"
+    with pytest.raises(sqlite3.OperationalError):
+        with open_queue(path, "CREATE TABLE first(id); INVALID STATEMENT;", 1):
+            pytest.fail("partial schema accepted")
+    with open_queue(path, "CREATE TABLE first(id);", 1) as db:
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 1
+
+    barrier = Barrier(6, timeout=10)
+
+    def cold_open(_):
+        for module, table in ((runtime, "tasks"), (inbox, "tickets")):
+            barrier.wait()
+            with module._db() as db:
+                assert db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(cold_open, range(6)))
+
+
+def test_unconfirmed_run_releases_old_outbox_on_explicit_resume(home):
+    from src.config.accessor import get_env_config
+    from src.scheduled_research.models import DeliveryStatus
+
+    store = ScheduledResearchJobStore()
+    store.upsert(ScheduledResearchJob(
+        id="job", prompt="review", schedule="60000", next_run_at=1,
+        delivery_channel="email", delivery_target="test@example.invalid",
+    ))
+    runs, reads, sent = [], [], []
+    now = 1
+
+    async def dispatch(_):
+        runs.append(str(len(runs)))
+        return runs[-1]
+
+    def read(sid):
+        reads.append(sid)
+        return ("completed", sid) if sid == "1" else None
+
+    async def send(*args):
+        sent.append(args[2])
+
+    executor = ScheduledResearchExecutor(
+        store, dispatch, briefing_reader=read, channel_sender=send, now_fn=lambda: now,
+    )
+    asyncio.run(executor.tick(now))
+    assert reads == ["0"]
+    now += get_env_config().agent_tuning.vibe_trading_research_timeout_ms + 1
+    asyncio.run(executor.tick(now))
+    assert store.get("job").paused and store.get("job").delivery.status == DeliveryStatus.FAILED
+    assert not sent
+    now = runtime.change_research(store, "job", "resume").next_run_at
+    asyncio.run(executor.tick(now))
+    assert sent == ["1"] and reads == ["0", "0", "1"]

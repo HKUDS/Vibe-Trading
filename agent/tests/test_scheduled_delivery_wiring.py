@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 import api_server
 from src.api import scheduled_routes
-from src.scheduled_research.models import DeliveryStatus, ScheduledResearchJob
+from src.scheduled_research.models import DeliveryStatus
 from src.scheduled_research.store import ScheduledResearchJobStore
 
 
@@ -144,3 +144,19 @@ def test_a_job_without_delivery_is_unchanged_on_the_wire(
     assert body["delivery_channel"] is None
     assert body["delivery_status"] == "none"
     assert store.get(body["id"]).delivery_channel is None
+
+
+@pytest.mark.parametrize("status", ["completed", "failed"])
+def test_delayed_delivery_is_bound_to_original_turn(tmp_path, monkeypatch, status):
+    from src.session.store import SessionStore
+
+    sessions = SessionStore(tmp_path / "sessions")
+    log = sessions.thread_log("scheduled")
+    monkeypatch.setattr(api_server, "_get_session_service", lambda: SimpleNamespace(store=sessions))
+    log.append("turn_start", "first", prompt="morning report")
+    assert scheduled_routes._read_scheduled_briefing("scheduled") is None
+    log.append("turn_end", "first", status=status, summary="scheduled result")
+    for i in range(55):
+        log.append("turn_start", str(i), prompt="follow up", **({"origin": "background"} if i == 54 else {}))
+        log.append("turn_end", str(i), status="completed", summary="private result")
+    assert scheduled_routes._read_scheduled_briefing("scheduled") == (status, "scheduled result")
