@@ -678,8 +678,12 @@ def _locked_directory(lock: Path):
         else:
             import fcntl
 
-            flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
-            fd = os.open(lock.name, flags, 0o600, dir_fd=directory)
+            # Concurrent nonexclusive O_CREAT | O_NOFOLLOW can return ENOENT on macOS.
+            flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK
+            try:
+                fd = os.open(lock.name, flags | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+            except FileExistsError:
+                fd = os.open(lock.name, flags, dir_fd=directory)
             try:
                 if not stat.S_ISREG(os.fstat(fd).st_mode):
                     raise UnsafeDeskPath("Desk definition lock must be a regular file")

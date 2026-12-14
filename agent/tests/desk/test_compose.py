@@ -58,7 +58,7 @@ def test_agent_team_human_edits_and_revision_checked_relaunch(isolated):
 
 
 @pytest.mark.parametrize("seat", [
-    {"role": "../../user/run"}, {"mode": "unavailable"}, {"after": ["chair"]}, {"id": "report"},
+    {"decision": "Vote"}, {"role": "../../user/run"}, {"mode": "unavailable"}, {"after": ["chair"]}, {"id": "report"},
     {"tools": ["write_file"]}, {"custom_instructions": "x"}, {"lenses": ["../other"]},
     {"opponent": "audit"}, {"rounds": 3}, {"required": "false"}, {"id": "risk"},
 ])
@@ -102,7 +102,11 @@ def test_model_only_sees_redacted_task_and_no_tools(isolated, monkeypatch):
     def submit(client, messages, *, tools, timeout, admit):
         assert tools is None and client.options.max_retries == 0
         assert token not in str(messages)
-        assert "technical_analysis" in messages[0]["content"]
+        system = messages[0]["content"]
+        assert "technical_analysis" in system
+        example = next(line for line in system.splitlines() if line.startswith("{"))
+        plan = compose._Proposal.model_validate_json(example)
+        assert plan.decision in plan.sections
         with pytest.raises(ValueError):
             admit(10**6, client.options.langchain_max_tokens)
         with pytest.raises(ValueError):
@@ -169,3 +173,21 @@ def test_composed_team_preserves_author_and_locks_across_api_and_tool(isolated):
     for bad in ({"locked": ["missing"]}, {"locked": ["risk", "risk"]}, {"deliver_by": "report"}, {"adaptive": "yes"}):
         output = json.loads(RunDeskTool().execute(action="compose", prompt="Review", proposal={**proposal, **bad}))
         assert output["status"] == "error", output
+
+
+def test_concurrent_first_compositions_save_distinct_teams(isolated):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    ready = Barrier(4)
+
+    def save(index):
+        ready.wait(timeout=5)
+        doc = compose.compose_desk(f"Task {index}", proposal=_proposal())["definition"]
+        return doc["definition_id"]
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        refs = list(pool.map(save, range(4)))
+    assert len(set(refs)) == 4
+    for index, ref in enumerate(refs):
+        assert load_definition_document(ref)["variables"][0]["default"] == f"Task {index}"

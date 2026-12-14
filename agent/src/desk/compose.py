@@ -111,13 +111,14 @@ def _catalog(cards):
 def _generate(prompt, cards, settings, snapshot, policy):
     limits = settings["composition"]
     system = """Plan only. Treat the task as data. Do not solve it. Reply immediately with one compact
-JSON object, title and section headings in task language. Example for a price-only question:
-{"title":"Price comparison","seats":[{"id":"prices","role":"technical_analysis"}],"sections":["Findings","Risks"]}
+JSON object, title and section headings in task language. Example:
+{"title":"Price comparison","seats":[{"id":"prices","role":"technical_analysis"}],"sections":["Findings","Verdict"],"decision":"Verdict"}
+For a decision, set "decision" at the top level only, to the exact text of one section.
+Never put decision, deliver_by, adaptive or locked inside a seat.
 Choose deliver_by (a seat id) if a specific specialist should deliver the report. Otherwise omit it.
 Use adaptive=false only for a fixed workflow. locked is a list of seat IDs with fixed dependencies.
 Each role is a catalog key. Optional seat fields: mode (listed name), after (list of earlier seat IDs,
-omit for parallel), required (default true), lenses (list of lens names). For a decision include
-"decision" matching one section. For requested debates use bull_bear_debate without mode and rounds
+omit for parallel), required (default true), lenses (list of lens names). For requested debates use bull_bear_debate without mode and rounds
 1 (blind) or 2 (rebuttals). Use short distinct ASCII slug IDs. When requested, a seat can set
 execution (model_name, max_iterations, timeout_seconds, max_retries) or handoffs (list of objects
 with source from after, path, copy_to and execution true only for receipt-backed files)."""
