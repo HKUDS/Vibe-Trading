@@ -36,6 +36,7 @@ from src.tools.load_skill_tool import LoadSkillTool
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_text
 from src.tools.spawn_agent_tool import child_exclusion
 
+from . import arithmetic
 from .close_evidence import comparison_note, comparison_window, render_requested_rates
 from .contracts import DEFAULT_BUDGET_PROFILE, Allocation, EvidenceRecord, RoleCard, RoleMode
 from .definitions import _effective, _find_mode, load_role_card
@@ -65,7 +66,7 @@ _USAGE = "lead-usage.json"
 _REPORT = "lead-report.md"
 _WORKSPACES = "nodes"
 _EVIDENCE_GUIDE = (
-    "Cite independent tool results using their [E<n>] labels in the same sentence or table row. "
+    arithmetic.REVIEW + "Cite independent tool results using their [E<n>] labels in the same sentence or table row. "
     "Place {E<n>:field.path} immediately after a number to bind it to that field. "
     "If the user specifies a closed set of measurements, respect it in every section, including "
     "risk and decision sections. Express other quantities qualitatively. Use decision-relevant figures. "
@@ -1005,6 +1006,18 @@ class _LeadRun:
                             "When follow_up_for is set, answer its focused question without repeating the invitation. "
                             "These are internal team calls, separate from external data lookups.\n"
                         ) + instructions
+                    if seat and not self.steps[seat].requested_by:
+                        roster = {k: s.role_id for k, s in self.steps.items() if not s.blind_group}
+                        instructions += (
+                            f"\nCurrent seats: {json.dumps(roster)}. "
+                            "Before your note: when two supplied estimates or peer methods imply opposite "
+                            "decisions under the same limit, obtain an independent calculation even if you think "
+                            "you can resolve it yourself. If no independent check is already scheduled, call "
+                            "collaborate(action=invite, role=independent_review, question=...) NOW. Supply "
+                            "original inputs without your conclusion. For a material gap outside your expertise, "
+                            "consult the relevant peer or invite the missing specialty. Skip for routine math, "
+                            "missing external data alone or a clear precedence rule. Avoid duplicate reviews."
+                        )
                     instructions += (
                         "\nUse collaborate(action=inspect) to see the live team and dependencies. If a finding "
                         "requires expertise, consult another seat or invite a catalog specialist with a focused "
@@ -1390,6 +1403,7 @@ class _LeadRun:
                 )
             system = (
                 f"You are {card.name_en}. Write a concise self-contained answer in {self.playbook.language}. "
+                f"{arithmetic.NOTE if step.tool_allowlist is None else ''}"
                 f"{_SCOPE_GUIDE}"
                 "Deliver a compact research note, normally one paragraph unless more detail is required. "
                 "Use shared_daily_closes directly. It contains verified fields, not permission to read "

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import replace
+from hashlib import sha256
 from pathlib import Path
 from time import monotonic
 from uuid import uuid4
@@ -95,9 +97,15 @@ def _without_prices(cards):
 
 _SELECTION = """Choose the smallest team that covers the user's independent research questions.
 Reuse observations across roles. Split work when it needs distinct expertise, independent judgment,
-or a different data source. Choose parallel work, sequential reviews, challenges or a decision owner
+or a different data source. For disputed quantitative decisions let reviewers derive answers in
+parallel from primary inputs before synthesis, unless a review requires an earlier result. Choose roles
 to fit the mandate. Respect the user's chosen roles, sequence and final author. A single analyst
-can cover a simple comparison. Avoid duplicating retrieval. Check no_price_access before assigning prices."""
+can cover a simple comparison. Every seat costs a research turn, including the author. The author also
+gets a separate synthesis turn with ALL findings. Let an existing specialist deliver, without adding
+a chair just to summarize. Add a chair for an actual committee mandate or a requested decision owner.
+For a self-contained calculation use one domain expert as author unless independent judgment is needed.
+Leave mode out by default. It imports a full extra workflow. Use it only when the user requests that
+specialized workflow. Avoid duplicate retrieval. Check no_price_access before assigning prices."""
 
 
 def _catalog(cards):
@@ -116,13 +124,17 @@ JSON object, title and section headings in task language. Example:
 For a decision, set "decision" at the top level only, to the exact text of one section.
 Never put decision, deliver_by, adaptive or locked inside a seat.
 Choose deliver_by (a seat id) if a specific specialist should deliver the report. Otherwise omit it.
-Use adaptive=false only for a fixed workflow. locked is a list of seat IDs with fixed dependencies.
+Omit adaptive unless the user explicitly fixes the workflow, then set adaptive=false. locked is a list of seat IDs with fixed dependencies.
 Each role is a catalog key. Optional seat fields: mode (listed name), after (list of earlier seat IDs,
 omit for parallel), required (default true), lenses (list of lens names). For requested debates use bull_bear_debate without mode and rounds
 1 (blind) or 2 (rebuttals). Use short distinct ASCII slug IDs. When requested, a seat can set
 execution (model_name, max_iterations, timeout_seconds, max_retries) or handoffs (list of objects
 with source from after, path, copy_to and execution true only for receipt-backed files)."""
-    system += f" Maximum {limits['max_roles']} seats. Catalog (role: modes) and lenses: " + json.dumps(_catalog(cards))
+    catalog = _catalog(cards)
+    modes = catalog.pop("roles")
+    system += f" Maximum {limits['max_roles']} seats. Catalog: " + json.dumps({
+        "roles": list(modes), **catalog, "optional_full_workflows_by_role": {k: v for k, v in modes.items() if v},
+    })
     system += "\n" + _SELECTION
     maximum = limits["output_tokens"]
     timeout = min(limits["timeout_seconds"], snapshot.options.timeout_seconds)
@@ -231,6 +243,70 @@ def _document(prompt, proposal, cards, max_roles):
     }
 
 
+def _digest(value):
+    data = json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return sha256(data.encode()).hexdigest()
+
+
+# Only value substitutions in explicit percentages. Counts, dates, instruments,
+# role instructions, signs, currency and every other character stay significant.
+_RATE = re.compile(r"(?<![a-zA-Z0-9_.,])\d+(?:\.\d+)?(?=\s*[%％])")
+
+
+def _plan_key(prompt, snapshot, cards, settings):
+    return _digest([
+        _RATE.split(prompt),
+        snapshot.provider, snapshot.model, snapshot.backend, snapshot.base_url,
+        _SELECTION, settings["composition"], _catalog(cards), {k: c.revision for k, c in cards.items()},
+    ])
+
+
+def _read_index(path, directory):
+    try:
+        index = json.loads(definitions._read_bytes_at(path, directory))
+        return index if isinstance(index, dict) else {}
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
+def _reuse(prompt, key, index):
+    try:
+        with definitions._directory_handle(index.parent) as directory:
+            ref, digest = _read_index(index, directory)[key]
+        if not re.fullmatch(r"user/team-[0-9a-f]{12}", ref):
+            return None
+        doc = definitions.load_definition_document(ref)
+        if doc.get("revision") != 1 or _digest(doc) != digest:
+            return None
+        original = doc["variables"][0]["default"]
+        if _RATE.split(original) != _RATE.split(prompt):
+            return None
+        doc["variables"][0]["default"] = prompt
+        doc["definition_id"] = f"user/team-{uuid4().hex[:12]}"
+        compile_playbook(doc, {}, "en")
+        return doc, ref
+    except (OSError, LookupError, ValueError, TypeError, RecursionError):
+        return None
+
+
+def _remember(index, directory, key, saved, limit):
+    # Never transfer execution overrides, files or a goal-specific numeric heading.
+    if any("execution" in n or "handoffs" in n for n in saved["nodes"]):
+        return
+    labels = [saved["display_name"], saved["playbook"]["report_sections"]]
+    if re.search(r"\d", json.dumps(labels, ensure_ascii=False)):
+        return
+    try:
+        entries = _read_index(index, directory)
+        entries.pop(key, None)
+        entries[key] = [saved["definition_id"], _digest(saved)]
+        entries = dict(list(entries.items())[-limit:])
+        definitions._atomic_text_at(index, json.dumps(entries), directory)
+    except (OSError, ValueError, RecursionError):
+        # This optimization must not fail a successfully committed workflow.
+        pass
+
+
 def compose_desk(prompt: str, *, proposal: dict | None = None, snapshot: ProviderConfig | None = None,
                  policy: ToolPolicy | None = None) -> dict:
     """Create a new editable workflow without starting research or replacing a definition.
@@ -242,7 +318,8 @@ def compose_desk(prompt: str, *, proposal: dict | None = None, snapshot: Provide
         policy: Host policy for the tool-free planner call.
 
     Returns:
-        The saved document, editor link and authoring usage.
+        The saved document, editor link and authoring usage. A plan copied from
+        an unchanged generated workflow includes reused_from and has no model usage.
 
     Raises:
         ValueError: The task or plan cannot be compiled safely.
@@ -254,13 +331,21 @@ def compose_desk(prompt: str, *, proposal: dict | None = None, snapshot: Provide
     prompt = redact_text(prompt.strip())
     cards = _library()
     settings = yaml.safe_load(Path(__file__).with_name("desk.yaml").read_text(encoding="utf-8"))
-    usage = None
+    usage = key = reused = None
+    limit = settings["composition"]["reuse_entries"]
+    index = definitions._directory("user", roles=False) / ".plan-index.json"
     if proposal is None:
         from .entry import _validate_model_configuration
 
-        proposal, usage = _generate(prompt, cards, settings, snapshot or _validate_model_configuration(),
-                                    policy or ToolPolicy.from_config(get_env_config()))
-    document = _document(prompt, proposal, cards, settings["composition"]["max_roles"])
+        snapshot = snapshot or _validate_model_configuration()
+        if limit > 0:
+            key = _plan_key(prompt, snapshot, cards, settings)
+            reused = _reuse(prompt, key, index)
+        if not reused:
+            proposal, usage = _generate(
+                prompt, cards, settings, snapshot, policy or ToolPolicy.from_config(get_env_config()),
+            )
+    document = reused[0] if reused else _document(prompt, proposal, cards, settings["composition"]["max_roles"])
     definition = definitions.compile_definition(document)
     compile_playbook(document, {}, "en")
     path = definitions._path(definition.definition_id, roles=False)
@@ -269,7 +354,9 @@ def compose_desk(prompt: str, *, proposal: dict | None = None, snapshot: Provide
             os.stat(path if directory is None else path.name, dir_fd=directory, follow_symlinks=False)
         except FileNotFoundError:
             saved = definitions._write_document(path, document, definition, directory)
+            if key and not reused:
+                _remember(index, directory, key, saved, limit)
         else:
             raise FileExistsError("Desk ID already exists. Retry to generate a new ID.")
     return {"definition": saved, "editor_url": f"/desk/edit?id={definition.definition_id}",
-            "usage": usage, "elapsed_seconds": monotonic() - started}
+            **({"reused_from": reused[1]} if reused else {}), "usage": usage, "elapsed_seconds": monotonic() - started}

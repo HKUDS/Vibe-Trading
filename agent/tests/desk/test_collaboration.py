@@ -286,3 +286,40 @@ def test_optional_blind_peer_preserved_for_required_author(sandbox, monkeypatch)
                    adaptive=True, deliver_by="bull")
     view = _run(sandbox, book)
     assert len(view.subtasks) == 2 and all(t["blind"] for t in view.subtasks), view.error
+
+
+def test_decimal_checks_reach_author_without_becoming_observations(sandbox, monkeypatch):
+    def script(messages, tools):
+        if messages[0]["content"].startswith("Designated report author:"):
+            body = json.loads(messages[1]["content"].split("\n", 1)[1])
+            note = body["evidence"][0]
+            assert note["tool"] == "delegate_reply"
+            assert note["arithmetic_checks"][0]["result"] == "0.0488"
+            return _answer("## Findings\nLoss within limit.")
+        return _answer("CHECK loss = 1 - (0.98 * 0.94 + 0.5 * 0.06)\nReview required.")
+
+    _provider(monkeypatch, script)
+    view = _run(sandbox, replace(_playbook(_step("risk")), adaptive=True, deliver_by="risk"))
+    assert "Loss within limit" in (view.report_markdown or ""), view.error
+    assert view.derived_count == 0
+
+
+def test_bound_check_language_and_never_evaluate_a_cut_line():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+
+    from src.desk.arithmetic import check_handoff
+    from src.desk.evidence_capture import evidence_catalog
+
+    for expr in ("1/0", "2**8", "1 // 3", "open(2)", "(1,2)", "()", "1e4", "+1" * 44):
+        assert check_handoff("CHECK test = " + expr)[0]["result"] == "invalid"
+    assert check_handoff("CHECK net = (0.1 + 0.2) - 0.30")[0]["result"] == "0.00"
+    checks = check_handoff("CHECK net Z = 4+7-2\r\nCHECK (1-0.04)*(1-0.08)-1+0.5*0.08")
+    assert [(c["name"], c["result"]) for c in checks] == [("net Z", "9"), ("expr_2", "-0.0768")]
+    prefix = "CHECK x = 1+2"
+    record = SimpleNamespace(source="delegate_reply", subject="risk", value=prefix + "*9",
+                             observed_at=datetime.now(timezone.utc))
+    assert "arithmetic_checks" not in evidence_catalog({"E1": record}, reply_chars=len(prefix))[0]
+    assert evidence_catalog({"E1": record}, reply_chars=100)[0]["arithmetic_checks"][0]["result"] == "19"
+    record.source = "read_url"
+    assert "arithmetic_checks" not in evidence_catalog({"E1": record}, reply_chars=100)[0]

@@ -41,3 +41,5 @@ composition:
   total_tokens: 24000
   timeout_seconds: 90
   max_roles: 10
+  # Most recent eligible generated plans per runtime. Zero disables reuse.
+  reuse_entries: 64

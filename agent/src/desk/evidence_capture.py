@@ -92,6 +92,13 @@ def evidence_catalog(
             "time": (record.observed_at or record.available_at or record.retrieved_at).isoformat(),
             "summary": summary if share and key in replies else " ".join(summary.split())[:_SUMMARY_CHARS],
         })
+        if share and key in replies:
+            from .arithmetic import check_handoff
+
+            # A cut expression could be valid but mean something else.
+            visible = summary if len(value) <= share else summary.rpartition("\n")[0]
+            if checks := check_handoff(visible):
+                entries[-1]["arithmetic_checks"] = checks
         if share and key in replies and len(value) > share:
             entries[-1]["next_offset"] = share
     return entries

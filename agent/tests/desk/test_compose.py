@@ -191,3 +191,68 @@ def test_concurrent_first_compositions_save_distinct_teams(isolated):
     assert len(set(refs)) == 4
     for index, ref in enumerate(refs):
         assert load_definition_document(ref)["variables"][0]["default"] == f"Task {index}"
+
+
+def test_only_matching_automatic_workflows_skip_planning(isolated, monkeypatch):
+    from src.providers.settings import ModelOptions, ProviderConfig
+
+    config = ProviderConfig("openai", "fixture", "openai_compatible", "", ModelOptions())
+    calls = []
+
+    def generate(prompt, *_):
+        calls.append(prompt)
+        return _proposal(), {"total_tokens": 20}
+
+    monkeypatch.setattr(compose, "_generate", generate)
+    monkeypatch.setattr(entry, "_validate_model_configuration", lambda: config)
+    api = TestClient(api_server.app, client=("127.0.0.1", 50000))
+    first = compose.compose_desk("Stress -6% vs 4.94%")["definition"]
+    ref = first["definition_id"]
+    result = api.post("/api/desk/compose", json={"prompt": "Stress -8% vs 7.8%"}).json()
+    assert result["reused_from"] == ref and result["usage"] is None
+    new = result["definition"]
+    assert new["definition_id"] != ref
+    assert new["variables"][0]["default"] == "Stress -8% vs 7.8%"
+    assert new["nodes"] == first["nodes"] and new["edges"] == first["edges"]
+    book, _ = entry.prepare_desk_playbook(new["definition_id"], {})
+    assert "7.8%" in book.goal and "4.94%" not in str(book)
+    assert load_definition_document(ref) == first
+    tool = json.loads(RunDeskTool().execute(action="compose", prompt="Stress -5% vs 6%"))
+    assert tool["reused_from"] == ref and "token_usage" not in tool
+    assert len(calls) == 1
+    for request in ("Stress +8% vs 7.8%", "Stress -6% vs 4.94% in 2025", "Stress -6% vs 4.94% fixed"):
+        assert "reused_from" not in compose.compose_desk(request)
+    explicit = compose.compose_desk("Stress -6% vs 4.94%", proposal=_proposal())
+    assert "reused_from" not in explicit
+    assert len(calls) == 4
+    first["display_name"] = "Human edit"
+    assert api.put(f"/api/desk/definitions/{ref}", json=first).status_code == 200
+    assert "reused_from" not in compose.compose_desk("Stress -6% vs 4.94%")
+    assert len(calls) == 5
+    original = compose.compose_desk("压力上限为4.94%，以年末为准")["definition"]
+    assert compose.compose_desk("压力上限为4.80%，以年末为准")["reused_from"] == original["definition_id"]
+    assert "reused_from" not in compose.compose_desk("压力上限为4.80%，以年初为准")
+
+
+@pytest.mark.parametrize("change", ["execution", "title", "broken_index", "model", "deleted"])
+def test_stale_or_task_specific_plan_recomposes(isolated, monkeypatch, change):
+    from dataclasses import replace
+
+    from src.providers.settings import ModelOptions, ProviderConfig
+
+    config = ProviderConfig("openai", "fixture", "openai_compatible", "", ModelOptions())
+    proposal = _proposal()
+    if change == "execution":
+        proposal["seats"][0]["execution"] = {"max_iterations": 7}
+    if change == "title":
+        proposal["title"] = "Loss at 8%"
+    monkeypatch.setattr(compose, "_generate", lambda *_: (proposal, {"total_tokens": 50}))
+    doc = compose.compose_desk("Shock 8%", snapshot=config)["definition"]
+    path = compose.definitions._path(doc["definition_id"], roles=False)
+    if change == "broken_index":
+        path.with_name(".plan-index.json").write_text("{")
+    if change == "model":
+        config = replace(config, model="another")
+    if change == "deleted":
+        path.unlink()
+    assert "reused_from" not in compose.compose_desk("Shock 9%", snapshot=config)

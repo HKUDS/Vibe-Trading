@@ -302,8 +302,13 @@ the prompt. By default the lead coordinates the team and delivers the report. Ch
 
 The CLI command `vibe-trading desk compose "Compare ETF fees and drawdowns"`
 and `POST /api/desk/compose` with a `prompt` use the same planner. Automatic
-planning makes one separately budgeted model request. Providing an explicit
-`proposal` avoids this extra request. Only catalog roles and modes are accepted.
+planning normally makes one separately budgeted model request. When only percentage
+values change or you repeat the same question, Desk can copy an unedited plan
+generated with the same model and role catalog. This skips planning, creates a
+new editable ID and uses the new question. All research runs again. Plans with
+execution overrides, file handoffs or numbers in the title or headings are
+excluded. The API and agent receipt identify the source as `reused_from`.
+Providing an explicit `proposal` always uses your graph and skips planning. Only catalog roles and modes are accepted.
 For a price comparison, the planner prefers a single analyst who can access
 prices. For a contested decision it can add a reviewer. You can change the
 seats and dependencies before running the saved workflow.
@@ -316,6 +321,13 @@ The author contributes a research note, then writes the report using the same
 role and model settings. The author receives the team findings, open gaps,
 workflow changes and report handoffs. There is no second editorial pass.
 A two-sided debate needs a separate author or individually named seats.
+
+On adaptive desks, a specialist can request an independent calculation when
+competing estimates fall on opposite sides of a limit. This uses the run’s
+existing research budget. The host evaluates arithmetic expressions in visible
+analyst notes and passes the results to the next reader. A successful check
+confirms the arithmetic only. The analyst still needs to justify the inputs,
+dates, units and formula. Fixed plans and locked seats retain their restrictions.
 
 For example, save the following as `committee.json` and run
 `vibe-trading desk compose "Review an ETF allocation" --proposal committee.json`.
