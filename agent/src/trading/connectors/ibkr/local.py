@@ -7,9 +7,9 @@ endpoints directly, and exposes no order-placement method.
 
 from __future__ import annotations
 
+import itertools
 import json
 import socket
-import itertools
 import threading
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -17,6 +17,7 @@ from types import ModuleType
 from typing import Any, Iterable, Mapping
 
 from src.config.paths import get_runtime_root
+from src.trading.connectors._shared import save_private_config
 
 CONFIG_FILENAME = "ibkr-local.json"
 
@@ -166,14 +167,7 @@ def save_config(config: IBKRLocalConfig) -> Path:
     Returns:
         The config path.
     """
-    path = config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(asdict(config), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    try:
-        path.chmod(0o600)
-    except OSError:
-        pass
-    return path
+    return save_private_config(config_path(), config)
 
 
 def ib_async_available() -> bool:
@@ -520,7 +514,7 @@ def get_historical_bars(
     finally:
         _pool.release()
 
-import itertools
+
 
 class _TwsPool:
     """Thread-local IB connection pool with per-thread reference counting.

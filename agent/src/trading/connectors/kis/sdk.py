@@ -33,6 +33,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from src.config.paths import get_runtime_root
+from src.trading.connectors._shared import save_private_config
 
 #: KIS dates (order history, chart ranges) are Korea Standard Time, not the
 #: machine's local clock.
@@ -226,17 +227,7 @@ def load_config() -> KISConfig:
 
 
 def save_config(config: KISConfig) -> Path:
-    path = config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(asdict(config), indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-    try:
-        path.chmod(0o600)
-    except OSError:
-        pass
-    return path
+    return save_private_config(config_path(), config)
 
 
 # ---------------------------------------------------------------------------

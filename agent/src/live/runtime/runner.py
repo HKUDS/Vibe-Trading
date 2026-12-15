@@ -42,11 +42,14 @@ from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Mapping, Protocol
 
 from src.live.audit import LiveActionEvent, write_live_action
+from src.live.enforcement import mandate_expired
 from src.live.halt import halt_flag_set, trip_halt
 from src.live.mandate.model import Mandate
 from src.live.mandate.store import load_mandate
 from src.live.runtime.flatten import flatten_and_cancel
 from src.live.runtime.jobstore import JobStore
+from src.live.runtime.liveness import write_heartbeat
+from src.live.runtime.scheduler import Job
 from src.live.runtime.sweep_latch import (
     claim_sweep,
     halt_snapshot,
@@ -54,8 +57,6 @@ from src.live.runtime.sweep_latch import (
     release_claim,
     sweep_already_fired,
 )
-from src.live.runtime.liveness import write_heartbeat
-from src.live.runtime.scheduler import Job
 from src.live.runtime.triggers import Trigger, due_now
 
 logger = logging.getLogger(__name__)
@@ -165,55 +166,6 @@ def _report_is_unsafe(report: Any) -> bool:
             return bool(getattr(report, unsafe_attr))
     # An unrecognized report shape cannot be proven safe.
     return True
-
-
-def _parse_expiry(raw: str) -> datetime | None:
-    """Parse an ISO-8601 UTC ``expires_at`` string into an aware ``datetime``.
-
-    The mandate commit path writes the expiry with a trailing ``Z`` (e.g.
-    ``2026-06-28T00:00:00Z``); :func:`datetime.fromisoformat` does not accept
-    ``Z`` before Python 3.11, so it is normalized to ``+00:00`` first. A naive
-    result is assumed UTC. Returns ``None`` when the value cannot be parsed so
-    the caller can fail-closed.
-
-    Args:
-        raw: The ``ConsentMeta.expires_at`` value.
-
-    Returns:
-        A timezone-aware UTC ``datetime``, or ``None`` if unparseable.
-    """
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    normalized = raw.strip()
-    if normalized.endswith(("Z", "z")):
-        normalized = normalized[:-1] + "+00:00"
-    try:
-        parsed = datetime.fromisoformat(normalized)
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
-
-
-def _mandate_is_expired(mandate: Mandate, now: datetime) -> bool:
-    """Return whether ``mandate`` is at/past its expiry as of ``now`` (fail-closed).
-
-    An unparseable ``expires_at`` is treated as expired: a live mandate with a
-    malformed expiry must not keep trading (mirrors
-    ``order_guard._is_expired``).
-
-    Args:
-        mandate: The loaded mandate.
-        now: The injected current UTC time.
-
-    Returns:
-        ``True`` if the mandate is dead.
-    """
-    expires = _parse_expiry(mandate.consent.expires_at)
-    if expires is None:
-        return True
-    return now >= expires
 
 
 def _pin_mandate_prompt(broker: str, mandate: Mandate, now: datetime) -> str:
@@ -446,7 +398,7 @@ class LiveRunner:
         mandate = self._load_mandate(self.broker)
         if mandate is None:
             return self._no_mandate_result()
-        if _mandate_is_expired(mandate, now):
+        if mandate_expired(mandate, now):
             return self._expired_result()
 
         if not self._any_market_open(now):
@@ -902,7 +854,7 @@ class LiveRunner:
         if mandate is None:
             logger.warning("live runner not starting for %s: no mandate", self.broker)
             return
-        if _mandate_is_expired(mandate, now):
+        if mandate_expired(mandate, now):
             logger.warning("live runner not starting for %s: mandate expired", self.broker)
             self._expired_result()
             return

@@ -21,6 +21,7 @@ import requests
 
 from src.config.accessor import get_env_config
 from src.config.paths import get_runtime_root
+from src.trading.connectors._shared import save_private_config
 
 logger = logging.getLogger(__name__)
 
@@ -167,14 +168,7 @@ def load_config() -> EtoroConfig:
 
 def save_config(config: EtoroConfig) -> Path:
     """Persist eToro settings with owner-only permissions."""
-    path = config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(asdict(config), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    try:
-        path.chmod(0o600)
-    except OSError:
-        pass
-    return path
+    return save_private_config(config_path(), config)
 
 
 def _missing_fields(cfg: EtoroConfig) -> list[str]:

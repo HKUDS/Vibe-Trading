@@ -30,6 +30,7 @@ from src.live.mandate.model import (
     UniverseConstraint,
     MANDATE_SCHEMA_VERSION,
 )
+from src.live.enforcement import _parse_expiry, mandate_expired
 from src.live.runtime.runner import (
     LiveRunner,
     TICK_ERROR,
@@ -40,8 +41,6 @@ from src.live.runtime.runner import (
     TICK_NO_MANDATE,
     TICK_RECONCILE_ERROR,
     TICK_RECONCILE_UNSAFE,
-    _mandate_is_expired,
-    _parse_expiry,
     _pin_mandate_prompt,
     _report_is_unsafe,
 )
@@ -185,12 +184,12 @@ def test_parse_expiry_unparseable_is_none() -> None:
 
 def test_mandate_expired_failclosed_on_bad_expiry() -> None:
     mandate = _make_mandate(expires_at="garbage")
-    assert _mandate_is_expired(mandate, _FIXED_NOW) is True
+    assert mandate_expired(mandate, _FIXED_NOW) is True
 
 
 def test_mandate_not_expired_in_future() -> None:
     mandate = _make_mandate(expires_at=_future_expiry())
-    assert _mandate_is_expired(mandate, _FIXED_NOW) is False
+    assert mandate_expired(mandate, _FIXED_NOW) is False
 
 
 def test_report_is_unsafe_defensive() -> None:
@@ -682,3 +681,9 @@ def test_interval_only_runner_ignores_the_market_gate() -> None:
 
     assert result["outcome"] == TICK_INVOKED
     assert "invoke" in tracker.calls
+
+
+def test_expiry_boundary_and_malformed_values_fail_closed():
+    for value in (None, " 2099-05-01T00:00:00Z ", "2099-05-01T00:00:00z", "2026-06-01T12:00:00"):
+        assert mandate_expired(_make_mandate(expires_at=value), _FIXED_NOW)
+    assert not mandate_expired(_make_mandate(expires_at="2026-06-01T14:00:01+02:00"), _FIXED_NOW)

@@ -33,6 +33,7 @@ from urllib.parse import urlencode
 
 from src.config.paths import get_runtime_root
 from src.trading import tap_forward
+from src.trading.connectors._shared import save_private_config
 
 CONFIG_FILENAME = "alpaca.json"
 
@@ -173,14 +174,7 @@ def load_config() -> AlpacaConfig:
 
 def save_config(config: AlpacaConfig) -> Path:
     """Persist Alpaca settings with owner-only permissions."""
-    path = config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(asdict(config), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    try:
-        path.chmod(0o600)
-    except OSError:
-        pass
-    return path
+    return save_private_config(config_path(), config)
 
 
 # ---------------------------------------------------------------------------
@@ -346,8 +340,8 @@ def get_open_orders(config: AlpacaConfig | None = None, *, include_executions: b
     else:
         client = _trading_client(cfg)
         _require_alpaca()
-        from alpaca.trading.requests import GetOrdersRequest  # type: ignore
         from alpaca.trading.enums import QueryOrderStatus  # type: ignore
+        from alpaca.trading.requests import GetOrdersRequest  # type: ignore
 
         open_orders = client.get_orders(filter=GetOrdersRequest(status=QueryOrderStatus.OPEN))
         closed = (

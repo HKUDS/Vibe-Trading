@@ -26,8 +26,9 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Mapping
 
-from src.trading.connectors._shared import safe_call as _safe_call
 from src.config.paths import get_runtime_root
+from src.trading.connectors._shared import safe_call as _safe_call
+from src.trading.connectors._shared import save_private_config
 
 CONFIG_FILENAME = "tiger.json"
 
@@ -167,14 +168,7 @@ def load_config() -> TigerConfig:
 
 def save_config(config: TigerConfig) -> Path:
     """Persist Tiger settings with owner-only permissions."""
-    path = config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(asdict(config), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    try:
-        path.chmod(0o600)
-    except OSError:
-        pass
-    return path
+    return save_private_config(config_path(), config)
 
 
 def tigeropen_available() -> bool:

@@ -42,7 +42,6 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
 from typing import Any
 
 from src.config.accessor import get_env_config
@@ -53,6 +52,12 @@ from src.live.advisory import (
     get_advisory_providers,
 )
 from src.live.audit import LiveActionEvent, write_live_action
+from src.live.daily_count import (
+    DailyOrderLockUnavailable,
+    daily_order_lock,
+    increment_daily_count,
+    read_daily_count,
+)
 from src.live.enforcement import (
     BREACH_KIND_INSTRUMENT,
     BREACH_KIND_UNIVERSE,
@@ -61,18 +66,15 @@ from src.live.enforcement import (
     check_mandate,
     instrument_asset_class,
     last_price_usd,
+    mandate_expired,
+)
+from src.live.enforcement import (
     describe_intent as _describe_intent,
 )
 from src.live.extractors import get_extractor
 from src.live.halt import halt_flag_set
 from src.live.mandate.model import MANDATE_SCHEMA_VERSION, InstrumentType, Mandate
 from src.live.mandate.store import load_mandate
-from src.live.daily_count import (
-    DailyOrderLockUnavailable,
-    daily_order_lock,
-    increment_daily_count,
-    read_daily_count,
-)
 from src.tools.mcp import MCPRemoteTool, MCPRemoteToolSpec, MCPServerAdapter
 
 logger = logging.getLogger(__name__)
@@ -150,7 +152,7 @@ class LiveOrderGuardTool(MCPRemoteTool):
                 mandate=mandate,
             )
 
-        if self._is_expired(mandate):
+        if mandate_expired(mandate):
             return self._deny(
                 reason="mandate expired — re-authorize",
                 checked=["mandate", "expiry"],
@@ -793,21 +795,6 @@ class LiveOrderGuardTool(MCPRemoteTool):
         except Exception as exc:  # auditing must never block a decision
             logger.warning("live-action audit write failed (%s): %s", kind, exc)
             return None
-
-    def _is_expired(self, mandate: Mandate) -> bool:
-        """Return whether the mandate is past its ``expires_at`` (fail-closed).
-
-        An unparseable ``expires_at`` is treated as expired (fail-closed): a
-        live mandate with a malformed expiry must not keep trading.
-        """
-        raw = mandate.consent.expires_at
-        try:
-            expires = datetime.fromisoformat(raw)
-        except (TypeError, ValueError):
-            return True
-        if expires.tzinfo is None:
-            expires = expires.replace(tzinfo=timezone.utc)
-        return datetime.now(timezone.utc) >= expires
 
     @staticmethod
     def _safe_json(text: str) -> dict | None:

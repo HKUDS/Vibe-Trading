@@ -19,14 +19,29 @@ from urllib.parse import urlparse
 from urllib.request import getproxies
 
 from src.config.paths import get_runtime_root
+from src.trading.connectors._shared import save_private_config
 from src.trading.connectors.binance.shaping import (
     as_iter as _as_iter,
+)
+from src.trading.connectors.binance.shaping import (
     nonzero_balances as _nonzero_balances,
+)
+from src.trading.connectors.binance.shaping import (
     normalize_symbol,
+)
+from src.trading.connectors.binance.shaping import (
     obj_get as _obj_get,
+)
+from src.trading.connectors.binance.shaping import (
     ohlcv_to_dict as _ohlcv_to_dict,
+)
+from src.trading.connectors.binance.shaping import (
     order_to_dict as _order_to_dict,
+)
+from src.trading.connectors.binance.shaping import (
     to_float as _to_float,
+)
+from src.trading.connectors.binance.shaping import (
     trade_to_dict as _trade_to_dict,
 )
 from src.trading.connectors.binance.usdm import (
@@ -196,14 +211,7 @@ def load_config() -> BinanceConfig:
 
 def save_config(config: BinanceConfig) -> Path:
     """Persist Binance settings with owner-only permissions."""
-    path = config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(asdict(config), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    try:
-        path.chmod(0o600)
-    except OSError:
-        pass
-    return path
+    return save_private_config(config_path(), config)
 
 
 def ccxt_available() -> bool:

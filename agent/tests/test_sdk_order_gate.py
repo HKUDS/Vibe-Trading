@@ -23,7 +23,6 @@ from src.live import pending_action as pending_state
 from src.live import sdk_order_gate as gate
 from src.live.daily_count import read_daily_count
 from src.live.enforcement import OrderIntent
-from src.live.pending_action import load_pending_action, pending_action_path
 from src.live.mandate.model import (
     AssetClass,
     ConsentMeta,
@@ -32,6 +31,7 @@ from src.live.mandate.model import (
     Mandate,
     UniverseConstraint,
 )
+from src.live.pending_action import load_pending_action, pending_action_path
 from src.trading import service
 from src.trading.connectors.alpaca import sdk as alpaca_sdk
 from src.trading.connectors.longbridge import credentials as lb_credentials
@@ -373,7 +373,7 @@ def test_exact_recovery_precedes_current_policy_blockers(monkeypatch, blocker) -
     if blocker == "missing_mandate":
         monkeypatch.setattr(gate, "load_mandate", lambda broker: None)
     elif blocker == "expired":
-        monkeypatch.setattr(gate, "_is_expired", lambda mandate: True)
+        monkeypatch.setattr(gate, "mandate_expired", lambda mandate: True)
     else:
         monkeypatch.setattr(gate, "halt_flag_set", lambda broker: True)
 

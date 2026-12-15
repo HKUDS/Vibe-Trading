@@ -18,14 +18,15 @@ environment.
 from __future__ import annotations
 
 import json
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
-from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Mapping
 
 from src.config.paths import get_runtime_root
+from src.trading.connectors._shared import save_private_config
 from src.trading.connectors.longbridge.credentials import (
     LongbridgeCredentialError,
     resolve_longbridge_credentials,
@@ -191,8 +192,6 @@ def load_config() -> LongbridgeConfig:
 
 def save_config(config: LongbridgeConfig) -> Path:
     """Persist public Longbridge settings with owner-only permissions."""
-    path = config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "app_key": config.app_key,
         "app_secret": config.app_secret,
@@ -202,12 +201,7 @@ def save_config(config: LongbridgeConfig) -> Path:
         "timeout": config.timeout,
         "readonly": config.readonly,
     }
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    try:
-        path.chmod(0o600)
-    except OSError:
-        pass
-    return path
+    return save_private_config(config_path(), payload)
 
 
 def longbridge_available() -> bool:

@@ -23,7 +23,8 @@ from urllib.parse import urljoin
 import requests
 
 from src.config.paths import get_runtime_root
-from src.trading.connectors._shared import READ_ONLY_GUARD as PAPER_GUARD, read_only_refusal
+from src.trading.connectors._shared import READ_ONLY_GUARD as PAPER_GUARD
+from src.trading.connectors._shared import read_only_refusal, save_private_config
 
 CONFIG_FILENAME = "trading212.json"
 DEFAULT_BASE_URL = "https://live.trading212.com"
@@ -149,14 +150,7 @@ def load_config() -> Trading212Config:
 
 def save_config(config: Trading212Config) -> Path:
     """Persist Trading 212 settings with owner-only permissions."""
-    path = config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(asdict(config), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    try:
-        path.chmod(0o600)
-    except OSError:
-        pass
-    return path
+    return save_private_config(config_path(), config)
 
 
 def check_status(config: Trading212Config | None = None) -> dict[str, Any]:

@@ -34,8 +34,8 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Mapping
 
-from src.trading.connectors._shared import SIMULATED_ORDER_PREFIX, cancel_simulated_order
 from src.config.paths import get_runtime_root
+from src.trading.connectors._shared import SIMULATED_ORDER_PREFIX, cancel_simulated_order, save_private_config
 
 CONFIG_FILENAME = "zerodha.json"
 
@@ -159,17 +159,7 @@ def load_config() -> ZerodhaConfig:
 
 
 def save_config(config: ZerodhaConfig) -> Path:
-    path = config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(asdict(config), indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-    try:
-        path.chmod(0o600)
-    except OSError:
-        pass
-    return path
+    return save_private_config(config_path(), config)
 
 
 def build_config(

@@ -24,7 +24,7 @@ returned payload carries the redacted record under ``live_action``.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -44,6 +44,9 @@ from src.live.enforcement import (
     check_mandate,
     instrument_asset_class,
     last_price_usd,
+    mandate_expired,
+)
+from src.live.enforcement import (
     describe_intent as _describe_intent,
 )
 from src.live.halt import halt_flag_set, trip_halt
@@ -107,7 +110,7 @@ def execute_live_order(
     if mandate is None or mandate.schema_version != MANDATE_SCHEMA_VERSION:
         return _deny(broker, session_id, "no valid mandate on file", ["mandate"], mandate, intent=None)
 
-    if _is_expired(mandate):
+    if mandate_expired(mandate):
         return _deny(
             broker,
             session_id,
@@ -299,7 +302,7 @@ def execute_live_action(
     ]
     try:
         with daily_order_lock(broker):
-            if _is_expired(mandate):
+            if mandate_expired(mandate):
                 return _deny(
                     broker,
                     session_id,
@@ -1086,17 +1089,6 @@ def _audit_action(
     except Exception as exc:  # auditing must never block a decision
         logger.warning("live-action audit write failed (%s): %s", kind, exc)
         return None
-
-
-def _is_expired(mandate: Mandate) -> bool:
-    raw = mandate.consent.expires_at
-    try:
-        expires = datetime.fromisoformat(raw)
-    except (TypeError, ValueError):
-        return True
-    if expires.tzinfo is None:
-        expires = expires.replace(tzinfo=timezone.utc)
-    return datetime.now(timezone.utc) >= expires
 
 
 def _error_message(result: object) -> str:

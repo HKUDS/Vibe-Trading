@@ -851,3 +851,31 @@ def describe_intent(intent: OrderIntent | None) -> str | None:
         else "?"
     )
     return f"{intent.side} {size} {intent.symbol} ({intent.instrument_type.value})"
+
+
+def _parse_expiry(raw: str) -> datetime | None:
+    """Use the same strict ISO parser at the runner and both order gates."""
+    try:
+        expires = datetime.fromisoformat(raw)
+    except (TypeError, ValueError):
+        return None
+    if expires.tzinfo is None:
+        return expires.replace(tzinfo=timezone.utc)
+    return expires
+
+
+def mandate_expired(mandate: Mandate, now: datetime | None = None) -> bool:
+    """Return whether the mandate is past its ``expires_at`` (fail-closed).
+
+    An unparseable ``expires_at`` is treated as expired (fail-closed): a
+    live mandate with a malformed expiry must not keep trading.
+
+    Args:
+        mandate: Current trading mandate.
+        now: Optional aware runner clock, defaulting to the current UTC time.
+
+    Returns:
+        True for expired or malformed consent.
+    """
+    expires = _parse_expiry(mandate.consent.expires_at)
+    return expires is None or (now or datetime.now(timezone.utc)) >= expires
