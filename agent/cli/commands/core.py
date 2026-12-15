@@ -36,12 +36,9 @@ def register_global_arguments(parser: argparse.ArgumentParser) -> None:
 
     parser.add_argument("--version", action="version", version="vibe-trading " + __version__)
     _register_prompt_arguments(parser)
-    parser.add_argument("--chat", action="store_true", help="Interactive chat mode")
     parser.add_argument("--continue", dest="cont", nargs=2, metavar=("RUN_ID", "PROMPT"), help="Continue a run")
     parser.add_argument("--project", dest="project", metavar="PROJECT_ID",
                         help="Work in this research project (pinned) with a prompt, --continue or --session-chat")
-    parser.add_argument("--list", action="store_true", help="List runs")
-    parser.add_argument("--show", metavar="RUN_ID", help="Show run details")
     parser.add_argument("--code", metavar="RUN_ID", help="Show generated code")
     parser.add_argument("--pine", metavar="RUN_ID", help="Show Pine Script for TradingView")
     parser.add_argument("--trace", metavar="RUN_ID", help="Replay a run trace")

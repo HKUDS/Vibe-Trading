@@ -113,6 +113,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from backtest.loaders._http import resolve_min_interval, throttled_get_json
+from src.tools._arguments import coerce_int as _coerce_int
 from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
 
@@ -943,36 +944,6 @@ def _search_events(query: str, limit: int, status: str) -> dict[str, Any]:
         "has_more": bool(pagination.get("hasMore")),
         "status_filter_basis": basis,
     }
-
-
-def _coerce_int(value: Any) -> int | None:
-    """Coerce a parameter to an int, accepting the JSON shapes callers emit.
-
-    An LLM filling a tool call routinely sends ``"10"`` or ``10.0`` where the
-    schema says integer. Those name exactly one integer each, so rejecting them
-    fails a call that was never ambiguous. A fractional number is a different
-    case — it names no integer — and is rejected rather than silently rounded.
-
-    Args:
-        value: Raw parameter value: int, float, or numeric string.
-
-    Returns:
-        The integer, or ``None`` when the value does not name one. Booleans are
-        rejected: ``True`` is an int in Python but never means 1 here.
-    """
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value) if value.is_integer() else None
-    if isinstance(value, str):
-        try:
-            number = float(value.strip())
-        except ValueError:
-            return None
-        return int(number) if number.is_integer() else None
-    return None
 
 
 def _clamp_int(value: Any, *, default: int, low: int, high: int) -> int | None:

@@ -616,6 +616,18 @@ def cmd_alpha_bench(args: argparse.Namespace) -> int:
 
         # --- 1. Decide which zoo to run (handle no-args footgun) ----------- #
         zoo = args.zoo
+        if getattr(args, "costs", None) is not None:
+            from src.factors.cost_replay import CostScenario
+
+            if not zoo:
+                _err("Choose one --zoo for a cost replay of its highest-IR alpha.")
+                return 2
+            try:
+                scenario = CostScenario.model_validate_json(args.costs)
+            except ValueError as exc:
+                _err(f"Invalid --costs JSON: {exc}")
+                return 2
+            run_bench = functools.partial(run_bench, costs=scenario.model_dump())
         if zoo is None:
             reg = Registry()
             n_total = len(reg.list())
@@ -1078,6 +1090,10 @@ def add_subparser(subparsers: Any) -> argparse.ArgumentParser:
         "--period",
         default="2020-2025",
         help="Period spec: YYYY-YYYY or YYYY-MM-DD/YYYY-MM-DD (e.g. 2020-2025)",
+    )
+    p_bench.add_argument(
+        "--costs", metavar="JSON",
+        help='Daily cost replay of the IR leader in --zoo, e.g. {"capital":100000,"borrow_rate":0.03}',
     )
     p_bench.add_argument("--top", type=int, default=20, help="Top-N alphas to keep (default: 20)")
     p_bench.add_argument(

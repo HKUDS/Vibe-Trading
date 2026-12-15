@@ -15,7 +15,7 @@ from src.desk.model_client import _InputCalibration
 from src.desk.playbook import compile_playbook
 from src.product.tool_policy import ToolPolicy
 from src.providers.settings import ModelOptions, ProviderConfig
-from src.swarm.node import NodeStop
+from src.run_store.node import NodeStop
 
 from .scripted_wire import ScriptedWire
 from .test_lead import _answer, _await_finish, _call, _playbook, _provider, _step, _tool_message, sandbox as sandbox

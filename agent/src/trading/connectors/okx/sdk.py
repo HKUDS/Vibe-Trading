@@ -23,6 +23,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Mapping
 
+from src.trading.connectors._shared import safe_call as _safe_call
 from src.config.paths import get_runtime_root
 
 CONFIG_FILENAME = "okx.json"
@@ -788,23 +789,3 @@ def _candle_to_dict(item: Any) -> dict[str, Any]:
         "volume_ccy": at(6),
         "confirm": row[-1] if row else None,
     }
-
-
-def _safe_call(obj: Any, name: str, *args: Any, **kwargs: Any) -> Any:
-    """Call ``obj.name(*args, **kwargs)`` if it exists, retrying without kwargs.
-
-    python-okx signatures vary across versions (some read methods accept extra
-    keyword filters, some do not). We try the richer call first and fall back to
-    the no-arg form so a signature drift degrades to a usable call instead of an
-    error.
-    """
-    fn = getattr(obj, name, None)
-    if fn is None:
-        return None
-    try:
-        return fn(*args, **kwargs)
-    except TypeError:
-        try:
-            return fn(*args)
-        except TypeError:
-            return fn()

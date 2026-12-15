@@ -88,7 +88,7 @@ vibe-trading</code></pre>
             body: `
               <p>Ask a question in the interactive session, or run one prompt and exit:</p>
               <pre><code>vibe-trading run -p "Backtest a BTC-USDT 20/50 moving-average strategy for 2024 and summarize return and drawdown"</code></pre>
-              <p>The agent fetches the bars, writes the strategy, runs the backtest and answers with the metrics. The run's code, trades and metrics stay on disk; <code>vibe-trading --list</code> shows past runs.</p>
+              <p>The agent fetches the bars, writes the strategy, runs the backtest and answers with the metrics. The run's code, trades and metrics stay on disk; <code>vibe-trading list</code> shows past runs.</p>
             `
           },
           {
@@ -368,8 +368,8 @@ pip install -U vibe-trading-ai</code></pre>
                 <li><code>artifacts/validation.json</code>, <code>risk_xray.json</code> — validation and risk breakdown.</li>
                 <li><code>logs/</code> — engine output, kept even when a run times out.</li>
               </ul>
-              <pre><code>vibe-trading --list
-vibe-trading --show RUN_ID
+              <pre><code>vibe-trading list
+vibe-trading show RUN_ID
 vibe-trading --code RUN_ID
 vibe-trading --pine RUN_ID     # TradingView Pine Script
 vibe-trading --trace RUN_ID    # replay the agent's steps</code></pre>
@@ -862,7 +862,7 @@ vibe-trading -f prompt.txt          # read the prompt from a file
 vibe-trading --json -p "prompt"     # machine-readable output
 vibe-trading --continue RUN_ID "follow-up"
 vibe-trading --upload report.pdf
-vibe-trading --list                 # runs; also --show, --code, --pine, --trace RUN_ID
+vibe-trading list                 # runs; also show, --code, --pine, --trace RUN_ID
 vibe-trading --sessions             # sessions; --session-chat SESSION_ID continues one
 vibe-trading --project PROJECT_ID -p "prompt"   # work in a research project (pinned); also with --continue / --session-chat
 vibe-trading --skills

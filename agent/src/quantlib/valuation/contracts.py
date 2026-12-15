@@ -28,6 +28,7 @@ but they belong to whoever signs the valuation, not to this package.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -156,5 +157,32 @@ def require_positive(value: float, name: str, model: str) -> float:
     if not numeric > 0.0 or numeric != numeric or numeric in (float("inf"), float("-inf")):
         raise ValuationError(
             f"{model}: {name} must be a finite positive number, got {numeric}"
+        )
+    return numeric
+
+
+def require_finite(value: float, name: str, model: str) -> float:
+    """Check a value is a finite number, refusing NaN and infinity.
+
+    Args:
+        value: The candidate value.
+        name: Field name for the error message.
+        model: Model name for the error message.
+
+    Returns:
+        ``value`` as a float.
+
+    Raises:
+        ValuationError: If the value is not a finite number. A non-finite
+            driver or opening figure would otherwise flow into the projection
+            and surface as a misleading "did not converge" error.
+    """
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValuationError(f"{model}: {name} must be a number, got {value!r}") from exc
+    if not math.isfinite(numeric):
+        raise ValuationError(
+            f"{model}: {name} must be a finite number, got {numeric!r}"
         )
     return numeric

@@ -1,10 +1,4 @@
-"""Shadow Account — font handling for PDF rendering.
-
-Tries to guarantee that Chinese characters render; falls back to DejaVu Sans
-(English-only, logs a warning) when CJK resources are unavailable. Matplotlib
-and weasyprint both consume ``cjk_font_path()`` or at least see the family
-name via ``apply_matplotlib_cjk_font``.
-"""
+"""Locate fonts shared by PDF renderers and channel reports."""
 
 from __future__ import annotations
 
@@ -97,53 +91,3 @@ def cjk_font_path(*, allow_download: bool = True, timeout: float = 10.0) -> Opti
         logger.warning("CJK font download failed (%s); falling back to DejaVu.", exc)
 
     return None
-
-
-def apply_matplotlib_cjk_font() -> str:
-    """Configure matplotlib's default font family.
-
-    Returns the family name actually installed (``"sans-serif"`` meaning the
-    CJK face is resolved, or ``_FALLBACK_FAMILY`` when we gave up).
-    """
-    try:
-        import matplotlib
-        matplotlib.use("Agg")  # safe for headless rendering
-        from matplotlib import font_manager as fm
-        import matplotlib.pyplot as plt
-    except Exception as exc:  # pragma: no cover — matplotlib optional
-        logger.warning("matplotlib unavailable: %s", exc)
-        return _FALLBACK_FAMILY
-
-    path = cjk_font_path()
-    if path is None:
-        plt.rcParams["font.family"] = _FALLBACK_FAMILY
-        return _FALLBACK_FAMILY
-
-    try:
-        fm.fontManager.addfont(str(path))
-        prop = fm.FontProperties(fname=str(path))
-        family = prop.get_name()
-        plt.rcParams["font.family"] = family
-        plt.rcParams["axes.unicode_minus"] = False
-        return family
-    except Exception as exc:
-        logger.warning("Failed to register %s with matplotlib: %s", path, exc)
-        plt.rcParams["font.family"] = _FALLBACK_FAMILY
-        return _FALLBACK_FAMILY
-
-
-def cjk_css_font_face() -> str:
-    """Emit an ``@font-face`` CSS block weasyprint can bundle.
-
-    Returns an empty string if no CJK font is resolvable.
-    """
-    path = cjk_font_path()
-    if path is None:
-        return ""
-    uri = path.resolve().as_uri()
-    return (
-        "@font-face {\n"
-        "  font-family: 'Shadow CJK';\n"
-        f"  src: url('{uri}');\n"
-        "}\n"
-    )

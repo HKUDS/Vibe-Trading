@@ -30,8 +30,8 @@ from pathlib import Path
 import pytest
 
 import mcp_server
-import src.swarm.store as store_mod
-from src.swarm.models import (
+import src.run_store.store as store_mod
+from src.run_store.models import (
     RunStatus,
     SwarmAgentSpec,
     SwarmEvent,
@@ -39,8 +39,8 @@ from src.swarm.models import (
     SwarmTask,
     TaskStatus,
 )
-from src.swarm.store import SwarmStore
-from src.swarm.task_store import TaskStore
+from src.run_store.store import SwarmStore
+from src.run_store.task_store import TaskStore
 
 
 def _iso(dt: datetime) -> str:

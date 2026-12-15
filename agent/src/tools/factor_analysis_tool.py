@@ -12,10 +12,6 @@ from src.agent.tools import BaseTool, FileBoundTool
 from src.factors.factor_analysis_core import compute_ic_series, compute_group_equity
 from src.tools.path_utils import OUTSIDE_READABLE_ROOTS, OUTSIDE_WRITE_ROOTS, allowed_file_roots, allowed_write_roots, resolve_output_dir, resolve_safe_path
 
-# Backward-compatible aliases for any external imports of the private names.
-_compute_ic_series = compute_ic_series
-_compute_group_equity = compute_group_equity
-
 
 def run_factor_analysis(
     factor_csv: str, return_csv: str, output_dir: str, n_groups: int = 5

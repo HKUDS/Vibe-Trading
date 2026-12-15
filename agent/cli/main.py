@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, TYPE_CHECKING, TypeVar
 
-from cli.intro import print_banner
+from cli.ui.banner import print_banner
 from cli.onboard import run_onboarding
 from cli.theme import get_console
 
@@ -1087,100 +1087,8 @@ def _entrypoint() -> None:
     sys.exit(main())
 
 
-# Optional typer integration (only used by ``python -m cli.main --help``)
-
-
-def _build_typer_app():  # type: ignore[no-untyped-def]
-    """Build a typer app that mirrors the legacy surface. Best-effort only."""
-    try:
-        import typer
-    except ImportError:
-        return None
-
-    app = typer.Typer(
-        add_completion=False,
-        no_args_is_help=False,
-        help="Vibe-Trading — natural-language finance research agent.",
-        rich_markup_mode=None,
-    )
-
-    @app.callback(invoke_without_command=True)
-    def _default(ctx: typer.Context) -> None:  # noqa: ANN001
-        if ctx.invoked_subcommand is None:
-            sys.exit(main(ctx.args))
-
-    @app.command("chat", help="Start the interactive ReAct chat loop.")
-    def _chat(
-        max_iter: int = typer.Option(50, "--max-iter", help="Maximum ReAct iterations."),
-    ) -> None:
-        sys.exit(main(["chat", "--max-iter", str(max_iter)]))
-
-    @app.command("serve", help="Start the FastAPI server.")
-    def _serve(
-        host: str = typer.Option("127.0.0.1", "--host"),
-        port: int = typer.Option(8000, "--port"),
-        dev: bool = typer.Option(False, "--dev", help="Also boot the Vite dev server."),
-    ) -> None:
-        forwarded = ["serve", "--host", host, "--port", str(port)]
-        if dev:
-            forwarded.append("--dev")
-        sys.exit(main(forwarded))
-
-    @app.command("list", help="List recent runs.")
-    def _list(limit: int = typer.Option(20, "--limit")) -> None:
-        sys.exit(main(["list", "--limit", str(limit)]))
-
-    @app.command("show", help="Show a recorded run by id.")
-    def _show(run_id: str = typer.Argument(...)) -> None:
-        sys.exit(main(["show", run_id]))
-
-    @app.command("init", help="Re-run the interactive setup wizard.")
-    def _init() -> None:
-        run_onboarding(console=get_console())
-
-    @app.command("setup", help="Install frontend deps and build the production bundle (cross-platform).")
-    def _setup(
-        frontend_dir: str = typer.Option(
-            "frontend",
-            "--frontend-dir",
-            help="Path to the frontend directory (relative to repo root or absolute).",
-        ),
-    ) -> None:
-        sys.exit(main(["setup", "--frontend-dir", frontend_dir]))
-
-    @app.command("dev", help="Start backend + Vite dev server in one process.")
-    def _dev(
-        port: int = typer.Option(8899, "--port", help="Backend port."),
-        frontend_port: int = typer.Option(
-            5899,
-            "--frontend-port",
-            help="Vite dev server port (must match vite.config.ts).",
-        ),
-        frontend_dir: str = typer.Option("frontend", "--frontend-dir"),
-    ) -> None:
-        sys.exit(
-            main(
-                [
-                    "dev",
-                    "--port",
-                    str(port),
-                    "--frontend-port",
-                    str(frontend_port),
-                    "--frontend-dir",
-                    frontend_dir,
-                ]
-            )
-        )
-
-    return app
-
-
 if __name__ == "__main__":
-    typer_app = _build_typer_app()
-    if typer_app is not None:
-        typer_app()
-    else:
-        _entrypoint()
+    _entrypoint()
 
 
 __all__ = ["main", "InteractiveContext"]

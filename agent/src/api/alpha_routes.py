@@ -48,6 +48,8 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
+from src.factors.cost_replay import CostScenario
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -207,6 +209,7 @@ class BenchRequest(BaseModel):
     )
     period: str = Field(..., min_length=4, max_length=32)
     top: int = Field(20, ge=1, le=500)
+    costs: CostScenario | None = None
     alpha_id: str | None = Field(None, pattern=r"^[a-z][a-z0-9]+_[a-z0-9_]{1,64}$")
 
     @field_validator("zoo")
@@ -301,7 +304,7 @@ def _stage_callback(job_id: str, jobs: dict) -> Callable[[str], None]:
     return update
 
 
-def _run_bench_blocking(job_id: str, zoo: str, universe: str, period: str, top: int, alpha_id: str | None = None) -> None:
+def _run_bench_blocking(job_id: str, zoo: str, universe: str, period: str, top: int, alpha_id: str | None = None, costs: dict | None = None) -> None:
     """Synchronous bench worker (called via ``asyncio.to_thread``)."""
     from src.factors.bench_runner import run_bench  # local import: heavy deps
 
@@ -319,6 +322,7 @@ def _run_bench_blocking(job_id: str, zoo: str, universe: str, period: str, top: 
             on_progress=_make_progress_cb(job_id),
             on_stage=_stage_callback(job_id, ALPHA_BENCH_JOBS),
             only=[alpha_id] if alpha_id else None,
+            **({"costs": costs} if costs is not None else {}),
         )
     except Exception as exc:  # noqa: BLE001 — worker must never crash the loop
         logger.exception("alpha bench worker crashed (job=%s)", job_id)
@@ -654,6 +658,7 @@ def register_alpha_routes(
                         payload.period,
                         payload.top,
                         payload.alpha_id,
+                        **({"costs": payload.costs.model_dump()} if payload.costs is not None else {}),
                     )
                 except Exception:  # noqa: BLE001 — never escape the loop
                     logger.exception("bench runner outer task crashed (job=%s)", job_id)
@@ -914,10 +919,6 @@ def _result_for_wire(result: dict[str, Any]) -> dict[str, Any]:
     for k in keep:
         if k in result:
             wire[k] = result[k]
-    # bench_runner reports the skip count as ``n_skipped``; the wire contract
-    # exposes it as ``skipped``. Surface both keys to stay backward-compatible
-    # with any client that started reading ``n_skipped`` early.
     if "n_skipped" in result:
         wire["skipped"] = result["n_skipped"]
-        wire["n_skipped"] = result["n_skipped"]
     return wire

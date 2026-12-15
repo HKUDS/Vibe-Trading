@@ -10,13 +10,13 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
 import re
 import time
 from typing import Dict, List, Optional
 
 import pandas as pd
 
+from backtest.loaders._proxy import proxy_config as _ccxt_proxy_config
 from backtest.loaders.base import (
     cached_loader_fetch,
     check_budget,
@@ -85,28 +85,6 @@ def _parse_ccxt_symbol(code: str) -> tuple[str, str]:
             )
         return f"{match.group(1)}/USDT:USDT", "swap"
     return normalized.replace("-", "/"), "spot"
-
-
-def _first_proxy_env(*names: str) -> str:
-    for name in names:
-        value = os.getenv(name, "").strip()  # noqa: env-gate — system proxy vars
-        if value:
-            return value
-    return ""
-
-
-def _ccxt_proxy_config() -> dict[str, str]:
-    """Build CCXT proxy settings from conventional proxy environment variables."""
-    all_proxy = _first_proxy_env("ALL_PROXY", "all_proxy")
-    http_proxy = _first_proxy_env("HTTP_PROXY", "http_proxy") or all_proxy
-    https_proxy = _first_proxy_env("HTTPS_PROXY", "https_proxy") or all_proxy or http_proxy
-
-    proxies: dict[str, str] = {}
-    if http_proxy:
-        proxies["http"] = http_proxy
-    if https_proxy:
-        proxies["https"] = https_proxy
-    return proxies
 
 
 _BRACKET_SCHEMA_VERSION = 1

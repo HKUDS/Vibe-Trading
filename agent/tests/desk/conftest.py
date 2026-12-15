@@ -5,7 +5,7 @@ import pytest
 
 import api_server
 import src.api.swarm_routes as swarm_routes
-from src.swarm.store import SwarmStore
+from src.run_store.store import SwarmStore
 
 
 @pytest.fixture

@@ -44,6 +44,7 @@ from src.live.enforcement import (
     check_mandate,
     instrument_asset_class,
     last_price_usd,
+    describe_intent as _describe_intent,
 )
 from src.live.halt import halt_flag_set, trip_halt
 from src.live.mandate.model import MANDATE_SCHEMA_VERSION, Mandate
@@ -1105,16 +1106,3 @@ def _error_message(result: object) -> str:
             if isinstance(value, str) and value:
                 return value
     return "broker order returned an error"
-
-
-def _describe_intent(intent: OrderIntent | None) -> str | None:
-    if intent is None:
-        return None
-    size = (
-        f"${intent.notional_usd:g}"
-        if intent.notional_usd is not None
-        else f"{intent.quantity:g} units"
-        if intent.quantity is not None
-        else "?"
-    )
-    return f"{intent.side} {size} {intent.symbol} ({intent.instrument_type.value})"

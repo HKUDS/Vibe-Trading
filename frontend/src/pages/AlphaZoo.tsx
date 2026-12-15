@@ -638,6 +638,7 @@ function BenchView() {
       period: q.get("period") || "2020-2025",
       top: Math.min(5, Math.max(1, Number(q.get("top") || "5"))),
       alphaId: q.get("alpha_id") || "",
+      simulateCosts: false, capital: "", borrow: "",
     };
   }, [locSearch]);
 
@@ -654,7 +655,10 @@ function BenchView() {
     event.preventDefault();
     const blocked = universeSubmitError(readiness, universe);
     if (blocked) { job.setFormError(blocked); return; }
-    await job.submit({ zoo, universe, period, top: Number.isFinite(top) && top > 0 ? Math.min(5, top) : 5, ...(alphaId ? { alpha_id: alphaId } : {}) });
+    const costs = draft.simulateCosts
+      ? { capital: Number(draft.capital), borrow_rate: Number(draft.borrow) / 100 }
+      : undefined;
+    await job.submit({ zoo, universe, period, ...(costs && { costs }), top: Number.isFinite(top) && top > 0 ? Math.min(5, top) : 5, ...(alphaId ? { alpha_id: alphaId } : {}) });
   };
 
   return (
@@ -756,6 +760,27 @@ function BenchView() {
             )}
           </button>
         </div>
+        <fieldset disabled={busy} className="col-span-full flex flex-wrap items-center gap-4 border-t border-border/60 pt-3 text-sm">
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={draft.simulateCosts ?? false}
+              onChange={(e) => setDraft({ ...draft, simulateCosts: e.target.checked })} />
+            {i18n.t("alphaZoo.simulateCosts")}
+          </label>
+          {draft.simulateCosts && (
+            <>
+              <label className="flex flex-wrap items-center gap-2">{i18n.t("alphaZoo.costCapital")}
+                <input type="number" required min="0.01" step="any" value={draft.capital ?? ""}
+                  className="w-36 rounded-lg border border-border bg-background px-2 py-1"
+                  onChange={(e) => setDraft({ ...draft, capital: e.target.value })} />
+              </label>
+              <label className="flex flex-wrap items-center gap-2">{i18n.t("alphaZoo.costBorrow")}
+                <input type="number" required min="0" step="any" value={draft.borrow ?? ""}
+                  className="w-24 rounded-lg border border-border bg-background px-2 py-1"
+                  onChange={(e) => setDraft({ ...draft, borrow: e.target.value })} />
+              </label>
+            </>
+          )}
+        </fieldset>
         {formError && (
           <p
             className="sm:col-span-2 lg:col-span-5 text-xs text-red-600 dark:text-red-400"
@@ -824,6 +849,7 @@ function ProgressPanel({
 }
 
 function ResultPanel({ result }: { result: AlphaBenchResult }) {
+  const replay = result.meta?.cost_replay;
   const chartRef = useRef<HTMLDivElement>(null);
 
   useChartLifecycle(chartRef, () => {
@@ -886,6 +912,21 @@ function ResultPanel({ result }: { result: AlphaBenchResult }) {
         ))}
       </div>
 
+      {replay && (
+        <section className="rounded-xl border border-border/60 bg-card p-4 text-sm">
+          <h3 className="font-medium">{i18n.t("alphaZoo.costReplay")} · {replay.alpha_id}</h3>
+          <dl className="mt-3 grid gap-3 sm:grid-cols-3">
+            {[
+              [i18n.t("alphaZoo.costGross"), (100 * replay.gross_return).toFixed(2) + "%"],
+              [i18n.t("alphaZoo.costNet"), (100 * replay.net_return).toFixed(2) + "%"],
+              [i18n.t("alphaZoo.costCapped"), replay.capped_orders],
+            ].map(([label, value]) => (
+              <div key={label}><dt className="text-muted-foreground">{label}</dt>
+                <dd className="font-mono tabular-nums">{value}</dd></div>
+            ))}
+          </dl>
+        </section>
+      )}
       {/* Top tables */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <TopTable title={i18n.t("alphaZoo.topByIr")} rows={result.top5_by_ir || []} />

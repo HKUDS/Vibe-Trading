@@ -32,8 +32,8 @@ from src.product.identity.ledger import IdentityLedger
 from src.product.tool_policy import ToolPolicy
 from src.providers.settings import ModelOptions, ProviderConfig
 from src.session.thread import ThreadLog
-from src.swarm.models import RunStatus
-from src.swarm.store import SwarmStore
+from src.run_store.models import RunStatus
+from src.run_store.store import SwarmStore
 from src.tools import swarm_tool
 from src.tools.market_data_tool import MarketDataTool
 from src.tools.read_file_tool import ReadFileTool
@@ -303,7 +303,7 @@ def test_start_returns_before_model_and_cross_store_cancel_wins(sandbox, monkeyp
         assert started.wait(4)
         assert lead.read_desk_run(run_id).status == "running"
         if via_session:
-            from src.swarm.runtime import cancel_runs_for_session
+            from src.run_store.runtime import cancel_runs_for_session
 
             assert cancel_runs_for_session("owner") == 1
             assert cancel_runs_for_session("owner") == 0
@@ -1277,7 +1277,7 @@ def test_primary_conversation_can_answer_while_desk_is_blocked(sandbox, monkeypa
     from src.config.accessor import get_env_config
     from src.product.resources.memory import WorkspaceMemory
     from src.product.tool_policy import ToolPolicy
-    from src.swarm.runtime import cancel_runs_for_session
+    from src.run_store.runtime import cancel_runs_for_session
 
     started, release = Event(), Event()
 
@@ -1688,7 +1688,7 @@ def test_report_can_use_child_observation_that_survived_request_compaction(
 def test_failed_request_presentation_is_never_committed(sandbox):
     from src.product.tool_policy import ToolPolicy
     from src.config.accessor import get_env_config
-    from src.swarm.node import NodeStop
+    from src.run_store.node import NodeStop
 
     class Broken(ScriptedWire):
         def _reply(self, *args, **kwargs):
@@ -1819,8 +1819,8 @@ from pathlib import Path
 from src.desk import lead
 from src.desk.lead_budget import RunAccounting, RunBudget
 from src.desk.model_client import _InputCalibration
-from src.swarm.models import RunStatus, SwarmRun
-from src.swarm.store import SwarmStore
+from src.run_store.models import RunStatus, SwarmRun
+from src.run_store.store import SwarmStore
 
 root, state = sys.argv[1:]
 store = SwarmStore(Path(root))
@@ -2023,8 +2023,8 @@ def test_api_lifespan_recovers_orphaned_lead_before_the_first_request(sandbox, m
     from fastapi.testclient import TestClient
 
     from src.api.swarm_routes import register_swarm_routes
-    from src.swarm.models import SwarmRun
-    from src.swarm import store as swarm_store
+    from src.run_store.models import SwarmRun
+    from src.run_store import store as swarm_store
 
     run = SwarmRun(id="startup-orphan", kind="desk", created_at=lead._now(), preset_name="fixture")
     with ExitStack() as lease:
@@ -2127,7 +2127,7 @@ def test_read_projection_exposes_verified_fields_and_quality_independently(sandb
 def test_r6_recovery_requires_atomic_staging_and_honors_cancel(sandbox, cancelled):
     from contextlib import ExitStack
 
-    from src.swarm.models import SwarmRun
+    from src.run_store.models import SwarmRun
 
     run = SwarmRun(id="report-window", kind="desk", created_at=lead._now(), preset_name="builtin/fixture")
     with ExitStack() as lease:
@@ -2233,7 +2233,7 @@ def test_hard_bound_rejects_second_child_in_the_r5_120_over_100_scenario():
 
 def test_r6_attempt_projection_ignores_an_old_worker_finishing_after_retry():
     from src.desk.lead_attempts import latest_attempts
-    from src.swarm.models import SwarmEvent
+    from src.run_store.models import SwarmEvent
 
     def event(attempt, generation, status):
         return SwarmEvent(

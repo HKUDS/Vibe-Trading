@@ -1,4 +1,4 @@
-from src.swarm.models import SwarmRun
+from src.run_store.models import SwarmRun
 
 # A real pre-cache-tracking run.json shape: every SwarmRun field that existed
 # before this change, and none of the new ones.

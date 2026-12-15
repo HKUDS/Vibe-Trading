@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from backtest.engines.base import BaseEngine
+from backtest.engines.base import BaseEngine, bar_date as _bar_date
 
 
 class ChinaAEngine(BaseEngine):
@@ -81,23 +81,6 @@ class ChinaAEngine(BaseEngine):
 
 
 # ── Helpers ──
-
-
-def _bar_date(bar: pd.Series):
-    """Extract date from bar, handling various column names."""
-    for col in ("trade_date", "date"):
-        if col in bar.index:
-            val = bar[col]
-            if hasattr(val, "date"):
-                return val.date()
-            try:
-                return pd.Timestamp(val).date()
-            except Exception:
-                pass
-    # Fall back to bar name (index timestamp)
-    if hasattr(bar, "name") and hasattr(bar.name, "date"):
-        return bar.name.date()
-    return None
 
 
 def _blocked_by_limit(

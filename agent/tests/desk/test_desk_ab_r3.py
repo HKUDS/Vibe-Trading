@@ -24,7 +24,7 @@ from src.desk import lead, lead_budget
 from src.desk.contracts import DEFAULT_BUDGET_PROFILE
 from src.desk.lead_budget import DeskModel, RunAccounting, RunBudget
 from src.kernel.contracts import LLMResponse
-from src.swarm.models import RunStatus, SwarmRun
+from src.run_store.models import RunStatus, SwarmRun
 
 from .test_desk_ab import _blind_scores, _fixture_evidence, _sample_filing
 from .test_desk_ab import expanded_equity as expanded_equity

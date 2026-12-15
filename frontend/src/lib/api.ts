@@ -266,7 +266,6 @@ export interface PortfolioRefreshState {
   running: boolean;
   current: string | null;
   sources?: Record<string, { status: "idle" | "pending" | "refreshing" | "ok" | "error"; error?: string | null }>;
-  brokers?: Record<string, { status: "idle" | "pending" | "refreshing" | "ok" | "error"; error?: string | null }>;
 }
 
 export interface PortfolioReconnectState {
@@ -2273,6 +2272,7 @@ export interface AlphaDetailResponse {
 }
 
 export interface AlphaBenchRequest {
+  costs?: { capital: number; borrow_rate: number };
   request_id?: string;
   zoo: string;
   universe: string;
@@ -2299,6 +2299,12 @@ export interface AlphaBenchTopRow {
 }
 
 export interface AlphaDataMeta {
+  cost_replay?: {
+    alpha_id: string;
+    gross_return: number;
+    net_return: number;
+    capped_orders: number;
+  };
   fetched_instruments?: number;
   requested_instruments?: number;
   missing_instruments?: string[];

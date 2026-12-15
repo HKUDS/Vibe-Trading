@@ -723,7 +723,7 @@ class SessionService:
             background_cancelled = bool(background_handle.cancel_all().get("requested"))
         # A swarm keeps spending after the tool that launched it returns, so stopping the
         # session's turn stops the swarms it started as well (owner decision, 2026-11-26).
-        from src.swarm.runtime import cancel_runs_for_session
+        from src.run_store.runtime import cancel_runs_for_session
 
         swarms_cancelled = cancel_runs_for_session(session_id) > 0
         loop = self._active_loops.get(session_id)

@@ -497,12 +497,10 @@ function Metric({ label, value, note, warningNote, icon, tone }: { label: string
 /**
  * Coerce a refresh payload into the shape the progress panel renders.
  *
- * Older backends reported per-source progress under `brokers`, and a source
- * entry can arrive as null; both are normalized here so a malformed payload
- * cannot take the page down mid-refresh.
+ * A malformed source must not take the progress panel down mid-refresh.
  */
 function normalizeRefreshState(state: PortfolioRefreshState | null | undefined): PortfolioRefreshState {
-  const candidate = state?.sources ?? state?.brokers;
+  const candidate = state?.sources;
   const sources = candidate && typeof candidate === "object" && !Array.isArray(candidate)
     ? Object.fromEntries(Object.entries(candidate).map(([sourceId, item]) => [
         sourceId,
@@ -513,7 +511,6 @@ function normalizeRefreshState(state: PortfolioRefreshState | null | undefined):
     running: Boolean(state?.running),
     current: typeof state?.current === "string" ? state.current : null,
     sources,
-    brokers: sources,
   };
 }
 

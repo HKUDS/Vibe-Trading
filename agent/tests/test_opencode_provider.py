@@ -96,7 +96,7 @@ def test_credentials_fall_back_to_go_endpoint(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_swarm_public_provider_allowlist_includes_opencode() -> None:
-    from src.swarm.models import _PUBLIC_PROVIDERS
+    from src.run_store.models import _PUBLIC_PROVIDERS
 
     assert "opencode" in _PUBLIC_PROVIDERS
     assert "custom" in _PUBLIC_PROVIDERS

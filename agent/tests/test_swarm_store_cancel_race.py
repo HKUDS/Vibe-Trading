@@ -14,9 +14,9 @@ from pathlib import Path
 
 import pytest
 
-import src.swarm.store as store_mod
-from src.swarm.models import RunStatus, SwarmRun
-from src.swarm.store import SwarmStore
+import src.run_store.store as store_mod
+from src.run_store.models import RunStatus, SwarmRun
+from src.run_store.store import SwarmStore
 
 
 def _assert_lock_is_held(path):
@@ -271,7 +271,7 @@ def test_terminal_snapshot_is_monotonic_and_accepts_late_usage(tmp_path):
 
 @pytest.mark.parametrize("commit_terminal", [False, True])
 def test_recovery_checks_the_committed_snapshot_before_writing_tasks(tmp_path, monkeypatch, commit_terminal):
-    from src.swarm.models import SwarmTask, TaskStatus
+    from src.run_store.models import SwarmTask, TaskStatus
 
     store = SwarmStore(tmp_path)
     run = _running().model_copy(update={

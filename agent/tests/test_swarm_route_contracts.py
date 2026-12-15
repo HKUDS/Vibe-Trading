@@ -9,9 +9,9 @@ from fastapi.testclient import TestClient
 
 import api_server
 import src.api.swarm_routes as swarm_routes
-from src.swarm.models import RunStatus, SwarmEvent, SwarmRun, SwarmTask, TaskStatus
-from src.swarm.store import SwarmStore
-from src.swarm.task_store import TaskStore
+from src.run_store.models import RunStatus, SwarmEvent, SwarmRun, SwarmTask, TaskStatus
+from src.run_store.store import SwarmStore
+from src.run_store.task_store import TaskStore
 
 
 @pytest.fixture

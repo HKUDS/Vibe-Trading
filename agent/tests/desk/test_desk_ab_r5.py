@@ -18,8 +18,8 @@ from evals.desk_ab.judge_pack import _report_text
 from evals.desk_ab.run_arms import ARMS, ArmResult, UnsettledUsage, _run, main, run_wave
 from evals.desk_ab.snapshot import _read, _write
 from src.providers.settings import resolve_config
-from src.swarm.models import RunStatus, SwarmRun
-from src.swarm.store import SwarmStore
+from src.run_store.models import RunStatus, SwarmRun
+from src.run_store.store import SwarmStore
 
 from .test_desk_ab import IDENTITY, _blind_scores, _charge, _report, experiment as experiment
 

@@ -183,10 +183,6 @@ def register_portfolio_routes(app: FastAPI) -> None:
     def portfolio_refresh_status():
         with _REFRESH_LOCK:
             refresh = deepcopy(_REFRESH_STATE)
-            # ``brokers`` was the original dashboard field name. Keep it as a
-            # compatibility alias so an already-open frontend can safely poll
-            # a newer backend while its cached assets are being replaced.
-            refresh["brokers"] = deepcopy(refresh["sources"])
             return {"status": "ok", "refresh": refresh}
 
     @app.post(

@@ -175,7 +175,7 @@ def test_dispatch_attaches_the_job_session_pinned(home, store, monkeypatch) -> N
 
 
 def test_a_swarm_run_records_its_session(tmp_path: Path) -> None:
-    from src.swarm.models import SwarmRun
+    from src.run_store.models import SwarmRun
 
     run = SwarmRun(id="r", preset_name="p", created_at="2026-12-09T00:00:00Z")
     assert run.session_id is None

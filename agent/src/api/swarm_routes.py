@@ -80,7 +80,7 @@ def register_swarm_routes(
         describes configured agent capabilities and should not be readable by a
         peer that cannot start a swarm run.
         """
-        from src.swarm.presets import list_presets
+        from src.desk.presets import list_presets
 
         return list_presets()
 

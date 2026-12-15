@@ -15,7 +15,7 @@ from src.product.tool_policy import ToolPolicy
 from src.providers import request_guards
 from src.providers.settings import ModelOptions, ProviderConfig
 from src.session.request import SummaryUnavailable
-from src.swarm.node import NodeStop
+from src.run_store.node import NodeStop
 
 
 @pytest.mark.parametrize("mode", ["research", "summary", "report"])

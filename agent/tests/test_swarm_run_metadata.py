@@ -16,7 +16,7 @@ from src.providers.registry import provider_names
 
 import pytest
 
-from src.swarm.models import SwarmRun, public_model_metadata, public_provider_metadata
+from src.run_store.models import SwarmRun, public_model_metadata, public_provider_metadata
 
 
 def _base_kwargs() -> dict:
@@ -175,7 +175,7 @@ def test_accepts_other_providers(provider: str, model: str) -> None:
 
 def test_claude_cli_xhigh_effort_is_public_metadata() -> None:
     """``xhigh`` is a real claude-cli level, so run records must show it."""
-    from src.swarm.models import public_reasoning_effort
+    from src.run_store.models import public_reasoning_effort
 
     assert public_reasoning_effort("xhigh") == "xhigh"
     assert public_reasoning_effort("XHIGH") == "xhigh"

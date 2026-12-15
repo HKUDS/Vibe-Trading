@@ -180,7 +180,7 @@ def cmd_clear(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
         pass
     # Reuse startup stats so the redrawn banner shows the current counts.
     try:
-        from cli.intro import print_banner
+        from cli.ui.banner import print_banner
         from cli.main import _collect_banner_stats
 
         print_banner(console, **_collect_banner_stats())

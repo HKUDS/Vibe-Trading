@@ -20,7 +20,7 @@ from src.api import settings_routes
 from src.providers import claude_cli
 from src.providers.registry import get_provider_capabilities
 from src.providers.chat import ChatLLM
-from src.swarm.models import public_provider_metadata
+from src.run_store.models import public_provider_metadata
 from tests.claude_cli_helpers import install_fake_cli, payload, tool, use_provider
 
 _PROVIDERS_JSON = (

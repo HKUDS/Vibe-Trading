@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 
 import mcp_server
-from src.swarm.models import RunStatus, TaskStatus, SwarmAgentSpec, SwarmRun, SwarmTask
-from src.swarm.store import SwarmStore
+from src.run_store.models import RunStatus, TaskStatus, SwarmAgentSpec, SwarmRun, SwarmTask
+from src.run_store.store import SwarmStore
 from src.tools.swarm_tool import RunDeskTool
 
 

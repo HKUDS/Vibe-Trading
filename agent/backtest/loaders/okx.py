@@ -22,10 +22,10 @@ Hardening (2026-07 local audit)
 from __future__ import annotations
 
 from src.data_gateway.reads import availability_probe
+from backtest.loaders._proxy import proxy_config as _okx_proxy_config
 from backtest.loaders.acquisition import remaining_timeout
 
 import logging
-import os
 import time
 from typing import Dict, List, Optional
 
@@ -62,7 +62,6 @@ _INTERVAL_MAP = {
 }
 
 
-
 BASE_URL = "https://www.okx.com/api/v5"
 CANDLES_PATH = f"{BASE_URL}/market/candles"
 HISTORY_CANDLES_PATH = f"{BASE_URL}/market/history-candles"
@@ -74,27 +73,6 @@ _RECENT_ONLY_DAYS = 400
 _OKX_TIMEOUT = positive_env_int("OKX_TIMEOUT_S", 20)
 _OKX_FETCH_BUDGET_S = positive_env_float("OKX_FETCH_BUDGET_S", 90.0)
 _OKX_PROBE_TIMEOUT = positive_env_int("OKX_PROBE_TIMEOUT_S", 8)
-
-
-def _first_proxy_env(*names: str) -> str:
-    for name in names:
-        value = os.getenv(name, "").strip()  # noqa: env-gate — system proxy vars
-        if value:
-            return value
-    return ""
-
-
-def _okx_proxy_config() -> dict[str, str]:
-    """Build requests proxies from conventional env vars (parity with CCXT)."""
-    all_proxy = _first_proxy_env("ALL_PROXY", "all_proxy")
-    http_proxy = _first_proxy_env("HTTP_PROXY", "http_proxy") or all_proxy
-    https_proxy = _first_proxy_env("HTTPS_PROXY", "https_proxy") or all_proxy or http_proxy
-    proxies: dict[str, str] = {}
-    if http_proxy:
-        proxies["http"] = http_proxy
-    if https_proxy:
-        proxies["https"] = https_proxy
-    return proxies
 
 
 def _okx_session() -> requests.Session:

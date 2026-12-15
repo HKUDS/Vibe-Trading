@@ -345,10 +345,12 @@ def run_bench_strict(
     research_stage: str = "single_factor_evaluation",
     research_lineage: Iterable[str | Mapping[str, Any]] | None = None,
     research_transformations: Iterable[str | Mapping[str, Any]] | None = None,
+    costs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Strict-mode bench: like ``run_bench`` but with mandatory random control.
 
     Args:
+        costs: Optional daily execution assumptions for the highest-IR factor.
         zoo: Zoo id (e.g. ``alpha101``, ``gtja191``, ``qlib158``, ``academic``).
         universe: Panel universe key from ``src.factors.universes.registry.BENCH_UNIVERSES``.
         period: ``YYYY-YYYY`` or ``YYYY-MM-DD/YYYY-MM-DD``.
@@ -723,6 +725,17 @@ def run_bench_strict(
         return _finish_error(
             "OOS benchmark produced no valid alpha rows; inspect skipped reasons"
         )
+
+    if costs is not None:
+        from src.factors.cost_replay import CostScenario, replay_leader
+
+        try:
+            universe_meta["cost_replay"] = replay_leader(
+                reg, rows_by_ir, panel, universe, CostScenario.model_validate(costs)
+            )
+        except (KeyError, RuntimeError, ValueError) as exc:
+            entry.update(status="error", error=f"Cost replay failed: {exc}")
+            return entry
 
     entry.update(
         {

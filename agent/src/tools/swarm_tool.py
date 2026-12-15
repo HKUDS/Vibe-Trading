@@ -386,7 +386,7 @@ def _normalize_preset_name(value: str) -> str | None:
     normalized = re.sub(r"[\s-]+", "_", value.strip().lower())
     if normalized in _PRESET_NAMES:
         return normalized
-    from src.swarm.presets import resolve_preset_path
+    from src.desk.presets import resolve_preset_path
 
     try:
         if resolve_preset_path(normalized) is not None:

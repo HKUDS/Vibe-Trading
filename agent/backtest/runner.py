@@ -48,7 +48,7 @@ from backtest.loaders.base import (
 # Symbol classification lives in ``_market_hooks`` so runner.py and
 # composite.py share a single source of truth (audit-2026-05-18 B1+C1+C2).
 # ``_detect_market`` is also re-exported here for back-compat with
-# ``agent/src/swarm/grounding.py`` and existing tests that import it
+# ``agent/src/desk/grounding.py`` and existing tests that import it
 # from ``backtest.runner``.
 from backtest.engines._market_hooks import (  # noqa: F401  (re-exported)
     _detect_market,

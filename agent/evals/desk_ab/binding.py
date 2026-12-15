@@ -24,7 +24,13 @@ def provider_binding(config) -> dict:
     Raises:
         ValueError: If the provider has no usable endpoint host or public model label.
     """
-    from src.swarm.models import public_model_metadata, public_provider_metadata
+    try:
+        from src.run_store.models import public_model_metadata, public_provider_metadata
+    except ModuleNotFoundError as exc:
+        # The archived D1 interpreter runs this same file against its original checkout.
+        if exc.name != "src.run_store":
+            raise
+        from src.swarm.models import public_model_metadata, public_provider_metadata
     from src.tools.redaction import redact_text
 
     provider = public_provider_metadata(config.provider)

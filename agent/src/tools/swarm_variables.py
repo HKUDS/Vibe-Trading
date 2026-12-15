@@ -465,7 +465,7 @@ def _desk_horizon(prompt: str) -> str | None:
 
 def _earnings_target(prompt: str) -> str | None:
     """Keep the stated quarter with a ticker tied directly to the earnings request."""
-    from src.swarm.grounding import extract_symbols_from_user_vars
+    from src.desk.grounding import extract_symbols_from_user_vars
 
     matches = set(_EARNINGS_TARGET_RE.findall(prompt))
     if len(matches) != 1 or len(extract_symbols_from_user_vars({"goal": prompt})) != 1:

@@ -87,7 +87,7 @@ vibe-trading</code></pre>
             body: `
               <p>在交互会话里直接提问，或者执行一条指令后退出：</p>
               <pre><code>vibe-trading run -p "回测 BTC-USDT 2024 年 20/50 均线策略，总结收益和回撤"</code></pre>
-              <p>智能体会取 K 线、写策略、跑回测，再用回测指标作答。这次运行的代码、成交和指标都留在本地磁盘；<code>vibe-trading --list</code> 可以查看历史运行。</p>
+              <p>智能体会取 K 线、写策略、跑回测，再用回测指标作答。这次运行的代码、成交和指标都留在本地磁盘；<code>vibe-trading list</code> 可以查看历史运行。</p>
             `
           },
           {
@@ -367,8 +367,8 @@ pip install -U vibe-trading-ai</code></pre>
                 <li><code>artifacts/validation.json</code>、<code>risk_xray.json</code>——验证结果和风险拆解。</li>
                 <li><code>logs/</code>——引擎输出，运行超时也会保留。</li>
               </ul>
-              <pre><code>vibe-trading --list
-vibe-trading --show RUN_ID
+              <pre><code>vibe-trading list
+vibe-trading show RUN_ID
 vibe-trading --code RUN_ID
 vibe-trading --pine RUN_ID     # 导出 TradingView Pine Script
 vibe-trading --trace RUN_ID    # 回放智能体的每一步</code></pre>
@@ -861,7 +861,7 @@ vibe-trading -f prompt.txt          # 从文件读取指令
 vibe-trading --json -p "指令"       # 机器可读的输出
 vibe-trading --continue RUN_ID "追问"
 vibe-trading --upload report.pdf
-vibe-trading --list                 # 运行列表；另有 --show、--code、--pine、--trace RUN_ID
+vibe-trading list                 # 运行列表；另有 show、--code、--pine、--trace RUN_ID
 vibe-trading --sessions             # 会话列表；--session-chat SESSION_ID 继续某个会话
 vibe-trading --project PROJECT_ID -p "指令"     # 在研究项目中工作（锁定关联）；--continue、--session-chat 同样可用
 vibe-trading --skills

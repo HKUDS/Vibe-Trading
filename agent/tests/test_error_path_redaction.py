@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from src.swarm.store import SwarmStore
-from src.swarm.models import SwarmRun
+from src.run_store.store import SwarmStore
+from src.run_store.models import SwarmRun
 from src.tools.path_utils import safe_path
 
 _LEAKS = (str(Path.home()), "site-packages", ".venvs", str(Path.cwd()))

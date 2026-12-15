@@ -204,6 +204,24 @@ incompatible with `position_adjustment="hold"`.
 vibe-trading alpha bench --zoo gtja191 --universe csi300 --period 2018-2025 --top 20
 ```
 
+For an optional cost replay, choose a single zoo and pass the starting capital
+in local currency and the annual borrow rate as a decimal.
+
+```bash
+vibe-trading alpha bench --zoo alpha101 --universe sp500 --period 2020-2025 --costs '{"capital":100000,"borrow_rate":0.03}'
+```
+
+The Web bench takes the rate as a percentage (3 for 3%). The REST bench and
+`alpha_bench` tool accept the same `costs` object as the CLI. The replay selects
+the highest-IR factor over the sample, targets 50% long the top fifth and 50%
+short the bottom fifth, and trades at the next close. It rebalances daily
+regardless of IC horizon. The default participation cap is 10% of trailing
+20-day average traded value. Partial fills carry forward. Gross and net
+returns use the same achieved weights. Net returns include slippage, linear
+impact and short borrow. The final positions are marked to market.
+`meta.cost_replay` reports assumptions and capped orders. This is an in-sample
+diagnostic even with `--strict`. It leaves the original ranking unchanged.
+
 Bench results also carry `meta.data_availability`, a field-level contract for
 the loaded inputs. It records the market adapter, venue, currency, calendar,
 observed window, serving source, validation coverage, and an explicit status:

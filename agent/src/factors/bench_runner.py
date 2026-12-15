@@ -156,10 +156,12 @@ def run_bench(
     research_stage: str = "single_factor_evaluation",
     research_lineage: Iterable[str | Mapping[str, Any]] | None = None,
     research_transformations: Iterable[str | Mapping[str, Any]] | None = None,
+    costs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run a bench end-to-end and return the API-shaped summary.
 
     Args:
+        costs: Optional daily execution assumptions for the highest-IR factor.
         zoo: Zoo id (e.g. ``gtja191``, ``alpha101``, ``qlib158``).
         universe: Panel universe key from ``src.factors.universes.registry.BENCH_UNIVERSES``.
         period: ``YYYY-YYYY`` or ``YYYY-MM-DD/YYYY-MM-DD`` window.
@@ -479,6 +481,17 @@ def run_bench(
                 f"only {observations} IC observation(s); the deflated statistic "
                 f"needs at least {MIN_OBSERVATIONS} to mean anything"
             )
+
+    if costs is not None:
+        from src.factors.cost_replay import CostScenario, replay_leader
+
+        try:
+            universe_meta["cost_replay"] = replay_leader(
+                reg, rows_by_ir, panel, universe, CostScenario.model_validate(costs)
+            )
+        except (KeyError, RuntimeError, ValueError) as exc:
+            entry.update(status="error", error=f"Cost replay failed: {exc}")
+            return entry
 
     entry.update(
         {

@@ -92,7 +92,7 @@ def _wait_for_desk(run_id):
 
 def cmd_swarm_presets() -> None:
     """List available swarm presets."""
-    from src.swarm.presets import list_presets
+    from src.desk.presets import list_presets
 
     presets = list_presets()
     if not presets:

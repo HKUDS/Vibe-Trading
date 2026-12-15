@@ -3,7 +3,7 @@
 A persistent trading runner must be *detectably* alive. Each runner writes a
 heartbeat file (its last-tick epoch-ms timestamp) under ``live_root()/runtime/``
 every tick; a stale heartbeat means the process died without cleanup (zombie /
-SIGKILL / host crash). The reaper borrows :mod:`src.swarm.runtime`'s shape: a
+SIGKILL / host crash). The reaper borrows :mod:`src.run_store.runtime`'s shape: a
 read-only staleness check (``last_tick`` older than a threshold) drives a
 separate purge, so the same predicate serves both "is this runner alive?" reads
 and the destructive reap.

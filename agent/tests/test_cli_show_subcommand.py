@@ -23,14 +23,9 @@ def test_show_subcommand_passes_run_id_to_cmd_show(monkeypatch) -> None:
     assert captured == ["some_run_123"], f"cmd_show got {captured!r}"
 
 
-def test_show_flag_still_passes_run_id(monkeypatch) -> None:
-    """``--show <run_id>`` (legacy flag form) must keep working."""
-    captured: list[str | None] = []
-    monkeypatch.setattr(
-        _cmd_inspection, "cmd_show", lambda run_id: captured.append(run_id)
-    )
-    assert _cmd_dispatch.main(["--show", "flag_run_456"]) == 0
-    assert captured == ["flag_run_456"], f"cmd_show got {captured!r}"
+def test_removed_flags_are_usage_errors() -> None:
+    for argv in (["--show", "run"], ["--list"], ["--chat"]):
+        assert _cmd_dispatch.main(argv) == 2
 
 
 def test_show_missing_run_id_is_usage_error(monkeypatch) -> None:

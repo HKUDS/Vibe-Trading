@@ -27,6 +27,7 @@ import pytest
 
 # (tool, param) pairs that are list/dict-typed in agent/mcp_server.py.
 LIST_DICT_PARAMS = {
+    "alpha_bench": ("costs",),
     "start_research_goal": ("criteria",),
     "add_goal_evidence": (
         "symbol_universe",

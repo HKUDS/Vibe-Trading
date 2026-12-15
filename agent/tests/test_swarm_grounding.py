@@ -1,6 +1,6 @@
 """Symbol extraction for Desk inputs."""
 
-from src.swarm import grounding
+from src.desk import grounding
 
 
 def test_extract_us_hk_a_share_and_crypto_symbols() -> None:

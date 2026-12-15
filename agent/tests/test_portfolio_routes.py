@@ -65,7 +65,7 @@ def test_portfolio_routes_are_readonly_and_return_expected_shapes(monkeypatch):
     )
     refresh = client.get("/api/portfolio/refresh-status").json()["refresh"]
     assert refresh["running"] is False
-    assert refresh["sources"] == refresh["brokers"]
+    assert "sources" in refresh and "brokers" not in refresh
     assert (
         client.get("/api/portfolio/history?limit=12").json()["history"][0]["limit"]
         == 12

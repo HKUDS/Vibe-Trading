@@ -96,39 +96,6 @@ class TaskStore:
         return updated_task
 
 
-def resolve_dependencies(tasks_dir: Path, completed_task_id: str) -> list[str]:
-    """Remove a completed task ID from blocked_by in all downstream tasks.
-
-    Args:
-        tasks_dir: Path to the tasks directory.
-        completed_task_id: ID of the just-completed task.
-
-    Returns:
-        IDs of blocked tasks moved to pending after their last dependency was removed.
-    """
-    newly_unblocked: list[str] = []
-
-    for path in tasks_dir.glob("task-*.json"):
-        task = SwarmTask.model_validate_json(path.read_text(encoding="utf-8"))
-        if completed_task_id not in task.blocked_by:
-            continue
-
-        new_blocked_by = [tid for tid in task.blocked_by if tid != completed_task_id]
-        updated_data = task.model_dump()
-        updated_data["blocked_by"] = new_blocked_by
-
-        if not new_blocked_by and task.status == TaskStatus.blocked:
-            updated_data["status"] = TaskStatus.pending
-            newly_unblocked.append(task.id)
-
-        updated_task = SwarmTask.model_validate(updated_data)
-        tmp_path = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
-        tmp_path.write_text(updated_task.model_dump_json(indent=2), encoding="utf-8")
-        tmp_path.replace(path)
-
-    return newly_unblocked
-
-
 def validate_dag(tasks: list[SwarmTask]) -> None:
     """Validate task IDs, dependency references, cycles and upstream data bindings.
 

@@ -5,7 +5,7 @@
 The interactive TUI (`vibe-trading`) now uses a terminal-native transcript: a startup banner, prompt rule, previous-turn recap, live activity rail, Markdown/table rendering, and run timing all stay in the CLI. Non-interactive invocations such as `vibe-trading run`, pipes, and `--json` remain script-friendly.
 
 ```bash
-vibe-trading               # interactive TUI
+vibe-trading               # interactive TUI, also available as vibe-trading chat
 vibe-trading run -p "..."  # single run
 vibe-trading serve         # API server
 vibe-trading alpha list    # browse 478 pre-built alphas; show / bench / compare / export-manifest sub-commands available
@@ -74,8 +74,8 @@ vibe-trading -p "your prompt"
 vibe-trading --skills
 vibe-trading desk presets
 vibe-trading desk run investment_committee '{"target":"TSLA","market":"US"}'
-vibe-trading --list
-vibe-trading --show <run_id>
+vibe-trading list
+vibe-trading show <run_id>
 vibe-trading --code <run_id>
 vibe-trading --pine <run_id>           # Export indicators (TradingView + TDX + MT5)
 vibe-trading --trace <run_id>
@@ -295,6 +295,11 @@ vibe-trading inbox steer '{"id":"TASK_ID","message":"Compare MA10/40 and explain
 The authenticated API accepts `POST /api/inbox/items/{id}/steer` with `{"message":"..."}`. It returns the receiving task ID. Inspect `GET /api/inbox` for queued input count, parent task, tool history and completed variants. Acknowledgement confirms queueing. Check the new findings for the answer.
 
 ## 🌐 API Server
+
+When updating clients, read portfolio refresh progress from `refresh.sources`
+and the Alpha Zoo bench result count from `skipped`. Alpha comparison still
+returns a `skipped` list and its `n_skipped` count. For optional execution
+costs, see [Alpha Zoo cost replay](research.md).
 
 ```bash
 vibe-trading serve --port 8899

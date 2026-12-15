@@ -128,7 +128,7 @@ def test_desk_usage_stays_out_of_the_originating_goal(tmp_path, monkeypatch):
     from tests.desk.scripted_wire import ScriptedWire
     from src.kernel.contracts import LLMResponse
     from src.providers.settings import ModelOptions, ProviderConfig
-    from src.swarm.store import SwarmStore
+    from src.run_store.store import SwarmStore
 
     monkeypatch.setattr("src.agent.tuning.GOAL_MAX_CONTINUATIONS", 0, raising=False)
     monkeypatch.setenv("VIBE_TRADING_GOAL_DB_PATH", str(tmp_path / "goals.db"))

@@ -1056,10 +1056,12 @@ def alpha_bench(
     output_dir: str | None = None,
     research_stage: str = "single_factor_evaluation",
     research_mode: str = "explore",
+    costs: _lenient_dict_any_opt = None,
 ) -> str:
     """Benchmark one Alpha Zoo alpha or a complete zoo on a universe.
 
     Args:
+        costs: Optional daily IR-leader replay with capital and decimal annual borrow_rate.
         universe: Universe to benchmark, such as ``sp500`` or ``csi300``.
         period: ``YYYY-YYYY`` or ``YYYY-MM-DD/YYYY-MM-DD``.
         alpha_id: Optional single alpha id; mutually exclusive with ``zoo``.
@@ -1146,6 +1148,8 @@ def alpha_bench(
         "top": top,
         "horizon": horizon,
     }
+    if costs is not None:
+        params["costs"] = costs
     if alpha_id is not None:
         params["alpha_id"] = alpha_id
     if zoo is not None:
@@ -1933,7 +1937,7 @@ def list_desk_presets() -> str:
     quant desk, risk committee) that collaborate on complex research tasks.
     Returns preset names, descriptions, agent counts, and required variables.
     """
-    from src.swarm.presets import list_presets
+    from src.desk.presets import list_presets
 
     presets = list_presets()
     return json.dumps(presets, ensure_ascii=False, indent=2)

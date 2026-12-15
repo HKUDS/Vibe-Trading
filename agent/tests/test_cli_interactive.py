@@ -140,7 +140,7 @@ class TestMainRouting:
 
         monkeypatch.setattr("sys.stdin.isatty", lambda: True)
         monkeypatch.setattr("sys.stdout.isatty", lambda: True)
-        for flag in ("--list", "--show", "--skills", "--version"):
+        for flag in ("--skills", "--version"):
             assert _is_interactive_invocation([flag]) is False, flag
 
     def test_chat_is_interactive(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -334,8 +334,6 @@ class TestMainDispatch:
             ["memory", "show", "feedback-research-first"],
             ["provider", "login", "openai-codex"],
             ["init"],
-            ["--list"],
-            ["--show", "abc123"],
             ["--version"],
             ["--help"],
             ["chat", "--help"],

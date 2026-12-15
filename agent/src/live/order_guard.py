@@ -42,7 +42,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from datetime import datetime, timezone
 from typing import Any
 
@@ -62,6 +61,7 @@ from src.live.enforcement import (
     check_mandate,
     instrument_asset_class,
     last_price_usd,
+    describe_intent as _describe_intent,
 )
 from src.live.extractors import get_extractor
 from src.live.halt import halt_flag_set
@@ -945,17 +945,3 @@ def _price_from_quote_dict(quote: dict) -> float | None:
             if value == value and value > 0:  # finite + positive
                 return value
     return None
-
-
-def _describe_intent(intent: OrderIntent | None) -> str | None:
-    """Render a human-readable normalized intent for the audit record."""
-    if intent is None:
-        return None
-    size = (
-        f"${intent.notional_usd:g}"
-        if intent.notional_usd is not None
-        else f"{intent.quantity:g} units"
-        if intent.quantity is not None
-        else "?"
-    )
-    return f"{intent.side} {size} {intent.symbol} ({intent.instrument_type.value})"

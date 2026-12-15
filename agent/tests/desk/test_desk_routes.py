@@ -18,8 +18,8 @@ from src.desk.definitions import load_definition, load_definition_document, load
 from src.desk.ledger import FileEvidenceLedger, _atomic_write_json, evidence_content_hash
 from src.desk.playbook import compile_playbook
 from src.providers import custom_profiles
-from src.swarm.models import RunStatus, SwarmRun
-from src.swarm.store import SwarmStore, swarm_runs_root
+from src.run_store.models import RunStatus, SwarmRun
+from src.run_store.store import SwarmStore, swarm_runs_root
 
 BASE = "/api/desk"
 TEMPLATE = "builtin/investment_committee"
@@ -506,7 +506,7 @@ def test_rest_migration_provenance_is_issued_by_migrator(client, monkeypatch):
     source = get_runtime_root() / "swarm" / "presets" / "Local Research.yaml"
     source.parent.mkdir(parents=True)
     source.write_text("agents: [{id: analyst}]\ntasks: [{id: step, agent_id: analyst, prompt_template: 'Local notes'}]\n")
-    monkeypatch.setattr("src.swarm.presets.USER_PRESETS_DIR", source.parent)
+    monkeypatch.setattr("src.desk.presets.USER_PRESETS_DIR", source.parent)
     migrated, = ensure_user_presets_migrated().presets
     assert migrated.definition_id == "user/local-research"
     url = f"{BASE}/definitions/{migrated.definition_id}"
@@ -584,7 +584,7 @@ def test_definition_loader_and_editor_reject_symlinked_namespace(client, link_co
 
 def test_legacy_and_editor_posts_launch_the_revised_playbook(client, monkeypatch):
     from src.desk import lead
-    from src.swarm.store import swarm_runs_root
+    from src.run_store.store import swarm_runs_root
 
     from .test_lead import _answer, _await_finish, _provider
 

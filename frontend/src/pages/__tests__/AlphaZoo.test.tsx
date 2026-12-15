@@ -184,3 +184,23 @@ it("leaves the decision to the server when readiness cannot be loaded", async ()
   expect(mock.setFormError).not.toHaveBeenCalled();
   expect(mock.submit).toHaveBeenCalledWith({ zoo: "alpha101", universe: "sp500", period: "2020-2025", top: 5 });
 });
+
+it("submits explicit cost assumptions and renders the leader's gross and net returns", async () => {
+  mock.job.mockReturnValue({
+    status: "done", busy: false, submit: mock.submit, setFormError: mock.setFormError,
+    result: {
+      alive: 1, dead: 0, reversed: 0, skipped: 0, n_alphas_tested: 1,
+      top5_by_ir: [], dead_examples: [], by_theme: {},
+      meta: { cost_replay: { alpha_id: "alpha101_101", gross_return: 0.08, net_return: 0.06, capped_orders: 4 } },
+    },
+  });
+  renderAt("/alpha-zoo/bench?zoo=alpha101&universe=sp500");
+  await screen.findByText("Uses public data. Availability is checked when the task runs.");
+  fireEvent.click(screen.getByLabelText("Simulate trading costs"));
+  fireEvent.change(screen.getByLabelText("Starting capital (local currency)"), { target: { value: "100000" } });
+  fireEvent.change(screen.getByLabelText("Annual borrow rate (%)"), { target: { value: "3" } });
+  fireEvent.click(screen.getByRole("button", { name: "Run benchmark" }));
+  expect(mock.submit).toHaveBeenCalledWith(expect.objectContaining({ costs: { capital: 100000, borrow_rate: 0.03 } }));
+  expect(screen.getByText("8.00%")).toBeInTheDocument();
+  expect(screen.getByText("6.00%")).toBeInTheDocument();
+});

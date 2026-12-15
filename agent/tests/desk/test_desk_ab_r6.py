@@ -16,8 +16,8 @@ from evals.desk_ab.snapshot import _read, _write, freeze, tool_result
 from src.config.accessor import reset_env_config
 from src.desk.lead_budget import DeskModel
 from src.kernel.contracts import LLMResponse, ToolCallRequest
-from src.swarm.models import RunStatus, SwarmRun
-from src.swarm.store import SwarmStore
+from src.run_store.models import RunStatus, SwarmRun
+from src.run_store.store import SwarmStore
 
 from .test_desk_ab import _sample_filing
 from .test_desk_ab import expanded_equity as expanded_equity

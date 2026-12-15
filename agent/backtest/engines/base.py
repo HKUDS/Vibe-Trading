@@ -2700,3 +2700,27 @@ class BaseEngine(ABC):
             if pd.notna(val):
                 return float(val)
         return fallback
+
+
+def bar_date(bar: pd.Series):
+    """Extract the trading date from a bar.
+
+    Args:
+        bar: Row with a trade date, date column or timestamp index.
+
+    Returns:
+        The trading date or None when unavailable.
+    """
+    for col in ("trade_date", "date"):
+        if col in bar.index:
+            val = bar[col]
+            if hasattr(val, "date"):
+                return val.date()
+            try:
+                return pd.Timestamp(val).date()
+            except Exception:
+                pass
+    # Fall back to bar name (index timestamp)
+    if hasattr(bar, "name") and hasattr(bar.name, "date"):
+        return bar.name.date()
+    return None

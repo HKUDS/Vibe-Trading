@@ -830,3 +830,24 @@ def market_cap_usd(symbol: str, asset_class: AssetClass) -> float | None:
 account_balance_market_value = _account_balance_market_value
 coerce_position_rows = _coerce_position_rows
 positions_market_value = _positions_market_value
+
+
+def describe_intent(intent: OrderIntent | None) -> str | None:
+    """Summarize the order for both transports.
+
+    Args:
+        intent: Parsed order, if available.
+
+    Returns:
+        Side, size, symbol and instrument type, or None without an intent.
+    """
+    if intent is None:
+        return None
+    size = (
+        f"${intent.notional_usd:g}"
+        if intent.notional_usd is not None
+        else f"{intent.quantity:g} units"
+        if intent.quantity is not None
+        else "?"
+    )
+    return f"{intent.side} {size} {intent.symbol} ({intent.instrument_type.value})"

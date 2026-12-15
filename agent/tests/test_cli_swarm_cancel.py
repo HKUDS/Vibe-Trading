@@ -6,9 +6,9 @@ from datetime import datetime, timezone
 
 from cli.commands import common
 from cli.commands import swarm_runtime as legacy
-from src.swarm.models import RunStatus, SwarmRun
-from src.swarm.runtime import register_active_run
-from src.swarm.store import SwarmStore
+from src.run_store.models import RunStatus, SwarmRun
+from src.run_store.runtime import register_active_run
+from src.run_store.store import SwarmStore
 
 
 def test_cancel_reaches_a_run_only_known_through_the_active_run_index(tmp_path, monkeypatch, capsys):

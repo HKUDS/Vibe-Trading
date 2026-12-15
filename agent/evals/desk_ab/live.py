@@ -319,7 +319,7 @@ def _runner_sources():
     agent = Path(__file__).resolve().parents[2]
     directories = (
         "evals/desk_ab", "evals/grounding", "src/agent", "src/config", "src/desk", "src/kernel",
-        "src/product", "src/providers", "src/session", "src/run_store", "src/swarm", "src/tools",
+        "src/product", "src/providers", "src/session", "src/run_store", "src/tools",
     )
     sources = sorted(
         p for path in directories

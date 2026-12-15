@@ -28,7 +28,7 @@ from src.desk.definitions import (
 )
 from src.desk.nodes import COMPUTE_TOOL_NAME
 from src.projects.files import locked, write_atomic
-from src.swarm import presets
+from src.desk import presets
 from src.run_store.models import SwarmAgentSpec, SwarmTask
 from src.run_store.task_store import validate_dag
 
@@ -39,7 +39,6 @@ _MAX_YAML_NODES = 100_000
 _MIGRATION_VERSION = 3
 # Match the character set used by run_desk for node IDs on disk.
 _UNSAFE_NODE_CHARS = re.compile(r"[^A-Za-z0-9_-]+")
-_LEGACY_TASK_PREFIX = "task."
 _SNAPSHOT = PortSpec(name="snapshot", schema="snapshot/v1")
 
 
@@ -734,32 +733,6 @@ def record_migration_edit(definition_id: str, source: str, revision: int, *, dir
             return
     raise ValueError("The existing definition is missing a trusted migration receipt.")
 
-
-
-def _rewrite_legacy_ids(document: dict) -> dict[str, str]:
-    task_ids = [
-        node["node_id"].removeprefix(_LEGACY_TASK_PREFIX)
-        for node in document["nodes"] if node["node_id"].startswith(_LEGACY_TASK_PREFIX)
-    ]
-    node_ids = _task_node_ids(task_ids)
-    renames = {_LEGACY_TASK_PREFIX + task_id: node_id for task_id, node_id in node_ids.items()}
-    report_ports = {}
-    for edge in document["edges"]:
-        old_source = edge["source"]
-        edge["source"] = renames.get(old_source, old_source)
-        edge["target"] = renames.get(edge["target"], edge["target"])
-        binding = edge.get("binding")
-        if binding and edge["target"] == "report" and old_source in renames:
-            new_port = _report_input(edge["source"], binding["output_port"])
-            report_ports[binding["input_port"]] = new_port
-            binding["input_port"] = new_port
-    for node in document["nodes"]:
-        node["node_id"] = renames.get(node["node_id"], node["node_id"])
-        if node["node_id"] == "report":
-            for port in node["inputs"]:
-                port["name"] = report_ports.get(port["name"], port["name"])
-    document["revision"] += 1
-    return node_ids
 
 
 def _bind_legacy_receipt(

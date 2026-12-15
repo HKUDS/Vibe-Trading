@@ -10,8 +10,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-import src.swarm.runtime as rt
-from src.swarm.models import (
+import src.run_store.runtime as rt
+from src.run_store.models import (
     RunStatus,
     SwarmAgentSpec,
     SwarmRun,

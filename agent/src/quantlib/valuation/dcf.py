@@ -97,6 +97,7 @@ from src.quantlib.valuation.contracts import (
     ValuationError,
     require_inputs,
     require_positive,
+    require_finite as _require_finite,
 )
 
 __all__ = [
@@ -249,34 +250,6 @@ def _require_nonnegative(value: float, name: str, model: str) -> float:
         raise ValuationError(
             f"{model}: {name} must be supplied as a non-negative magnitude "
             f"(its sign is applied by the bridge formula), got {numeric!r}"
-        )
-    return numeric
-
-
-def _require_finite(value: float, name: str, model: str) -> float:
-    """Check a value is a finite number, refusing NaN and infinity.
-
-    Args:
-        value: The candidate value.
-        name: Field name for the error message.
-        model: Model name for the error message.
-
-    Returns:
-        ``value`` as a float.
-
-    Raises:
-        ValuationError: If the value is not a finite number. A non-finite
-            input here would otherwise flow through the valuation arithmetic
-            and surface as a silently wrong per-share number, which is exactly
-            the outcome the package's no-silent-defaults rule exists to prevent.
-    """
-    try:
-        numeric = float(value)
-    except (TypeError, ValueError) as exc:
-        raise ValuationError(f"{model}: {name} must be a number, got {value!r}") from exc
-    if not math.isfinite(numeric):
-        raise ValuationError(
-            f"{model}: {name} must be a finite number, got {numeric!r}"
         )
     return numeric
 

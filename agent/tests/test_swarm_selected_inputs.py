@@ -1,7 +1,7 @@
 import pytest
 
-from src.swarm.models import SwarmTask, SwarmAgentSpec
-from src.swarm.task_store import validate_dag
+from src.run_store.models import SwarmTask, SwarmAgentSpec
+from src.run_store.task_store import validate_dag
 
 
 @pytest.mark.parametrize("binding", [

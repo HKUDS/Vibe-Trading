@@ -20,7 +20,7 @@ from src.desk import migrate
 from src.desk.contracts import NodeKind
 from src.desk.definitions import load_definition, load_definition_document, load_role_card
 from src.desk.playbook import compile_playbook
-from src.swarm import presets
+from src.desk import presets
 from .test_templates import desk_home as desk_home
 
 PRESETS_DIR = Path(__file__).resolve().parents[1] / "fixtures" / "swarm_presets"

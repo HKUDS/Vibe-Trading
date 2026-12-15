@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from src.swarm.models import SwarmEvent
-from src.swarm.store import SwarmStore
+from src.run_store.models import SwarmEvent
+from src.run_store.store import SwarmStore
 
 
 def _store(tmp_path):

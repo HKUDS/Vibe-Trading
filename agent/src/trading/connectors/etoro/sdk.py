@@ -454,28 +454,6 @@ def _enrich_positions_with_metadata(cfg: EtoroConfig, positions: list[dict[str, 
             row["symbol"] = label
 
 
-def _extract_orders(payload: Any) -> list[dict[str, Any]]:
-    items: list[Any] = []
-    if isinstance(payload, list):
-        items = payload
-    elif isinstance(payload, dict):
-        for key in ("items", "data", "orders", "pendingOrders"):
-            value = payload.get(key)
-            if isinstance(value, list):
-                items = value
-                break
-    return [
-        {
-            "order_id": item.get("orderID") or item.get("orderId") or item.get("id"),
-            "instrument_id": item.get("instrumentID") or item.get("instrumentId"),
-            "status": item.get("statusID") or item.get("status"),
-            "raw": item,
-        }
-        for item in items
-        if isinstance(item, dict)
-    ]
-
-
 def _first_rate(payload: Any, instrument_id: int) -> dict[str, Any]:
     items: list[Any] = []
     if isinstance(payload, list):

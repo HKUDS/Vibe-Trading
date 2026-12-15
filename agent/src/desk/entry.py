@@ -162,7 +162,7 @@ def resolve_desk_definition(preset_id: str) -> str:
     if "/" in preset_id:
         return preset_id
 
-    from src.swarm.presets import USER_PRESETS_DIR, resolve_preset_path
+    from src.desk.presets import USER_PRESETS_DIR, resolve_preset_path
 
     migration = migrate_presets_best_effort()
     source = resolve_preset_path(preset_id)

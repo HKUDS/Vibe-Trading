@@ -487,9 +487,18 @@ def _render_html(context: dict[str, Any]) -> str:
         from jinja2 import Environment, select_autoescape
 
         env = Environment(autoescape=select_autoescape(["html", "xml"]))
-        return env.from_string(_JINJA_TEMPLATE).render(**context)
+        report = env.from_string(_JINJA_TEMPLATE).render(**context)
     except ImportError:
-        return _render_html_manual(context)
+        report = _render_html_manual(context)
+    replay = (context.get("meta") or {}).get("cost_replay")
+    if replay:
+        section = (
+            f"<h2>Daily in-sample cost replay · {_esc(replay['alpha_id'])}</h2>"
+            f"<p>Gross {replay['gross_return']:.2%} · Net {replay['net_return']:.2%}</p>"
+            f"<pre>{_esc(json.dumps(replay, indent=2, allow_nan=False))}</pre>"
+        )
+        report = report.replace("</body>", section + "</body>")
+    return report
 
 
 def _esc(value: Any) -> str:
@@ -716,6 +725,11 @@ def run_alpha_bench(**kwargs: Any) -> dict[str, Any]:
     # Load panel — the universe loader attaches the membership appropriate to
     # the market and fetches OHLCV (plus amount and vwap where available).
     try:
+        scenario = None
+        if kwargs.get("costs") is not None:
+            from src.factors.cost_replay import CostScenario
+
+            scenario = CostScenario.model_validate(kwargs["costs"])
         validate_data_requirements(registry, alpha_ids, universe)
         panel = _load_universe_panel(universe, period)
     except (ValueError, NotImplementedError, RuntimeError) as exc:
@@ -780,6 +794,16 @@ def run_alpha_bench(**kwargs: Any) -> dict[str, Any]:
         )
     except ValueError as exc:
         return {"status": "error", "error": str(exc)}
+
+    if scenario is not None:
+        from src.factors.cost_replay import replay_leader
+
+        try:
+            universe_meta["cost_replay"] = replay_leader(
+                registry, top, panel, universe, scenario
+            )
+        except (KeyError, RuntimeError, ValueError) as exc:
+            return {"status": "error", "error": f"Cost replay failed: {exc}"}
 
     context = {
         "csp": _CSP,
@@ -877,6 +901,21 @@ class AlphaBenchTool(FileBoundTool, BaseTool):
                 "enum": list(RESEARCH_MODES),
                 "default": "explore",
                 "description": "Declared research mode; metadata only, does not enforce locked evaluation.",
+            },
+            "costs": {
+                "type": "object",
+                "description": "Optional daily in-sample cost replay of the IR leader. Give capital and annual borrow_rate as decimal.",
+                "properties": {
+                    "capital": {"type": "number", "description": "Initial local currency capital."},
+                    "borrow_rate": {"type": "number", "description": "Annual short borrow rate, e.g. 0.03."},
+                    "slippage_bps": {"type": "number", "description": "Spread and fees per traded unit (bps)."},
+                    "max_participation": {"type": "number", "description": "ADV participation ceiling as a fraction."},
+                    "impact_coefficient": {"type": "number", "description": "Linear impact coefficient."},
+                    "adv_days": {"type": "integer", "description": "Trailing daily volume window."},
+                    "periods_per_year": {"type": "integer", "description": "Trading days per year for borrowing."},
+                },
+                "required": ["capital", "borrow_rate"],
+                "additionalProperties": False,
             },
             "output_dir": {
                 "type": "string",

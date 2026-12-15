@@ -17,6 +17,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Mapping
 
+from src.trading.connectors._shared import cancel_simulated_order
 from src.config.paths import get_runtime_root
 
 CONFIG_FILENAME = "dhan.json"
@@ -540,29 +541,7 @@ def cancel_order(
     if not cfg.is_paper:
         return {"status": "error", "error": _PAPER_ONLY_ERROR}
 
-    clean_id = str(order_id or "").strip()
-    if not clean_id:
-        return {"status": "error", "error": "order_id is required"}
-    if not clean_id.startswith(_PAPER_ORDER_PREFIX):
-        # The paper profile reads the real account, so a live order's id can
-        # arrive here; acknowledging it would report a cancel that never
-        # happened while the real order keeps working.
-        return {
-            "status": "error",
-            "error": (
-                f"order {clean_id!r} was not issued by this paper simulator, so it "
-                "cannot be cancelled here; cancel a real order with the broker"
-            ),
-        }
-
-    return {
-        "status": "ok",
-        "order_id": clean_id,
-        "symbol": symbol.strip().upper() if isinstance(symbol, str) and symbol.strip() else None,
-        "profile": cfg.profile,
-        "is_paper": True,
-        "cancelled": True,
-    }
+    return cancel_simulated_order(order_id, symbol, prefix=_PAPER_ORDER_PREFIX, profile=cfg.profile)
 
 
 # ---------------------------------------------------------------------------

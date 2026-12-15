@@ -170,10 +170,6 @@ def main(argv: list[str] | None = None) -> int:
         common.console.print("[red]memory requires a subcommand.[/red] Try: vibe-trading memory list")
         return common.EXIT_USAGE_ERROR
 
-    if args.list:
-        return execution._coerce_exit_code(inspection.cmd_list())
-    if args.show:
-        return execution._coerce_exit_code(inspection.cmd_show(args.show))
     if args.code:
         return execution._coerce_exit_code(inspection.cmd_code(args.code))
     if args.pine:
@@ -192,10 +188,6 @@ def main(argv: list[str] | None = None) -> int:
             sessions.cmd_session_chat(args.session_chat, args.max_iter, project=args.project))
     if args.upload:
         return execution._coerce_exit_code(sessions.cmd_upload(args.upload))
-    if args.chat:
-        from cli.main import _interactive_loop
-
-        return execution._coerce_exit_code(_interactive_loop(args.max_iter))
     if args.cont:
         return execution._coerce_exit_code(execution.cmd_continue(
             args.cont[0], args.cont[1], args.max_iter, json_mode=args.json, no_rich=args.no_rich,

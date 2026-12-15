@@ -96,21 +96,6 @@
    },
    {
     "choices": null,
-    "const": "True",
-    "default": "False",
-    "dest": "chat",
-    "help": "Interactive chat mode",
-    "kind": "_StoreTrueAction",
-    "metavar": null,
-    "nargs": 0,
-    "option_strings": [
-     "--chat"
-    ],
-    "required": false,
-    "type": null
-   },
-   {
-    "choices": null,
     "const": "None",
     "default": "None",
     "dest": "cont",
@@ -138,36 +123,6 @@
     "nargs": null,
     "option_strings": [
      "--project"
-    ],
-    "required": false,
-    "type": null
-   },
-   {
-    "choices": null,
-    "const": "True",
-    "default": "False",
-    "dest": "list",
-    "help": "List runs",
-    "kind": "_StoreTrueAction",
-    "metavar": null,
-    "nargs": 0,
-    "option_strings": [
-     "--list"
-    ],
-    "required": false,
-    "type": null
-   },
-   {
-    "choices": null,
-    "const": "None",
-    "default": "None",
-    "dest": "show",
-    "help": "Show run details",
-    "kind": "_StoreAction",
-    "metavar": "RUN_ID",
-    "nargs": null,
-    "option_strings": [
-     "--show"
     ],
     "required": false,
     "type": null
@@ -352,11 +307,8 @@
      "prompt_file",
      "json",
      "no_rich",
-     "chat",
      "cont",
      "project",
-     "list",
-     "show",
      "code",
      "pine",
      "trace",
@@ -508,6 +460,21 @@
     "nargs": null,
     "option_strings": [
      "--period"
+    ],
+    "required": false,
+    "type": null
+   },
+   {
+    "choices": null,
+    "const": "None",
+    "default": "None",
+    "dest": "costs",
+    "help": "Daily cost replay of the IR leader in --zoo, e.g. {\"capital\":100000,\"borrow_rate\":0.03}",
+    "kind": "_StoreAction",
+    "metavar": "JSON",
+    "nargs": null,
+    "option_strings": [
+     "--costs"
     ],
     "required": false,
     "type": null
@@ -676,6 +643,7 @@
      "zoo",
      "universe",
      "period",
+     "costs",
      "top",
      "horizon",
      "strict",

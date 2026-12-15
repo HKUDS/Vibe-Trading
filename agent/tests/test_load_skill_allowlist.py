@@ -1,7 +1,7 @@
 """Regression tests for the per-context ``load_skill`` skill allowlist.
 
 ``SwarmAgentSpec.skills`` documents a per-worker skill boundary
-(``src/swarm/models.py``), but before this fix the boundary only filtered the
+(``src/run_store/models.py``), but before this fix the boundary only filtered the
 skill *descriptions* shown in the worker prompt — the ``load_skill`` tool
 itself would load any skill by name, so the documented boundary was not
 enforced at runtime. ``LoadSkillTool(allowed_skills=...)`` closes that gap;

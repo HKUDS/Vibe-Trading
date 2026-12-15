@@ -17,8 +17,8 @@ from src.desk.lead_budget import DeskModel
 from src.kernel.contracts import LLMResponse, ToolCallRequest
 from src.product.context import _desk_completion_lines, _recorded_desk_completions, _remove_legacy_desk_summary
 from src.providers.settings import ModelOptions, ProviderConfig
-from src.swarm.models import SwarmEvent, SwarmRun
-from src.swarm.store import SwarmStore, swarm_runs_root
+from src.run_store.models import SwarmEvent, SwarmRun
+from src.run_store.store import SwarmStore, swarm_runs_root
 from src.tools.desk_runs_tool import DeskRunsTool, desk_run_payload, desk_runs
 from src.tools.spawn_agent_tool import child_exclusion
 from src.tools.swarm_tool import RunDeskTool
