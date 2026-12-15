@@ -2699,12 +2699,6 @@
     "windowReturns": "Retorno por janela",
     "tradeNumber": "Operação nº"
   },
-  "thinking": {
-    "processing": "Processamento",
-    "running": "Em execução",
-    "done": "Concluído",
-    "steps": "Etapas {{count}}"
-  },
   "runnerStatus": {
     "connectorRuntime": "Runtime do conector",
     "configuredProfiles": "Perfis de runtime do conector configurados",

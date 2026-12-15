@@ -378,8 +378,6 @@ def client(server_settings, tmp_path, monkeypatch):
     import api_server
 
     monkeypatch.setenv("VIBE_TRADING_GOAL_DB_PATH", str(tmp_path / "goals.db"))
-    from src.api import goal_routes
-    monkeypatch.setattr(goal_routes, "_goal_store", None)
     monkeypatch.setattr(api_server, "_session_service", None)
     monkeypatch.setattr(api_server, "SESSIONS_DIR", tmp_path / "sessions")
     monkeypatch.setattr(api_server, "RUNS_DIR", tmp_path / "runs")

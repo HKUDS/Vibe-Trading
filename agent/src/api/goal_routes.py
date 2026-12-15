@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from src.goal.store import get_goal_store as _get_goal_store
 from src.tools.path_utils import FileRoots
 
 from src.config.accessor import get_env_config
@@ -113,17 +114,6 @@ class UpdateGoalResponse(BaseModel):
     snapshot: GoalSnapshotResponse
 
 
-_goal_store = None
-
-
-def _get_goal_store():
-    """Return the shared finance goal store."""
-    global _goal_store
-    if _goal_store is None:
-        from src.goal import GoalStore
-
-        _goal_store = GoalStore()
-    return _goal_store
 
 
 def register_goal_routes(app: FastAPI, host) -> None:

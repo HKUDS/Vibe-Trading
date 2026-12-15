@@ -34,16 +34,13 @@ import pandas as pd
 import requests
 
 from backtest.loaders.base import (
-    cached_loader_fetch,
-    label_intraday_bars,
     check_budget,
     positive_env_float,
     positive_env_int,
-    retry_with_budget,
     validate_date_range,
-    validate_ohlc,
 )
 from backtest.loaders.registry import register
+from backtest.loaders._udf import _candle_frame, _fetch_bars, _merge_pages, _request_page
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +71,6 @@ _WALLEX_TIMEOUT_S = positive_env_int("WALLEX_TIMEOUT_S", 20)
 _WALLEX_FETCH_BUDGET_S = positive_env_float("WALLEX_FETCH_BUDGET_S", 90.0)
 _WALLEX_PROBE_TIMEOUT_S = positive_env_int("WALLEX_PROBE_TIMEOUT_S", 8)
 
-_OUTPUT_COLUMNS = ["open", "high", "low", "close", "volume"]
 
 _HEADERS = {"User-Agent": "TraderBot/vibe-trading-loader"}
 
@@ -161,34 +157,9 @@ class DataLoader:
             )
             return {}
 
-        start_ts = int(pd.Timestamp(start_date).timestamp())
-        end_ts = int((pd.Timestamp(end_date) + pd.Timedelta(days=1)).timestamp())
-        session = _session()
-
-        result: Dict[str, pd.DataFrame] = {}
-        for code in codes:
-            symbol = map_symbol(code)
-            try:
-                df = cached_loader_fetch(
-                    source=self.name,
-                    symbol=symbol,
-                    timeframe=interval,
-                    start_date=start_date,
-                    end_date=end_date,
-                    fields=None,
-                    fetch=lambda symbol=symbol: self._fetch_one(
-                        session, symbol, resolution, start_ts, end_ts
-                    ),
-                )
-                df = label_intraday_bars(
-                    df, source=self.name, code=code, interval=interval.strip(),
-                    start_date=start_date, end_date=end_date,
-                )
-                if df is not None and not df.empty:
-                    result[code] = df
-            except Exception as exc:  # noqa: BLE001 — one bad symbol must not abort the batch
-                logger.warning("Wallex failed for %s: %s", symbol, exc)
-        return result
+        return _fetch_bars(
+            self, codes, start_date, end_date, interval, resolution, _session(), map_symbol
+        )
 
     def _fetch_one(
         self,
@@ -209,31 +180,10 @@ class DataLoader:
             check_budget(deadline, label, budget_s=_WALLEX_FETCH_BUDGET_S)
             window_end = min(window_start + span, end_ts)
 
-            def _do_request(
-                window_start: int = window_start, window_end: int = window_end
-            ) -> dict:
-                resp = session.get(
-                    HISTORY_URL,
-                    params={
-                        "symbol": symbol,
-                        "resolution": resolution,
-                        "from": window_start,
-                        "to": window_end,
-                    },
-                    timeout=_WALLEX_TIMEOUT_S,
-                )
-                if resp.status_code in {429, 500, 502, 503, 504}:
-                    raise requests.HTTPError(
-                        f"Wallex HTTP {resp.status_code}", response=resp
-                    )
-                resp.raise_for_status()
-                return resp.json()
-
-            data = retry_with_budget(
-                _do_request,
-                transient=(requests.RequestException, TimeoutError),
-                deadline=deadline,
-                label=label,
+            data = _request_page(
+                session, HISTORY_URL,
+                {"symbol": symbol, "resolution": resolution, "from": window_start, "to": window_end},
+                timeout=_WALLEX_TIMEOUT_S, deadline=deadline, label=label,
             )
             if data.get("s") == "error":
                 raise requests.RequestException(
@@ -241,34 +191,9 @@ class DataLoader:
                 )
             times = data.get("t") or []
             if times:
-                frames.append(
-                    pd.DataFrame(
-                        {
-                            "trade_date": pd.to_datetime(times, unit="s"),
-                            "open": pd.to_numeric(data["o"], errors="coerce"),
-                            "high": pd.to_numeric(data["h"], errors="coerce"),
-                            "low": pd.to_numeric(data["l"], errors="coerce"),
-                            "close": pd.to_numeric(data["c"], errors="coerce"),
-                            "volume": pd.to_numeric(
-                                data.get("v") or [0.0] * len(times), errors="coerce"
-                            ),
-                        }
-                    )
-                )
+                frames.append(_candle_frame(data, times))
             window_start = window_end
             if window_start < end_ts:
                 time.sleep(_PAGE_SLEEP_S)
 
-        if not frames:
-            return None
-
-        df = pd.concat(frames).set_index("trade_date").sort_index()
-        df = df[~df.index.duplicated(keep="last")]
-        start_dt = pd.Timestamp(start_ts, unit="s")
-        end_dt = pd.Timestamp(end_ts, unit="s")
-        df = df[(df.index >= start_dt) & (df.index < end_dt)]
-        df = df[_OUTPUT_COLUMNS].dropna(subset=["open", "high", "low", "close"])
-        if df.empty:
-            return None
-        df = validate_ohlc(df)
-        return df.astype("float64") if not df.empty else None
+        return _merge_pages(frames, start_ts, end_ts)

@@ -115,25 +115,19 @@ def _read_scheduled_briefing(session_id: str) -> Optional[tuple[str, str]]:
     # Every firing creates a fresh session. A retry must never forward a
     # later private follow-up or a background wake to the scheduled channel.
     thread_log = getattr(getattr(svc, "store", None), "thread_log", None)
-    if callable(thread_log):
-        from src.session.replay import project_turn
+    if not callable(thread_log):
+        # Message lists cannot distinguish scheduled output from private follow-ups.
+        return None
+    from src.session.replay import project_turn
 
-        items = thread_log(session_id).read()
-        first = next((item for item in items if item.type == "turn_start"), None)
-        if first is None or first.get("origin") == "background":
-            return None
-        reply = project_turn(items, first.turn_id)
-        if not reply.status or reply.content is None:
-            return None
-        return reply.status, reply.content
-    # Embedded legacy runtimes expose only the message-list interface.
-    for message in reversed(svc.get_messages(session_id, limit=50)):
-        if message.role != "assistant":
-            continue
-        status = (message.metadata or {}).get("status")
-        if isinstance(status, str) and status:
-            return status, message.content or ""
-    return None
+    items = thread_log(session_id).read()
+    first = next((item for item in items if item.type == "turn_start"), None)
+    if first is None or first.get("origin") == "background":
+        return None
+    reply = project_turn(items, first.turn_id)
+    if not reply.status or reply.content is None:
+        return None
+    return reply.status, reply.content
 
 
 async def _send_scheduled_briefing(

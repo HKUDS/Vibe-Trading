@@ -2693,12 +2693,6 @@
     "windowReturns": "ウィンドウ別リターン",
     "tradeNumber": "取引番号"
   },
-  "thinking": {
-    "processing": "処理中",
-    "running": "実行中",
-    "done": "完了",
-    "steps": "{{count}} ステップ"
-  },
   "runnerStatus": {
     "connectorRuntime": "コネクタ稼働状況",
     "configuredProfiles": "設定済みコネクタプロファイル",

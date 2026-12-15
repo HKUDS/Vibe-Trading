@@ -2699,12 +2699,6 @@
     "windowReturns": "بازده هر پنجره",
     "tradeNumber": "معامله #"
   },
-  "thinking": {
-    "processing": "در حال پردازش",
-    "running": "در حال اجرا",
-    "done": "تمام شد",
-    "steps": "{{count}} گام"
-  },
   "runnerStatus": {
     "connectorRuntime": "ران‌تایم کانکتور",
     "configuredProfiles": "پروفایل‌های پیکربندی‌شده ران‌تایم کانکتور",

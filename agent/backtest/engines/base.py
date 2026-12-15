@@ -148,31 +148,6 @@ def _detect_market_for_align(code: str) -> str:
     return "equity"
 
 
-# ─── Forward-fill helpers (numpy, avoid pandas overhead) ───
-
-
-def _ffill_1d(col: np.ndarray, limit: int) -> None:
-    """In-place forward-fill a 1D array with limit."""
-    count = 0
-    last_valid = np.nan
-    for i in range(len(col)):
-        if np.isnan(col[i]):
-            count += 1
-            if count <= limit and not np.isnan(last_valid):
-                col[i] = last_valid
-        else:
-            last_valid = col[i]
-            count = 0
-
-
-def _ffill_2d(arr: np.ndarray, limit: int = 5) -> np.ndarray:
-    """Forward-fill NaN values column-wise with limit."""
-    out = arr.copy()
-    for col in range(out.shape[1]):
-        _ffill_1d(out[:, col], limit)
-    return out
-
-
 # ─── Signal alignment (reused from daily_portfolio logic) ───
 
 

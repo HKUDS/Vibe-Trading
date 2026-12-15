@@ -21,17 +21,14 @@ import urllib.request
 import certifi
 import pandas as pd
 
-from backtest.loaders._symbol_utils import _is_etf_listed
-from backtest.loaders.additive_conversion import convert_additive_to_multiplicative
+from backtest.loaders.additive_conversion import _fetch_equity_bars
 from backtest.loaders.base import (
-    RAW_CACHE_FIELDS,
     cached_loader_fetch,
-    stamp_raw,
     validate_date_range,
     wants_raw,
 )
 from backtest.loaders.registry import register
-from backtest.loaders.acquisition import remaining_timeout, source_deadline
+from backtest.loaders.acquisition import remaining_timeout
 
 logger = logging.getLogger(__name__)
 
@@ -129,83 +126,13 @@ class DataLoader:
             return {}
 
         self.fetch_errors = {}
-        result: Dict[str, pd.DataFrame] = {}
-        for code in codes:
-            until = source_deadline.get()
-            if until is not None and time.monotonic() >= until:
-                self.fetch_errors[code] = "request_deadline"
-                continue
-            if raw and not _is_a_share(code):
-                self.fetch_errors[code] = "adjustment_unsupported"
-                continue
-            try:
-                if raw:
-                    # The same entry the #1541 companion below reads and writes.
-                    unadjusted = stamp_raw(cached_loader_fetch(
-                        source=self.name,
-                        symbol=code,
-                        timeframe=interval,
-                        start_date=start_date,
-                        end_date=end_date,
-                        fields=list(RAW_CACHE_FIELDS),
-                        source_revision=_CACHE_REVISION,
-                        fetch=lambda code=code: self._fetch_one(
-                            code, start_date, end_date, forward_adjusted=False
-                        ),
-                    ))
-                    if unadjusted is not None:
-                        result[code] = unadjusted
-                    continue
-                df = cached_loader_fetch(
-                    source=self.name,
-                    symbol=code,
-                    timeframe=interval,
-                    start_date=start_date,
-                    end_date=end_date,
-                    fields=None,
-                    source_revision=_CACHE_REVISION,
-                    fetch=lambda code=code: self._fetch_one(code, start_date, end_date),
-                )
-                if df is not None and not df.empty and _is_a_share(code) and not _is_etf_listed(code):
-                    # #1541: the additive qfq cannot serve returns; convert to
-                    # the multiplicative convention when the raw companion
-                    # supports it, keeping the additive series otherwise.
-                    raw_df = None
-                    try:
-                        raw_df = cached_loader_fetch(
-                            source=self.name,
-                            symbol=code,
-                            timeframe=interval,
-                            start_date=start_date,
-                            end_date=end_date,
-                            fields=["raw"],
-                            source_revision=_CACHE_REVISION,
-                            fetch=lambda code=code: self._fetch_one(
-                                code, start_date, end_date, forward_adjusted=False
-                            ),
-                        )
-                    except Exception as exc:  # noqa: BLE001 - degrade to additive
-                        logger.warning(
-                            "tencent raw companion fetch failed for %s, serving additive: %s",
-                            code,
-                            exc,
-                        )
-                    converted = convert_additive_to_multiplicative(raw_df, df)
-                    if converted is not None:
-                        converted.attrs = {
-                            **getattr(df, "attrs", {}),
-                            "adjustment": "split_dividend",
-                        }
-                        result[code] = converted
-                        continue
-                if df is not None and not df.empty:
-                    result[code] = df
-            except Exception as exc:
-                from .base import acquisition_error_kind
-
-                self.fetch_errors[code] = acquisition_error_kind(exc)
-                logger.warning("tencent failed for %s: %s", code, exc)
-        return result
+        return _fetch_equity_bars(
+            codes, start_date, end_date, interval, source=self.name, errors=self.fetch_errors,
+            raw=raw, is_a_share=_is_a_share, cache=cached_loader_fetch,
+            adjusted_fetch=lambda code: self._fetch_one(code, start_date, end_date),
+            raw_fetch=lambda code: self._fetch_one(code, start_date, end_date, forward_adjusted=False),
+            revision=lambda code: _CACHE_REVISION,
+        )
 
     def _request_page(
         self, code: str, start_date: str, end_date: str, forward_adjusted: bool = True,

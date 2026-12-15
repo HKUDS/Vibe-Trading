@@ -1035,3 +1035,21 @@ class GoalStore:
             contradicts_claim_ids=list(_json_loads(row["contradicts_claim_ids_json"], [])),
             created_at=row["created_at"],
         )
+
+
+_shared_store: GoalStore | None = None
+_store_lock = threading.Lock()
+
+
+def get_goal_store() -> GoalStore:
+    """Open the finance ledger shared by CLI, MCP and REST on first use.
+
+    Returns:
+        The store for the currently configured database path.
+    """
+    global _shared_store
+    path = _default_db_path()
+    with _store_lock:
+        if _shared_store is None or _shared_store.db_path != path:
+            _shared_store = GoalStore(path)
+        return _shared_store

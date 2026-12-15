@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from src.utils.json_values import json_scalar as _json_safe
 import json
 import logging
 import math
@@ -265,16 +266,6 @@ def _raw_route(loader_cls: type, source: str, market: str, symbol: str) -> str |
     if price_caliber(source, market, symbol) in _UNADJUSTED_CALIBERS:
         return "native"
     return None
-
-
-def _json_safe(value: Any) -> Any:
-    if hasattr(value, "isoformat"):
-        return value.isoformat()
-    if hasattr(value, "item"):
-        value = value.item()
-    if isinstance(value, float) and not math.isfinite(value):
-        return None
-    return value
 
 
 def _fetch_market_data_direct(

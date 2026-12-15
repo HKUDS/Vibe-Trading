@@ -654,37 +654,6 @@ class ProjectStore:
             self._write_idea(idea)
             return idea
 
-    def replace_idea(self, idea: Idea, *, source: str = "agent") -> Idea:
-        """Write a whole idea record, as SDM's ``update_artifact`` did.
-
-        Args:
-            idea: Full record; its id must exist.
-            source: Who writes it; a user-owned idea takes only ``user``.
-
-        Returns:
-            The stored record.
-
-        Raises:
-            KeyError: If the idea does not exist.
-            ValueError: For an invalid field or a skipped validation step.
-            ProjectRefused: For a user-owned idea written by another source.
-        """
-        _check_source(source)
-        current = self.get_idea(idea.idea_id)
-        if current is None:
-            raise KeyError(f"idea not found: {idea.idea_id}")
-        _owner_check(current.source, source, "this idea")
-        with self._root_lock(), self._project_lock(current.project_id):
-            validate_validation_status_transition(
-                ValidationStatus(current.validation_status), ValidationStatus(idea.validation_status)
-            )
-            idea = replace(idea, project_id=current.project_id, kind=current.kind, source=current.source,
-                           created_at=current.created_at, legacy_ids=current.legacy_ids, updated_at=now_iso())
-            self._validate_idea(idea)
-            self._check_unique_name(idea)
-            self._write_idea(idea)
-            return idea
-
     # -- benches and decay ------------------------------------------------------
 
     def _bench_path(self, idea: Idea) -> Path:

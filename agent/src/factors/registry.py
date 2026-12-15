@@ -472,10 +472,3 @@ def get_default_registry() -> Registry:
         if _registry_cache is None:
             _registry_cache = Registry()
         return _registry_cache
-
-
-def reset_default_registry() -> None:
-    """Drop the cached registry (test hook; do not call in production)."""
-    global _registry_cache
-    with _registry_cache_lock:
-        _registry_cache = None

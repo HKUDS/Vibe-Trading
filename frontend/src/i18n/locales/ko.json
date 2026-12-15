@@ -2693,12 +2693,6 @@
     "windowReturns": "구간별 수익률",
     "tradeNumber": "거래 번호"
   },
-  "thinking": {
-    "processing": "처리 중",
-    "running": "실행 중",
-    "done": "완료",
-    "steps": "{{count}}단계"
-  },
   "runnerStatus": {
     "connectorRuntime": "커넥터 운영 상태",
     "configuredProfiles": "구성된 커넥터 프로필",

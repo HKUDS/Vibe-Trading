@@ -9,6 +9,7 @@ The CLI and Web UI share this pipeline. Categories use the following thresholds.
 
 from __future__ import annotations
 
+from src.factors import bench_core
 import logging
 import math
 import os
@@ -27,18 +28,13 @@ from src.quantlib.multipletesting import (
 )
 from src.factors.registry import (
     Registry,
-    RegistryError,
-    SkipAlpha,
     get_default_registry,
 )
-from src.factors.data_availability import build_availability_contract
-from src.factors.research_contract import build_bench_research_contract
 from src.factors.universes.registry import (
     enrich_panel,
     fundamental_exclusion_error,
     fundamental_source_note,
     split_supported_alphas,
-    validate_data_requirements,
 )
 from src.tools.alpha_bench_tool import _MAX_HORIZON, _compute_forward_returns, _load_universe_panel, _parse_period
 
@@ -76,12 +72,7 @@ def _compute_single_alpha(args: Any) -> dict[str, Any]:
             return {"skip": {"id": alpha_id, "reason": "worker inputs not initialized", "kind": "unexpected"}}
 
     reg = get_default_registry()
-    try:
-        return {"row": evaluate_alpha(reg, alpha_id, panel, return_df)}
-    except (SkipAlpha, RegistryError, RuntimeError, KeyError, ValueError) as exc:
-        return {"skip": {"id": alpha_id, "reason": str(exc), "kind": "typed"}}
-    except Exception as exc:  # noqa: BLE001
-        return {"skip": {"id": alpha_id, "reason": f"unexpected: {exc}", "kind": "unexpected"}}
+    return bench_core.score_one(lambda aid: evaluate_alpha(reg, aid, panel, return_df), alpha_id)
 
 
 def t_stat(ic_mean: float, ic_std: float, n: int) -> float:
@@ -235,29 +226,16 @@ def run_bench(
         return entry
 
     try:
-        validate_data_requirements(reg, alpha_ids, universe)
-        if on_stage:
-            on_stage("loading_data")
-        panel = _load_universe_panel(universe, period)
-    except (ValueError, NotImplementedError, RuntimeError) as exc:
+        panel, return_df = bench_core.prepare_panel(
+            reg, alpha_ids, universe, period, horizon, load=_load_universe_panel,
+            enrich=enrich_panel, parse_period=_parse_period, returns=_compute_forward_returns, on_stage=on_stage,
+        )
+    except ValueError as exc:
         entry["status"] = "error"
-        entry["error"] = f"universe load failed: {exc}"
+        entry["error"] = str(exc)
         entry["wall_seconds"] = round(time.monotonic() - start, 2)
         return entry
 
-    try:
-        panel = enrich_panel(reg, alpha_ids, panel, universe, *_parse_period(period))
-        if on_stage:
-            on_stage("preparing_returns")
-        return_df = _compute_forward_returns(panel, horizon=horizon)
-    except Exception as exc:  # noqa: BLE001
-        entry["status"] = "error"
-        entry["error"] = f"forward returns failed: {exc}"
-        entry["wall_seconds"] = round(time.monotonic() - start, 2)
-        return entry
-
-    rows: list[dict[str, Any]] = []
-    skipped: list[dict[str, Any]] = []
     n_total = len(alpha_ids)
     if on_stage:
         on_stage("computing")
@@ -291,45 +269,21 @@ def run_bench(
                 fut = pool.submit(_compute_single_alpha, aid)
                 future_to_id[fut] = aid
 
-            n_done = 0
-            for fut in as_completed(future_to_id):
-                n_done += 1
-                aid = future_to_id[fut]
-                try:
-                    result = fut.result()
-                except Exception as exc:  # noqa: BLE001
-                    logger.exception("bench: worker crash on %s", aid)
-                    skipped.append({"id": aid, "reason": f"worker crash: {exc}", "kind": "unexpected"})
-                    result = None
-
-                if result is not None:
-                    if "row" in result:
-                        rows.append(result["row"])
-                    elif "skip" in result:
-                        skipped.append(result["skip"])
-
-                if on_progress is not None:
+            def completed():
+                for fut in as_completed(future_to_id):
+                    aid = future_to_id[fut]
                     try:
-                        on_progress(n_done, n_total, aid)
-                    except Exception:  # noqa: BLE001
-                        logger.exception("on_progress callback raised; ignoring")
-    else:
-        for idx, aid in enumerate(alpha_ids, start=1):
-            try:
-                rows.append(evaluate_alpha(reg, aid, panel, return_df))
-            except (SkipAlpha, RegistryError, RuntimeError, KeyError, ValueError) as exc:
-                skipped.append({"id": aid, "reason": str(exc), "kind": "typed"})
-            except Exception as exc:  # noqa: BLE001
-                logger.exception("bench: unexpected failure on %s", aid)
-                skipped.append(
-                    {"id": aid, "reason": f"unexpected: {exc}", "kind": "unexpected"}
-                )
+                        result = fut.result()
+                    except Exception as exc:
+                        logger.exception("bench: worker crash on %s", aid)
+                        result = {"skip": {"id": aid, "reason": f"worker crash: {exc}", "kind": "unexpected"}}
+                    yield aid, result
 
-            if on_progress is not None:
-                try:
-                    on_progress(idx, n_total, aid)
-                except Exception:  # noqa: BLE001
-                    logger.exception("on_progress callback raised; ignoring")
+            rows, skipped = bench_core.collect_rows(completed(), n_total, on_progress)
+    else:
+        rows, skipped = bench_core.evaluate_series(
+            alpha_ids, lambda aid: evaluate_alpha(reg, aid, panel, return_df), on_progress,
+        )
 
     for row in rows:
         row["_category"] = categorise(row)
@@ -351,45 +305,10 @@ def run_bench(
             "category": r["_category"],
         }
 
-    # Forward universe metadata (e.g. survivorship_bias flag from sp500
-    # loader). Panel meta lives in panel["_meta"] when the loader chooses to
-    # set it; absence is fine.
-    universe_meta_raw = panel.get("_meta") if isinstance(panel, dict) else None
-    universe_meta: dict[str, Any] = {}
-    if universe_meta_raw is not None:
-        try:
-            # Could be a pandas object or a plain dict.
-            if hasattr(universe_meta_raw, "to_dict"):
-                universe_meta = dict(universe_meta_raw.to_dict())
-            else:
-                universe_meta = dict(universe_meta_raw)
-        except Exception:  # noqa: BLE001
-            universe_meta = {"raw": str(universe_meta_raw)}
-
-    required_fields = sorted(
-        {
-            str(column)
-            for aid in alpha_ids
-            for column in (reg.get(aid).meta or {}).get("columns_required", [])
-        }
-    )
-    universe_meta["data_availability"] = build_availability_contract(
-        panel,
-        universe=universe,
-        period=period,
-        required_fields=required_fields,
-    )
-    universe_meta["research"] = build_bench_research_contract(
-        mode=research_mode,
-        stage=research_stage,
-        universe=universe,
-        period=period,
-        factor_ids=alpha_ids,
-        zoo=zoo,
-        lineage=research_lineage,
-        transformations=research_transformations,
-        horizon=horizon,
-        method="rank_ic",
+    universe_meta = bench_core.evidence_metadata(
+        reg, alpha_ids, panel, universe, period, mode=research_mode, stage=research_stage,
+        zoo=zoo, lineage=research_lineage, transformations=research_transformations,
+        horizon=horizon, method="rank_ic",
     )
 
     # Multiple-testing correction. `n_alphas_tested` has always been carried

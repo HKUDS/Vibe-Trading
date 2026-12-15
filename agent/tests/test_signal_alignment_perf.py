@@ -18,8 +18,6 @@ from backtest.engines.base import (
     BaseEngine,
     _align,
     _detect_market_for_align,
-    _ffill_1d,
-    _ffill_2d,
 )
 from backtest.engines.china_a import ChinaAEngine
 
@@ -550,49 +548,6 @@ class TestExecuteBarsOptimization:
 
 
 # ---------------------------------------------------------------------------
-# TestFfillHelpers: verify numpy ffill correctness
-# ---------------------------------------------------------------------------
-
-
-class TestFfillHelpers:
-    """Verify numpy-based forward-fill helpers."""
-
-    def test_ffill_1d_basic(self) -> None:
-        arr = np.array([1.0, np.nan, np.nan, 4.0, np.nan])
-        _ffill_1d(arr, limit=2)
-        expected = np.array([1.0, 1.0, 1.0, 4.0, 4.0])
-        np.testing.assert_array_equal(arr, expected)
-
-    def test_ffill_1d_limit_exceeded(self) -> None:
-        arr = np.array([1.0, np.nan, np.nan, np.nan, 5.0])
-        _ffill_1d(arr, limit=1)
-        expected = np.array([1.0, 1.0, np.nan, np.nan, 5.0])
-        np.testing.assert_array_equal(arr, expected)
-
-    def test_ffill_2d_column_wise(self) -> None:
-        arr = np.array([[1.0, 10.0], [np.nan, np.nan], [3.0, np.nan], [np.nan, 40.0]])
-        result = _ffill_2d(arr, limit=2)
-        # Column 0: [1, 1, 3, 3]
-        # Column 1: [10, 10, 10, 40]
-        assert result[1, 0] == 1.0
-        assert result[3, 0] == 3.0
-        assert result[1, 1] == 10.0
-        assert result[2, 1] == 10.0
-
-    def test_ffill_1d_leading_nan(self) -> None:
-        """Leading NaN with no valid predecessor stays NaN."""
-        arr = np.array([np.nan, np.nan, 3.0, np.nan])
-        _ffill_1d(arr, limit=5)
-        assert np.isnan(arr[0])
-        assert np.isnan(arr[1])
-        assert arr[2] == 3.0
-        assert arr[3] == 3.0
-
-
-# ---------------------------------------------------------------------------
-# TestDetectMarket: verify market detection helper
-# ---------------------------------------------------------------------------
-
 
 class TestDetectMarket:
     """Verify _detect_market_for_align classification."""

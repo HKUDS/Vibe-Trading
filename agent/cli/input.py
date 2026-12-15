@@ -263,29 +263,17 @@ def _prompt_rule() -> str:
     return "─" * max(10, cols)
 
 
-def ctrl_c_within_window(session: PromptSession, window_sec: float = _EXIT_HINT_GAP_SEC) -> bool:
-    """Read the most recent two-press Ctrl+C exit decision.
+def ctrl_c_within_window(session: PromptSession) -> bool:
+    """Read the decision recorded at the instant the key was pressed.
 
     Args:
-        session: Active prompt session supplying the Ctrl+C state.
-        window_sec: Window length in seconds for the timestamp fallback. The key binding normally
-            supplies a cached decision.
+        session: Interactive prompt session.
 
     Returns:
-        True if the cached decision, or the fallback check against the prior press timestamp,
-        signals exit.
+        True when the second press was within the exit window.
     """
     state = getattr(session, "vibe_ctrl_c_state", None)
-    if state is None:
-        return False
-    # Primary path — the keybinding cached the press-time decision.
-    if hasattr(state, "last_window_hit"):
-        return bool(state.last_window_hit)
-    # Legacy fallback for test doubles that only set ``last_press_ts``.
-    last_ts = getattr(state, "last_press_ts", 0.0)
-    if last_ts <= 0.0:
-        return False
-    return (time.monotonic() - last_ts) < window_sec
+    return bool(state and state.last_window_hit)
 
 
 __all__ = [

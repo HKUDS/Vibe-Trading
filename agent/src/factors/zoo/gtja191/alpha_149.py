@@ -13,6 +13,7 @@ Notes: Downside beta vs. benchmark; uses fallback cross-sectional mean if benchm
 """
 from __future__ import annotations
 
+from src.factors.base import benchmark_close
 import numpy as np
 import pandas as pd
 
@@ -61,16 +62,6 @@ def compute(panel):
     Returns:
         pd.DataFrame with index = panel["close"].index, columns = panel["close"].columns.
     """
-    def _bench_close():
-        """Benchmark close fallback: cross-sectional mean of `close`."""
-        if "benchmark_close" in panel:
-            return panel["benchmark_close"]
-        c = panel["close"]
-        return pd.DataFrame(
-            np.tile(c.mean(axis=1).to_numpy().reshape(-1, 1), (1, c.shape[1])),
-            index=c.index,
-            columns=c.columns,
-        )
     c = panel["close"]
-    bench = _bench_close()
+    bench = benchmark_close(panel)
     return downside_beta(c, bench, 252)

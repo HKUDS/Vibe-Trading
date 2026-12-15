@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+from src.utils.json_values import finite_json as _json_safe
 import csv
 import hashlib
 import re
 from decimal import Decimal, InvalidOperation
 import json
-import math
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -391,16 +391,6 @@ def _serialised_size(value: Any) -> int:
         default=str,
     )
     return len(rendered.encode("utf-8"))
-
-
-def _json_safe(value: Any) -> Any:
-    if isinstance(value, float):
-        return value if math.isfinite(value) else None
-    if isinstance(value, Mapping):
-        return {str(key): _json_safe(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_safe(item) for item in value]
-    return value
 
 
 def _is_scalar(value: Any) -> bool:

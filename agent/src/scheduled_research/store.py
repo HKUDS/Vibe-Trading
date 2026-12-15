@@ -1,16 +1,10 @@
-"""SQLite job rows for production. Explicit JSON paths support legacy import and export.
-
-Only the API lifespan owns research dispatch. Standalone workers own tracking only.
-"""
+"""SQLite job storage with one-time, read-only import of legacy JSON."""
 
 from __future__ import annotations
 
 import json
-import logging
-import os
 import sqlite3
 from contextlib import closing, contextmanager
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -21,19 +15,9 @@ from src.scheduled_research.models import (
     validate_schedule,
     validate_timezone_shape,
 )
-from src.scheduling.job_files import extract_jobs, fsync_dir
+from src.scheduling.job_files import extract_jobs
 
-logger = logging.getLogger(__name__)
-
-_STORE_FILENAME = "scheduled_research_jobs.json"
-# Stays 1 across scheduler unification: the new job fields (``executor_kind``,
-# ``internal_callable``) and ``source_type="system"`` are additive and this
-# version's reader defaults them for old files. The documented flip side is
-# fail-closed: pre-unification code rejects a ``source_type="system"`` row in
-# ``from_dict`` and quarantines the WHOLE file as ``.corrupt-<ts>`` — so
-# downgrading to a version before scheduler-unification requires removing
-# system job rows first.
-_SCHEMA_VERSION = 1
+_STORE_FILENAME = "scheduled_research_jobs.db"
 
 
 def _default_store_path() -> Path:
@@ -47,24 +31,6 @@ def _default_store_path() -> Path:
     return get_runtime_root() / "scheduled_research" / _STORE_FILENAME
 
 
-class CorruptStoreError(RuntimeError):
-    """Raised when the store exists but cannot be parsed.
-
-    The corrupt file is renamed aside (quarantined) before this is raised.
-
-    Attributes:
-        original: Path that failed to parse.
-        quarantined: Path the corrupt file was moved to.
-        cause: Short description of the parse failure.
-    """
-
-    def __init__(self, original: Path, quarantined: Path, cause: str) -> None:
-        super().__init__(f"scheduled-research store {original} is corrupt ({cause}); quarantined to {quarantined}")
-        self.original = original
-        self.quarantined = quarantined
-        self.cause = cause
-
-
 class LegacyImportError(RuntimeError):
     """The original job file needs repair before SQLite can take ownership."""
 
@@ -72,13 +38,8 @@ class LegacyImportError(RuntimeError):
 class ScheduledResearchJobStore:
     """Durable, crash-safe persistence for scheduled research jobs.
 
-    The store is a thin envelope around a dict of
-    :class:`~src.scheduled_research.models.ScheduledResearchJob` keyed by
-    job id. It owns only serialization and atomic I/O; scheduling decisions
-    live elsewhere.
-
-    Attributes:
-        path: SQLite file in production, or an explicitly selected JSON file.
+    A supplied JSON path selects its sibling database. JSON is read only
+    during the initial transaction and is never overwritten or removed.
     """
 
     def __init__(self, path: Optional[Path] = None) -> None:
@@ -89,8 +50,8 @@ class ScheduledResearchJobStore:
                 ``<runtime root>/scheduled_research/scheduled_research_jobs.db``
                 (see :func:`_default_store_path`).
         """
-        self.sqlite = path is None
-        self.path = path if path is not None else _default_store_path().with_suffix(".db")
+        path = path or _default_store_path()
+        self.path = path.with_suffix(".db") if path.suffix == ".json" else path
 
     @contextmanager
     def _connection(self):
@@ -107,7 +68,7 @@ class ScheduledResearchJobStore:
                     # it would let the next startup accept an empty database.
                     source = self.path.with_suffix(".json")
                     try:
-                        legacy = ScheduledResearchJobStore(source)._read_json()
+                        legacy = self._read_json(source)
                     except (OSError, ValueError, KeyError, TypeError) as exc:
                         raise LegacyImportError(
                             f"Cannot import scheduled research from {source}. "
@@ -147,11 +108,7 @@ class ScheduledResearchJobStore:
 
         Returns:
             False if the SQLite row was edited, replaced or deleted since the read.
-            Explicit JSON files retain the original single-writer behavior.
         """
-        if not self.sqlite:
-            self.upsert(job, validate=validate)
-            return True
         if validate:
             validate_schedule(job.schedule)
             validate_timezone_shape(job.timezone)
@@ -182,23 +139,16 @@ class ScheduledResearchJobStore:
             written.
 
         Raises:
-            CorruptStoreError: When an explicit JSON store cannot be parsed.
             LegacyImportError: When the first SQLite import cannot read the old store.
         """
-        if self.sqlite:
-            with self._connection() as db:
-                return {key: self._decode(raw)
-                        for key, raw in db.execute("SELECT id,row FROM jobs")}
-        try:
-            return self._read_json()
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            quarantined = self._quarantine(str(exc))
-            raise CorruptStoreError(self.path, quarantined, str(exc)) from exc
+        with self._connection() as db:
+            return {key: self._decode(raw)
+                    for key, raw in db.execute("SELECT id,row FROM jobs")}
 
-    def _read_json(self) -> Dict[str, ScheduledResearchJob]:
-        """Read a legacy store without renaming or modifying the source."""
+    @staticmethod
+    def _read_json(source: Path) -> Dict[str, ScheduledResearchJob]:
         try:
-            raw = self.path.read_text(encoding="utf-8")
+            raw = source.read_text(encoding="utf-8")
         except FileNotFoundError:
             return {}
         rows = extract_jobs(json.loads(raw))
@@ -208,36 +158,16 @@ class ScheduledResearchJobStore:
     def save(self, jobs: Dict[str, ScheduledResearchJob]) -> None:
         """Atomically persist the full job set.
 
-        Write sequence: temp file in same dir -> fsync -> os.replace -> fsync
-        parent dir. A SIGKILL at any step leaves either the old complete store
-        or the new one, never a partial write.
-
         Args:
             jobs: Mapping of job id to job (the full set, not a delta).
 
         Raises:
             OSError: When the directory cannot be created or the write fails.
         """
-        if self.sqlite:
-            with self._connection() as db:
-                db.execute("DELETE FROM jobs")
-                for job in jobs.values():
-                    self._put(db, job)
-            return
-        target = self.path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps(self._envelope(jobs), ensure_ascii=False, indent=2)
-
-        tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            os.write(fd, payload.encode("utf-8"))
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-
-        os.replace(tmp, target)
-        fsync_dir(target.parent)
+        with self._connection() as db:
+            db.execute("DELETE FROM jobs")
+            for job in jobs.values():
+                self._put(db, job)
 
     def upsert(self, job: ScheduledResearchJob, *, validate: bool = True) -> None:
         """Insert or replace a job by id.
@@ -260,18 +190,13 @@ class ScheduledResearchJobStore:
         Raises:
             ValueError: When ``job.schedule`` or ``job.timezone`` is malformed
                 and *validate* is true.
-            CorruptStoreError: When the existing store cannot be parsed.
         """
         if validate:
             validate_schedule(job.schedule)
             validate_timezone_shape(job.timezone)
-        if self.sqlite:
-            with self._connection() as db:
-                self._put(db, job)
-            return
-        jobs = self.load()
-        jobs[job.id] = job
-        self.save(jobs)
+        with self._connection() as db:
+            self._put(db, job)
+        return
 
     def get(self, job_id: str) -> Optional[ScheduledResearchJob]:
         """Return a job by id, or ``None`` when it does not exist.
@@ -282,11 +207,9 @@ class ScheduledResearchJobStore:
         Returns:
             The matching job or ``None``.
         """
-        if self.sqlite:
-            with self._connection() as db:
-                row = db.execute("SELECT row FROM jobs WHERE id=?", (job_id,)).fetchone()
-                return self._decode(row[0]) if row else None
-        return self.load().get(job_id)
+        with self._connection() as db:
+            row = db.execute("SELECT row FROM jobs WHERE id=?", (job_id,)).fetchone()
+            return self._decode(row[0]) if row else None
 
     def list_jobs(
         self,
@@ -320,44 +243,5 @@ class ScheduledResearchJobStore:
             ``True`` when the job was found and removed; ``False`` when it was
             not in the store.
         """
-        if self.sqlite:
-            with self._connection() as db:
-                return bool(db.execute("DELETE FROM jobs WHERE id=?", (job_id,)).rowcount)
-        jobs = self.load()
-        if job_id not in jobs:
-            return False
-        del jobs[job_id]
-        self.save(jobs)
-        return True
-
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
-
-    def _quarantine(self, cause: str) -> Path:
-        ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        quarantined = self.path.with_name(f"{self.path.name}.corrupt-{ts}")
-        try:
-            os.replace(self.path, quarantined)
-            logger.error(
-                "scheduled-research store %s corrupt (%s) — quarantined to %s",
-                self.path,
-                cause,
-                quarantined,
-            )
-        except OSError:
-            logger.error(
-                "scheduled-research store %s corrupt (%s) — quarantine rename failed",
-                self.path,
-                cause,
-                exc_info=True,
-            )
-            return self.path
-        return quarantined
-
-    @staticmethod
-    def _envelope(jobs: Dict[str, ScheduledResearchJob]) -> dict:
-        return {
-            "schema_version": _SCHEMA_VERSION,
-            "jobs": [j.to_dict() for j in jobs.values()],
-        }
+        with self._connection() as db:
+            return bool(db.execute("DELETE FROM jobs WHERE id=?", (job_id,)).rowcount)

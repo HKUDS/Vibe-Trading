@@ -2699,12 +2699,6 @@
     "windowReturns": "Per-window return",
     "tradeNumber": "Trade #"
   },
-  "thinking": {
-    "processing": "Processing",
-    "running": "Running",
-    "done": "Done",
-    "steps": "{{count}} steps"
-  },
   "runnerStatus": {
     "connectorRuntime": "Connector runtime",
     "configuredProfiles": "Configured connector runtime profiles",

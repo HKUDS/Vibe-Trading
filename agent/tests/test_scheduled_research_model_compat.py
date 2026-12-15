@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from src.scheduled_research.models import JobStatus, ScheduledResearchJob
-from src.scheduled_research.store import CorruptStoreError, ScheduledResearchJobStore
+from src.scheduled_research.store import LegacyImportError, ScheduledResearchJobStore
 
 # A verbatim job record as ``ScheduledResearchJob.to_dict`` wrote it BEFORE
 # scheduler unification: no ``executor_kind``, no ``internal_callable``,
@@ -112,20 +112,19 @@ class TestOldFormatStore:
         reloaded = ScheduledResearchJobStore(path=store_path).load()["job-legacy-001"]
         assert reloaded.to_dict() == first.to_dict()
 
-        envelope = json.loads(store_path.read_text(encoding="utf-8"))
-        assert envelope["schema_version"] == 1
-        assert envelope["jobs"][0]["executor_kind"] == "prompt"
-        assert envelope["jobs"][0]["internal_callable"] is None
+        assert first.paused
+        assert store_path.read_text(encoding="utf-8") == _OLD_STORE_JSON
+        assert store.path.suffix == ".db"
 
-    def test_corrupt_json_still_quarantines(self, tmp_path: Path) -> None:
+    def test_corrupt_json_can_be_repaired(self, tmp_path: Path) -> None:
         store_path = tmp_path / "scheduled_research_jobs.json"
         store_path.write_text("{{not valid json}}", encoding="utf-8")
-        with pytest.raises(CorruptStoreError) as exc_info:
+        original = store_path.read_bytes()
+        with pytest.raises(LegacyImportError):
             ScheduledResearchJobStore(path=store_path).load()
-        assert not store_path.exists()
-        quarantined = exc_info.value.quarantined
-        assert quarantined.exists()
-        assert ".corrupt-" in quarantined.name
+        assert store_path.read_bytes() == original
+        store_path.write_text('{"jobs":[]}', encoding="utf-8")
+        assert ScheduledResearchJobStore(path=store_path).load() == {}
 
 
 class TestInternalExecutorValidation:

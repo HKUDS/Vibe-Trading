@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from pathlib import Path
 
 from src.projects import IdeaArtifacts, ProjectStore, ids
@@ -22,7 +21,9 @@ class SdmView(IdeaArtifacts):
             return None
         values = artifact_fields(artifact)
         values.pop("kind")
-        return idea_to_artifact(self.store.replace_idea(replace(current, **values), source=self.source))
+        values.pop("lifecycle")
+        changes = {k: v for k, v in values.items() if getattr(current, k) != v}
+        return idea_to_artifact(self.store.update_idea(current.idea_id, source=self.source, **changes))
 
     def record_bench_once(self, result):
         return self.store.record_bench(result, once=True)

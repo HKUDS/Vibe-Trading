@@ -27,6 +27,7 @@ structurally refused (paper profile only).
 
 from __future__ import annotations
 
+from src.trading.connectors._shared import broker_float as _num
 import json
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
@@ -419,16 +420,6 @@ def get_quote(
             "volume": int(last.get("volume", 0)),
         },
     }
-
-
-def _num(value: Any, default: float = 0.0) -> float:
-    """Coerce a Kite API field to float, tolerating None/empty strings."""
-    if value is None or value == "":
-        return default
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def _as_list(value: Any) -> list[Any]:

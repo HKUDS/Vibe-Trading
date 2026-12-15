@@ -8,6 +8,8 @@ verify their publication dates. No returns or labels are used for selection.
 
 from __future__ import annotations
 
+from src.quantlib._panels import _numeric
+from src.quantlib._panels import _check_panel
 from collections.abc import Mapping
 from dataclasses import dataclass
 from numbers import Integral, Real
@@ -36,23 +38,6 @@ class FactorPCAResult:
 
     components: dict[str, pd.DataFrame]
     diagnostics: list[dict[str, Any]]
-
-
-def _check_panel(panel: pd.DataFrame, name: str) -> None:
-    if not isinstance(panel, pd.DataFrame):
-        raise ValueError(f"{name} must be an indexed DataFrame (time x asset)")
-    if panel.empty or not panel.index.is_unique or not panel.columns.is_unique:
-        raise ValueError(f"{name} must be nonempty with unique time/asset labels")
-
-
-def _numeric(panel: pd.DataFrame, name: str) -> pd.DataFrame:
-    _check_panel(panel, name)
-    try:
-        values = panel.to_numpy(dtype=float, na_value=np.nan)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"{name} must contain numeric values") from exc
-    values = np.where(np.isfinite(values), values, np.nan)
-    return pd.DataFrame(values, index=panel.index, columns=panel.columns)
 
 
 def _aligned(panel: pd.DataFrame, reference: pd.DataFrame) -> pd.DataFrame:

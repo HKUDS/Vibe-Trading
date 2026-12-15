@@ -77,7 +77,8 @@ def test_start_research_goal_works_without_a_session_id(
     """The end-to-end point: an omitted id must not become a validation error."""
     from src.goal import GoalStore
 
-    monkeypatch.setattr(mcp_server, "_goal_store", GoalStore(db_path=tmp_path / "g.db"))
+    injected_store = GoalStore(db_path=tmp_path / "g.db")
+    monkeypatch.setattr(mcp_server, "_get_goal_store", lambda: injected_store)
     monkeypatch.setattr(mcp_server, "_mcp_session_id", None)
 
     result = mcp_server.start_research_goal(objective="Analyse SPY drawdowns")

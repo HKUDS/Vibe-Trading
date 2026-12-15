@@ -1692,7 +1692,7 @@
       "minimum_bars": 253,
       "policy": "conditional_sample",
       "basis": "One return needs two closes; FILTER requires 252 benchmark-down observations, which can take more than 253 calendar rows.",
-      "source_sha256": "fe5ad5121ee58b3b0374cbc51daaf8ce9fdcc27e946a95d446d74568036d7c8f"
+      "source_sha256": "f86ec56881c056827b5c879d1cb606f5b5b9b40990bf716829b7a6aa84b073c1"
     },
     "gtja191_150": {
       "minimum_bars": 1,
@@ -1884,13 +1884,13 @@
       "minimum_bars": 40,
       "policy": "full_window",
       "basis": "Nested full-window reach: input requires one bar; delay/delta adds lag; a complete n-row operator adds n-1. A recursive statistic seeds at its first observed input and skips missing observations.",
-      "source_sha256": "cfe7611fe55e6e703694c7dd4d28ed851e8d5a78a099a06b0151d6e408834527"
+      "source_sha256": "a97baf0be115ada0a733da5d598b1177f96688384c8ac26de5cadb22d531987b"
     },
     "gtja191_182": {
       "minimum_bars": 21,
       "policy": "full_window",
       "basis": "20 complete benchmark direction observations, requiring one previous benchmark close.",
-      "source_sha256": "7cfc628d8cc362474a8e36c084d246e391db3b54afe8350a3b0fd311ebe103a8"
+      "source_sha256": "40485694a8c2fcab11054c899c4d48936c7cc35daa316958a82be8e18c5f92f1"
     },
     "gtja191_183": {
       "minimum_bars": 70,
@@ -2871,5 +2871,5 @@
       "source_sha256": "adfd514976e235fde97aaa6278f68d86f7a35d4103c637304c93281b7c240bb6"
     }
   },
-  "operators_sha256": "2a5e211b1d57335333b412789a5564b54e3b8a25ac2f1e1be648c4849cd3be25"
+  "operators_sha256": "10068a2d4173f2e7b5ddaa50a26bb8a48ed8e4dac9b3a71ce176d94e6376cd28"
 }

@@ -36,7 +36,8 @@ def fresh_goal_store(mcp_server, tmp_path, monkeypatch):
     """Isolate each test's goal store and process-wide session id."""
     from src.goal import GoalStore
 
-    monkeypatch.setattr(mcp_server, "_goal_store", GoalStore(db_path=tmp_path / "g.db"))
+    injected_store = GoalStore(db_path=tmp_path / "g.db")
+    monkeypatch.setattr(mcp_server, "_get_goal_store", lambda: injected_store)
     monkeypatch.setattr(mcp_server, "_mcp_session_id", None)
     return mcp_server
 

@@ -2661,12 +2661,6 @@
     "windowReturns": "Pencere başına getiri",
     "tradeNumber": "İşlem no."
   },
-  "thinking": {
-    "processing": "İşleniyor",
-    "running": "Çalışıyor",
-    "done": "Tamamlandı",
-    "steps": "{{count}} adım"
-  },
   "runnerStatus": {
     "connectorRuntime": "Bağlantı çalışma ortamı",
     "configuredProfiles": "Yapılandırılmış bağlantı çalışma profilleri",

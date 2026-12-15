@@ -110,10 +110,16 @@ def test_thesis_retry_and_duplicate_protection(home, monkeypatch):
     assert not theses.review_theses(store, thesis.symbol, today=datetime.now(UTC).date())
 
 
+def _legacy_jobs(path, *jobs):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"schema_version": 1, "jobs": [job.to_dict() for job in jobs]}))
+    return path
+
+
 def test_import_paused_and_skip_old_research(home):
     folder = home / "scheduled_research"
-    legacy = ScheduledResearchJobStore(folder / "scheduled_research_jobs.json")
-    legacy.upsert(ScheduledResearchJob(id="old", prompt="scan", schedule="60000", next_run_at=1))
+    legacy = folder / "scheduled_research_jobs.json"
+    _legacy_jobs(legacy, ScheduledResearchJob(id="old", prompt="scan", schedule="60000", next_run_at=1))
     store = ScheduledResearchJobStore()
     assert store.get("old").paused
     store.upsert(ScheduledResearchJob(id="new", prompt="scan", schedule="60000", next_run_at=1))
@@ -128,7 +134,7 @@ def test_import_paused_and_skip_old_research(home):
     assert not seen and store.get("new").execution_result == "skipped"
     asyncio.run(executor.tick(7260000))
     assert seen == ["new"] and store.get("new").execution_result == "queued"
-    assert json.loads(legacy.path.read_text())
+    assert json.loads(legacy.read_text())
     with pytest.raises(ValueError):
         runtime.change_research(store, "system:paper-settle", "resume")
 
@@ -226,15 +232,15 @@ def test_agent_creation_respects_tracking_choice(home):
 
 
 def test_failed_import_keeps_source_until_repaired(home):
-    legacy = ScheduledResearchJobStore(home / "scheduled_research/scheduled_research_jobs.json")
-    legacy.upsert(ScheduledResearchJob(id="old", prompt="scan", schedule="60000", next_run_at=1))
-    original = legacy.path.read_bytes()
-    legacy.path.write_bytes(original[:-1])
+    legacy = home / "scheduled_research/scheduled_research_jobs.json"
+    _legacy_jobs(legacy, ScheduledResearchJob(id="old", prompt="scan", schedule="60000", next_run_at=1))
+    original = legacy.read_bytes()
+    legacy.write_bytes(original[:-1])
     for _ in range(2):
         with pytest.raises(LegacyImportError, match="Repair or restore"):
             ScheduledResearchJobStore().load()
-        assert legacy.path.read_bytes() == original[:-1]
-    legacy.path.write_bytes(original)
+        assert legacy.read_bytes() == original[:-1]
+    legacy.write_bytes(original)
     assert ScheduledResearchJobStore().get("old").paused
 
 
@@ -243,14 +249,13 @@ def test_import_retires_global_sweeps_before_crash_recovery(home):
     from src.scheduling.registry import is_registered
     from src.scheduling.system_jobs import ensure_system_jobs
 
-    legacy = ScheduledResearchJobStore(home / "scheduled_research/scheduled_research_jobs.json")
+    legacy = home / "scheduled_research/scheduled_research_jobs.json"
     retired = {"system:paper-settle": "paper.settle", "system:thesis-review": "memory.review_theses"}
-    for key, name in retired.items():
-        legacy.upsert(ScheduledResearchJob(
+    _legacy_jobs(legacy, *(ScheduledResearchJob(
             id=key, prompt="", schedule="60000", next_run_at=1, status=JobStatus.RUNNING,
             source_type="system", executor_kind="internal", internal_callable=name, last_run_at=42,
-        ), validate=False)
-    original = legacy.path.read_bytes()
+    ) for key, name in retired.items()))
+    original = legacy.read_bytes()
     for _ in range(2):
         store = ScheduledResearchJobStore()
         ensure_system_jobs(store, enabled_predicate=lambda _: False)
@@ -259,20 +264,20 @@ def test_import_retires_global_sweeps_before_crash_recovery(home):
             assert not is_registered(name)
             job = store.get(key)
             assert job.status is JobStatus.CANCELLED and job.last_run_at == 42
-        assert legacy.path.read_bytes() == original
+        assert legacy.read_bytes() == original
 
 
 @pytest.mark.parametrize("status", ["pending", "sending", "sent", "accepted", "failed"])
 def test_resume_imported_schedule_never_sends_a_previous_briefing(home, status):
     from src.scheduled_research.models import DeliveryRecord, DeliveryStatus
 
-    old = ScheduledResearchJobStore(home / "scheduled_research/scheduled_research_jobs.json")
-    old.upsert(ScheduledResearchJob(
+    old = home / "scheduled_research/scheduled_research_jobs.json"
+    _legacy_jobs(old, ScheduledResearchJob(
         id="old", prompt="review", schedule="60000", next_run_at=1,
         delivery_channel="email", delivery_target="test@example.invalid",
         delivery=DeliveryRecord(status=DeliveryStatus(status), session_id="previous", key="prior", attempts=1),
     ))
-    original = old.path.read_bytes()
+    original = old.read_bytes()
     store = ScheduledResearchJobStore()
     job = runtime.change_research(store, "old", "resume")
     assert job.delivery.status.value == ("failed" if status in ("pending", "sending") else status)
@@ -289,7 +294,7 @@ def test_resume_imported_schedule_never_sends_a_previous_briefing(home, status):
         store, dispatch, briefing_reader=lambda sid: ("completed", sid), channel_sender=send,
     )
     asyncio.run(executor.sweep_deliveries())
-    assert not sent and old.path.read_bytes() == original
+    assert not sent and old.read_bytes() == original
     asyncio.run(executor.tick(job.next_run_at))
     assert [args[2] for args in sent] == ["next"]
 

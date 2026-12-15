@@ -15,10 +15,8 @@ Pins the scheduler-unification ownership invariant end to end:
   still 2xx, nothing executes;
 * the session-terminal event → ``request_sweep`` wiring survives, and sweeps
   still coalesce instead of double-running;
-* two executors sharing one store path are DOCUMENTED-UNSUPPORTED: the
-  honest failure mode (second instance's stale recovery resurrects the
-  first's in-flight job → double dispatch) is pinned here so the invariant
-  in the ``store.py`` module docstring can never become vacuous.
+* a second executor sharing the database cannot redispatch an in-flight
+  prompt during recovery. Production still has one lifespan owner.
 
 Harness note: the app-assembly pattern (isolated store singleton via
 ``monkeypatch``, loopback ``TestClient``, ``_API_KEY`` cleared) mirrors
@@ -180,20 +178,12 @@ def test_stop_is_bounded_while_a_tick_is_stuck_in_dispatch(tmp_path: Path) -> No
 
 
 # ---------------------------------------------------------------------------
-# (b) two executors on one store: DOCUMENTED-UNSUPPORTED, honest failure mode
+# (b) recovery must never dispatch a running prompt twice
 # ---------------------------------------------------------------------------
 
 
-def test_second_executor_on_the_same_store_double_dispatches(tmp_path: Path) -> None:
-    """The failure the single-writer invariant exists to prevent.
-
-    DECISION (T12, option b): two executor instances sharing one store path
-    are documented-unsupported (``store.py`` module docstring) rather than
-    silently serialized. This test pins the honest failure mode: the second
-    instance's one-shot ``recover_stale_running`` cannot distinguish the
-    first's LIVE in-flight RUNNING job from a crashed-process leftover, so it
-    resets the row to PENDING and dispatches it a second time.
-    """
+def test_second_executor_cannot_redispatch_an_inflight_prompt(tmp_path: Path) -> None:
+    """Recovery pauses an interrupted prompt even when tick is invoked directly."""
     store = ScheduledResearchJobStore(tmp_path / "jobs.json")
     store.upsert(_job())
     dispatches: list[str] = []
@@ -221,16 +211,9 @@ def test_second_executor_on_the_same_store_double_dispatches(tmp_path: Path) -> 
         assert store.get("j1").status is JobStatus.RUNNING
 
         tick_second = asyncio.create_task(second.tick(now_ms=1000))
-        for _ in range(10):
-            await asyncio.sleep(0)
-            if len(dispatches) == 2:
-                break
-
-        assert dispatches == ["j1", "j1"], (
-            "documented-unsupported failure mode changed: a second executor "
-            "on one store no longer double-dispatches — update the invariant "
-            "docs in store.py if this is now a supported shape"
-        )
+        await asyncio.wait_for(tick_second, timeout=2)
+        assert dispatches == ["j1"]
+        assert store.get("j1").paused
 
         release.set()
         await asyncio.gather(tick_first, tick_second)

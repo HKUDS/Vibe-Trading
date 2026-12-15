@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { findArtifacts, writeChecksum } from "./installer-common.mjs";
 import { acquireVerifiedArchive } from "./prepare-electron.mjs";
 
 const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), "vibe-electron-preparation-"));
@@ -12,6 +13,19 @@ try {
   const payload = Buffer.from("verified Electron fixture", "utf8");
   const expected = createHash("sha256").update(payload).digest("hex");
   await writeFile(source, payload);
+
+  const installer = path.join(temporaryRoot, "Vibe-Trading-Desktop-Unofficial-test-x64.exe");
+  const application = path.join(temporaryRoot, "win-unpacked", "app.exe");
+  await mkdir(path.dirname(application));
+  await assert.rejects(findArtifacts(temporaryRoot), /Expected one/);
+  await writeFile(installer, payload);
+  await writeFile(application, payload);
+  assert.deepEqual(await findArtifacts(temporaryRoot), { installer, application });
+  assert.equal(await writeChecksum(installer), expected);
+  assert.equal(await readFile(path.join(temporaryRoot, "SHA256SUMS.txt"), "ascii"),
+    `${expected}  ${path.basename(installer)}\n`);
+  await writeFile(path.join(temporaryRoot, "win-unpacked", "extra.exe"), payload);
+  await assert.rejects(findArtifacts(temporaryRoot), /Expected one/);
 
   let attempts = 0;
   await acquireVerifiedArchive({

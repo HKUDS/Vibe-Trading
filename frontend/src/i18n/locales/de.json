@@ -2699,12 +2699,6 @@
     "windowReturns": "Rendite pro Fenster",
     "tradeNumber": "Trade #"
   },
-  "thinking": {
-    "processing": "Verarbeitung",
-    "running": "Läuft",
-    "done": "Fertig",
-    "steps": "{{count}} Schritte"
-  },
   "runnerStatus": {
     "connectorRuntime": "Connector-Runtime",
     "configuredProfiles": "Konfigurierte Connector-Runtime-Profile",

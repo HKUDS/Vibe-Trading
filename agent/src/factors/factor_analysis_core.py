@@ -119,18 +119,32 @@ def evaluate_alpha(registry: Any, alpha_id: str, panel: dict, return_df: pd.Data
     Raises:
         RuntimeError: Fewer than two usable IC observations were produced.
     """
-    ic = compute_ic_series(registry.compute(alpha_id, panel), return_df)
+    row, _, _ = _evaluate_signal(registry, alpha_id, panel, return_df)
+    return row
+
+
+def _evaluate_signal(registry, alpha_id, panel, return_df, *, strict=False):
+    """Return one shared IC row plus inputs needed for paired controls and OOS."""
+    factor = registry.compute(alpha_id, panel)
+    ic = compute_ic_series(factor, return_df)
+    if strict and ic.empty:
+        raise RuntimeError("empty IC series")
     if len(ic) < 2:
         raise RuntimeError("insufficient IC observations (need at least 2)")
     mean, std = float(ic.mean()), float(ic.std())
     meta = registry.get(alpha_id).meta or {}
-    return {
+    ir = mean / std if std > 0 else 0.0
+    row = {
         "id": alpha_id,
         "theme": meta.get("theme", []),
         "formula_latex": meta.get("formula_latex", ""),
         "ic_mean": round(mean, 6),
         "ic_std": round(std, 6),
-        "ir": round(mean / std if std > 0 else 0.0, 4),
+        "ir": round(ir, 4),
         "ic_positive_ratio": round(float((ic > 0).mean()), 4),
         "ic_count": len(ic),
     }
+    if strict:
+        # Strict leaderboards break rounded ties using the original values.
+        row.update(_ir_raw=ir, _ic_mean_raw=mean)
+    return row, factor, ic

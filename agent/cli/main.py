@@ -953,7 +953,7 @@ def _interactive_loop(
                 continue
             except EOFError:
                 # The keybinding caches the interval between Ctrl+C presses for double-press exit.
-                if ctrl_c_within_window(session, window_sec=2.0):
+                if ctrl_c_within_window(session):
                     break
                 console.print(
                     "[dim]Press Ctrl+C again within 2s, Ctrl+D, or type /quit to exit[/dim]"

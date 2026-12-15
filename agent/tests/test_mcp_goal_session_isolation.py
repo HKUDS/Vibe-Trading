@@ -27,7 +27,8 @@ import mcp_server as ms
 def test_two_concurrent_clients_do_not_share_a_goal_session(tmp_path, monkeypatch):
     from src.goal import GoalStore
 
-    monkeypatch.setattr(ms, "_goal_store", GoalStore(db_path=tmp_path / "g.db"))
+    injected_store = GoalStore(db_path=tmp_path / "g.db")
+    monkeypatch.setattr(ms, "_get_goal_store", lambda: injected_store)
     monkeypatch.setattr(ms, "_mcp_session_id", None)
 
     async def scenario():
@@ -53,7 +54,8 @@ def test_two_concurrent_clients_do_not_share_a_goal_session(tmp_path, monkeypatc
 
 def test_edit_goal_over_mcp_keeps_evidence_and_rejects_other_sessions(tmp_path, monkeypatch):
     from src.goal import GoalStore
-    monkeypatch.setattr(ms, "_goal_store", GoalStore(db_path=tmp_path / "edit.db"))
+    injected_store = GoalStore(db_path=tmp_path / "edit.db")
+    monkeypatch.setattr(ms, "_get_goal_store", lambda: injected_store)
     async def scenario():
         async with Client(ms.mcp) as a, Client(ms.mcp) as b:
             first = await a.call_tool("start_research_goal", {"objective": "Research NVDA", "criteria": ["Check thesis"]})

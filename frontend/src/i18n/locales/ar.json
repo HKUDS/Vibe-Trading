@@ -2693,12 +2693,6 @@
     "windowReturns": "عائد كل نافذة",
     "tradeNumber": "رقم الصفقة"
   },
-  "thinking": {
-    "processing": "جارٍ المعالجة",
-    "running": "قيد التشغيل",
-    "done": "تم",
-    "steps": "{{count}} خطوات"
-  },
   "runnerStatus": {
     "connectorRuntime": "وقت تشغيل الموصل",
     "configuredProfiles": "ملفات تعريف وقت تشغيل الموصل المهيأة",

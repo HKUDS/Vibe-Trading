@@ -262,7 +262,7 @@ def test_persisted_dispatch_error_is_redacted_and_bounded(tmp_path: Path) -> Non
     assert saved.last_error.endswith("...")
 
 
-def test_stale_running_job_recovers_to_pending_and_fires_on_next_tick(tmp_path: Path) -> None:
+def test_stale_running_job_is_paused_until_resumed(tmp_path: Path) -> None:
     store = _store(tmp_path)
     store.upsert(_job("stale", schedule="1000", next_run_at=10, status=JobStatus.RUNNING))
     calls: list[tuple[str, JobStatus]] = []
@@ -276,6 +276,11 @@ def test_stale_running_job_recovers_to_pending_and_fires_on_next_tick(tmp_path: 
         recovered = store.get("stale")
         assert recovered is not None
         assert recovered.status == JobStatus.PENDING
+        assert recovered.paused and recovered.execution_result == "interrupted"
+        await executor.tick(100)
+        assert not calls
+        recovered.paused = False
+        assert store.update_current(recovered)
         await executor.tick(100)
 
     asyncio.run(scenario())
@@ -291,8 +296,8 @@ def test_stale_running_job_recovers_to_pending_and_fires_on_next_tick(tmp_path: 
 def test_impossible_cron_marks_failed_and_tick_continues(tmp_path: Path) -> None:
     store = _store(tmp_path)
     now = _ms(2026, 2, 1, 0, 0)
-    store.upsert(_job("bad", schedule="0 0 31 2 *", next_run_at=10))
-    store.upsert(_job("good", schedule="1000", next_run_at=20))
+    store.upsert(_job("bad", schedule="0 0 31 2 *", next_run_at=now-1))
+    store.upsert(_job("good", schedule="1000", next_run_at=now))
     calls: list[str] = []
 
     with pytest.raises(ValueError):
@@ -314,7 +319,7 @@ def test_impossible_cron_marks_failed_and_tick_continues(tmp_path: Path) -> None
     assert calls == ["bad", "good"]
     assert bad.status == JobStatus.FAILED
     assert bad.last_run_at == now
-    assert bad.next_run_at == 10
+    assert bad.next_run_at == now-1
     assert bad.failure_kind == "schedule"
     assert "cron schedule has no matching time" in (bad.last_error or "")
     assert good.status == JobStatus.COMPLETED
@@ -672,13 +677,13 @@ def test_executor_marks_job_failed_when_timezone_unresolvable(tmp_path: Path) ->
 
 
 def test_tick_continues_past_a_job_whose_lifecycle_write_raises(tmp_path: Path) -> None:
-    class ExplodingUpsertStore(ScheduledResearchJobStore):
-        def upsert(self, job: ScheduledResearchJob, *, validate: bool = True) -> None:
+    class ExplodingClaimStore(ScheduledResearchJobStore):
+        def update_current(self, job: ScheduledResearchJob, *, validate: bool = True) -> bool:
             if job.id == "bad":
                 raise RuntimeError("disk full")
-            super().upsert(job, validate=validate)
+            return super().update_current(job, validate=validate)
 
-    store = ExplodingUpsertStore(path=tmp_path / "jobs.json")
+    store = ExplodingClaimStore(path=tmp_path / "jobs.json")
     good_store = ScheduledResearchJobStore(path=tmp_path / "jobs.json")
     good_store.save({j.id: j for j in (_job("bad", next_run_at=10), _job("good", next_run_at=20))})
     calls: list[str] = []

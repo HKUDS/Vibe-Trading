@@ -48,24 +48,10 @@ def _with_messages(monkeypatch: pytest.MonkeyPatch, messages: list[SimpleNamespa
     )
 
 
-def test_a_briefing_is_read_only_once_its_run_is_terminal(
+def test_message_only_runtime_cannot_forward_private_followups(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """No status on the reply means the run has not finished."""
-    _with_messages(monkeypatch, [_message("user", "brief me")])
-    assert scheduled_routes._read_scheduled_briefing("s1") is None
-
-    _with_messages(
-        monkeypatch,
-        [_message("user", "brief me"), _message("assistant", "VERDICT: hold", "completed")],
-    )
-    assert scheduled_routes._read_scheduled_briefing("s1") == ("completed", "VERDICT: hold")
-
-
-def test_the_briefing_is_the_reply_the_user_would_see(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The last terminal reply, so the channel and the app never disagree."""
+    """An unbound message list cannot identify the scheduled turn."""
     _with_messages(
         monkeypatch,
         [
@@ -75,16 +61,7 @@ def test_the_briefing_is_the_reply_the_user_would_see(
         ],
     )
 
-    assert scheduled_routes._read_scheduled_briefing("s1") == ("completed", "final answer")
-
-
-def test_a_failed_run_reports_its_status_rather_than_nothing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _with_messages(monkeypatch, [_message("assistant", "could not finish", "failed")])
-
-    status, _text = scheduled_routes._read_scheduled_briefing("s1")
-    assert status == "failed"
+    assert scheduled_routes._read_scheduled_briefing("s1") is None
 
 
 @pytest.mark.parametrize(

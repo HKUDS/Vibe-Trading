@@ -150,7 +150,8 @@ def test_optional_string_list_is_coerced(mcp_server, tmp_path, monkeypatch) -> N
     """start_research_goal.criteria as a JSON string must not fail validation."""
     from src.goal import GoalStore
 
-    monkeypatch.setattr(mcp_server, "_goal_store", GoalStore(db_path=tmp_path / "g.db"))
+    injected_store = GoalStore(db_path=tmp_path / "g.db")
+    monkeypatch.setattr(mcp_server, "_get_goal_store", lambda: injected_store)
     monkeypatch.setattr(mcp_server, "_mcp_session_id", None)
 
     result = asyncio.run(
@@ -185,7 +186,8 @@ def test_real_containers_still_work(mcp_server, tmp_path, monkeypatch) -> None:
     """Well-behaved clients sending real arrays/objects are unaffected."""
     from src.goal import GoalStore
 
-    monkeypatch.setattr(mcp_server, "_goal_store", GoalStore(db_path=tmp_path / "g.db"))
+    injected_store = GoalStore(db_path=tmp_path / "g.db")
+    monkeypatch.setattr(mcp_server, "_get_goal_store", lambda: injected_store)
     monkeypatch.setattr(mcp_server, "_mcp_session_id", None)
 
     result = asyncio.run(

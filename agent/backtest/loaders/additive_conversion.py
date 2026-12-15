@@ -174,3 +174,63 @@ def convert_additive_to_multiplicative(raw: pd.DataFrame, additive: pd.DataFrame
     if "volume" in out.columns:
         out["volume"] = out["volume"] / ratio
     return out
+
+
+def _fetch_equity_bars(
+    codes, start, end, interval, *, source, errors, raw, is_a_share, cache,
+    adjusted_fetch, raw_fetch, raw_etfs=True, revision=None,
+):
+    """Use the same cached raw bars for explicit reads and dividend conversion."""
+    import logging
+    import time
+
+    from ._symbol_utils import _is_etf_listed
+    from .acquisition import source_deadline
+    from .base import RAW_CACHE_FIELDS, acquisition_error_kind, stamp_raw
+
+    logger = logging.getLogger(__name__)
+    result = {}
+    for code in codes:
+        until = source_deadline.get()
+        if until is not None and time.monotonic() >= until:
+            errors[code] = "request_deadline"
+            continue
+        if raw and (not is_a_share(code) or (not raw_etfs and _is_etf_listed(code))):
+            errors[code] = "adjustment_unsupported"
+            continue
+
+        def read(*, unadjusted, symbol=code):
+            fetch = raw_fetch if unadjusted else adjusted_fetch
+            options = {}
+            if revision:
+                options["source_revision"] = revision(symbol)
+            return cache(
+                source=source, symbol=symbol, timeframe=interval, start_date=start, end_date=end,
+                fields=list(RAW_CACHE_FIELDS) if unadjusted else None,
+                fetch=lambda: fetch(symbol), **options,
+            )
+
+        try:
+            if raw:
+                frame = stamp_raw(read(unadjusted=True))
+                if frame is not None:
+                    result[code] = frame
+                continue
+            frame = read(unadjusted=False)
+            if frame is None or frame.empty:
+                continue
+            if is_a_share(code) and not _is_etf_listed(code):
+                try:
+                    companion = read(unadjusted=True)
+                except Exception as exc:
+                    logger.warning("%s raw companion fetch failed for %s, serving additive: %s", source, code, exc)
+                else:
+                    converted = convert_additive_to_multiplicative(companion, frame)
+                    if converted is not None:
+                        converted.attrs = {**frame.attrs, "adjustment": "split_dividend"}
+                        frame = converted
+            result[code] = frame
+        except Exception as exc:
+            errors[code] = acquisition_error_kind(exc)
+            logger.warning("%s failed for %s: %s", source, code, exc)
+    return result

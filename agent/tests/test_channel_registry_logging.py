@@ -38,22 +38,3 @@ def test_discover_plugins_logs_the_failure_reason_without_crashing(monkeypatch, 
     assert plugins == {}
     messages = [record.getMessage() for record in caplog.records]
     assert any("broken_plugin" in m and "boom" in m for m in messages), messages
-
-
-def test_discover_enabled_logs_the_skip_reason_without_crashing(monkeypatch, caplog):
-    def _boom(module_name: str) -> Any:
-        raise ImportError("missing optional sdk")
-
-    monkeypatch.setattr(registry, "load_channel_class", _boom)
-    monkeypatch.setattr(registry, "discover_plugins", lambda *a, **k: {})
-
-    with caplog.at_level("DEBUG", logger="src.channels.registry"):
-        result = registry.discover_enabled(
-            {"broken_channel"}, _names=["broken_channel"]
-        )
-
-    assert result == {}
-    messages = [record.getMessage() for record in caplog.records]
-    assert any(
-        "broken_channel" in m and "missing optional sdk" in m for m in messages
-    ), messages

@@ -698,7 +698,11 @@ def test_protected_pdf_update_persists_only_boolean_and_requires_secret(client, 
     response = client.patch(f"/scheduled-runs/{job.id}", json={"protect_pdf": True})
     assert response.status_code == 200, response.text
     assert response.json()["protect_pdf"] is True
-    persisted = store.path.read_text()
+    import sqlite3
+    from contextlib import closing
+
+    with closing(sqlite3.connect(store.path)) as db:
+        persisted = db.execute("SELECT row FROM jobs WHERE id=?", (job.id,)).fetchone()[0]
     assert '"protect_pdf": true' in persisted
     assert "pdf_password" not in persisted
     assert client.patch(f"/scheduled-runs/{job.id}", json={"delivery_format": "html"}).status_code == 422

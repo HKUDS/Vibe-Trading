@@ -2699,12 +2699,6 @@
     "windowReturns": "Return per window",
     "tradeNumber": "Trade #"
   },
-  "thinking": {
-    "processing": "Memproses",
-    "running": "Berjalan",
-    "done": "Selesai",
-    "steps": "{{count}} langkah"
-  },
   "runnerStatus": {
     "connectorRuntime": "Runtime connector",
     "configuredProfiles": "Profil runtime connector yang dikonfigurasi",

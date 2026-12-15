@@ -1,11 +1,8 @@
-import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { electronRoot, findArtifacts, resolveSignaturePowerShell, run, writeChecksum } from "./installer-common.mjs";
 
-const electronRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const packageInfo = JSON.parse(await readFile(path.join(electronRoot, "package.json"), "utf8"));
 const updateArtifactUrl = process.env.VIBE_TRADING_DESKTOP_UPDATE_ARTIFACT_URL;
 if (packageInfo.desktopUpdates?.feedUrl && !updateArtifactUrl) {
@@ -49,41 +46,15 @@ run(
 );
 
 const releaseDirectory = path.join(electronRoot, "release");
-const installers = (await readdir(releaseDirectory, { withFileTypes: true }))
-  .filter(
-    (entry) =>
-      entry.isFile() &&
-      /^Vibe-Trading-Desktop-Unofficial-.*-x64\.exe$/u.test(entry.name),
-  )
-  .map((entry) => path.join(releaseDirectory, entry.name));
-
-if (installers.length !== 1) {
-  throw new Error(`Expected one signed installer, found ${installers.length}.`);
-}
-
-const unpackedDirectory = path.join(releaseDirectory, "win-unpacked");
-const applicationExecutables = (await readdir(unpackedDirectory, { withFileTypes: true }))
-  .filter((entry) => entry.isFile() && entry.name.toLowerCase().endsWith(".exe"))
-  .map((entry) => path.join(unpackedDirectory, entry.name));
-if (applicationExecutables.length !== 1) {
-  throw new Error(
-    `Expected one top-level packaged application executable, found ${applicationExecutables.length}.`,
-  );
-}
-
-for (const artifact of [...applicationExecutables, ...installers]) {
+const { installer, application } = await findArtifacts(releaseDirectory);
+for (const artifact of [application, installer]) {
   console.log(`Authenticode signature verified: ${verifySignature(artifact)}`);
 }
-const installerHash = await sha256(installers[0]);
-await writeFile(
-  path.join(releaseDirectory, "SHA256SUMS.txt"),
-  `${installerHash}  ${path.basename(installers[0])}\n`,
-  "ascii",
-);
+const installerHash = await writeChecksum(installer);
 if (updateArtifactUrl) {
   const { verifyWindowsUpdateCandidate } = await import("../dist/update-verification.js");
   const verified = await verifyWindowsUpdateCandidate({
-    artifactPath: installers[0], version: packageInfo.version, expectedSha256: installerHash,
+    artifactPath: installer, version: packageInfo.version, expectedSha256: installerHash,
   }, {
     currentVersion: "0.0.0",
     allowedPublisherCertificateSha256: packageInfo.desktopUpdates.allowedPublisherCertificateSha256,
@@ -97,20 +68,8 @@ if (updateArtifactUrl) {
     version: packageInfo.version, url: updateArtifactUrl, sha256: installerHash,
   }, null, 2) + "\n");
 }
-console.log(`Signed installer ready: ${installers[0]}`);
+console.log(`Signed installer ready: ${installer}`);
 console.log(`SHA-256: ${installerHash}`);
-
-function run(command, args, options = {}) {
-  const result = spawnSync(command, args, {
-    cwd: electronRoot,
-    stdio: "inherit",
-    ...options,
-  });
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    throw new Error(`${path.basename(command)} exited with code ${result.status}`);
-  }
-}
 
 function verifySignature(artifact) {
   const signatureCheck = spawnSync(
@@ -140,36 +99,4 @@ function verifySignature(artifact) {
     throw new Error(signatureCheck.stderr.trim() || signatureCheck.stdout.trim());
   }
   return `${path.basename(artifact)} — ${signatureCheck.stdout.trim()}`;
-}
-
-function resolveSignaturePowerShell() {
-  const candidates = [
-    process.env.ProgramFiles
-      ? path.join(process.env.ProgramFiles, "PowerShell", "7", "pwsh.exe")
-      : undefined,
-    "pwsh.exe",
-    "powershell.exe",
-  ].filter(Boolean);
-  const failures = [];
-  for (const candidate of new Set(candidates)) {
-    const probe = spawnSync(
-      candidate,
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "Get-Command Get-AuthenticodeSignature -ErrorAction Stop | Out-Null",
-      ],
-      { encoding: "utf8", windowsHide: true },
-    );
-    if (!probe.error && probe.status === 0) return candidate;
-    failures.push(`${candidate}: ${probe.error?.message ?? probe.stderr.trim()}`);
-  }
-  throw new Error(`No PowerShell host can load Get-AuthenticodeSignature.\n${failures.join("\n")}`);
-}
-
-async function sha256(file) {
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(file)) hash.update(chunk);
-  return hash.digest("hex");
 }

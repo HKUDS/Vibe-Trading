@@ -700,3 +700,22 @@ def rolling_prod(df: pd.DataFrame, n: int) -> pd.DataFrame:
         Per-column product with NaN for incomplete windows.
     """
     return df.rolling(window=n, min_periods=n).apply(np.prod, raw=True)
+
+
+def benchmark_close(panel: dict) -> pd.DataFrame:
+    """Resolve benchmark closes for GTJA factors.
+
+    Args:
+        panel: Wide closing prices and an optional benchmark.
+
+    Returns:
+        Supplied benchmark or the row mean broadcast over the input symbols.
+    """
+    if "benchmark_close" in panel:
+        return panel["benchmark_close"]
+    c = panel["close"]
+    return pd.DataFrame(
+        np.tile(c.mean(axis=1).to_numpy().reshape(-1, 1), (1, c.shape[1])),
+        index=c.index,
+        columns=c.columns,
+    )

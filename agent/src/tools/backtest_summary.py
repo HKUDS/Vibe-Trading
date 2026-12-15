@@ -18,6 +18,7 @@ first and last row always kept, while ``metrics`` stays complete.
 
 from __future__ import annotations
 
+from src.utils.json_values import finite_json as _json_safe
 import csv
 import json
 import logging
@@ -194,22 +195,6 @@ def _as_dict(value: Any) -> dict[str, Any]:
 def _existing_file(path: Path) -> str | None:
     """Absolute-style path string when the file exists, else ``None``."""
     return str(path) if path.is_file() else None
-
-
-def _json_safe(value: Any) -> Any:
-    """Recursively replace non-finite floats with ``None``.
-
-    Mirrors ``backtest.run_card._json_safe``: ``json.dumps(..., allow_nan=False)``
-    and strict frontend parsers reject ``NaN``/``Infinity``, and Python's
-    ``json.loads`` happily produces both from non-standard literals.
-    """
-    if isinstance(value, float):
-        return value if math.isfinite(value) else None
-    if isinstance(value, Mapping):
-        return {str(key): _json_safe(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_safe(item) for item in value]
-    return value
 
 
 def _parse_float(cell: str | None) -> float | None:

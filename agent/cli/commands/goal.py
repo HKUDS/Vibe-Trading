@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from src.goal.store import get_goal_store as _get_goal_store
 from src.tools.path_utils import FileRoots
 
 from src.config.accessor import get_env_config
@@ -18,22 +19,11 @@ from rich.text import Text
 from cli.theme import get_console
 from src.goal.context import default_goal_criteria
 
-_goal_store = None
 
 
 def _resolve_console() -> Console:
     """Return the shared CLI console."""
     return get_console()
-
-
-def _get_goal_store():
-    """Return the shared goal store, lazily initialized."""
-    global _goal_store
-    if _goal_store is None:
-        from src.goal import GoalStore
-
-        _goal_store = GoalStore()
-    return _goal_store
 
 
 def _default_criteria() -> list[str]:

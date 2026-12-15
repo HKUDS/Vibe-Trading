@@ -269,21 +269,20 @@ class ScheduledResearchExecutor:
         """
         if not self._enabled or self.is_running:
             return
-        if self._store.sqlite:
-            # Separate file so the process lease never blocks job CRUD.
-            import sqlite3
+        # Separate file so the process lease never blocks job CRUD.
+        import sqlite3
 
-            self._store.path.parent.mkdir(parents=True, exist_ok=True)
-            lock = sqlite3.connect(self._store.path.with_suffix(".lock"), timeout=0, check_same_thread=False)
-            try:
-                lock.execute("BEGIN IMMEDIATE")
-            except sqlite3.OperationalError as exc:
-                lock.close()
-                if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY:
-                    raise
-                logger.warning("Another API server owns scheduled research")
-                return
-            self._dispatch_lock = lock
+        self._store.path.parent.mkdir(parents=True, exist_ok=True)
+        lock = sqlite3.connect(self._store.path.with_suffix(".lock"), timeout=0, check_same_thread=False)
+        try:
+            lock.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as exc:
+            lock.close()
+            if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+                raise
+            logger.warning("Another API server owns scheduled research")
+            return
+        self._dispatch_lock = lock
         try:
             self.recover_stale_running()
             self._kernel.start()
@@ -328,12 +327,10 @@ class ScheduledResearchExecutor:
             (job for job in records if is_due(job, now)),
             key=lambda job: job.next_run_at,
         )
-        capacity = 0
-        if self._store.sqlite:
-            tuning = get_env_config().agent_tuning
-            capacity = tuning.vibe_trading_research_concurrency - sum(job.execution_result == "queued" for job in records)
+        tuning = get_env_config().agent_tuning
+        capacity = tuning.vibe_trading_research_concurrency - sum(job.execution_result == "queued" for job in records)
         for job in jobs:
-            if self._store.sqlite and job.executor_kind == "prompt":
+            if job.executor_kind == "prompt":
                 if capacity <= 0 or job.execution_result == "queued":
                     continue
                 capacity -= 1
@@ -385,7 +382,7 @@ class ScheduledResearchExecutor:
         for job in jobs.values():
             if job.status != JobStatus.RUNNING:
                 continue
-            if self._store.sqlite and job.executor_kind == "prompt":
+            if job.executor_kind == "prompt":
                 job.paused = True
                 job.execution_result = "interrupted"
             job.status = JobStatus.PENDING
@@ -425,7 +422,7 @@ class ScheduledResearchExecutor:
         if current is None or not self._same_record(current, job) or not is_due(current, now_ms):
             return
         job = current
-        if self._store.sqlite and job.executor_kind == "prompt" and not job.consecutive_failures:
+        if job.executor_kind == "prompt" and not job.consecutive_failures:
             # Skip stale briefings after downtime, never replay an entire backlog.
             if now_ms - job.next_run_at > get_env_config().agent_tuning.vibe_trading_research_grace_ms:
                 try:
@@ -514,14 +511,13 @@ class ScheduledResearchExecutor:
         advances past completion instead of re-firing immediately.
         """
         job.last_run_at = now_ms
-        if self._store.sqlite:
-            if dispatch_error:
-                job.execution_result = "failed"
-            elif job.executor_kind == "internal":
-                job.execution_result = "completed"
-            job.run_history = [dict(at=now_ms, result=job.execution_result,
-                                    session_id=None if dispatch_error else job.delivery.session_id,
-                                    tokens=None), *job.run_history[:9]]
+        if dispatch_error:
+            job.execution_result = "failed"
+        elif job.executor_kind == "internal":
+            job.execution_result = "completed"
+        job.run_history = [dict(at=now_ms, result=job.execution_result,
+                                session_id=None if dispatch_error else job.delivery.session_id,
+                                tokens=None), *job.run_history[:9]]
         try:
             scheduled_next_run = next_due(job.schedule, now_ms, job.timezone)
         except Exception as exc:
@@ -645,10 +641,10 @@ class ScheduledResearchExecutor:
             if job is None or not job.delivery.session_id:
                 continue
             now = self._now_fn()
-            if self._store.sqlite and job.status == JobStatus.RUNNING:
+            if job.status == JobStatus.RUNNING:
                 continue  # The previous session must not overwrite a fresh claim.
             result = None
-            if job.execution_result == "queued" and self._store.sqlite:
+            if job.execution_result == "queued":
                 try:
                     result = self._briefing_reader(job.delivery.session_id)
                 except Exception:

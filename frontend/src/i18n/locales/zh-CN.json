@@ -2693,12 +2693,6 @@
     "windowReturns": "逐窗口收益",
     "tradeNumber": "交易序号"
   },
-  "thinking": {
-    "processing": "处理中",
-    "running": "运行中",
-    "done": "完成",
-    "steps": "{{count}} 个步骤"
-  },
   "runnerStatus": {
     "connectorRuntime": "连接器运行状态",
     "configuredProfiles": "已配置的连接器档案",

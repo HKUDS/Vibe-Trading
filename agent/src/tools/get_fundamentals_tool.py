@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+from src.utils.json_values import json_scalar as _json_safe
 import json
 import logging
-import math
 from typing import Any
 
 import pandas as pd
@@ -33,17 +33,6 @@ def _error(message: str) -> str:
         A strict JSON ``{"ok": false, "error": ...}`` string.
     """
     return json.dumps({"ok": False, "error": message}, ensure_ascii=False)
-
-
-def _json_safe(value: Any) -> Any:
-    """Convert provider/scalar values to strict-JSON-safe values."""
-    if hasattr(value, "isoformat"):
-        return value.isoformat()
-    if hasattr(value, "item"):
-        value = value.item()
-    if isinstance(value, float) and not math.isfinite(value):
-        return None
-    return value
 
 
 def _frame_records(df: pd.DataFrame) -> list[dict[str, Any]]:

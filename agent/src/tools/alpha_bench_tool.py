@@ -27,6 +27,7 @@ local-write RCE via ``pickle.loads``, not merely a corruption check.
 
 from __future__ import annotations
 
+from src.factors import bench_core
 import hashlib
 import hmac
 import html
@@ -46,7 +47,6 @@ from src.agent.tools import BaseTool, FileBoundTool
 from src.config.accessor import get_env_config
 from src.config.paths import get_runtime_root
 from src.tools.path_utils import OUTSIDE_WRITE_ROOTS, FileRoots, resolve_output_dir
-from src.factors.data_availability import build_availability_contract
 from src.factors.universes.registry import (
     FUNDAMENTAL_PREFIX,
     enrich_panel,
@@ -57,12 +57,10 @@ from src.factors.universes.registry import (
     panel_universe_keys,
     single_asset_keys,
     split_supported_alphas,
-    validate_data_requirements,
 )
 from src.factors.research_contract import (
     RESEARCH_MODES,
     RESEARCH_STAGES,
-    build_bench_research_contract,
 )
 
 logger = logging.getLogger(__name__)
@@ -660,8 +658,6 @@ def run_alpha_bench(**kwargs: Any) -> dict[str, Any]:
 
     try:
         from src.factors.registry import (
-            RegistryError,
-            SkipAlpha,
             get_default_registry,
         )
     except Exception as exc:
@@ -710,8 +706,10 @@ def run_alpha_bench(**kwargs: Any) -> dict[str, Any]:
             from src.factors.cost_replay import CostScenario
 
             scenario = CostScenario.model_validate(kwargs["costs"])
-        validate_data_requirements(registry, alpha_ids, universe)
-        panel = _load_universe_panel(universe, period)
+        panel, return_df = bench_core.prepare_panel(
+            registry, alpha_ids, universe, period, horizon, load=_load_universe_panel,
+            enrich=enrich_panel, parse_period=_parse_period, returns=_compute_forward_returns,
+        )
     except (ValueError, NotImplementedError, RuntimeError) as exc:
         return {
             "status": "error",
@@ -722,23 +720,10 @@ def run_alpha_bench(**kwargs: Any) -> dict[str, Any]:
             "selected_total": len(alpha_ids),
         }
 
-    try:
-        panel = enrich_panel(registry, alpha_ids, panel, universe, *_parse_period(period))
-        return_df = _compute_forward_returns(panel, horizon=horizon)
-    except Exception as exc:
-        return {"status": "error", "error": f"forward returns failed: {exc}"}
-
-    results: list[dict[str, Any]] = []
-    failures: list[dict[str, str]] = []
-    for aid in alpha_ids:
-        try:
-            results.append(_bench_one_alpha(registry, aid, panel, return_df))
-        except (SkipAlpha, RegistryError, RuntimeError, KeyError, ValueError) as exc:
-            failures.append({"alpha_id": aid, "reason": str(exc)})
-        except Exception as exc:  # noqa: BLE001 — isolate per-alpha failure
-            logger.exception("alpha_bench unexpected failure on %s", aid)
-            failures.append({"alpha_id": aid, "reason": f"unexpected: {exc}"})
-
+    results, skipped = bench_core.evaluate_series(
+        alpha_ids, lambda aid: _bench_one_alpha(registry, aid, panel, return_df),
+    )
+    failures = [{"alpha_id": row["id"], "reason": row["reason"]} for row in skipped]
     results.sort(key=lambda r: r["ir"], reverse=True)
     top = results[:top_n]
 
@@ -746,31 +731,10 @@ def run_alpha_bench(**kwargs: Any) -> dict[str, Any]:
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     report_path = output_dir / f"alpha_bench_{ts}_{secrets.token_hex(16)}.html"
 
-    required_fields = sorted(
-        {
-            str(column)
-            for aid in alpha_ids
-            for column in (registry.get(aid).meta or {}).get("columns_required", [])
-        }
-    )
-    panel_meta = panel.get("_meta") if isinstance(panel, dict) else None
-    universe_meta = dict(panel_meta) if isinstance(panel_meta, dict) else {}
-    universe_meta["data_availability"] = build_availability_contract(
-        panel,
-        universe=universe,
-        period=period,
-        required_fields=required_fields,
-    )
     try:
-        universe_meta["research"] = build_bench_research_contract(
-            mode=research_mode,
-            stage=research_stage,
-            universe=universe,
-            period=period,
-            factor_ids=alpha_ids,
-            zoo=kwargs.get("zoo"),
-            horizon=horizon,
-            method="rank_ic",
+        universe_meta = bench_core.evidence_metadata(
+            registry, alpha_ids, panel, universe, period, mode=research_mode, stage=research_stage,
+            zoo=kwargs.get("zoo"), horizon=horizon, method="rank_ic",
         )
     except ValueError as exc:
         return {"status": "error", "error": str(exc)}

@@ -32,15 +32,12 @@ import pandas as pd
 import requests
 
 from backtest.loaders.base import (
-    cached_loader_fetch,
-    label_intraday_bars,
     check_budget,
     positive_env_int,
-    retry_with_budget,
     validate_date_range,
-    validate_ohlc,
 )
 from backtest.loaders.registry import register
+from backtest.loaders._udf import _candle_frame, _fetch_bars, _merge_pages, _request_page
 
 logger = logging.getLogger(__name__)
 
@@ -75,7 +72,6 @@ _NOBITEX_TIMEOUT_S = positive_env_int("NOBITEX_TIMEOUT_S", 20)
 _NOBITEX_FETCH_BUDGET_S = positive_env_int("NOBITEX_FETCH_BUDGET_S", 90)
 _NOBITEX_PROBE_TIMEOUT_S = positive_env_int("NOBITEX_PROBE_TIMEOUT_S", 8)
 
-_OUTPUT_COLUMNS = ["open", "high", "low", "close", "volume"]
 
 _TEHRAN_TZ = "Asia/Tehran"
 
@@ -163,34 +159,9 @@ class DataLoader:
             )
             return {}
 
-        start_ts = int(pd.Timestamp(start_date).timestamp())
-        end_ts = int((pd.Timestamp(end_date) + pd.Timedelta(days=1)).timestamp())
-        session = _session()
-
-        result: Dict[str, pd.DataFrame] = {}
-        for code in codes:
-            symbol = map_symbol(code)
-            try:
-                df = cached_loader_fetch(
-                    source=self.name,
-                    symbol=symbol,
-                    timeframe=interval,
-                    start_date=start_date,
-                    end_date=end_date,
-                    fields=None,
-                    fetch=lambda symbol=symbol: self._fetch_one(
-                        session, symbol, resolution, start_ts, end_ts
-                    ),
-                )
-                df = label_intraday_bars(
-                    df, source=self.name, code=code, interval=interval.strip(),
-                    start_date=start_date, end_date=end_date,
-                )
-                if df is not None and not df.empty:
-                    result[code] = df
-            except Exception as exc:  # noqa: BLE001 — one bad symbol must not abort the batch
-                logger.warning("Nobitex failed for %s: %s", symbol, exc)
-        return result
+        return _fetch_bars(
+            self, codes, start_date, end_date, interval, resolution, _session(), map_symbol
+        )
 
     def _fetch_one(
         self,
@@ -211,30 +182,10 @@ class DataLoader:
         for _ in range(_MAX_PAGES):
             check_budget(deadline, label, budget_s=_NOBITEX_FETCH_BUDGET_S)
 
-            def _do_request(page: int = page) -> dict:
-                resp = session.get(
-                    HISTORY_URL,
-                    params={
-                        "symbol": symbol,
-                        "resolution": resolution,
-                        "from": request_from,
-                        "to": end_ts,
-                        "page": page,
-                    },
-                    timeout=_NOBITEX_TIMEOUT_S,
-                )
-                if resp.status_code in {429, 500, 502, 503, 504}:
-                    raise requests.HTTPError(
-                        f"Nobitex HTTP {resp.status_code}", response=resp
-                    )
-                resp.raise_for_status()
-                return resp.json()
-
-            data = retry_with_budget(
-                _do_request,
-                transient=(requests.RequestException, TimeoutError),
-                deadline=deadline,
-                label=label,
+            data = _request_page(
+                session, HISTORY_URL,
+                {"symbol": symbol, "resolution": resolution, "from": request_from, "to": end_ts, "page": page},
+                timeout=_NOBITEX_TIMEOUT_S, deadline=deadline, label=label,
             )
             status = data.get("s")
             if status == "no_data":
@@ -246,18 +197,7 @@ class DataLoader:
             times = data.get("t") or []
             if not times:
                 break
-            frame = pd.DataFrame(
-                {
-                    "trade_date": pd.to_datetime(times, unit="s"),
-                    "open": pd.to_numeric(data["o"], errors="coerce"),
-                    "high": pd.to_numeric(data["h"], errors="coerce"),
-                    "low": pd.to_numeric(data["l"], errors="coerce"),
-                    "close": pd.to_numeric(data["c"], errors="coerce"),
-                    "volume": pd.to_numeric(
-                        data.get("v") or [0.0] * len(times), errors="coerce"
-                    ),
-                }
-            )
+            frame = _candle_frame(data, times)
             frame["volume"] = frame["volume"].fillna(0)
             frames.append(frame)
             if len(times) < _MAX_PER_PAGE or int(times[0]) <= request_from:
@@ -265,26 +205,4 @@ class DataLoader:
             page += 1
             time.sleep(_PAGE_SLEEP_S)
 
-        if not frames:
-            return None
-
-        df = pd.concat(frames).set_index("trade_date").sort_index()
-        df = df[~df.index.duplicated(keep="last")]
-        if resolution == "D":
-            # Daily bars open at Tehran midnight (20:30 UTC the day before);
-            # label each with the Tehran date it covers.
-            df.index = (
-                df.index.tz_localize("UTC")
-                .tz_convert(_TEHRAN_TZ)
-                .tz_localize(None)
-                .normalize()
-                .rename("trade_date")
-            )
-        start_dt = pd.Timestamp(start_ts, unit="s")
-        end_dt = pd.Timestamp(end_ts, unit="s")
-        df = df[(df.index >= start_dt) & (df.index < end_dt)]
-        df = df[_OUTPUT_COLUMNS].dropna(subset=["open", "high", "low", "close"])
-        if df.empty:
-            return None
-        df = validate_ohlc(df)
-        return df.astype("float64") if not df.empty else None
+        return _merge_pages(frames, start_ts, end_ts, daily_zone=_TEHRAN_TZ if resolution == "D" else None)

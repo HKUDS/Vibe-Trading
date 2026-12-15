@@ -917,7 +917,7 @@ def _validate_signal_engine_class(engine_cls) -> None:
 # ``_detect_submarket`` are imported from ``_market_hooks`` above and
 # re-exported here for back-compat (swarm/grounding.py, tests).
 
-# Back-compat: market type -> legacy source name (for engine selection & metrics)
+# Source labels for metadata only. Only the registry may choose a loader.
 _MARKET_TO_SOURCE = {
     "a_share": "tushare",
     "us_equity": "yfinance",
@@ -994,13 +994,7 @@ def _get_loader(source: str):
     Returns:
         DataLoader class.
     """
-    try:
-        return get_loader_cls_with_fallback(source)
-    except NoAvailableSourceError:
-        # Ultimate fallback for unknown sources
-        if "tushare" in LOADER_REGISTRY:
-            return LOADER_REGISTRY["tushare"]
-        raise
+    return get_loader_cls_with_fallback(source)
 
 
 def _normalize_codes(codes: List[str], source: str) -> List[str]:
@@ -2060,15 +2054,7 @@ def _fetch_auto(codes: List[str], config: dict, interval: str = "1D") -> dict:
 
     market_groups = _group_codes_by_market([code for code in codes if code not in set(local_codes)])
     for market, market_codes in market_groups.items():
-        try:
-            loader = resolve_loader(market)
-        except NoAvailableSourceError as exc:
-            # Fallback: try legacy source mapping
-            legacy_src = _MARKET_TO_SOURCE.get(market, "tushare")
-            logger.warning("Fallback chain failed for %s: %s — trying %s", market, exc, legacy_src)
-            LoaderCls = _get_loader(legacy_src)
-            loader = LoaderCls()
-
+        loader = resolve_loader(market)
         src_name = getattr(loader, "name", "unknown")
         normalized_codes = _normalize_codes(market_codes, src_name)
         fields = config.get("extra_fields") if src_name == "tushare" else None

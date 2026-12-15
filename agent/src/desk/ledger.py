@@ -369,11 +369,6 @@ class FileEvidenceLedger:
                 )
         raise LookupError(f"Unknown ledger snapshot: {snapshot_id!r}")
 
-    def _snapshot_delta(self, snapshot_id: str) -> frozenset[str]:
-        entries, _ = self._load()
-        snapshot = self._lookup_snapshot(entries, snapshot_id)
-        return frozenset(raw["evidence_id"] for raw in entries[snapshot.version - 1]["records"])
-
     def project(self, snapshot_id: str, *, node_id: str) -> EvidenceProjection:
         """Read the node's authorized evidence at a pinned snapshot and cutoff.
 

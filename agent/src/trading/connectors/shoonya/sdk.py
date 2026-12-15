@@ -18,6 +18,7 @@ data reads but simulates orders locally.
 
 from __future__ import annotations
 
+from src.trading.connectors._shared import broker_float as _to_float
 import json
 from dataclasses import asdict, dataclass
 from decimal import Decimal, InvalidOperation
@@ -595,22 +596,6 @@ def _public_config(cfg: ShoonyaConfig) -> dict[str, Any]:
     if data.get("user_id"):
         data["user_id"] = data["user_id"][:2] + "***"
     return data
-
-
-def _to_float(value: Any, default: float = 0.0) -> float:
-    """Coerce a Shoonya API field to float, tolerating empty strings.
-
-    Shoonya frequently returns ``""`` for unset numeric fields (e.g. ``netavgprc``,
-    ``lp``). ``float("")`` raises ``ValueError``, so a bare ``float(item.get(k, 0))``
-    crashes when the key is present but empty — the ``.get`` default only fires on
-    a missing key, not an empty value.
-    """
-    if value is None or value == "":
-        return default
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
 
 
 def _to_int(value: Any, default: int = 0) -> int:

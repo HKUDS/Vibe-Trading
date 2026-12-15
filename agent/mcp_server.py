@@ -55,6 +55,7 @@ Claude Desktop config:
 
 from __future__ import annotations
 
+from src.goal.store import get_goal_store as _get_goal_store
 from src.config.accessor import get_env_config
 from src.product.tool_policy import ToolPolicy
 
@@ -164,7 +165,6 @@ mcp.add_middleware(_ToolPolicyMiddleware())
 _skills_loader = None
 _registry = None
 _registry_lock = Lock()
-_goal_store = None
 # Fail-closed default: bash / background_run / cancel_background form a remote
 # process-control surface once the MCP server is reachable by any client (stdio,
 # SSE, or Streamable HTTP), so they stay OFF unless an operator explicitly opts
@@ -401,16 +401,6 @@ def _get_registry():
             )
             _registry = build_registry(policy=policy, include_shell_tools=policy.shell_tools_enabled)
         return _registry
-
-
-def _get_goal_store():
-    """Return the shared finance goal store."""
-    global _goal_store
-    if _goal_store is None:
-        from src.goal import GoalStore
-
-        _goal_store = GoalStore()
-    return _goal_store
 
 
 _mcp_session_id: str | None = None

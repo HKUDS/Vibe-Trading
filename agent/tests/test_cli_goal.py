@@ -24,7 +24,8 @@ def test_goal_command_creates_goal(tmp_path: Path, monkeypatch) -> None:
     from cli.commands import goal as goal_cmd
 
     store = GoalStore(tmp_path / "goals.db")
-    monkeypatch.setattr(goal_cmd, "_goal_store", store)
+    injected_store = store
+    monkeypatch.setattr(goal_cmd, "_get_goal_store", lambda: injected_store)
     ctx = SimpleNamespace(session_id="session-1")
 
     rc = goal_cmd.run(
@@ -53,7 +54,8 @@ def test_goal_command_appends_evidence_by_criterion_index(
     from cli.commands import goal as goal_cmd
 
     store = GoalStore(tmp_path / "goals.db")
-    monkeypatch.setattr(goal_cmd, "_goal_store", store)
+    injected_store = store
+    monkeypatch.setattr(goal_cmd, "_get_goal_store", lambda: injected_store)
     goal = store.replace_goal(
         session_id="session-1",
         objective="Evaluate NVDA momentum.",
@@ -87,7 +89,8 @@ def test_goal_command_rejects_live_trading_objective(tmp_path: Path, monkeypatch
     from cli.commands import goal as goal_cmd
 
     store = GoalStore(tmp_path / "goals.db")
-    monkeypatch.setattr(goal_cmd, "_goal_store", store)
+    injected_store = store
+    monkeypatch.setattr(goal_cmd, "_get_goal_store", lambda: injected_store)
     ctx = SimpleNamespace(session_id="session-1")
 
     rc = goal_cmd.run(ctx, "buy", "1", "BTC", "now")
@@ -114,7 +117,8 @@ def test_goal_start_persists_session_id_on_plain_context(tmp_path: Path, monkeyp
     from cli.commands import goal as goal_cmd
 
     store = GoalStore(tmp_path / "goals.db")
-    monkeypatch.setattr(goal_cmd, "_goal_store", store)
+    injected_store = store
+    monkeypatch.setattr(goal_cmd, "_get_goal_store", lambda: injected_store)
     monkeypatch.setattr(goal_cmd, "_create_cli_session", lambda ctx, title: setattr(ctx, "session_id", "session-1") or "session-1")
     ctx = SimpleNamespace()
 
@@ -128,7 +132,8 @@ def test_goal_cancel_moves_goal_out_of_current_set(tmp_path: Path, monkeypatch) 
     from cli.commands import goal as goal_cmd
 
     store = GoalStore(tmp_path / "goals.db")
-    monkeypatch.setattr(goal_cmd, "_goal_store", store)
+    injected_store = store
+    monkeypatch.setattr(goal_cmd, "_get_goal_store", lambda: injected_store)
     goal = store.replace_goal(
         session_id="session-1",
         objective="Evaluate NVDA momentum.",
