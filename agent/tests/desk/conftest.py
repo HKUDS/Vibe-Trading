@@ -4,7 +4,7 @@
 import pytest
 
 import api_server
-import src.api.swarm_routes as swarm_routes
+import src.api.desk_run_routes as desk_run_routes
 from src.run_store.store import SwarmStore
 
 
@@ -17,5 +17,5 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
     monkeypatch.setattr(api_server, "_API_KEY", "")
     store = SwarmStore(tmp_path / ".vibe-trading" / "swarm" / "runs")
-    monkeypatch.setattr(swarm_routes, "_get_swarm_store", lambda: store)
+    monkeypatch.setattr(desk_run_routes, "_get_run_store", lambda: store)
     return store

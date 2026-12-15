@@ -15,8 +15,8 @@ function Elapsed({ since }: { since: number }) {
   return (
     <span className="shrink-0 tabular-nums text-muted-foreground">
       {seconds < 60
-        ? t("swarm.elapsed.seconds", { value: seconds })
-        : t("swarm.elapsed.minutesSeconds", {
+        ? t("deskRun.elapsed.seconds", { value: seconds })
+        : t("deskRun.elapsed.minutesSeconds", {
             minutes: Math.floor(seconds / 60),
             seconds: seconds % 60,
           })}

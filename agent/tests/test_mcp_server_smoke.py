@@ -194,7 +194,8 @@ def test_mcp_server_happy_path() -> None:
             f"expected at least {EXPECTED_MIN_TOOL_COUNT} tools, got {len(tools)}"
         )
         tool_names = {t["name"] for t in tools}
-        assert {"scan_shadow_signals", "paper_trade", "desk_runs", "run_desk", "list_desk_presets"} <= tool_names
+        assert "scan_shadow_signals" not in tool_names
+        assert {"paper_trade", "desk_runs", "run_desk", "list_desk_presets"} <= tool_names
         assert tool_names.isdisjoint({
             "run_swarm", "list_swarm_presets", "cancel_swarm", "get_swarm_status", "retry_run",
         })

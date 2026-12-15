@@ -6,11 +6,11 @@ import { deskButton, deskErrorKey, type DeskErrorKey } from "./ui";
 import type { DeskLeadRun } from "./types";
 
 export const leadStatusKeys = {
-  pending: "swarm.status.pending",
-  running: "swarm.status.running",
-  complete: "swarm.status.completed",
+  pending: "deskRun.status.pending",
+  running: "deskRun.status.running",
+  complete: "deskRun.status.completed",
   partial: "desk.leadPartial",
-  failed: "swarm.status.failed",
+  failed: "deskRun.status.failed",
 } as const;
 
 export function DeskLeadCard({ runId, title }: { runId: string; title?: string }) {
@@ -55,7 +55,7 @@ export function DeskLeadCard({ runId, title }: { runId: string; title?: string }
     setRetrying(true);
     setRetryError(undefined);
     try {
-      const next = await api.retrySwarmRun(encodeURIComponent(activeId), resume);
+      const next = await api.retryDeskRun(encodeURIComponent(activeId), resume);
       try { localStorage.setItem(continuationKey, next.id); } catch { /* Storage may be unavailable. */ }
       setRun(undefined);
       setTerminalStatus(undefined);
@@ -73,7 +73,7 @@ export function DeskLeadCard({ runId, title }: { runId: string; title?: string }
         to={`/desk/runs/${encodeURIComponent(activeId)}`}>
         <bdi>{run?.title || title || t("desk.runTitle")}</bdi>
       </Link>
-      <span className="text-sm text-muted-foreground" role="status">{t(state === "cancelled" ? "swarm.status.cancelled" : leadStatusKeys[state])}</span>
+      <span className="text-sm text-muted-foreground" role="status">{t(state === "cancelled" ? "deskRun.status.cancelled" : leadStatusKeys[state])}</span>
     </div>
     {progress && (state === "pending" || state === "running") && progress.total > 0 &&
       <div className="flex items-center gap-3 text-sm text-muted-foreground">

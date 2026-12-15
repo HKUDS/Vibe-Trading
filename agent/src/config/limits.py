@@ -2,12 +2,15 @@
 
 The cap on a tool result used to live in :mod:`src.agent.runtime` and was copied as
 a bare literal into :mod:`src.run_store.node`, so the two could drift. It lives
-here instead: a leaf module with no imports of its own, which the agent loop,
+here instead: a leaf module with no application imports, which the agent loop,
 the swarm worker and individual tools can all read without any of them taking a
 dependency on the others.
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from typing import Any
 
 #: Maximum characters of a single tool result handed back to the model.
 TOOL_RESULT_LIMIT = 10_000
@@ -46,3 +49,18 @@ def truncate_tool_result(result: str, limit: int = TOOL_RESULT_LIMIT) -> str:
         # fragment, so deliver it rather than silently cutting to nothing.
         return notice[:limit]
     return result[:body] + _TRUNCATION_NOTICE.format(shown=body, total=total)
+
+
+def limit_reader(settings: Callable[[], Mapping[str, Any]]) -> Callable[[str], int]:
+    """Bind a limit reader to a module's lazy settings loader.
+
+    Args:
+        settings: Callable returning the owning module's settings.
+
+    Returns:
+        A lookup that reads integer limits by name.
+    """
+    def limit(name: str) -> int:
+        return int(settings()["limits"][name])
+
+    return limit

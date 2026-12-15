@@ -77,13 +77,13 @@ describe("MessageBubble", () => {
             content: "Analyze this",
             meta: {
               attachment: { filename: "trades.csv" },
-              swarmMode: true,
+              deskMode: true,
             },
           })}
         />,
       );
       expect(screen.getByText("trades.csv")).toBeInTheDocument();
-      expect(screen.getByText(i18n.t("agent.swarmModeChip" as never))).toBeInTheDocument();
+      expect(screen.getByText(i18n.t("agent.deskModeChip" as never))).toBeInTheDocument();
       expect(screen.queryByText(/\/private\/tmp|file_path|path:/i)).not.toBeInTheDocument();
       expect(screen.getByText("trades.csv").parentElement).toHaveClass(
         "bg-background/60",

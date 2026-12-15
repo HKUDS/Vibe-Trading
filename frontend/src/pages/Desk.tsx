@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api, type ApiError } from "@/lib/api";
-import { STATUS_TRANSLATION_KEYS } from "@/lib/swarmI18n";
+import { STATUS_TRANSLATION_KEYS } from "@/lib/deskRunI18n";
 import { deskDisplayName } from "@/components/desk/labels";
 import { deskButton, deskDefinitionIdClass, deskErrorKey, deskField, deskPage, deskPrimary, deskTemplateCopy, type DeskErrorKey } from "@/components/desk/ui";
 import { deskDefinitionRef, useDeskDisplayNames } from "@/components/desk/useDeskDisplayNames";

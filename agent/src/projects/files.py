@@ -20,6 +20,8 @@ from typing import Any
 
 import yaml
 
+from src.config.limits import limit_reader
+
 try:  # POSIX
     import fcntl
 except ImportError:  # pragma: no cover - Windows
@@ -45,16 +47,7 @@ def settings() -> dict[str, Any]:
     return yaml.safe_load(_SETTINGS_PATH.read_text(encoding="utf-8")) or {}
 
 
-def limit(name: str) -> int:
-    """Return one configured limit.
-
-    Args:
-        name: Key under ``limits``.
-
-    Returns:
-        The limit as an int.
-    """
-    return int(settings()["limits"][name])
+limit = limit_reader(settings)
 
 
 def _thread_lock(key: str) -> threading.RLock:

@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { AgentMessage, SwarmRunStatus, ToolCallEntry } from "@/types/agent";
+import type { AgentMessage, DeskRunStatus, ToolCallEntry } from "@/types/agent";
 import type { ThreadView, TurnMeta } from "@/lib/threadItems";
 
 const SESSION_CACHE_MAX = 5;
@@ -49,7 +49,7 @@ export interface AgentMessageMeta {
   background?: boolean;
   attachment?: { filename: string };
   attachments?: Array<{ filename: string }>;
-  swarmMode?: boolean;
+  deskMode?: boolean;
   goalMode?: boolean;
   requestText?: string;
   activity?: AgentActivity;
@@ -69,7 +69,7 @@ export interface AgentMessageMeta {
 export type StoredAgentMessage = AgentMessage & { meta?: AgentMessageMeta };
 
 const _sessionCache = new Map<string, StoredAgentMessage[]>();
-const _swarmSessionCache = new Map<string, Record<string, SwarmRunStatus>>();
+const _deskSessionCache = new Map<string, Record<string, DeskRunStatus>>();
 const _threadSessionCache = new Map<string, { thread: ThreadView; turnMeta: Record<string, TurnMeta> }>();
 
 function emptyThread(): ThreadView {
@@ -123,7 +123,7 @@ interface AgentState {
 
   toolCalls: ToolCallEntry[];
   activity: AgentActivity | null;
-  swarmRuns: Record<string, SwarmRunStatus>;
+  deskRuns: Record<string, DeskRunStatus>;
 
   sseStatus: "disconnected" | "connected" | "reconnecting";
   sseRetryAttempt: number;
@@ -146,8 +146,8 @@ interface AgentState {
   setActivityAttemptId: (attemptId: string) => void;
   setActivityState: (state: ActivityState, at?: number) => void;
   clearActivity: () => void;
-  upsertSwarmStatus: (status: SwarmRunStatus) => void;
-  updateSwarmStatus: (runId: string, updater: (status: SwarmRunStatus) => SwarmRunStatus) => void;
+  upsertDeskStatus: (status: DeskRunStatus) => void;
+  updateDeskStatus: (runId: string, updater: (status: DeskRunStatus) => DeskRunStatus) => void;
 
   cacheSession: (sid: string, msgs: StoredAgentMessage[]) => void;
   getCachedSession: (sid: string) => StoredAgentMessage[] | undefined;
@@ -182,7 +182,7 @@ export const useAgentStore = create<AgentState>((set) => ({
   streamingSessionId: null,
   toolCalls: [],
   activity: null,
-  swarmRuns: {},
+  deskRuns: {},
   sseStatus: "disconnected",
   sseRetryAttempt: 0,
   sessionLoading: false,
@@ -206,18 +206,18 @@ export const useAgentStore = create<AgentState>((set) => ({
   setSessionId: (sessionId) => set({ sessionId }),
   loadHistory: (msgs) =>
     set((s) => {
-      const historicalSwarmIds = new Set(
-        msgs.flatMap((msg) => msg.swarmRunId ? [msg.swarmRunId] : []),
+      const historicalDeskIds = new Set(
+        msgs.flatMap((msg) => msg.deskRunId ? [msg.deskRunId] : []),
       );
-      const liveSwarmPlaceholders = s.messages.filter((msg) => (
+      const liveDeskPlaceholders = s.messages.filter((msg) => (
         msg.type === "swarm_status" &&
-        msg.swarmRunId &&
-        s.swarmRuns[msg.swarmRunId] &&
-        !historicalSwarmIds.has(msg.swarmRunId)
+        msg.deskRunId &&
+        s.deskRuns[msg.deskRunId] &&
+        !historicalDeskIds.has(msg.deskRunId)
       ));
       const threadRows = s.messages.filter((msg) => msg.meta?.fromThread);
       return {
-        messages: [...msgs, ...liveSwarmPlaceholders, ...threadRows]
+        messages: [...msgs, ...liveDeskPlaceholders, ...threadRows]
           .sort((a, b) => a.timestamp - b.timestamp),
       };
     }),
@@ -306,34 +306,34 @@ export const useAgentStore = create<AgentState>((set) => ({
       };
     }),
   clearActivity: () => set({ activity: null }),
-  upsertSwarmStatus: (swarmStatus) =>
+  upsertDeskStatus: (deskStatus) =>
     set((s) => {
-      const idx = s.messages.findIndex((m) => m.type === "swarm_status" && m.swarmRunId === swarmStatus.runId);
+      const idx = s.messages.findIndex((m) => m.type === "swarm_status" && m.deskRunId === deskStatus.runId);
       if (idx >= 0) {
         return {
-          swarmRuns: { ...s.swarmRuns, [swarmStatus.runId]: swarmStatus },
+          deskRuns: { ...s.deskRuns, [deskStatus.runId]: deskStatus },
         };
       }
       return {
-        swarmRuns: { ...s.swarmRuns, [swarmStatus.runId]: swarmStatus },
+        deskRuns: { ...s.deskRuns, [deskStatus.runId]: deskStatus },
         messages: [
           ...s.messages,
           {
-            id: `swarm_${swarmStatus.runId}`,
+            id: `swarm_${deskStatus.runId}`,
             type: "swarm_status",
             content: "",
-            swarmRunId: swarmStatus.runId,
+            deskRunId: deskStatus.runId,
             timestamp: Date.now(),
           },
         ],
       };
     }),
-  updateSwarmStatus: (runId, updater) =>
+  updateDeskStatus: (runId, updater) =>
     set((s) => {
-      const current = s.swarmRuns[runId];
+      const current = s.deskRuns[runId];
       if (!current) return {};
       return {
-        swarmRuns: { ...s.swarmRuns, [runId]: updater(current) },
+        deskRuns: { ...s.deskRuns, [runId]: updater(current) },
       };
     }),
 
@@ -341,8 +341,8 @@ export const useAgentStore = create<AgentState>((set) => ({
     set((s) => {
       _sessionCache.delete(sid);
       _sessionCache.set(sid, msgs);
-      _swarmSessionCache.delete(sid);
-      _swarmSessionCache.set(sid, s.swarmRuns);
+      _deskSessionCache.delete(sid);
+      _deskSessionCache.set(sid, s.deskRuns);
       _threadSessionCache.delete(sid);
       if (s.sessionId === sid) {
         _threadSessionCache.set(sid, { thread: s.thread, turnMeta: s.turnMeta });
@@ -351,7 +351,7 @@ export const useAgentStore = create<AgentState>((set) => ({
         const oldest = _sessionCache.keys().next().value;
         if (oldest) {
           _sessionCache.delete(oldest);
-          _swarmSessionCache.delete(oldest);
+          _deskSessionCache.delete(oldest);
           _threadSessionCache.delete(oldest);
         }
       }
@@ -400,7 +400,7 @@ export const useAgentStore = create<AgentState>((set) => ({
       reasoningTail: "",
       toolCalls: [],
       activity: null,
-      swarmRuns: msgs ? (_swarmSessionCache.get(sid) ?? {}) : {},
+      deskRuns: msgs ? (_deskSessionCache.get(sid) ?? {}) : {},
       sessionLoading: !msgs,
       // Preserve streamingSessionId so the sidebar spinner stays visible
       // when switching away from a running session.
@@ -415,7 +415,7 @@ export const useAgentStore = create<AgentState>((set) => ({
     set({
       messages: [], thread: emptyThread(), turnMeta: {},
       status: "idle", streamingText: "", reasoningTail: "",
-      sessionId: null, toolCalls: [], activity: null, swarmRuns: {}, sessionLoading: false,
+      sessionId: null, toolCalls: [], activity: null, deskRuns: {}, sessionLoading: false,
       streamingSessionId: null,
     });
   },

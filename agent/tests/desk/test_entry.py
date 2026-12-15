@@ -12,9 +12,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api_server
-import cli.commands.swarm as cli_swarm
-import src.api.swarm_routes as swarm_routes
-import src.tools.swarm_tool as swarm_tool
+import cli.commands.desk_slash as cli_desk
+import src.api.desk_run_routes as desk_run_routes
+import src.tools.desk_tool as desk_tool
 from src.config.accessor import get_env_config
 from src.product.tool_policy import ToolPolicy
 from src.run_store import store as store_module
@@ -76,7 +76,7 @@ def test_swarm_tool_scrubs_the_request_before_lead_launch(monkeypatch, caplog):
         return "redaction"
 
     monkeypatch.setattr("src.desk.lead.start_desk_run", start)
-    tool = swarm_tool.RunDeskTool()
+    tool = desk_tool.RunDeskTool()
     result = json.loads(tool.execute(
         prompt=f"Review the equity market {token}", preset_name=EQUITY,
         variables={"market": "DEMO-MARKET", "goal": f"Evaluate candidates with password={secret}"},
@@ -93,16 +93,16 @@ def test_cli_slash_run_returns_the_lead_link(monkeypatch, capsys):
         return "cli-desk"
 
     monkeypatch.setattr("src.desk.lead.start_desk_run", start)
-    assert cli_swarm.dispatch(f"run {EQUITY} {json.dumps(EQUITY_VARIABLES)}") == 0
+    assert cli_desk.dispatch(f"run {EQUITY} {json.dumps(EQUITY_VARIABLES)}") == 0
     assert "cli-desk  /desk/runs/cli-desk" in capsys.readouterr().out
 
 
 def test_cli_inspect_shows_the_definition_used_by_run(monkeypatch, capsys):
     starts = []
     monkeypatch.setattr("src.desk.lead.start_desk_run", lambda playbook, **kwargs: starts.append(playbook) or "inspect")
-    assert cli_swarm.dispatch(f"inspect {EQUITY}") == 0
+    assert cli_desk.dispatch(f"inspect {EQUITY}") == 0
     inspected = capsys.readouterr().out
-    assert cli_swarm.dispatch(f"run {EQUITY} {json.dumps(EQUITY_VARIABLES)}") == 0
+    assert cli_desk.dispatch(f"run {EQUITY} {json.dumps(EQUITY_VARIABLES)}") == 0
     playbook, = starts
     assert playbook.definition_id in inspected
     assert f"revision {playbook.revision}" in inspected
@@ -115,7 +115,7 @@ def test_cli_inspect_shows_the_definition_used_by_run(monkeypatch, capsys):
 ])
 def test_rest_cancel_reports_state_lock_failure(isolated, registry, monkeypatch, failure, status, code):
     """Exercise Store lock refusals through REST and verify cancellation is retryable."""
-    monkeypatch.setattr(swarm_routes, "_get_swarm_store", lambda: isolated)
+    monkeypatch.setattr(desk_run_routes, "_get_run_store", lambda: isolated)
     monkeypatch.setattr(store_module, "_RUN_STATE_LOCK_TIMEOUT_SECONDS", 0.05)
     run = SwarmRun(
         id="active-locked", kind="desk", preset_name=COMMITTEE, status=RunStatus.running,
@@ -161,7 +161,7 @@ def test_rest_cancel_reports_state_lock_failure(isolated, registry, monkeypatch,
 ])
 def test_classic_projected_terminal_cannot_be_cancelled(isolated, registry, monkeypatch, task_status, terminal):
     """MCP and REST honor terminal status reconstructed from the same archive."""
-    monkeypatch.setattr(swarm_routes, "_get_swarm_store", lambda: isolated)
+    monkeypatch.setattr(desk_run_routes, "_get_run_store", lambda: isolated)
     task = SwarmTask(id="step", agent_id="analyst", prompt_template="Local research")
     run = SwarmRun(
         id="terminal", preset_name="research", status=RunStatus.running, tasks=[task],
@@ -187,20 +187,20 @@ def test_classic_projected_terminal_cannot_be_cancelled(isolated, registry, monk
 
 
 def test_legacy_dag_archive_downloads_without_permitting_cancel(isolated, monkeypatch, capsys):
-    from cli.commands import swarm_runtime
+    from cli.commands import desk_runtime
 
     run = SwarmRun(
         id="archived-desk", kind="desk", preset_name=COMMITTEE, status=RunStatus.running,
         created_at=(datetime.now(timezone.utc) - timedelta(days=1)).isoformat(),
     )
     directory = isolated.create_run(run)
-    monkeypatch.setattr(swarm_routes, "_get_swarm_store", lambda: isolated)
-    monkeypatch.setattr(swarm_runtime.common, "SWARM_DIR", isolated.base_dir)
+    monkeypatch.setattr(desk_run_routes, "_get_run_store", lambda: isolated)
+    monkeypatch.setattr(desk_runtime.common, "SWARM_DIR", isolated.base_dir)
     client = TestClient(api_server.app, client=("127.0.0.1", 50000))
     assert client.get(f"/api/desk/runs/{run.id}").status_code == 200
     assert client.post(f"/api/desk/runs/{run.id}/cancel").status_code == 404
     assert json.loads(mcp_server.desk_runs("cancel", run.id))["status"] == "error"
-    assert swarm_runtime.cmd_swarm_cancel(run.id) == 1
+    assert desk_runtime.cmd_desk_cancel(run.id) == 1
     assert json.loads(mcp_server.reap_stale_runs()) == {"reaped": []}
     assert isolated.load_run(run.id).status is RunStatus.running
     assert not isolated.cancel_requested(run.id)

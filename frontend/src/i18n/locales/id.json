@@ -1099,7 +1099,7 @@
     "categories": {
       "multiMarketBacktest": "Backtest A-Share",
       "researchAnalysis": "Riset & Analisis",
-      "swarmTeams": "Meja riset",
+      "deskTeams": "Meja riset",
       "docWebResearch": "Riset Dokumen & Web",
       "tradeJournal": "Jurnal Trading",
       "tradingConnectors": "Connector Trading",
@@ -1978,9 +1978,9 @@
     "haltConnector": "Hentikan runtime connector",
     "moreOptions": "Opsi lainnya",
     "researchGoal": "Tujuan Riset",
-    "agentSwarm": "Meja riset",
+    "agentDesk": "Meja riset",
     "attachmentChip": "Lampiran",
-    "swarmModeChip": "Mode Meja riset",
+    "deskModeChip": "Mode Meja riset",
     "goalModeChip": "Tujuan riset",
     "continueGoalMessage": "Lanjutkan tujuan riset: {{goal}}",
     "loadEarlier": "Muat pesan sebelumnya",
@@ -2750,7 +2750,7 @@
     "stopRunnerTitle": "Hentikan Runner persisten",
     "expiresAt": "Kedaluwarsa {{time}}"
   },
-  "swarmStatus": {
+  "deskStatus": {
     "agents": "{{done}}/{{total}} Agent",
     "layer": "Putaran {{current}} dari {{total}}",
     "agent": "Agent",
@@ -2863,7 +2863,7 @@
     "etaSeconds": "~{{seconds}} dtk tersisa",
     "earlier": "+{{count}} sebelumnya"
   },
-  "swarm": {
+  "deskRun": {
     "assemblingTeam": "Menyiapkan Meja riset…",
     "preparingLayers": "Menentukan siapa yang mulai terlebih dahulu…",
     "agentProgress": "Kemajuan Meja riset",
@@ -2968,7 +2968,6 @@
     "run_swarm": "Mulai Meja riset",
     "desk_runs": "Baca proses riset",
     "save_skill": "Simpan skill kustom",
-    "scan_shadow_signals": "Pindai sinyal shadow",
     "screen_market": "Screen market",
     "search_symbol": "Cari simbol",
     "session_search": "Cari sesi sebelumnya",

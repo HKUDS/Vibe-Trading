@@ -1,6 +1,6 @@
 import { useAgentStore } from "../agent";
 import { makeMessage, makeToolCall, resetFactories } from "@/tests/helpers/factories";
-import type { SwarmRunStatus } from "@/types/agent";
+import type { DeskRunStatus } from "@/types/agent";
 
 beforeEach(() => {
   useAgentStore.getState().reset();
@@ -17,7 +17,7 @@ describe("agent store — initial state", () => {
     expect(s.streamingSessionId).toBeNull();
     expect(s.toolCalls).toEqual([]);
     expect(s.activity).toBeNull();
-    expect(s.swarmRuns).toEqual({});
+    expect(s.deskRuns).toEqual({});
     expect(s.sseStatus).toBe("disconnected");
     expect(s.sseRetryAttempt).toBe(0);
     expect(s.sessionLoading).toBe(false);
@@ -270,7 +270,7 @@ describe("swarm status ordering", () => {
   it("keeps a stable placeholder message while status updates in its own slice", () => {
     const now = vi.spyOn(Date, "now");
     now.mockReturnValue(100);
-    const status: SwarmRunStatus = {
+    const status: DeskRunStatus = {
       runId: "swarm-1",
       preset: "research",
       status: "running",
@@ -281,11 +281,11 @@ describe("swarm status ordering", () => {
     };
 
     const store = useAgentStore.getState();
-    store.upsertSwarmStatus(status);
+    store.upsertDeskStatus(status);
     const placeholderMessages = useAgentStore.getState().messages;
     now.mockReturnValue(200);
-    store.upsertSwarmStatus({ ...status, currentLayer: 1 });
-    store.updateSwarmStatus("swarm-1", (current) => ({
+    store.upsertDeskStatus({ ...status, currentLayer: 1 });
+    store.updateDeskStatus("swarm-1", (current) => ({
       ...current,
       status: "completed",
     }));
@@ -293,8 +293,8 @@ describe("swarm status ordering", () => {
     expect(useAgentStore.getState().messages).toHaveLength(1);
     expect(useAgentStore.getState().messages).toBe(placeholderMessages);
     expect(useAgentStore.getState().messages[0].timestamp).toBe(100);
-    expect(useAgentStore.getState().messages[0].swarmStatus).toBeUndefined();
-    expect(useAgentStore.getState().swarmRuns["swarm-1"]).toMatchObject({
+    expect(useAgentStore.getState().messages[0].deskStatus).toBeUndefined();
+    expect(useAgentStore.getState().deskRuns["swarm-1"]).toMatchObject({
       currentLayer: 1,
       status: "completed",
     });
@@ -336,7 +336,7 @@ describe("session cache", () => {
   });
 
   it("restores cached swarm state without mutating placeholder messages", () => {
-    const status: SwarmRunStatus = {
+    const status: DeskRunStatus = {
       runId: "swarm-cache",
       preset: "research",
       status: "running",
@@ -346,7 +346,7 @@ describe("session cache", () => {
       agents: [],
     };
     const store = useAgentStore.getState();
-    store.upsertSwarmStatus(status);
+    store.upsertDeskStatus(status);
     store.cacheSession("swarm-session", useAgentStore.getState().messages);
 
     store.switchSession("other-session");
@@ -355,8 +355,8 @@ describe("session cache", () => {
       useAgentStore.getState().getCachedSession("swarm-session"),
     );
 
-    expect(useAgentStore.getState().swarmRuns["swarm-cache"]).toEqual(status);
-    expect(useAgentStore.getState().messages[0].swarmStatus).toBeUndefined();
+    expect(useAgentStore.getState().deskRuns["swarm-cache"]).toEqual(status);
+    expect(useAgentStore.getState().messages[0].deskStatus).toBeUndefined();
   });
 });
 
@@ -388,7 +388,7 @@ describe("switchSession", () => {
     expect(s.messages).toEqual([]);
     expect(s.toolCalls).toEqual([]);
     expect(s.activity).toBeNull();
-    expect(s.swarmRuns).toEqual({});
+    expect(s.deskRuns).toEqual({});
     expect(s.streamingText).toBe("");
     expect(s.status).toBe("idle");
     expect(s.sessionLoading).toBe(true);
@@ -436,7 +436,7 @@ describe("reset", () => {
     expect(s.streamingText).toBe("");
     expect(s.toolCalls).toEqual([]);
     expect(s.activity).toBeNull();
-    expect(s.swarmRuns).toEqual({});
+    expect(s.deskRuns).toEqual({});
     expect(s.status).toBe("idle");
     expect(s.streamingSessionId).toBeNull();
     expect(s.sessionLoading).toBe(false);

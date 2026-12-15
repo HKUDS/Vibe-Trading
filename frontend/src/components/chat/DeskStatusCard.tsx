@@ -4,9 +4,9 @@ import { Link } from "react-router";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api } from "@/lib/api";
-import { buildSwarmStatusFromRunDetail, mergeSwarmRunUsage } from "@/lib/swarmStatus";
+import { buildDeskStatusFromRunDetail, mergeDeskRunUsage } from "@/lib/deskRunStatus";
 import { Clock, Users } from "lucide-react";
-import { SwarmDashboard } from "@/components/chat/SwarmDashboard";
+import { DeskDashboard } from "@/components/chat/DeskDashboard";
 import { deskDefinitionIdClass, deskTemplateCopy } from "@/components/desk/ui";
 import { deskDisplayName } from "@/components/desk/labels";
 import { deskDefinitionRef, useDeskDisplayName } from "@/components/desk/useDeskDisplayNames";
@@ -16,18 +16,18 @@ import {
   localizePreset,
   localizeStatus,
   type ManifestTranslation,
-} from "@/lib/swarmI18n";
-import type { SwarmRunStatus } from "@/types/agent";
+} from "@/lib/deskRunI18n";
+import type { DeskRunStatus } from "@/types/agent";
 
 interface Props {
-  status: SwarmRunStatus;
+  status: DeskRunStatus;
 }
 
 function LayerStepper({
   status,
   t,
 }: {
-  status: SwarmRunStatus;
+  status: DeskRunStatus;
   t: ManifestTranslation;
 }) {
   const hasLayerTotal =
@@ -45,7 +45,7 @@ function LayerStepper({
       >
         <progress
           className="sr-only"
-          aria-label={t("swarm.preparingLayers")}
+          aria-label={t("deskRun.preparingLayers")}
         />
         <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
           <div className="h-full w-1/3 rounded-full bg-primary animate-[pulse-slide_2s_ease-in-out_infinite]" />
@@ -55,7 +55,7 @@ function LayerStepper({
             className="h-1.5 w-1.5 rounded-full bg-primary animate-pulse"
             aria-hidden="true"
           />
-          {t("swarm.preparingLayers")}
+          {t("deskRun.preparingLayers")}
         </span>
       </div>
     );
@@ -69,7 +69,7 @@ function LayerStepper({
     ),
     layerTotal,
   );
-  const label = t("swarmStatus.layer", {
+  const label = t("deskStatus.layer", {
     current: layerCurrent,
     total: layerTotal,
   });
@@ -132,7 +132,7 @@ function TokenUsageLine({
   status,
   t,
 }: {
-  status: SwarmRunStatus;
+  status: DeskRunStatus;
   t: ManifestTranslation;
 }) {
   if (!status.total_input_tokens && !status.total_output_tokens) return null;
@@ -140,7 +140,7 @@ function TokenUsageLine({
   const output = formatTokenCount(status.total_output_tokens);
   if (!input && !output) return null;
 
-  const label = t("swarmStatus.tokens", {
+  const label = t("deskStatus.tokens", {
     input: input ?? "—",
     output: output ?? "—",
   });
@@ -155,19 +155,19 @@ function TokenUsageLine({
       </span>
       {status.token_source === "estimated" && (
         <span className="rounded-full bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400">
-          {t("swarmStatus.estimated")}
+          {t("deskStatus.estimated")}
         </span>
       )}
       {status.token_source == null && (
         <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium">
-          {t("swarmStatus.tokenSourceUnlabeled")}
+          {t("deskStatus.tokenSourceUnlabeled")}
         </span>
       )}
     </div>
   );
 }
 
-function runTone(status: SwarmRunStatus["status"]): string {
+function runTone(status: DeskRunStatus["status"]): string {
   switch (status) {
     case "completed":
       return "text-emerald-600 dark:text-emerald-400";
@@ -184,7 +184,7 @@ function runTone(status: SwarmRunStatus["status"]): string {
   }
 }
 
-function continuedRun(status: SwarmRunStatus, runId: string): SwarmRunStatus {
+function continuedRun(status: DeskRunStatus, runId: string): DeskRunStatus {
   return {
     ...status, runId, status: "pending", startedAt: Date.now(), completedAt: undefined,
     finalReport: undefined, reportIsPartial: false, agents: [], currentLayer: 0,
@@ -193,9 +193,9 @@ function continuedRun(status: SwarmRunStatus, runId: string): SwarmRunStatus {
   };
 }
 
-export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalStatus }: Props) {
+export const DeskStatusCard = memo(function DeskStatusCard({ status: originalStatus }: Props) {
   const continuationKey = `swarm-continuation:${originalStatus.runId}`;
-  const [continued, setContinued] = useState<SwarmRunStatus | null>(() => {
+  const [continued, setContinued] = useState<DeskRunStatus | null>(() => {
     try {
       const runId = localStorage.getItem(continuationKey);
       return runId ? continuedRun(originalStatus, runId) : null;
@@ -212,9 +212,9 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
     const poll = async () => {
       try {
         const payload = await api.getDeskRun(activeRunId);
-        const snapshot = buildSwarmStatusFromRunDetail(payload, activeRunId);
+        const snapshot = buildDeskStatusFromRunDetail(payload, activeRunId);
         if (!disposed && snapshot) {
-          setContinued(mergeSwarmRunUsage(snapshot, payload));
+          setContinued(mergeDeskRunUsage(snapshot, payload));
           setResumeError("");
         }
       } catch (error) {
@@ -229,7 +229,7 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
     setResuming(true);
     setResumeError("");
     try {
-      const run = await api.retrySwarmRun(encodeURIComponent(status.runId), reuse);
+      const run = await api.retryDeskRun(encodeURIComponent(status.runId), reuse);
       try { localStorage.setItem(continuationKey, run.id); } catch { /* Storage may be unavailable. */ }
       setContinued(continuedRun(status, run.id));
     } catch (error) {
@@ -275,14 +275,14 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
             <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
               <Clock className="h-3 w-3" />
               {hasAgentTotal ? (
-                <span>{t("swarmStatus.agents", { done, total })}</span>
+                <span>{t("deskStatus.agents", { done, total })}</span>
               ) : (
                 <span className="inline-flex items-center gap-1.5" role="status">
                   <span
                     className="h-1.5 w-1.5 rounded-full bg-primary animate-pulse"
                     aria-hidden="true"
                   />
-                  <span>{t("swarm.assemblingTeam")}</span>
+                  <span>{t("deskRun.assemblingTeam")}</span>
                 </span>
               )}
             </div>
@@ -309,7 +309,7 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
 
         {status.finalReport && (
           <details className="mt-3" open={status.reportIsPartial}>
-            <summary className="cursor-pointer text-sm font-medium">{t(status.reportIsPartial ? "swarmStatus.partialResults" : "swarmStatus.report")}</summary>
+            <summary className="cursor-pointer text-sm font-medium">{t(status.reportIsPartial ? "deskStatus.partialResults" : "deskStatus.report")}</summary>
             <div className="prose prose-sm dark:prose-invert mt-2 max-w-none overflow-x-auto">
               {status.kind === "desk"
                 ? <DeskMarkdown>{status.finalReport}</DeskMarkdown>
@@ -320,7 +320,7 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
         {(["failed", "cancelled"].includes(status.status) || status.reportIsPartial) && (
           <div className="mt-3 flex flex-wrap gap-2">
             {status.can_resume !== false && <button type="button" className="rounded border px-3 py-1 text-xs" disabled={resuming} onClick={() => void resume()}>
-              {typedT(status.kind === "desk" ? "desk.resumeRun" : "swarmStatus.continueWork")}
+              {typedT(status.kind === "desk" ? "desk.resumeRun" : "deskStatus.continueWork")}
             </button>}
             {(status.kind === "desk" ? status.can_retry !== false : status.can_retry === true) && <button type="button" className="rounded border px-3 py-1 text-xs" disabled={resuming} onClick={() => void resume(false)}>
               {typedT("desk.restartRun")}
@@ -334,7 +334,7 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
         )}
         {resumeError && <p role="alert" className="mt-2 text-xs text-destructive">{resumeError}</p>}
 
-        <SwarmDashboard
+        <DeskDashboard
           agents={status.agents}
           emptyStatus={localizeStatus(status.status, t)}
           isActive={isActive}

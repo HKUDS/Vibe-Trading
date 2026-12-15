@@ -70,15 +70,15 @@ interface Props {
   showExport: boolean;
   canExport: boolean;
   goalComposerActive: boolean;
-  swarmMode: boolean;
+  deskMode: boolean;
   panels?: ReactNode;
   onSubmit: (prompt: string, attachments: ComposerAttachment[]) => void;
   onCancel: () => void;
   onExport: () => void;
   onStartGoal: () => void;
   onCancelGoal: () => void;
-  onStartSwarm: () => void;
-  onCancelSwarm: () => void;
+  onStartDesk: () => void;
+  onCancelDesk: () => void;
 }
 
 export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer({
@@ -89,15 +89,15 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
   showExport,
   canExport,
   goalComposerActive,
-  swarmMode,
+  deskMode,
   panels,
   onSubmit,
   onCancel,
   onExport,
   onStartGoal,
   onCancelGoal,
-  onStartSwarm,
-  onCancelSwarm,
+  onStartDesk,
+  onCancelDesk,
 }, ref) {
   const { t } = useTranslation();
   const [input, setInput] = useState("");
@@ -123,7 +123,7 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
     if ((!prompt.trim() && attachments.length === 0) || inputLocked || uploading) return;
     const submitted = prompt.trim();
     const limit = goalComposerActive ? MAX_GOAL_CHARS : MAX_MESSAGE_CHARS;
-    const requestText = goalComposerActive ? submitted : buildChatPrompt(submitted, attachments, swarmMode);
+    const requestText = goalComposerActive ? submitted : buildChatPrompt(submitted, attachments, deskMode);
     if (promptExceedsLimit(requestText, limit)) {
       toast.error(t('agent.messageTooLong', { limit: limit.toLocaleString() }));
       return;
@@ -134,7 +134,7 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
     if (!goalComposerActive) setAttachments([]);
     onSubmit(submitted, submittedAttachments);
     inputRef.current?.focus();
-  }, [attachments, goalComposerActive, inputLocked, onSubmit, swarmMode, t, uploading]);
+  }, [attachments, goalComposerActive, inputLocked, onSubmit, deskMode, t, uploading]);
 
   useImperativeHandle(ref, () => ({
     fill(prompt: string) {
@@ -277,12 +277,12 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
           {t("agent.dropFiles")}
         </div>
       )}
-      {swarmMode && (
+      {deskMode && (
         <div className="flex items-center gap-1">
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-primary/10 text-primary text-xs font-medium">
             <Users className="h-3 w-3" />
             {t("desk.title")}
-            <button type="button" onClick={onCancelSwarm} aria-label={t("desk.closeMode")} className="hover:text-destructive transition-colors">
+            <button type="button" onClick={onCancelDesk} aria-label={t("desk.closeMode")} className="hover:text-destructive transition-colors">
               <X className="h-3 w-3" />
             </button>
           </span>
@@ -378,13 +378,13 @@ export const Composer = memo(forwardRef<ComposerHandle, Props>(function Composer
                 role="menuitem"
                 onClick={() => {
                   setShowUploadMenu(false);
-                  onStartSwarm();
+                  onStartDesk();
                   inputRef.current?.focus();
                 }}
                 className="w-full px-3 py-2 text-left text-sm hover:bg-muted transition-colors flex items-center gap-2"
               >
                 <Users className="h-4 w-4" />
-                {t("agent.agentSwarm")}
+                {t("agent.agentDesk")}
               </button>
               <div className="border-t my-1" />
               <button

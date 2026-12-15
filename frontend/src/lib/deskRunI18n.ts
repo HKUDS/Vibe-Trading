@@ -4,16 +4,16 @@ export type ManifestTranslation = (
 ) => string;
 
 export const STATUS_TRANSLATION_KEYS = {
-  waiting: "swarm.status.waiting",
-  running: "swarm.status.running",
-  done: "swarm.status.done",
-  failed: "swarm.status.failed",
-  blocked: "swarm.status.blocked",
-  retry: "swarm.status.retry",
-  cancelled: "swarm.status.cancelled",
-  pending: "swarm.status.pending",
-  completed: "swarm.status.completed",
-  unknown: "swarm.status.unknown",
+  waiting: "deskRun.status.waiting",
+  running: "deskRun.status.running",
+  done: "deskRun.status.done",
+  failed: "deskRun.status.failed",
+  blocked: "deskRun.status.blocked",
+  retry: "deskRun.status.retry",
+  cancelled: "deskRun.status.cancelled",
+  pending: "deskRun.status.pending",
+  completed: "deskRun.status.completed",
+  unknown: "deskRun.status.unknown",
 } as const;
 
 const PRESET_WELCOME_KEYS: Record<string, string> = {
@@ -43,5 +43,5 @@ export function localizePreset(
     ? t(welcomeKey, { defaultValue: humanized })
     : humanized;
 
-  return t(`swarm.presets.${preset}`, { defaultValue: fallback });
+  return t(`deskRun.presets.${preset}`, { defaultValue: fallback });
 }

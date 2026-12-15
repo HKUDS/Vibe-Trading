@@ -212,7 +212,7 @@ export const MessageBubble = memo(function MessageBubble({ msg, onRetry }: Props
       <div className="flex justify-end group">
         <div className="relative max-w-[72%]">
           <div dir="auto" className="max-h-[40vh] overflow-y-auto break-words rounded-[18px] bg-muted px-4 py-3 pe-10 text-[15px] text-foreground leading-relaxed whitespace-pre-wrap">
-            {meta && (attachments.length > 0 || meta.swarmMode || meta.goalMode) && (
+            {meta && (attachments.length > 0 || meta.deskMode || meta.goalMode) && (
               <div className="mb-1.5 flex flex-wrap justify-end gap-1.5 text-[10px] leading-none text-muted-foreground">
                 {attachments.map((attachment, index) => (
                   <span
@@ -225,10 +225,10 @@ export const MessageBubble = memo(function MessageBubble({ msg, onRetry }: Props
                     <span className="truncate">{attachment.filename}</span>
                   </span>
                 ))}
-                {meta.swarmMode && (
+                {meta.deskMode && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-background/60 px-2 py-1 text-muted-foreground">
                     <Users className="h-3 w-3" />
-                    {i18n.t("agent.swarmModeChip" as never)}
+                    {i18n.t("agent.deskModeChip" as never)}
                   </span>
                 )}
                 {meta.goalMode && (

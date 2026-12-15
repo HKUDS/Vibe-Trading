@@ -19,7 +19,7 @@ from typing import Any, Callable, Iterable, Mapping
 import numpy as np
 
 from src.config.accessor import get_env_config
-from src.factors.factor_analysis_core import compute_ic_series
+from src.factors.factor_analysis_core import evaluate_alpha
 from src.quantlib.multipletesting import (
     MIN_OBSERVATIONS,
     deflated_sharpe_ratio,
@@ -77,26 +77,7 @@ def _compute_single_alpha(args: Any) -> dict[str, Any]:
 
     reg = get_default_registry()
     try:
-        factor_df = reg.compute(alpha_id, panel)
-        ic = compute_ic_series(factor_df, return_df)
-        if len(ic) < 2:
-            return {"skip": {"id": alpha_id, "reason": "insufficient IC observations (need at least 2)", "kind": "typed"}}
-        ic_mean = float(ic.mean())
-        ic_std = float(ic.std())
-        ir = ic_mean / ic_std if ic_std > 0 else 0.0
-        meta = reg.get(alpha_id).meta or {}
-        return {
-            "row": {
-                "id": alpha_id,
-                "ic_mean": round(ic_mean, 6),
-                "ic_std": round(ic_std, 6),
-                "ir": round(ir, 4),
-                "ic_positive_ratio": round(float((ic > 0).mean()), 4),
-                "ic_count": int(len(ic)),
-                "theme": meta.get("theme", []),
-                "formula_latex": meta.get("formula_latex", ""),
-            }
-        }
+        return {"row": evaluate_alpha(reg, alpha_id, panel, return_df)}
     except (SkipAlpha, RegistryError, RuntimeError, KeyError, ValueError) as exc:
         return {"skip": {"id": alpha_id, "reason": str(exc), "kind": "typed"}}
     except Exception as exc:  # noqa: BLE001
@@ -335,29 +316,7 @@ def run_bench(
     else:
         for idx, aid in enumerate(alpha_ids, start=1):
             try:
-                factor_df = reg.compute(aid, panel)
-                ic = compute_ic_series(factor_df, return_df)
-                if len(ic) < 2:
-                    skipped.append(
-                        {"id": aid, "reason": "insufficient IC observations (need at least 2)", "kind": "typed"}
-                    )
-                else:
-                    ic_mean = float(ic.mean())
-                    ic_std = float(ic.std())
-                    ir = ic_mean / ic_std if ic_std > 0 else 0.0
-                    meta = reg.get(aid).meta or {}
-                    rows.append(
-                        {
-                            "id": aid,
-                            "ic_mean": round(ic_mean, 6),
-                            "ic_std": round(ic_std, 6),
-                            "ir": round(ir, 4),
-                            "ic_positive_ratio": round(float((ic > 0).mean()), 4),
-                            "ic_count": int(len(ic)),
-                            "theme": meta.get("theme", []),
-                            "formula_latex": meta.get("formula_latex", ""),
-                        }
-                    )
+                rows.append(evaluate_alpha(reg, aid, panel, return_df))
             except (SkipAlpha, RegistryError, RuntimeError, KeyError, ValueError) as exc:
                 skipped.append({"id": aid, "reason": str(exc), "kind": "typed"})
             except Exception as exc:  # noqa: BLE001

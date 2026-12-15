@@ -30,13 +30,15 @@ def safe_call(obj: Any, name: str, *args: Any, **kwargs: Any) -> Any:
             return fn()
 
 
-def cancel_simulated_order(order_id: str, symbol: str | None, *, prefix: str, profile: str) -> dict[str, Any]:
+SIMULATED_ORDER_PREFIX = "PAPER-"
+
+
+def cancel_simulated_order(order_id: str, symbol: str | None, *, profile: str) -> dict[str, Any]:
     """Acknowledge only IDs from this paper simulator after its paper-only check.
 
     Args:
         order_id: Submitted simulator order identifier.
         symbol: Optional instrument.
-        prefix: Connector-owned simulator prefix.
         profile: Validated paper profile.
 
     Returns:
@@ -45,7 +47,7 @@ def cancel_simulated_order(order_id: str, symbol: str | None, *, prefix: str, pr
     clean_id = str(order_id or "").strip()
     if not clean_id:
         return {"status": "error", "error": "order_id is required"}
-    if not clean_id.startswith(prefix):
+    if not clean_id.startswith(SIMULATED_ORDER_PREFIX):
         # The paper profile reads the real account, so a live order's id can
         # arrive here; acknowledging it would report a cancel that never
         # happened while the real order keeps working.
@@ -64,4 +66,27 @@ def cancel_simulated_order(order_id: str, symbol: str | None, *, prefix: str, pr
         "profile": profile,
         "is_paper": True,
         "cancelled": True,
+    }
+
+
+READ_ONLY_GUARD = "read_only_no_runtime_discriminator"
+
+
+def read_only_refusal(config: Any, message: str, **extra: Any) -> dict[str, Any]:
+    """Build a refusal after a read-only connector has checked its environment.
+
+    Args:
+        config: Connector settings identifying the profile.
+        message: Broker-specific refusal.
+        **extra: Display fields for the rejected request.
+
+    Returns:
+        Error details without contacting the broker.
+    """
+    return {
+        **{key: value for key, value in extra.items() if value is not None},
+        "status": "error",
+        "error": message,
+        "profile": config.profile,
+        "paper_guard": READ_ONLY_GUARD,
     }

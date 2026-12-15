@@ -122,24 +122,3 @@ def frame_key(row: dict[str, Any]) -> tuple[Any, Any]:
         The ``(start, end)`` pair; ``start`` is ``None`` for instant facts.
     """
     return (row.get("start"), row.get("end"))
-
-
-def matches_cadence(row: dict[str, Any], period: str) -> bool:
-    """Return whether a fact row is a reporting period at the requested cadence.
-
-    Args:
-        row: One SEC ``companyfacts`` unit row.
-        period: ``"annual"`` or ``"quarter"``.
-
-    Returns:
-        ``True`` for instant facts (they are valid at any cadence and are keyed
-        on ``end``), for full-year frames when ``period`` is ``"annual"``, and
-        for true-quarter frames when ``period`` is ``"quarter"``. Year-to-date
-        frames never match.
-    """
-    kind = classify_span(span_days(row))
-    if kind == INSTANT:
-        return True
-    if period == "annual":
-        return kind == ANNUAL
-    return kind == QUARTER

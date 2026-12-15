@@ -91,13 +91,13 @@ def test_resume_routes_and_session_scope(sandbox, monkeypatch):
 
     import api_server
     import mcp_server
-    from src.api import swarm_routes
+    from src.api import desk_run_routes
     from src.run_store import store
     from src.tools.desk_runs_tool import desk_runs
 
     source = _partial(sandbox, monkeypatch)
     monkeypatch.setattr(store, "swarm_runs_root", lambda: sandbox.base_dir)
-    monkeypatch.setattr(swarm_routes, "_get_swarm_store", lambda: sandbox)
+    monkeypatch.setattr(desk_run_routes, "_get_run_store", lambda: sandbox)
     monkeypatch.setattr(api_server, "_API_KEY", "")
     client = TestClient(api_server.app, client=("127.0.0.1", 50000))
     assert json.loads(desk_runs("resume", source, origin_session="other"))["status"] == "error"
@@ -174,7 +174,7 @@ def test_migrated_presets_tools_have_actual_registry_or_scoped_adapter():
 
 def test_agent_can_compose_a_file_dependency(isolated):
     from src.desk import entry
-    from src.tools.swarm_tool import RunDeskTool
+    from src.tools.desk_tool import RunDeskTool
     from .test_compose import _proposal
 
     plan = _proposal()

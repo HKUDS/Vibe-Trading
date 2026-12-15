@@ -34,7 +34,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Mapping
 
-from src.trading.connectors._shared import cancel_simulated_order
+from src.trading.connectors._shared import SIMULATED_ORDER_PREFIX, cancel_simulated_order
 from src.config.paths import get_runtime_root
 
 CONFIG_FILENAME = "zerodha.json"
@@ -49,10 +49,6 @@ KITE_HIST_BASE = "https://api.kite.trade"
 
 #: India Standard Time (Kite timestamps are IST).
 _IST = timezone(timedelta(hours=5, minutes=30))
-
-#: Prefix of every order id the local paper simulator issues. ``cancel_order``
-#: refuses any other id, because only these orders exist in the simulation.
-_PAPER_ORDER_PREFIX = "PAPER-"
 
 _PAPER_ONLY_ERROR = (
     "Zerodha connector is paper-only: Kite exposes no runtime paper/live "
@@ -604,7 +600,7 @@ def place_order(
 
     return {
         "status": "ok",
-        "order_id": f"{_PAPER_ORDER_PREFIX}{clean_symbol}-{buy_or_sell}-{qty}",
+        "order_id": f"{SIMULATED_ORDER_PREFIX}{clean_symbol}-{buy_or_sell}-{qty}",
         "symbol": clean_symbol,
         "side": side_token.lower(),
         "profile": cfg.profile,
@@ -635,4 +631,4 @@ def cancel_order(
     if not cfg.is_paper:
         return {"status": "error", "error": _PAPER_ONLY_ERROR}
 
-    return cancel_simulated_order(order_id, symbol, prefix=_PAPER_ORDER_PREFIX, profile=cfg.profile)
+    return cancel_simulated_order(order_id, symbol, profile=cfg.profile)

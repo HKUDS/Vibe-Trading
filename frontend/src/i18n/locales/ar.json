@@ -1093,7 +1093,7 @@
     "categories": {
       "multiMarketBacktest": "اختبار عكسي لأسهم A",
       "researchAnalysis": "البحث والتحليل",
-      "swarmTeams": "مكتب الأبحاث",
+      "deskTeams": "مكتب الأبحاث",
       "docWebResearch": "بحث المستندات والويب",
       "tradeJournal": "يومية التداول",
       "tradingConnectors": "موصلات التداول",
@@ -1972,9 +1972,9 @@
     "haltConnector": "إيقاف وقت تشغيل الموصل",
     "moreOptions": "خيارات إضافية",
     "researchGoal": "هدف البحث",
-    "agentSwarm": "مكتب الأبحاث",
+    "agentDesk": "مكتب الأبحاث",
     "attachmentChip": "مرفق",
-    "swarmModeChip": "وضع مكتب الأبحاث",
+    "deskModeChip": "وضع مكتب الأبحاث",
     "goalModeChip": "هدف البحث",
     "continueGoalMessage": "متابعة هدف البحث: {{goal}}",
     "loadEarlier": "تحميل الرسائل الأقدم",
@@ -2744,7 +2744,7 @@
     "stopRunnerTitle": "إيقاف المنفّذ الدائم",
     "expiresAt": "تنتهي في {{time}}"
   },
-  "swarmStatus": {
+  "deskStatus": {
     "agents": "{{done}}/{{total}} وكيل",
     "layer": "الجولة {{current}} من {{total}}",
     "agent": "الوكيل",
@@ -2863,7 +2863,7 @@
     "etaSeconds": "متبقٍ نحو {{seconds}} ثانية",
     "earlier": "+{{count}} سابقة"
   },
-  "swarm": {
+  "deskRun": {
     "assemblingTeam": "جارٍ تجهيز مكتب الأبحاث…",
     "preparingLayers": "جارٍ تحديد ترتيب العمل…",
     "agentProgress": "تقدّم العمل في مكتب الأبحاث",
@@ -2968,7 +2968,6 @@
     "run_swarm": "تشغيل مكتب الأبحاث",
     "desk_runs": "قراءة تشغيل البحث",
     "save_skill": "حفظ مهارة مخصصة",
-    "scan_shadow_signals": "مسح إشارات الظل",
     "screen_market": "فرز السوق",
     "search_symbol": "البحث عن الرموز",
     "session_search": "البحث في الجلسات السابقة",

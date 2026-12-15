@@ -37,7 +37,7 @@ from src.tools.spawn_agent_tool import (
     child_registry,
     is_trading_state_tool,
 )
-from src.tools.swarm_tool import RunDeskTool
+from src.tools.desk_tool import RunDeskTool
 from src.tools.desk_runs_tool import DeskRunsTool
 
 USAGE = {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}

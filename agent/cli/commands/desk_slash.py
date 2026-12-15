@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-import cli.commands.swarm_runtime as _cmd_swarm_runtime
+import cli.commands.desk_runtime as _cmd_desk_runtime
 
 from cli.theme import get_console
 
@@ -23,7 +23,7 @@ def dispatch(argument_text: str) -> int:
     console = get_console()
     argument_text = argument_text.strip()
     if not argument_text:
-        _cmd_swarm_runtime.cmd_swarm_presets()
+        _cmd_desk_runtime.cmd_desk_presets()
         return 0
 
     parts = argument_text.split(maxsplit=1)
@@ -31,7 +31,7 @@ def dispatch(argument_text: str) -> int:
     argument = parts[1].strip() if len(parts) > 1 else ""
 
     if command == "run":
-        from src.tools.swarm_tool import start_desk_from_request
+        from src.tools.desk_tool import start_desk_from_request
 
         run_parts = argument.split(maxsplit=1)
         if not run_parts:
@@ -56,31 +56,31 @@ def dispatch(argument_text: str) -> int:
         return int(json.loads(result).get("status") == "error")
     if command == "inspect":
         if argument:
-            _cmd_swarm_runtime.cmd_swarm_inspect(argument)
+            _cmd_desk_runtime.cmd_desk_inspect(argument)
         else:
             console.print("[red]Usage: /desk inspect <preset>[/red]")
         return 0
     if command == "runs":
-        _cmd_swarm_runtime.cmd_swarm_list()
+        _cmd_desk_runtime.cmd_desk_list()
         return 0
     if command == "show":
         if argument:
-            _cmd_swarm_runtime.cmd_swarm_show(argument)
+            _cmd_desk_runtime.cmd_desk_show(argument)
         else:
             console.print("[red]Usage: /desk show <run_id>[/red]")
         return 0
     if command == "cancel":
         if argument:
-            _cmd_swarm_runtime.cmd_swarm_cancel(argument)
+            _cmd_desk_runtime.cmd_desk_cancel(argument)
         else:
             console.print("[red]Usage: /desk cancel <run_id>[/red]")
         return 0
     if command == "retry":
         retry_parts = argument.split()
         if len(retry_parts) == 1:
-            _cmd_swarm_runtime.cmd_swarm_retry_live(retry_parts[0])
+            _cmd_desk_runtime.cmd_desk_retry_live(retry_parts[0])
         elif len(retry_parts) == 2 and retry_parts[1] == "--resume":
-            _cmd_swarm_runtime.cmd_swarm_retry_live(retry_parts[0], resume=True)
+            _cmd_desk_runtime.cmd_desk_retry_live(retry_parts[0], resume=True)
         else:
             console.print("[red]Usage: /desk retry <run_id> [--resume][/red]")
         return 0

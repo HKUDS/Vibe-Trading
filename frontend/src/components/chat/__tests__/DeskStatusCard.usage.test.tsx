@@ -1,21 +1,21 @@
 import { render, screen } from "@testing-library/react";
-import { SwarmStatusCard } from "../SwarmStatusCard";
-import type { SwarmRunStatus } from "@/types/agent";
+import { DeskStatusCard } from "../DeskStatusCard";
+import type { DeskRunStatus } from "@/types/agent";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string, options?: Record<string, string | number>) => {
-      if (key === "swarmStatus.tokens") {
+      if (key === "deskStatus.tokens") {
         return `↑${String(options?.input ?? "")} ↓${String(options?.output ?? "")} tokens`;
       }
-      if (key === "swarmStatus.estimated") return "estimated";
-      if (key === "swarmStatus.tokenSourceUnlabeled") return "source unlabeled";
+      if (key === "deskStatus.estimated") return "estimated";
+      if (key === "deskStatus.tokenSourceUnlabeled") return "source unlabeled";
       return key;
     },
   }),
 }));
 
-function statusWith(overrides: Partial<SwarmRunStatus>): SwarmRunStatus {
+function statusWith(overrides: Partial<DeskRunStatus>): DeskRunStatus {
   return {
     runId: "run-usage",
     preset: "demo_team",
@@ -30,10 +30,10 @@ function statusWith(overrides: Partial<SwarmRunStatus>): SwarmRunStatus {
   };
 }
 
-describe("SwarmStatusCard token usage line", () => {
+describe("DeskStatusCard token usage line", () => {
   it("distinguishes a reported zero from an unreported direction", () => {
     const { container } = render(
-      <SwarmStatusCard status={statusWith({
+      <DeskStatusCard status={statusWith({
         total_input_tokens: 42,
         total_output_tokens: 0,
         token_source: "provider",
@@ -51,7 +51,7 @@ describe("SwarmStatusCard token usage line", () => {
 
   it("shows exact totals with a provider source and no caveat badge", () => {
     const { container } = render(
-      <SwarmStatusCard
+      <DeskStatusCard
         status={statusWith({
           total_input_tokens: 4200,
           total_output_tokens: 1300,
@@ -70,7 +70,7 @@ describe("SwarmStatusCard token usage line", () => {
 
   it("shows a visible estimated badge when the source is estimated", () => {
     render(
-      <SwarmStatusCard
+      <DeskStatusCard
         status={statusWith({
           total_input_tokens: 4200,
           total_output_tokens: 1300,
@@ -85,7 +85,7 @@ describe("SwarmStatusCard token usage line", () => {
 
   it("shows the honest unlabeled badge — not provider, not estimated — when the source is missing", () => {
     render(
-      <SwarmStatusCard
+      <DeskStatusCard
         status={statusWith({
           total_input_tokens: 4200,
           total_output_tokens: 1300,
@@ -99,7 +99,7 @@ describe("SwarmStatusCard token usage line", () => {
 
   it("treats an explicit null source as unlabeled", () => {
     render(
-      <SwarmStatusCard
+      <DeskStatusCard
         status={statusWith({
           total_input_tokens: 4200,
           total_output_tokens: 1300,
@@ -113,7 +113,7 @@ describe("SwarmStatusCard token usage line", () => {
 
   it("renders no token line and no badge for zero totals", () => {
     const { container } = render(
-      <SwarmStatusCard
+      <DeskStatusCard
         status={statusWith({
           agents: [{ agentId: "analyst", taskId: "t1", status: "done" }],
           total_input_tokens: 0,
@@ -128,7 +128,7 @@ describe("SwarmStatusCard token usage line", () => {
 
   it("formats the run line through abbreviateNum", () => {
     const { container } = render(
-      <SwarmStatusCard
+      <DeskStatusCard
         status={statusWith({
           total_input_tokens: 15000,
           total_output_tokens: 1300,
@@ -142,7 +142,7 @@ describe("SwarmStatusCard token usage line", () => {
   });
 
   it("shows per-agent tokens inside the dashboard rows", () => {
-    const { container } = render(<SwarmStatusCard status={statusWith({})} />);
+    const { container } = render(<DeskStatusCard status={statusWith({})} />);
 
     const rowgroup = container.querySelector('[role="rowgroup"]');
     expect(rowgroup?.textContent).toContain("↑4,200 ↓1,300");

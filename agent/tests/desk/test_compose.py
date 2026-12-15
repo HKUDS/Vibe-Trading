@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 import api_server
 from src.desk import compose, entry
 from src.desk.definitions import list_definition_ids, load_definition_document
-from src.tools.swarm_tool import RunDeskTool
+from src.tools.desk_tool import RunDeskTool
 
 
 def _proposal():

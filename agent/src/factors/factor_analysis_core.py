@@ -1,5 +1,7 @@
 """Pure IC/IR + layered backtest math shared by factor_analysis_tool and alpha_bench_tool."""
 
+from typing import Any
+
 import pandas as pd
 
 _MIN_VALID_PER_DATE = 5
@@ -100,3 +102,35 @@ def compute_group_equity(
     ret_df = pd.DataFrame(group_returns, index=valid_dates)
     equity_df = (1 + ret_df).cumprod()
     return equity_df
+
+
+def evaluate_alpha(registry: Any, alpha_id: str, panel: dict, return_df: pd.DataFrame) -> dict:
+    """Compute one daily rank-IC row for serial, parallel and tool benchmarks.
+
+    Args:
+        registry: Factor definitions and evaluator.
+        alpha_id: Registered factor identifier.
+        panel: Universe data keyed by field.
+        return_df: Forward returns aligned with the signals.
+
+    Returns:
+        The same rounded statistics and factor metadata for every entry point.
+
+    Raises:
+        RuntimeError: Fewer than two usable IC observations were produced.
+    """
+    ic = compute_ic_series(registry.compute(alpha_id, panel), return_df)
+    if len(ic) < 2:
+        raise RuntimeError("insufficient IC observations (need at least 2)")
+    mean, std = float(ic.mean()), float(ic.std())
+    meta = registry.get(alpha_id).meta or {}
+    return {
+        "id": alpha_id,
+        "theme": meta.get("theme", []),
+        "formula_latex": meta.get("formula_latex", ""),
+        "ic_mean": round(mean, 6),
+        "ic_std": round(std, 6),
+        "ir": round(mean / std if std > 0 else 0.0, 4),
+        "ic_positive_ratio": round(float((ic > 0).mean()), 4),
+        "ic_count": len(ic),
+    }

@@ -194,7 +194,7 @@ class TestDetectMarket:
 class TestBareUsTickerRouting:
     """Regression suite for issue #986.
 
-    Bare US tickers (the Shadow Account US basket, agent-generated configs)
+    Bare US tickers (agent-generated configs)
     previously fell through to the a_share default, walked the A-share
     loader chain, and died with NoAvailableSourceError. The catch-all
     ``^[A-Z]{1,5}$`` pattern must stay the lowest-priority entry so every
@@ -238,23 +238,6 @@ class TestBareUsTickerRouting:
         assert _detect_market("ES2503") == "futures"
         assert _detect_market("CLZ4") == "futures"
         assert _detect_market("EUR/USD") == "forex"
-
-    def test_shadow_liquid_baskets_route_to_their_own_market(self) -> None:
-        from src.shadow_account.scanner import _LIQUID_BASKETS
-
-        expected = {
-            "china_a": "a_share",
-            "hk": "hk_equity",
-            "us": "us_equity",
-            "crypto": "crypto",
-        }
-        for market, codes in _LIQUID_BASKETS.items():
-            for code in codes:
-                assert _detect_market(code) == expected[market], (
-                    f"{market} basket code {code!r} detected as "
-                    f"{_detect_market(code)!r}, expected {expected[market]!r}"
-                )
-
 
 # ---------------------------------------------------------------------------
 # _detect_source

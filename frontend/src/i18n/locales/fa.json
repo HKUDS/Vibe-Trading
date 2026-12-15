@@ -1099,7 +1099,7 @@
     "categories": {
       "multiMarketBacktest": "بک‌تست سهام A",
       "researchAnalysis": "پژوهش و تحلیل",
-      "swarmTeams": "میز پژوهش",
+      "deskTeams": "میز پژوهش",
       "docWebResearch": "پژوهش سند و وب",
       "tradeJournal": "دفتر معاملات",
       "tradingConnectors": "کانکتورهای معاملاتی",
@@ -1978,9 +1978,9 @@
     "haltConnector": "توقف ران‌تایم کانکتور",
     "moreOptions": "گزینه‌های بیشتر",
     "researchGoal": "هدف پژوهشی",
-    "agentSwarm": "میز پژوهش",
+    "agentDesk": "میز پژوهش",
     "attachmentChip": "پیوست",
-    "swarmModeChip": "حالت میز پژوهش",
+    "deskModeChip": "حالت میز پژوهش",
     "goalModeChip": "هدف پژوهشی",
     "continueGoalMessage": "ادامه هدف پژوهشی: {{goal}}",
     "loadEarlier": "بارگذاری پیام‌های پیشین",
@@ -2750,7 +2750,7 @@
     "stopRunnerTitle": "توقف رانر پایدار",
     "expiresAt": "انقضا در {{time}}"
   },
-  "swarmStatus": {
+  "deskStatus": {
     "agents": "{{done}}/{{total}} ایجنت",
     "layer": "دور {{current}} از {{total}}",
     "agent": "ایجنت",
@@ -2863,7 +2863,7 @@
     "etaSeconds": "~{{seconds}} ثانیه مانده",
     "earlier": "+{{count}} پیش‌تر"
   },
-  "swarm": {
+  "deskRun": {
     "assemblingTeam": "در حال آماده‌سازی میز پژوهش…",
     "preparingLayers": "در حال تعیین ترتیب…",
     "agentProgress": "پیشرفت میز پژوهش",
@@ -2968,7 +2968,6 @@
     "run_swarm": "راه‌اندازی میز پژوهش",
     "desk_runs": "خواندن اجرای پژوهش",
     "save_skill": "ذخیره مهارت سفارشی",
-    "scan_shadow_signals": "اسکن سیگنال‌های سایه",
     "screen_market": "غربالگری بازار",
     "search_symbol": "جستجوی نمادها",
     "session_search": "جستجوی نشست‌های پیشین",

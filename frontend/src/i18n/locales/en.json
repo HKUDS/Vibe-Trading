@@ -1099,7 +1099,7 @@
     "categories": {
       "multiMarketBacktest": "A-Share Backtest",
       "researchAnalysis": "Research & Analysis",
-      "swarmTeams": "Desk",
+      "deskTeams": "Desk",
       "docWebResearch": "Document & Web Research",
       "tradeJournal": "Trade Journal",
       "tradingConnectors": "Trading Connectors",
@@ -1978,9 +1978,9 @@
     "haltConnector": "Halt connector runtime",
     "moreOptions": "More options",
     "researchGoal": "Research Goal",
-    "agentSwarm": "Desk",
+    "agentDesk": "Desk",
     "attachmentChip": "Attachment",
-    "swarmModeChip": "Desk mode",
+    "deskModeChip": "Desk mode",
     "goalModeChip": "Research goal",
     "continueGoalMessage": "Continue research goal: {{goal}}",
     "loadEarlier": "Load earlier messages",
@@ -2750,7 +2750,7 @@
     "stopRunnerTitle": "Stop the persistent runner",
     "expiresAt": "Expires {{time}}"
   },
-  "swarmStatus": {
+  "deskStatus": {
     "partialResults": "Partial results",
     "report": "Report",
     "continueWork": "Continue unfinished work",
@@ -2863,7 +2863,7 @@
     "etaSeconds": "~{{seconds}}s left",
     "earlier": "+{{count}} earlier"
   },
-  "swarm": {
+  "deskRun": {
     "assemblingTeam": "Preparing Desk…",
     "preparingLayers": "Working out who goes first…",
     "agentProgress": "Desk progress",
@@ -2968,7 +2968,6 @@
     "run_swarm": "Start Desk",
     "desk_runs": "Read Desk run",
     "save_skill": "Save custom skill",
-    "scan_shadow_signals": "Scan shadow signals",
     "screen_market": "Screen market",
     "search_symbol": "Search symbols",
     "session_search": "Search past sessions",

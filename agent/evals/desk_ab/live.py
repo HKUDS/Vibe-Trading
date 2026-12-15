@@ -464,7 +464,7 @@ def plan_disclosure(root, cases, arms, reservations, d1_worktree=None):
                             "basis": "frozen snapshot" if snapshot else "preregistered pack", "arms": table}
         planned.append({"case": case, "replay_names": sorted(replay)})
     if "D1" in arms:
-        from .legacy import plan_d1
+        from .archive.d1 import plan_d1
 
         for case_id, row in plan_d1(d1_worktree, planned, reservations["D1"]).items():
             rows[case_id]["arms"]["D1"] = row
@@ -523,7 +523,7 @@ class LiveExperiment:
                 raise ValueError("Classic Swarm execution retired. Use the original revision for historical comparisons.")
             rows[case["id"]] = {"snapshot": snapshot["sha256"], "arms": table}
         if "D1" in arms:
-            from .legacy import disclose_d1
+            from .archive.d1 import disclose_d1
 
             tables = disclose_d1(self, snapshots)
             for case_id, table in tables.items():
@@ -547,7 +547,7 @@ class LiveExperiment:
             Measured verdict, Markdown report and runner counters.
         """
         if arm == "D1":
-            from .legacy import run_d1
+            from .archive.d1 import run_d1
 
             return run_d1(self, snapshot, prompt, meter)
         started = time.monotonic()
@@ -617,11 +617,13 @@ class LiveExperiment:
         if arm == "D2":
             return self.recover_d2(receipt, reservation, meter)
         if arm == "D1":
-            from .legacy import _recover_d1
+            from .archive.d1 import _recover_d1
 
             return _recover_d1(self, receipt, reservation, meter)
         if arm == "S":
-            return self._recover_classic(receipt, reservation, meter)
+            from .archive.classic import recover_classic
+
+            return recover_classic(self, receipt, reservation, meter)
         if arm in {"A", "A="}:
             from .single import _recover_single
 
@@ -707,52 +709,6 @@ class LiveExperiment:
                     meter.observe(reservation, prior_usage, paid=previous_paid, currency=currency,
                                   run_id=run_id, usage_unknown=True)
                 raise UnsettledUsage(f"Desk run {run_id} did not establish final provider usage")
-            time.sleep(0.2)
-
-    def _classic_incomplete(self, run):
-        return run.token_source not in {None, "provider"} or any(
-            (task.error or "").startswith("Worker exceeded layer deadline of ") for task in run.tasks
-        )
-
-    def _recover_classic(self, receipt, reservation, meter):
-        run_id = receipt["run_id"]
-        run = self.store.load_run(run_id)
-        if not run or run.status not in _TERMINAL or not run.completed_at:
-            raise UnsettledUsage(f"Classic run {run_id} has no persisted terminal state")
-        outcome = self._classic_outcome(run)
-        if "tokens" in receipt:
-            return outcome
-        observation = receipt.get("observed", {})
-        usage = observation.get("llm_usage", {})
-        known = (run.total_input_tokens, run.total_output_tokens, run.cache_read_tokens, run.cache_creation_tokens)
-        if ((run.provider, run.model) != tuple(self.identity[:2]) or self._classic_incomplete(run)
-                or observation.get("usage_unknown") is not False or observation.get("currency") != self.identity[2]
-                or tuple(usage.get(field) for field in _COUNTS) != known
-                or usage.get("request_counts", {}).get("unknown") != 0):
-            raise UnsettledUsage(f"Classic run {run_id} has incomplete final usage", result=outcome)
-        meter.settle(reservation, usage, paid=str(_charge(usage, self.rates)), currency=self.identity[2])
-        return outcome
-
-    def _classic_outcome(self, result, *, launched_at=None):
-        status = "partial" if result.report_is_partial else "complete"
-        if result.status in {RunStatus.failed, RunStatus.cancelled} or not result.final_report:
-            status = "failed"
-        events = list(self.store.read_events(result.id))
-        attempts = [event for event in events if event.type == "worker_started"]
-        started = next((event.timestamp for event in events if event.type == "run_started"), None)
-        cold_start = max(0, _time(started).timestamp() - launched_at) if started and launched_at is not None else None
-        seconds = max(0, (_time(result.completed_at) - _time(started)).total_seconds()) if started else None
-        return ArmResult(result.final_report or "", status, subagents=len({event.task_id for event in attempts}),
-                         worker_attempts=len(attempts), cold_start_seconds=cold_start, run_seconds=seconds)
-
-    def _wait(self, run_id, *, store=None):
-        store = self.store if store is None else store
-        while True:
-            run = store.load_run(run_id)
-            if run is None:
-                raise ValueError(f"Missing runner state for {run_id}")
-            if run.status in _TERMINAL and run.completed_at:
-                return run
             time.sleep(0.2)
 
     def judge(self, cases, state, wave):

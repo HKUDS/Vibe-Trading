@@ -5,7 +5,7 @@ import i18n from "../../../i18n";
 import { api } from "@/lib/api";
 import { Composer } from "../Composer";
 import { toast } from "sonner";
-import { MAX_MESSAGE_CHARS, SWARM_PROMPT_PREFIX } from "@/lib/chatPrompt";
+import { MAX_MESSAGE_CHARS, DESK_PROMPT_PREFIX } from "@/lib/chatPrompt";
 
 vi.mock("@/lib/api", () => ({
   api: { uploadFile: vi.fn() },
@@ -21,14 +21,14 @@ const baseProps = {
   showExport: false,
   canExport: false,
   goalComposerActive: false,
-  swarmMode: false,
+  deskMode: false,
   onSubmit: vi.fn(),
   onCancel: vi.fn(),
   onExport: vi.fn(),
   onStartGoal: vi.fn(),
   onCancelGoal: vi.fn(),
-  onStartSwarm: vi.fn(),
-  onCancelSwarm: vi.fn(),
+  onStartDesk: vi.fn(),
+  onCancelDesk: vi.fn(),
 };
 
 describe("Composer", () => {
@@ -44,8 +44,8 @@ describe("Composer", () => {
   });
 
   it("counts team instructions in the submitted request", () => {
-    render(<Composer {...baseProps} swarmMode />);
-    const prompt = "x".repeat(MAX_MESSAGE_CHARS - SWARM_PROMPT_PREFIX.length + 1);
+    render(<Composer {...baseProps} deskMode />);
+    const prompt = "x".repeat(MAX_MESSAGE_CHARS - DESK_PROMPT_PREFIX.length + 1);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: prompt } });
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter", code: "Enter" });
     expect(baseProps.onSubmit).not.toHaveBeenCalled();
@@ -56,7 +56,7 @@ describe("Composer", () => {
     ["ar", "مكتب الأبحاث"],
     ["fa", "میز پژوهش"],
   ])("updates the active Desk chip and document direction in %s", async (language, title) => {
-    render(<Composer {...baseProps} swarmMode />);
+    render(<Composer {...baseProps} deskMode />);
     expect(screen.getByText("Desk")).toBeVisible();
 
     try {
@@ -203,7 +203,7 @@ describe("Composer", () => {
 
 it("names the control for leaving Desk mode", () => {
   const close = vi.fn();
-  render(<Composer {...baseProps} swarmMode onCancelSwarm={close} />);
+  render(<Composer {...baseProps} deskMode onCancelDesk={close} />);
   fireEvent.click(screen.getByRole("button", { name: "Close Desk mode" }));
   expect(close).toHaveBeenCalledOnce();
 });

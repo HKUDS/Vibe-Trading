@@ -1093,7 +1093,7 @@
     "categories": {
       "multiMarketBacktest": "A株バックテスト",
       "researchAnalysis": "リサーチ & 分析",
-      "swarmTeams": "リサーチデスク",
+      "deskTeams": "リサーチデスク",
       "docWebResearch": "ドキュメント & Web リサーチ",
       "tradeJournal": "トレードジャーナル",
       "tradingConnectors": "トレーディングコネクタ",
@@ -1972,9 +1972,9 @@
     "haltConnector": "コネクタを停止",
     "moreOptions": "その他のオプション",
     "researchGoal": "リサーチ目標",
-    "agentSwarm": "リサーチデスク",
+    "agentDesk": "リサーチデスク",
     "attachmentChip": "添付ファイル",
-    "swarmModeChip": "リサーチデスクモード",
+    "deskModeChip": "リサーチデスクモード",
     "goalModeChip": "リサーチ目標",
     "continueGoalMessage": "リサーチ目標を続行: {{goal}}",
     "loadEarlier": "以前のメッセージを読み込む",
@@ -2744,7 +2744,7 @@
     "stopRunnerTitle": "常駐ランナーを停止",
     "expiresAt": "{{time}} に失効"
   },
-  "swarmStatus": {
+  "deskStatus": {
     "partialResults": "途中までの結果",
     "report": "レポート",
     "continueWork": "未完了の作業を続ける",
@@ -2863,7 +2863,7 @@
     "etaSeconds": "残り約 {{seconds}} 秒",
     "earlier": "ほか {{count}} 件（完了済み）"
   },
-  "swarm": {
+  "deskRun": {
     "assemblingTeam": "リサーチデスクを準備中です…",
     "preparingLayers": "実行する順番を調整しています…",
     "agentProgress": "リサーチデスクの進捗",
@@ -2968,7 +2968,6 @@
     "run_swarm": "リサーチデスクを開始",
     "desk_runs": "研究結果を読む",
     "save_skill": "カスタムスキルを保存",
-    "scan_shadow_signals": "シャドウシグナルをスキャン",
     "screen_market": "市場をスクリーニング",
     "search_symbol": "シンボルを検索",
     "session_search": "過去のセッションを検索",

@@ -14,7 +14,6 @@ from backtest.engines.global_futures import GlobalFuturesEngine
 from backtest.metrics import (
     calc_fill_turnover_series,
     calc_metrics,
-    calc_trade_turnover_series,
 )
 
 
@@ -44,7 +43,7 @@ def test_turnover_uses_rounded_fills_instead_of_targets() -> None:
         [snapshot.equity for snapshot in engine.equity_snapshots],
         index=dates,
     )
-    turnover = calc_trade_turnover_series(engine.trades, equity)
+    turnover = calc_fill_turnover_series(engine.fill_records, equity)
 
     # The target asks for 550, but integer sizing fills 9 * 60 = 540.
     assert turnover.tolist() == pytest.approx([0.27, 0.27])
@@ -116,7 +115,7 @@ def test_buy_hold_counts_entry_and_terminal_exit() -> None:
         [snapshot.equity for snapshot in engine.equity_snapshots], index=dates
     )
 
-    turnover = calc_trade_turnover_series(engine.trades, equity)
+    turnover = calc_fill_turnover_series(engine.fill_records, equity)
 
     assert turnover.tolist() == pytest.approx([0.5, 0.0, 0.5])
     assert turnover.sum() == pytest.approx(1.0)
@@ -165,7 +164,7 @@ def test_full_rotation_counts_both_executed_legs() -> None:
         [snapshot.equity for snapshot in engine.equity_snapshots], index=dates
     )
 
-    turnover = calc_trade_turnover_series(engine.trades, equity)
+    turnover = calc_fill_turnover_series(engine.fill_records, equity)
 
     assert turnover.tolist() == pytest.approx([0.5, 1.0, 0.5])
 
@@ -195,7 +194,7 @@ def test_futures_turnover_uses_multiplier_adjusted_margin() -> None:
         [snapshot.equity for snapshot in engine.equity_snapshots], index=dates
     )
 
-    turnover = calc_trade_turnover_series(engine.trades, equity)
+    turnover = calc_fill_turnover_series(engine.fill_records, equity)
 
     assert turnover.tolist() == pytest.approx([0.25, 0.25])
 
@@ -230,6 +229,6 @@ def test_composite_turnover_uses_each_symbols_margin_contract() -> None:
         [snapshot.equity for snapshot in engine.equity_snapshots], index=dates
     )
 
-    turnover = calc_trade_turnover_series(engine.trades, equity)
+    turnover = calc_fill_turnover_series(engine.fill_records, equity)
 
     assert turnover.tolist() == pytest.approx([0.25, 0.25])

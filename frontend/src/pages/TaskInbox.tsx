@@ -81,7 +81,7 @@ const field = "w-full rounded-md border bg-background p-2 text-sm";
 const stateLabels: Record<string, ParseKeys> = {
   running: "automation.running",
   queued: "automation.queued",
-  completed: "swarm.status.completed",
+  completed: "deskRun.status.completed",
   failed: "agent.activity.failed",
   cancelling: "inbox.stopping",
   cancelled: "runDetail.trust.status.cancelled",

@@ -415,7 +415,7 @@ Vibe-Trading/
 ├── agent/                          # Backend (Python)
 │   ├── cli/                        # CLI package — interactive TUI + subcommands
 │   ├── api_server.py               # FastAPI server — runs, sessions, upload, Desk, SSE
-│   ├── mcp_server.py               # MCP server — 77 tools for OpenClaw / Claude Desktop
+│   ├── mcp_server.py               # MCP server — 76 tools for OpenClaw / Claude Desktop
 │   │
 │   ├── src/
 │   │   ├── agent/                  # ReAct agent core
@@ -439,12 +439,12 @@ Vibe-Trading/
 │   │   │   ├── decay_scan.py       #   decay scan over active / monitoring ideas
 │   │   │   └── importer.py         #   one-time import of the pre-#2518 research stores
 │   │   │
-│   │   ├── tools/                  # 104 auto-discovered agent tools
+│   │   ├── tools/                  # 103 auto-discovered agent tools
 │   │   │   ├── backtest_tool.py    #   run backtests
 │   │   │   ├── remember_tool.py    #   memory: save/recall/forget notes, open/review theses
 │   │   │   ├── skill_writer_tool.py #  skill CRUD (save/patch/delete/file)
 │   │   │   ├── session_search_tool.py # FTS5 cross-session search
-│   │   │   ├── swarm_tool.py       #   launch Desk workflows
+│   │   │   ├── desk_tool.py       #   launch Desk workflows
 │   │   │   ├── web_search_tool.py  #   DuckDuckGo web search
 │   │   │   └── ...                 #   bash, file I/O, factor analysis, options, alpha browser + bench, etc.
 │   │   │

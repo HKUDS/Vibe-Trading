@@ -34,7 +34,7 @@ from src.providers.settings import ModelOptions, ProviderConfig
 from src.session.thread import ThreadLog
 from src.run_store.models import RunStatus
 from src.run_store.store import SwarmStore
-from src.tools import swarm_tool
+from src.tools import desk_tool
 from src.tools.market_data_tool import MarketDataTool
 from src.tools.read_file_tool import ReadFileTool
 
@@ -409,7 +409,7 @@ def test_desk_seats_inherit_user_identity_but_cannot_seed_symbols_from_assignmen
     assert replayed == ["AAPL.US"]
 
 
-@pytest.mark.parametrize("tool_type", [swarm_tool.RunDeskTool])
+@pytest.mark.parametrize("tool_type", [desk_tool.RunDeskTool])
 def test_chat_desk_inherits_same_batch_identity(sandbox, monkeypatch, tmp_path, tool_type):
     class Resolver(BaseTool):
         name = "search_symbol"
@@ -483,7 +483,7 @@ def test_chat_desk_inherits_same_batch_identity(sandbox, monkeypatch, tmp_path, 
     registry.register(Resolver())
     registry.register(tool_type())
     host = AgentRuntime(registry=registry, llm=SimpleNamespace(stream_chat=host_chat), system_prompt="Chat host")
-    launch = swarm_tool.start_desk_from_request
+    launch = desk_tool.start_desk_from_request
     received = []
 
     def capture_launch(*args, identity_snapshot, **kwargs):
@@ -498,7 +498,7 @@ def test_chat_desk_inherits_same_batch_identity(sandbox, monkeypatch, tmp_path, 
         identity_snapshot["records"][0]["candidates"][0]["source"] = "fixture"
         return launch(*args, identity_snapshot=identity_snapshot, **kwargs)
 
-    monkeypatch.setattr(swarm_tool, "start_desk_from_request", capture_launch)
+    monkeypatch.setattr(desk_tool, "start_desk_from_request", capture_launch)
     result = host.run("Research Apple", session_id="chat-desk")
     assert result["status"] == "success", result
     assert receipt["status"] == "pending", receipt
@@ -1911,7 +1911,7 @@ def test_desk_sse_drains_finished_event_before_publishing_done(sandbox, monkeypa
     import api_server
     from fastapi.testclient import TestClient
 
-    from src.api import swarm_routes
+    from src.api import desk_run_routes
 
     before_commit, release_commit = Event(), Event()
     atomic_write = SwarmStore._atomic_write
@@ -1923,7 +1923,7 @@ def test_desk_sse_drains_finished_event_before_publishing_done(sandbox, monkeypa
         atomic_write(store, path, text)
 
     monkeypatch.setattr(SwarmStore, "_atomic_write", write)
-    monkeypatch.setattr(swarm_routes, "_get_swarm_store", lambda: sandbox)
+    monkeypatch.setattr(desk_run_routes, "_get_run_store", lambda: sandbox)
     monkeypatch.setattr(api_server, "_API_KEY", "")
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
     _provider(monkeypatch, lambda *_: _answer("Report body."))
@@ -2022,7 +2022,7 @@ def test_api_lifespan_recovers_orphaned_lead_before_the_first_request(sandbox, m
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from src.api.swarm_routes import register_swarm_routes
+    from src.api.desk_run_routes import register_desk_run_routes
     from src.run_store.models import SwarmRun
     from src.run_store import store as swarm_store
 
@@ -2032,7 +2032,7 @@ def test_api_lifespan_recovers_orphaned_lead_before_the_first_request(sandbox, m
     monkeypatch.setattr(swarm_store, "swarm_runs_root", lambda: sandbox.base_dir)
     monkeypatch.setitem(sys.modules, "api_server", sys.modules[__name__])
     app = FastAPI()
-    register_swarm_routes(app, require_auth=lambda: None, require_event_stream_auth=lambda: None)
+    register_desk_run_routes(app, require_auth=lambda: None, require_event_stream_auth=lambda: None)
     assert sandbox.load_run(run.id).status is RunStatus.pending
     with TestClient(app):
         assert sandbox.load_run(run.id).status is RunStatus.failed

@@ -1,49 +1,49 @@
 import {
-  applySwarmEvent,
-  buildSwarmStatusFromRunDetail,
-  buildSwarmStatusFromStarted,
-  buildSwarmStatusFromToolResultPreview,
-  mergeSwarmRunUsage,
-  stopSwarmRun,
-} from "../swarmStatus";
+  applyDeskEvent,
+  buildDeskStatusFromRunDetail,
+  buildDeskStatusFromStarted,
+  buildDeskStatusFromToolResultPreview,
+  mergeDeskRunUsage,
+  stopDeskRun,
+} from "../deskRunStatus";
 
 it("projects Desk metadata from live, replay and tool-result records", () => {
-  const live = buildSwarmStatusFromStarted({ run_id: "r1", kind: "desk", preview: true })!;
+  const live = buildDeskStatusFromStarted({ run_id: "r1", kind: "desk", preview: true })!;
   expect(live).toMatchObject({ kind: "desk", preview: true });
-  expect(mergeSwarmRunUsage(live, { tasks: [] })).toMatchObject({ kind: "desk", preview: true });
-  expect(mergeSwarmRunUsage(live, { preview: false }).preview).toBe(false);
-  expect(buildSwarmStatusFromRunDetail({ id: "r1", kind: "desk", preview: false }, ""))
+  expect(mergeDeskRunUsage(live, { tasks: [] })).toMatchObject({ kind: "desk", preview: true });
+  expect(mergeDeskRunUsage(live, { preview: false }).preview).toBe(false);
+  expect(buildDeskStatusFromRunDetail({ id: "r1", kind: "desk", preview: false }, ""))
     .toMatchObject({ kind: "desk", preview: false });
-  expect(buildSwarmStatusFromToolResultPreview('{"run_id":"r1","kind":"desk","preview":true}'))
+  expect(buildDeskStatusFromToolResultPreview('{"run_id":"r1","kind":"desk","preview":true}'))
     .toMatchObject({ kind: "desk", preview: true });
-  expect(buildSwarmStatusFromStarted({ run_id: "classic", preview: "true" })).not.toHaveProperty("preview");
+  expect(buildDeskStatusFromStarted({ run_id: "classic", preview: "true" })).not.toHaveProperty("preview");
 });
 
 it("hydrates and retains the frozen definition metadata without changing a classic card", () => {
   const snapshot = { definition_id: "user/local", revision: 2, display_name: "Launch name" };
-  const live = buildSwarmStatusFromStarted({ run_id: "r1", kind: "desk", preset: "old_alias" })!;
+  const live = buildDeskStatusFromStarted({ run_id: "r1", kind: "desk", preset: "old_alias" })!;
   const detail = { id: "r1", kind: "desk", ...snapshot };
-  const hydrated = mergeSwarmRunUsage(live, detail);
+  const hydrated = mergeDeskRunUsage(live, detail);
   expect(hydrated).toMatchObject({ ...snapshot, preset: "old_alias" });
-  expect(mergeSwarmRunUsage(hydrated, { kind: "desk" })).toMatchObject(snapshot);
-  expect(buildSwarmStatusFromRunDetail(detail, "")).toMatchObject(snapshot);
-  expect(buildSwarmStatusFromRunDetail({ ...detail, kind: "classic" }, "")).not.toHaveProperty("definition_id");
+  expect(mergeDeskRunUsage(hydrated, { kind: "desk" })).toMatchObject(snapshot);
+  expect(buildDeskStatusFromRunDetail(detail, "")).toMatchObject(snapshot);
+  expect(buildDeskStatusFromRunDetail({ ...detail, kind: "classic" }, "")).not.toHaveProperty("definition_id");
 });
 
-describe("swarmStatus server timestamps", () => {
+describe("deskStatus server timestamps", () => {
   it("leaves the run start unset until a server timestamp arrives", () => {
     const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => {
       throw new Error("client clock must not seed swarm status");
     });
 
-    const initial = buildSwarmStatusFromStarted({
+    const initial = buildDeskStatusFromStarted({
       run_id: "run-1",
       status: "pending",
       tasks: [],
     })!;
     expect(initial.startedAt).toBe(0);
 
-    const started = applySwarmEvent(initial, {
+    const started = applyDeskEvent(initial, {
       type: "run_started",
       timestamp: "2026-07-29T12:00:00Z",
     });
@@ -52,25 +52,25 @@ describe("swarmStatus server timestamps", () => {
   });
 
   it("derives agent elapsed time only from paired server event timestamps", () => {
-    const initial = buildSwarmStatusFromStarted({
+    const initial = buildDeskStatusFromStarted({
       run_id: "run-2",
       status: "running",
       agents: [{ id: "analyst" }],
       tasks: [{ id: "task-1", agent_id: "analyst", status: "pending" }],
     })!;
-    const started = applySwarmEvent(initial, {
+    const started = applyDeskEvent(initial, {
       type: "task_started",
       agent_id: "analyst",
       task_id: "task-1",
       timestamp: "2026-07-29T12:00:00Z",
     });
-    const completed = applySwarmEvent(started, {
+    const completed = applyDeskEvent(started, {
       type: "task_completed",
       agent_id: "analyst",
       task_id: "task-1",
       timestamp: "2026-07-29T12:00:05Z",
     });
-    const missingCompletionTimestamp = applySwarmEvent(started, {
+    const missingCompletionTimestamp = applyDeskEvent(started, {
       type: "task_completed",
       agent_id: "analyst",
       task_id: "task-1",
@@ -81,7 +81,7 @@ describe("swarmStatus server timestamps", () => {
   });
 
   it("seeds parsed and truncated previews only from serialized server times", () => {
-    const parsed = buildSwarmStatusFromToolResultPreview(JSON.stringify({
+    const parsed = buildDeskStatusFromToolResultPreview(JSON.stringify({
       run_id: "run-3",
       preset: "demo",
       status: "completed",
@@ -90,7 +90,7 @@ describe("swarmStatus server timestamps", () => {
         completed_at: "2026-07-29T12:00:08Z",
       }],
     }))!;
-    const truncated = buildSwarmStatusFromToolResultPreview(
+    const truncated = buildDeskStatusFromToolResultPreview(
       '{"run_id":"run-4","preset":"demo","status":"completed","started_at":"2026-07-29T12:00:02Z","completed_at":"2026-07-29T12:00:09Z"',
     )!;
 
@@ -101,21 +101,21 @@ describe("swarmStatus server timestamps", () => {
   });
 });
 
-describe("swarmStatus cancellation events", () => {
+describe("deskStatus cancellation events", () => {
   it("marks a mid-flight worker cancelled, not failed, on task_cancelled", () => {
-    const initial = buildSwarmStatusFromStarted({
+    const initial = buildDeskStatusFromStarted({
       run_id: "run-cancel",
       status: "running",
       agents: [{ id: "analyst" }],
       tasks: [{ id: "task-1", agent_id: "analyst", status: "pending" }],
     })!;
-    const started = applySwarmEvent(initial, {
+    const started = applyDeskEvent(initial, {
       type: "task_started",
       agent_id: "analyst",
       task_id: "task-1",
       timestamp: "2026-08-22T09:00:00Z",
     });
-    const cancelled = applySwarmEvent(started, {
+    const cancelled = applyDeskEvent(started, {
       type: "task_cancelled",
       task_id: "task-1",
       timestamp: "2026-08-22T09:00:07Z",
@@ -129,13 +129,13 @@ describe("swarmStatus cancellation events", () => {
   });
 
   it("maps the worker-side worker_cancelled event the same way", () => {
-    const initial = buildSwarmStatusFromStarted({
+    const initial = buildDeskStatusFromStarted({
       run_id: "run-cancel-2",
       status: "running",
       agents: [{ id: "analyst" }],
       tasks: [{ id: "task-1", agent_id: "analyst", status: "in_progress" }],
     })!;
-    const cancelled = applySwarmEvent(initial, {
+    const cancelled = applyDeskEvent(initial, {
       type: "worker_cancelled",
       agent_id: "analyst",
       task_id: "task-1",
@@ -145,9 +145,9 @@ describe("swarmStatus cancellation events", () => {
   });
 });
 
-describe("swarmStatus user stop", () => {
+describe("deskStatus user stop", () => {
   const runningRun = () => {
-    const initial = buildSwarmStatusFromStarted({
+    const initial = buildDeskStatusFromStarted({
       run_id: "run-stop",
       status: "running",
       agents: [{ id: "analyst" }, { id: "trader" }],
@@ -160,7 +160,7 @@ describe("swarmStatus user stop", () => {
   };
 
   it("settles the run and its in-flight workers as cancelled", () => {
-    const stopped = stopSwarmRun(runningRun(), 1_700_000_005_000);
+    const stopped = stopDeskRun(runningRun(), 1_700_000_005_000);
 
     expect(stopped.status).toBe("cancelled");
     expect(stopped.completedAt).toBe(1_700_000_005_000);
@@ -171,8 +171,8 @@ describe("swarmStatus user stop", () => {
   });
 
   it("ignores events that were already in flight when the user pressed stop", () => {
-    const stopped = stopSwarmRun(runningRun(), 1_700_000_005_000);
-    const late = applySwarmEvent(stopped, {
+    const stopped = stopDeskRun(runningRun(), 1_700_000_005_000);
+    const late = applyDeskEvent(stopped, {
       type: "run_completed",
       timestamp: "2026-08-22T09:00:09Z",
       data: { status: "completed" },
@@ -184,8 +184,8 @@ describe("swarmStatus user stop", () => {
   });
 
   it("still lets a cancelled run report its own cancellation event", () => {
-    const stopped = stopSwarmRun(runningRun(), 1_700_000_005_000);
-    const echoed = applySwarmEvent(stopped, {
+    const stopped = stopDeskRun(runningRun(), 1_700_000_005_000);
+    const echoed = applyDeskEvent(stopped, {
       type: "run_completed",
       data: { status: "cancelled" },
     });

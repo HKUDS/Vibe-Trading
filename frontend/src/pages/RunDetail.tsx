@@ -355,17 +355,17 @@ export function RunDetail() {
           {ok ? (
             <>
               <CheckCircle2 className="h-5 w-5 text-success" aria-hidden="true" />
-              <span className="sr-only">{t("swarm.status.completed")}</span>
+              <span className="sr-only">{t("deskRun.status.completed")}</span>
             </>
           ) : cancelled ? (
             <>
               <CircleSlash className="h-5 w-5 text-muted-foreground" aria-hidden="true" />
-              <span className="sr-only">{t("swarm.status.cancelled")}</span>
+              <span className="sr-only">{t("deskRun.status.cancelled")}</span>
             </>
           ) : (
             <>
               <XCircle className="h-5 w-5 text-danger" aria-hidden="true" />
-              <span className="sr-only">{t("swarm.status.failed")}</span>
+              <span className="sr-only">{t("deskRun.status.failed")}</span>
             </>
           )}
           <div className="min-w-0">

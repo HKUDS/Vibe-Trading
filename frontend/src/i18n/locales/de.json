@@ -1099,7 +1099,7 @@
     "categories": {
       "multiMarketBacktest": "A-Share Backtest",
       "researchAnalysis": "Recherche & Analyse",
-      "swarmTeams": "Research-Desk",
+      "deskTeams": "Research-Desk",
       "docWebResearch": "Dokument- & Web-Recherche",
       "tradeJournal": "Trade-Journal",
       "tradingConnectors": "Trading-Konnektoren",
@@ -1978,9 +1978,9 @@
     "haltConnector": "Connector-Laufzeit anhalten",
     "moreOptions": "Weitere Optionen",
     "researchGoal": "Forschungsziel",
-    "agentSwarm": "Research-Desk",
+    "agentDesk": "Research-Desk",
     "attachmentChip": "Anhang",
-    "swarmModeChip": "Research-Desk-Modus",
+    "deskModeChip": "Research-Desk-Modus",
     "goalModeChip": "Forschungsziel",
     "continueGoalMessage": "Forschungsziel fortsetzen: {{goal}}",
     "loadEarlier": "Frühere Nachrichten laden",
@@ -2750,7 +2750,7 @@
     "stopRunnerTitle": "Persistenter Runner stoppen",
     "expiresAt": "Läuft ab {{time}}"
   },
-  "swarmStatus": {
+  "deskStatus": {
     "partialResults": "Teilergebnisse",
     "report": "Bericht",
     "continueWork": "Offene Arbeit fortsetzen",
@@ -2863,7 +2863,7 @@
     "etaSeconds": "~{{seconds}}s verbleibend",
     "earlier": "+{{count}} früher"
   },
-  "swarm": {
+  "deskRun": {
     "assemblingTeam": "Research-Desk wird vorbereitet…",
     "preparingLayers": "Reihenfolge wird ermittelt…",
     "agentProgress": "Fortschritt im Research-Desk",
@@ -2968,7 +2968,6 @@
     "run_swarm": "Research-Desk starten",
     "desk_runs": "Recherchelauf lesen",
     "save_skill": "Benutzerdefinierte Skill speichern",
-    "scan_shadow_signals": "Shadow-Signale scannen",
     "screen_market": "Markt screener",
     "search_symbol": "Symbole suchen",
     "session_search": "Vergangene Sitzungen durchsuchen",

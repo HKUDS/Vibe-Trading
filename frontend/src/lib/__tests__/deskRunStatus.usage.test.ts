@@ -1,12 +1,12 @@
 import {
-  applySwarmEvent,
-  buildSwarmStatusFromRunDetail,
-  buildSwarmStatusFromToolResultPreview,
-  mergeSwarmRunUsage,
-} from "../swarmStatus";
-import type { SwarmRunStatus } from "@/types/agent";
+  applyDeskEvent,
+  buildDeskStatusFromRunDetail,
+  buildDeskStatusFromToolResultPreview,
+  mergeDeskRunUsage,
+} from "../deskRunStatus";
+import type { DeskRunStatus } from "@/types/agent";
 
-function baseStatus(): SwarmRunStatus {
+function baseStatus(): DeskRunStatus {
   return {
     runId: "run-usage",
     preset: "demo_team",
@@ -35,9 +35,9 @@ function completedEvent(
   };
 }
 
-describe("swarmStatus task token telemetry", () => {
+describe("deskStatus task token telemetry", () => {
   it("stores per-task tokens and derives the run totals on task_completed", () => {
-    const next = applySwarmEvent(baseStatus(), completedEvent("analyst", "t1", {
+    const next = applyDeskEvent(baseStatus(), completedEvent("analyst", "t1", {
       iterations: 4,
       input_tokens: 4200,
       output_tokens: 1300,
@@ -62,8 +62,8 @@ describe("swarmStatus task token telemetry", () => {
       output_tokens: 1300,
       token_source: "provider",
     });
-    const once = applySwarmEvent(baseStatus(), event);
-    const twice = applySwarmEvent(once, event);
+    const once = applyDeskEvent(baseStatus(), event);
+    const twice = applyDeskEvent(once, event);
 
     expect(twice.total_input_tokens).toBe(4200);
     expect(twice.total_output_tokens).toBe(1300);
@@ -71,12 +71,12 @@ describe("swarmStatus task token telemetry", () => {
   });
 
   it("sums totals across agents as each task completes", () => {
-    let status = applySwarmEvent(baseStatus(), completedEvent("analyst", "t1", {
+    let status = applyDeskEvent(baseStatus(), completedEvent("analyst", "t1", {
       input_tokens: 4200,
       output_tokens: 1300,
       token_source: "provider",
     }));
-    status = applySwarmEvent(status, completedEvent("risk", "t2", {
+    status = applyDeskEvent(status, completedEvent("risk", "t2", {
       input_tokens: 800,
       output_tokens: 200,
       token_source: "estimated",
@@ -88,12 +88,12 @@ describe("swarmStatus task token telemetry", () => {
   });
 
   it("keeps a real label when a replayed event carries a null token_source", () => {
-    let status = applySwarmEvent(baseStatus(), completedEvent("analyst", "t1", {
+    let status = applyDeskEvent(baseStatus(), completedEvent("analyst", "t1", {
       input_tokens: 4200,
       output_tokens: 1300,
       token_source: "provider",
     }));
-    status = applySwarmEvent(status, completedEvent("risk", "t2", {
+    status = applyDeskEvent(status, completedEvent("risk", "t2", {
       input_tokens: 800,
       output_tokens: 200,
       token_source: null,
@@ -104,7 +104,7 @@ describe("swarmStatus task token telemetry", () => {
   });
 
   it("leaves run totals undefined — never 0 — when no event reports tokens", () => {
-    const status = applySwarmEvent(baseStatus(), completedEvent("analyst", "t1", {
+    const status = applyDeskEvent(baseStatus(), completedEvent("analyst", "t1", {
       iterations: 2,
       summary: "done",
     }));
@@ -116,12 +116,12 @@ describe("swarmStatus task token telemetry", () => {
   });
 
   it("a tokenless worker_completed does not wipe existing task totals", () => {
-    let status = applySwarmEvent(baseStatus(), completedEvent("analyst", "t1", {
+    let status = applyDeskEvent(baseStatus(), completedEvent("analyst", "t1", {
       input_tokens: 4200,
       output_tokens: 1300,
       token_source: "provider",
     }));
-    status = applySwarmEvent(status, {
+    status = applyDeskEvent(status, {
       type: "worker_completed",
       agent_id: "analyst",
       task_id: "t1",
@@ -135,7 +135,7 @@ describe("swarmStatus task token telemetry", () => {
   });
 });
 
-describe("swarmStatus tool-result preview token_usage", () => {
+describe("deskStatus tool-result preview token_usage", () => {
   function previewWith(tokenUsage: unknown): string {
     return JSON.stringify({
       status: "completed",
@@ -148,7 +148,7 @@ describe("swarmStatus tool-result preview token_usage", () => {
   }
 
   it("parses run totals and token_source from the run_swarm result preview", () => {
-    const status = buildSwarmStatusFromToolResultPreview(
+    const status = buildDeskStatusFromToolResultPreview(
       previewWith({
         total_input_tokens: 5000,
         total_output_tokens: 1500,
@@ -163,7 +163,7 @@ describe("swarmStatus tool-result preview token_usage", () => {
   });
 
   it("treats a null token_source in the preview as unlabeled, not provider", () => {
-    const status = buildSwarmStatusFromToolResultPreview(
+    const status = buildDeskStatusFromToolResultPreview(
       previewWith({ total_input_tokens: 10, total_output_tokens: 2, token_source: null }),
     );
 
@@ -172,7 +172,7 @@ describe("swarmStatus tool-result preview token_usage", () => {
   });
 
   it("keeps the pre-existing parse behaviour for results without token_usage", () => {
-    const status = buildSwarmStatusFromToolResultPreview(
+    const status = buildDeskStatusFromToolResultPreview(
       previewWith(undefined),
     );
 
@@ -185,7 +185,7 @@ describe("swarmStatus tool-result preview token_usage", () => {
 
   it("the truncated-JSON fallback path still recovers identity fields", () => {
     const truncated = '{"status": "completed", "run_id": "run-9", "preset": "demo_team", "token_u';
-    const status = buildSwarmStatusFromToolResultPreview(truncated);
+    const status = buildDeskStatusFromToolResultPreview(truncated);
 
     expect(status?.runId).toBe("run-9");
     expect(status?.preset).toBe("demo_team");
@@ -194,9 +194,9 @@ describe("swarmStatus tool-result preview token_usage", () => {
   });
 });
 
-describe("swarmStatus failed/cancelled task token telemetry", () => {
+describe("deskStatus failed/cancelled task token telemetry", () => {
   it("counts tokens from a failed task so the live card matches the run total", () => {
-    const next = applySwarmEvent(baseStatus(), {
+    const next = applyDeskEvent(baseStatus(), {
       type: "task_failed",
       agent_id: "analyst",
       task_id: "t1",
@@ -217,7 +217,7 @@ describe("swarmStatus failed/cancelled task token telemetry", () => {
   });
 
   it("counts tokens from a cancelled task", () => {
-    const next = applySwarmEvent(baseStatus(), {
+    const next = applyDeskEvent(baseStatus(), {
       type: "task_cancelled",
       agent_id: "risk",
       task_id: "t2",
@@ -230,11 +230,11 @@ describe("swarmStatus failed/cancelled task token telemetry", () => {
   });
 
   it("does not wipe totals when a failure event carries no token fields", () => {
-    const withTokens = applySwarmEvent(
+    const withTokens = applyDeskEvent(
       baseStatus(),
       completedEvent("analyst", "t1", { input_tokens: 500, output_tokens: 60 }),
     );
-    const next = applySwarmEvent(withTokens, {
+    const next = applyDeskEvent(withTokens, {
       type: "worker_failed",
       agent_id: "risk",
       task_id: "t2",
@@ -247,9 +247,9 @@ describe("swarmStatus failed/cancelled task token telemetry", () => {
   });
 });
 
-describe("swarmStatus REST usage hydration", () => {
+describe("deskStatus REST usage hydration", () => {
   it("merges run-level totals and the provenance label from the detail payload", () => {
-    const hydrated = mergeSwarmRunUsage(baseStatus(), {
+    const hydrated = mergeDeskRunUsage(baseStatus(), {
       total_input_tokens: 853341,
       total_output_tokens: 34681,
       provider: "dashscope",
@@ -266,20 +266,20 @@ describe("swarmStatus REST usage hydration", () => {
   });
 
   it("keeps existing totals and label when the payload redacts or omits them", () => {
-    const current: SwarmRunStatus = {
+    const current: DeskRunStatus = {
       ...baseStatus(),
       total_input_tokens: 10,
       token_source: "provider",
     };
 
-    const hydrated = mergeSwarmRunUsage(current, { token_source: "[redacted]" });
+    const hydrated = mergeDeskRunUsage(current, { token_source: "[redacted]" });
 
     expect(hydrated.total_input_tokens).toBe(10);
     expect(hydrated.token_source).toBe("provider");
   });
 });
 
-describe("swarmStatus roster repair from the run detail", () => {
+describe("deskStatus roster repair from the run detail", () => {
   // Shape of a real 4-task run whose card rendered as a partial "2/2 agents".
   const detail = {
     id: "swarm-real",
@@ -301,7 +301,7 @@ describe("swarmStatus roster repair from the run detail", () => {
   };
 
   it("restores the agents a partial event stream dropped", () => {
-    const partial: SwarmRunStatus = {
+    const partial: DeskRunStatus = {
       ...baseStatus(),
       agents: [
         { agentId: "us_hk_analyst", taskId: "task-ushk", status: "failed", input_tokens: 88000, output_tokens: 8281 },
@@ -309,7 +309,7 @@ describe("swarmStatus roster repair from the run detail", () => {
       ],
     };
 
-    const merged = mergeSwarmRunUsage(partial, detail);
+    const merged = mergeDeskRunUsage(partial, detail);
 
     expect(merged.agents.map((agent) => agent.agentId).sort()).toEqual([
       "a_share_analyst",
@@ -325,7 +325,7 @@ describe("swarmStatus roster repair from the run detail", () => {
   });
 
   it("builds a complete status from the detail alone on a cold load", () => {
-    const built = buildSwarmStatusFromRunDetail(detail, "swarm-real");
+    const built = buildDeskStatusFromRunDetail(detail, "swarm-real");
 
     expect(built?.runId).toBe("swarm-real");
     expect(built?.preset).toBe("global_allocation_committee");
@@ -334,12 +334,12 @@ describe("swarmStatus roster repair from the run detail", () => {
     expect(built?.provider).toBe("openai");
     expect(built?.model).toBe("deepseek-v4.1-flash");
 
-    const hydrated = built && mergeSwarmRunUsage(built, detail);
+    const hydrated = built && mergeDeskRunUsage(built, detail);
     expect(hydrated?.agents).toHaveLength(4);
   });
 
   it("does not regress a terminal status to a stale pending from the detail", () => {
-    const live: SwarmRunStatus = {
+    const live: DeskRunStatus = {
       ...baseStatus(),
       agents: [
         { agentId: "a_share_analyst", taskId: "task-ashare", status: "done", input_tokens: 10 },
@@ -347,7 +347,7 @@ describe("swarmStatus roster repair from the run detail", () => {
     };
     const stale = { ...detail, tasks: [{ ...detail.tasks[1], status: "pending" }] };
 
-    const merged = mergeSwarmRunUsage(live, stale);
+    const merged = mergeDeskRunUsage(live, stale);
 
     expect(merged.agents.find((a) => a.agentId === "a_share_analyst")?.status).toBe("done");
     expect(merged.agents.find((a) => a.agentId === "a_share_analyst")?.input_tokens).toBe(10);
@@ -357,7 +357,7 @@ describe("swarmStatus roster repair from the run detail", () => {
 describe("partial research delivery", () => {
   it("accepts saved results after a local cancel without changing its status", () => {
     const cancelled = { ...baseStatus(), status: "cancelled" as const, completedAt: 12 };
-    const next = applySwarmEvent(cancelled, {
+    const next = applyDeskEvent(cancelled, {
       type: "run_completed", data: { status: "failed", final_report: "Revenue $26B", report_is_partial: true },
     });
     expect(next.status).toBe("cancelled");
@@ -366,7 +366,7 @@ describe("partial research delivery", () => {
     expect(next.reportIsPartial).toBe(true);
   });
   it("rehydrates partial delivery from persisted run data", () => {
-    const next = buildSwarmStatusFromRunDetail({ id: "r", status: "failed", final_report: "Hold", report_is_partial: true }, "r");
+    const next = buildDeskStatusFromRunDetail({ id: "r", status: "failed", final_report: "Hold", report_is_partial: true }, "r");
     expect(next?.finalReport).toBe("Hold");
     expect(next?.reportIsPartial).toBe(true);
   });

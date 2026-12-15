@@ -126,7 +126,7 @@ def test_load_run_missing_is_fast_none(tmp_path, monkeypatch):
 
 
 def test_concurrent_stores_writing_same_run_do_not_crash_or_clobber(tmp_path):
-    """mcp_server._get_swarm_store() builds a fresh SwarmStore per tool call,
+    """mcp_server._get_run_store() builds a fresh SwarmStore per tool call,
     so two pollers of the same run each hold their own _write_lock. A shared
     ".tmp" name let one writer's rename consume the other's unwritten temp
     file, raising FileNotFoundError for the loser (or silently discarding

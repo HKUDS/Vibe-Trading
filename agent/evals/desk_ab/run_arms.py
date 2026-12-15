@@ -26,7 +26,7 @@ JUDGABLE_STATUSES = {"complete", "budget_limited"}
 _FINISHED_JOBS = {"complete", "skipped-budget"}
 _RESUME_REPAIR_SOURCES = {
     f"evals/desk_ab/{name}.py"
-    for name in ("legacy", "live", "recompute", "run_arms", "single", "test_ab_run_resume")
+    for name in ("archive/d1", "live", "recompute", "run_arms", "single", "test_ab_run_resume")
 }
 
 
@@ -618,7 +618,7 @@ def _confirmed(root, cases, limits, wave, reservations, *, arms=ARMS, d1_worktre
     from .live import LiveExperiment, _runner_sources
 
     if "D1" in arms:
-        from .legacy import verify_d1_worktree
+        from .archive.d1 import verify_d1_worktree
 
         d1_worktree = verify_d1_worktree(d1_worktree)
     live = LiveExperiment(root, reservations, d1_worktree=d1_worktree, cases=cases)

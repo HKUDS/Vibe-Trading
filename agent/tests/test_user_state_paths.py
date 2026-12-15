@@ -134,10 +134,10 @@ def test_api_constants_derive_from_runtime_root() -> None:
 
 def test_api_swarm_store_uses_swarm_runs_root() -> None:
     """The HTTP API swarm store must share swarm_runs_root() with CLI/MCP."""
-    from src.api import swarm_routes
+    from src.api import desk_run_routes
     from src.run_store.store import swarm_runs_root
 
-    store = swarm_routes._get_swarm_store()
+    store = desk_run_routes._get_run_store()
 
     assert store.base_dir == swarm_runs_root()
 

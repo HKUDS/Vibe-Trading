@@ -3,15 +3,15 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import i18n from "../../../i18n";
-import { SwarmStatusCard } from "../SwarmStatusCard";
+import { DeskStatusCard } from "../DeskStatusCard";
 import {
-  applySwarmEvent,
-  buildSwarmStatusFromStarted,
-  buildSwarmStatusFromToolResultPreview,
-} from "@/lib/swarmStatus";
-import type { SwarmRunStatus } from "@/types/agent";
+  applyDeskEvent,
+  buildDeskStatusFromStarted,
+  buildDeskStatusFromToolResultPreview,
+} from "@/lib/deskRunStatus";
+import type { DeskRunStatus } from "@/types/agent";
 
-function makeStatus(overrides: Partial<SwarmRunStatus> = {}): SwarmRunStatus {
+function makeStatus(overrides: Partial<DeskRunStatus> = {}): DeskRunStatus {
   return {
     runId: "r1",
     preset: "demo_team",
@@ -31,13 +31,13 @@ function makeStatus(overrides: Partial<SwarmRunStatus> = {}): SwarmRunStatus {
   };
 }
 
-describe("SwarmStatusCard", () => {
+describe("DeskStatusCard", () => {
   beforeAll(async () => {
     await i18n.changeLanguage("en");
   });
 
   it("renders agent status rows", () => {
-    const html = renderToStaticMarkup(<SwarmStatusCard status={makeStatus()} />);
+    const html = renderToStaticMarkup(<DeskStatusCard status={makeStatus()} />);
 
     expect(html).toContain("Demo team");
     expect(html).toContain("Running");
@@ -52,7 +52,7 @@ describe("SwarmStatusCard", () => {
 
   it("shows Desk preview metadata and a link to the Desk run", () => {
     const html = renderToStaticMarkup(<MemoryRouter>
-      <SwarmStatusCard status={makeStatus({ runId: "r 1", preset: "etf_allocation_desk", kind: "desk", preview: true, status: "failed" })} />
+      <DeskStatusCard status={makeStatus({ runId: "r 1", preset: "etf_allocation_desk", kind: "desk", preview: true, status: "failed" })} />
     </MemoryRouter>);
     expect(html).toContain("Desk · Preview");
     expect(html).toContain("ETF Allocation Desk");
@@ -64,14 +64,14 @@ describe("SwarmStatusCard", () => {
 
   it("shows the Desk link without a preview label on ordinary Desk runs", () => {
     const html = renderToStaticMarkup(<MemoryRouter>
-      <SwarmStatusCard status={makeStatus({ kind: "desk", preview: false })} />
+      <DeskStatusCard status={makeStatus({ kind: "desk", preview: false })} />
     </MemoryRouter>);
     expect(html).toContain('href="/desk/runs/r1"');
     expect(html).not.toContain("Preview");
   });
 
   it("shows empty state while waiting for events", () => {
-    const html = renderToStaticMarkup(<SwarmStatusCard status={makeStatus({ agents: [] })} />);
+    const html = renderToStaticMarkup(<DeskStatusCard status={makeStatus({ agents: [] })} />);
 
     expect(html).toContain(
       "Desk is starting. The first updates will appear in a few seconds…",
@@ -86,7 +86,7 @@ describe("SwarmStatusCard", () => {
     try {
       await vi.waitFor(() => expect(i18n.resolvedLanguage).toBe(language));
       const html = renderToStaticMarkup(
-        <SwarmStatusCard status={makeStatus({ preset: "swarm", agents: [] })} />,
+        <DeskStatusCard status={makeStatus({ preset: "swarm", agents: [] })} />,
       );
       expect(html).toContain(`>${title}</span>`);
       expect(html).toContain(startup);
@@ -98,7 +98,7 @@ describe("SwarmStatusCard", () => {
 
   it("renders honest indeterminate progress while totals are unknown", () => {
     const html = renderToStaticMarkup(
-      <SwarmStatusCard
+      <DeskStatusCard
         status={makeStatus({ agents: [], currentLayer: 0, totalLayers: 0 })}
       />,
     );
@@ -117,7 +117,7 @@ describe("SwarmStatusCard", () => {
   });
 
   it("keeps determinate counts when real totals are available", () => {
-    const html = renderToStaticMarkup(<SwarmStatusCard status={makeStatus()} />);
+    const html = renderToStaticMarkup(<DeskStatusCard status={makeStatus()} />);
 
     expect(html).toContain("3/6 agents");
     expect(html).toContain("Round 1 of 2");
@@ -134,7 +134,7 @@ describe("SwarmStatusCard", () => {
 
   it("renders a static terminal empty state without active-run copy", () => {
     const html = renderToStaticMarkup(
-      <SwarmStatusCard
+      <DeskStatusCard
         status={makeStatus({
           agents: [],
           status: "completed",
@@ -155,12 +155,12 @@ describe("SwarmStatusCard", () => {
 
   it("uses translated preset names and humanizes custom preset ids", () => {
     const translated = renderToStaticMarkup(
-      <SwarmStatusCard
+      <DeskStatusCard
         status={makeStatus({ preset: "value_investing_committee" })}
       />,
     );
     const custom = renderToStaticMarkup(
-      <SwarmStatusCard status={makeStatus({ preset: "custom_alpha_team" })} />,
+      <DeskStatusCard status={makeStatus({ preset: "custom_alpha_team" })} />,
     );
 
     expect(translated).toContain("Value Investing Committee");
@@ -169,7 +169,7 @@ describe("SwarmStatusCard", () => {
   });
 
   it("builds a card model from swarm.started payload", () => {
-    const status = buildSwarmStatusFromStarted({
+    const status = buildDeskStatusFromStarted({
       run_id: "r-start",
       preset: "research_team",
       status: "running",
@@ -187,7 +187,7 @@ describe("SwarmStatusCard", () => {
   });
 
   it("updates tool and completion state from swarm events", () => {
-    const initial = buildSwarmStatusFromStarted({
+    const initial = buildDeskStatusFromStarted({
       run_id: "r-events",
       preset: "research_team",
       status: "running",
@@ -195,21 +195,21 @@ describe("SwarmStatusCard", () => {
       tasks: [{ id: "t1", agent_id: "analyst", status: "pending" }],
     })!;
 
-    const started = applySwarmEvent(initial, {
+    const started = applyDeskEvent(initial, {
       type: "task_started",
       agent_id: "analyst",
       task_id: "t1",
       data: {},
       timestamp: "2026-06-07T12:00:00Z",
     });
-    const called = applySwarmEvent(started, {
+    const called = applyDeskEvent(started, {
       type: "item.started",
       agent_id: "analyst",
       task_id: "t1",
       data: { kind: "tool.started", item: { type: "tool_result", name: "read_file" }, iteration: 0 },
       timestamp: "2026-06-07T12:00:01Z",
     });
-    const done = applySwarmEvent(called, {
+    const done = applyDeskEvent(called, {
       type: "task_completed",
       task_id: "t1",
       data: { iterations: 3, summary: "analysis complete" },
@@ -225,7 +225,7 @@ describe("SwarmStatusCard", () => {
   });
 
   it("builds fallback status from run_swarm tool result preview", () => {
-    const status = buildSwarmStatusFromToolResultPreview('{"status":"completed","run_id":"r-final","preset":"demo"}');
+    const status = buildDeskStatusFromToolResultPreview('{"status":"completed","run_id":"r-final","preset":"demo"}');
 
     expect(status).toMatchObject({
       runId: "r-final",
@@ -236,14 +236,14 @@ describe("SwarmStatusCard", () => {
 });
 
 it("shows the available report and an explicit continuation entry on failure", () => {
-  const html = renderToStaticMarkup(<SwarmStatusCard status={makeStatus({ status: "failed", finalReport: "Revenue $26B; VaR unavailable.", reportIsPartial: true })} />);
+  const html = renderToStaticMarkup(<DeskStatusCard status={makeStatus({ status: "failed", finalReport: "Revenue $26B; VaR unavailable.", reportIsPartial: true })} />);
   expect(html).toContain("Revenue $26B; VaR unavailable.");
   expect(html).toContain("Partial results");
   expect(html).toContain("Continue unfinished work");
 });
 
 it("renders a Desk preview without loading report images or exposing raw HTML", () => {
-  const html = renderToStaticMarkup(<MemoryRouter><SwarmStatusCard status={makeStatus({
+  const html = renderToStaticMarkup(<MemoryRouter><DeskStatusCard status={makeStatus({
     kind: "desk", status: "completed",
     finalReport: '<div id="report-html">HTML marker</div>\n\n![Report image](/report-image.svg)',
   })} /></MemoryRouter>);
@@ -253,7 +253,7 @@ it("renders a Desk preview without loading report images or exposing raw HTML", 
 });
 
 it("offers only the allowed restart on a partial archived report without checkpoints", () => {
-  const html = renderToStaticMarkup(<SwarmStatusCard status={makeStatus({
+  const html = renderToStaticMarkup(<DeskStatusCard status={makeStatus({
     status: "completed", reportIsPartial: true, can_resume: false, can_retry: true,
   })} />);
   expect(html).not.toContain("Continue unfinished work");

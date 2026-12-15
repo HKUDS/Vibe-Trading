@@ -2,10 +2,10 @@
 
 import { renderToStaticMarkup } from "react-dom/server";
 import i18n from "../../../i18n";
-import { SwarmDashboard } from "../SwarmDashboard";
-import type { SwarmAgentStatus } from "@/types/agent";
+import { DeskDashboard } from "../DeskDashboard";
+import type { DeskAgentStatus } from "@/types/agent";
 
-function makeAgents(): SwarmAgentStatus[] {
+function makeAgents(): DeskAgentStatus[] {
   return [
     {
       agentId: "macro",
@@ -26,14 +26,14 @@ function makeAgents(): SwarmAgentStatus[] {
   ];
 }
 
-describe("SwarmDashboard", () => {
+describe("DeskDashboard", () => {
   beforeAll(async () => {
     await i18n.changeLanguage("en");
   });
 
   it("renders responsive wide rows and narrow cards without horizontal overflow", () => {
     const html = renderToStaticMarkup(
-      <SwarmDashboard agents={makeAgents()} />,
+      <DeskDashboard agents={makeAgents()} />,
     );
 
     expect(html).toContain('data-agent-layout="wide"');
@@ -60,7 +60,7 @@ describe("SwarmDashboard", () => {
 
   it("adds status-color transitions and a reduced-motion-safe row entrance", () => {
     const html = renderToStaticMarkup(
-      <SwarmDashboard agents={makeAgents()} />,
+      <DeskDashboard agents={makeAgents()} />,
     );
 
     expect(html).toContain("transition-colors duration-300");
@@ -71,7 +71,7 @@ describe("SwarmDashboard", () => {
   });
 
   it("renders audience-facing copy while an empty run starts", () => {
-    const html = renderToStaticMarkup(<SwarmDashboard agents={[]} />);
+    const html = renderToStaticMarkup(<DeskDashboard agents={[]} />);
 
     expect(html).toContain(
       "Desk is starting. The first updates will appear in a few seconds…",
@@ -82,7 +82,7 @@ describe("SwarmDashboard", () => {
 
   it("renders a static unavailable state when an empty run is terminal", () => {
     const html = renderToStaticMarkup(
-      <SwarmDashboard
+      <DeskDashboard
         agents={[]}
         emptyStatus="Completed"
         isActive={false}
@@ -97,7 +97,7 @@ describe("SwarmDashboard", () => {
 
   it("stops stale running-agent spinners after the run terminates", () => {
     const html = renderToStaticMarkup(
-      <SwarmDashboard agents={makeAgents()} isActive={false} />,
+      <DeskDashboard agents={makeAgents()} isActive={false} />,
     );
 
     expect(html).not.toContain("animate-spin");

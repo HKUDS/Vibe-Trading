@@ -72,7 +72,7 @@ it("opens footnotes that refer to evidence in the lead projection", async () => 
 it.each([true, false])("restarts unfinished Desk chat research with resume=%s", async (resume) => {
   const next = Promise.withResolvers<Record<string, unknown>>();
   const read = vi.spyOn(api, "getDeskRun").mockResolvedValueOnce({ lead: { ...run, status: "partial" } }).mockReturnValue(next.promise);
-  const retry = vi.spyOn(api, "retrySwarmRun").mockResolvedValue({ id: "next-run", status: "pending", preset_name: "user/research" });
+  const retry = vi.spyOn(api, "retryDeskRun").mockResolvedValue({ id: "next-run", status: "pending", preset_name: "user/research" });
   await act(async () => { render(<DeskLeadCard runId={run.run_id} title="Research" />, { wrapper: MemoryRouter }); });
   await act(async () => fireEvent.click(screen.getByRole("button", { name: resume ? "Resume unfinished work" : "Run again from scratch" })));
   expect(retry).toHaveBeenCalledExactlyOnceWith(run.run_id, resume);

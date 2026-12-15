@@ -62,6 +62,7 @@ def _attachment_envelope(prompt: str) -> str:
 
 
 WRAPPERS = {
+    "desk": lambda prompt: "[Desk mode] Use run_desk to assemble the most suitable specialist team for this task.\n\n" + prompt,
     "swarm": lambda prompt: f"{SWARM_PROMPT_PREFIX}{prompt}",
     "attachments": _attachment_envelope,
     "goal_kickoff": lambda prompt: f"{GOAL_KICKOFF_PREFIX}{prompt}",

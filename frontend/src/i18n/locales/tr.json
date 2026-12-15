@@ -1052,7 +1052,7 @@
     "categories": {
       "multiMarketBacktest": "A hisselerinde geriye dönük test",
       "researchAnalysis": "Araştırma ve analiz",
-      "swarmTeams": "Araştırma masası",
+      "deskTeams": "Araştırma masası",
       "docWebResearch": "Belge ve web araştırması",
       "tradeJournal": "İşlem günlüğü",
       "tradingConnectors": "İşlem bağlantıları",
@@ -1939,9 +1939,9 @@
     "haltConnector": "Bağlantının çalışmasını durdur",
     "moreOptions": "Diğer seçenekler",
     "researchGoal": "Araştırma hedefi",
-    "agentSwarm": "Araştırma masası",
+    "agentDesk": "Araştırma masası",
     "attachmentChip": "Ek",
-    "swarmModeChip": "Araştırma masası modu",
+    "deskModeChip": "Araştırma masası modu",
     "goalModeChip": "Araştırma hedefi",
     "continueGoalMessage": "Araştırma hedefine devam et: {{goal}}",
     "loadEarlier": "Önceki mesajları yükle",
@@ -2712,7 +2712,7 @@
     "stopRunnerTitle": "Kalıcı çalıştırıcıyı durdur",
     "expiresAt": "Bitiş: {{time}}"
   },
-  "swarmStatus": {
+  "deskStatus": {
     "partialResults": "Kısmi sonuçlar",
     "report": "Rapor",
     "continueWork": "Tamamlanmamış işe devam et",
@@ -2825,7 +2825,7 @@
     "etaSeconds": "~{{seconds}} sn kaldı",
     "earlier": "Önceki {{count}} adım"
   },
-  "swarm": {
+  "deskRun": {
     "assemblingTeam": "Araştırma masası hazırlanıyor…",
     "preparingLayers": "Önce kimin başlayacağı belirleniyor…",
     "agentProgress": "Araştırma masası ilerlemesi",
@@ -2930,7 +2930,6 @@
     "run_swarm": "Araştırma masası iş akışını başlat",
     "desk_runs": "Araştırma çalışmasını oku",
     "save_skill": "Özel beceriyi kaydet",
-    "scan_shadow_signals": "Gölge sinyalleri tara",
     "screen_market": "Piyasayı tara",
     "search_symbol": "Sembol ara",
     "session_search": "Geçmiş oturumlarda ara",

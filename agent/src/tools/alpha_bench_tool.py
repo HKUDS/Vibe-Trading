@@ -336,31 +336,11 @@ def _bench_one_alpha(
     return_df: pd.DataFrame,
 ) -> dict[str, Any]:
     """Compute IC stats for one alpha. Returns a dict, may raise SkipAlpha / RegistryError."""
-    from src.factors.factor_analysis_core import compute_ic_series  # local import
+    from src.factors.factor_analysis_core import evaluate_alpha
 
-    factor_df = registry.compute(alpha_id, panel)
-    ic_series = compute_ic_series(factor_df, return_df)
-    if len(ic_series) < 2:
-        raise RuntimeError(
-            f"{alpha_id}: insufficient IC observations (need at least 2)"
-        )
-    ic_mean = float(ic_series.mean())
-    ic_std = float(ic_series.std())
-    ir = ic_mean / ic_std if ic_std > 0 else 0.0
-    ic_pos = float((ic_series > 0).mean())
-    alpha = registry.get(alpha_id)
-    meta = alpha.meta or {}
-    return {
-        "id": alpha_id,
-        "zoo": alpha.zoo,
-        "theme": meta.get("theme", []),
-        "formula_latex": meta.get("formula_latex", ""),
-        "ic_mean": round(ic_mean, 6),
-        "ic_std": round(ic_std, 6),
-        "ir": round(ir, 4),
-        "ic_positive_ratio": round(ic_pos, 4),
-        "ic_count": int(len(ic_series)),
-    }
+    row = evaluate_alpha(registry, alpha_id, panel, return_df)
+    row["zoo"] = registry.get(alpha_id).zoo
+    return row
 
 
 def _select_alpha_ids(

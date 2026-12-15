@@ -277,7 +277,7 @@ def cmd_desk(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
         Desk handler's exit status, or one if dispatch raises an exception.
     """
     try:
-        from cli.commands.swarm import dispatch
+        from cli.commands.desk_slash import dispatch
 
         return dispatch(" ".join(args))
     except Exception as exc:  # noqa: BLE001

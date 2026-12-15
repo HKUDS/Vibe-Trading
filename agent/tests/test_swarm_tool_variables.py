@@ -13,12 +13,12 @@ import re
 import pytest
 
 from src.desk.entry import DeskVariableError, prepare_desk_playbook
-from src.tools import swarm_variables
-import src.tools.swarm_tool as swarm_tool
+from src.tools import desk_variables
+import src.tools.desk_tool as desk_tool
 
 
 def test_commodity_prompt_fills_commodity_and_horizon() -> None:
-    variables = swarm_tool._build_variables(
+    variables = desk_tool._build_variables(
         "commodity_research_team",
         "Analyze copper supply and demand for the next 6 months",
     )
@@ -27,7 +27,7 @@ def test_commodity_prompt_fills_commodity_and_horizon() -> None:
 
 
 def test_commodity_chinese_prompt_fills_commodity_and_horizon() -> None:
-    variables = swarm_tool._build_variables(
+    variables = desk_tool._build_variables(
         "commodity_research_team",
         "分析铜的供需格局，未来 6 个月",
     )
@@ -38,14 +38,14 @@ def test_commodity_chinese_prompt_fills_commodity_and_horizon() -> None:
 def test_copper_prompt_routes_to_commodity_team_with_its_commodity() -> None:
     prompt = "Analyze copper supply and demand for the next 6 months"
 
-    preset = swarm_tool._match_preset(prompt)
+    preset = desk_tool._match_preset(prompt)
 
     assert preset == "commodity_research_team"
-    assert swarm_tool._build_variables(preset, prompt)["commodity"] == "copper"
+    assert desk_tool._build_variables(preset, prompt)["commodity"] == "copper"
 
 
 def test_crypto_target_keeps_only_the_assets_the_user_named() -> None:
-    variables = swarm_tool._build_variables(
+    variables = desk_tool._build_variables(
         "crypto_research_lab",
         "Analyze ETH and SOL outlook for the next 3 months",
     )
@@ -55,7 +55,7 @@ def test_crypto_target_keeps_only_the_assets_the_user_named() -> None:
 
 
 def test_crypto_target_maps_chinese_names_to_symbols() -> None:
-    variables = swarm_tool._build_variables("crypto_research_lab", "比特币中长期走势")
+    variables = desk_tool._build_variables("crypto_research_lab", "比特币中长期走势")
 
     assert variables["target"] == "BTC"
     assert variables["timeframe"] == "long-term 3-12 months"
@@ -74,7 +74,7 @@ def test_desk_goals_fill_required_variables(preset, prompt, expected):
         prompt: Goal with the required inputs stated explicitly.
         expected: Variables the built run should receive.
     """
-    variables = swarm_tool._build_variables(preset, prompt)
+    variables = desk_tool._build_variables(preset, prompt)
     prepare_desk_playbook(preset, variables)
     assert variables == expected
 
@@ -95,7 +95,7 @@ def test_ambiguous_desk_goals_still_name_required_overrides(preset, prompt, miss
         prompt: Goal that leaves at least one required input unclear.
         missing: Pattern matching the variables named in the error.
     """
-    variables = swarm_tool._build_variables(preset, prompt)
+    variables = desk_tool._build_variables(preset, prompt)
     with pytest.raises(DeskVariableError) as error:
         prepare_desk_playbook(preset, variables)
     assert error.value.code == "desk_missing_user_vars"
@@ -103,7 +103,7 @@ def test_ambiguous_desk_goals_still_name_required_overrides(preset, prompt, miss
 
 
 def test_derivatives_view_follows_the_prompt() -> None:
-    variables = swarm_tool._build_variables(
+    variables = desk_tool._build_variables(
         "derivatives_strategy_desk",
         "Design a bearish options strategy on TSLA",
     )
@@ -112,13 +112,13 @@ def test_derivatives_view_follows_the_prompt() -> None:
 
 
 def test_factor_type_follows_the_prompt() -> None:
-    variables = swarm_tool._build_variables("factor_research_committee", "研究 A 股的动量因子")
+    variables = desk_tool._build_variables("factor_research_committee", "研究 A 股的动量因子")
 
     assert variables["factor_type"] == "momentum"
 
 
 def test_event_type_follows_the_prompt() -> None:
-    variables = swarm_tool._build_variables(
+    variables = desk_tool._build_variables(
         "event_driven_task_force",
         "M&A event-driven opportunities in US equities",
     )
@@ -127,7 +127,7 @@ def test_event_type_follows_the_prompt() -> None:
 
 
 def test_fund_type_follows_the_prompt() -> None:
-    variables = swarm_tool._build_variables(
+    variables = desk_tool._build_variables(
         "fund_selection_panel",
         "Select bond funds for a conservative FOF",
     )
@@ -136,54 +136,54 @@ def test_fund_type_follows_the_prompt() -> None:
 
 
 def test_macro_horizon_follows_the_prompt() -> None:
-    variables = swarm_tool._build_variables("macro_strategy_forum", "Annual macro outlook for China")
+    variables = desk_tool._build_variables("macro_strategy_forum", "Annual macro outlook for China")
 
     assert variables["horizon"] == "annual"
 
 
 def test_vague_prompt_keeps_the_previous_defaults() -> None:
-    assert swarm_tool._build_variables("commodity_research_team", "Analyze the commodity market outlook") == {
+    assert desk_tool._build_variables("commodity_research_team", "Analyze the commodity market outlook") == {
         "commodity": "gold",
         "horizon": "3 months",
     }
 
 
 def test_extract_horizon_normalises_common_phrases() -> None:
-    assert swarm_variables._extract_horizon("medium-term view") == "3 months"
-    assert swarm_variables._extract_horizon("未来半年") == "6 months"
-    assert swarm_variables._extract_horizon("a 1 year horizon") == "1 year"
+    assert desk_variables._extract_horizon("medium-term view") == "3 months"
+    assert desk_variables._extract_horizon("未来半年") == "6 months"
+    assert desk_variables._extract_horizon("a 1 year horizon") == "1 year"
 
 
 def test_explicit_variables_override_extracted_values() -> None:
-    extracted = swarm_tool._build_variables(
+    extracted = desk_tool._build_variables(
         "commodity_research_team",
         "Analyze copper supply and demand for the next 6 months",
     )
 
-    variables, error = swarm_tool._merge_variables(extracted, {"commodity": "silver", "horizon": "1 year"})
+    variables, error = desk_tool._merge_variables(extracted, {"commodity": "silver", "horizon": "1 year"})
 
     assert error is None
     assert variables == {"commodity": "silver", "horizon": "1 year"}
 
 
 def test_explicit_variables_keep_unmentioned_extracted_values() -> None:
-    extracted = swarm_tool._build_variables("commodity_research_team", "Analyze copper for the next 6 months")
+    extracted = desk_tool._build_variables("commodity_research_team", "Analyze copper for the next 6 months")
 
-    variables, error = swarm_tool._merge_variables(extracted, {"horizon": "1 month"})
+    variables, error = desk_tool._merge_variables(extracted, {"horizon": "1 month"})
 
     assert error is None
     assert variables == {"commodity": "copper", "horizon": "1 month"}
 
 
 def test_explicit_variables_reject_non_mapping() -> None:
-    variables, error = swarm_tool._merge_variables({"commodity": "gold"}, ["not", "a", "mapping"])
+    variables, error = desk_tool._merge_variables({"commodity": "gold"}, ["not", "a", "mapping"])
 
     assert error is not None
     assert variables == {"commodity": "gold"}
 
 
 def test_tool_schema_exposes_optional_variables() -> None:
-    parameters = swarm_tool.RunDeskTool.parameters
+    parameters = desk_tool.RunDeskTool.parameters
 
     assert "variables" in parameters["properties"]
     assert "variables" not in parameters["required"]

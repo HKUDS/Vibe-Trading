@@ -326,7 +326,7 @@ def cancel_desk_run_in_store(store: SwarmStore, run_id: str) -> bool:
     return store.request_cancel(run_id)
 
 
-def cancel_swarm_run(
+def cancel_desk_run(
     store: SwarmStore, run_id: str, *, raise_lock_errors: bool = False,
 ) -> bool:
     """Cancel a run through its owner or the shared cross-process marker.

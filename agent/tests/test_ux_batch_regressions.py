@@ -8,7 +8,6 @@ import json
 from src.memory.store import MemoryStore
 from src.quantlib.crossvalidation import detect_boundary_leakage, group_purged_kfold_splits
 from src.quantlib.indicators import compute_rsi as reference_rsi
-from src.shadow_account.scanner import _compute_rsi as scanned_rsi
 from src.tools.remember_tool import RememberTool
 
 
@@ -78,16 +77,14 @@ def test_remember_tool_forgets_by_filename_stem(tmp_path):
     assert memory.notes() == []
 
 
-def test_shadow_rsi_keeps_positional_warmup_with_duplicate_index_labels():
+def test_rsi_keeps_positional_warmup_with_duplicate_index_labels():
     closes = pd.Series([100, 101, 99, 102, 98, 104, 103], index=["bar"] * 7, dtype=float)
     expected = reference_rsi(closes.reset_index(drop=True), period=3)
-    for calculate in (reference_rsi, scanned_rsi):
-        actual = calculate(closes, period=3)
-        np.testing.assert_allclose(actual.to_numpy(), expected.to_numpy(), equal_nan=True)
-        assert actual.iloc[:3].isna().all()
+    actual = reference_rsi(closes, period=3)
+    np.testing.assert_allclose(actual.to_numpy(), expected.to_numpy(), equal_nan=True)
+    assert actual.iloc[:3].isna().all()
 
 
-def test_shadow_scanner_uses_quantlib_seeded_rsi_and_gap_policy():
+def test_quantlib_seeded_rsi_gap_policy():
     closes = pd.Series([100, 101, 99, 102, 98, 104, np.nan, 103, 102, 105], dtype=float)
-    pd.testing.assert_series_equal(reference_rsi(closes, period=3), scanned_rsi(closes, period=3))
     assert reference_rsi(closes, period=3).iloc[6:8].isna().all()

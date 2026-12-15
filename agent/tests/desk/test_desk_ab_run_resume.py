@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from evals.desk_ab import recompute, run_arms
-from evals.desk_ab.legacy import _recover_d1
+from evals.desk_ab.archive.d1 import _recover_d1
 from evals.desk_ab.snapshot import _digest, _write
 
 
@@ -122,7 +122,7 @@ def test_concurrent_wave_keeps_one_cell_per_case_and_completed_cells_on_resume(t
 
 
 def test_resume_manifest_preserves_provider_and_protected_source_binding():
-    changed = "evals/desk_ab/legacy.py"
+    changed = "evals/desk_ab/archive/d1.py"
     protected = "src/providers/settings.py"
     old = {changed: "legacy", protected: "provider"}
     new = {changed: "repair", protected: "provider"}

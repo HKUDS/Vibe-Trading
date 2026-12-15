@@ -36,12 +36,13 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 # Web chat creates the session with the raw prompt (``prompt.trim().slice(0, 50)``
 # in frontend/src/pages/Agent.tsx) but POSTs a wrapped first message. These
-# mirror frontend/src/lib/chatPrompt.ts (SWARM_PROMPT_PREFIX),
+# mirror frontend/src/lib/chatPrompt.ts (deskPromptPrefix),
 # frontend/src/lib/attachments.ts (the ``[Uploaded files: ...]`` envelope) and
 # Agent.tsx (GOAL_KICKOFF_PREFIX), and are stripped the way ``toDisplayPrompt``
 # strips them, so the auto-title route can tell a wrapped first prompt from a
 # genuine manual rename.
-_SWARM_PROMPT_PREFIX = (
+_DESK_PROMPT_PREFIX = "[Desk mode] Use run_desk to assemble the most suitable specialist team for this task.\n\n"
+_LEGACY_SWARM_PROMPT_PREFIX = (
     "[Swarm Team Mode] Use the swarm tool to assemble the best specialist team "
     "for this task. Auto-select the most appropriate preset.\n\n"
 )
@@ -81,8 +82,10 @@ def _strip_prompt_wrappers(content: str) -> str:
         legacy = _LEGACY_ATTACHMENT.match(content)
         if legacy:
             content = content[legacy.end():]
-    if content.startswith(_SWARM_PROMPT_PREFIX):
-        content = content[len(_SWARM_PROMPT_PREFIX):]
+    for prefix in (_DESK_PROMPT_PREFIX, _LEGACY_SWARM_PROMPT_PREFIX):
+        if content.startswith(prefix):
+            content = content[len(prefix):]
+            break
     if content.startswith(_GOAL_KICKOFF_PREFIX):
         content = content[len(_GOAL_KICKOFF_PREFIX):]
     return content

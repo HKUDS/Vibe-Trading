@@ -12,16 +12,16 @@ import { abbreviateNum } from "@/lib/formatters";
 import {
   localizeStatus,
   type ManifestTranslation,
-} from "@/lib/swarmI18n";
+} from "@/lib/deskRunI18n";
 import { localizeToolName } from "@/lib/tools";
 import type {
-  SwarmAgentDisplayStatus,
-  SwarmAgentStatus,
-  SwarmRunStatus,
+  DeskAgentDisplayStatus,
+  DeskAgentStatus,
+  DeskRunStatus,
 } from "@/types/agent";
 
 interface Props {
-  agents: SwarmRunStatus["agents"];
+  agents: DeskRunStatus["agents"];
   emptyStatus?: string;
   isActive?: boolean;
   identityColumn?: string;
@@ -39,16 +39,16 @@ function formatElapsed(
 ): string {
   if (seconds == null || !Number.isFinite(seconds) || seconds <= 0) return "-";
   if (seconds < 60) {
-    return t("swarm.elapsed.seconds", {
+    return t("deskRun.elapsed.seconds", {
       value: seconds.toFixed(seconds < 10 ? 1 : 0),
     });
   }
   const mins = Math.floor(seconds / 60);
   const secs = Math.round(seconds % 60);
-  return t("swarm.elapsed.minutesSeconds", { minutes: mins, seconds: secs });
+  return t("deskRun.elapsed.minutesSeconds", { minutes: mins, seconds: secs });
 }
 
-function statusTone(status: SwarmAgentDisplayStatus): string {
+function statusTone(status: DeskAgentDisplayStatus): string {
   switch (status) {
     case "done":
       return "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400";
@@ -72,7 +72,7 @@ function StatusIcon({
   status,
 }: {
   animate: boolean;
-  status: SwarmAgentDisplayStatus;
+  status: DeskAgentDisplayStatus;
 }) {
   switch (status) {
     case "done":
@@ -100,7 +100,7 @@ function StatusPill({
   animate,
   t,
 }: {
-  agentStatus: SwarmAgentDisplayStatus;
+  agentStatus: DeskAgentDisplayStatus;
   animate: boolean;
   t: ManifestTranslation;
 }) {
@@ -120,11 +120,11 @@ function StatusPill({
   );
 }
 
-function agentKey(agent: SwarmAgentStatus): string {
+function agentKey(agent: DeskAgentStatus): string {
   return agent.taskId || agent.agentId;
 }
 
-function AgentIdentity({ agent, label }: { agent: SwarmAgentStatus; label?: string }) {
+function AgentIdentity({ agent, label }: { agent: DeskAgentStatus; label?: string }) {
   const primary = label || agent.agentId;
   const secondary = label ? (label === agent.agentId ? undefined : agent.agentId) : agent.role;
   return <>
@@ -133,7 +133,7 @@ function AgentIdentity({ agent, label }: { agent: SwarmAgentStatus; label?: stri
   </>;
 }
 
-function agentTokenText(agent: SwarmAgentStatus): string | null {
+function agentTokenText(agent: DeskAgentStatus): string | null {
   if (!agent.input_tokens && !agent.output_tokens) return null;
   const input = agent.input_tokens != null && Number.isFinite(agent.input_tokens) && agent.input_tokens >= 0
     ? abbreviateNum(agent.input_tokens)
@@ -150,7 +150,7 @@ function AgentTokens({
   t,
   className,
 }: {
-  agent: SwarmAgentStatus;
+  agent: DeskAgentStatus;
   t: ManifestTranslation;
   className: string;
 }) {
@@ -169,7 +169,7 @@ function WideAgentRow({
   label,
   t,
 }: {
-  agent: SwarmAgentStatus;
+  agent: DeskAgentStatus;
   isActive: boolean;
   label?: string;
   t: ManifestTranslation;
@@ -210,7 +210,7 @@ function WideAgentRow({
         {agent.iterations != null && (
           <div
             className="inline-flex items-center justify-end gap-1 text-[10px]"
-            title={t("swarmStatus.iters")}
+            title={t("deskStatus.iters")}
           >
             <RotateCcw className="h-2.5 w-2.5" aria-hidden="true" />
             {agent.iterations}
@@ -242,7 +242,7 @@ function NarrowAgentCard({
   label,
   t,
 }: {
-  agent: SwarmAgentStatus;
+  agent: DeskAgentStatus;
   isActive: boolean;
   label?: string;
   t: ManifestTranslation;
@@ -266,7 +266,7 @@ function NarrowAgentCard({
       </div>
       <div className="mt-2 flex min-w-0 items-center justify-between gap-3 font-mono text-[10px] text-muted-foreground">
         <span className="min-w-0 truncate" title={agent.tool || ""}>
-          <span className="sr-only">{t("swarmStatus.tool")}</span>
+          <span className="sr-only">{t("deskStatus.tool")}</span>
           {agent.tool ? localizeToolName(agent.tool, agent.tool) : "-"}
         </span>
         <AgentTokens
@@ -275,7 +275,7 @@ function NarrowAgentCard({
           t={t}
         />
         <span className="shrink-0">
-          <span className="sr-only">{t("swarmStatus.time")}</span>
+          <span className="sr-only">{t("deskStatus.time")}</span>
           {formatElapsed(agent.elapsed_s, t)}
         </span>
       </div>
@@ -283,7 +283,7 @@ function NarrowAgentCard({
   );
 }
 
-export const SwarmDashboard = memo(function SwarmDashboard({
+export const DeskDashboard = memo(function DeskDashboard({
   agents,
   emptyStatus,
   isActive = true,
@@ -298,12 +298,12 @@ export const SwarmDashboard = memo(function SwarmDashboard({
       {agents.length === 0 ? (
         <div className="py-3 text-xs text-muted-foreground">
           {isActive ? (
-            t("swarmStatus.teamStarting")
+            t("deskStatus.teamStarting")
           ) : (
             <>
               {emptyStatus || localizeStatus("unknown", t)}
               {" — "}
-              {t("swarmStatus.detailsUnavailable")}
+              {t("deskStatus.detailsUnavailable")}
             </>
           )}
         </div>
@@ -322,19 +322,19 @@ export const SwarmDashboard = memo(function SwarmDashboard({
               role="row"
             >
               <span className="truncate" role="columnheader">
-                {identityColumn ?? t("swarmStatus.agent")}
+                {identityColumn ?? t("deskStatus.agent")}
               </span>
               <span className="truncate" role="columnheader">
-                {t("swarmStatus.status")}
+                {t("deskStatus.status")}
               </span>
               <span className="truncate" role="columnheader">
-                {t("swarmStatus.tool")}
+                {t("deskStatus.tool")}
               </span>
               <span className="truncate text-end" role="columnheader">
-                {t("swarmStatus.time")}
+                {t("deskStatus.time")}
               </span>
               <span className="truncate" role="columnheader">
-                {t("swarmStatus.output")}
+                {t("deskStatus.output")}
               </span>
             </div>
             <div className="divide-y" role="rowgroup">

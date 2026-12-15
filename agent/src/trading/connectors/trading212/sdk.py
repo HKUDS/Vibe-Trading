@@ -23,10 +23,10 @@ from urllib.parse import urljoin
 import requests
 
 from src.config.paths import get_runtime_root
+from src.trading.connectors._shared import READ_ONLY_GUARD as PAPER_GUARD, read_only_refusal
 
 CONFIG_FILENAME = "trading212.json"
 DEFAULT_BASE_URL = "https://live.trading212.com"
-PAPER_GUARD = "read_only_no_runtime_discriminator"
 
 PROFILE_ENVIRONMENTS = {
     "paper": "paper",
@@ -362,8 +362,8 @@ def place_order(
     cfg = config or load_config()
     # ---- HARD GUARD: no verified live safety boundary (must run first) ----
     if cfg.environment != "paper":
-        return _order_refused(cfg, _LIVE_ORDER_ERROR, symbol=symbol, side=side)
-    return _order_refused(
+        return read_only_refusal(cfg, _LIVE_ORDER_ERROR, symbol=symbol, side=side)
+    return read_only_refusal(
         cfg,
         _ORDER_DISABLED_ERROR,
         symbol=symbol,
@@ -386,8 +386,8 @@ def cancel_order(
     cfg = config or load_config()
     # ---- HARD GUARD: no verified live safety boundary (must run first) ----
     if cfg.environment != "paper":
-        return _order_refused(cfg, _LIVE_ORDER_ERROR, order_id=order_id, symbol=symbol)
-    return _order_refused(cfg, _ORDER_DISABLED_ERROR, order_id=order_id, symbol=symbol)
+        return read_only_refusal(cfg, _LIVE_ORDER_ERROR, order_id=order_id, symbol=symbol)
+    return read_only_refusal(cfg, _ORDER_DISABLED_ERROR, order_id=order_id, symbol=symbol)
 
 
 def _get(config: Trading212Config, path: str, *, params: Mapping[str, Any] | None = None) -> Any:
@@ -476,17 +476,6 @@ def _unsupported_market_data(config: Trading212Config, capability: str, *, symbo
         "symbol": str(symbol or "").strip().upper(),
         "error": f"Trading 212 public API does not expose {capability} market data.",
     }
-
-
-def _order_refused(config: Trading212Config, message: str, **extra: Any) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "status": "error",
-        "error": message,
-        "profile": config.profile,
-        "paper_guard": PAPER_GUARD,
-    }
-    payload.update({key: value for key, value in extra.items() if value is not None})
-    return payload
 
 
 def _as_iter(value: Any) -> list[Any]:

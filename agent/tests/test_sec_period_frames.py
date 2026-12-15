@@ -97,14 +97,6 @@ class TestSpanPrimitives:
         ytd, quarter = _TENQ_COLLISION
         assert sec_frames.frame_key(ytd) != sec_frames.frame_key(quarter)
 
-    def test_matches_cadence_rejects_year_to_date_at_both_cadences(self):
-        ytd, quarter = _TENQ_COLLISION
-        assert sec_frames.matches_cadence(ytd, "quarter") is False
-        assert sec_frames.matches_cadence(ytd, "annual") is False
-        assert sec_frames.matches_cadence(quarter, "quarter") is True
-        assert sec_frames.matches_cadence(quarter, "annual") is False
-
-
 class TestQuarterCadence:
     """A quarterly series carries true quarters and nothing else."""
 

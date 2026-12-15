@@ -8,7 +8,7 @@ from pathlib import Path
 import mcp_server
 from src.run_store.models import RunStatus, TaskStatus, SwarmAgentSpec, SwarmRun, SwarmTask
 from src.run_store.store import SwarmStore
-from src.tools.swarm_tool import RunDeskTool
+from src.tools.desk_tool import RunDeskTool
 
 
 def _run(tmp_path: Path) -> SwarmRun:

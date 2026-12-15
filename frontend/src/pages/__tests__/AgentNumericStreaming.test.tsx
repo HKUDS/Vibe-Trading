@@ -110,7 +110,7 @@ describe("Agent live stream", () => {
     expect(await screen.findByText("Launch name")).toBeVisible();
     expect(apiMock.getDeskRun).toHaveBeenCalledExactlyOnceWith("desk-run");
     expect(apiMock.desk.definition).not.toHaveBeenCalled();
-    expect(useAgentStore.getState().swarmRuns["desk-run"]).toMatchObject({
+    expect(useAgentStore.getState().deskRuns["desk-run"]).toMatchObject({
       definition_id: definitionId, revision: 2, display_name: "Launch name", status: "pending",
     });
   });

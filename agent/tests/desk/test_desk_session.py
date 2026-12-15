@@ -21,7 +21,7 @@ from src.run_store.models import SwarmEvent, SwarmRun
 from src.run_store.store import SwarmStore, swarm_runs_root
 from src.tools.desk_runs_tool import DeskRunsTool, desk_run_payload, desk_runs
 from src.tools.spawn_agent_tool import child_exclusion
-from src.tools.swarm_tool import RunDeskTool
+from src.tools.desk_tool import RunDeskTool
 
 _USAGE = {"input_tokens": 13, "output_tokens": 7, "total_tokens": 20}
 _NOTICE = "后台运行已完成"

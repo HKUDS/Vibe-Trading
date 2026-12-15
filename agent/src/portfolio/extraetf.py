@@ -97,10 +97,9 @@ from __future__ import annotations
 
 import csv
 import io
-import os
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal
@@ -246,36 +245,6 @@ class ExtraEtfExport:
         if self.kind != "transactions":
             raise ExtraEtfFormatError("this is a holdings export and holds positions, not movements")
         return self._movements
-
-
-def read_export(path: str | Path) -> ExtraEtfExport:
-    """Read and parse one extraETF export file.
-
-    The file's modification time becomes ``source_mtime`` with
-    ``as_of_source="file_mtime"``, because neither export format carries a
-    snapshot-observation column.
-
-    Args:
-        path: The exported ``.csv`` file.
-
-    Returns:
-        The parsed export.
-
-    Raises:
-        ExtraEtfFormatError: If the file cannot be read, decoded, or parsed.
-    """
-    resolved = Path(path)
-    try:
-        # Stat the same descriptor the bytes came from: a separate ``stat`` call
-        # can observe a later write than the read did, which would let the import
-        # claim a fresher observation time than the content it actually holds.
-        with resolved.open("rb") as handle:
-            data = handle.read()
-            modified = os.fstat(handle.fileno()).st_mtime
-    except OSError as exc:
-        raise ExtraEtfFormatError(f"cannot read export {resolved}: {exc}") from exc
-    source_mtime = datetime.fromtimestamp(modified, tz=timezone.utc).isoformat()
-    return parse_export(data, source_path=resolved, source_mtime=source_mtime, as_of_source="file_mtime")
 
 
 def parse_export(

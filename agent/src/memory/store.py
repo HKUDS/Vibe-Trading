@@ -28,6 +28,8 @@ from typing import Any, Iterable, Optional
 
 import yaml
 
+from src.config.limits import limit_reader
+
 from src.config.paths import get_runtime_root
 from src.memory import KANA_HANGUL
 from src.product.resources.frontmatter import parse_frontmatter
@@ -81,16 +83,7 @@ def settings() -> dict[str, Any]:
     return yaml.safe_load((Path(__file__).with_name("memory.yaml")).read_text(encoding="utf-8"))
 
 
-def limit(name: str) -> int:
-    """Return one integer from the ``limits`` block of ``memory.yaml``.
-
-    Args:
-        name: Key inside ``limits``.
-
-    Returns:
-        The configured value.
-    """
-    return int(settings()["limits"][name])
+limit = limit_reader(settings)
 
 
 def tokenize(text: str) -> set[str]:

@@ -135,7 +135,7 @@ def _parent_bound_classes() -> tuple[type[BaseTool], ...]:
     from src.tools.bash_tool import BashTool
     from src.tools.remember_tool import RememberTool
     from src.tools.skill_writer_tool import DeleteSkillTool, PatchSkillTool, SaveSkillTool, SkillFileTool
-    from src.tools.swarm_tool import DeskTool
+    from src.tools.desk_tool import DeskTool
 
     return (
         SpawnAgentTool,

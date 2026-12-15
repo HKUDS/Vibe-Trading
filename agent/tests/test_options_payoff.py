@@ -9,7 +9,6 @@ from backtest.engines.options_portfolio import bs_price
 from backtest.options_payoff import (
     OptionLeg,
     bull_call_spread,
-    default_spot_grid,
     expiry_payoff,
     iron_condor,
     long_straddle,
@@ -23,7 +22,7 @@ TIME_TO_EXPIRY = 0.5
 
 def _grid(center: float = 100.0) -> np.ndarray:
     """Return a compact display grid for tests."""
-    return default_spot_grid(center, 0.6, points=401)
+    return np.linspace(center * 0.4, center * 1.6, 401)
 
 
 def test_long_call_breakeven_and_payoff() -> None:

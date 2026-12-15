@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 from src.product.usage import LLM_USAGE_ARTIFACT
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_text
-from src.tools.swarm_tool import DeskTool
+from src.tools.desk_tool import DeskTool
 
 if TYPE_CHECKING:
     from src.desk.lead import DeskRunView

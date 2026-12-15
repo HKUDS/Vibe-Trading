@@ -6,7 +6,7 @@ from argparse import Namespace
 
 import yaml
 
-from cli.commands import common, execution, swarm_runtime
+from cli.commands import common, execution, desk_runtime
 
 
 def dispatch(args: Namespace) -> int:
@@ -20,19 +20,19 @@ def dispatch(args: Namespace) -> int:
     """
     command = args.desk_command
     if command == "run":
-        result = swarm_runtime.cmd_swarm_run_live(args.preset, args.variables)
+        result = desk_runtime.cmd_desk_run_live(args.preset, args.variables)
     elif command == "retry":
-        result = swarm_runtime.cmd_swarm_retry_live(args.run_id, resume=args.resume)
+        result = desk_runtime.cmd_desk_retry_live(args.run_id, resume=args.resume)
     elif command == "presets":
-        result = swarm_runtime.cmd_swarm_presets()
+        result = desk_runtime.cmd_desk_presets()
     elif command == "inspect":
-        result = swarm_runtime.cmd_swarm_inspect(args.preset)
+        result = desk_runtime.cmd_desk_inspect(args.preset)
     elif command == "runs":
-        result = swarm_runtime.cmd_swarm_list()
+        result = desk_runtime.cmd_desk_list()
     elif command == "show":
-        result = swarm_runtime.cmd_swarm_show(args.run_id)
+        result = desk_runtime.cmd_desk_show(args.run_id)
     elif command == "cancel":
-        result = swarm_runtime.cmd_swarm_cancel(args.run_id)
+        result = desk_runtime.cmd_desk_cancel(args.run_id)
     else:
         return _definitions(args)
     return execution._coerce_exit_code(result)

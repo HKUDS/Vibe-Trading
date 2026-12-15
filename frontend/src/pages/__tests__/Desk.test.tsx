@@ -5,13 +5,13 @@ import { ApiError } from "@/lib/api";
 import { Desk } from "../Desk";
 import { DeskRun } from "../DeskRun";
 
-const { desk, getDeskRun, swarmSseUrl, retrySwarmRun } = vi.hoisted(() => ({
+const { desk, getDeskRun, deskSseUrl, retryDeskRun } = vi.hoisted(() => ({
   desk: { compose: vi.fn(), catalog: vi.fn(), definition: vi.fn(), runs: vi.fn(), plan: vi.fn(), create: vi.fn(), copy: vi.fn(), launch: vi.fn(), debates: vi.fn() },
   getDeskRun: vi.fn(),
-  swarmSseUrl: vi.fn(),
-  retrySwarmRun: vi.fn(),
+  deskSseUrl: vi.fn(),
+  retryDeskRun: vi.fn(),
 }));
-vi.mock("@/lib/api", async (original) => ({ ...await original<typeof import("@/lib/api")>(), api: { desk, getDeskRun, swarmSseUrl, retrySwarmRun } }));
+vi.mock("@/lib/api", async (original) => ({ ...await original<typeof import("@/lib/api")>(), api: { desk, getDeskRun, deskSseUrl, retryDeskRun } }));
 
 async function loadDeskLocale(language: SupportedLanguageCode) {
   await i18n.changeLanguage(language);
@@ -34,8 +34,8 @@ beforeEach(async () => {
   desk.launch.mockReset().mockResolvedValue({ id: "new-run", status: "pending" });
   desk.debates.mockReset().mockResolvedValue([]);
   getDeskRun.mockReset();
-  retrySwarmRun.mockReset().mockResolvedValue({ id: "resumed-run", status: "pending" });
-  swarmSseUrl.mockReset().mockResolvedValue("/api/desk/runs/new-run/events");
+  retryDeskRun.mockReset().mockResolvedValue({ id: "resumed-run", status: "pending" });
+  deskSseUrl.mockReset().mockResolvedValue("/api/desk/runs/new-run/events");
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -281,7 +281,7 @@ it("refreshes task progress and the terminal report from the existing Swarm SSE 
   </MemoryRouter>);
   await waitFor(() => expect(streams[0]?.url).toBe("/api/desk/runs/new-run/events"));
   expect(screen.getByText("Pending", { selector: "[role=status]" })).toBeVisible();
-  expect(swarmSseUrl).toHaveBeenCalledWith("new-run", 0);
+  expect(deskSseUrl).toHaveBeenCalledWith("new-run", 0);
 
   getDeskRun.mockResolvedValue({
     ...snapshot, status: "running", tasks: [{ id: "collect", agent_id: "collect", status: "in_progress" }],
@@ -295,7 +295,7 @@ it("refreshes task progress and the terminal report from the existing Swarm SSE 
     act(() => streams[0].onerror?.());
     await act(async () => vi.advanceTimersByTimeAsync(1800));
     expect(streams[0].close).toHaveBeenCalled();
-    expect(swarmSseUrl).toHaveBeenLastCalledWith("new-run", 4);
+    expect(deskSseUrl).toHaveBeenLastCalledWith("new-run", 4);
     expect(streams).toHaveLength(2);
   } finally {
     vi.useRealTimers();
@@ -371,7 +371,7 @@ it("rejects replayed SSE ids and coalesces overlapping detail reads", async () =
   try {
     act(() => stream.onerror?.());
     await act(async () => vi.advanceTimersByTimeAsync(1800));
-    expect(swarmSseUrl).toHaveBeenLastCalledWith("new-run", 10);
+    expect(deskSseUrl).toHaveBeenLastCalledWith("new-run", 10);
   } finally {
     vi.useRealTimers();
   }
@@ -482,18 +482,18 @@ it.each([
     <Route path="/desk/runs/resumed-run" element={<Destination />} />
   </Routes></MemoryRouter>);
   fireEvent.click(await screen.findByRole("button", { name: "Resume unfinished work" }));
-  expect(retrySwarmRun).toHaveBeenCalledExactlyOnceWith("new-run", true);
+  expect(retryDeskRun).toHaveBeenCalledExactlyOnceWith("new-run", true);
   expect(await screen.findByText("Resumed run page")).toBeVisible();
 });
 
 it("can restart a failed Desk and keeps retry errors visible", async () => {
   getDeskRun.mockResolvedValue({ ...runFixture, status: "failed" });
-  retrySwarmRun.mockRejectedValue(new ApiError("Cannot resume", 409));
+  retryDeskRun.mockRejectedValue(new ApiError("Cannot resume", 409));
   render(<MemoryRouter initialEntries={["/desk/runs/new-run"]}><Routes>
     <Route path="/desk/runs/:runId" element={<DeskRun />} />
   </Routes></MemoryRouter>);
   fireEvent.click(await screen.findByRole("button", { name: "Run again from scratch" }));
-  expect(retrySwarmRun).toHaveBeenCalledExactlyOnceWith("new-run", false);
+  expect(retryDeskRun).toHaveBeenCalledExactlyOnceWith("new-run", false);
   expect(await screen.findByRole("alert")).toHaveTextContent(i18n.t("desk.errors.conflict"));
   expect(screen.getByRole("button", { name: "Resume unfinished work" })).toBeEnabled();
 });

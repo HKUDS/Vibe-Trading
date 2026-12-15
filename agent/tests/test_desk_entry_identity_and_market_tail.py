@@ -11,14 +11,14 @@ import pandas as pd
 import pytest
 
 import mcp_server
-from cli.commands import swarm
+from cli.commands import desk_slash
 from src.config.limits import TOOL_RESULT_LIMIT
 from src.data_gateway.bar_summary import summarize_bars
 from src.desk.identity import _run_identity
 from src.product.result_artifacts import persist_calculation_result
 from src.tools.market_data_tool import MarketDataTool
 from src.tools.path_utils import FileRoots
-from src.tools.swarm_tool import RunDeskTool
+from src.tools.desk_tool import RunDeskTool
 
 
 @pytest.fixture
@@ -51,7 +51,7 @@ def test_model_prompt_and_variables_can_never_seed_identity(launches, tmp_path, 
 
 
 def test_cli_user_prompt_builds_identity(launches, tmp_path, capsys):
-    assert swarm.dispatch("run Write an equity research report on AAPL.US") == 0
+    assert desk_slash.dispatch("run Write an equity research report on AAPL.US") == 0
     assert "/desk/runs/offline-run" in capsys.readouterr().out
     (playbook, _), = launches
     state = _run_identity(tmp_path, playbook.identity_request)

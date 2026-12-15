@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import re
-import time
 import uuid
 from typing import Any
 
@@ -187,36 +186,6 @@ def copy_close(
     }
 
 
-def copy_poll_until_complete(
-    config: EtoroConfig | None = None,
-    *,
-    reference_id: str,
-    timeout_s: float = 30.0,
-    interval_s: float = 1.0,
-) -> dict[str, Any]:
-    from src.trading.connectors.etoro.client import load_config
-
-    cfg = config or load_config()
-    blocked = _reject_copy_on_paper(cfg)
-    if blocked is not None:
-        return blocked
-    deadline = time.monotonic() + max(1.0, float(timeout_s))
-    last: dict[str, Any] = {}
-    while time.monotonic() < deadline:
-        last = copy_poll(cfg, reference_id=reference_id)
-        if last.get("status") != "ok":
-            return last
-        result = last.get("result")
-        if isinstance(result, dict) and _is_copy_complete(result):
-            last["completed"] = True
-            return last
-        time.sleep(max(0.2, float(interval_s)))
-    last["completed"] = False
-    last["status"] = "error"
-    last["error"] = "copy operation polling timed out"
-    return last
-
-
 def _extract_token(payload: Any) -> str | None:
     if not isinstance(payload, dict):
         return None
@@ -231,14 +200,3 @@ def _extract_token(payload: Any) -> str | None:
             if value is not None:
                 return str(value)
     return None
-
-
-def _is_copy_complete(payload: dict[str, Any]) -> bool:
-    for key in ("isCompleted", "isSuccess", "completed"):
-        value = payload.get(key)
-        if isinstance(value, bool):
-            return value
-    status = payload.get("status")
-    if isinstance(status, str):
-        return status.lower() in ("completed", "success", "done")
-    return False

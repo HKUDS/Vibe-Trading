@@ -11,9 +11,9 @@ import tarfile
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 
-from .accounting import _request_counts
-from .run_arms import ArmResult, UnsettledUsage
-from .snapshot import _json, _read, _write
+from ..accounting import _request_counts
+from ..run_arms import ArmResult, UnsettledUsage
+from ..snapshot import _json, _read, _write
 
 REVISION = "46d1e0808"
 # The worker imports both src and evals from the archived worktree. Its meter
@@ -208,7 +208,7 @@ def plan_d1(worktree, cases, maximum):
         return read_plan(verify_d1_worktree(worktree))
     packed = subprocess.run(
         ["git", "--no-lazy-fetch", "archive", REVISION, "agent/src", "agent/evals"],
-        cwd=Path(__file__).resolve().parents[3], capture_output=True, check=False,
+        cwd=Path(__file__).resolve().parents[4], capture_output=True, check=False,
     )
     if packed.returncode:
         raise ValueError(f"D1 dry-run requires the local archive {REVISION}")
@@ -248,7 +248,7 @@ def disclose_d1(live, snapshots) -> dict:
     """
     worktree = verify_d1_worktree(live.d1_worktree)
     process = subprocess.run(
-        [sys.executable, "-IB", "-c", _DISCLOSE, str(Path(__file__).with_name("binding.py")), str(live.root)],
+        [sys.executable, "-IB", "-c", _DISCLOSE, str(Path(__file__).parent.parent / "binding.py"), str(live.root)],
         cwd=worktree, input=_json({"provider": _private_provider(live.config), "binding": _request(live),
                                  "snapshots": snapshots}),
         text=True, capture_output=True, check=False,
@@ -315,7 +315,7 @@ def run_d1(live, snapshot: dict, prompt: str, meter) -> ArmResult:
         fcntl.flock(lock, fcntl.LOCK_EX)
         reservation = meter.reserve(maximum, run_id=root.name)
         process = subprocess.run(
-            [sys.executable, "-IB", "-c", _WORKER, str(Path(__file__).with_name("binding.py")), str(root)],
+            [sys.executable, "-IB", "-c", _WORKER, str(Path(__file__).parent.parent / "binding.py"), str(root)],
             cwd=worktree, stdout=log, stderr=log, check=False, text=True,
             pass_fds=(lock.fileno(),),
             input=_json({"provider": _private_provider(live.config), "launched_at": monotonic()}),
@@ -374,7 +374,7 @@ def _pending_report_usage(root, usage, events, identity):
 
 
 def _reconcile_d1(live, root, reservation, meter, *, maximum, settled):
-    from .live import _charge
+    from ..live import _charge
 
     if not all((root / name).is_file() for name in ("usage.json", "request-events.json")):
         raise ValueError(f"D1 exited without accounting at {root.name}")

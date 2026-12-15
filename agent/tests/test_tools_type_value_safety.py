@@ -14,18 +14,13 @@ each one reaches the branch it claims to cover.
 
 from __future__ import annotations
 
-from src.tools.path_utils import FileRoots
-from src.config.accessor import get_env_config
-
-
 import json
 import sys
-from types import ModuleType, SimpleNamespace
+from types import ModuleType
 from typing import Any
 
 import pytest
 
-from src.tools import shadow_account_tool as sat
 from src.tools.alpha_zoo_tool import run_alpha_zoo
 from src.tools.block_trades_tool import _clamp_days as block_trades_clamp_days
 from src.tools.fred_macro_tool import _clamp_limit as fred_clamp_limit
@@ -319,40 +314,3 @@ def test_web_search_absent_max_results_defaults_to_five(monkeypatch: pytest.Monk
     assert payload["status"] == "ok"
     assert recorder["calls"] == 1
     assert recorder["max_results"] == 5
-
-
-# ── shadow account ───────────────────────────────────────────────────────────
-
-
-def test_scan_shadow_signals_rejects_malformed_per_market(monkeypatch: pytest.MonkeyPatch) -> None:
-    """per_market is validated before the profile load, so the branch is reached."""
-
-    def fail_load(*args: Any, **kwargs: Any) -> Any:
-        raise AssertionError("no profile should be loaded for a malformed per_market")
-
-    monkeypatch.setattr(sat, "load_profile", fail_load)
-
-    payload = json.loads(
-        sat.ScanShadowSignalsTool(roots=FileRoots.from_config(get_env_config().api)).execute(shadow_id="shadow-1", per_market=float("inf"))
-    )
-
-    assert payload["status"] == "error"
-    assert "per_market must be an integer" in payload["error"]
-
-
-def test_scan_shadow_signals_absent_per_market_defaults_to_three(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An absent per_market defaults to 3 and reaches the scanner."""
-    seen: dict[str, Any] = {}
-
-    monkeypatch.setattr(sat, "load_profile", lambda shadow_id: SimpleNamespace(shadow_id=shadow_id))
-
-    def fake_scan(profile: Any, target_date: Any = None, per_market: int = 3) -> list[Any]:
-        seen.update({"shadow_id": profile.shadow_id, "target_date": target_date, "per_market": per_market})
-        return []
-
-    monkeypatch.setattr(sat, "scan_today_signals", fake_scan)
-
-    payload = json.loads(sat.ScanShadowSignalsTool(roots=FileRoots.from_config(get_env_config().api)).execute(shadow_id="shadow-1"))
-
-    assert payload["status"] == "ok"
-    assert seen == {"shadow_id": "shadow-1", "target_date": None, "per_market": 3}

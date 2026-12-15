@@ -192,7 +192,7 @@ def build_registry(
     )
     from src.tools.remember_tool import RememberTool
     from src.tools.spawn_agent_tool import SpawnAgentTool
-    from src.tools.swarm_tool import DeskTool
+    from src.tools.desk_tool import DeskTool
 
     from src.product.resources.hooks import load_hooks
 

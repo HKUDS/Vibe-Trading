@@ -3,8 +3,8 @@ import { MemoryRouter } from "react-router";
 import i18n from "@/i18n";
 import { api } from "@/lib/api";
 import type { DeskDefinition } from "@/components/desk/types";
-import type { SwarmRunStatus } from "@/types/agent";
-import { SwarmStatusCard } from "../SwarmStatusCard";
+import type { DeskRunStatus } from "@/types/agent";
+import { DeskStatusCard } from "../DeskStatusCard";
 
 const definition: DeskDefinition = {
   definition_id: "user/credit-research",
@@ -14,7 +14,7 @@ const definition: DeskDefinition = {
   nodes: [],
   edges: [],
 };
-const status: SwarmRunStatus = {
+const status: DeskRunStatus = {
   runId: "run-1",
   kind: "desk",
   preset: definition.definition_id,
@@ -31,7 +31,7 @@ beforeEach(async () => {
 
 it("shows the migrated name and secondary ID in the Desk chat card", async () => {
   const getDefinition = vi.spyOn(api.desk, "definition").mockResolvedValue(definition);
-  render(<SwarmStatusCard status={status} />, { wrapper: MemoryRouter });
+  render(<DeskStatusCard status={status} />, { wrapper: MemoryRouter });
 
   const title = await screen.findByText("Credit: 収益 & FX");
   expect(title.parentElement).toHaveClass("font-semibold");
@@ -44,7 +44,7 @@ it("keeps the localized label for a bare built-in preset with no display name", 
   const getDefinition = vi.spyOn(api.desk, "definition")
     .mockResolvedValue({ ...definition, definition_id: "builtin/etf_allocation_desk", display_name: null });
   await act(async () => {
-    render(<SwarmStatusCard status={{ ...status, preset: "etf_allocation_desk" }} />, { wrapper: MemoryRouter });
+    render(<DeskStatusCard status={{ ...status, preset: "etf_allocation_desk" }} />, { wrapper: MemoryRouter });
   });
 
   expect(getDefinition).toHaveBeenCalledExactlyOnceWith("builtin/etf_allocation_desk", expect.any(AbortSignal));
@@ -55,10 +55,10 @@ it("keeps the localized label for a bare built-in preset with no display name", 
 it("cancels the stale Desk name lookup when the chat card switches to a classic run", async () => {
   const pending = Promise.withResolvers<DeskDefinition>();
   const getDefinition = vi.spyOn(api.desk, "definition").mockReturnValue(pending.promise);
-  const { rerender } = render(<SwarmStatusCard status={status} />, { wrapper: MemoryRouter });
+  const { rerender } = render(<DeskStatusCard status={status} />, { wrapper: MemoryRouter });
   const signal = getDefinition.mock.calls[0][1];
 
-  rerender(<SwarmStatusCard status={{ ...status, kind: "classic", preset: "demo_team" }} />);
+  rerender(<DeskStatusCard status={{ ...status, kind: "classic", preset: "demo_team" }} />);
   await act(async () => pending.resolve(definition));
 
   expect(signal?.aborted).toBe(true);
@@ -73,8 +73,8 @@ it("resumes a partial Desk without displaying its old report as the new result",
   const getRun = Promise.withResolvers<Record<string, unknown>>();
   vi.spyOn(api, "getDeskRun").mockReturnValue(getRun.promise);
   vi.spyOn(api.desk, "definition").mockResolvedValue(definition);
-  const retry = vi.spyOn(api, "retrySwarmRun").mockResolvedValue({ id: "next-desk", status: "pending", preset_name: definition.definition_id });
-  const { unmount } = render(<SwarmStatusCard status={{ ...status, revision: 1,
+  const retry = vi.spyOn(api, "retryDeskRun").mockResolvedValue({ id: "next-desk", status: "pending", preset_name: definition.definition_id });
+  const { unmount } = render(<DeskStatusCard status={{ ...status, revision: 1,
     reportIsPartial: true, finalReport: "Old partial findings", total_input_tokens: 12345,
   }} />, { wrapper: MemoryRouter });
   expect(screen.getByText("Old partial findings")).toBeVisible();

@@ -29,7 +29,7 @@ it("clears completed work even if an older request resolves late", async () => {
   const view = render(<BackgroundTasks sid="one" revision={0} />);
   view.rerender(<BackgroundTasks sid="one" revision={1} />);
   await screen.findByText(/lookup/);
-  expect(screen.getByText("swarm.elapsed.minutesSeconds")).toBeTruthy();
+  expect(screen.getByText("deskRun.elapsed.minutesSeconds")).toBeTruthy();
   view.rerender(<BackgroundTasks sid="one" revision={2} />);
   await waitFor(() => expect(screen.queryByText(/lookup/)).toBeNull());
   late({ tasks: [task] });

@@ -85,7 +85,7 @@ const CATEGORIES: Category[] = [
     ],
   },
   {
-    labelKey: "welcome.categories.swarmTeams",
+    labelKey: "welcome.categories.deskTeams",
     icon: <Users className="h-4 w-4" />,
     examples: [
       {

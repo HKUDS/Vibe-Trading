@@ -1,4 +1,4 @@
-"""CLI swarm runtime commands and their helpers."""
+"""CLI Desk runtime commands and their helpers."""
 from __future__ import annotations
 
 
@@ -6,16 +6,16 @@ from __future__ import annotations
 
 from cli.commands import common
 
-def _truncate_swarm_vars_preview(value: str) -> str:
+def _truncate_desk_vars_preview(value: str) -> str:
     """Return a compact preview for a CLI JSON token."""
     if len(value) <= common.SWARM_RUN_VARS_PREVIEW_CHARS:
         return value
     return value[: common.SWARM_RUN_VARS_PREVIEW_CHARS - 3] + "..."
 
 
-def _print_swarm_vars_json_error(vars_json: str, exc: common.json.JSONDecodeError) -> None:
+def _print_desk_vars_json_error(vars_json: str, exc: common.json.JSONDecodeError) -> None:
     """Print actionable JSON diagnostics for ``desk run`` vars."""
-    preview = common.rich_escape(_truncate_swarm_vars_preview(vars_json))
+    preview = common.rich_escape(_truncate_desk_vars_preview(vars_json))
     common.console.print(
         "[red]Invalid JSON for desk run VARS.[/red]\n"
         f"Offending string: {preview}\n"
@@ -25,7 +25,7 @@ def _print_swarm_vars_json_error(vars_json: str, exc: common.json.JSONDecodeErro
     )
 
 
-def cmd_swarm_run_live(preset: str, vars_json: common.Optional[str] = None) -> common.Optional[int]:
+def cmd_desk_run_live(preset: str, vars_json: common.Optional[str] = None) -> common.Optional[int]:
     """Launch a Desk playbook and print its report when the lead finishes.
 
     Args:
@@ -40,7 +40,7 @@ def cmd_swarm_run_live(preset: str, vars_json: common.Optional[str] = None) -> c
     try:
         user_vars = common.json.loads(vars_json) if vars_json else {}
     except common.json.JSONDecodeError as exc:
-        _print_swarm_vars_json_error(vars_json, exc)
+        _print_desk_vars_json_error(vars_json, exc)
         return common.EXIT_USAGE_ERROR
 
     try:
@@ -52,7 +52,7 @@ def cmd_swarm_run_live(preset: str, vars_json: common.Optional[str] = None) -> c
     return _wait_for_desk(run_id)
 
 
-def cmd_swarm_retry_live(run_id: str, resume: bool = False) -> common.Optional[int]:
+def cmd_desk_retry_live(run_id: str, resume: bool = False) -> common.Optional[int]:
     """Retry a stored research run through Desk.
 
     Args:
@@ -90,8 +90,8 @@ def _wait_for_desk(run_id):
     return common.EXIT_RUN_FAILED if view.status == "failed" else None
 
 
-def cmd_swarm_presets() -> None:
-    """List available swarm presets."""
+def cmd_desk_presets() -> None:
+    """List available Desk presets."""
     from src.desk.presets import list_presets
 
     presets = list_presets()
@@ -123,7 +123,7 @@ def cmd_swarm_presets() -> None:
     common.console.print(table)
 
 
-def cmd_swarm_inspect(preset: str) -> int:
+def cmd_desk_inspect(preset: str) -> int:
     """Show the steps from the current Desk playbook.
 
     Args:
@@ -159,8 +159,8 @@ def cmd_swarm_inspect(preset: str) -> int:
     return common.EXIT_SUCCESS
 
 
-def cmd_swarm_list() -> None:
-    """List swarm run history."""
+def cmd_desk_list() -> None:
+    """List Desk run history."""
     from src.run_store.store import SwarmStore
 
     store = SwarmStore(base_dir=common.SWARM_DIR)
@@ -195,11 +195,11 @@ def cmd_swarm_list() -> None:
     common.console.print(table)
 
 
-def cmd_swarm_show(run_id: str) -> None:
-    """Show the persisted swarm snapshot and its task and report previews.
+def cmd_desk_show(run_id: str) -> None:
+    """Show the persisted Desk snapshot and its task and report previews.
 
     Args:
-        run_id: ID of the swarm run to display.
+        run_id: ID of the Desk run to display.
     """
     from src.run_store.store import SwarmStore
     from src.run_store.models import TaskStatus
@@ -251,11 +251,11 @@ def cmd_swarm_show(run_id: str) -> None:
     common.console.print(common.Panel("\n".join(lines), border_style=status_color, title=run_id))
 
 
-def cmd_swarm_cancel(run_id: str) -> int:
+def cmd_desk_cancel(run_id: str) -> int:
     """Request cooperative cancellation from the run owner.
 
     Args:
-        run_id: ID of the pending or running swarm to signal.
+        run_id: ID of the pending or running Desk to signal.
 
     Returns:
         Zero if the request is recorded or already queued, or one if it cannot be requested.

@@ -14,7 +14,6 @@ import numpy as np
 from backtest.engines.options_portfolio import bs_price
 
 _BREAKEVEN_TOLERANCE = 1e-9
-_DEFAULT_GRID_POINTS = 2001
 
 
 @dataclass(frozen=True)
@@ -364,38 +363,6 @@ def expiry_payoff(
         profit_unbounded=profit_unbounded,
         loss_unbounded=loss_unbounded,
     )
-
-
-def default_spot_grid(
-    center: float,
-    half_width_pct: float = 0.5,
-    points: int = _DEFAULT_GRID_POINTS,
-) -> np.ndarray:
-    """Build a symmetric non-negative display grid around an entry spot.
-
-    Args:
-        center: Positive central spot.
-        half_width_pct: Fraction of ``center`` added to and subtracted from the
-            bounds.
-        points: Number of points, at least two.
-
-    Returns:
-        Increasing NumPy spot grid.
-
-    Raises:
-        ValueError: If a parameter is non-finite or outside its valid range.
-    """
-    if not np.isfinite(center) or center <= 0:
-        raise ValueError("center must be positive and finite")
-    if not np.isfinite(half_width_pct) or half_width_pct <= 0:
-        raise ValueError("half_width_pct must be positive and finite")
-    if isinstance(points, bool) or not isinstance(points, (int, np.integer)):
-        raise ValueError("points must be an integer")
-    if points < 2:
-        raise ValueError("points must be at least 2")
-    lower = max(center * (1.0 - half_width_pct), 0.0)
-    upper = center * (1.0 + half_width_pct)
-    return np.linspace(lower, upper, int(points))
 
 
 def scenario_grid(

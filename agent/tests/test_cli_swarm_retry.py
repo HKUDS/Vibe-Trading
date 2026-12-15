@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import cli.commands.swarm_runtime as _cmd_swarm_runtime
+import cli.commands.desk_runtime as _cmd_desk_runtime
 
 from unittest.mock import patch
 
@@ -13,7 +13,7 @@ def test_swarm_retry_dispatches_full_retry_by_default() -> None:
     from cli.commands.common import EXIT_SUCCESS
     from cli.commands.dispatch import main
 
-    with patch('cli.commands.swarm_runtime.cmd_swarm_retry_live', return_value=0) as retry:
+    with patch('cli.commands.desk_runtime.cmd_desk_retry_live', return_value=0) as retry:
         rc = main(["desk", "retry", "run-123"])
 
     assert rc == EXIT_SUCCESS
@@ -24,7 +24,7 @@ def test_swarm_retry_dispatches_resume_opt_in() -> None:
     from cli.commands.common import EXIT_SUCCESS
     from cli.commands.dispatch import main
 
-    with patch('cli.commands.swarm_runtime.cmd_swarm_retry_live', return_value=0) as retry:
+    with patch('cli.commands.desk_runtime.cmd_desk_retry_live', return_value=0) as retry:
         rc = main(["desk", "retry", "run-123", "--resume"])
 
     assert rc == EXIT_SUCCESS
@@ -39,9 +39,9 @@ def test_swarm_resume_requires_retry_id(capsys: pytest.CaptureFixture[str]) -> N
 
 
 def test_swarm_retry_slash_command_accepts_resume_opt_in() -> None:
-    from cli.commands.swarm import dispatch
+    from cli.commands.desk_slash import dispatch
 
-    with patch('cli.commands.swarm_runtime.cmd_swarm_retry_live') as retry:
+    with patch('cli.commands.desk_runtime.cmd_desk_retry_live') as retry:
         dispatch("retry run-123 --resume")
 
     retry.assert_called_once_with("run-123", resume=True)
@@ -50,9 +50,9 @@ def test_swarm_retry_slash_command_accepts_resume_opt_in() -> None:
 @pytest.mark.parametrize("resume", [False, True])
 def test_cli_uses_the_shared_desk_retry_handler(resume):
     with patch("src.desk.checkpoint.retry_run", return_value="new") as retry, (
-        patch.object(_cmd_swarm_runtime, "_wait_for_desk", return_value=0)
+        patch.object(_cmd_desk_runtime, "_wait_for_desk", return_value=0)
     ) as wait:
-        assert _cmd_swarm_runtime.cmd_swarm_retry_live("old", resume=resume) == 0
+        assert _cmd_desk_runtime.cmd_desk_retry_live("old", resume=resume) == 0
     assert retry.call_args.args[1] == "old"
     assert retry.call_args.kwargs == {"resume": resume}
     wait.assert_called_once_with("new")

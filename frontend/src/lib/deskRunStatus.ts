@@ -1,7 +1,7 @@
 import type {
-  SwarmAgentDisplayStatus,
-  SwarmAgentStatus,
-  SwarmRunStatus,
+  DeskAgentDisplayStatus,
+  DeskAgentStatus,
+  DeskRunStatus,
 } from "@/types/agent";
 
 type AnyRecord = Record<string, unknown>;
@@ -20,7 +20,7 @@ function asNumber(value: unknown): number | undefined {
 
 function cardFields(
   payload: AnyRecord,
-): Pick<SwarmRunStatus, "kind" | "preview" | "definition_id" | "revision" | "display_name"> {
+): Pick<DeskRunStatus, "kind" | "preview" | "definition_id" | "revision" | "display_name"> {
   const { kind, preview } = payload;
   const definitionId = asString(payload.definition_id);
   const revision = asNumber(payload.revision);
@@ -34,7 +34,7 @@ function cardFields(
   };
 }
 
-function asTokenSource(value: unknown): SwarmRunStatus["token_source"] {
+function asTokenSource(value: unknown): DeskRunStatus["token_source"] {
   return value === "provider" || value === "estimated" ? value : undefined;
 }
 
@@ -44,9 +44,9 @@ function asTokenSource(value: unknown): SwarmRunStatus["token_source"] {
  * real one, and one "estimated" contribution contaminates the cumulative total.
  */
 function mergeTokenSource(
-  current: SwarmRunStatus["token_source"],
+  current: DeskRunStatus["token_source"],
   incoming: unknown,
-): SwarmRunStatus["token_source"] {
+): DeskRunStatus["token_source"] {
   const label = asTokenSource(incoming);
   if (label === undefined) return current;
   if (current == null || label === "estimated") return label;
@@ -59,8 +59,8 @@ function mergeTokenSource(
  * own values. Returns undefined — never a fabricated 0 — when no agent
  * reported a given direction.
  */
-function recomputeRunTokenTotals(status: SwarmRunStatus): SwarmRunStatus {
-  const sum = (pick: (agent: SwarmAgentStatus) => number | undefined) => {
+function recomputeRunTokenTotals(status: DeskRunStatus): DeskRunStatus {
+  const sum = (pick: (agent: DeskAgentStatus) => number | undefined) => {
     const values = status.agents.map(pick).filter((v): v is number => v != null);
     return values.length > 0 ? values.reduce((acc, v) => acc + v, 0) : undefined;
   };
@@ -100,15 +100,15 @@ function serverRunTimes(record: AnyRecord): {
   };
 }
 
-function normalizeRunStatus(value: unknown): SwarmRunStatus["status"] {
+function normalizeRunStatus(value: unknown): DeskRunStatus["status"] {
   const status = asString(value, "unknown");
   if (["pending", "running", "completed", "failed", "cancelled"].includes(status)) {
-    return status as SwarmRunStatus["status"];
+    return status as DeskRunStatus["status"];
   }
   return "unknown";
 }
 
-function mapTaskStatus(value: unknown): SwarmAgentDisplayStatus {
+function mapTaskStatus(value: unknown): DeskAgentDisplayStatus {
   switch (asString(value)) {
     case "in_progress":
       return "running";
@@ -135,10 +135,10 @@ function eventAgentKey(event: AnyRecord): { agentId: string; taskId?: string } {
 }
 
 function updateAgent(
-  status: SwarmRunStatus,
+  status: DeskRunStatus,
   selector: { agentId?: string; taskId?: string },
-  update: (agent: SwarmAgentStatus) => SwarmAgentStatus,
-): SwarmRunStatus {
+  update: (agent: DeskAgentStatus) => DeskAgentStatus,
+): DeskRunStatus {
   const idx = status.agents.findIndex((agent) => (
     (selector.taskId && agent.taskId === selector.taskId) ||
     (selector.agentId && agent.agentId === selector.agentId)
@@ -159,7 +159,7 @@ function updateAgent(
   return { ...status, agents };
 }
 
-export function buildSwarmStatusFromStarted(data: AnyRecord): SwarmRunStatus | null {
+export function buildDeskStatusFromStarted(data: AnyRecord): DeskRunStatus | null {
   const runId = asString(data.run_id);
   if (!runId) return null;
 
@@ -172,7 +172,7 @@ export function buildSwarmStatusFromStarted(data: AnyRecord): SwarmRunStatus | n
   }
 
   const tasksRaw = Array.isArray(data.tasks) ? data.tasks : [];
-  const agents: SwarmAgentStatus[] = tasksRaw.map((item) => {
+  const agents: DeskAgentStatus[] = tasksRaw.map((item) => {
     const task = asRecord(item);
     const agentId = asString(task.agent_id);
     const meta = agentMeta.get(agentId);
@@ -210,7 +210,7 @@ export function buildSwarmStatusFromStarted(data: AnyRecord): SwarmRunStatus | n
  * asynchronously, so the card is settled locally first — otherwise it keeps
  * showing "running" until the last worker notices the flag.
  */
-export function stopSwarmRun(status: SwarmRunStatus, at = Date.now()): SwarmRunStatus {
+export function stopDeskRun(status: DeskRunStatus, at = Date.now()): DeskRunStatus {
   return {
     ...status,
     status: "cancelled",
@@ -223,7 +223,7 @@ export function stopSwarmRun(status: SwarmRunStatus, at = Date.now()): SwarmRunS
   };
 }
 
-export function applySwarmEvent(current: SwarmRunStatus, rawEvent: unknown): SwarmRunStatus {
+export function applyDeskEvent(current: DeskRunStatus, rawEvent: unknown): DeskRunStatus {
   // A stopped run is terminal. Events already in flight when the user pressed
   // stop (a worker finishing its iteration, the runtime's own run_completed)
   // arrive afterwards and would repaint the card as running or completed, so
@@ -402,7 +402,7 @@ export function applySwarmEvent(current: SwarmRunStatus, rawEvent: unknown): Swa
   return current;
 }
 
-export function buildSwarmStatusFromToolResultPreview(preview: string): SwarmRunStatus | null {
+export function buildDeskStatusFromToolResultPreview(preview: string): DeskRunStatus | null {
   if (!preview.includes("run_id") && !preview.includes("preset")) return null;
 
   try {
@@ -460,7 +460,7 @@ export function buildSwarmStatusFromToolResultPreview(preview: string): SwarmRun
 }
 
 // Stops the detail payload regressing a status the stream already advanced past.
-const STATUS_RANK: Record<SwarmAgentDisplayStatus, number> = {
+const STATUS_RANK: Record<DeskAgentDisplayStatus, number> = {
   waiting: 0,
   running: 1,
   retry: 2,
@@ -471,9 +471,9 @@ const STATUS_RANK: Record<SwarmAgentDisplayStatus, number> = {
 };
 
 function advancedStatus(
-  live: SwarmAgentDisplayStatus,
-  authoritative: SwarmAgentDisplayStatus,
-): SwarmAgentDisplayStatus {
+  live: DeskAgentDisplayStatus,
+  authoritative: DeskAgentDisplayStatus,
+): DeskAgentDisplayStatus {
   return STATUS_RANK[authoritative] >= STATUS_RANK[live] ? authoritative : live;
 }
 
@@ -482,15 +482,15 @@ function advancedStatus(
  * from the event stream, which loses earlier frames on reload or reconnect.
  * Merges rather than replaces so stream-only per-task tokens survive.
  */
-export function mergeSwarmRunRoster(
-  status: SwarmRunStatus,
+export function mergeDeskRunRoster(
+  status: DeskRunStatus,
   payload: Record<string, unknown>,
-): SwarmRunStatus {
+): DeskRunStatus {
   const tasks = Array.isArray(payload.tasks) ? payload.tasks.map(asRecord) : [];
   if (tasks.length === 0) return status;
 
   const live = new Map(status.agents.map((agent) => [agent.agentId, agent]));
-  const merged: SwarmAgentStatus[] = tasks
+  const merged: DeskAgentStatus[] = tasks
     .filter((task) => asString(task.agent_id))
     .map((task) => {
       const agentId = asString(task.agent_id);
@@ -515,10 +515,10 @@ export function mergeSwarmRunRoster(
 }
 
 /** Status built from the run detail alone, for a cold load with nothing in memory. */
-export function buildSwarmStatusFromRunDetail(
+export function buildDeskStatusFromRunDetail(
   payload: Record<string, unknown>,
   runId: string,
-): SwarmRunStatus | null {
+): DeskRunStatus | null {
   const id = asString(payload.id) || runId;
   if (!id) return null;
   const times = serverRunTimes(payload);
@@ -544,11 +544,11 @@ export function buildSwarmStatusFromRunDetail(
   };
 }
 
-export function mergeSwarmRunUsage(
-  status: SwarmRunStatus,
+export function mergeDeskRunUsage(
+  status: DeskRunStatus,
   payload: Record<string, unknown>,
-): SwarmRunStatus {
-  const withRoster = mergeSwarmRunRoster(status, payload);
+): DeskRunStatus {
+  const withRoster = mergeDeskRunRoster(status, payload);
   return {
     ...withRoster,
     ...cardFields(payload),

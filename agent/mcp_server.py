@@ -1969,7 +1969,7 @@ async def run_desk(
     Returns:
         JSON catalog, saved editor link or launch acknowledgment.
     """
-    from src.tools.swarm_tool import RunDeskTool, start_desk_from_request
+    from src.tools.desk_tool import RunDeskTool, start_desk_from_request
 
     if action != "run" or proposal is not None:
         return await to_thread(
@@ -3097,33 +3097,6 @@ def analyze_trade_journal(
             "filter_expr": filter_expr,
         },
     )
-
-
-# ---------------------------------------------------------------------------
-# Existing Shadow Account profiles
-
-
-@mcp.tool
-def scan_shadow_signals(
-    shadow_id: str,
-    date: str = "",
-    per_market: int = 3,
-) -> str:
-    """Legacy profiles only. For personal strategies and forward accounts use paper_trade and paper_account.
-
-    List today's symbols that match the Shadow Account's entry cadence
-    (research use only — not a trade recommendation).
-
-    Args:
-        shadow_id: Shadow Account ID.
-        date: ISO YYYY-MM-DD target date, default today.
-        per_market: Max signals per market.
-    """
-    registry = _get_registry()
-    params: dict[str, Any] = {"shadow_id": shadow_id, "per_market": per_market}
-    if date:
-        params["date"] = date
-    return registry.execute("scan_shadow_signals", params)
 
 
 # ---------------------------------------------------------------------------

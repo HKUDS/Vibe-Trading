@@ -9,7 +9,7 @@ export type AgentMessageType =
   /** A marker in the conversation, such as earlier context being summarized. */
   | "notice" | "plan" | "question" | "image";
 
-export type SwarmAgentDisplayStatus =
+export type DeskAgentDisplayStatus =
   | "waiting"
   | "running"
   | "done"
@@ -18,11 +18,11 @@ export type SwarmAgentDisplayStatus =
   | "retry"
   | "cancelled";
 
-export interface SwarmAgentStatus {
+export interface DeskAgentStatus {
   agentId: string;
   taskId?: string;
   role?: string;
-  status: SwarmAgentDisplayStatus;
+  status: DeskAgentDisplayStatus;
   tool?: string;
   elapsed_s?: number;
   iterations?: number;
@@ -38,7 +38,7 @@ export interface SwarmAgentStatus {
   cache_creation_tokens?: number;
 }
 
-export interface SwarmRunStatus {
+export interface DeskRunStatus {
   runId: string;
   preset: string;
   kind?: "desk" | "classic";
@@ -57,7 +57,7 @@ export interface SwarmRunStatus {
   reportIsPartial?: boolean;
   can_resume?: boolean;
   can_retry?: boolean;
-  agents: SwarmAgentStatus[];
+  agents: DeskAgentStatus[];
   // Run-level cost telemetry. Names mirror the GET /api/desk/runs/{id} response,
   // but the values arrive from swarm events or, on replay, are hydrated from
   // that endpoint. All optional: absent on runs created before the fields existed.
@@ -79,8 +79,8 @@ export interface AgentMessage {
   elapsed_ms?: number;
   timestamp: number;
   runId?: string;
-  swarmRunId?: string;
-  swarmStatus?: SwarmRunStatus;
+  deskRunId?: string;
+  deskStatus?: DeskRunStatus;
   metrics?: Record<string, number>;
   equityCurve?: Array<{ time: string; equity: number | string }>;
   /** Phase label for thinking entries */

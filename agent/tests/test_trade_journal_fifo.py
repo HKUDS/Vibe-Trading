@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from src.tools.trade_journal_tool import build_frame_adjust, pair_trades_fifo
+from src.tools.trade_journal_tool import pair_trades_fifo
 
 
 def _df(rows: list[tuple]) -> pd.DataFrame:
@@ -48,13 +48,6 @@ def test_cover_after_long_and_short_keeps_books_separate() -> None:
     assert rts[1]["side"] == "short" and rts[1]["pnl"] == 50.0
 
 
-def _frames() -> dict[str, pd.DataFrame]:
-    # 1:2 split between 2026-01-03 and 2026-01-06: the adjusted close halves
-    # on the first post-split bar, so the factor from pre to post is 0.5.
-    idx = pd.to_datetime(["2026-01-02", "2026-01-03", "2026-01-06"])
-    return {"AAPL.US": pd.DataFrame({"close": [100.0, 100.0, 50.0]}, index=idx)}
-
-
 def test_split_between_legs_no_longer_fabricates_a_loss() -> None:
     df = _df([
         ("2026-01-03 09:30:00", "AAPL.US", "Apple", "buy", 10.0, 100.0, 1000.0, 0.0),
@@ -63,7 +56,7 @@ def test_split_between_legs_no_longer_fabricates_a_loss() -> None:
     raw = pair_trades_fifo(df)
     assert raw[0]["pnl"] == -500.0  # the fake loss this issue is about
 
-    adjusted = pair_trades_fifo(df, adjust=build_frame_adjust(_frames()))
+    adjusted = pair_trades_fifo(df, adjust=lambda *_: 0.5)
     # Buy leg restated to the post-split caliber: 100 * 0.5 = 50, pnl = 0.
     assert adjusted[0]["pnl"] == 0.0
 
@@ -73,7 +66,7 @@ def test_uncovered_symbol_stays_raw() -> None:
         ("2026-01-03 09:30:00", "MSFT.US", "Microsoft", "buy", 10.0, 100.0, 1000.0, 0.0),
         ("2026-01-06 09:30:00", "MSFT.US", "Microsoft", "sell", 10.0, 50.0, 500.0, 0.0),
     ])
-    rts = pair_trades_fifo(df, adjust=build_frame_adjust({}))
+    rts = pair_trades_fifo(df, adjust=lambda *_: None)
     assert rts[0]["pnl"] == -500.0
 
 
@@ -92,7 +85,8 @@ def test_split_between_legs_of_a_short_mirrors_the_long_case() -> None:
         ("2026-01-03 09:30:00", "AAPL.US", "Apple", "buy", 10.0, 100.0, 1000.0, 0.0),
         ("2026-01-06 09:30:00", "AAPL.US", "Apple", "sell", 20.0, 50.0, 1000.0, 0.0),
     ])
-    adjust = build_frame_adjust(_frames())
+    def adjust(*_):
+        return 0.5
 
     short_rt = pair_trades_fifo(short_df, adjust=adjust)[0]
     long_rt = pair_trades_fifo(long_df, adjust=adjust)[0]

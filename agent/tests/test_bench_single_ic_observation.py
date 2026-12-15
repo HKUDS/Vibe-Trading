@@ -72,6 +72,9 @@ def test_two_observations_keep_the_measured_sample_std():
     from src.factors.factor_analysis_core import compute_ic_series
     expected = compute_ic_series(factor, returns).std()
     row = alpha_bench_tool._bench_one_alpha(registry, "alpha_0", panel, returns)
+    with patch("src.factors.bench_runner.get_default_registry", return_value=registry):
+        worker_row = _compute_single_alpha(("alpha_0", panel, returns))["row"]
+    assert row == {**worker_row, "zoo": "z"}
     assert row["ic_count"] == 2
     assert row["ic_std"] == round(expected, 6)
     json.dumps(row, allow_nan=False)

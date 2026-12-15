@@ -1093,7 +1093,7 @@
     "categories": {
       "multiMarketBacktest": "A股回测",
       "researchAnalysis": "研究与分析",
-      "swarmTeams": "研究台",
+      "deskTeams": "研究台",
       "docWebResearch": "文档与网络研究",
       "tradeJournal": "交易日志",
       "tradingConnectors": "交易连接器",
@@ -1972,9 +1972,9 @@
     "haltConnector": "停止连接器",
     "moreOptions": "更多选项",
     "researchGoal": "研究目标",
-    "agentSwarm": "研究台",
+    "agentDesk": "研究台",
     "attachmentChip": "附件",
-    "swarmModeChip": "研究台模式",
+    "deskModeChip": "研究台模式",
     "goalModeChip": "研究目标",
     "continueGoalMessage": "继续研究目标：{{goal}}",
     "loadEarlier": "加载更早的消息",
@@ -2744,7 +2744,7 @@
     "stopRunnerTitle": "停止常驻执行程序",
     "expiresAt": "{{time}} 到期"
   },
-  "swarmStatus": {
+  "deskStatus": {
     "partialResults": "已有成果（未完成）",
     "report": "报告",
     "continueWork": "继续未完成的工作",
@@ -2863,7 +2863,7 @@
     "etaSeconds": "预计剩余 {{seconds}} 秒",
     "earlier": "+{{count}} 个较早步骤"
   },
-  "swarm": {
+  "deskRun": {
     "assemblingTeam": "正在准备研究台…",
     "preparingLayers": "正在安排分工顺序…",
     "agentProgress": "研究台进度",
@@ -2968,7 +2968,6 @@
     "run_swarm": "启动研究台",
     "desk_runs": "读取研究台运行",
     "save_skill": "保存自定义技能",
-    "scan_shadow_signals": "扫描影子信号",
     "screen_market": "筛选市场",
     "search_symbol": "搜索标的",
     "session_search": "搜索历史会话",

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from cli.commands import common
-from cli.commands import swarm_runtime as legacy
+from cli.commands import desk_runtime as legacy
 from src.run_store.models import RunStatus, SwarmRun
 from src.run_store.runtime import register_active_run
 from src.run_store.store import SwarmStore
@@ -23,7 +23,7 @@ def test_cancel_reaches_a_run_only_known_through_the_active_run_index(tmp_path, 
     signalled = []
     register_active_run(run.id, "session-xyz", lambda: signalled.append(run.id) or True)
 
-    legacy.cmd_swarm_cancel(run.id)
+    legacy.cmd_desk_cancel(run.id)
 
     assert signalled == [run.id]
     assert "Cancellation requested" in capsys.readouterr().out
@@ -32,7 +32,7 @@ def test_cancel_reaches_a_run_only_known_through_the_active_run_index(tmp_path, 
 def test_cancel_still_reports_failure_for_an_unknown_run(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(common, "SWARM_DIR", tmp_path)
 
-    legacy.cmd_swarm_cancel("nonexistent-run")
+    legacy.cmd_desk_cancel("nonexistent-run")
 
     assert "not found or already finished" in capsys.readouterr().out
 
@@ -54,12 +54,12 @@ def test_cancel_records_a_durable_request_for_a_run_in_another_process(tmp_path,
     store.create_run(run)
     assert not store.cancel_requested(run.id)
 
-    legacy.cmd_swarm_cancel(run.id)
+    legacy.cmd_desk_cancel(run.id)
 
     assert "Cancellation requested" in capsys.readouterr().out
     assert store.cancel_requested(run.id)
     # Re-asking is idempotent: the marker is already there.
-    legacy.cmd_swarm_cancel(run.id)
+    legacy.cmd_desk_cancel(run.id)
     assert "Cancellation requested" in capsys.readouterr().out
 
 
@@ -76,7 +76,7 @@ def test_cancel_still_reports_failure_for_a_finished_run(tmp_path, monkeypatch, 
     )
     store.create_run(run)
 
-    legacy.cmd_swarm_cancel(run.id)
+    legacy.cmd_desk_cancel(run.id)
 
     assert "not found or already finished" in capsys.readouterr().out
     assert not store.cancel_requested(run.id)
@@ -93,11 +93,11 @@ def test_cancel_preserves_pending_run_and_rejects_symlink_markers(tmp_path, monk
     target.write_text("unchanged")
     marker = run_dir / "cancel.request"
     marker.symlink_to(target)
-    assert legacy.cmd_swarm_cancel(run.id) == 1
+    assert legacy.cmd_desk_cancel(run.id) == 1
     assert not store.cancel_requested(run.id)
     assert target.read_text() == "unchanged"
     marker.unlink()
-    assert legacy.cmd_swarm_cancel(run.id) == 0
+    assert legacy.cmd_desk_cancel(run.id) == 0
     assert store.cancel_requested(run.id)
 
 
@@ -109,7 +109,7 @@ def test_cancel_rejects_symlinked_run_directory(tmp_path, monkeypatch):
                    created_at=datetime.now(timezone.utc).isoformat())
     run_dir = store.create_run(run)
     (tmp_path / "alias").symlink_to(run_dir, target_is_directory=True)
-    assert legacy.cmd_swarm_cancel("alias") == 1
+    assert legacy.cmd_desk_cancel("alias") == 1
     assert not (run_dir / "cancel.request").exists()
     assert store.request_cancel(run.id)
     assert not store.cancel_requested("alias")

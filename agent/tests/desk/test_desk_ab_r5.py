@@ -242,7 +242,7 @@ def d1_archive(tmp_path, monkeypatch):
     import subprocess
     import tarfile
 
-    from evals.desk_ab import legacy
+    from evals.desk_ab.archive import d1 as legacy
 
     archive = tmp_path / "archive"
     packed = subprocess.check_output(
@@ -256,7 +256,7 @@ def d1_archive(tmp_path, monkeypatch):
 
 
 def test_disclosure_uses_custom_snapshot_from_stdin(experiment, d1_archive, monkeypatch):
-    from evals.desk_ab import legacy
+    from evals.desk_ab.archive import d1 as legacy
     from evals.desk_ab.snapshot import read_snapshot
     from src.providers.settings import ModelOptions, ProviderConfig
 
@@ -294,7 +294,7 @@ sys.addaudithook(prohibit_network)
 def test_disclosure_uses_archived_tool_scopes_and_rejects_child_provider_drift(
     experiment, d1_archive, tmp_path, monkeypatch,
 ):
-    from evals.desk_ab import legacy
+    from evals.desk_ab.archive import d1 as legacy
     from evals.desk_ab.snapshot import read_snapshot
     from src.config.accessor import reset_env_config
 

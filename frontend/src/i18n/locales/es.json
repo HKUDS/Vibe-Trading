@@ -1099,7 +1099,7 @@
     "categories": {
       "multiMarketBacktest": "Backtest de acciones A",
       "researchAnalysis": "Investigación y análisis",
-      "swarmTeams": "Mesa de análisis",
+      "deskTeams": "Mesa de análisis",
       "docWebResearch": "Investigación de documentos y web",
       "tradeJournal": "Diario de operaciones",
       "tradingConnectors": "Conectores de trading",
@@ -1978,9 +1978,9 @@
     "haltConnector": "Detener runtime del conector",
     "moreOptions": "Más opciones",
     "researchGoal": "Objetivo de investigación",
-    "agentSwarm": "Mesa de análisis",
+    "agentDesk": "Mesa de análisis",
     "attachmentChip": "Adjunto",
-    "swarmModeChip": "Modo Mesa de análisis",
+    "deskModeChip": "Modo Mesa de análisis",
     "goalModeChip": "Objetivo de investigación",
     "continueGoalMessage": "Continuar objetivo de investigación: {{goal}}",
     "loadEarlier": "Cargar mensajes anteriores",
@@ -2750,7 +2750,7 @@
     "stopRunnerTitle": "Detener el ejecutor persistente",
     "expiresAt": "Vence {{time}}"
   },
-  "swarmStatus": {
+  "deskStatus": {
     "agents": "{{done}}/{{total}} agentes",
     "layer": "Ronda {{current}} de {{total}}",
     "agent": "Agente",
@@ -2863,7 +2863,7 @@
     "etaSeconds": "~{{seconds}}s restantes",
     "earlier": "+{{count}} anteriores"
   },
-  "swarm": {
+  "deskRun": {
     "assemblingTeam": "Preparando la Mesa de análisis…",
     "preparingLayers": "Decidiendo quién va primero…",
     "agentProgress": "Progreso de la Mesa de análisis",
@@ -2968,7 +2968,6 @@
     "run_swarm": "Iniciar la Mesa de análisis",
     "desk_runs": "Leer ejecución de análisis",
     "save_skill": "Guardar skill personalizada",
-    "scan_shadow_signals": "Escanear señales espejo",
     "screen_market": "Filtrar mercado",
     "search_symbol": "Buscar símbolos",
     "session_search": "Buscar sesiones anteriores",

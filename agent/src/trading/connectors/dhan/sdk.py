@@ -17,7 +17,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any, Mapping
 
-from src.trading.connectors._shared import cancel_simulated_order
+from src.trading.connectors._shared import SIMULATED_ORDER_PREFIX, cancel_simulated_order
 from src.config.paths import get_runtime_root
 
 CONFIG_FILENAME = "dhan.json"
@@ -34,10 +34,6 @@ DHAN_API_URL = "https://api.dhan.co"
 #: no runtime paper/live discriminator (same token reads the same account), so —
 #: following the Longbridge precedent — the connector is structurally capped at
 #: paper and never opens a live order path.
-#: Prefix of every order id the local paper simulator issues. ``cancel_order``
-#: refuses any other id, because only these orders exist in the simulation.
-_PAPER_ORDER_PREFIX = "PAPER-"
-
 _PAPER_ONLY_ERROR = (
     "Dhan connector is paper-only: it exposes no runtime paper/live "
     "discriminator, so live order placement is not supported. Use a "
@@ -508,7 +504,7 @@ def place_order(
     # Paper-only: simulate locally (Dhan has no sandbox).
     return {
         "status": "ok",
-        "order_id": f"{_PAPER_ORDER_PREFIX}{sec_id}-{side_token}-{qty}",
+        "order_id": f"{SIMULATED_ORDER_PREFIX}{sec_id}-{side_token}-{qty}",
         "symbol": clean_symbol,
         "security_id": sec_id,
         "side": side_token.lower(),
@@ -541,7 +537,7 @@ def cancel_order(
     if not cfg.is_paper:
         return {"status": "error", "error": _PAPER_ONLY_ERROR}
 
-    return cancel_simulated_order(order_id, symbol, prefix=_PAPER_ORDER_PREFIX, profile=cfg.profile)
+    return cancel_simulated_order(order_id, symbol, profile=cfg.profile)
 
 
 # ---------------------------------------------------------------------------

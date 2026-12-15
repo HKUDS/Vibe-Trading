@@ -1,6 +1,6 @@
 """Desk runtime and historical archive HTTP routes.
 
-Mounted by ``agent/api_server.py`` via ``register_swarm_routes(app, ...)``.
+Mounted by ``agent/api_server.py`` via ``register_desk_run_routes(app, ...)``.
 """
 
 from __future__ import annotations
@@ -15,10 +15,10 @@ from fastapi.responses import StreamingResponse
 
 
 def _recover_lead_archives() -> None:
-    _get_swarm_store().recover_desk_runs()
+    _get_run_store().recover_desk_runs()
 
 
-def _get_swarm_store():
+def _get_run_store():
     """Open the archive used by Desk and historical Swarm routes."""
     from src.run_store.store import SwarmStore, swarm_runs_root
 
@@ -32,12 +32,12 @@ def _get_swarm_store():
 AuthDep = Callable[..., Awaitable[Any] | Any]
 
 
-def register_swarm_routes(
+def register_desk_run_routes(
     app: FastAPI,
     require_auth: AuthDep | None = None,
     require_event_stream_auth: AuthDep | None = None,
 ) -> None:
-    """Mount the swarm routes onto ``app``.
+    """Mount the Desk run routes onto ``app``.
 
     Resolves ``require_auth`` and ``require_event_stream_auth`` from the host
     ``api_server`` module via ``sys.modules`` when not passed explicitly.
@@ -47,7 +47,7 @@ def register_swarm_routes(
     host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
     if host is None:
         raise RuntimeError(
-            "register_swarm_routes: api_server module not in sys.modules; "
+            "register_desk_run_routes: api_server module not in sys.modules; "
             "ensure api_server is imported before calling this function"
         )
 
@@ -78,7 +78,7 @@ def register_swarm_routes(
 
         Authenticated for the same reason as ``/skills``: the preset inventory
         describes configured agent capabilities and should not be readable by a
-        peer that cannot start a swarm run.
+        peer that cannot start a Desk run.
         """
         from src.desk.presets import list_presets
 
@@ -91,7 +91,7 @@ def register_swarm_routes(
         from src.tools.redaction import redact_text
 
         _host_validate_path_param(run_id, "run_id")
-        store = _get_swarm_store()
+        store = _get_run_store()
         try:
             new_id = retry_run(store, run_id, resume=resume)
             run = store.load_run(new_id)
@@ -106,10 +106,10 @@ def register_swarm_routes(
 
     @app.get("/api/desk/history", dependencies=[Depends(require_auth)])
     async def list_desk_history(limit: int = Query(20, ge=1, le=100)):
-        """List swarm runs newest first with projected status."""
+        """List Desk runs newest first with projected status."""
         from src.desk.entry import desk_card_fields
 
-        store = _get_swarm_store()
+        store = _get_run_store()
         runs = store.list_runs(limit=limit)
         items = []
         for r in runs:
@@ -132,10 +132,10 @@ def register_swarm_routes(
         return items
 
     @app.get("/api/desk/runs/{run_id}", dependencies=[Depends(require_auth)])
-    async def get_swarm_run(run_id: str):
-        """Return swarm run detail with projected run and task statuses."""
+    async def get_desk_run(run_id: str):
+        """Return Desk run detail with projected run and task statuses."""
         _host_validate_path_param(run_id, "run_id")
-        store = _get_swarm_store()
+        store = _get_run_store()
         loaded = store.load_run(run_id)
         if not loaded:
             raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
@@ -189,7 +189,7 @@ def register_swarm_routes(
                 {
                     **serialize_task(t),
                     # Keep the existing REST field while sharing the public
-                    # serializer used by the other swarm read paths.
+                    # serializer used by the other Desk read paths.
                     "worker_iterations": getattr(t, "worker_iterations", 0),
                 }
                 for t in run.tasks
@@ -216,15 +216,15 @@ def register_swarm_routes(
         "/api/desk/runs/{run_id}/events",
         dependencies=[Depends(require_event_stream_auth)],
     )
-    async def swarm_run_events(
+    async def desk_run_events(
         run_id: str,
         request: Request,
         last_index: int = Query(0, ge=0),
         last_event_id: int | None = Header(None, alias="Last-Event-ID", ge=0),
     ):
-        """SSE stream for a swarm run."""
+        """SSE stream for a Desk run."""
         _host_validate_path_param(run_id, "run_id")
-        store = _get_swarm_store()
+        store = _get_run_store()
         if not store.load_run(run_id):
             raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
 
@@ -260,13 +260,13 @@ def register_swarm_routes(
         return StreamingResponse(event_stream(), media_type="text/event-stream")
 
     @app.post("/api/desk/runs/{run_id}/cancel", dependencies=[Depends(require_auth)])
-    async def cancel_swarm_run(run_id: str):
-        """Cancel an active swarm run."""
+    async def cancel_desk_run(run_id: str):
+        """Cancel an active Desk run."""
         _host_validate_path_param(run_id, "run_id")
-        from src.desk.entry import cancel_swarm_run as cancel_run
+        from src.desk.entry import cancel_desk_run as cancel_run
         from src.run_store.store import _RunStateLockError
 
-        store = _get_swarm_store()
+        store = _get_run_store()
         try:
             cancelled = cancel_run(store, run_id, raise_lock_errors=True)
         except _RunStateLockError as exc:

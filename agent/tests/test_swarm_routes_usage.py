@@ -23,7 +23,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api_server
-import src.api.swarm_routes as swarm_routes
+import src.api.desk_run_routes as desk_run_routes
 from src.run_store.models import RunStatus, SwarmRun
 from src.run_store.store import SwarmStore
 
@@ -34,7 +34,7 @@ def swarm_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SwarmStore:
     store = SwarmStore(base_dir=tmp_path / "runs")
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
     monkeypatch.setattr(api_server, "_API_KEY", "")
-    monkeypatch.setattr(swarm_routes, "_get_swarm_store", lambda: store)
+    monkeypatch.setattr(desk_run_routes, "_get_run_store", lambda: store)
     return store
 
 

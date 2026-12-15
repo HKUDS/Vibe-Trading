@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 
 from src.session.search import SessionSearchIndex
 from src.tools.path_utils import resolve_safe_path
-from src.tools.swarm_tool import _build_variables, _merge_variables
+from src.tools.desk_tool import _build_variables, _merge_variables
 from src.tools.write_file_tool import WriteFileTool
 
 

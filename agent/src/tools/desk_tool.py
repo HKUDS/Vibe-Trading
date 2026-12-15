@@ -9,8 +9,8 @@ from typing import Any
 from src.agent.tools import BaseTool
 from src.projects.session import current
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_text
-from src.tools.swarm_variables import build_variables as _build_variables
-from src.tools.swarm_variables import merge_variables as _merge_variables
+from src.tools.desk_variables import build_variables as _build_variables
+from src.tools.desk_variables import merge_variables as _merge_variables
 
 # Preset matching: (preset_name, keyword_patterns, weight_boost). Patterns match user intent (EN + ZH).
 _PRESET_KEYWORDS: list[tuple[str, list[str], float]] = [
@@ -410,7 +410,7 @@ def _has_preset_signal(prompt: str) -> bool:
 
 
 def _looks_like_continuation_prompt(prompt: str) -> bool:
-    """Detect prompts that refer to prior work instead of a fresh swarm task."""
+    """Detect prompts that refer to prior work instead of a fresh Desk task."""
     return any(re.search(pattern, prompt, re.IGNORECASE) for pattern in _CONTINUATION_PATTERNS)
 
 
@@ -429,7 +429,7 @@ def _resolve_preset(prompt: str, explicit_preset: str | None = None) -> tuple[st
     if _looks_like_continuation_prompt(prompt) and not _has_preset_signal(prompt):
         return (
             None,
-            "Ambiguous continuation swarm prompt. Reuse the previous swarm result, "
+            "Ambiguous continuation request. Reuse the previous Desk result, "
             "or call run_desk with preset_name and the original full request. "
             "Refusing to auto-route this continuation to equity_research_team.",
         )
