@@ -660,7 +660,10 @@ class _LeadRun:
                 extra_tools = {name for name in extra_tools if not name.startswith("mcp_")}
             self.registry = _build_desk_registry(names | extra_tools, policy=policy)
             limit = Allocation(tokens=self.account.lead_tokens, requests=self.budget.profile.run.requests)
-            stop = NodeStop(self.stop, max(0, self.account.deadline - monotonic()))
+            deadline = self.account.deadline
+            if self.playbook.lead_budget_override is not None:
+                deadline = min(deadline, self.account.bind_node("lead", "@report", self.playbook.lead_budget_override))
+            stop = NodeStop(self.stop, max(0, deadline - monotonic()))
             work = self.directory / _WORKSPACES / "lead"
             work.mkdir(parents=True)
             from .handoffs import deliver_lead_handoffs
@@ -1303,11 +1306,17 @@ class _LeadRun:
             default = self.budget.profile.review if step.role_id == "builtin/independent_review" else self.budget.profile.role
             preferred = _limit(default, card.default_budget)
             limit = _limit(preferred, budget)
+            deadline = self.account.research_deadline
+            if step.budget_override is not None:
+                deadline = min(deadline, self.account.bind_node(
+                    attempt, step.budget_node or step.step_id, step.budget_override,
+                ))
+                limit = _limit(limit, step.budget_override)
             if step.brief:
                 limit = replace(limit, requests=1)
             seconds = min(
                 limit.seconds if limit.seconds is not None else inf,
-                max(0, self.account.research_deadline - monotonic()),
+                max(0, deadline - monotonic()),
             )
             tuning = get_env_config().agent_tuning
             if tuning.subagent_timeout > 0:

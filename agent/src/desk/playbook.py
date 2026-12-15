@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 from src.desk.contracts import (
-    DEFAULT_DEBATE_ROUNDS, ExecutionSettings, DebateSeat, DebateSide, DeskDefinition, DeskNode, NodeKind, RoleCard, RoleMode, validate_definition,
+    Allocation, DEFAULT_DEBATE_ROUNDS, ExecutionSettings, DebateSeat, DebateSide, DeskDefinition, DeskNode, NodeKind, RoleCard, RoleMode, validate_definition,
 )
 from src.desk.definitions import (
     _compile_document, _control_predecessors, _control_stages, _effective, _find_mode, load_role_card,
@@ -58,6 +58,8 @@ class PlaybookStep:
         brief: One model request, with tools disabled, for a focused follow-up.
         independent: Withhold earlier opinions during a fresh calculation.
         consulted: Original seat when a follow-up addresses a peer.
+        budget_override: Explicit caps independent of the scheduler's allocation.
+        budget_node: Source node shared by its seats and follow-up attempts.
     """
 
     step_id: str
@@ -78,6 +80,8 @@ class PlaybookStep:
     consulted: str | None = None
     brief: bool = False
     independent: bool = False
+    budget_override: Allocation | None = None
+    budget_node: str | None = None
 
 
 @dataclass(frozen=True)
@@ -100,6 +104,7 @@ class Playbook:
         deliver_by: Seat that authors the report after research, or None for the lead.
         synthesis_only: Use the terminal author for judgment without a separate research attempt.
         supplied_only: Limit the team to the task and peer analysis without external tools.
+        lead_budget_override: Explicit report node limits for the lead.
         locked: Seats whose connections and scope are protected during research.
     """
 
@@ -122,6 +127,7 @@ class Playbook:
     locked: tuple[str, ...] = ()
     synthesis_only: bool = False
     supplied_only: bool = False
+    lead_budget_override: Allocation | None = None
 
 
 def _research_steps(book: Playbook) -> dict[str, PlaybookStep]:
@@ -335,6 +341,7 @@ def compile_playbook(
             step_id, role_id, "\n\n".join(part for part in (instructions, context) if part), group,
             group if blind else None, required.get(node_id, must_do), dependencies, mode=mode.name if mode else None,
             role_binding=_role_binding(card, mode), execution=node.execution,
+            budget_override=node.budget_override, budget_node=node_id if node.budget_override else None,
             tool_allowlist=node.tool_allowlist, skill_allowlist=node.skill_allowlist, handoffs=tuple(handoffs),
             evidence_handoffs=tuple(evidence_handoffs),
         )
@@ -410,7 +417,7 @@ def compile_playbook(
         identity_request=identity_request, research_task=task,
         synthesis_only=bool(options and options.synthesis_only), supplied_only=bool(options and options.supplied_only),
         adaptive=bool(options and options.adaptive), deliver_by=writer, locked=locked,
-        lead_execution=report.execution, lead_handoffs=tuple(lead_handoffs),
+        lead_execution=report.execution, lead_budget_override=report.budget_override, lead_handoffs=tuple(lead_handoffs),
         lead_evidence_handoffs=tuple(lead_evidence_handoffs),
     )
     return replace(book, steps=tuple(_research_steps(book).values()))

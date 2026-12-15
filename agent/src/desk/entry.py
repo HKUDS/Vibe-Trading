@@ -22,7 +22,7 @@ from .contracts import DEFAULT_BUDGET_PROFILE, DeskDefinition
 from .definitions import InvalidDeskDefinition, _compile_document, list_definition_ids, load_definition_document
 from .model_client import _report_language
 from .playbook import Playbook
-from .runner import _overlay
+from .runner import run_profile
 
 if TYPE_CHECKING:
     from .migrate import MigrationReport
@@ -275,7 +275,7 @@ def launch_desk(
     else:
         bindings["identity_snapshot"] = identity_snapshot
     profile = DEFAULT_BUDGET_PROFILE
-    budget = RunBudget(replace(profile, run=_overlay(profile.run, definition.budget_override)))
+    budget = RunBudget(run_profile(profile, definition.budget_override))
     return launch(playbook, as_of=None, budget=budget, origin_session=session_id, **bindings), playbook
 
 

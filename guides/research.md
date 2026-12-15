@@ -523,6 +523,14 @@ Set a model on the configured provider, an iteration limit, a timeout in seconds
 and a retry limit. Blank fields inherit the run defaults. Retries cover requests
 known to have failed before submission. All roles share the run budget.
 
+In a saved definition, `budget_override` accepts `tokens`, `requests` and
+`seconds`. A run must leave room for the report reserve. A research node
+shares its limits across attempts, consultations and debate seats within the run. Time starts
+at its first attempt. Pending requests count at their serialized upper bound
+until usage arrives. The report node caps the lead, including coordination.
+A designated author also keeps its own limits during delivery. The collect
+placeholder has no agent, so set its limits on the research nodes or the run.
+
 Use **Upstream files** on a dependent step to select files from a direct
 predecessor. Paths are workspace-relative. Require a receipt for calculated
 outputs. Copying a script does not execute it. Blind peers cannot exchange files.

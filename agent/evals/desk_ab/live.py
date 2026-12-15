@@ -25,7 +25,7 @@ from src.desk.lead_compute import DeclarativeBacktestSchema
 from src.desk.nodes import COMPUTE_TOOL_NAME
 from src.desk.lead_receipts import _chat_with_usage, _measured_usage
 from src.desk.playbook import compile_playbook
-from src.desk.runner import _overlay
+from src.desk.runner import run_profile
 from src.product.tool_policy import ToolPolicy
 from src.providers.chat import ChatLLM
 from src.providers.settings import resolve_config
@@ -346,7 +346,7 @@ def _runner_binding(cases, d1_worktree):
 def _case_playbook(case):
     document = load_definition_document(f"builtin/{case['preset']}")
     definition, _ = _compile_document(document)
-    allocation = _overlay(DEFAULT_BUDGET_PROFILE.run, definition.budget_override)
+    allocation = run_profile(DEFAULT_BUDGET_PROFILE, definition.budget_override).run
     return compile_playbook(document, case["variables"], "en", user_request=case["question"]), allocation
 
 

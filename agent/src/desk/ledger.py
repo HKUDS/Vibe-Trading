@@ -12,11 +12,10 @@ from itertools import islice
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
-from typing import Protocol
 
 from src.tools.redaction import RESULT_SINK, redact_payload, redact_text
 
-from .contracts import ArtifactRef, EvidenceKind, EvidenceProjection, EvidenceRecord, RefetchRequest, Snapshot
+from .contracts import ArtifactRef, EvidenceKind, EvidenceProjection, EvidenceRecord, Snapshot
 
 
 _ROW_TIMES = frozenset({
@@ -76,10 +75,6 @@ def _trim_record(record: EvidenceRecord, cutoff: datetime) -> EvidenceRecord | N
         return record
     clipped = replace(record, value=value)
     return replace(clipped, content_hash=evidence_content_hash(clipped))
-
-
-class _RefetchSubmitter(Protocol):
-    def submit(self, request: RefetchRequest) -> object: ...
 
 
 def _json_value(value: object) -> object:
@@ -169,7 +164,6 @@ class FileEvidenceLedger:
         as_of: Fixed, timezone-aware cutoff for the run.
         node_grants: Controller's current node authorization map. Missing nodes
             are unknown and nodes mapped to False are denied.
-        refetch_controller: Optional controller that accepts refetch submissions.
         enforce_row_cutoff: Apply the cutoff to dates inside observation payloads.
 
     Raises:
@@ -182,7 +176,6 @@ class FileEvidenceLedger:
         *,
         as_of: datetime,
         node_grants: Mapping[str, bool],
-        refetch_controller: _RefetchSubmitter | None = None,
         enforce_row_cutoff: bool = True,
     ) -> None:
         if not isinstance(as_of, datetime) or as_of.utcoffset() is None:
@@ -192,7 +185,6 @@ class FileEvidenceLedger:
         self.excluded = frozenset(json.loads(excluded.read_text(encoding="utf-8"))) if excluded.is_file() else frozenset()
         self._as_of = as_of.astimezone(timezone.utc)
         self._node_grants = node_grants
-        self._refetch_controller = refetch_controller
         self._enforce_row_cutoff = enforce_row_cutoff
         self._publish_lock = Lock()
 
@@ -213,33 +205,6 @@ class FileEvidenceLedger:
             The normalized, timezone-aware ledger cutoff.
         """
         return self._as_of
-
-    def bind_refetch_controller(self, controller: _RefetchSubmitter) -> None:
-        """Connect a controller constructed with this ledger before using it.
-
-        Args:
-            controller: The controller accepting this run's refetch submissions.
-
-        Raises:
-            ValueError: If a different controller has already been bound.
-        """
-        if self._refetch_controller is not None and self._refetch_controller is not controller:
-            raise ValueError("A refetch controller is already bound to this ledger")
-        self._refetch_controller = controller
-
-    def submit_refetch(self, request: RefetchRequest) -> None:
-        """Delegate a refetch request through the ledger protocol.
-
-        Args:
-            request: A node's request for evidence at a declared input port.
-
-        Raises:
-            NotImplementedError: If the ledger has no bound refetch controller.
-            OSError: If the controller cannot persist the submission.
-        """
-        if self._refetch_controller is None:
-            raise NotImplementedError("FileEvidenceLedger refetch requires a bound controller")
-        self._refetch_controller.submit(request)
 
     def _load(self) -> tuple[list[dict], dict[str, EvidenceRecord]]:
         try:
@@ -308,27 +273,12 @@ class FileEvidenceLedger:
                 raise ValueError("Desk computation receipt or pinned inputs could not be verified")
             return self._append(entries, existing, (record,))
 
-    def _publish_refetch(
-        self, records: tuple[EvidenceRecord, ...], *, fetch_id: str, reason: str | None,
-    ) -> tuple[str, str | None]:
-        # The marker is part of the hashed snapshot. A reopened controller can
-        # resolve an interrupted ticket write even if other snapshots followed.
-        with self._publish_lock:
-            entries, existing = self._load()
-            for entry in reversed(entries):
-                marker = entry.get("refetch")
-                if marker is not None and marker["fetch_id"] == fetch_id:
-                    return entry["snapshot_id"], marker["reason"]
-            snapshot = self._append(entries, existing, records, refetch={"fetch_id": fetch_id, "reason": reason})
-            return snapshot.snapshot_id, reason
-
     def _append(
         self,
         entries: list[dict],
         existing: Mapping[str, EvidenceRecord],
         records: tuple[EvidenceRecord, ...],
         *,
-        refetch: dict[str, str | None] | None = None,
         citations: dict | None = None,
     ) -> Snapshot:
         batch: dict[str, dict] = {}
@@ -354,8 +304,6 @@ class FileEvidenceLedger:
             "parent_snapshot_id": entries[-1]["snapshot_id"] if entries else None,
             "records": [batch[evidence_id] for evidence_id in sorted(batch)],
         }
-        if refetch is not None:
-            entry["refetch"] = refetch
         if citations is not None:
             entry["citations"] = citations
         snapshot_id = _digest(entry)

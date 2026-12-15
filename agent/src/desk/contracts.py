@@ -6,12 +6,11 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
-from decimal import Decimal
 from enum import StrEnum
 from graphlib import CycleError, TopologicalSorter
 from math import isfinite
 from types import MappingProxyType
-from typing import Callable, Protocol, TypeAlias, TypeVar
+from typing import Callable, TypeAlias, TypeVar
 
 
 JsonScalar: TypeAlias = str | int | float | bool | None
@@ -623,6 +622,9 @@ def _validate_graph(definition: DeskDefinition) -> None:
         for need in node.data_requirements:
             if need.port is not None and need.port not in inputs[node.node_id]:
                 raise ValueError(f"Unknown input port {need.port!r} for {node.node_id!r} need {need.need_id!r}")
+    for node in nodes.values():
+        if node.kind is NodeKind.COLLECT and node.budget_override is not None:
+            raise ValueError("Collect has no agent. Set budget_override on a research node or the run.")
     collects = [node.node_id for node in nodes.values() if node.kind is NodeKind.COLLECT]
     reports = [node.node_id for node in nodes.values() if node.kind is NodeKind.REPORT]
     if len(collects) != 1 or len(reports) != 1:
@@ -829,51 +831,6 @@ class EvidenceProjection:
         _freeze_tuples(self, records=EvidenceRecord)
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class RefetchSelector:
-    """Finite subjects, fields and result cap for a registered late-bound data need.
-
-    Time and market qualifiers refine the registered data surface. The collect
-    controller applies the port's own subject, time, pagination and permission
-    limits to this selection. Time bounds are inclusive instants.
-    """
-
-    subjects: tuple[str, ...]
-    fields: tuple[str, ...]
-    limit: int
-    as_of: datetime | None = None
-    start: datetime | None = None
-    end: datetime | None = None
-    venue: str | None = None
-    interval: str | None = None
-    currency: str | None = None
-    adjustment: str | None = None
-
-    def __post_init__(self) -> None:
-        _freeze_tuples(self, subjects=str, fields=str)
-        for values in (self.subjects, self.fields):
-            if not values or not all(values):
-                raise ValueError("A refetch requires explicit, non-empty subjects and fields")
-        if type(self.limit) is not int or self.limit < 1:
-            raise ValueError("A refetch requires a positive result limit")
-        for name, value in (("as_of", self.as_of), ("start", self.start), ("end", self.end)):
-            if value is not None:
-                _require_aware(value, name)
-        if self.start is not None and self.end is not None and self.start > self.end:
-            raise ValueError("Refetch start must not follow end")
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class RefetchRequest:
-    """Request registered data through one of the requesting node's input ports."""
-
-    need_id: str
-    node_id: str
-    port: str
-    selector: RefetchSelector
-    reason: str
-
-
 class NumericRole(StrEnum):
     """Declare how to interpret numbers in a paragraph."""
 
@@ -931,255 +888,6 @@ def _freeze_numeric_fields(instance) -> None:
     _freeze_tuples(instance, list_path=str, allow_none=True)
     if instance.list_path is not None and instance.role is not NumericRole.COUNT:
         raise ValueError("Only a count can declare list_path")
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class Claim:
-    """Evidence-backed assertion and the condition that would reverse it.
-
-    A claim outside debate may leave its side unset.
-    """
-
-    claim_id: str
-    side: DebateSide | None
-    text: str
-    evidence_ids: tuple[str, ...]
-    reversal_condition: str
-    role: NumericRole = NumericRole.OBSERVED
-    proposed_values: tuple[ProposedValue, ...] = ()
-    list_path: tuple[str, ...] | None = None
-    unverified: bool = False
-
-    def __post_init__(self) -> None:
-        if self.side is not None:
-            object.__setattr__(self, "side", DebateSide(self.side))
-        object.__setattr__(self, "role", NumericRole(self.role))
-        _freeze_tuples(self, evidence_ids=str)
-        _freeze_numeric_fields(self)
-
-
-class RebuttalStance(StrEnum):
-    """Permitted responses to an opponent's sealed claim."""
-
-    SUPPORT = "support"
-    CHALLENGE = "challenge"
-    CONCEDE = "concede"
-    INSUFFICIENT = "insufficient"
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class Rebuttal:
-    """An attributed response with references to supporting evidence."""
-
-    target_claim_id: str
-    side: DebateSide
-    stance: RebuttalStance
-    text: str
-    evidence_ids: tuple[str, ...] = ()
-    role: NumericRole = NumericRole.OBSERVED
-    proposed_values: tuple[ProposedValue, ...] = ()
-    list_path: tuple[str, ...] | None = None
-    unverified: bool = False
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "side", DebateSide(self.side))
-        object.__setattr__(self, "stance", RebuttalStance(self.stance))
-        object.__setattr__(self, "role", NumericRole(self.role))
-        _freeze_tuples(self, evidence_ids=str)
-        _freeze_numeric_fields(self)
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class DebateSpeech:
-    """One seat's submission and optional request for shared evidence."""
-
-    claims: tuple[Claim, ...] = ()
-    rebuttals: tuple[Rebuttal, ...] = ()
-    refetch: RefetchRequest | None = None
-
-    def __post_init__(self) -> None:
-        _freeze_tuples(self, claims=Claim, rebuttals=Rebuttal)
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class DebateRound:
-    """Sealed round material and the shared evidence version used by both seats."""
-
-    number: int
-    snapshot_id: str
-    projection_hash: str
-    claims: tuple[Claim, ...] = ()
-    rebuttals: tuple[Rebuttal, ...] = ()
-
-    def __post_init__(self) -> None:
-        _freeze_tuples(self, claims=Claim, rebuttals=Rebuttal)
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class UnresolvedIssue:
-    """An unanswered claim or a missed contribution from a seat."""
-
-    reason: str
-    claim_id: str | None = None
-    side: DebateSide | None = None
-
-    def __post_init__(self) -> None:
-        if self.side is not None:
-            object.__setattr__(self, "side", DebateSide(self.side))
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class DebateOutcome:
-    """Published rounds and unresolved items forwarded to review and report."""
-
-    rounds: tuple[DebateRound, ...]
-    unresolved: tuple[UnresolvedIssue, ...] = ()
-
-    def __post_init__(self) -> None:
-        _freeze_tuples(self, rounds=DebateRound, unresolved=UnresolvedIssue)
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class Reservation:
-    """Admitted request identified across retries and recovery."""
-
-    reservation_id: str
-    node_id: str
-    allocation: Allocation
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class UsageRecord:
-    """One settlement's observed usage, kept distinct from its reservation.
-
-    Attributes:
-        reservation_id: Stable identity of the associated reservation.
-        node_id: Node charged by this settlement.
-        used: Actual raw tokens, application submissions and elapsed seconds.
-        physical_attempts: Transport attempts, including retries, when known.
-        io_requests: Deterministic data or computation requests, when known.
-        io_bytes: Deterministic data or computation bytes transferred, when known.
-        billed_tokens: Provider's billed token count, when known.
-        billed_amount: Provider's monetary charge, when known.
-        billing_currency: Currency of the monetary charge.
-        token_source: Provenance for the raw counts, such as provider or estimated.
-    """
-
-    reservation_id: str
-    node_id: str
-    used: Allocation
-    physical_attempts: int | None = None
-    io_requests: int | None = None
-    io_bytes: int | None = None
-    billed_tokens: int | None = None
-    billed_amount: Decimal | None = None
-    billing_currency: str | None = None
-    token_source: str | None = None
-
-
-class BudgetPool(Protocol):
-    """Atomic run-wide admission and accounting with a protected report reserve.
-
-    Implementations initialize from a BudgetProfile. Concurrent research
-    reservations cannot consume the report's hold or its final time window.
-    Wall-clock limits use elapsed time and the run deadline, including when
-    reservations overlap.
-    """
-
-    def reserve(
-        self,
-        node_id: str,
-        allocation: Allocation,
-        *,
-        reservation_id: str,
-        for_report: bool = False,
-    ) -> Reservation | None:
-        """Atomically reserve resources before submitting work.
-
-        Args:
-            node_id: Node requesting execution.
-            allocation: Concrete request estimate, including full input and maximum output.
-            reservation_id: Idempotency key for this submission. A new
-                application submission, including a retry, needs a new key.
-            for_report: Trusted caller identifies the fixed report node as the consumer.
-
-        Returns:
-            The reservation on admission, or None when limits bar admission.
-
-        Raises:
-            ValueError: If the request is invalid or the key is reused for different work.
-        """
-        ...
-
-    def settle(self, usage: UsageRecord) -> None:
-        """Atomically charge actual usage and reconcile the unused reservation.
-
-        Late results may settle usage after publication. Charge measured usage
-        even if it exceeded the estimate. Replaying the same settlement does
-        not charge twice.
-
-        Args:
-            usage: Observed usage for the matching reservation.
-
-        Raises:
-            LookupError: If the reservation is unknown.
-            ValueError: If the settlement conflicts with the reservation or its prior terminal state.
-        """
-        ...
-
-    def release(self, reservation_id: str) -> None:
-        """Atomically return a reservation which incurred no usage.
-
-        Unknown in-flight outcomes keep their hold; an already released key
-        may be released again without restoring its allocation twice.
-
-        Args:
-            reservation_id: Identity returned by reserve.
-
-        Raises:
-            LookupError: If the reservation is unknown.
-            ValueError: If the reservation has already been charged.
-        """
-        ...
-
-
-class NodeStatus(StrEnum):
-    """Terminal status of a Desk node."""
-
-    COMPLETE = "complete"
-    PARTIAL = "partial"
-    FAILED = "failed"
-    BUDGET_EXHAUSTED = "budget_exhausted"
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class NodeGap:
-    """Missing or invalid input or output, with its reason and traceable references."""
-
-    reason: str
-    port: str | None = None
-    need_id: str | None = None
-    evidence_ids: tuple[str, ...] = ()
-    declared: bool = False  # Verified absence from the bound historical pack.
-
-    def __post_init__(self) -> None:
-        _freeze_tuples(self, evidence_ids=str)
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class NodeResult:
-    """Terminal node status, inspectable outputs, gaps and settled usage."""
-
-    node_id: str
-    status: NodeStatus
-    artifacts: tuple[ArtifactRef, ...] = ()
-    claims: tuple[Claim, ...] = ()
-    gaps: tuple[NodeGap, ...] = ()
-    usage: tuple[UsageRecord, ...] = ()
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "status", NodeStatus(self.status))
-        _freeze_tuples(self, artifacts=ArtifactRef, claims=Claim, gaps=NodeGap, usage=UsageRecord)
 
 
 _Struct = TypeVar("_Struct")

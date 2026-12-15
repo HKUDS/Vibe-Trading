@@ -120,6 +120,8 @@ class RunAccounting:
         self._closing_children: set[str] = set()
         self._report_only = False
         self._closed = False
+        self._nodes: dict[str, set[str]] = defaultdict(set)
+        self._limits: dict[str, tuple[Allocation, float]] = {}
         self._owners: dict[str, Counter[str]] = defaultdict(Counter)
         self._totals: Counter[str] = Counter()
         self._reason: str | None = None
@@ -296,6 +298,41 @@ class RunAccounting:
         if self._persist is not None:
             self._persist(self.usage())
 
+    def bind_node(self, owner: str, node: str, limit: Allocation) -> float:
+        """Share explicit limits across attempts and debate seats of one node.
+
+        Args:
+            owner: Attempt charged for each request.
+            node: Original node ID in the definition.
+            limit: Explicit caps independent of the scheduler's soft allocation.
+
+        Returns:
+            Absolute monotonic deadline measured from the first attempt.
+        """
+        with self._lock:
+            self._nodes[owner].add(node)
+            seconds = limit.seconds if limit.seconds is not None else inf
+            return self._limits.setdefault(node, (limit, monotonic() + seconds))[1]
+
+    def _node_remaining(self, owner: str) -> int:
+        # Charge pending calls at their serialized upper bound until usage arrives.
+        with self._lock:
+            return min((self._remaining_for(node) for node in self._nodes.get(owner, ())), default=self.ceiling)
+
+    def _remaining_for(self, node: str) -> int:
+        limit, deadline = self._limits[node]
+        if monotonic() >= deadline:
+            return 0
+        members = {key for key, value in self._nodes.items() if node in value}
+        pending = [req for req in self._pending.values() if req.owner in members]
+        requests = sum(self._owners[key]["requests"] for key in members) + len(pending)
+        if limit.requests is not None and requests >= limit.requests:
+            return 0
+        if limit.tokens is None:
+            return self.ceiling
+        spent = sum(self._owners[key]["total_tokens"] for key in members)
+        return max(0, limit.tokens - spent - sum(req.hard_tokens for req in pending))
+
     def _soft_offer(
         self, *, report: bool, input_tokens: int, output_tokens: int, owner: str = "lead",
         coordinate: bool = False,
@@ -319,16 +356,18 @@ class RunAccounting:
             phase = "coordination"
         else:
             available = min(available, self._available_research() - self._coordination_remaining())
+        available = min(available, self._node_remaining(owner))
         return phase, max(0, min(output_tokens, available - input_tokens))
 
     def _quote_output(self, **offer) -> int:
         with self._lock:
             return self._soft_offer(**offer)[1]
 
-    def _output_capacity(self, input_upper_bound: int) -> int:
+    def _output_capacity(self, input_upper_bound: int, owner: str = "lead") -> int:
         with self._lock:
             pending = sum(request.hard_tokens for request in self._pending.values())
-            return self.ceiling - self._charged_tokens() - pending - input_upper_bound
+            available = self.ceiling - self._charged_tokens() - pending
+            return min(available, self._node_remaining(owner)) - input_upper_bound
 
     def begin_request(
         self, *, report: bool, input_tokens: int, output_tokens: int, request_bytes: int,
@@ -358,7 +397,7 @@ class RunAccounting:
             if maximum < 1 or maximum != output_tokens:
                 return None
             input_upper_bound = request_bytes + calibration.overhead
-            if output_tokens > self._output_capacity(input_upper_bound):
+            if output_tokens > self._output_capacity(input_upper_bound, owner):
                 return None
             request = _Reservation(
                 uuid4().hex, owner, input_tokens, output_tokens, phase,
@@ -633,6 +672,8 @@ class DeskModel:
         Returns:
             True when the run or this agent is out of research budget.
         """
+        if not self._account._node_remaining(self._owner):
+            return True
         return self._account.phase() != "research" or self._soft_state()[0] or (
             self._step_tokens is not None and self._account.spent(self._owner)[0] >= self._step_tokens
         )
@@ -894,7 +935,7 @@ class DeskModel:
                     calibration=self._input_calibration,
                 )
             if request is None:
-                capacity = self._account._output_capacity(request_bytes + self._input_calibration.overhead)
+                capacity = self._account._output_capacity(request_bytes + self._input_calibration.overhead, self._owner)
                 raise _AdmissionRefused(capacity if capacity < maximum else 0)
             if final:
                 self._final_attempted = True

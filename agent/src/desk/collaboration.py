@@ -236,6 +236,8 @@ class CollaborationTool(BaseTool):
             step = PlaybookStep(key, card.role_id, assignment, None, None, False, tuple(previous),
                                 mode=selected.name if selected else None, role_binding=binding,
                                 execution=peer.execution if peer else None, requested_by=caller, consulted=target,
+                                budget_override=peer.budget_override if peer else None,
+                                budget_node=(peer.budget_node or peer.step_id) if peer and peer.budget_override else None,
                                 brief=brief, independent=independent)
             graph = {**run.steps, key: step}
             if self.seat is not None:
@@ -329,6 +331,9 @@ def deliver_report(run, author, work, stop, limit, execution):
     files = deliver_lead_handoffs(run)
     card, mode = run.roles[author]
     seat = run.steps[author]
+    if seat.budget_override is not None:
+        deadline = run.account.bind_node("lead", seat.budget_node or author, seat.budget_override)
+        stop.deadline = min(stop.deadline, deadline)
     current = _current_attempts(run.attempts)
     records = run.capture.records()
     catalog = evidence_catalog(records, reply_chars=run.lead_config["handoff_chars"])

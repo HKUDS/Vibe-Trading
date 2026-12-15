@@ -9,35 +9,19 @@ from src.desk.contracts import (
     DEFAULT_BUDGET_PROFILE,
     MAX_CUSTOM_INSTRUCTIONS_LENGTH,
     Allocation,
-    ArtifactRef,
-    Claim,
     DataRequirement,
-    DebateOutcome,
-    DebateRound,
-    DebateSide,
-    DebateSpeech,
     DeskDefinition,
     DeskEdge,
     DeskNode,
     EvidenceKind,
     EvidenceProjection,
     EvidenceRecord,
-    NodeGap,
     NodeKind,
-    NodeResult,
-    NodeStatus,
     PortSpec,
-    Rebuttal,
-    RebuttalStance,
-    RefetchRequest,
-    RefetchSelector,
-    Reservation,
     RoleCard,
     RoleMode,
     RoleRef,
     Snapshot,
-    UnresolvedIssue,
-    UsageRecord,
     validate_definition,
 )
 
@@ -298,7 +282,7 @@ def test_validate_invalid_debate_parameters(raw_definition, value, pattern):
         validate_definition(raw_definition)
 
 
-def test_evidence_projection_and_debate_hold_immutable_inputs():
+def test_evidence_projection_holds_immutable_inputs():
     """Nested evidence values and both players' contributions remain sealed."""
     now = datetime(2026, 12, 10, tzinfo=timezone.utc)
     value = {"series": [{"value": 17.2}]}
@@ -320,35 +304,8 @@ def test_evidence_projection_and_debate_hold_immutable_inputs():
     with pytest.raises(TypeError):
         evidence.value["series"][0]["value"] = 0
 
-    selector = RefetchSelector(subjects=["DEMO"], fields=["close"], limit=5, as_of=now)
-    request = RefetchRequest(need_id="prices", node_id="debate", port="facts", selector=selector, reason="cross-check")
-    claim = Claim(claim_id="bull-1", side="bull", text="Growing", evidence_ids=["e1"], reversal_condition="Below 10%")
-    response = Rebuttal(target_claim_id=claim.claim_id, side="bear", stance="insufficient", text="Short window")
-    speech = DebateSpeech(claims=[claim], rebuttals=[response], refetch=request)
-    rounds = [DebateRound(number=1, snapshot_id=snapshot.snapshot_id, projection_hash=projection.projection_hash,
-                          claims=speech.claims, rebuttals=())]
-    outcome = DebateOutcome(rounds=rounds, unresolved=[UnresolvedIssue(claim_id=claim.claim_id, reason="insufficient")])
-    rounds.clear()
-    assert selector.subjects == ("DEMO",)
-    assert claim.side is DebateSide.BULL
-    assert response.stance is RebuttalStance.INSUFFICIENT
-    assert outcome.rounds[0].claims == (claim,)
-    assert outcome.unresolved[0].claim_id == claim.claim_id
-
-
-@pytest.mark.parametrize("changes", [
-    {"subjects": []}, {"fields": ""}, {"limit": 0},
-    {"start": datetime(2026, 1, 1)},
-    {"start": datetime(2026, 2, 1, tzinfo=timezone.utc), "end": datetime(2026, 1, 1, tzinfo=timezone.utc)},
-])
-def test_refetch_selector_rejects_unbounded_or_invalid_values(changes):
-    """A late request can name only an explicit finite query."""
-    with pytest.raises(ValueError):
-        RefetchSelector(**({"subjects": ("DEMO",), "fields": ("close",), "limit": 2} | changes))
-
-
-def test_configurable_pilot_budgets_and_node_result():
-    """The trial profile is tunable and results distinguish allocation, settlement and gaps."""
+def test_configurable_pilot_budgets():
+    """The trial profile is tunable."""
     profile = DEFAULT_BUDGET_PROFILE
     assert profile.collect_branch == Allocation(tokens=998_600, requests=20, seconds=180)
     assert profile.role == Allocation(tokens=299_030, requests=5, seconds=180)
@@ -360,23 +317,6 @@ def test_configurable_pilot_budgets_and_node_result():
     assert profile.run == Allocation(tokens=3_000_000, seconds=1_200)
     assert replace(profile, run=replace(profile.run, requests=20)).run.requests == 20
     assert profile.run.requests is None
-    allocation = Allocation(tokens=400, requests=1, seconds=30)
-    reservation = Reservation(reservation_id="report-1", node_id="report", allocation=allocation)
-    used = Allocation(tokens=216, requests=1, seconds=1.5)
-    usage = UsageRecord(reservation_id=reservation.reservation_id, node_id=reservation.node_id, used=used)
-    artifact = ArtifactRef(
-        node_id="report", port="md", locator="report.md", schema="report/v1", revision=1, content_hash="digest",
-    )
-    result = NodeResult(node_id="report", status="partial", artifacts=[artifact], usage=[usage],
-                        gaps=[NodeGap(port="facts", need_id="prices", reason="Missing price")])
-    assert result.status is NodeStatus.PARTIAL
-    assert result.artifacts == (artifact,)
-    assert result.usage[0].used == used
-    assert result.gaps[0].need_id == "prices"
-    with pytest.raises(FrozenInstanceError):
-        result.status = NodeStatus.COMPLETE
-
-
 @pytest.mark.parametrize("kwargs", [{"tokens": -1}, {"requests": True}, {"seconds": float("inf")}])
 def test_invalid_allocation(kwargs):
     """Reject invalid or non-finite resource values."""

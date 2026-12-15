@@ -20,7 +20,7 @@ from src.api.helpers import _validate_path_param
 from src.api.security import require_auth
 from src.config.paths import get_runtime_root
 from src.desk import definitions
-from src.desk.budget import BudgetPool
+from src.desk.runner import run_profile
 from src.desk.compose import _lenses, compose_desk
 from src.desk.contracts import (
     DEFAULT_BUDGET_PROFILE,
@@ -122,16 +122,10 @@ def _compile(document: dict[str, Any]) -> DeskDefinition:
 
 
 def _profile(definition: DeskDefinition) -> BudgetProfile:
-    base = DEFAULT_BUDGET_PROFILE
-    if definition.budget_override is None:
-        return base
-    overrides = {key: value for key, value in asdict(definition.budget_override).items() if value is not None}
-    profile = replace(base, run=replace(base.run, **overrides))
     try:
-        BudgetPool(profile)
+        return run_profile(DEFAULT_BUDGET_PROFILE, definition.budget_override)
     except ValueError as exc:
         raise _invalid("budget_override", str(exc)) from exc
-    return profile
 
 
 @router.get("/catalog")

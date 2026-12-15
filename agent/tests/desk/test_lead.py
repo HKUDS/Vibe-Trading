@@ -2609,3 +2609,23 @@ def test_user_graph_batches_before_and_after_a_sealed_group(sandbox, monkeypatch
     view = _await_finish(sandbox, run_id)
     assert view.status == "complete", view.error
     assert not batches and not view.missing_steps
+
+
+@pytest.mark.parametrize("tokens, expected_calls", [(10, 0), (100_000, 1)])
+def test_node_override_controls_transport(sandbox, monkeypatch, tokens, expected_calls):
+    calls = []
+
+    def script(messages, tools):
+        if not messages[0]["content"].startswith("You are the lead"):
+            calls.append(messages)
+            return _answer("Reviewed the supplied evidence.")
+        if not _tool_message(messages):
+            return _call("delegate", steps=["review"], blind=False)
+        return _answer("Review complete.")
+
+    _provider(monkeypatch, script)
+    seat = replace(_step("review"), budget_override=Allocation(tokens=tokens), budget_node="review")
+    run_id = lead.start_desk_run(_playbook(seat), as_of=None, budget=lead.RunBudget())
+    view = _await_finish(sandbox, run_id)
+    assert view.subtasks
+    assert len(calls) == expected_calls

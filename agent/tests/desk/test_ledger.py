@@ -9,12 +9,11 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
 from threading import Barrier
-from unittest.mock import Mock
 
 import pytest
 
 from src.desk import ledger as ledger_module
-from src.desk.contracts import ArtifactRef, EvidenceKind, EvidenceRecord, RefetchRequest, RefetchSelector
+from src.desk.contracts import ArtifactRef, EvidenceKind, EvidenceRecord
 from src.desk.ledger import FileEvidenceLedger, _computation_binding, evidence_content_hash
 from tests.module_os_helpers import patch_module_os
 
@@ -212,21 +211,6 @@ def test_replace_failure_keeps_previous_ledger_and_removes_stage(tmp_path, ledge
     assert reopened.get_snapshot() == second
 
 
-def test_submit_refetch_requires_controller_and_discards_ticket(tmp_path, ledger):
-    """Expose the frozen None-returning protocol through an optional controller."""
-    request = RefetchRequest(
-        node_id="role", need_id="prices", port="facts", reason="cross-check",
-        selector=RefetchSelector(subjects=("DEMO",), fields=("close",), limit=1),
-    )
-    with pytest.raises(NotImplementedError, match="requires a bound controller"):
-        ledger.submit_refetch(request)
-
-    controller = Mock(spec=["submit"])
-    bound = FileEvidenceLedger(tmp_path / "bound", as_of=AS_OF, node_grants={}, refetch_controller=controller)
-    assert bound.submit_refetch(request) is None
-    controller.submit.assert_called_once_with(request)
-
-
 def test_publish_rejects_stale_parent_duplicate_ids_and_bad_hash(ledger):
     """Reject the entire batch for each invalid publication."""
     record = _record("original")
@@ -350,3 +334,22 @@ def test_computation_availability_follows_pinned_visible_inputs(tmp_path):
     assert {row.evidence_id for row in ledger.project(second.snapshot_id, node_id="role").records} == {
         "failure", "shared", "private", "valid", "derived", "hidden",
     }
+
+
+def test_historical_refetch_marker_remains_hashed_and_readable(ledger):
+    ledger.publish((_record("archived"),), parent_snapshot_id=None)
+    path = ledger._path
+    raw = json.loads(path.read_bytes())
+    entry = raw["snapshots"][0]
+    del entry["snapshot_id"]
+    entry["refetch"] = {"fetch_id": "old-ticket", "reason": "cross-check"}
+    entry["snapshot_id"] = ledger_module._digest(entry)
+    path.write_text(json.dumps(raw))
+    before = path.read_bytes()
+    reopened = FileEvidenceLedger(ledger.run_dir, as_of=AS_OF, node_grants={"role": True})
+    assert reopened.get_snapshot().evidence_ids == {"archived"}
+    assert path.read_bytes() == before
+    entry["refetch"]["reason"] = "modified"
+    path.write_text(json.dumps(raw))
+    with pytest.raises(ValueError, match="hash mismatch"):
+        reopened.get_snapshot()
