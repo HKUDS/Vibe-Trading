@@ -84,7 +84,6 @@ from pydantic import BeforeValidator
 from cli._version import __version__ as APP_VERSION
 from src.market_data import (
     DEFAULT_MAX_ROWS,
-    cap_rows,
     detect_source,
     get_loader,
 )
@@ -2018,20 +2017,6 @@ def _get_loader(source: str):
 
 
 _get_loader.gateway_default_resolver = True
-
-
-def _cap_rows(records: list, max_rows: int) -> list | dict[str, object]:
-    """Bound a per-symbol row list to keep the MCP payload within budget.
-
-    max_rows==0 disables the cap (full list, unchanged shape). A negative
-    max_rows is invalid and enforces the default cap (never unbounded).
-    Otherwise an oversized symbol is *evenly strided* — every step-th bar,
-    with the last bar pinned — so the returned series spans the full range
-    (no head+tail gap, no synthetic ``_gap`` sentinel). Symbols within the
-    cap are returned unchanged (plain list) — small queries are
-    byte-identical.
-    """
-    return cap_rows(records, max_rows)
 
 
 def _calculation_workspace(policy: ToolPolicy) -> str:

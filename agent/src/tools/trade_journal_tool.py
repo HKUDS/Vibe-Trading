@@ -232,10 +232,6 @@ def pair_trades_fifo(
     return roundtrips
 
 
-def _safe_div(a: float, b: float) -> float:
-    return float(a) / float(b) if b else 0.0
-
-
 def _compute_profile(df: pd.DataFrame) -> dict[str, Any]:
     """Build the trading profile dict.
 

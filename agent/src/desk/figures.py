@@ -90,7 +90,6 @@ _COUNT_FIELDS = frozenset({
     "volume", "volume_sum", "open_interest", "openinterest", "trade_count", "shares", "shares_outstanding",
     "weightedaveragenumberofdilutedsharesoutstanding", "weightedaveragenumberofsharesoutstandingbasic",
 })
-_FIELD_REF = re.compile(r"(?m)^ref:[ \t]+([^\s]+?)::([^\r\n]+)\r?$")
 _PATH_KEY = r"[^.\[\]\s]+"
 _PATH_INDEX = r'\[(?:\d+|"(?:[^"\\\]]|\\.)*")\]'
 _FIELD_PATH = re.compile(rf"(?:{_PATH_KEY}|{_PATH_INDEX})(?:{_PATH_INDEX})*(?:\.{_PATH_KEY}(?:{_PATH_INDEX})*)*")
@@ -169,10 +168,6 @@ def _displayed_figures(text: str) -> Iterator[_Figure]:
             yield figure
         except DecimalException:
             continue
-
-
-def _field_refs(text: str) -> tuple[str, tuple[tuple[str, str], ...]]:
-    return _FIELD_REF.sub("", text).rstrip(), tuple((m[1], m[2].strip()) for m in _FIELD_REF.finditer(text))
 
 
 def _exact_path(path: str) -> tuple[str | int, ...]:
