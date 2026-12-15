@@ -100,12 +100,12 @@ DEFAULT_SESSION = "auto"
 PATH_MODELS: tuple[str, ...] = ("bar_median", "bar_close")
 DEFAULT_PATH_MODEL = "bar_median"
 
-#: ``fill_model`` — ``all_or_none`` keeps the frozen pt-v1.1/pt-v1.2 fill;
-#: ``volume_share`` (pt-v1.3) caps each order by a share of bar volume.
+#: ``fill_model`` — ``all_or_none`` requires room for the entire order;
+#: ``volume_share`` (pt-v1.3) shares bar volume across partial fills.
 FILL_MODELS: tuple[str, ...] = ("all_or_none", "volume_share")
 DEFAULT_FILL_MODEL = "all_or_none"
 
-#: ``order_volume_ratio`` — pt-v1.3 per-order share of bar volume.  1.0 is
+#: ``order_volume_ratio`` — pt-v1.3 shared fraction of bar volume.  1.0 is
 #: the pt-v1.2 behaviour (an order may consume the whole tradable volume);
 #: only ``fill_model="volume_share"`` may select a different value.
 DEFAULT_ORDER_VOLUME_RATIO = 1.0

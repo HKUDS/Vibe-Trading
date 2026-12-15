@@ -68,7 +68,6 @@ KNOWN_MUTATING_MCP_TOOLS = frozenset(
         "project_write",
         # Starts or cooperatively cancels local Desk research.
         "run_desk",
-        "run_swarm",
         "desk_runs",
         "start_research_goal",
         "trading_select_connection",

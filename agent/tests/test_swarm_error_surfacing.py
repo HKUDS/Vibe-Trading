@@ -32,7 +32,7 @@ def _run(tmp_path: Path) -> SwarmRun:
 
 
 def test_get_run_result_surfaces_error(tmp_path):
-    """get_run_result / get_swarm_status (_run_to_dict) must expose the error."""
+    """get_run_result (_run_to_dict) must expose the error."""
     run = _run(tmp_path)
     view = mcp_server._run_to_dict(run)
     assert view.get("error") and "401" in view["error"]

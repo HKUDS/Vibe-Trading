@@ -77,7 +77,7 @@ _REPLACE_BACKOFF = (0.025, 0.05, 0.1, 0.2, 0.4)  # seconds; len == attempts - 1
 
 # Marker a foreign process leaves in a run directory to ask the owning
 # process to stop the run. The active-run index (src/run_store/runtime.py) is
-# process-local, so a separate `--swarm-cancel` process cannot reach it;
+# process-local, so a separate `desk cancel` process cannot reach it;
 # this file is the only channel between the two processes. The owning
 # runtime polls for it between layers (and in-flight workers see it through
 # _LayerStop), setting its in-memory cancel event when it appears, so a

@@ -399,7 +399,7 @@ docker compose up --build
 - اختر سهما وتابع حجج الصعود والهبوط حتى صدور تقرير اللجنة.
 
 ```bash
-vibe-trading --swarm-run investment_committee '{"target":"TSLA","market":"US"}'
+vibe-trading desk run investment_committee '{"target":"TSLA","market":"US"}'
 ```
 
 ## 🌐 خادم API

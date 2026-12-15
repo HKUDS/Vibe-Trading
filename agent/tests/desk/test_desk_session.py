@@ -21,7 +21,7 @@ from src.swarm.models import SwarmEvent, SwarmRun
 from src.swarm.store import SwarmStore, swarm_runs_root
 from src.tools.desk_runs_tool import DeskRunsTool, desk_run_payload, desk_runs
 from src.tools.spawn_agent_tool import child_exclusion
-from src.tools.swarm_tool import RunDeskTool, SwarmTool
+from src.tools.swarm_tool import RunDeskTool
 
 _USAGE = {"input_tokens": 13, "output_tokens": 7, "total_tokens": 20}
 _NOTICE = "后台运行已完成"
@@ -147,8 +147,7 @@ def test_main_chat_replies_while_desk_runs_then_sees_completion_once(tmp_path, m
                 run, = store.list_runs()
                 assert run.session_id == sid
                 assert child_exclusion(RunDeskTool()) == "parent_bound"
-                assert child_exclusion(SwarmTool()) == "parent_bound"
-                status = await client.get(f"/swarm/runs/{run.id}")
+                status = await client.get(f"/api/desk/runs/{run.id}")
                 assert status.json()["lead"]["status"] == "running"
                 assert status.json()["lead"]["required_progress"]["completed"] == 0
 
@@ -180,7 +179,7 @@ def test_main_chat_replies_while_desk_runs_then_sees_completion_once(tmp_path, m
                 evidence = await client.get(f"/api/desk/runs/{run.id}/evidence")
                 assert evidence.status_code == 200, evidence.text
                 assert evidence.json()["projection"]["records"] == external["evidence"]
-                status = await client.get(f"/swarm/runs/{run.id}")
+                status = await client.get(f"/api/desk/runs/{run.id}")
                 assert status.json()["lead"]["required_progress"] == read["required_progress"]
 
                 workspace = str(service.store.thread_path(sid).parent / "workspace")

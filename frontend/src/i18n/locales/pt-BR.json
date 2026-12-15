@@ -1124,7 +1124,7 @@
       "optionsGreeksPrompt": "Calcular opção Gregos usando Black-Scholes: spot=100, strike=105, taxa livre de risco=3%, vol=25%, vencimento=90 dias, análise Delta/Gamma/Theta/Vega",
       "valueCommittee": "Comitê de Investimento em Valor",
       "valueCommitteeDesc": "Buffett / Munger / Duan Yongping / Li Lu – debate de quatro mestres sobre uma ação",
-      "valueCommitteePrompt": "Use run_swarm com a predefinição value_investing_committee para analisar Tencent (00700.HK): Buffett em fosso e preço, Munger em inversão, Duan Yongping em negócios e gestão, Li Lu em certeza de 10 anos, então o presidente sintetiza consenso e contradições",
+      "valueCommitteePrompt": "Use run_desk com a predefinição value_investing_committee para analisar Tencent (00700.HK): Buffett em fosso e preço, Munger em inversão, Duan Yongping em negócios e gestão, Li Lu em certeza de 10 anos, então o presidente sintetiza consenso e contradições",
       "bottleneckHunter": "Caçador de gargalos na cadeia de suprimentos",
       "bottleneckHunterDesc": "Encontre os pequenos fornecedores sem os quais uma grande tendência não pode funcionar e verifique se eles ainda são baratos",
       "bottleneckHunterPrompt": "Use a habilidade de caçador de gargalos para encontrar oportunidades de gargalo na cadeia de suprimentos da camada 2/3 na infraestrutura de IA (óptica/lasers/substratos InP), pontuar cada ponto de estrangulamento e listar as empresas candidatas que passam pelo portão de avaliação",

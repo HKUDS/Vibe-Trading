@@ -27,7 +27,7 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 it("polls independently, links to the run and stops after the partial verdict", async () => {
   vi.useFakeTimers();
-  const read = vi.spyOn(api, "getSwarmRun").mockResolvedValueOnce({ lead: run }).mockResolvedValue({
+  const read = vi.spyOn(api, "getDeskRun").mockResolvedValueOnce({ lead: run }).mockResolvedValue({
     lead: { ...run, status: "partial", summary: "One role remains outstanding." },
   });
   await act(async () => { render(<DeskLeadCard runId={run.run_id} />, { wrapper: MemoryRouter }); });
@@ -71,7 +71,7 @@ it("opens footnotes that refer to evidence in the lead projection", async () => 
 
 it.each([true, false])("restarts unfinished Desk chat research with resume=%s", async (resume) => {
   const next = Promise.withResolvers<Record<string, unknown>>();
-  const read = vi.spyOn(api, "getSwarmRun").mockResolvedValueOnce({ lead: { ...run, status: "partial" } }).mockReturnValue(next.promise);
+  const read = vi.spyOn(api, "getDeskRun").mockResolvedValueOnce({ lead: { ...run, status: "partial" } }).mockReturnValue(next.promise);
   const retry = vi.spyOn(api, "retrySwarmRun").mockResolvedValue({ id: "next-run", status: "pending", preset_name: "user/research" });
   await act(async () => { render(<DeskLeadCard runId={run.run_id} title="Research" />, { wrapper: MemoryRouter }); });
   await act(async () => fireEvent.click(screen.getByRole("button", { name: resume ? "Resume unfinished work" : "Run again from scratch" })));
@@ -84,7 +84,7 @@ it.each([true, false])("restarts unfinished Desk chat research with resume=%s", 
 
 
 it("hides unsupported actions on archived Desk chat history", async () => {
-  vi.spyOn(api, "getSwarmRun").mockResolvedValue({ lead: { ...run, status: "failed" }, can_resume: false, can_retry: false });
+  vi.spyOn(api, "getDeskRun").mockResolvedValue({ lead: { ...run, status: "failed" }, can_resume: false, can_retry: false });
   await act(async () => { render(<DeskLeadCard runId={run.run_id} />, { wrapper: MemoryRouter }); });
   expect(screen.getByText("Failed")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Resume unfinished work" })).toBeNull();

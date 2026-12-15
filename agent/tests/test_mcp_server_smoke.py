@@ -194,7 +194,10 @@ def test_mcp_server_happy_path() -> None:
             f"expected at least {EXPECTED_MIN_TOOL_COUNT} tools, got {len(tools)}"
         )
         tool_names = {t["name"] for t in tools}
-        assert {"scan_shadow_signals", "paper_trade", "retry_run"} <= tool_names
+        assert {"scan_shadow_signals", "paper_trade", "desk_runs", "run_desk", "list_desk_presets"} <= tool_names
+        assert tool_names.isdisjoint({
+            "run_swarm", "list_swarm_presets", "cancel_swarm", "get_swarm_status", "retry_run",
+        })
         assert tool_names.isdisjoint({"paper_trade_step", "paper_trade_reconcile", "extract_shadow_strategy", "run_shadow_backtest", "render_shadow_report"})
         missing = REQUIRED_TOOL_NAMES - tool_names
         assert not missing, f"required tools missing from catalogue: {sorted(missing)}"
@@ -322,13 +325,13 @@ def test_mcp_stdio_projects_redacted_swarm_metadata(tmp_path: Path) -> None:
                 "id": 2,
                 "method": "tools/call",
                 "params": {
-                    "name": "get_swarm_status",
+                    "name": "get_run_result",
                     "arguments": {"run_id": "mcp-status-run"},
                 },
             },
         )
         response, detail = _wait_for_id(q, 2, CALL_TIMEOUT)
-        assert response is not None, f"get_swarm_status did not respond (status={detail})"
+        assert response is not None, f"get_run_result did not respond (status={detail})"
         status = _extract_tool_result(response)
         assert status["provider"] == "[redacted]"
         assert status["model"] == "[redacted]"

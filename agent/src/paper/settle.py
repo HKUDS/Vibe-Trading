@@ -259,8 +259,10 @@ def _process(ledger, account, markets, timeline, data, cursor, as_of, partial, d
         orders = db.execute(
             """SELECT o.*,s.market,s.currency,s.listing_date,s.is_etf FROM orders o
             JOIN symbols s USING(symbol) WHERE account_id=? AND s.market=? AND next_fill_instant=?
-            AND status IN ('open','cancel_pending') ORDER BY side DESC, submitted_at, id""",
-            (account_id, market, timestamp(instant)),
+            AND status IN ('open','cancel_pending') ORDER BY
+                CASE WHEN ? THEN '' ELSE side END DESC, submitted_at,
+                CASE WHEN ? THEN o.rowid ELSE o.id END""",
+            (account_id, market, timestamp(instant), intraday is not None, intraday is not None),
         ).fetchall()
 
         decisions = []

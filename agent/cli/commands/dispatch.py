@@ -183,8 +183,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.skills:
         return execution._coerce_exit_code(inspection.cmd_skills())
 
-    if (desk_status := desk.dispatch_alias(args)) is not None:
-        return desk_status
     if args.sessions:
         return execution._coerce_exit_code(sessions.cmd_sessions())
     if args.command == "sessions" and args.sessions_command == "migrate":

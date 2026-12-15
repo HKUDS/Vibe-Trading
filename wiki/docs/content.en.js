@@ -519,20 +519,20 @@ vibe-trading --trace RUN_ID    # replay the agent's steps</code></pre>
             id: "run",
             title: "Running a preset",
             body: `
-              <pre><code>vibe-trading --swarm-presets
-vibe-trading --swarm-inspect investment_committee
-vibe-trading --swarm-run investment_committee '{"topic":"BTC outlook"}'</code></pre>
-              <p>Variables are passed as one JSON object. In the interactive terminal use <code>/swarm</code>; the web UI shows each worker's progress live.</p>
+              <pre><code>vibe-trading desk presets
+vibe-trading desk inspect investment_committee
+vibe-trading desk run investment_committee '{"target":"TSLA","market":"US"}'</code></pre>
+              <p>Variables are passed as one JSON object. In the interactive terminal use <code>/desk</code>; the web UI shows each worker's progress live.</p>
             `
           },
           {
             id: "manage",
             title: "Managing runs",
             body: `
-              <pre><code>vibe-trading --swarm-list
-vibe-trading --swarm-show RUN_ID
-vibe-trading --swarm-cancel RUN_ID
-vibe-trading --swarm-retry RUN_ID --swarm-resume   # keep finished tasks</code></pre>
+              <pre><code>vibe-trading desk runs
+vibe-trading desk show RUN_ID
+vibe-trading desk cancel RUN_ID
+vibe-trading desk retry RUN_ID --resume   # keep finished tasks</code></pre>
             `
           },
           {
@@ -880,7 +880,7 @@ vibe-trading --max-iter 40 -p "prompt"</code></pre>
                   <tr><td><code>/model</code></td><td>Switch provider and model</td></tr>
                   <tr><td><code>/memory</code>, <code>/history</code>, <code>/search</code></td><td>Memory, past sessions, full-text search</td></tr>
                   <tr><td><code>/goal</code></td><td>Start or inspect a research goal</td></tr>
-                  <tr><td><code>/swarm</code>, <code>/skill</code></td><td>Swarm presets, skills</td></tr>
+                  <tr><td><code>/desk</code>, <code>/skill</code></td><td>Desk presets, skills</td></tr>
                   <tr><td><code>/show</code>, <code>/pine</code>, <code>/export</code></td><td>Show a run, export Pine Script, export the session</td></tr>
                   <tr><td><code>/journal</code>, <code>/shadow</code></td><td>Trade journal, Shadow Account</td></tr>
                   <tr><td><code>/comps</code>, <code>/dcf</code>, <code>/attrib</code>, <code>/memo</code>, <code>/earnings</code>, <code>/screen</code></td><td>Institutional research</td></tr>
@@ -898,7 +898,7 @@ vibe-trading --max-iter 40 -p "prompt"</code></pre>
         id: "reference/mcp-server",
         title: "MCP server",
         description: "Give Claude Desktop, Cursor, OpenClaw and other MCP clients Vibe-Trading's tools.",
-        lead: "vibe-trading-mcp runs as a stdio subprocess of your MCP client and exposes 83 tools. Research tools work without a model key; run_swarm needs one.",
+        lead: "vibe-trading-mcp runs as a stdio subprocess of your MCP client and exposes 77 tools. Research tools work without a model key; run_desk needs one.",
         sections: [
           {
             id: "config",
@@ -925,7 +925,7 @@ vibe-trading --max-iter 40 -p "prompt"</code></pre>
                 <li><strong>Analysis</strong>: backtest, factor analysis, Alpha Zoo, options, patterns, technical indicators, sentiment, order-book depth, quantlib functions, cash-flow performance.</li>
                 <li><strong>Research projects</strong>: <code>project</code> searches ideas with their regime evidence and reads versioned notes; <code>project_write</code> only adapts a strategy or rebuilds its regime evidence.</li>
                 <li><strong>Brokers</strong>: <code>trading_connections</code>, <code>trading_check</code>, account, positions, orders, quotes and history — read-only.</li>
-                <li><strong>Swarms and runs</strong>: presets, <code>run_swarm</code>, status, results, retry.</li>
+                <li><strong>Desk runs</strong>: presets, <code>run_desk</code>, status, results, retry.</li>
                 <li><strong>Shadow Account</strong>: journal analysis, rule extraction, shadow backtest, report.</li>
               </ul>
               <p>Shell tools stay off on every MCP transport unless you pass <code>--enable-shell-tools</code> or set <code>VIBE_TRADING_ENABLE_SHELL_TOOLS=1</code>.</p>
@@ -992,7 +992,7 @@ vibe-trading playbook create premarket-brief</code></pre>
                   <tr><td><code>POST /sessions/{id}/cancel</code></td><td>Stop the run in flight</td></tr>
                   <tr><td><code>GET /runs</code>, <code>GET /runs/{run_id}</code></td><td>Runs</td></tr>
                   <tr><td><code>POST /upload</code></td><td>Upload a document, data file or image</td></tr>
-                  <tr><td><code>POST /swarm/runs</code></td><td>Start a swarm run</td></tr>
+                  <tr><td><code>POST /api/desk/runs</code></td><td>Start a Desk run</td></tr>
                   <tr><td><code>POST /alpha/bench</code></td><td>Start an Alpha Zoo bench</td></tr>
                   <tr><td><code>/scheduled-runs</code></td><td>Scheduled jobs and templates</td></tr>
                   <tr><td><code>/api/projects</code></td><td>Research projects, ideas, notes, links, evidence refresh and decay scans</td></tr>

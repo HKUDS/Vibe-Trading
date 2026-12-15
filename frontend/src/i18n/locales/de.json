@@ -1124,7 +1124,7 @@
       "optionsGreeksPrompt": "Berechne Option-Greeks mit Black-Scholes: Spot=100, Strike=105, risikofreier Zins=3 %, Vol=25 %, Ablauf=90 Tage, analysiere Delta/Gamma/Theta/Vega",
       "valueCommittee": "Value-Investing-Komitee",
       "valueCommitteeDesc": "Buffett / Munger / Duan Yongping / Li Lu — Vier-Meister-Debatte über eine Aktie",
-      "valueCommitteePrompt": "Verwende run_swarm mit dem Preset value_investing_committee, um Tencent (00700.HK) zu analysieren: Buffett zu Burg und Preis, Munger zu Inversion, Duan Yongping zu Geschäftsmodell und Management, Li Lu zur 10-Jahres-Sicherheit, dann fasst der Vorsitzende Konsens und Widersprüche zusammen",
+      "valueCommitteePrompt": "Verwende run_desk mit dem Preset value_investing_committee, um Tencent (00700.HK) zu analysieren: Buffett zu Burg und Preis, Munger zu Inversion, Duan Yongping zu Geschäftsmodell und Management, Li Lu zur 10-Jahres-Sicherheit, dann fasst der Vorsitzende Konsens und Widersprüche zusammen",
       "bottleneckHunter": "Lieferketten-Engpass-Jäger",
       "bottleneckHunterDesc": "Finde die kleinen Zulieferer, ohne die ein großer Trend nicht läuft, dann prüfe ob sie noch günstig sind",
       "bottleneckHunterPrompt": "Verwende die bottleneck-hunter-Fähigkeit, um Layer-2/3-Lieferketten-Engpass-Chancen in der KI-Infrastruktur zu finden (Optik / Laser / InP-Substrate), bewerte jeden Engpass und liste Kandidaten-Unternehmen, die das Bewertungs-Gate bestehen",

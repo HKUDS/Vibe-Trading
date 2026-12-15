@@ -1124,7 +1124,7 @@
       "optionsGreeksPrompt": "Hitung option Greeks menggunakan Black-Scholes: spot=100, strike=105, risk-free rate=3%, vol=25%, expiry=90 hari, analisis Delta/Gamma/Theta/Vega",
       "valueCommittee": "Value Investing Committee",
       "valueCommitteeDesc": "Buffett / Munger / Duan Yongping / Li Lu — debat empat master untuk satu saham",
-      "valueCommitteePrompt": "Gunakan run_swarm dengan preset value_investing_committee untuk menganalisis Tencent (00700.HK): Buffett membahas moat & price, Munger membahas inversion, Duan Yongping membahas bisnis & manajemen, Li Lu membahas kepastian 10 tahun, lalu ketua merangkum konsensus dan kontradiksi",
+      "valueCommitteePrompt": "Gunakan run_desk dengan preset value_investing_committee untuk menganalisis Tencent (00700.HK): Buffett membahas moat & price, Munger membahas inversion, Duan Yongping membahas bisnis & manajemen, Li Lu membahas kepastian 10 tahun, lalu ketua merangkum konsensus dan kontradiksi",
       "bottleneckHunter": "Pemburu Bottleneck Supply Chain",
       "bottleneckHunterDesc": "Temukan pemasok kecil yang sangat dibutuhkan oleh tren besar, lalu periksa apakah valuasinya masih murah",
       "bottleneckHunterPrompt": "Gunakan skill bottleneck-hunter untuk mencari peluang bottleneck supply chain Layer 2/3 pada infrastruktur AI (optics / lasers / InP substrates), beri skor setiap choke point dan daftar perusahaan kandidat yang lolos valuation gate",

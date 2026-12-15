@@ -160,7 +160,7 @@ def cmd_compact(ctx: Any = None, *args: str) -> int:
     return 0
 
 
-# /clear, /journal, /shadow, /swarm, /debug, /quit
+# /clear, /journal, /shadow, /desk, /debug, /quit
 
 
 def cmd_clear(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
@@ -266,15 +266,15 @@ def cmd_shadow(ctx: Any = None, *args: str) -> int:
     return 0
 
 
-def cmd_swarm(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
-    """Dispatch to the canonical swarm slash command module.
+def cmd_desk(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
+    """Dispatch to the canonical Desk slash command module.
 
     Args:
         ctx: Unused interactive context.
-        *args: Swarm subcommand and arguments joined into a command line.
+        *args: Desk subcommand and arguments joined into a command line.
 
     Returns:
-        Swarm handler's exit status, or one if dispatch raises an exception.
+        Desk handler's exit status, or one if dispatch raises an exception.
     """
     try:
         from cli.commands.swarm import dispatch
@@ -282,7 +282,7 @@ def cmd_swarm(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
         return dispatch(" ".join(args))
     except Exception as exc:  # noqa: BLE001
         console = _resolve_console()
-        console.print(Text(f"/swarm failed: {exc}", style="bold red"))
+        console.print(Text(f"/desk failed: {exc}", style="bold red"))
         return 1
 
 
@@ -342,7 +342,7 @@ _DISPATCH = {
     "clear": cmd_clear,
     "journal": cmd_journal,
     "shadow": cmd_shadow,
-    "swarm": cmd_swarm,
+    "desk": cmd_desk,
     "debug": cmd_debug,
     "quit": cmd_quit,
 }
@@ -374,7 +374,7 @@ __all__ = [
     "cmd_clear",
     "cmd_journal",
     "cmd_shadow",
-    "cmd_swarm",
+    "cmd_desk",
     "cmd_debug",
     "cmd_quit",
 ]

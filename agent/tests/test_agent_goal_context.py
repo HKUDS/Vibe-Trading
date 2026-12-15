@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import threading
-from concurrent.futures import ThreadPoolExecutor
 
 from src.tools.path_utils import FileRoots
 
@@ -120,41 +119,6 @@ def test_agent_loop_accounts_goal_token_and_turn_usage(tmp_path: Path, monkeypat
     assert updated.turns_used == 1
 
 
-def test_detached_swarm_usage_stays_with_the_originating_goal_and_run(tmp_path, monkeypatch):
-    monkeypatch.setattr("src.agent.tuning.GOAL_MAX_CONTINUATIONS", 0, raising=False)
-    monkeypatch.setenv("VIBE_TRADING_GOAL_DB_PATH", str(tmp_path / "goals.db"))
-    store = GoalStore()
-    session_id = "swarm-session"
-    goal = store.replace_goal(session_id=session_id, objective="Evaluate momentum.", criteria=["Define thesis"])
-    run_dir = tmp_path / "original"
-    agent = _agent(_CapturingLLM(total_tokens=17), run_dir)
-    agent.run("Start research.", session_id=session_id)
-    charge = agent.usage.capture_swarm_usage()
-    assert charge is not None
-
-    next_dir = tmp_path / "next"
-    next_dir.mkdir()
-    agent.memory.run_dir = str(next_dir)
-    agent.run("Continue research.", session_id=session_id)
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(charge, [{"input_tokens": 10, "output_tokens": 2}] * 8))
-
-    updated = store.get_goal(goal.goal_id)
-    assert updated.tokens_used == 130
-    assert updated.turns_used == 2
-    original_receipt = run_dir / "llm_usage.json"
-    original_usage = json.loads(original_receipt.read_text())
-    assert original_usage["totals"]["total_tokens"] == 113
-    assert original_usage["totals"]["calls"] == 9
-    assert json.loads((next_dir / "llm_usage.json").read_text())["totals"]["total_tokens"] == 17
-
-    replacement = store.replace_goal(session_id=session_id, objective="Review risk.", criteria=["Review exposure"])
-    charge({"total_tokens": 99})
-    assert store.get_goal(replacement.goal_id).tokens_used == 0
-    assert store.get_goal(goal.goal_id).tokens_used == 130
-    assert json.loads(original_receipt.read_text()) == original_usage
-
-
 def test_desk_usage_stays_out_of_the_originating_goal(tmp_path, monkeypatch):
     from functools import partial
     from time import monotonic, sleep
@@ -188,7 +152,7 @@ def test_desk_usage_stays_out_of_the_originating_goal(tmp_path, monkeypatch):
     ))
     monkeypatch.setattr(lead, "DeskModel", partial(DeskModel, provider=DeskLLM))
     monkeypatch.setattr(lead, "swarm_runs_root", lambda: tmp_path / "swarms")
-    tool = agent.registry.get("run_swarm")
+    tool = agent.registry.get("run_desk")
     try:
         payload = json.loads(tool.execute(prompt="Evaluate momentum.", preset_name="risk_committee"))
         assert payload["status"] == "pending", payload

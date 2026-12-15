@@ -1,4 +1,4 @@
-"""Swarm HTTP routes.
+"""Desk runtime and historical archive HTTP routes.
 
 Mounted by ``agent/api_server.py`` via ``register_swarm_routes(app, ...)``.
 """
@@ -72,8 +72,8 @@ def register_swarm_routes(
 
     # --- Routes ---
 
-    @app.get("/swarm/presets", dependencies=[Depends(require_auth)])
-    async def list_swarm_presets():
+    @app.get("/api/desk/presets", dependencies=[Depends(require_auth)])
+    async def list_desk_presets():
         """List Desk presets.
 
         Authenticated for the same reason as ``/skills``: the preset inventory
@@ -84,15 +84,7 @@ def register_swarm_routes(
 
         return list_presets()
 
-    @app.post("/swarm/runs", dependencies=[Depends(require_auth)])
-    def create_swarm_run(payload: dict):
-        """Start a lead Desk run using the historical Swarm URL."""
-        from src.api.desk_routes import launch_from_payload
-
-        return launch_from_payload(payload, compatibility=True)
-
     @app.post("/api/desk/runs/{run_id}/retry", dependencies=[Depends(require_auth)])
-    @app.post("/swarm/runs/{run_id}/retry", dependencies=[Depends(require_auth)])
     def retry_desk_run(run_id: str, resume: bool = False):
         """Fork a terminal run, optionally retaining verified completed work."""
         from src.desk.checkpoint import retry_run
@@ -112,8 +104,8 @@ def register_swarm_routes(
         return {"id": new_id, "run_id": new_id, "status": run.status.value, "preset_name": run.preset_name,
                 "kind": "desk", "retry_source": run_id, "resume": resume}
 
-    @app.get("/swarm/runs", dependencies=[Depends(require_auth)])
-    async def list_swarm_runs(limit: int = Query(20, ge=1, le=100)):
+    @app.get("/api/desk/history", dependencies=[Depends(require_auth)])
+    async def list_desk_history(limit: int = Query(20, ge=1, le=100)):
         """List swarm runs newest first with projected status."""
         from src.desk.entry import desk_card_fields
 
@@ -139,7 +131,7 @@ def register_swarm_routes(
             )
         return items
 
-    @app.get("/swarm/runs/{run_id}", dependencies=[Depends(require_auth)])
+    @app.get("/api/desk/runs/{run_id}", dependencies=[Depends(require_auth)])
     async def get_swarm_run(run_id: str):
         """Return swarm run detail with projected run and task statuses."""
         _host_validate_path_param(run_id, "run_id")
@@ -221,7 +213,7 @@ def register_swarm_routes(
         }
 
     @app.get(
-        "/swarm/runs/{run_id}/events",
+        "/api/desk/runs/{run_id}/events",
         dependencies=[Depends(require_event_stream_auth)],
     )
     async def swarm_run_events(
@@ -267,7 +259,7 @@ def register_swarm_routes(
 
         return StreamingResponse(event_stream(), media_type="text/event-stream")
 
-    @app.post("/swarm/runs/{run_id}/cancel", dependencies=[Depends(require_auth)])
+    @app.post("/api/desk/runs/{run_id}/cancel", dependencies=[Depends(require_auth)])
     async def cancel_swarm_run(run_id: str):
         """Cancel an active swarm run."""
         _host_validate_path_param(run_id, "run_id")

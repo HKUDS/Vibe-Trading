@@ -71,7 +71,7 @@ it("cancels the stale Desk name lookup when the chat card switches to a classic 
 it("resumes a partial Desk without displaying its old report as the new result", async () => {
   localStorage.clear();
   const getRun = Promise.withResolvers<Record<string, unknown>>();
-  vi.spyOn(api, "getSwarmRun").mockReturnValue(getRun.promise);
+  vi.spyOn(api, "getDeskRun").mockReturnValue(getRun.promise);
   vi.spyOn(api.desk, "definition").mockResolvedValue(definition);
   const retry = vi.spyOn(api, "retrySwarmRun").mockResolvedValue({ id: "next-desk", status: "pending", preset_name: definition.definition_id });
   const { unmount } = render(<SwarmStatusCard status={{ ...status, revision: 1,

@@ -2,7 +2,7 @@
 
 ## 🔌 MCP Plugin
 
-Vibe-Trading exposes 81 MCP tools for any MCP-compatible client. Runs as a stdio subprocess — no server setup needed. Core research tools work with zero API keys for HK/US/crypto; trading connector tools use the selected connector profile, and background Desk research starts with `run_desk` and requires an LLM key.
+Vibe-Trading exposes 77 MCP tools for any MCP-compatible client. Runs as a stdio subprocess — no server setup needed. Core research tools work with zero API keys for HK/US/crypto; trading connector tools use the selected connector profile, and background Desk research starts with `run_desk` and requires an LLM key.
 
 **Environment variables:** the client spawns the server itself, so a shell `export` never reaches it — set them in the client's `env` block. Generated backtest code is sandboxed to the allowed run roots, so writing results into a workspace of your own needs `VIBE_TRADING_ALLOWED_RUN_ROOTS`:
 
@@ -71,10 +71,10 @@ with `--host` / `--port`.
 
 </details>
 
-**MCP tools exposed (81):** `list_skills`, `load_skill`, `start_research_goal`, `get_research_goal`, `update_research_goal`, `add_goal_evidence`, `update_research_goal_status`, `backtest`, `factor_analysis`, `alpha_zoo`, `alpha_bench`, `analyze_options`, `analyze_options_payoff`, `pattern_recognition`, `read_url`, `read_document`, `web_search`, `write_file`, `read_file`, `read_run_artifact`, `list_backtest_runs`, `project`, `project_write`, `trading_connections`, `trading_select_connection`, `trading_check`, `trading_account`, `trading_positions`, `trading_orders`, `trading_quote`, `trading_history`, `list_swarm_presets`, `run_desk`, `run_swarm`, `desk_runs`, `get_market_data`, `get_fund_flow`, `get_dragon_tiger`, `get_northbound_flow`, `get_southbound_flow`, `get_margin_trading`, `get_block_trades`, `get_shareholder_count`, `get_lockup_expiry`, `get_sector_info`, `get_research_reports`, `get_stock_news`, `get_sec_filings`, `get_financial_statements`, `get_options_chain`, `history_data`, `get_stock_profile`, `screen_market`, `search_symbol`, `get_macro_series`, `iwencai_search`, `get_institutional_holdings`, `etf_holdings`, `prediction_market`, `research_papers`, `cancel_swarm`, `get_swarm_status`, `get_run_result`, `list_runs`, `reap_stale_runs`, `retry_run`, `analyze_trade_journal`, `scan_shadow_signals`, `quantlib_call`, `cashflow_performance`, `orderbook_depth`, `sentiment`, `technical_indicators`, `get_fundamentals`, `get_fund_nav`, `get_cn_macro_series`, `get_cn_announcements`, `search_broker_reports`, `paper_account`, `paper_trade`, `research_lab`.
+**MCP tools exposed (77):** `list_skills`, `load_skill`, `start_research_goal`, `get_research_goal`, `update_research_goal`, `add_goal_evidence`, `update_research_goal_status`, `backtest`, `factor_analysis`, `alpha_zoo`, `alpha_bench`, `analyze_options`, `analyze_options_payoff`, `pattern_recognition`, `read_url`, `read_document`, `web_search`, `write_file`, `read_file`, `read_run_artifact`, `list_backtest_runs`, `project`, `project_write`, `trading_connections`, `trading_select_connection`, `trading_check`, `trading_account`, `trading_positions`, `trading_orders`, `trading_quote`, `trading_history`, `list_desk_presets`, `run_desk`, `desk_runs`, `get_market_data`, `get_fund_flow`, `get_dragon_tiger`, `get_northbound_flow`, `get_southbound_flow`, `get_margin_trading`, `get_block_trades`, `get_shareholder_count`, `get_lockup_expiry`, `get_sector_info`, `get_research_reports`, `get_stock_news`, `get_sec_filings`, `get_financial_statements`, `get_options_chain`, `history_data`, `get_stock_profile`, `screen_market`, `search_symbol`, `get_macro_series`, `iwencai_search`, `get_institutional_holdings`, `etf_holdings`, `prediction_market`, `research_papers`, `get_run_result`, `list_runs`, `reap_stale_runs`, `analyze_trade_journal`, `scan_shadow_signals`, `quantlib_call`, `cashflow_performance`, `orderbook_depth`, `sentiment`, `technical_indicators`, `get_fundamentals`, `get_fund_nav`, `get_cn_macro_series`, `get_cn_announcements`, `search_broker_reports`, `paper_account`, `paper_trade`, `research_lab`.
 
-`cancel_swarm(run_id)` requests cooperative cancellation from the process
-running the Desk workflow. Poll `get_swarm_status` for the final run state.
+`desk_runs(action="cancel", run_id=run_id)` requests cooperative cancellation from the process
+running the Desk workflow. Poll `desk_runs(action="status", run_id=run_id)` for the final run state.
 
 `project` reads [research projects](research.md#research-projects): `search`
 over projects, ideas (evidence-gated unless `gated` is false) and notes, `get`,
@@ -109,7 +109,7 @@ other source returns results.
 
 ### External MCP tools for Desk
 
-Call `run_desk` with the original research request and optional `preset_name` and `variables`. It immediately returns a run ID and a Desk link. `run_swarm` remains a launch alias. Historical Desk DAG reports can still be read through their saved runs.
+Call `run_desk` with the original research request and optional `preset_name` and `variables`. It immediately returns a run ID and a Desk link. Historical Desk DAG reports can still be read through their saved runs.
 
 <details>
 <summary><b>Install from ClawHub (one command)</b></summary>

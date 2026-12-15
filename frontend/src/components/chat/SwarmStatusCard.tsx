@@ -211,7 +211,7 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
       try {
-        const payload = await api.getSwarmRun(activeRunId);
+        const payload = await api.getDeskRun(activeRunId);
         const snapshot = buildSwarmStatusFromRunDetail(payload, activeRunId);
         if (!disposed && snapshot) {
           setContinued(mergeSwarmRunUsage(snapshot, payload));
@@ -329,7 +329,7 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status: originalS
         )}
         {activeRunId && (
           <button type="button" className="mt-3 rounded border px-3 py-1 text-xs" onClick={() => {
-            void api.cancelSwarmRun(activeRunId).catch((error) => setResumeError(String(error)));
+            void api.cancelDeskRun(activeRunId).catch((error) => setResumeError(String(error)));
           }}>{t("agent.cancel")}</button>
         )}
         {resumeError && <p role="alert" className="mt-2 text-xs text-destructive">{resumeError}</p>}

@@ -505,14 +505,13 @@ def start_desk_from_request(
 
 
 class DeskTool(BaseTool):
-    """Host bindings shared by Desk tools and the original launcher."""
+    """Session and policy bindings shared by the Desk tools."""
 
     name = ""
     description = (
         "Start a background Desk research team from the original natural-language request. "
         "Returns its run ID and Desk link immediately. Use desk_runs for results and cancellation."
     )
-    catalog_summary = "Compatibility alias for run_desk; starts a background research run."
     parameters = {
         "type": "object",
         "properties": {
@@ -554,7 +553,7 @@ class DeskTool(BaseTool):
             JSON acknowledgment containing the run ID and panel link.
         """
         if kwargs.get("resume_run_id"):
-            return json.dumps({"status": "error", "error": "Desk runs cannot be resumed. Read the previous run or start a new one."})
+            return json.dumps({"status": "error", "error": "Use desk_runs with action=resume and the saved run ID."})
         project = current()
         return json.dumps(start_desk_from_request(
             kwargs.get("prompt", ""), preset_name=kwargs.get("preset_name"),
@@ -637,9 +636,3 @@ class RunDeskTool(DeskTool):
             "display_name": document["display_name"], "nodes": document["nodes"], "edges": document["edges"],
             "playbook": document["playbook"], **result,
         }, sink=RESULT_SINK), ensure_ascii=False)
-
-
-class SwarmTool(DeskTool):
-    """Preserve the original launch-only tool contract."""
-
-    name = "run_swarm"

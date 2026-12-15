@@ -1113,7 +1113,7 @@
       "optionsGreeksDesc": "オプションを評価し、株価・時間・ボラティリティの変化にどれだけ反応するか（Greeks）を確認",
       "valueCommittee": "バリュー投資委員会",
       "valueCommitteeDesc": "Buffett / Munger / Duan Yongping / Li Lu の4視点で1銘柄を討論",
-      "valueCommitteePrompt": "run_swarm で value_investing_committee プリセットを使い、Tencent (00700.HK) を分析してください: Buffett は moat と価格、Munger は反転思考、Duan Yongping は事業と経営陣、Li Lu は10年確度を評価し、議長が合意点と矛盾点を統合してください",
+      "valueCommitteePrompt": "run_desk で value_investing_committee プリセットを使い、Tencent (00700.HK) を分析してください: Buffett は moat と価格、Munger は反転思考、Duan Yongping は事業と経営陣、Li Lu は10年確度を評価し、議長が合意点と矛盾点を統合してください",
       "bottleneckHunter": "サプライチェーン・ボトルネックハンター",
       "bottleneckHunterDesc": "大きなトレンドに欠かせない小規模サプライヤーを見つけ、まだ割安かを確認",
       "bottleneckHunterPrompt": "bottleneck-hunter スキルを使い、AI インフラ (光通信 / レーザー / InP 基板) の Layer 2/3 サプライチェーン・ボトルネック機会を探し、各ボトルネックを採点して、バリュエーションゲートを通過する候補企業を挙げてください",

@@ -311,16 +311,11 @@ def _plan(definition_id: str, as_of: str | None = None):
 
 
 @router.post("/runs")
-def _launch(payload: dict[str, Any]):
-    return launch_from_payload(payload)
-
-
-def launch_from_payload(payload: dict[str, Any], *, compatibility: bool = False) -> dict:
-    """Start a lead run using a Desk definition or a legacy preset name.
+def launch_from_payload(payload: dict[str, Any]) -> dict:
+    """Start a lead run using a Desk definition.
 
     Args:
         payload: Requested definition, inputs, revision and optional cutoff.
-        compatibility: Also accept the legacy preset_name field.
 
     Returns:
         The pending run acknowledgment.
@@ -331,17 +326,13 @@ def launch_from_payload(payload: dict[str, Any], *, compatibility: bool = False)
     from src.desk.entry import DeskModelConfigurationError, DeskRevisionConflict, DeskVariableError, start_desk_run
 
     definition_id = payload.get("definition_id")
-    if definition_id is not None or not compatibility:
-        if not isinstance(definition_id, str):
-            raise HTTPException(400, "Expected a builtin/<id> or user/<id> definition.")
-        _definition_path(definition_id)
-        preset = definition_id
-    else:
-        preset = payload.get("preset_name", "")
+    if not isinstance(definition_id, str):
+        raise HTTPException(400, "Expected a builtin/<id> or user/<id> definition.")
+    _definition_path(definition_id)
 
     try:
         run_id = start_desk_run(
-            preset, payload.get("user_vars", {}), revision=payload.get("revision"),
+            definition_id, payload.get("user_vars", {}), revision=payload.get("revision"),
             as_of=payload.get("as_of"), language=payload.get("language"),
         )
     except FileNotFoundError as exc:
@@ -358,7 +349,7 @@ def launch_from_payload(payload: dict[str, Any], *, compatibility: bool = False)
         raise HTTPException(422, {"code": exc.code, "message": str(exc), "fields": exc.fields}) from None
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    return {"id": run_id, "status": "pending", "preset_name": preset}
+    return {"id": run_id, "status": "pending", "preset_name": definition_id}
 
 
 def _load_desk_run(run_id: str) -> tuple[SwarmStore, SwarmRun]:

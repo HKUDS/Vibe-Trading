@@ -93,7 +93,7 @@ function Run({ id }: { id: string }) {
     async function loadDetails() {
       reading = true;
       try {
-        const run = await api.getSwarmRun(encodedId);
+        const run = await api.getDeskRun(encodedId);
         if (!active) return;
         if (run.kind !== "desk") {
           terminal = true;
@@ -190,7 +190,7 @@ function Run({ id }: { id: string }) {
     setCancelling(true);
     setCancelError(undefined);
     try {
-      await api.cancelSwarmRun(encodedId);
+      await api.cancelDeskRun(encodedId);
       if (isCurrent()) reload.current?.();
     } catch (error) {
       if (isCurrent()) {

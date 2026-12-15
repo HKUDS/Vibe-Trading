@@ -301,8 +301,8 @@ _ORDER_STATUS_NAMES = {
 #: A synthetic 1_000-share session priced at 10.00 / 10.20; at ratio 0.1 a
 #: market order caps at floor(1_000 x 0.1 / 100) x 100 = 100 shares.
 _V13_BARS: tuple[tuple[float, float, float, float, float], ...] = (
-    (10.00, 10.00, 10.00, 10.00, 600.0),
-    (10.20, 10.20, 10.20, 10.20, 400.0),
+    (10.00, 10.00, 10.00, 10.00, 1000.0),
+    (10.20, 10.20, 10.20, 10.20, 0.0),
 )
 
 
@@ -379,7 +379,7 @@ def _run_v13(orders: list[dict[str, Any]], *, ratio: float = 0.1) -> tuple[str, 
 
 
 def _v13_mixed_orders() -> list[dict[str, Any]]:
-    """One partial market, one unfilled limit, one rejection, one full fill."""
+    """One partial market, one unfilled limit, one rejection, one starved by prior fills."""
     return [
         {"symbol": _SYM, "side": "buy", "qty": 300},
         {"symbol": _SYM, "side": "buy", "qty": 100, "limit": 9.50},
@@ -426,7 +426,7 @@ def test_v13_order_states_cover_the_lifecycle_mix() -> None:
     _, document = _run_v13(_v13_mixed_orders())
     rows = document["order_states"]
 
-    assert [row["status"] for row in rows] == ["canceled", "canceled", "rejected", "held"]
+    assert [row["status"] for row in rows] == ["canceled", "canceled", "rejected", "canceled"]
     for row in rows:
         assert set(row) == _ORDER_STATE_KEYS
         assert row["status"] in _ORDER_STATUS_NAMES
@@ -438,7 +438,7 @@ def test_v13_order_states_cover_the_lifecycle_mix() -> None:
     unfilled = rows[1]
     assert (unfilled["amount"], unfilled["filled"], unfilled["price"]) == (100.0, 0.0, 0.0)
     assert (rows[2]["amount"], rows[2]["filled"], rows[2]["price"]) == (150.0, 0.0, 0.0)
-    assert (rows[3]["amount"], rows[3]["filled"], rows[3]["price"]) == (100.0, 100.0, 10.00)
+    assert (rows[3]["amount"], rows[3]["filled"], rows[3]["price"]) == (100.0, 0.0, 0.0)
 
 
 def test_v13_order_states_keep_submission_order_past_pt9() -> None:
@@ -448,7 +448,7 @@ def test_v13_order_states_keep_submission_order_past_pt9() -> None:
         + [{"symbol": _SYM, "side": "buy", "qty": 300}]
         + [{"symbol": _SYM, "side": "buy", "qty": 100, "limit": 9.50}]
     )
-    _, document = _run_v13(orders)
+    _, document = _run_v13(orders, ratio=1.0)
     rows = document["order_states"]
 
     assert [row["order_id"] for row in rows] == [f"pt-{index}" for index in range(11)], (
@@ -476,4 +476,4 @@ def test_v13_cash_and_positions_are_conserved() -> None:
         bought += _money(fill["qty"])
     assert _money(document["end_state"]["cash"]) == cash
     held = {row["symbol"]: _money(row["qty"]) for row in document["end_state"]["positions"]}
-    assert held == {_SYM: bought} == {_SYM: Decimal("200")}
+    assert held == {_SYM: bought} == {_SYM: Decimal("100")}

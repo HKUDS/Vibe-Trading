@@ -155,3 +155,118 @@ def test_manual_order_only_uses_full_bars_after_submission(snapshot, tmp_path, m
         assert settle(ledger, prices, aid, _time(DAY + "T08:00")).status == "settled"
         (fill,) = service._detail(ledger, aid)["fills"]
         assert "01:45" in fill["fill_instant"]
+
+
+def test_saved_and_snapshot_share_one_bar_across_orders(tmp_path, monkeypatch):
+    from functools import partial
+
+    from src.paper.matching import simulation
+    from tests import test_paper_trade_5m_partial_fills as t
+
+    day, symbol = t._DAY, t._SYM
+    five = {symbol: _intraday(day, ((10.10, 10.20, 9.90, 10.10, 100.0),))}
+    monkeypatch.setattr(
+        simulation,
+        "simulate",
+        partial(
+            simulation.simulate,
+            loader=_FakeLoader(five),
+            ch_client=t._FakeChClient(),
+            calendar_client=t._FakeCalendarClient(frozenset({day})),
+            limits_client=None,
+        ),
+    )
+    expected = [(100, 10, 5.01)]
+    for extra in ({"fill_model": "volume_share"}, {}):
+        result = write(
+            PaperAction(
+                action="simulate",
+                simulation=dict(
+                    market="cn_a",
+                    interval="5m",
+                    from_date=day,
+                    to_date=day,
+                    orders=[t._buy(10.0, 200)] * 2,
+                    account_state=dict(cash=100000, positions=[]),
+                    **extra,
+                ),
+            )
+        )
+        assert [(f["qty"], f["price"], f["fee"]) for f in result["fills"]] == expected
+
+    start = _time(day + "T00:00")
+    with Ledger.open(tmp_path / "test.db") as ledger:
+        account = service._apply(
+            ledger,
+            PaperAction(
+                action="create",
+                base_currency="CNY",
+                interval="5m",
+                label="audit",
+                cash=100000,
+                request_id="abc",
+                automatic=False,
+            ),
+            start,
+            None,
+        )
+        series = {t._PREV: [10] * 4, day: [10.1, 10.2, 9.9, 10.2]}
+        prices = _prices(ledger, {symbol: series, PROBES["cn_a"]: series})
+        for i in range(2):
+            assert submit(
+                ledger,
+                prices,
+                account["id"],
+                symbol=symbol,
+                side="buy",
+                qty=200,
+                order_type="limit",
+                limit_price=10,
+                as_of=start,
+                client_order_id=str(i),
+                metadata=_instrument,
+            ).order_id
+        monkeypatch.setattr("backtest.loaders.tushare.DataLoader", lambda: _FakeLoader(five))
+        assert settle(ledger, prices, account["id"], _time(day + "T08:00")).status == "settled"
+        fills = service._detail(ledger, account["id"])["fills"]
+        assert [(f["qty"], float(f["price"]), float(f["fee"])) for f in fills] == expected
+
+
+def test_saved_market_order_cannot_reopen_after_price_limit(tmp_path, monkeypatch):
+    start = _time(DAY + "T00:00")
+    bars = ((11, 11, 11, 11, 100), (10, 10, 10, 10, 100))
+    frames = {SYMBOL: _intraday(DAY, bars)}
+    monkeypatch.setattr("backtest.loaders.tushare.DataLoader", lambda: _FakeLoader(frames))
+    with Ledger.open(tmp_path / "blocked.db") as ledger:
+        account = service._apply(
+            ledger,
+            PaperAction(
+                action="create",
+                base_currency="CNY",
+                interval="5m",
+                label="audit",
+                cash=100000,
+                request_id="blocked",
+                automatic=False,
+            ),
+            start,
+            None,
+        )
+        series = {"2026-12-03": [10] * 4, DAY: [11, 11, 10, 10]}
+        prices = _prices(ledger, {SYMBOL: series, PROBES["cn_a"]: series})
+        assert submit(
+            ledger,
+            prices,
+            account["id"],
+            symbol=SYMBOL,
+            side="buy",
+            qty=100,
+            as_of=start,
+            client_order_id="market",
+            metadata=_instrument,
+        ).order_id
+        assert settle(ledger, prices, account["id"], _time(DAY + "T08:00")).status == "settled"
+        detail = service._detail(ledger, account["id"])
+        assert not detail["fills"]
+        assert detail["orders"][0]["status"] == "expired"
+        assert detail["orders"][0]["reason_code"] == "limit_up"

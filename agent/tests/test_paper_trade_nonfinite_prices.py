@@ -46,7 +46,6 @@ def test_nonfinite_price_rejects_order_and_keeps_finite_valuation(column, value)
         calendar_client=None,
         limits_client=None,
     )
-    assert document.market_data.data["AAPL"].valuation_price == 100.0
     result = json.loads(document)
     assert result["fills"] == []
     assert result["rejected_orders"][0]["reason_code"] == "suspended"

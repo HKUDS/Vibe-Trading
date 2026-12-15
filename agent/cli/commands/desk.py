@@ -38,38 +38,6 @@ def dispatch(args: Namespace) -> int:
     return execution._coerce_exit_code(result)
 
 
-def dispatch_alias(args: Namespace) -> int | None:
-    """Translate historical flags without changing their precedence or syntax.
-
-    Args:
-        args: Parsed top-level CLI options.
-
-    Returns:
-        Desk exit status or None when no historical flag was given.
-    """
-    if args.swarm_presets:
-        return dispatch(Namespace(desk_command="presets"))
-    if args.swarm_inspect:
-        return dispatch(Namespace(desk_command="inspect", preset=args.swarm_inspect))
-    if args.swarm_run:
-        parsed = swarm_runtime._parse_swarm_run_args(args.swarm_run)
-        if parsed is None:
-            return common.EXIT_USAGE_ERROR
-        return dispatch(Namespace(desk_command="run", preset=parsed[0], variables=parsed[1]))
-    if args.swarm_list:
-        return dispatch(Namespace(desk_command="runs"))
-    if args.swarm_show:
-        return dispatch(Namespace(desk_command="show", run_id=args.swarm_show))
-    if args.swarm_cancel:
-        return dispatch(Namespace(desk_command="cancel", run_id=args.swarm_cancel))
-    if args.swarm_retry:
-        return dispatch(Namespace(desk_command="retry", run_id=args.swarm_retry, resume=args.swarm_resume))
-    if args.swarm_resume:
-        common.console.print("[red]--swarm-resume requires --swarm-retry RUN_ID[/red]")
-        return common.EXIT_USAGE_ERROR
-    return None
-
-
 def _definitions(args: Namespace) -> int:
     """Dispatch a parsed Desk command and print its local result.
 

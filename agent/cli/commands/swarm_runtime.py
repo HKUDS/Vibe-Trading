@@ -14,37 +14,15 @@ def _truncate_swarm_vars_preview(value: str) -> str:
 
 
 def _print_swarm_vars_json_error(vars_json: str, exc: common.json.JSONDecodeError) -> None:
-    """Print actionable JSON diagnostics for ``--swarm-run`` vars."""
+    """Print actionable JSON diagnostics for ``desk run`` vars."""
     preview = common.rich_escape(_truncate_swarm_vars_preview(vars_json))
     common.console.print(
-        "[red]Invalid JSON for --swarm-run VARS.[/red]\n"
+        "[red]Invalid JSON for desk run VARS.[/red]\n"
         f"Offending string: {preview}\n"
         f"JSON parse error: {common.rich_escape(str(exc))}\n"
         f"Correct usage: {common.SWARM_RUN_USAGE}\n"
         "shell quoting is the usual culprit; wrap the JSON in single quotes."
     )
-
-
-def _parse_swarm_run_args(values: list[str]) -> tuple[str, common.Optional[str]] | None:
-    """Validate ``--swarm-run`` values before starting the swarm."""
-    if len(values) > 2:
-        extras = ", ".join(common.rich_escape(repr(token)) for token in values[2:])
-        common.console.print(
-            "[red]Invalid --swarm-run arguments:[/red] "
-            f"unexpected extra token(s): {extras}\n"
-            f"Correct usage: {common.SWARM_RUN_USAGE}"
-        )
-        return None
-
-    preset = values[0]
-    vars_json = values[1] if len(values) > 1 else None
-    if vars_json:
-        try:
-            common.json.loads(vars_json)
-        except common.json.JSONDecodeError as exc:
-            _print_swarm_vars_json_error(vars_json, exc)
-            return None
-    return preset, vars_json
 
 
 def cmd_swarm_run_live(preset: str, vars_json: common.Optional[str] = None) -> common.Optional[int]:
@@ -189,10 +167,10 @@ def cmd_swarm_list() -> None:
     runs = store.list_runs()
 
     if not runs:
-        common.console.print("[dim]No swarm runs yet[/dim]")
+        common.console.print("[dim]No Desk runs yet[/dim]")
         return
 
-    table = common.Table(title="Swarm Runs", show_lines=False)
+    table = common.Table(title="Desk Runs", show_lines=False)
     table.add_column("Run ID", style="cyan", no_wrap=True)
     table.add_column("Preset")
     table.add_column("Status", width=12)
@@ -230,7 +208,7 @@ def cmd_swarm_show(run_id: str) -> None:
     run = store.load_run(run_id)
 
     if run is None:
-        common.console.print(f"[red]Swarm run {run_id} not found[/red]")
+        common.console.print(f"[red]Desk run {run_id} not found[/red]")
         return
 
     status_color = {

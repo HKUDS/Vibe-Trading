@@ -101,17 +101,17 @@ def test_resume_routes_and_session_scope(sandbox, monkeypatch):
     monkeypatch.setattr(api_server, "_API_KEY", "")
     client = TestClient(api_server.app, client=("127.0.0.1", 50000))
     assert json.loads(desk_runs("resume", source, origin_session="other"))["status"] == "error"
-    assert client.get(f"/swarm/runs/{source}").json()["can_resume"]
-    for route in ("swarm", "api/desk"):
-        response = client.post(f"/{route}/runs/{source}/retry?resume=true")
-        assert response.status_code == 200, response.text
-        new_id = response.json()["id"]
-        view = _await_finish(sandbox, new_id)
-        assert view.subtasks[0]["reused_from"] == source
-        payload = client.get(f"/swarm/runs/{new_id}").json()["lead"]
-        assert payload["subtasks"][0]["tokens_used"] == 0
+    assert client.get(f"/api/desk/runs/{source}").json()["can_resume"]
+    assert client.post(f"/swarm/runs/{source}/retry?resume=true").status_code == 404
+    response = client.post(f"/api/desk/runs/{source}/retry?resume=true")
+    assert response.status_code == 200, response.text
+    new_id = response.json()["id"]
+    view = _await_finish(sandbox, new_id)
+    assert view.subtasks[0]["reused_from"] == source
+    payload = client.get(f"/api/desk/runs/{new_id}").json()["lead"]
+    assert payload["subtasks"][0]["tokens_used"] == 0
     for result in (json.loads(desk_runs("resume", source, origin_session="owner")),
-                   json.loads(mcp_server.retry_run(source, resume=True))):
+                   json.loads(mcp_server.desk_runs("resume", source))):
         assert "run_id" in result, result
         assert _await_finish(sandbox, result["run_id"]).subtasks[0]["reused_from"] == source
 

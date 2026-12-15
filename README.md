@@ -444,7 +444,7 @@ missing names and data gaps are recorded in the result's `_meta`.
 - **Run an investment committee.** Choose a stock and follow the bull and bear cases through to the final report.
 
 ```bash
-vibe-trading --swarm-run investment_committee '{"target":"TSLA","market":"US"}'
+vibe-trading desk run investment_committee '{"target":"TSLA","market":"US"}'
 ```
 
 ## 🌐 API Server

@@ -5,13 +5,13 @@ import { ApiError } from "@/lib/api";
 import { Desk } from "../Desk";
 import { DeskRun } from "../DeskRun";
 
-const { desk, getSwarmRun, swarmSseUrl, retrySwarmRun } = vi.hoisted(() => ({
+const { desk, getDeskRun, swarmSseUrl, retrySwarmRun } = vi.hoisted(() => ({
   desk: { compose: vi.fn(), catalog: vi.fn(), definition: vi.fn(), runs: vi.fn(), plan: vi.fn(), create: vi.fn(), copy: vi.fn(), launch: vi.fn(), debates: vi.fn() },
-  getSwarmRun: vi.fn(),
+  getDeskRun: vi.fn(),
   swarmSseUrl: vi.fn(),
   retrySwarmRun: vi.fn(),
 }));
-vi.mock("@/lib/api", async (original) => ({ ...await original<typeof import("@/lib/api")>(), api: { desk, getSwarmRun, swarmSseUrl, retrySwarmRun } }));
+vi.mock("@/lib/api", async (original) => ({ ...await original<typeof import("@/lib/api")>(), api: { desk, getDeskRun, swarmSseUrl, retrySwarmRun } }));
 
 async function loadDeskLocale(language: SupportedLanguageCode) {
   await i18n.changeLanguage(language);
@@ -33,9 +33,9 @@ beforeEach(async () => {
   desk.copy.mockReset().mockResolvedValue({ definition_id: "user/local" });
   desk.launch.mockReset().mockResolvedValue({ id: "new-run", status: "pending" });
   desk.debates.mockReset().mockResolvedValue([]);
-  getSwarmRun.mockReset();
+  getDeskRun.mockReset();
   retrySwarmRun.mockReset().mockResolvedValue({ id: "resumed-run", status: "pending" });
-  swarmSseUrl.mockReset().mockResolvedValue("/swarm/runs/new-run/events");
+  swarmSseUrl.mockReset().mockResolvedValue("/api/desk/runs/new-run/events");
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -186,7 +186,7 @@ it.each([
   [undefined, "Desk run"],
 ])("sets the run heading from optional definition display_name %s", async (displayName, heading) => {
   const id = "user/credit-research";
-  getSwarmRun.mockResolvedValue({ id: "prior", kind: "desk", preset_name: id, status: "completed" });
+  getDeskRun.mockResolvedValue({ id: "prior", kind: "desk", preset_name: id, status: "completed" });
   desk.definition.mockResolvedValue({ definition_id: id, display_name: displayName });
   render(<MemoryRouter initialEntries={["/desk/runs/prior"]}>
     <Routes><Route path="/desk/runs/:runId" element={<DeskRun />} /></Routes>
@@ -220,7 +220,7 @@ it("lists the name frozen for each run while the catalog shows the renamed defin
 });
 
 it("uses the frozen name and ID on the run page without the current definition", async () => {
-  getSwarmRun.mockResolvedValue({
+  getDeskRun.mockResolvedValue({
     id: "prior", kind: "desk", preset_name: "launch_alias", status: "completed",
     definition_id: "user/credit-research", revision: 2, display_name: "Credit: 収益 & FX",
   });
@@ -236,7 +236,7 @@ it("uses the frozen name and ID on the run page without the current definition",
 
 it("uses the language of the run page for primary step labels and retains the identifiers", async () => {
   await loadDeskLocale("zh-CN");
-  getSwarmRun.mockResolvedValue({
+  getDeskRun.mockResolvedValue({
     id: "prior", kind: "desk", preset_name: "builtin/investment_committee", status: "completed",
     tasks: [
       { id: "collect", agent_id: "collect", status: "completed" },
@@ -275,15 +275,15 @@ it("refreshes task progress and the terminal report from the existing Swarm SSE 
   }
   vi.stubGlobal("EventSource", TestStream);
   const snapshot = { id: "new-run", kind: "desk", preset_name: "builtin/investment_committee" };
-  getSwarmRun.mockResolvedValueOnce({ ...snapshot, status: "pending" });
+  getDeskRun.mockResolvedValueOnce({ ...snapshot, status: "pending" });
   render(<MemoryRouter initialEntries={["/desk/runs/new-run"]}>
     <Routes><Route path="/desk/runs/:runId" element={<DeskRun />} /></Routes>
   </MemoryRouter>);
-  await waitFor(() => expect(streams[0]?.url).toBe("/swarm/runs/new-run/events"));
+  await waitFor(() => expect(streams[0]?.url).toBe("/api/desk/runs/new-run/events"));
   expect(screen.getByText("Pending", { selector: "[role=status]" })).toBeVisible();
   expect(swarmSseUrl).toHaveBeenCalledWith("new-run", 0);
 
-  getSwarmRun.mockResolvedValue({
+  getDeskRun.mockResolvedValue({
     ...snapshot, status: "running", tasks: [{ id: "collect", agent_id: "collect", status: "in_progress" }],
   });
   act(() => { streams[0].dispatchEvent(new MessageEvent("task_started", { lastEventId: "4" })); });
@@ -301,7 +301,7 @@ it("refreshes task progress and the terminal report from the existing Swarm SSE 
     vi.useRealTimers();
   }
 
-  getSwarmRun.mockResolvedValue({ ...snapshot, status: "completed", final_report: "# Research result" });
+  getDeskRun.mockResolvedValue({ ...snapshot, status: "completed", final_report: "# Research result" });
   act(() => { streams[1].dispatchEvent(new MessageEvent("done")); });
   expect(await screen.findByRole("heading", { name: "Research result" })).toBeVisible();
   expect(screen.getByText("Completed", { selector: "[role=status]" })).toBeVisible();
@@ -312,7 +312,7 @@ it("refreshes task progress and the terminal report from the existing Swarm SSE 
 const runFixture = { id: "new-run", kind: "desk", preset_name: "builtin/investment_committee", status: "running" };
 
 it("shows global recorded usage and keeps missing limits distinct from zero", async () => {
-  getSwarmRun.mockResolvedValue({
+  getDeskRun.mockResolvedValue({
     ...runFixture, status: "completed",
     lead: {
       status: "partial", subtasks: [], evidence_ids: [],
@@ -340,7 +340,7 @@ async function mountRunningDesk() {
     }
   }
   vi.stubGlobal("EventSource", TestStream);
-  getSwarmRun.mockResolvedValue(runFixture);
+  getDeskRun.mockResolvedValue(runFixture);
   render(<MemoryRouter initialEntries={["/desk/runs/new-run"]}>
     <Routes><Route path="/desk/runs/:runId" element={<DeskRun />} /></Routes>
   </MemoryRouter>);
@@ -351,7 +351,7 @@ async function mountRunningDesk() {
 it("rejects replayed SSE ids and coalesces overlapping detail reads", async () => {
   const [stream] = await mountRunningDesk();
   const detail = Promise.withResolvers<typeof runFixture>();
-  getSwarmRun.mockReturnValueOnce(detail.promise);
+  getDeskRun.mockReturnValueOnce(detail.promise);
   const update = async (id: number) => {
     await act(async () => { stream.dispatchEvent(new MessageEvent("task_started", { lastEventId: String(id) })); });
   };
@@ -360,12 +360,12 @@ it("rejects replayed SSE ids and coalesces overlapping detail reads", async () =
   await update(7);
   await update(9);
   await update(10);
-  expect(getSwarmRun).toHaveBeenCalledTimes(2);
+  expect(getDeskRun).toHaveBeenCalledTimes(2);
   await act(async () => detail.resolve(runFixture));
-  expect(getSwarmRun).toHaveBeenCalledTimes(3);
+  expect(getDeskRun).toHaveBeenCalledTimes(3);
   await update(10);
   await update(7);
-  expect(getSwarmRun).toHaveBeenCalledTimes(3);
+  expect(getDeskRun).toHaveBeenCalledTimes(3);
 
   vi.useFakeTimers();
   try {
@@ -379,7 +379,7 @@ it("rejects replayed SSE ids and coalesces overlapping detail reads", async () =
 
 it("retries after done through a failed read and a stale running snapshot", async () => {
   const [stream] = await mountRunningDesk();
-  getSwarmRun.mockRejectedValueOnce(new Error("Temporary detail failure"))
+  getDeskRun.mockRejectedValueOnce(new Error("Temporary detail failure"))
     .mockResolvedValueOnce(runFixture)
     .mockResolvedValue({ ...runFixture, status: "completed", final_report: "# Recovered result" });
   vi.useFakeTimers();
@@ -389,7 +389,7 @@ it("retries after done through a failed read and a stale running snapshot", asyn
     expect(screen.getByRole("button", { name: "Reload progress" })).toBeEnabled();
     await act(async () => vi.runAllTimersAsync());
     expect(screen.getByRole("heading", { name: "Recovered result" })).toBeVisible();
-    expect(getSwarmRun).toHaveBeenCalledTimes(4);
+    expect(getDeskRun).toHaveBeenCalledTimes(4);
   } finally {
     vi.useRealTimers();
   }
@@ -397,13 +397,13 @@ it("retries after done through a failed read and a stale running snapshot", asyn
 
 it("caps automatic retries after done and retains manual recovery", async () => {
   const [stream] = await mountRunningDesk();
-  getSwarmRun.mockRejectedValue(new Error("Temporary detail failure"));
+  getDeskRun.mockRejectedValue(new Error("Temporary detail failure"));
   vi.useFakeTimers();
   try {
     await act(async () => { stream.dispatchEvent(new MessageEvent("done")); });
     await act(async () => vi.runAllTimersAsync());
-    expect(getSwarmRun).toHaveBeenCalledTimes(7); // Initial, done, and five retries.
-    getSwarmRun.mockResolvedValue({ ...runFixture, status: "completed", final_report: "# Manual result" });
+    expect(getDeskRun).toHaveBeenCalledTimes(7); // Initial, done, and five retries.
+    getDeskRun.mockResolvedValue({ ...runFixture, status: "completed", final_report: "# Manual result" });
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Reload progress" })));
     expect(screen.getByRole("heading", { name: "Manual result" })).toBeVisible();
   } finally {
@@ -440,14 +440,14 @@ it("localizes a Desk API status without displaying its server message", async ()
 
 it("stops the done retry timer when the run page is left", async () => {
   const [stream] = await mountRunningDesk();
-  getSwarmRun.mockRejectedValue(new Error("Temporary detail failure"));
+  getDeskRun.mockRejectedValue(new Error("Temporary detail failure"));
   vi.useFakeTimers();
   try {
     await act(async () => { stream.dispatchEvent(new MessageEvent("done")); });
-    expect(getSwarmRun).toHaveBeenCalledTimes(2);
+    expect(getDeskRun).toHaveBeenCalledTimes(2);
     fireEvent.click(screen.getByRole("link", { name: "Back to Desk" }));
     await act(async () => vi.runAllTimersAsync());
-    expect(getSwarmRun).toHaveBeenCalledTimes(2);
+    expect(getDeskRun).toHaveBeenCalledTimes(2);
   } finally {
     vi.useRealTimers();
   }
@@ -472,7 +472,7 @@ it("saves a team from the question and opens the editor without starting researc
 it.each([
   ["failed", undefined], ["cancelled", undefined], ["completed", "partial"],
 ])("offers a new run for unfinished Desk status %s / %s", async (status, leadStatus) => {
-  getSwarmRun.mockResolvedValue({
+  getDeskRun.mockResolvedValue({
     ...runFixture, status,
     ...(leadStatus && { lead: { status: leadStatus, usage: {}, subtasks: [], evidence_ids: [] } }),
   });
@@ -487,7 +487,7 @@ it.each([
 });
 
 it("can restart a failed Desk and keeps retry errors visible", async () => {
-  getSwarmRun.mockResolvedValue({ ...runFixture, status: "failed" });
+  getDeskRun.mockResolvedValue({ ...runFixture, status: "failed" });
   retrySwarmRun.mockRejectedValue(new ApiError("Cannot resume", 409));
   render(<MemoryRouter initialEntries={["/desk/runs/new-run"]}><Routes>
     <Route path="/desk/runs/:runId" element={<DeskRun />} />
@@ -500,7 +500,7 @@ it("can restart a failed Desk and keeps retry errors visible", async () => {
 
 
 it("offers only supported recovery actions for history without a compatible checkpoint", async () => {
-  getSwarmRun.mockResolvedValue({ ...runFixture, status: "failed", can_resume: false, can_retry: true });
+  getDeskRun.mockResolvedValue({ ...runFixture, status: "failed", can_resume: false, can_retry: true });
   render(<MemoryRouter initialEntries={["/desk/runs/new-run"]}><Routes>
     <Route path="/desk/runs/:runId" element={<DeskRun />} />
   </Routes></MemoryRouter>);

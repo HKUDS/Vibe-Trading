@@ -81,7 +81,7 @@ def test_local_dev_write_allowed_when_key_unset() -> None:
 def test_remote_capability_inventory_requires_api_key_when_key_unset() -> None:
     client = _remote_client()
 
-    for path in ("/skills", "/swarm/presets", "/openapi.json"):
+    for path in ("/skills", "/api/desk/presets", "/openapi.json"):
         assert client.get(path).status_code == 403, path
 
 
@@ -149,9 +149,9 @@ def test_configured_api_key_required_for_sensitive_reads(
         "/runs",
         "/sessions",
         "/sessions/abcdef012345/goal",
-        "/swarm/runs",
+        "/api/desk/runs",
         "/skills",
-        "/swarm/presets",
+        "/api/desk/presets",
         "/openapi.json",
     ]:
         response = client.get(path)
@@ -165,7 +165,7 @@ def test_configured_api_key_accepts_bearer_for_sensitive_reads(
     monkeypatch.setattr(api_server, "_API_KEY", "secret")
 
     client = _remote_client()
-    for path in ("/runs", "/skills", "/swarm/presets", "/openapi.json"):
+    for path in ("/runs", "/skills", "/api/desk/presets", "/openapi.json"):
         response = client.get(path, headers={"Authorization": "Bearer secret"})
         assert response.status_code == 200, path
 
@@ -599,7 +599,7 @@ def test_dns_rebound_swarm_run_does_not_enable_shell_tools_by_default(
     monkeypatch.setattr(api_server, "_API_KEY", "secret")
 
     response = _local_client().post(
-        "/swarm/runs",
+        "/api/desk/runs",
         headers={
             "Host": "attacker.example:8899",
             "Origin": "http://attacker.example:8899",
@@ -611,7 +611,7 @@ def test_dns_rebound_swarm_run_does_not_enable_shell_tools_by_default(
     )
 
     # The rebound-host middleware (#242) rejects the attacker-controlled Host
-    # before /swarm/runs runs, so the request never reaches the point where shell
+    # before /api/desk/runs runs, so the request never reaches the point where shell
     # tools would be granted — the Desk launcher is never invoked.
     assert response.status_code == 403
 
@@ -831,9 +831,9 @@ def test_swarm_run_endpoints_reject_traversal_run_id() -> None:
     client = _local_client()
 
     for method, path in (
-        ("get", "/swarm/runs/foo.bar"),
-        ("get", "/swarm/runs/foo.bar/events"),
-        ("post", "/swarm/runs/foo.bar/cancel"),
+        ("get", "/api/desk/runs/foo.bar"),
+        ("get", "/api/desk/runs/foo.bar/events"),
+        ("post", "/api/desk/runs/foo.bar/cancel"),
     ):
         response = getattr(client, method)(path)
         assert response.status_code == 400, f"{method.upper()} {path} should be rejected"

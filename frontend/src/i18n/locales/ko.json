@@ -1113,7 +1113,7 @@
       "optionsGreeksDesc": "옵션 가격을 계산하고 주가·시간·변동성 변화에 얼마나 민감한지(Greeks) 확인",
       "valueCommittee": "가치투자 위원회",
       "valueCommitteeDesc": "Buffett / Munger / Duan Yongping / Li Lu 네 관점으로 한 종목 토론",
-      "valueCommitteePrompt": "run_swarm으로 value_investing_committee 프리셋을 사용해 Tencent (00700.HK)를 분석하세요: Buffett은 moat와 가격, Munger는 역발상, Duan Yongping은 사업과 경영진, Li Lu는 10년 확실성을 평가하고 의장이 합의점과 모순을 종합하세요",
+      "valueCommitteePrompt": "run_desk으로 value_investing_committee 프리셋을 사용해 Tencent (00700.HK)를 분석하세요: Buffett은 moat와 가격, Munger는 역발상, Duan Yongping은 사업과 경영진, Li Lu는 10년 확실성을 평가하고 의장이 합의점과 모순을 종합하세요",
       "bottleneckHunter": "공급망 병목 헌터",
       "bottleneckHunterDesc": "큰 흐름에 꼭 필요한 소규모 공급업체를 찾고 아직 저평가되어 있는지 확인",
       "bottleneckHunterPrompt": "bottleneck-hunter 스킬을 사용해 AI 인프라(광통신 / 레이저 / InP 기판)의 Layer 2/3 공급망 병목 기회를 찾고, 각 병목을 점수화한 뒤 밸류에이션 게이트를 통과하는 후보 기업을 나열하세요",

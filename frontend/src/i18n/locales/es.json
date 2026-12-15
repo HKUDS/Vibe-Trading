@@ -1124,7 +1124,7 @@
       "optionsGreeksPrompt": "Calcula las Greeks de una opción usando Black-Scholes: spot=100, strike=105, tasa libre de riesgo=3%, volatilidad=25%, vencimiento=90 días, analiza Delta/Gamma/Theta/Vega",
       "valueCommittee": "Comité de inversión en valor",
       "valueCommitteeDesc": "Buffett / Munger / Duan Yongping / Li Lu — debate de cuatro maestros sobre una acción",
-      "valueCommitteePrompt": "Usa run_swarm con el preset value_investing_committee para analizar Tencent (00700.HK): Buffett sobre foso económico y precio, Munger sobre inversión de pensamiento, Duan Yongping sobre negocio y gestión, Li Lu sobre certeza a 10 años, y luego el moderador sintetiza consensos y contradicciones",
+      "valueCommitteePrompt": "Usa run_desk con el preset value_investing_committee para analizar Tencent (00700.HK): Buffett sobre foso económico y precio, Munger sobre inversión de pensamiento, Duan Yongping sobre negocio y gestión, Li Lu sobre certeza a 10 años, y luego el moderador sintetiza consensos y contradicciones",
       "bottleneckHunter": "Cazador de cuellos de botella en la cadena de suministro",
       "bottleneckHunterDesc": "Encuentra los pequeños proveedores de los que una gran tendencia no puede prescindir, y verifica si aún están baratos",
       "bottleneckHunterPrompt": "Usa la skill bottleneck-hunter para encontrar oportunidades de cuellos de botella de nivel 2/3 en la cadena de suministro de infraestructura de IA (óptica / láseres / sustratos de InP), puntúa cada punto de estrangulamiento y lista empresas candidatas que pasen el filtro de valoración",

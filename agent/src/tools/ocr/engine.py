@@ -23,14 +23,6 @@ _ENTRY_POINT_GROUP = "vibe_trading.ocr_engines"
 # Built-in engine registry
 _BUILTIN_ENGINES: dict[str, type] = {}
 
-# Backward compatibility aliases (Issue #547)
-# Old engine names are mapped to new names with a deprecation warning.
-# Entries are read from env before engine lookup so existing configs keep working.
-_CHOICE_ALIASES: dict[str, str] = {
-    "qwen-vl": "llm-vision",  # removed DashScope-locked engine
-}
-
-
 @runtime_checkable
 class OcrEngine(Protocol):
     """Abstract OCR engine interface.
@@ -127,26 +119,6 @@ def get_ocr_engine() -> OcrEngine | None:
     Plugins override built-in engines on name collision.
     """
     choice = _get_ocr_choice()
-    # Apply backward compat aliases (Issue #547)
-    if choice in _CHOICE_ALIASES:
-        new_name = _CHOICE_ALIASES[choice]
-        # The qwen-vl → llm-vision rename is not credential-preserving: the old
-        # DashScope-locked engine read DASHSCOPE_API_KEY + a fixed DashScope base
-        # URL, whereas llm-vision resolves credentials from the configured
-        # LANGCHAIN_PROVIDER. Call that out so DashScope users aren't surprised.
-        migration = (
-            " llm-vision now uses your configured LANGCHAIN_PROVIDER credentials"
-            " instead of DASHSCOPE_API_KEY — set LANGCHAIN_PROVIDER/model to a"
-            " vision-capable provider (e.g. dashscope) to keep the same backend."
-            if choice == "qwen-vl"
-            else ""
-        )
-        logger.warning(
-            "OCR engine '%s' is deprecated; use '%s' instead. "
-            "Alias will be removed in a future release.%s",
-            choice, new_name, migration,
-        )
-        choice = new_name
     engines = _all_engines()
 
     if choice == "none":

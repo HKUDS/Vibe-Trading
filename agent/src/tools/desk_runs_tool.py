@@ -173,7 +173,7 @@ def desk_runs(
     Returns:
         A run list, run details, cancellation acknowledgment or an error.
     """
-    from src.desk.lead import cancel_desk_run
+    from src.desk.entry import cancel_desk_run_in_store
     from src.desk.ledger import _json_value
     from src.run_store.store import SwarmStore, swarm_runs_root
 
@@ -199,16 +199,17 @@ def desk_runs(
             run = store.load_run(run_id)
             if run is None or (origin_session is not None and run.session_id != origin_session):
                 raise ValueError("Desk run not found")
-            view = read_lead_view(run_id) if run.kind == "desk" else None
+            needs_view = action in ("read", "status") or (action == "cancel" and origin_session is not None)
+            view = read_lead_view(run_id) if needs_view and run.kind == "desk" else None
             if action in ("resume", "retry"):
                 from src.desk.checkpoint import retry_run
 
                 new_id = retry_run(store, run_id, resume=action == "resume")
                 result = {"run_id": new_id, "status": store.load_run(new_id).status.value, "retry_source": run_id}
-            elif view is None or (origin_session is not None and view.origin_session != origin_session):
+            elif needs_view and (view is None or (origin_session is not None and view.origin_session != origin_session)):
                 raise ValueError("Desk run not found")
             elif action == "cancel":
-                if not cancel_desk_run(run_id):
+                if run.kind != "desk" or not cancel_desk_run_in_store(store, run_id):
                     raise ValueError("Desk run is no longer active")
                 result = {"run_id": run_id, "status": "cancelling"}
             else:

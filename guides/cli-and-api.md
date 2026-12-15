@@ -28,7 +28,7 @@ vibe-trading provider list    # shared provider catalog as JSON (no credentials)
 | `/history` | List sessions. Resume from the shell with `vibe-trading resume <session_id>` |
 | `/goal` | Start / inspect a finance research goal |
 | `/search` | Full-text search across all sessions |
-| `/swarm` | Desk (formerly swarm) presets for committee, quant, and risk (also `/desk`) |
+| `/desk` | Desk presets for committee, quant, and risk |
 | `/skill` | List available skills |
 | `/show` | Show prior run by id |
 | `/clear` | Clear current conversation |
@@ -86,14 +86,11 @@ vibe-trading --upload report.pdf
 
 `desk run` starts a Desk lead and prints the report when the run ends.
 Use `desk inspect PRESET` to see inputs, `desk runs` to list runs, and `desk show RUN_ID` or `desk cancel RUN_ID` to inspect or stop one.
-Existing scripts can keep using `--swarm-presets`, `--swarm-inspect`, `--swarm-run`, `--swarm-list`, `--swarm-show` and `--swarm-cancel`.
 In chat, `/desk run` returns a run ID immediately. Use `vibe-trading desk compose "Compare two ETFs"` to save an editable workflow. MCP clients can use `run_desk` with action `roles`, `compose`, or `run` and `desk_runs` to list, inspect, read, or cancel runs.
 
-Use `vibe-trading desk retry <id> --resume`, `/desk retry <id> --resume`, `/swarm retry <id> --resume` or
-`vibe-trading --swarm-retry <id> --swarm-resume` to keep completed Desk steps.
+Use `vibe-trading desk retry <id> --resume` or `/desk retry <id> --resume` to keep completed Desk steps.
 Omit the resume flag for a fresh run. Agent and MCP clients can call
-`desk_runs` with `action="retry"` or `action="resume"`. The MCP alias
-`retry_run(run_id, resume=True)` uses the same checkpoint checks.
+`desk_runs` with `action="retry"` or `action="resume"`.
 
 ```bash
 vibe-trading alpha list --zoo gtja191 --limit 10
@@ -314,13 +311,15 @@ vibe-trading serve --port 8899
 | `POST` | `/sessions/{id}/background/{task_id}/cancel` | Stop waiting for one task |
 | `GET` | `/sessions/{id}/events` | SSE event stream |
 | `POST` | `/upload` | Upload a document, data file, or image |
-| `GET` | `/swarm/presets` | List Desk presets |
+| `GET` | `/api/desk/presets` | List Desk presets |
 | `POST` | `/api/desk/compose` | Save an editable workflow from a prompt and optional team proposal |
 | `POST` | `/api/desk/runs` | Start Desk research from a saved definition and its revision |
-| `POST` | `/swarm/runs` | Start Desk research using the compatibility endpoint |
-| `POST` | `/api/desk/runs/{id}/retry?resume=true` | Resume a compatible incomplete run. Also available at `/swarm/runs/{id}/retry`. Omit the query for a fresh attempt. |
+| `GET` | `/api/desk/history` | List current and archived runs |
+| `GET` | `/api/desk/runs/{id}` | Read a saved run |
+| `POST` | `/api/desk/runs/{id}/cancel` | Cancel an active run |
+| `POST` | `/api/desk/runs/{id}/retry?resume=true` | Resume a compatible incomplete run. Omit the query for a fresh attempt. |
 | `GET` | `/api/desk/runs/{id}/report` | Download a committed Markdown report, including historical Desk runs |
-| `GET` | `/swarm/runs/{id}/events` | Desk SSE stream |
+| `GET` | `/api/desk/runs/{id}/events` | Desk SSE stream |
 | `GET` | `/alpha/list` | List alphas (filter by zoo/theme/universe) |
 | `GET` | `/alpha/{alpha_id}` | Alpha metadata + source code |
 | `POST` | `/alpha/bench` | Start a bench job (returns `job_id`) |

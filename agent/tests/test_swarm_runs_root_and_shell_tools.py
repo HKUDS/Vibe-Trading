@@ -7,7 +7,7 @@ derived independently as ``<agent_root>/.swarm/runs``. A packaging layout
 where the two anchors resolved differently put every worker run_dir outside
 the allow-list with no error. They now share ``swarm_runs_root()``.
 
-P03-B: ``mcp_server.run_swarm`` called ``start_run`` without
+P03-B: ``mcp_server.run_desk`` called ``start_run`` without
 ``include_shell_tools``, so stdio MCP swarm workers silently lost ``bash`` and
 could not execute their own scripts.
 """

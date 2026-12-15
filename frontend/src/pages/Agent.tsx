@@ -85,7 +85,7 @@ import { groupMessages, type MsgGroup } from "@/pages/agentTranscript";
 const act = () => useAgentStore.getState();
 
 async function hydrateSwarmRunDetail(runId: string): Promise<void> {
-  const payload = await api.getSwarmRun(encodeURIComponent(runId)).catch(() => null);
+  const payload = await api.getDeskRun(encodeURIComponent(runId)).catch(() => null);
   act().updateSwarmStatus(runId, (current) => {
     const next = payload ? mergeSwarmRunUsage(current, payload) : current;
     return next.definitionLoading ? { ...next, definitionLoading: false } : next;
@@ -1460,7 +1460,7 @@ export function Agent() {
       );
       for (const run of activeSwarmRuns) {
         act().updateSwarmStatus(run.runId, stopSwarmRun);
-        void api.cancelSwarmRun(run.runId).catch(() => {
+        void api.cancelDeskRun(run.runId).catch(() => {
           // Already finished or unknown to this runtime — the local status is
           // what the card shows either way.
         });

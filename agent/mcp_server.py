@@ -19,7 +19,7 @@ institutional-research and alternative data (get_institutional_holdings /
 etf_holdings / prediction_market / research_papers), read-only finance math and
 market analytics (quantlib_call / cashflow_performance / orderbook_depth /
 sentiment / technical_indicators / get_fundamentals), read-only
-trading-connector reads, swarm orchestration, trade-journal and shadow-account
+trading-connector reads, Desk orchestration, trade-journal and shadow-account
 analysis, and research projects (project / project_write). Every exposed tool
 is read-only or research-only except project_write, which writes only the
 research-project store and its disposable regime-evidence cache (adapt and
@@ -1921,13 +1921,13 @@ def trading_history(
 
 
 # ---------------------------------------------------------------------------
-# Swarm team tool
+# Desk tools
 # ---------------------------------------------------------------------------
 
 
 @mcp.tool
-def list_swarm_presets() -> str:
-    """List available swarm multi-agent team presets.
+def list_desk_presets() -> str:
+    """List available Desk team presets.
 
     Each preset defines a team of specialized agents (e.g. investment committee,
     quant desk, risk committee) that collaborate on complex research tasks.
@@ -1977,29 +1977,6 @@ async def run_desk(
     return json.dumps(start_desk_from_request(
         prompt, preset_name=preset_name, variables=variables, language=language,
     ), ensure_ascii=False)
-
-
-@mcp.tool
-async def run_swarm(
-    preset_name: str,
-    variables: _lenient_dict_str_str,
-    wait_seconds: int = 3600,
-    start_only: bool = False,
-    ctx: Context | None = None,
-) -> str:
-    """Alias for run_desk; always returns immediately.
-
-    Args:
-        preset_name: Preset name or namespaced Desk definition.
-        variables: Desk definition input values.
-        wait_seconds: Legacy compatibility parameter.
-        start_only: Legacy compatibility parameter.
-        ctx: MCP-injected context.
-
-    Returns:
-        JSON launch acknowledgment.
-    """
-    return await run_desk("", preset_name=preset_name, variables=variables)
 
 
 @mcp.tool
@@ -2944,7 +2921,7 @@ for _mirrored_cls in _mirrored_tool_classes():
 
 
 # ---------------------------------------------------------------------------
-# Swarm status & history tools
+# Desk and archived run history
 # ---------------------------------------------------------------------------
 
 
@@ -2959,10 +2936,6 @@ def _get_swarm_store(*, create: bool = True):
 
 def _run_to_dict(run, *, timed_out: bool = False, is_stale: bool = False) -> dict:
     """Public projection of a (live-hydrated) :class:`SwarmRun`.
-
-    ``timed_out`` flips on only for the ``run_swarm`` wait-budget path. It does
-    not change the run's actual status — callers can still see ``running`` and
-    fetch the final report later via :func:`get_run_result`.
 
     ``is_stale`` is a read-only signal: ``True`` means the run is still
     ``running`` but its events.jsonl has been silent past the per-run
@@ -2999,101 +2972,15 @@ def _run_to_dict(run, *, timed_out: bool = False, is_stale: bool = False) -> dic
     }
 
 
-def _build_run_payload(store, run_id: str, preset_name: str | None, *, timed_out: bool) -> dict:
-    """Reconcile + project a run for the MCP response.
-
-    Used by ``run_swarm`` (polling + start_only). Returns a normal payload on
-    success and a ``{"status": "error", ...}`` envelope when the run record
-    disappears (mid-run directory wipe / sandbox eviction).
-    """
-    run = store.load_run(run_id)
-    if run is None:
-        return {"status": "error", "error": "Run record lost", "run_id": run_id}
-    reconciled = store.reconcile_run(run, write=True)
-    payload = _run_to_dict(
-        reconciled,
-        timed_out=timed_out,
-        is_stale=store.is_run_stale(reconciled),
-    )
-    if preset_name:
-        payload["preset"] = preset_name
-    return payload
-
-
-@mcp.tool
-def cancel_swarm(run_id: str) -> str:
-    """Request cooperative cancellation by the run ID returned by run_swarm.
-
-    Args:
-        run_id: The run ID returned by run_swarm.
-
-    Returns:
-        JSON acknowledgement or an error with the terminal status, if known.
-    """
-    from src.desk.entry import cancel_desk_run_in_store
-    from src.run_store.models import RunStatus
-
-    store = _get_swarm_store()
-    try:
-        run = store.load_run(run_id) if not store.run_dir(run_id).is_symlink() else None
-        accepted = (
-            cancel_desk_run_in_store(store, run_id)
-            if run is not None and run.kind == "desk" else store.request_cancel(run_id)
-        )
-        if accepted:
-            return json.dumps({"status": "cancel_requested", "run_id": run_id})
-        if not store.run_dir(run_id).is_symlink():
-            run = store.load_run(run_id)
-            if run is not None and run.kind != "desk":
-                status = store.reconcile_run(run, write=False).status
-                if status in (RunStatus.failed, RunStatus.completed, RunStatus.cancelled):
-                    return json.dumps({
-                        "status": "error", "error": "Run already finished", "run_id": run_id,
-                        "run_status": status.value,
-                    })
-    except ValueError as exc:
-        return json.dumps({"status": "error", "error": str(exc)})
-    return json.dumps({"status": "error", "error": "Run not found or already finished", "run_id": run_id})
-
-
-@mcp.tool
-def get_swarm_status(run_id: str) -> str:
-    """Get the current status of a swarm run.
-
-    Returns status, task progress, token usage, and an ``is_stale`` flag for
-    the specified run. Use this to poll a long-running swarm without blocking
-    or writing to its record.
-
-    Args:
-        run_id: The run ID returned by run_swarm.
-
-    Returns:
-        JSON run status or an error object.
-    """
-    store = _get_swarm_store(create=False)
-    try:
-        run = store.load_run(run_id)
-    except ValueError as exc:
-        return json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False)
-    if run is None:
-        return json.dumps({"status": "error", "error": f"Run {run_id} not found"}, ensure_ascii=False)
-    reconciled = store.reconcile_run(run, write=False)
-    return json.dumps(
-        _run_to_dict(reconciled, is_stale=store.is_run_stale(reconciled)),
-        ensure_ascii=False,
-        indent=2,
-    )
-
-
 @mcp.tool
 def get_run_result(run_id: str) -> str:
-    """Get the final report and task summaries of a swarm run.
+    """Get the final report and task summaries of a Desk or archived run.
 
     Derives the terminal status of an orphaned ``running`` run from its task
     statuses and liveness, without writing the result back to disk.
 
     Args:
-        run_id: The run ID returned by run_swarm.
+        run_id: A Desk or historical team run ID.
 
     Returns:
         JSON run result with a ``ready`` flag, or an error object.
@@ -3113,7 +3000,7 @@ def get_run_result(run_id: str) -> str:
 
 @mcp.tool
 def list_runs(limit: int = 20) -> str:
-    """List recent swarm runs sorted by creation time (newest first).
+    """List recent Desk and archived runs sorted by creation time (newest first).
 
     Each row includes reconciled status, task counts, and an ``is_stale`` flag.
     Listing leaves the run records unchanged.
@@ -3183,29 +3070,6 @@ def reap_stale_runs() -> str:
         if store.reconcile_run(run, write=True).status != RunStatus.running:
             reaped.append(run.id)
     return json.dumps({"reaped": reaped}, ensure_ascii=False, indent=2)
-
-
-@mcp.tool
-def retry_run(run_id: str, resume: bool = False) -> str:
-    """Start a fresh run or resume incomplete work without changing the original.
-
-    Args:
-        run_id: Source run ID.
-        resume: Retain verified completed steps from a Desk checkpoint or classic archive.
-
-    Returns:
-        New Desk run payload or an error for an incompatible or active source.
-    """
-    from src.desk.checkpoint import retry_run as retry
-    from src.tools.redaction import redact_text
-
-    store = _get_swarm_store()
-    try:
-        new_id = retry(store, run_id, resume=resume)
-        result = _build_run_payload(store, new_id, store.load_run(new_id).preset_name, timed_out=False)
-    except (OSError, LookupError, ValueError) as exc:
-        result = {"status": "error", "error": redact_text(exc)}
-    return json.dumps(result, ensure_ascii=False, indent=2)
 
 
 # ---------------------------------------------------------------------------

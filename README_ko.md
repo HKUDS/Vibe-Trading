@@ -399,7 +399,7 @@ PyPI 패키지에는 CLI, API, MCP 서버가 포함됩니다. 프런트엔드 �
 - 종목을 골라 투자위원회의 강세·약세 의견과 최종 보고서를 확인하세요.
 
 ```bash
-vibe-trading --swarm-run investment_committee '{"target":"TSLA","market":"US"}'
+vibe-trading desk run investment_committee '{"target":"TSLA","market":"US"}'
 ```
 
 ## 🌐 API 서버

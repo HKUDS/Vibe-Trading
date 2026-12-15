@@ -50,23 +50,16 @@ def test_caller_does_not_relabel_an_existing_price_limit_cancel():
     assert "limit_up" in document["canceled_orders"][0]["detail"]
 
 
-def test_volume_cap_cancel_is_terminal_and_keeps_its_original_reason():
+def test_caller_can_cancel_a_partially_filled_market_order_before_the_next_bar():
     payload = _payload(cancel_schedule=[_cancel()])
     del payload["orders"][0]["limit"]
-    bars = _intraday(
-        _DAY,
-        (
-            (10.2, 10.3, 9.8, 10.2, 400.0),
-            (10.2, 10.3, 9.8, 10.2, 400.0),
-            (10.2, 10.3, 9.8, 10.2, 200.0),
-        ),
-    )
+    bars = _intraday(_DAY, ((10.2, 10.3, 9.8, 10.2, 1000.0),) * 3)
     document, _ = _run(payload, five=bars)
     assert [row["qty"] for row in document["fills"]] == [100]
-    assert document["cancel_results"][0]["reason"] == "terminal_canceled"
+    assert document["cancel_results"][0]["reason"] == "cancel_requested"
     assert document["cancel_results"][0]["remaining"] == 200
-    assert len(document["canceled_orders"]) == 1
-    assert document["canceled_orders"][0]["reason_code"] == "canceled_after_volume_cap"
+    canceled, = document["canceled_orders"]
+    assert canceled["reason_code"] == "canceled_by_caller"
 
 
 def test_rejected_order_refuses_cancel_without_mutating_the_ledger():

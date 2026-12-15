@@ -1,18 +1,6 @@
 """T9 gate — cn_a 5m ``fill_model="volume_share"`` partial fills.
 
-The phase-3 contract (JoinQuant ``set_option('order_volume_ratio')`` /
-``OrderStatus``; planbook IS-1..IS-3):
-
-* a **market** order is capped once by
-  ``floor(full continuous-session volume x ratio / lot) x lot`` and fills at
-  the first live bar's reference; any residual is canceled immediately with
-  ``canceled_after_volume_cap``;
-* a **limit** order is capped per bar by
-  ``floor(bar volume x ratio / lot) x lot``, fills at its 委托价, keeps its
-  residual resting across bars, and is canceled at session end with the
-  existing ``canceled_after_failed_match`` reason (never rejected);
-* caps are **per order**, so two orders may collectively fill more than one
-  bar's volume;
+* market and limit orders share each bar’s lot-rounded capacity in submission order;
 * every fill pays its own fee (two 100-share fills pay two ¥5 minimums);
 * the cash/position gates evaluate the quantity that will actually trade, so
   a partial sell does not reject ``insufficient_position`` on its next bar and
@@ -255,7 +243,7 @@ def _assert_single_volume_cap_cancel(outcome, *, side: str, qty: float, case: st
     )
 
 
-# ── case 1: market cap = full-session volume × ratio, residual canceled ──────
+# ── case 1: market cap = single-bar volume × ratio, residual canceled ──────
 
 
 def _partial_market_day() -> pd.DataFrame:
@@ -263,13 +251,13 @@ def _partial_market_day() -> pd.DataFrame:
     return _intraday(
         _DAY,
         (
-            (10.00, 10.00, 10.00, 10.00, 600.0),
-            (10.20, 10.20, 10.20, 10.20, 400.0),
+            (10.00, 10.00, 10.00, 10.00, 1000.0),
+            (10.20, 10.20, 10.20, 10.20, 0.0),
         ),
     )
 
 
-def test_market_order_is_capped_by_session_volume_and_cancels_the_residual() -> None:
+def test_market_order_is_capped_by_bar_volume_and_cancels_the_residual() -> None:
     """300 @ ratio 0.1 of a 1_000-share session -> one 100 fill, 200 canceled."""
     outcome = _outcome(orders=[_buy(qty=300)], five={_SYM: _partial_market_day()}, ratio=0.1)
 
@@ -503,35 +491,34 @@ def test_zero_volume_bar_is_skipped_not_filled() -> None:
     assert outcome.end_state.cash >= 0
 
 
-# ── case 8: caps are per order, never a shared bar budget ──────────────────
-
-
-def test_two_orders_get_independent_per_order_caps() -> None:
-    """Two 200-share limit buys on one 100-share bar each fill their own 100."""
-    bar: Bar = (10.10, 10.20, 9.90, 10.10, 100.0)
+def test_two_orders_share_one_bar():
+    bar = (10.10, 10.20, 9.90, 10.10, 100.0)
     outcome = _outcome(
-        orders=[_buy(limit=10.00, qty=200), _buy(limit=10.00, qty=200)],
+        orders=[_buy(limit=10.00, qty=200)] * 2,
         five={_SYM: _intraday(_DAY, (bar,))},
-        ratio=1.0,
     )
+    assert _fills(outcome) == [("buy", 100.0, 10.00, 5.00)]
+    assert [c.qty for c in outcome.canceled_orders] == [100, 200]
 
-    assert _fills(outcome) == [("buy", 100.0, 10.00, 5.00)] * 2, (
-        "case 8: each order independently caps at floor(100 x 1.0 / 100) x 100 = "
-        "100 shares, so two orders fill 200 in total from a 100-share bar; a "
-        f"shared bar budget would fill only 100 across both; {_observed(outcome)}"
-    )
-    assert sum(fill.qty for fill in outcome.fills) == 200.0 > 100.0, (
-        f"case 8: the two per-order caps must not share one bar budget; {_observed(outcome)}"
-    )
-    assert outcome.rejected_orders == (), f"case 8: {_observed(outcome)}"
-    assert _cancels(outcome) == [
-        ("buy", 100.0, CANCELED_REASON_CODE),
-        ("buy", 100.0, CANCELED_REASON_CODE),
-    ], (
-        "case 8: each order leaves its own 100-share residual, canceled at session "
-        f"end with the existing day-end reason; got {_cancels(outcome)!r}"
-    )
-    assert outcome.end_state.cash >= 0
+
+def test_market_order_cannot_borrow_future_bar_liquidity():
+    bars = ((10, 10, 10, 10, 100), (10.2, 10.2, 10.2, 10.2, 100))
+    result = _outcome(orders=[_buy(qty=300)], five={_SYM: _intraday(_DAY, bars)})
+    assert _fills(result) == [("buy", 100, 10, 5), ("buy", 100, 10.2, 5)]
+    assert [c.qty for c in result.canceled_orders] == [100]
+
+
+def test_too_thin_bars_cannot_be_pooled_to_make_a_lot():
+    bars = ((10, 10, 10, 10, 600), (10.2, 10.2, 10.2, 10.2, 400))
+    result = _outcome(orders=[_buy(qty=300)], five={_SYM: _intraday(_DAY, bars)}, ratio=0.1)
+    assert not result.fills
+    assert [c.qty for c in result.canceled_orders] == [300]
+
+
+def test_explicit_all_or_none_waits_for_a_bar_large_enough():
+    bars = ((10, 10, 10, 10, 100), (10.2, 10.2, 10.2, 10.2, 200))
+    result = _outcome(orders=[_buy(qty=200)], five={_SYM: _intraday(_DAY, bars)}, fill_model="all_or_none")
+    assert _fills(result) == [("buy", 200, 10.2, 5)]
 
 
 # ── manual QA: one market order larger than its cap, printed as v1.3 ────────
@@ -575,3 +562,10 @@ def test_manual_qa_market_partial() -> None:
     residual = document["canceled_orders"][0]
     assert (residual["qty"], residual["reason_code"]) == (200.0, _VOLUME_CAP_REASON)
     assert document["end_state"]["cash"] >= 0
+
+
+def test_rejected_order_leaves_capacity_for_next_order():
+    bars = ((10, 10, 10, 10, 100),)
+    result = _outcome(orders=[_sell(), _buy()], five={_SYM: _intraday(_DAY, bars)})
+    assert result.order_states[0].status == "rejected"
+    assert _fills(result) == [("buy", 100, 10, 5)]

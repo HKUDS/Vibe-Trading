@@ -95,7 +95,7 @@ Example workflow:
 3. Use `write_file()` to create `config.json` and `code/signal_engine.py`
 4. Use `backtest()` to run and get metrics (Sharpe, return, drawdown, etc.)
 
-### Multi-Agent Swarm Teams
+### Desk research teams
 31 pre-built agent teams for complex research:
 - **Investment Committee**: bull/bear debate → risk review → PM decision
 - **Global Equities Desk**: A-share + HK/US + crypto → global strategist
@@ -107,7 +107,7 @@ Example workflow:
 - **Research**: source collection → requested calculations → report; task tools and selected evidence enforce the handoff
 - And 23 more specialized teams
 
-Use `list_swarm_presets()` to find a built-in research playbook. `run_desk` accepts the research request and returns a run ID and panel link immediately. Use `desk_runs` to list runs, check status, read the report and evidence, or cancel. `run_swarm` is a launch alias.
+Use `list_desk_presets()` to find a built-in research playbook. `run_desk` accepts the research request and returns a run ID and panel link immediately. Use `desk_runs` to list runs, check status, read the report and evidence, or cancel. For archived runs, use `list_runs` and `get_run_result`.
 
 For a collection → calculation → report workflow, select `research` and pass
 `data_request`, `analysis_request` and `report_request` in `variables`: data
@@ -154,8 +154,8 @@ copy of every upstream observation, calculation and file stays in
 Selectors are checked before dispatch (unknown task, task not upstream in the
 DAG, path outside the workspace). `read_file` and `__data_ref__` select one JSON
 value with an RFC 6901 `pointer`; a pointer that names nothing is an error, never
-the whole document. `/swarm inspect research` or
-`vibe-trading --swarm-inspect research` shows the task tools, input bindings,
+the whole document. `/desk inspect research` or
+`vibe-trading desk inspect research` shows the task tools, input bindings,
 prefetch setting and DAG without a model call.
 
 ### Alpha Zoo (478 pre-built alphas)
@@ -184,7 +184,7 @@ Use `load_skill(name)` to access full methodology docs with code templates.
 ### Research projects
 A research project keeps ideas (hypotheses, strategies, factors), versioned notes and the runs behind them across sessions, under `~/.vibe-trading/projects/`. Over MCP, `project` searches ideas with their per-regime evidence (evidence-gated by default: a strategy with missing or insufficient regime evidence is never recommended), reads notes and compares or exports their revisions; `project_write` only adapts a stored strategy or rebuilds its evidence from local runs. Projects, ideas and notes are created from the Web UI (`/projects`), the `vibe-trading project` CLI or a chat session. Load the `research-projects` skill for the workflow.
 
-## Available MCP Tools (81)
+## Available MCP Tools (77)
 
 | Tool | Description | API Key |
 |------|-------------|---------|
@@ -241,16 +241,12 @@ A research project keeps ideas (hypotheses, strategies, factors), versioned note
 | `project_write` | Adapt a stored strategy or rebuild its regime-evidence cache (`adapt` / `refresh_evidence` only); writes only the research-project store, never an order | None |
 | `analyze_trade_journal` | Parse broker CSV → profile + behavior diagnostics | None |
 | `scan_shadow_signals` | Legacy reports only. Today's symbols matching the shadow's cadence | None |
-| `list_swarm_presets` | List multi-agent team presets | None |
+| `list_desk_presets` | List multi-agent team presets | None |
 | `run_desk` | Start a background research run | LLM key |
-| `run_swarm` | Compatibility alias for `run_desk` | LLM key |
-| `desk_runs` | List, inspect, read or cancel Desk runs | None |
-| `cancel_swarm` | Request cooperative cancellation by run ID | None |
-| `get_swarm_status` | Poll swarm run status without blocking | None |
+| `desk_runs` | List, inspect, read, cancel, retry or resume Desk runs | LLM key for retry and resume |
 | `get_run_result` | Get final report and task summaries | None |
-| `list_runs` | List recent swarm runs with metadata | None |
+| `list_runs` | List recent Desk and archived runs with metadata | None |
 | `reap_stale_runs` | Finalize stale swarm runs | None |
-| `retry_run` | Re-run a failed/stale swarm run | LLM key |
 | `trading_connections` | List selectable connector profiles | None |
 | `trading_select_connection` | Select the default connector profile | None |
 | `trading_check` | Check connector readiness | Connector app/OAuth |

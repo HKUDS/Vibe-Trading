@@ -30,7 +30,7 @@ export function DeskLeadCard({ runId, title }: { runId: string; title?: string }
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
-        const detail = await api.getSwarmRun(encodeURIComponent(activeId));
+        const detail = await api.getDeskRun(encodeURIComponent(activeId));
         if (!active) return;
         setCapabilities({ resume: detail.can_resume !== false, retry: detail.can_retry !== false });
         const next = detail.lead as DeskLeadRun | undefined;

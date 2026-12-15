@@ -45,23 +45,21 @@ class TestSlashRouter:
         cmd = find_exact("q")
         assert cmd is not None and cmd.name == "quit"
 
-    def test_desk_alias_resolves_to_the_swarm_command(self) -> None:
+    def test_desk_replaces_the_swarm_command(self) -> None:
         from cli.commands.slash_router import find_exact, match_commands
 
-        swarm = find_exact("/swarm")
-        assert swarm is not None
-        assert find_exact("/desk") is swarm
-        assert match_commands("/desk")[0] is swarm
+        assert find_exact("/swarm") is None
+        assert match_commands("/desk")[0] is find_exact("/desk")
 
-    def test_help_advertises_desk_alias(self, capsys: pytest.CaptureFixture[str]) -> None:
+    def test_help_advertises_desk(self, capsys: pytest.CaptureFixture[str]) -> None:
         from cli.commands import help as help_cmd
 
         assert help_cmd.run() == 0
-        desk_row = next(line for line in capsys.readouterr().out.splitlines() if "/swarm" in line)
+        desk_row = next(line for line in capsys.readouterr().out.splitlines() if "/desk" in line)
         assert "Desk presets" in desk_row
         assert "/desk" in desk_row
 
-    @pytest.mark.parametrize("name", ["/swarm", "/desk"])
+    @pytest.mark.parametrize("name", ["/desk"])
     def test_dispatch_inspects_the_bundled_preset(
         self, name: str, capsys: pytest.CaptureFixture[str]
     ) -> None:
@@ -134,7 +132,7 @@ class TestMainRouting:
         # is the recognised subcommand.
         monkeypatch.setattr("sys.stdin.isatty", lambda: True)
         monkeypatch.setattr("sys.stdout.isatty", lambda: True)
-        for sub in ("serve", "run", "list", "mcp", "swarm", "init", "hypothesis"):
+        for sub in ("serve", "run", "list", "mcp", "desk", "init", "hypothesis"):
             assert _is_interactive_invocation([sub]) is False, sub
 
     def test_legacy_flags_route_to_legacy(self, monkeypatch: pytest.MonkeyPatch) -> None:

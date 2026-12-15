@@ -472,25 +472,25 @@ A verified measurement does not certify the surrounding argument.
 
 ```bash
 # Run your saved workflow after adding roles
-vibe-trading --swarm-run user/my_research '{"goal":"Compare the two investment theses"}'
+vibe-trading desk run user/my_research '{"goal":"Compare the two investment theses"}'
 
 # Bull/bear debate on a stock
-vibe-trading --swarm-run investment_committee '{"target":"TSLA","market":"US"}'
+vibe-trading desk run investment_committee '{"target":"TSLA","market":"US"}'
 
 # Quant strategy from screening to backtest
-vibe-trading --swarm-run quant_strategy_desk '{"universe": "S&P 500", "horizon": "3 months"}'
+vibe-trading desk run quant_strategy_desk '{"universe": "S&P 500", "horizon": "3 months"}'
 
 # Crypto desk: funding + liquidation + flow → risk manager
-vibe-trading --swarm-run crypto_trading_desk '{"asset": "ETH-USDT", "timeframe": "1w"}'
+vibe-trading desk run crypto_trading_desk '{"asset": "ETH-USDT", "timeframe": "1w"}'
 
 # Global macro portfolio allocation
-vibe-trading --swarm-run macro_rates_fx_desk '{"focus": "Fed pivot impact on EM bonds"}'
+vibe-trading desk run macro_rates_fx_desk '{"focus": "Fed pivot impact on EM bonds"}'
 
 # Resume a failed, cancelled or partial Desk run from its last verified steps.
-vibe-trading --swarm-retry <run_id> --swarm-resume
+vibe-trading desk retry <run_id> --resume
 ```
 
-Omit `--swarm-resume` for a fresh attempt. Both commands allocate a new run ID and
+Omit `--resume` for a fresh attempt. Both commands allocate a new run ID and
 a new budget. The source run keeps its original costs and files. Resume restores
 the saved plan and role bindings, verifies evidence and artifact hashes, and
 skips completed roles whose inputs are still current. A failed blind seat can

@@ -1,4 +1,4 @@
-"""Regression coverage for SwarmTool preset template-variable extraction.
+"""Regression coverage for RunDeskTool preset template-variable extraction.
 
 Several presets used to receive hardcoded variables (commodity='gold',
 view='neutral', ...), so a prompt naming copper ran the whole commodity team
@@ -183,7 +183,7 @@ def test_explicit_variables_reject_non_mapping() -> None:
 
 
 def test_tool_schema_exposes_optional_variables() -> None:
-    parameters = swarm_tool.SwarmTool.parameters
+    parameters = swarm_tool.RunDeskTool.parameters
 
     assert "variables" in parameters["properties"]
     assert "variables" not in parameters["required"]

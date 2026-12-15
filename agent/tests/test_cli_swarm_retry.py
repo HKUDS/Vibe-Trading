@@ -14,7 +14,7 @@ def test_swarm_retry_dispatches_full_retry_by_default() -> None:
     from cli.commands.dispatch import main
 
     with patch('cli.commands.swarm_runtime.cmd_swarm_retry_live', return_value=0) as retry:
-        rc = main(["--swarm-retry", "run-123"])
+        rc = main(["desk", "retry", "run-123"])
 
     assert rc == EXIT_SUCCESS
     retry.assert_called_once_with("run-123", resume=False)
@@ -25,7 +25,7 @@ def test_swarm_retry_dispatches_resume_opt_in() -> None:
     from cli.commands.dispatch import main
 
     with patch('cli.commands.swarm_runtime.cmd_swarm_retry_live', return_value=0) as retry:
-        rc = main(["--swarm-retry", "run-123", "--swarm-resume"])
+        rc = main(["desk", "retry", "run-123", "--resume"])
 
     assert rc == EXIT_SUCCESS
     retry.assert_called_once_with("run-123", resume=True)
@@ -35,10 +35,7 @@ def test_swarm_resume_requires_retry_id(capsys: pytest.CaptureFixture[str]) -> N
     from cli.commands.common import EXIT_USAGE_ERROR
     from cli.commands.dispatch import main
 
-    rc = main(["--swarm-resume"])
-
-    assert rc == EXIT_USAGE_ERROR
-    assert "requires --swarm-retry" in capsys.readouterr().out
+    assert main(["desk", "retry", "--resume"]) == EXIT_USAGE_ERROR
 
 
 def test_swarm_retry_slash_command_accepts_resume_opt_in() -> None:

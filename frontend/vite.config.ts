@@ -7,8 +7,6 @@ const PROXY_PATHS = [
   "/data",
   "/auth",
   "/sessions",
-  "/swarm/presets",
-  "/swarm/runs",
   "/settings/llm",
   "/settings/data-sources",
   "/settings/custom-providers",

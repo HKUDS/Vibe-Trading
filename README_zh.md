@@ -409,7 +409,7 @@ PyPI 发行包包含 CLI、API 和 MCP 服务。前端开发和本地模型配�
 - 选一只股票，跟随投委会的多空辩论直到最终报告。
 
 ```bash
-vibe-trading --swarm-run investment_committee '{"target":"TSLA","market":"US"}'
+vibe-trading desk run investment_committee '{"target":"TSLA","market":"US"}'
 ```
 
 ## 🌐 API 服务

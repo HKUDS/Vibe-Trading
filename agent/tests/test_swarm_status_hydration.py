@@ -4,7 +4,7 @@ Coverage map:
 
 1. ``hydrate_run`` merges live ``tasks/*.json`` and stays side-effect-free.
 2. MCP history reads surface live progress and recovered terminal status.
-3. ``run_swarm`` supports ``start_only`` and never returns "error" for a
+3. ``run_desk`` supports ``start_only`` and never returns "error" for a
    long-running budget — instead it returns the ``run_id`` so callers
    (or the caller's MCP client, via progress notifications) can pick up.
 4. The stale-run reaper uses a per-run threshold (no fixed 1800s) and writes
@@ -105,11 +105,11 @@ def test_hydrate_run_is_noop_without_task_dir(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# 2. get_swarm_status
+# 2. get_run_result
 # ---------------------------------------------------------------------------
 
 
-def test_get_swarm_status_surfaces_live_progress(tmp_path, monkeypatch):
+def test_get_run_result_surfaces_live_progress(tmp_path, monkeypatch):
     store = SwarmStore(base_dir=tmp_path)
     run = _base_run()
     run.status = RunStatus.running
@@ -123,14 +123,14 @@ def test_get_swarm_status_surfaces_live_progress(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(store_mod, "swarm_runs_root", lambda: store.base_dir)
 
-    payload = json.loads(mcp_server.get_swarm_status(run.id))
+    payload = json.loads(mcp_server.get_run_result(run.id))
 
     assert payload["status"] == "running"
     assert payload["tasks"][0]["status"] == "in_progress"
     assert payload["is_stale"] is False
 
 
-def test_get_swarm_status_surfaces_llm_request_metadata(tmp_path, monkeypatch):
+def test_get_run_result_surfaces_llm_request_metadata(tmp_path, monkeypatch):
     store = SwarmStore(base_dir=tmp_path)
     run = _base_run()
     run.provider = "openai"
@@ -140,7 +140,7 @@ def test_get_swarm_status_surfaces_llm_request_metadata(tmp_path, monkeypatch):
     store.create_run(run)
     monkeypatch.setattr(store_mod, "swarm_runs_root", lambda: store.base_dir)
 
-    payload = json.loads(mcp_server.get_swarm_status(run.id))
+    payload = json.loads(mcp_server.get_run_result(run.id))
 
     assert payload["provider"] == "openai"
     assert payload["model"] == "reasoning-model"
@@ -158,7 +158,7 @@ def test_get_swarm_status_surfaces_llm_request_metadata(tmp_path, monkeypatch):
         "sk_credential_placeholder_51N4abcdefghijklm",
     ],
 )
-def test_get_swarm_status_redacts_non_public_llm_model_metadata(
+def test_get_run_result_redacts_non_public_llm_model_metadata(
     tmp_path,
     monkeypatch,
     model,
@@ -171,21 +171,21 @@ def test_get_swarm_status_redacts_non_public_llm_model_metadata(
     store.create_run(run)
     monkeypatch.setattr(store_mod, "swarm_runs_root", lambda: store.base_dir)
 
-    payload = json.loads(mcp_server.get_swarm_status(run.id))
+    payload = json.loads(mcp_server.get_run_result(run.id))
 
     assert payload["provider"] == "openai"
     assert payload["model"] == "[redacted]"
     assert payload["reasoning_effort"] == "max"
 
 
-def test_get_swarm_status_redacts_url_shaped_provider_metadata(tmp_path, monkeypatch):
+def test_get_run_result_redacts_url_shaped_provider_metadata(tmp_path, monkeypatch):
     store = SwarmStore(base_dir=tmp_path)
     run = _base_run()
     run.provider = "https://provider.example/path?session=private"
     store.create_run(run)
     monkeypatch.setattr(store_mod, "swarm_runs_root", lambda: store.base_dir)
 
-    payload = json.loads(mcp_server.get_swarm_status(run.id))
+    payload = json.loads(mcp_server.get_run_result(run.id))
 
     assert payload["provider"] == "[redacted]"
 
@@ -204,14 +204,14 @@ def test_get_swarm_status_redacts_url_shaped_provider_metadata(tmp_path, monkeyp
         "localhost:8000/v1",
     ],
 )
-def test_get_swarm_status_redacts_non_public_provider_metadata(tmp_path, monkeypatch, provider):
+def test_get_run_result_redacts_non_public_provider_metadata(tmp_path, monkeypatch, provider):
     store = SwarmStore(base_dir=tmp_path)
     run = _base_run()
     run.provider = provider
     store.create_run(run)
     monkeypatch.setattr(store_mod, "swarm_runs_root", lambda: store.base_dir)
 
-    payload = json.loads(mcp_server.get_swarm_status(run.id))
+    payload = json.loads(mcp_server.get_run_result(run.id))
 
     assert payload["provider"] == "[redacted]"
 
@@ -245,14 +245,14 @@ def test_list_runs_redacts_endpoint_like_model_metadata(tmp_path, monkeypatch, m
     assert payload[0]["model"] == "[redacted]"
 
 
-def test_get_swarm_status_redacts_control_character_model_metadata(tmp_path, monkeypatch):
+def test_get_run_result_redacts_control_character_model_metadata(tmp_path, monkeypatch):
     store = SwarmStore(base_dir=tmp_path)
     run = _base_run()
     run.model = "model\x00must-not-be-returned"
     store.create_run(run)
     monkeypatch.setattr(store_mod, "swarm_runs_root", lambda: store.base_dir)
 
-    payload = json.loads(mcp_server.get_swarm_status(run.id))
+    payload = json.loads(mcp_server.get_run_result(run.id))
 
     assert payload["model"] == "[redacted]"
 
@@ -292,13 +292,11 @@ def test_list_runs_surfaces_llm_request_metadata(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 3. run_swarm async behavior
+# 3. run_desk async behavior
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("wait_seconds,start_only", [(3600, False), (0, False), (3600, True)])
-def test_mcp_alias_returns_the_desk_acknowledgment_without_waiting(monkeypatch, wait_seconds, start_only):
-    """Legacy wait inputs never keep the MCP call open or poll the run."""
+def test_mcp_desk_returns_the_acknowledgment_without_waiting(monkeypatch):
     def kickoff(playbook, *, as_of, budget, origin_session, identity_snapshot):
         assert playbook.definition_id == "builtin/investment_committee"
         assert "NVDA.US" in playbook.goal
@@ -306,14 +304,9 @@ def test_mcp_alias_returns_the_desk_acknowledgment_without_waiting(monkeypatch, 
         assert identity_snapshot is None
         return "r-desk"
 
-    class Context:
-        async def report_progress(self, *args, **kwargs):
-            pytest.fail("The Desk alias must not poll or report synchronous progress")
-
     monkeypatch.setattr("src.desk.lead.start_desk_run", kickoff)
-    payload = json.loads(asyncio.run(mcp_server.run_swarm(
-        "investment_committee", {"target": "NVDA.US", "market": "US"},
-        wait_seconds=wait_seconds, start_only=start_only, ctx=Context(),
+    payload = json.loads(asyncio.run(mcp_server.run_desk(
+        preset_name="investment_committee", variables={"target": "NVDA.US", "market": "US"},
     )))
     assert payload["run_id"] == "r-desk"
     assert payload["status"] == "pending"
@@ -548,7 +541,7 @@ def test_compute_stale_threshold_obeys_heartbeat_floor(tmp_path, monkeypatch):
     assert threshold == 60.0, f"expected 60s heartbeat floor, got {threshold}"
 
 
-@pytest.mark.parametrize("tool_name", ["get_swarm_status", "get_run_result", "list_runs"])
+@pytest.mark.parametrize("tool_name", ["get_run_result", "list_runs"])
 @pytest.mark.parametrize(
     ("task_status", "expected_status"),
     [
@@ -610,7 +603,7 @@ def _archive_snapshot(root: Path) -> dict[Path, tuple[int, bytes | None]]:
     }
 
 
-@pytest.mark.parametrize("tool_name", ["get_swarm_status", "get_run_result", "list_runs"])
+@pytest.mark.parametrize("tool_name", ["get_run_result", "list_runs"])
 def test_mcp_history_does_not_create_missing_storage(tmp_path, monkeypatch, tool_name):
     """Preserve a missing runtime root and the normal empty-store response."""
     runtime_root = tmp_path / "runtime"

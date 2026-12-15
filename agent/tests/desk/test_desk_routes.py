@@ -82,7 +82,7 @@ def test_launch_rejects_invalid_variables_before_building_provider(client, monke
         pytest.fail("Invalid inputs reached registry or provider assembly")
 
     monkeypatch.setattr(entry, "_validate_model_configuration", must_not_launch)
-    response = client.post("/swarm/runs", json={"definition_id": TEMPLATE, "user_vars": user_vars})
+    response = client.post("/api/desk/runs", json={"definition_id": TEMPLATE, "user_vars": user_vars})
 
     assert response.status_code == 422, response.text
     detail = response.json()["detail"]
@@ -108,7 +108,7 @@ def test_launch_returns_actionable_model_configuration_error(client, monkeypatch
         pytest.fail("Invalid model settings must be rejected before creating a run")
 
     monkeypatch.setattr("src.desk.lead.start_desk_run", must_not_start)
-    response = client.post("/swarm/runs", json={"definition_id": TEMPLATE, "user_vars": COMMITTEE_INPUTS})
+    response = client.post("/api/desk/runs", json={"definition_id": TEMPLATE, "user_vars": COMMITTEE_INPUTS})
     assert response.status_code == 422, response.text
     error = response.json()["detail"]
     assert error["code"] == code
@@ -149,7 +149,7 @@ def test_launch_reports_an_unavailable_active_custom_provider(client, monkeypatc
         store.credentials.load.side_effect = Exception("Private vault backend diagnostic")
     monkeypatch.setattr(custom_profiles, "CustomProviderStore", lambda: store)
 
-    response = client.post("/swarm/runs", json={"definition_id": TEMPLATE, "user_vars": COMMITTEE_INPUTS})
+    response = client.post("/api/desk/runs", json={"definition_id": TEMPLATE, "user_vars": COMMITTEE_INPUTS})
     assert response.status_code == 422, response.text
     assert response.json()["detail"]["code"] == "desk_custom_provider_unavailable"
     assert "Private vault backend diagnostic" not in response.text
@@ -319,7 +319,7 @@ def test_legacy_definition_id_can_be_listed_read_and_launched(client, monkeypatc
     monkeypatch.setattr(entry, "_validate_model_configuration", Mock())
     launch = Mock(return_value=run.id)
     monkeypatch.setattr("src.desk.lead.start_desk_run", launch)
-    response = client.post("/swarm/runs", json={
+    response = client.post("/api/desk/runs", json={
         "definition_id": definition_id, "revision": 1, "user_vars": COMMITTEE_INPUTS,
     })
     assert response.status_code == 200, response.text
@@ -369,11 +369,11 @@ def test_run_projection_uses_frozen_snapshot_and_filters_node_visibility(client)
     (run_dir / "report.md").write_text("Uncommitted compatibility copy", encoding="utf-8")
 
     assert [item["id"] for item in client.get(f"{BASE}/runs").json()] == ["desk-run"]
-    steps = client.get("/swarm/runs/desk-run").json()["desk_steps"]
+    steps = client.get("/api/desk/runs/desk-run").json()["desk_steps"]
     assert steps["collect"] == {"kind": "collect"}
     role = load_role_card("builtin/bull_bear_debate")
     assert steps["bull_bear_debate"] == {"kind": "debate", "name_en": role.name_en, "name_zh": role.name_zh}
-    assert "desk_steps" not in client.get("/swarm/runs/classic").json()
+    assert "desk_steps" not in client.get("/api/desk/runs/classic").json()
     projection = client.get(f"{BASE}/runs/desk-run/evidence").json()
     assert projection["snapshot"]["evidence_ids"] == ["shown"]
     assert projection["projection"]["records"][0]["value"] == {"close": 10}
@@ -417,7 +417,7 @@ def test_run_name_survives_definition_rename_and_deletion(client):
 
     def assert_run_metadata():
         listing = client.get(f"{BASE}/runs")
-        detail = client.get("/swarm/runs/named")
+        detail = client.get("/api/desk/runs/named")
         assert listing.status_code == detail.status_code == 200
         assert {key: listing.json()[0][key] for key in expected} == expected
         assert {key: detail.json()[key] for key in expected} == expected
@@ -445,7 +445,7 @@ def test_run_name_projects_display_name_or_title(client, display_name, title, ex
         snapshot["title"] = title
     _atomic_write_json(run_dir / "desk" / "definition.json", snapshot)
 
-    for payload in (client.get(f"{BASE}/runs").json()[0], client.get("/swarm/runs/named").json()):
+    for payload in (client.get(f"{BASE}/runs").json()[0], client.get("/api/desk/runs/named").json()):
         assert payload["definition_id"] == TEMPLATE
         assert payload["revision"] == snapshot["revision"]
         if expected_name is None:
@@ -465,7 +465,7 @@ def test_run_endpoints_fall_back_when_snapshot_identity_is_unavailable(client, a
         (run_dir / "desk" / "definition.json").write_text(artifact, encoding="utf-8")
 
     listing = client.get(f"{BASE}/runs")
-    detail = client.get("/swarm/runs/legacy-desk")
+    detail = client.get("/api/desk/runs/legacy-desk")
     assert listing.status_code == detail.status_code == 200
     assert listing.json() == [{
         "id": "legacy-desk", "definition_id": "legacy", "status": "pending", "created_at": "2026-12-10T00:00:00+00:00",
@@ -483,7 +483,7 @@ def test_classic_detail_preserves_pre_projection_response_bytes(client):
     ))
     _atomic_write_json(run_dir / "desk" / "definition.json", asdict(load_definition(TEMPLATE)))
 
-    response = client.get("/swarm/runs/classic")
+    response = client.get("/api/desk/runs/classic")
     assert response.status_code == 200
     # Raw FastAPI response captured for this run before adding the Desk projection.
     assert response.content == (
@@ -549,7 +549,7 @@ def test_invalid_stored_definition_has_same_public_error_for_read_and_launch(cli
     (directory / "broken.yaml").write_text("variables: [fixture-private-yaml\n", encoding="utf-8")
     monkeypatch.setattr("src.desk.lead.start_desk_run", lambda *args, **kwargs: pytest.fail("Ran invalid definition"))
     read = client.get(f"{BASE}/definitions/{definition_id}")
-    launch = client.post("/swarm/runs", json={"definition_id": definition_id})
+    launch = client.post("/api/desk/runs", json={"definition_id": definition_id})
     assert read.status_code == launch.status_code == 422
     assert read.json() == launch.json() == {"detail": {
         "code": "desk_definition_invalid", "message": "Stored Desk definition is invalid.",
@@ -601,17 +601,18 @@ def test_legacy_and_editor_posts_launch_the_revised_playbook(client, monkeypatch
     store = SwarmStore(swarm_runs_root())
     assert not store.list_runs()
 
-    for url in (f"{BASE}/runs", "/swarm/runs"):
-        response = client.post(url, json=payload)
-        assert response.status_code == 200, response.text
-        run_id = response.json()["id"]
-        view = _await_finish(store, run_id)
-        assert view.status == "partial" and view.missing_steps
-        assert store.load_run(run_id).preset_name == USER
-        report = client.get(f"{BASE}/runs/{run_id}/report")
-        assert report.status_code == 200
-        assert report.text == view.report_markdown
-        assert "The valuation was reviewed." in report.text
+    assert client.post("/swarm/runs", json=payload).status_code == 404
+    assert client.post(f"{BASE}/runs", json={"preset_name": USER}).status_code == 400
+    response = client.post(f"{BASE}/runs", json=payload)
+    assert response.status_code == 200, response.text
+    run_id = response.json()["id"]
+    view = _await_finish(store, run_id)
+    assert view.status == "partial" and view.missing_steps
+    assert store.load_run(run_id).preset_name == USER
+    report = client.get(f"{BASE}/runs/{run_id}/report")
+    assert report.status_code == 200
+    assert report.text == view.report_markdown
+    assert "The valuation was reviewed." in report.text
 
 
 def test_blank_workflow_has_no_implicit_roles_and_cannot_overwrite(client):

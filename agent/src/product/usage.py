@@ -165,28 +165,6 @@ class UsageLedger:
             self.summary = _new_llm_usage_summary(llm)
             self.goals = goals
 
-    def capture_swarm_usage(self):
-        """Bind a background run to the originating turn and goal.
-
-        Returns:
-            A callback that charges swarm usage to the captured ledger and goal, or
-            None when the originating run has no workspace.
-        """
-        if not self.memory.run_dir:
-            return None
-        run_dir = Path(self.memory.run_dir)
-        iteration = self.activity.iteration
-        with self._lock:
-            summary, goals = self.summary, self.goals
-
-        def record(usage):
-            with self._lock:
-                delta = _normalize_llm_usage(usage)
-                if delta is not None and goals.account(delta):
-                    _record_llm_usage(run_dir, summary, usage, iteration, purpose="swarm")
-
-        return record
-
     def record(
         self,
         run_dir: Path,

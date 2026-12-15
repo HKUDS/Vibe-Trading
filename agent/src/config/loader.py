@@ -173,7 +173,7 @@ def _resolve_swarm_agent_config_path(
        behaviour where the swarm runs strictly on local tools.
 
     Trust model: callers of swarm entry points (e.g. an external MCP client
-    invoking ``run_swarm``) cannot influence this path — config resolution is
+    invoking ``run_desk``) cannot influence this path — config resolution is
     a boot-time / operator-trusted action.
 
     Args:

@@ -518,20 +518,20 @@ vibe-trading --trace RUN_ID    # 回放智能体的每一步</code></pre>
             id: "run",
             title: "运行预设",
             body: `
-              <pre><code>vibe-trading --swarm-presets
-vibe-trading --swarm-inspect investment_committee
-vibe-trading --swarm-run investment_committee '{"topic":"BTC 走势展望"}'</code></pre>
-              <p>变量以一个 JSON 对象传入。交互终端里用 <code>/swarm</code>；Web 界面会实时显示每个成员的进度。</p>
+              <pre><code>vibe-trading desk presets
+vibe-trading desk inspect investment_committee
+vibe-trading desk run investment_committee '{"target":"TSLA","market":"US"}'</code></pre>
+              <p>变量以一个 JSON 对象传入。交互终端里用 <code>/desk</code>；Web 界面会实时显示每个成员的进度。</p>
             `
           },
           {
             id: "manage",
             title: "管理运行",
             body: `
-              <pre><code>vibe-trading --swarm-list
-vibe-trading --swarm-show RUN_ID
-vibe-trading --swarm-cancel RUN_ID
-vibe-trading --swarm-retry RUN_ID --swarm-resume   # 保留已完成的任务</code></pre>
+              <pre><code>vibe-trading desk runs
+vibe-trading desk show RUN_ID
+vibe-trading desk cancel RUN_ID
+vibe-trading desk retry RUN_ID --resume   # 保留已完成的任务</code></pre>
             `
           },
           {
@@ -879,7 +879,7 @@ vibe-trading --max-iter 40 -p "指令"</code></pre>
                   <tr><td><code>/model</code></td><td>切换服务商和模型</td></tr>
                   <tr><td><code>/memory</code>、<code>/history</code>、<code>/search</code></td><td>记忆、历史会话、全文搜索</td></tr>
                   <tr><td><code>/goal</code></td><td>开始或查看研究目标</td></tr>
-                  <tr><td><code>/swarm</code>、<code>/skill</code></td><td>团队预设、技能</td></tr>
+                  <tr><td><code>/desk</code>、<code>/skill</code></td><td>团队预设、技能</td></tr>
                   <tr><td><code>/show</code>、<code>/pine</code>、<code>/export</code></td><td>查看运行、导出 Pine Script、导出会话</td></tr>
                   <tr><td><code>/journal</code>、<code>/shadow</code></td><td>交割单分析、影子账户</td></tr>
                   <tr><td><code>/comps</code>、<code>/dcf</code>、<code>/attrib</code>、<code>/memo</code>、<code>/earnings</code>、<code>/screen</code></td><td>机构研究</td></tr>
@@ -897,7 +897,7 @@ vibe-trading --max-iter 40 -p "指令"</code></pre>
         id: "reference/mcp-server",
         title: "MCP 服务",
         description: "把 Vibe-Trading 的工具提供给 Claude Desktop、Cursor、OpenClaw 等 MCP 客户端。",
-        lead: "vibe-trading-mcp 作为 MCP 客户端的 stdio 子进程运行，提供 83 个工具。研究类工具不需要模型 key；run_swarm 需要。",
+        lead: "vibe-trading-mcp 作为 MCP 客户端的 stdio 子进程运行，提供 77 个工具。研究类工具不需要模型 key；run_desk 需要。",
         sections: [
           {
             id: "config",
@@ -924,7 +924,7 @@ vibe-trading --max-iter 40 -p "指令"</code></pre>
                 <li><strong>分析</strong>：回测、因子分析、Alpha Zoo、期权、形态识别、技术指标、情绪、盘口深度、quantlib 函数、现金流业绩。</li>
                 <li><strong>研究项目</strong>：<code>project</code> 搜索想法及其市场状态证据、读取带版本的笔记；<code>project_write</code> 只用于改编策略或重建其市场状态证据。</li>
                 <li><strong>券商</strong>：<code>trading_connections</code>、<code>trading_check</code>、账户、持仓、订单、报价和历史——只读。</li>
-                <li><strong>团队与运行</strong>：预设、<code>run_swarm</code>、状态、结果、重试。</li>
+                <li><strong>团队与运行</strong>：预设、<code>run_desk</code>、状态、结果、重试。</li>
                 <li><strong>影子账户</strong>：交割单分析、规则提炼、影子回测、报告。</li>
               </ul>
               <p>在所有 MCP 传输方式下，Shell 类工具默认关闭，除非传 <code>--enable-shell-tools</code> 或设置 <code>VIBE_TRADING_ENABLE_SHELL_TOOLS=1</code>。</p>
@@ -991,7 +991,7 @@ vibe-trading playbook create premarket-brief</code></pre>
                   <tr><td><code>POST /sessions/{id}/cancel</code></td><td>停止正在进行的运行</td></tr>
                   <tr><td><code>GET /runs</code>、<code>GET /runs/{run_id}</code></td><td>运行记录</td></tr>
                   <tr><td><code>POST /upload</code></td><td>上传文档、数据文件或图片</td></tr>
-                  <tr><td><code>POST /swarm/runs</code></td><td>启动团队运行</td></tr>
+                  <tr><td><code>POST /api/desk/runs</code></td><td>启动团队运行</td></tr>
                   <tr><td><code>POST /alpha/bench</code></td><td>启动 Alpha Zoo 评测</td></tr>
                   <tr><td><code>/scheduled-runs</code></td><td>定时任务与模板</td></tr>
                   <tr><td><code>/api/projects</code></td><td>研究项目、想法、笔记、关联、证据刷新与衰减扫描</td></tr>

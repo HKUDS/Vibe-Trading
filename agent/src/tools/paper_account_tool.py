@@ -129,7 +129,7 @@ class PaperTradeTool(FileBoundTool, BaseTool):
             "positions": {"type": "array", "description": "Opening holdings with symbol, qty and avg_cost.",
                           "items": {"type": "object", "description": "One cash equity position."}},
             "snapshot": {"type": "object", "description": "Create from {cash, positions: [{symbol, qty, avg_cost}]}."},
-            "simulation": {"type": "object", "description": "market (cn_a, hk, us), account_state {cash, positions}, from_date, to_date, orders [{symbol,side,qty,limit?,order_id?}] or strategy_path. Optional interval 5m, fill_model volume_share, order_volume_ratio and cancel_schedule for cn_a."},
+            "simulation": {"type": "object", "description": "market (cn_a, hk, us), account_state {cash, positions}, from_date, to_date, orders [{symbol,side,qty,limit?,order_id?}] or strategy_path. For cn_a, interval 5m defaults to volume_share across orders per bar. Optional order_volume_ratio and cancel_schedule."},
             "account_state": {"type": "object", "description": "Opening cash and positions for reconciliation."},
             "result": {"type": "object", "description": "Complete simulation receipt to audit."},
             "start": {"type": "string", "enum": ["today", "next_session"]},

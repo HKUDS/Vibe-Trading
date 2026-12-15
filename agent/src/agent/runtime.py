@@ -181,14 +181,9 @@ class AgentRuntime:
         self.tools = ToolExecution(self.tool_env, self.replay, self.delivery, self.invocation,
                                    self.activity.cancel, self._context_compactor._context_budget,
                                    self._context_compactor._prompt_tokens)
-        for name, method, callback in (
-            ("run_swarm", "bind_turn_cancel", self.activity.cancel),
-            ("run_swarm", "bind_turn_usage", self.usage.capture_swarm_usage),
-            ("spawn_agent", "set_usage_callback", self.usage.record_subagent),
-        ):
-            bind = getattr(self.registry.get(name), method, None)
-            if callable(bind):
-                bind(callback)
+        bind = getattr(self.registry.get("spawn_agent"), "set_usage_callback", None)
+        if callable(bind):
+            bind(self.usage.record_subagent)
 
     def request_backoff(self, streak: int) -> float:
         """Calculate the retry delay for this host.

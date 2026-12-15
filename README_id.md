@@ -399,7 +399,7 @@ Dari shell, `vibe-trading alpha list` menampilkan pustaka faktor, `vibe-trading 
 - Pilih saham dan ikuti argumen optimistis dan pesimistis hingga laporan akhir komite.
 
 ```bash
-vibe-trading --swarm-run investment_committee '{"target":"TSLA","market":"US"}'
+vibe-trading desk run investment_committee '{"target":"TSLA","market":"US"}'
 ```
 
 ## 🌐 Server API

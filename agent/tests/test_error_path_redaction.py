@@ -44,7 +44,7 @@ def test_missing_run_dir_does_not_leak_abs(tmp_path):
     assert "swarm-rid-001" in msg  # logical id retained, absolute path dropped
 
 
-# --- P10 residual: swarm EVENT payloads (read_events / SSE / get_swarm_status)
+# --- P10 residual: swarm EVENT payloads (read_events / SSE / get_run_result)
 # also project the raw error. update_status was redacted by G1 but the
 # task_failed / run_error events still emitted raw text. These drive the real
 # runtime hermetically (no network, no .env) and read the events back.

@@ -399,7 +399,7 @@ PyPI パッケージは CLI、API、MCP サーバーを含みます。フロン�
 - 銘柄を選び、強気・弱気双方の議論から最終レポートまで確認します。
 
 ```bash
-vibe-trading --swarm-run investment_committee '{"target":"TSLA","market":"US"}'
+vibe-trading desk run investment_committee '{"target":"TSLA","market":"US"}'
 ```
 
 ## 🌐 API サーバー

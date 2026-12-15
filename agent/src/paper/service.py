@@ -470,6 +470,8 @@ def write(request: PaperAction, *, timeout=25):
         payload = {"account_id": "preview", **request.simulation}
         if payload.get("interval") == "1D":
             payload["interval"] = "1d"
+        if payload.get("interval") == "5m" and payload.get("fill_model") is None:
+            payload["fill_model"] = "volume_share"
         result = json.loads(simulate(payload))
         if result.get("status") != "error":
             result["tool"] = "paper_trade"

@@ -251,129 +251,6 @@
     "choices": null,
     "const": "True",
     "default": "False",
-    "dest": "swarm_presets",
-    "help": "List presets for Desk (formerly swarm)",
-    "kind": "_StoreTrueAction",
-    "metavar": null,
-    "nargs": 0,
-    "option_strings": [
-     "--swarm-presets"
-    ],
-    "required": false,
-    "type": null
-   },
-   {
-    "choices": null,
-    "const": "None",
-    "default": "None",
-    "dest": "swarm_inspect",
-    "help": "Inspect a Desk preset without running it",
-    "kind": "_StoreAction",
-    "metavar": "PRESET",
-    "nargs": null,
-    "option_strings": [
-     "--swarm-inspect"
-    ],
-    "required": false,
-    "type": null
-   },
-   {
-    "choices": null,
-    "const": "None",
-    "default": "None",
-    "dest": "swarm_run",
-    "help": "Run a Desk preset",
-    "kind": "_StoreAction",
-    "metavar": [
-     "PRESET",
-     "VARS"
-    ],
-    "nargs": "+",
-    "option_strings": [
-     "--swarm-run"
-    ],
-    "required": false,
-    "type": null
-   },
-   {
-    "choices": null,
-    "const": "True",
-    "default": "False",
-    "dest": "swarm_list",
-    "help": "List Desk runs",
-    "kind": "_StoreTrueAction",
-    "metavar": null,
-    "nargs": 0,
-    "option_strings": [
-     "--swarm-list"
-    ],
-    "required": false,
-    "type": null
-   },
-   {
-    "choices": null,
-    "const": "None",
-    "default": "None",
-    "dest": "swarm_show",
-    "help": "Show a Desk run",
-    "kind": "_StoreAction",
-    "metavar": "RUN_ID",
-    "nargs": null,
-    "option_strings": [
-     "--swarm-show"
-    ],
-    "required": false,
-    "type": null
-   },
-   {
-    "choices": null,
-    "const": "None",
-    "default": "None",
-    "dest": "swarm_cancel",
-    "help": "Cancel a Desk run",
-    "kind": "_StoreAction",
-    "metavar": "RUN_ID",
-    "nargs": null,
-    "option_strings": [
-     "--swarm-cancel"
-    ],
-    "required": false,
-    "type": null
-   },
-   {
-    "choices": null,
-    "const": "None",
-    "default": "None",
-    "dest": "swarm_retry",
-    "help": "Retry a prior Desk run",
-    "kind": "_StoreAction",
-    "metavar": "RUN_ID",
-    "nargs": null,
-    "option_strings": [
-     "--swarm-retry"
-    ],
-    "required": false,
-    "type": null
-   },
-   {
-    "choices": null,
-    "const": "True",
-    "default": "False",
-    "dest": "swarm_resume",
-    "help": "Keep completed tasks when retrying a Desk run",
-    "kind": "_StoreTrueAction",
-    "metavar": null,
-    "nargs": 0,
-    "option_strings": [
-     "--swarm-resume"
-    ],
-    "required": false,
-    "type": null
-   },
-   {
-    "choices": null,
-    "const": "True",
-    "default": "False",
     "dest": "sessions",
     "help": "List sessions",
     "kind": "_StoreTrueAction",
@@ -485,14 +362,6 @@
      "trace",
      "skills",
      "max_iter",
-     "swarm_presets",
-     "swarm_inspect",
-     "swarm_run",
-     "swarm_list",
-     "swarm_show",
-     "swarm_cancel",
-     "swarm_retry",
-     "swarm_resume",
      "sessions",
      "session_chat",
      "upload"
@@ -1152,21 +1021,6 @@
     ],
     "required": false,
     "type": null
-   },
-   {
-    "choices": null,
-    "const": "True",
-    "default": "False",
-    "dest": "show_failed",
-    "help": "(deprecated) alias for --include-load-errors",
-    "kind": "_StoreTrueAction",
-    "metavar": null,
-    "nargs": 0,
-    "option_strings": [
-     "--show-failed"
-    ],
-    "required": false,
-    "type": null
    }
   ],
   "description": null,
@@ -1187,8 +1041,7 @@
      "universe",
      "limit",
      "json",
-     "include_load_errors",
-     "show_failed"
+     "include_load_errors"
     ],
     "title": "options"
    }

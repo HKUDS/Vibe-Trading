@@ -69,7 +69,7 @@ For a one-off simulation, put the following object in `replay.json` or pass it a
 
 For `action="reconcile"`, supply `account_state` and `result` (the complete matching receipt). The CLI reads both fields from `audit.json`. An archived matching receipt can also be checked.
 
-Both saved accounts and one-off simulations use the same price checks, fee arithmetic, cash and position checks, and cost basis calculation. A saved account applies dated fees and tracks sellable lots. A one-off simulation uses the fee model in the request. Under `volume_share`, each snapshot limit order has its own bar cap. Saved accounts share the available bar volume across orders in submission order.
+Both saved accounts and one-off simulations use the same price checks, fee arithmetic, cash and position checks, and cost basis calculation. A saved account applies dated fees and tracks sellable lots. A one-off simulation uses the fee model in the request. Both share each five-minute bar’s available volume across orders in submission order.
 
 ## Saved five-minute accounts
 
@@ -119,10 +119,10 @@ no row at all while its daily bar exists is a provider omission and returns
 | `interval` | `1d`, `5m` | `1d` | `5m` is cn_a-only and accepts one date per step |
 | `session` | `auto`, `cn_a` | `auto` | coherence selector only: `cn_a` requires `market="cn_a"` and does not change the day boundary |
 | `path_model` | `bar_median`, `bar_close` | `bar_median` | reference price from each bar |
-| `fill_model` | `all_or_none`, `volume_share` | `all_or_none` | `volume_share` opts into pt-v1.3 per-order partial fills |
-| `order_volume_ratio` | number in `(0, 1]` | `1.0` | per-order share of matched volume; only with `fill_model="volume_share"` |
+| `fill_model` | `all_or_none`, `volume_share` | `volume_share` | Allow partial fills across bars |
+| `order_volume_ratio` | number in `(0, 1]` | `1.0` | Shared fraction of each bar with `volume_share` |
 
-A market order fills at the first continuous bar whose fill gates pass. If a
+A market order can start filling at the first continuous bar whose gates pass. If a
 buy is blocked at the upper price limit or a sell at the lower limit, it is
 canceled immediately and cannot fill on a later bar even if the price reopens.
 The result contains one `canceled_orders` entry with the existing
@@ -141,24 +141,16 @@ fill, so a bar that only touches the limit leaves the order resting, and a limit
 that never triggers is canceled at session end (15:00 on a complete session). On
 the first bar with volume, an already-marketable reference (`ref < limit` for a
 buy, `ref > limit` for a sell) fills at that strictly better price instead,
-which wins over the 委托价 even when the bar also crosses. By default every fill
-is all-or-none.
+which wins over the 委托价 even when the bar also crosses.
 
-`fill_model="volume_share"` is the opt-in pt-v1.3 policy (5m cn_a only). Each
-order is capped independently at `floor(volume × order_volume_ratio / lot) × lot`
-shares — never against a shared bar budget — so two orders may together exceed
-a bar's volume. The accepted ratio keeps its `Decimal(str(value))` precision;
-neither the ratio nor the volume product is separately rounded before the lot
-floor. `order_volume_ratio` defaults to `1.0` (no reduction) and is accepted
-only with `fill_model="volume_share"`. A market order caps on the full
-continuous-session volume, fills what fits and cancels the residual immediately
-with `canceled_after_volume_cap`. A zero-cap market order still checks price
-bands at the first live bar; if unblocked, its residual is canceled there
-without a zero-quantity fill or cash/position gate. A limit order caps per bar,
-waits through zero-cap bars, keeps the residual resting while `filled` (active),
-and its day-end cancel still reports `canceled_after_failed_match`. A
-zero-volume bar never fills. Each fill is booked and charged separately, so a
-two-fill order pays two minimum commissions.
+For each symbol, market and limit orders share
+`floor(bar volume × order_volume_ratio / lot) × lot` shares in submission order.
+Only successful fills consume volume. A zero-volume bar never fills.
+The public five-minute default is `volume_share`. Each partial fill pays its
+own commission. Remaining shares can trade on later bars at those bars’ prices.
+At session end unfilled market quantities receive `canceled_after_volume_cap`
+and resting limits receive `canceled_after_failed_match`. With explicit
+`all_or_none`, the full quantity must fit within one bar’s remaining volume.
 
 A pt-v1.3 result adds `order_states`: one row per submitted order, in
 submission order, with exactly `order_id`, `status`, `add_time`, `amount`,
@@ -171,7 +163,7 @@ statuses use JoinQuant's `OrderStatus` vocabulary: `held` means fully filled
 and terminal, `canceled` and `rejected` are also terminal, and `new`, `open`
 and `pending_cancel` are not. JoinQuant's `filled` (partially filled, residual
 still in `open_orders()`) is reachable under `fill_model="volume_share"`; with
-the default all-or-none path it is not reached. A pt-v1.3 result exposes these
+the explicit all-or-none path it is not reached. A pt-v1.3 result exposes these
 states in `order_states`; the daily path keeps them internal.
 
 The matcher walks a shared chronological timeline across the supplied symbol
@@ -251,15 +243,15 @@ behavior inferred from that material, not a verbatim quote.
 
 | Area | JoinQuant | This engine (pt-v1.3) | Status |
 | --- | --- | --- | --- |
-| Request surface | `set_option('order_volume_ratio')` sets a per-order share of matched volume; the cited PDF's example uses `0.25` and states no default | Opt-in `fill_model="volume_share"` plus `order_volume_ratio`; a ratio without that model is `INVALID_REQUEST`; `volume_share` is 5m cn_a only | Aligned; default differs by design |
+| Request surface | `order_volume_ratio` limits participation | Five-minute simulations default to `volume_share` | Shared across orders |
 | Default ratio | The cited 2018 PDF states no default; its example uses 0.25, and live JoinQuant docs may state 0.25 | `1.0`, meaning no reduction; an absent field and an explicit `null` both mean 1.0 | Deliberate opt-in default, not an official default |
 | Domain | A ratio is a positive share of volume | `0 < r <= 1`; `0`, negatives, `NaN`, `Infinity`, booleans and strings are rejected | Stricter, fail-closed |
-| Cap basis | Each order is limited independently by its own ratio | `floor(volume × order_volume_ratio / lot) × lot` per order; never a shared bar budget, so two orders may together exceed one bar's volume | Aligned; per-order independence is intentional |
-| Market order | A market order completes against available session volume | Caps on the full continuous-session volume, fills what fits, cancels the residual immediately as `canceled_after_volume_cap`; this residual cancel is our reading of synchronous completion, not a verbatim PDF quote; a zero-volume bar never fills | Our reading, disclosed |
+| Cap basis | Each order is limited independently by its own ratio | Orders share one lot-rounded cap for each symbol and bar | Intentional difference |
+| Market order | A market order completes against available session volume | Each fill uses the current bar’s price and remaining volume | Intentional difference |
 | Limit order | A buy fills when `委托价 > bar 的最低价`, a sell when `委托价 < bar 的最高价`, and `成交价为委托价`; an unfinished order is canceled at day end | Strict `bar.low < limit` for a buy and `bar.high > limit` for a sell; equality rests; a triggered fill executes at its 委托价; the residual rests and is canceled at session end (`canceled_after_failed_match`); on the first bar with volume, an already-marketable reference may fill better | Aligned, strict equality |
 | Status names | `filled = 1` means "订单未完成, 部分成交"; `held = 4` means "订单完成, 全部成交" | `filled` is a partial that stays active; `held` is a full fill and terminal; `canceled` and `rejected` are terminal; `new`, `open` and `pending_cancel` are not emitted | Aligned |
 | Order state | `OrderStatus` exposes the order's status, amount, filled quantity, price and side | `order_states` has exactly `order_id`, `status`, `add_time`, `amount`, `filled`, `price`, `side`, in submission order; `add_time` is `YYYY-MM-DDT09:30:00+08:00`; `price` is `0.0` when unfilled | Aligned shape, pinned time |
-| Session volume | JoinQuant matches within its served trading session | The market cap uses the served continuous session: the 09:30 opening call-auction print is excluded (single-priced on 4 of 5 probed days), and a short session caps at its served volume with an `N/48` warning; a zero-volume session is a halt | Disclosed source boundary |
+| Session volume | JoinQuant matches within its served trading session | Matching uses the served continuous session: the 09:30 opening call-auction print is excluded (single-priced on 4 of 5 probed days), and a short session caps at its served volume with an `N/48` warning; a zero-volume session is a halt | Disclosed source boundary |
 
 The exact quoted basis is:
 
@@ -271,17 +263,11 @@ The exact quoted basis is:
   independently; the cited PDF gives `0.25` in its example and states no
   default.
 
-The market-order residual cancel has no verbatim sentence in the cited PDF.
-It is our reading of a market order completing synchronously: whatever the
-served session volume cannot fill is returned immediately instead of resting.
+
 
 ### Compatibility and rule versioning
 
-The committed v1.1/v1.2/v1.3 JSON contracts and fixtures remain byte-identical. Omitting the v1.4 inputs retains the earlier output shapes and hashes. The corrected full/partial
-statuses and 5m limit-fill prices are `pt-rules-v2`; the immediate price-limit
-market cancel is `pt-rules-v3`; shared-timeline matching is `pt-rules-v4`; and
-the opt-in volume-share policy is `pt-rules-v5`. Each version has a distinct
-`engine_fingerprint`, which also covers `order_volume_ratio` for a
+Stored results retain their original rule version and fingerprint. New five-minute matches use `pt-rules-v6` for shared bar liquidity. The fingerprint includes `order_volume_ratio` for a
 `volume_share` call, so archived results retain the rule set that produced
 them.
 
@@ -355,8 +341,8 @@ state and writes nothing.
 - **5m strategy UNIVERSE is strict.** An order on a position outside the
   declared `UNIVERSE` fails the whole call, so such a position cannot be reduced
   by a 5m strategy step; use the 1d step for that.
-- **Matching changes are versioned.** `pt-rules-v5` identifies the opt-in
-  per-order volume-share policy. `pt-rules-v4` identifies chronological
+- **Matching changes are versioned.** `pt-rules-v6` shares bar volume across orders.
+  `pt-rules-v5` used independent caps. `pt-rules-v4` identifies chronological
   matching across symbols and submission order at shared timestamps.
   `pt-rules-v3` identified the immediate price-limit market cancellation;
   `pt-rules-v2` identified the corrected
@@ -379,9 +365,7 @@ discontinuities reject affected orders and disclose the issue. Automatic action
 reconciliation and cash dividends are not implemented. NAV is not total return.
 A-shares are included in the raw-price discontinuity checks.
 
-Matching is all-or-none by default, with simplified fees, price limits, board
-lots and T+1 checks; `fill_model="volume_share"` opts into the per-order partial
-fills described above. HK lot fallback is disclosed. A daily bar flagged for
+Daily fills are all-or-none. Five-minute fills share each bar’s volume as described above. HK lot fallback is disclosed. A daily bar flagged for
 invalid OHLC is excluded from fills, position valuation and the A-share
 heuristic price-limit reference. Valuation uses the latest eligible close on
 or before the valuation day, falling back to average cost with a warning.

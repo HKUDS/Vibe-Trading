@@ -266,7 +266,7 @@ class ToolInvocation:
                 return json.dumps({"status": "error", "error_code": "tool_cancelled", "skipped": True})
             if getattr(bg, "duplex", None) is True and bg.steering.is_set():
                 return json.dumps({"status": "error", "error_code": "instructions_changed", "skipped": True})
-            parent = desk_parent.set(bg if tool_name in {"run_desk", "run_swarm"} and
+            parent = desk_parent.set(bg if tool_name == "run_desk" and
                                      getattr(bg, "duplex", None) is True else None)
             durable_token = durable_context.set(
                 (tool_name, bg.scope, stop, limit)

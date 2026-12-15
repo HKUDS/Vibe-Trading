@@ -7,7 +7,7 @@ const apiMock = vi.hoisted(() => ({
   getGoal: vi.fn(),
   getLLMSettings: vi.fn(),
   getRunPreview: vi.fn(),
-  getSwarmRun: vi.fn(),
+  getDeskRun: vi.fn(),
   getSessionThread: vi.fn(),
   desk: { definition: vi.fn() },
   sseUrl: vi.fn((sid: string) => `/sessions/${sid}/events`),
@@ -96,7 +96,7 @@ describe("Agent live stream", () => {
     const definitionId = "user/local";
     const detail = Promise.withResolvers<Record<string, unknown>>();
     apiMock.desk.definition.mockRejectedValue(new Error("Definition deleted"));
-    apiMock.getSwarmRun.mockReturnValue(detail.promise);
+    apiMock.getDeskRun.mockReturnValue(detail.promise);
     await renderStreamingAttempt("attempt-1");
     act(() => {
       latestHandlers()["swarm.started"]({ run_id: "desk-run", preset: definitionId, kind: "desk", status: "pending" });
@@ -108,7 +108,7 @@ describe("Agent live stream", () => {
     }));
 
     expect(await screen.findByText("Launch name")).toBeVisible();
-    expect(apiMock.getSwarmRun).toHaveBeenCalledExactlyOnceWith("desk-run");
+    expect(apiMock.getDeskRun).toHaveBeenCalledExactlyOnceWith("desk-run");
     expect(apiMock.desk.definition).not.toHaveBeenCalled();
     expect(useAgentStore.getState().swarmRuns["desk-run"]).toMatchObject({
       definition_id: definitionId, revision: 2, display_name: "Launch name", status: "pending",
@@ -117,7 +117,7 @@ describe("Agent live stream", () => {
 
   it("falls back to the current definition after the Desk snapshot lookup fails", async () => {
     const definitionId = "user/local";
-    apiMock.getSwarmRun.mockRejectedValue(new Error("Run detail unavailable"));
+    apiMock.getDeskRun.mockRejectedValue(new Error("Run detail unavailable"));
     apiMock.desk.definition.mockResolvedValue({ definition_id: definitionId, display_name: "Current name" });
     await renderStreamingAttempt("attempt-1");
     act(() => {
@@ -125,6 +125,6 @@ describe("Agent live stream", () => {
     });
 
     expect(await screen.findByText("Current name")).toBeVisible();
-    expect(apiMock.getSwarmRun).toHaveBeenCalledExactlyOnceWith("desk-run");
+    expect(apiMock.getDeskRun).toHaveBeenCalledExactlyOnceWith("desk-run");
   });
 });

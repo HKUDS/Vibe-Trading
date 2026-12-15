@@ -429,7 +429,7 @@ def build_swarm_registry(
 
     Trust model: ``agent_config`` is resolved at server boot from a static
     file or env var; callers of swarm entry points (e.g. an external MCP
-    client driving ``mcp_server.py::run_swarm``) cannot inject MCP server
+    client driving ``mcp_server.py::run_desk``) cannot inject MCP server
     URLs through this path.
 
     Args:

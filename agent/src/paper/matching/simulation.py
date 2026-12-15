@@ -19,35 +19,8 @@ from .schema import (
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["PaperTradeDocument", "simulate"]
+__all__ = ["simulate"]
 
-
-class PaperTradeDocument(str):
-    """The in-band result document text, carrying the fetch evidence when any.
-
-    The wire contract is a JSON *string*, and this subclass IS one: ``json.loads``,
-    string equality, indexing and every ``str`` operation see exactly the bytes a
-    plain ``str`` would carry.  On the success path it additionally carries the
-    :class:`data.MarketDataResult` that produced it.  The runner's default step
-    adapter needs that evidence to write ``steps/<date>/bars/<symbol>.csv``
-    (T5 gap): the wire contract deliberately does not echo bars, and re-fetching
-    them would double the provider cost (``stk_mins`` is capped at 2 calls/day and
-    a refused call still burns the budget — T1).  Attaching the already-fetched
-    frame is the only single-fetch path to them.
-
-    A caller that only wants the wire bytes treats this as ``str``; the attribute
-    is additive and never serialized.
-    """
-
-    def __new__(cls, text: str, market_data: Any = None) -> "PaperTradeDocument":
-        document = super().__new__(cls, text)
-        document.market_data = market_data
-        return document
-
-# Sentinel distinguishing "not injected" (resolve for production) from an
-# explicit None.  It MUST be data._AUTO by identity: simulate
-# forwards ``loader``/``ch_client`` straight into data.fetch_market_data, which
-# recognises its own sentinel to trigger production resolution.
 _AUTO = data._AUTO
 
 def _as_str(value: Any) -> str:
@@ -165,35 +138,7 @@ def simulate(
     ``calendar_client``/``limits_client``/…) default to ``_AUTO`` production
     resolution; tests pass fakes so nothing touches the network.
 
-    The returned :class:`PaperTradeDocument` is the wire string plus the
-    fetched :class:`data.MarketDataResult` (``None`` on every error envelope),
-    so an in-process caller can record the day's bars without a second fetch.
     """
-    document, market_data = _execute_step(
-        payload,
-        loader=loader,
-        ch_client=ch_client,
-        calendar_client=calendar_client,
-        limits_client=limits_client,
-        corporate_action_unresolved_by_day=corporate_action_unresolved_by_day,
-        hk_lot_sizes=hk_lot_sizes,
-        timeout_seconds=timeout_seconds,
-    )
-    return PaperTradeDocument(document, market_data)
-
-
-def _execute_step(
-    payload: Any,
-    *,
-    loader: Any,
-    ch_client: Any,
-    calendar_client: Any,
-    limits_client: Any,
-    corporate_action_unresolved_by_day: Any,
-    hk_lot_sizes: Any,
-    timeout_seconds: float | None,
-) -> tuple[str, Any | None]:
-    """The step pipeline: ``(wire document text, fetched market data or None)``."""
     raw_payload = payload if isinstance(payload, dict) else {}
 
     # 1. Boundary parse (shape contract).  A violation is non-retryable input.
@@ -208,7 +153,7 @@ def _execute_step(
             _as_str(raw_payload.get("to_date")),
             str(exc),
             raw_payload,
-        ), None
+        )
 
     # 2. Semantic gate owned by the tool (schema.py defers it): exactly one of
     #    orders / strategy_path.  ``orders=()`` (empty array) is the valid
@@ -224,7 +169,7 @@ def _execute_step(
         return _error_document(
             "INVALID_REQUEST", request.account_id, request.market,
             request.from_date, request.to_date, message, raw_payload,
-        ), None
+        )
 
     # 2b. pt-v1.2/pt-v1.3 cross-field gates (D5).  Shape/vocabulary checks
     #     already ran in parse_request; these are the market-combination rules
@@ -238,43 +183,40 @@ def _execute_step(
             "fill_model 'volume_share' is a 5m cn_a-only policy; "
             f"got interval={request.interval!r} market={request.market!r}",
             raw_payload,
-        ), None
+        )
     if request.interval == "5m" and request.market != CN_A_MARKET:
         return _error_document(
             "INVALID_REQUEST", request.account_id, request.market,
             request.from_date, request.to_date,
             "interval 5m is cn_a-only in pt-v1.2", raw_payload,
-        ), None
+        )
     if request.session == "cn_a" and request.market != CN_A_MARKET:
         return _error_document(
             "INVALID_REQUEST", request.account_id, request.market,
             request.from_date, request.to_date,
             "session cn_a requires market cn_a in pt-v1.2", raw_payload,
-        ), None
+        )
     if request.interval == "5m" and request.from_date != request.to_date:
         return _error_document(
             "INVALID_REQUEST", request.account_id, request.market,
             request.from_date, request.to_date,
             "interval 5m supports one trading day per step; the runner advances one day at a time",
             raw_payload,
-        ), None
+        )
 
     from .cancellation import validate_request
 
     try:
         validate_request(request)
     except ValueError as exc:
-        return (
-            _error_document(
-                "INVALID_REQUEST",
-                request.account_id,
-                request.market,
-                request.from_date,
-                request.to_date,
-                str(exc),
-                raw_payload,
-            ),
-            None,
+        return _error_document(
+            "INVALID_REQUEST",
+            request.account_id,
+            request.market,
+            request.from_date,
+            request.to_date,
+            str(exc),
+            raw_payload,
         )
 
     # 3. Market data over the frozen window (universe = positions ∪ orders;
@@ -292,14 +234,14 @@ def _execute_step(
             "PAPER_DATA_NOT_READY", request.account_id, request.market,
             request.from_date, request.to_date,
             "A-share trading calendar unavailable; configure a reachable ClickHouse trade_calendar and retry",
-            raw_payload), None
+            raw_payload)
     if request.market == CN_A_MARKET:
         try:
             cal = snapshot_calendar(cal, request.from_date, request.to_date)
         except CalendarUnavailableError as exc:
             return _error_document(
                 "PAPER_DATA_NOT_READY", request.account_id, request.market,
-                request.from_date, request.to_date, str(exc), raw_payload), None
+                request.from_date, request.to_date, str(exc), raw_payload)
     symbols = data.symbols_for_request(request.account_state, request.orders)
     declared: tuple[str, ...] = ()
     if has_strategy:
@@ -325,7 +267,7 @@ def _execute_step(
                 "interval 5m strategy mode requires an explicit non-empty UNIVERSE "
                 "in the strategy source",
                 raw_payload,
-            ), None
+            )
         # 3b. The provider budget, not a nicety: stk_mins is measured at
         #     1 call/minute, 1/hour and 2 calls/day, and the loader issues one
         #     call per code.  A second symbol in the SAME step is rate-limited
@@ -342,7 +284,7 @@ def _execute_step(
                 f"steps or use 1d (received {len(five_minute_symbols)}: "
                 f"{', '.join(five_minute_symbols)})",
                 raw_payload,
-            ), None
+            )
         unsupported = [
             symbol for symbol in five_minute_symbols
             if not data_5m.is_supported_five_minute_symbol(symbol)
@@ -355,7 +297,7 @@ def _execute_step(
                 "stocks only (SH 600/601/603/605/688/689, SZ 000/001/002/003/300/301); "
                 "ETFs, funds and indices have no 5m leg",
                 raw_payload,
-            ), None
+            )
     try:
         market_data = data.fetch_market_data(
             request.market, symbols, request.from_date, request.to_date,
@@ -370,7 +312,7 @@ def _execute_step(
         return _error_document(
             "INVALID_REQUEST", request.account_id, request.market,
             request.from_date, request.to_date, str(exc), raw_payload,
-        ), None
+        )
     except Exception as exc:  # noqa: BLE001 — provider fault (network/quota/permission)
         # U6: a fetch fault that is NOT an input-contract violation is late
         # data, never a transport crash and never a halt.  The message carries
@@ -383,7 +325,7 @@ def _execute_step(
             f"market data fetch failed ({type(exc).__name__}); the step is data-not-ready, "
             "retry later",
             raw_payload,
-        ), None
+        )
 
     # 4. Mode dispatch.  strategy_exec is T7 and imported lazily so this module
     #    stays importable (and the agent registry stays buildable) while T7 is
@@ -416,8 +358,8 @@ def _execute_step(
         return _error_document(
             outcome.error.code, request.account_id, request.market,
             request.from_date, request.to_date, outcome.error.message, raw_payload,
-        ), None
+        )
     result = wire.assemble_result(
         request, outcome, raw_account_state=raw_payload.get("account_state")
     )
-    return wire.dumps_payload(wire.build_success_payload(result)), market_data
+    return wire.dumps_payload(wire.build_success_payload(result))

@@ -76,7 +76,7 @@ def test_desk_launch_does_not_bind_the_conversation_cancel_flag(monkeypatch):
     stop = threading.Event()
     stop.set()
     registry = build_registry(policy=ToolPolicy.from_config(get_env_config()), session_id="sess-1", cancel_event=stop)
-    payload = json.loads(registry.get("run_swarm").execute(
+    payload = json.loads(registry.get("run_desk").execute(
         prompt="Review NVDA.US with the investment committee",
         variables={"target": "NVDA.US", "market": "US"},
     ))

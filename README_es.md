@@ -399,7 +399,7 @@ Desde el shell, `vibe-trading alpha list` enumera las bibliotecas de factores, `
 - Elige una acción y sigue los argumentos alcistas y bajistas hasta el informe final.
 
 ```bash
-vibe-trading --swarm-run investment_committee '{"target":"TSLA","market":"US"}'
+vibe-trading desk run investment_committee '{"target":"TSLA","market":"US"}'
 ```
 
 ## 🌐 Servidor API

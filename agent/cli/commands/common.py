@@ -47,7 +47,7 @@ EXIT_RUN_FAILED = 1
 EXIT_USAGE_ERROR = 2
 _PORTFOLIO_CLI_MAX_HOLDINGS = 25
 RICH_TAG_PATTERN = re.compile('\\[/?[^\\]]+\\]')
-SWARM_RUN_USAGE = '--swarm-run PRESET \'{"k":"v"}\''
+SWARM_RUN_USAGE = 'desk run PRESET \'{"k":"v"}\''
 SWARM_RUN_VARS_PREVIEW_CHARS = 80
 if TYPE_CHECKING:
     from src.agent.runtime import AgentRuntime as AgentRuntime

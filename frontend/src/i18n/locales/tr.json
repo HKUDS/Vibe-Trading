@@ -1077,7 +1077,7 @@
       "optionsGreeksPrompt": "Black-Scholes ile opsiyon Yunanlarını hesapla: spot=100, kullanım fiyatı=105, risksiz faiz=%3, oynaklık=%25, vade=90 gün; Delta/Gamma/Theta/Vega analizi yap",
       "valueCommittee": "Değer yatırımı komitesi",
       "valueCommitteeDesc": "Buffett / Munger / Duan Yongping / Li Lu: tek hisse üzerine dört yaklaşımın tartışması",
-      "valueCommitteePrompt": "run_swarm aracını value_investing_committee ön ayarıyla kullanarak Tencent’i (00700.HK) analiz et: Buffett rekabet avantajı ve fiyatı, Munger tersinden düşünmeyi, Duan Yongping işletme ve yönetimi, Li Lu 10 yıllık öngörülebilirliği incelesin; başkan ortak görüşleri ve çelişkileri birleştirsin",
+      "valueCommitteePrompt": "run_desk aracını value_investing_committee ön ayarıyla kullanarak Tencent’i (00700.HK) analiz et: Buffett rekabet avantajı ve fiyatı, Munger tersinden düşünmeyi, Duan Yongping işletme ve yönetimi, Li Lu 10 yıllık öngörülebilirliği incelesin; başkan ortak görüşleri ve çelişkileri birleştirsin",
       "bottleneckHunter": "Tedarik zinciri darboğaz avcısı",
       "bottleneckHunterDesc": "Büyük bir eğilimin vazgeçemeyeceği küçük tedarikçileri bul, hâlâ ucuz olup olmadıklarını kontrol et",
       "bottleneckHunterPrompt": "bottleneck-hunter becerisiyle yapay zekâ altyapısında (optik / lazer / InP altlıkları) ikinci ve üçüncü katman tedarik zinciri darboğaz fırsatlarını bul; darboğazları puanla ve değerleme eşiğini geçen şirketleri listele",

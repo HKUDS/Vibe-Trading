@@ -1055,13 +1055,13 @@ export const api = {
   },
 
   // Desk and historical Swarm run details, events and cancellation.
-  getSwarmRun: (id: string) => request<Record<string, unknown>>(`/swarm/runs/${id}`),
+  getDeskRun: (id: string) => request<Record<string, unknown>>(`/api/desk/runs/${id}`),
   swarmSseUrl: (id: string, lastIndex = 0) => {
-    const url = `${BASE}/swarm/runs/${id}/events`;
+    const url = `${BASE}/api/desk/runs/${id}/events`;
     return withAuthTicket(lastIndex ? appendQueryParam(url, "last_index", String(lastIndex)) : url);
   },
-  cancelSwarmRun: (id: string) =>
-    request<{ status: string }>(`/swarm/runs/${id}/cancel`, { method: "POST" }),
+  cancelDeskRun: (id: string) =>
+    request<{ status: string }>(`/api/desk/runs/${id}/cancel`, { method: "POST" }),
   retrySwarmRun: (id: string, resume = false) =>
     request<{ id: string; status: string; preset_name: string }>(`/api/desk/runs/${id}/retry${resume ? "?resume=true" : ""}`, { method: "POST" }),
   getLLMSettings: () => request<LLMSettings>("/settings/llm"),

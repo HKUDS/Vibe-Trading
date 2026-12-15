@@ -252,7 +252,7 @@ def test_parallel_blind_batch_capture_ledger_verification_and_session_isolation(
             assert "close\":42" not in payload
             return _call("read_evidence", ids=results[0]["evidence_ids"], fields=["close"])
         assert "delegate" not in names
-        assert not names & {"spawn_agent", "run_swarm", "bash", "remember"}
+        assert not names & {"spawn_agent", "run_desk", "bash", "remember"}
         assert result is None or result.startswith("[E")
         if result is None:
             child_prompts.append(messages[-1]["content"])
@@ -409,7 +409,7 @@ def test_desk_seats_inherit_user_identity_but_cannot_seed_symbols_from_assignmen
     assert replayed == ["AAPL.US"]
 
 
-@pytest.mark.parametrize("tool_type", [swarm_tool.RunDeskTool, swarm_tool.SwarmTool])
+@pytest.mark.parametrize("tool_type", [swarm_tool.RunDeskTool])
 def test_chat_desk_inherits_same_batch_identity(sandbox, monkeypatch, tmp_path, tool_type):
     class Resolver(BaseTool):
         name = "search_symbol"
@@ -1930,7 +1930,7 @@ def test_desk_sse_drains_finished_event_before_publishing_done(sandbox, monkeypa
     run_id = lead.start_desk_run(_playbook(), as_of=None, budget=lead.RunBudget())
 
     def get_events():
-        return TestClient(api_server.app, client=("127.0.0.1", 50000)).get(f"/swarm/runs/{run_id}/events")
+        return TestClient(api_server.app, client=("127.0.0.1", 50000)).get(f"/api/desk/runs/{run_id}/events")
 
     with ThreadPoolExecutor(1) as worker:
         reply = worker.submit(get_events)

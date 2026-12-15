@@ -1113,7 +1113,7 @@
       "optionsGreeksDesc": "سعّر الخيار، ثم افحص مدى تأثره بسعر السهم والوقت والتقلب عبر مؤشرات Greeks",
       "valueCommittee": "لجنة استثمار القيمة",
       "valueCommitteeDesc": "نقاش أربعة أساتذة حول سهم واحد: Buffett / Munger / Duan Yongping / Li Lu",
-      "valueCommitteePrompt": "استخدم run_swarm مع الإعداد المسبق value_investing_committee لتحليل Tencent (00700.HK): Buffett حول الخندق والسعر، Munger حول التفكير العكسي، Duan Yongping حول العمل والإدارة، Li Lu حول يقين 10 سنوات، ثم يلخّص الرئيس نقاط الاتفاق والتعارض",
+      "valueCommitteePrompt": "استخدم run_desk مع الإعداد المسبق value_investing_committee لتحليل Tencent (00700.HK): Buffett حول الخندق والسعر، Munger حول التفكير العكسي، Duan Yongping حول العمل والإدارة، Li Lu حول يقين 10 سنوات، ثم يلخّص الرئيس نقاط الاتفاق والتعارض",
       "bottleneckHunter": "صياد اختناقات سلسلة الإمداد",
       "bottleneckHunterDesc": "اعثر على الموردين الصغار الذين لا يستغني عنهم اتجاه كبير، ثم تحقق مما إذا كانت أسعارهم ما تزال جذابة",
       "bottleneckHunterPrompt": "استخدم مهارة bottleneck-hunter للعثور على فرص اختناق Layer 2/3 في بنية الذكاء الاصطناعي (البصريات / الليزر / ركائز InP)، قيّم كل اختناق واسرد الشركات المرشحة التي تجتاز بوابة التقييم",

@@ -1,55 +1,12 @@
-"""Per-bar cn_a 5-minute session wiring for the paper-trading engine (#1938 phase 2).
+"""Match eligible orders in submission order against each observed five-minute bar.
 
-The bar-agnostic :class:`~.order_lifecycle.OrderBook` drives one completed 5m
-session: orders are submitted once for the day, every continuous bar is a
-matching opportunity, and unfilled day orders are canceled at the session
-close.  Only ``interval="5m"`` reaches this module; the pt-v1.1 daily path is
-untouched.
-
-Phase-2/3 semantics:
-
-- a market order fills in full at the first continuous bar whose fill gates
-  pass, at that bar's reference price; a market order blocked by the daily
-  price limit is canceled immediately, rather than waiting for another bar;
-- a resting limit order (JoinQuant 订单处理) fills in full at its 委托价
-  (``order.limit``) once a bar trades through it: a buy needs
-  ``bar.low < limit``, a sell needs ``bar.high > limit`` — both strict, so a
-  bar that only touches the limit never fills.  On the first continuous bar a
-  strictly better reference (buy ``ref < limit``, sell ``ref > limit``) fills
-  at that reference, never worse than the limit; at equality the bar rule
-  alone decides.  Later bars let only the bar low/high rule decide the
-  verdict, so ``path_model`` cannot change a limit fill that the bar trades
-  through — it only picks the first-bar marketable *price*;
-- the price-limit band and cash gates are anchored on the actual fill price
-  (the reference for market/first-bar fills, the 委托价 for bar-low/high
-  fills);
-- an order that never fills is canceled by ``settle_day`` at session end (15:00
-  on a complete session);
-- ``fill_model="volume_share"`` (pt-v1.3) caps every order by its OWN share of
-  volume — never a shared bar budget.  A market order is capped once by
-  ``floor(full continuous-session volume x order_volume_ratio / lot) x lot``
-  and takes that cap at the first live bar; any residual is canceled
-  immediately with ``canceled_after_volume_cap``.  A zero-cap market order
-  still evaluates price bands at that bar before its residual cancel, then
-  bypasses financial gates without a zero-quantity fill.  A limit order is
-  capped per bar by its share of that bar's volume, fills at its 委托价, waits
-  through zero-cap bars, and keeps its residual resting until a later bar or
-  the session-end day-order cancel.  ``all_or_none`` keeps the frozen full-fill
-  path;
-- daily data supplies the prior-close bands and final NAV; the current bar
-  reference controls price-limit eligibility, and T+1, board
-  lots, fees and corporate-action gates use the same frozen rules as the
-  daily path.
-
-Determinism: all served 5m frames share a timestamp-ordered timeline. Orders
-at the same timestamp execute in submission order, with a first-live-bar flag
-per symbol. Order ids are positional (``pt-<index>``); no clock or randomness
-is read.
+Each symbol has one lot-rounded volume allowance per bar. Only committed
+fills consume it. Cancellations precede matching at their timestamp.
 """
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Sequence
@@ -62,8 +19,8 @@ from .cancellation import (
     assign_order_ids,
 )
 from .order_lifecycle import _ACTIVE_STATUSES, OrderBook, OrderState
-from .rules import money, quantize_money
-from .schema import CANCELED_REASON_CODE, CanceledOrder, Order, SessionEvent
+from .rules import CN_A_LOT_SHARES, money, quantize_money
+from .schema import CANCELED_REASON_CODE, DEFAULT_ORDER_VOLUME_RATIO, CanceledOrder, Order, SessionEvent
 
 if TYPE_CHECKING:
     from .engine import DayPlan, _MatchSession
@@ -105,7 +62,28 @@ def limit_fill_price(order: Order, ref: Decimal, bar: Any, *, first_bar: bool) -
     return limit if high > limit else None
 
 
-def match_bars(timeline, orders, eligible, *, path_model="bar_median", before_bar=None):
+@dataclass
+class BarLiquidity:
+    """Available shares in one symbol's current bar, shared across orders."""
+
+    remaining: int
+
+    def quantity(self, requested, *, partial=True):
+        """Return a proposed fill without reserving shares.
+
+        Args:
+            requested: Unfilled shares on the order.
+            partial: Whether a smaller fill is acceptable.
+
+        Returns:
+            Shares that can be booked against this bar.
+        """
+        if not partial and requested > self.remaining:
+            return 0
+        return volume_policy.executable_qty(requested, self.remaining)
+
+
+def match_bars(timeline, orders, eligible, *, path_model="bar_median", before_bar=None, ratio=DEFAULT_ORDER_VOLUME_RATIO):
     """Walk live bars chronologically, pricing eligible orders in submission order.
 
     Args:
@@ -114,11 +92,11 @@ def match_bars(timeline, orders, eligible, *, path_model="bar_median", before_ba
         eligible: Check remaining quantity, submission time and cancellation.
         path_model: Intrabar reference price convention.
         before_bar: Apply scheduled cancellations, including on empty timestamps.
+        ratio: Fraction of each bar available to all orders together.
 
     Yields:
-        Timestamp, order ID, source bar and matched price. A resting limit
-        yields None for its price. The caller applies its liquidity policy
-        and commits or rejects the fill before the next order is considered.
+        Timestamp, order ID, shared liquidity and matched price (None for a
+        resting limit). Deduct filled shares only after a successful booking.
     """
     seen = set()
     for timestamp, bars in sorted(timeline.items()):
@@ -128,15 +106,16 @@ def match_bars(timeline, orders, eligible, *, path_model="bar_median", before_ba
         for symbol, bar in bars.items():
             if float(bar["volume"]) > 0:
                 values = (float(bar[k]) for k in ("open", "high", "low", "close"))
-                live[symbol] = bar, bar_price(*values, model=path_model)
+                cap = volume_policy.limit_bar_cap(bar["volume"], ratio, CN_A_LOT_SHARES)
+                live[symbol] = bar, bar_price(*values, model=path_model), BarLiquidity(cap)
         for oid, order in orders.items():
             if order.symbol not in live or not eligible(oid, timestamp):
                 continue
-            bar, price = live[order.symbol]
+            bar, price, liquidity = live[order.symbol]
             if order.limit is not None:
                 price = limit_fill_price(order, price, bar, first_bar=oid not in seen)
             seen.add(oid)
-            yield timestamp, oid, bar, price
+            yield timestamp, oid, liquidity, price
 
 
 def _residual(state: OrderState) -> Decimal:
@@ -236,8 +215,6 @@ def match_orders_5m(
     # One account has one cash ledger: walk timestamps across all symbols,
     # never an entire symbol's day before another symbol's morning.
     timeline: dict[Any, dict[str, Any]] = {}
-    market_caps: dict[str, int] = {}
-    lots: dict[str, int] = {}
     for symbol in sorted({by_id[order_id].symbol for order_id in active}):
         sym_data = session.market_data.data[symbol]
         bars = sym_data.bars_5m.get(day.date)
@@ -255,23 +232,6 @@ def match_orders_5m(
                     f"no 5m continuous bars for {symbol} on {day.date}",
                 )
             continue
-        if volume_share:
-            # A market order's cap is computed ONCE from the full continuous-
-            # session volume (``SessionBar.volume``), not cumulatively per bar.
-            # The 09:30 opening-auction print is not part of that volume — the
-            # session assembly drops it — and a short/partial session caps
-            # against the volume the provider actually served, so it underfills
-            # rather than inventing a full day. Caps are per order; two orders
-            # never share one.
-            lot = session.rules.lot_size(symbol)
-            lots[symbol] = lot
-            session_volume = sym_data.session_bars[day.date].volume
-            for order_id in order_ids:
-                order = by_id[order_id]
-                if order.limit is not None:
-                    continue
-                cap = volume_policy.market_cap(session_volume, ratio, lot)
-                market_caps[order_id] = cap
         for timestamp, bar in bars.iterrows():
             timeline.setdefault(timestamp, {})[symbol] = bar
 
@@ -287,34 +247,16 @@ def match_orders_5m(
         state = book.get(order_id)
         return state is not None and state.status in _ACTIVE_STATUSES
 
-    for _, order_id, bar, price in match_bars(
+    for _, order_id, liquidity, price in match_bars(
         timeline, {oid: by_id[oid] for oid in active}, eligible,
-        path_model=session.path_model, before_bar=cancel_at,
+        path_model=session.path_model, before_bar=cancel_at, ratio=ratio,
     ):
         if price is None:
             continue
         state = book.get(order_id)
         order = by_id[order_id]
-        if volume_share:
-            cap = (
-                market_caps[order_id]
-                if order.limit is None
-                else volume_policy.limit_bar_cap(
-                    float(bar["volume"]), ratio, lots[order.symbol]))
-            if cap <= 0:
-                if order.limit is not None:
-                    # Too thin for one whole lot: wait for a thicker bar.
-                    # (book.fill fails closed on a non-positive cap.)
-                    continue
-                executable = 0
-            else:
-                executable = volume_policy.executable_qty(_residual(state), cap)
-                if executable <= 0:
-                    continue
-            result = session._execution(day, order, price, executable)
-        else:
-            executable = 0
-            result = session._execution(day, order, price)
+        executable = liquidity.quantity(_residual(state), partial=volume_share)
+        result = session._execution(day, order, price, executable)
         if isinstance(result, tuple):
             code, detail = result
             if code in {"limit_up", "limit_down"}:
@@ -343,24 +285,20 @@ def match_orders_5m(
                 ),
             )
             continue
-        if volume_share and order.limit is None and cap <= 0:
-            # Band/limit checks have passed; cancel at this first live bar
-            # without booking a zero-quantity fill.
-            _cancel_volume_residual(session, day, book, order_id, order)
+        if not executable:
             continue
-        if volume_share:
-            fill = book.fill(
-                order_id, money(executable), price, volume_cap=money(cap))
-        else:
-            fill = book.fill(order_id, money(order.qty), price)
+        fill = book.fill(order_id, money(executable), price, volume_cap=money(liquidity.remaining))
         assert result is not None
         session._fill(day.date, order, float(price), fill.qty, result)
         if session.cancel_schedule is not None:
             session.fills[-1] = replace(session.fills[-1], order_id=order_id)
-        if volume_share and order.limit is None and _residual(state) > 0:
-            # The session-volume basis is fixed for the day, so a market
-            # order's residual can never be matched later.
-            _cancel_volume_residual(session, day, book, order_id, order)
+        liquidity.remaining -= executable
+
+    # A partial market order can use later bars, never future volume at an earlier price.
+    for oid in active:
+        state = book.get(oid)
+        if volume_share and by_id[oid].limit is None and state.status in _ACTIVE_STATUSES:
+            _cancel_volume_residual(session, day, book, oid, by_id[oid])
 
     _cancel_unfilled(session, day, book, by_id, price_limit_cancels)
     return tuple(book.orders.values())

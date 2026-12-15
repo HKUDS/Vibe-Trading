@@ -219,14 +219,14 @@ def test_contended_state_lock_times_out_then_allows_retry(tmp_path, monkeypatch,
     (run_dir / "lead.json").write_text("{}")
     terminal = running.model_copy(update={"status": RunStatus.completed})
     monkeypatch.setattr(store_mod, "_RUN_STATE_LOCK_TIMEOUT_SECONDS", 0.1)
-    monkeypatch.setattr(mcp_server, "_get_swarm_store", lambda: other)
+    monkeypatch.setattr(store_mod, "swarm_runs_root", lambda: tmp_path)
     monkeypatch.setattr(swarm_runtime.common, "SWARM_DIR", tmp_path)
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         with store_mod._lock_run_state(run_dir):
             cancel = pool.submit(other.request_cancel, running.id)
             commit = pool.submit(other.update_run, terminal)
-            mcp_cancel = pool.submit(mcp_server.cancel_swarm, running.id)
+            mcp_cancel = pool.submit(mcp_server.desk_runs, "cancel", running.id)
             cli_cancel = pool.submit(swarm_runtime.cmd_swarm_cancel, running.id)
             for attempt in (cancel, commit):
                 with pytest.raises(ValueError, match="timed out; retry"):

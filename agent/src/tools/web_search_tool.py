@@ -1,6 +1,6 @@
 """Web search tool: multi-engine search with an optional keyless Parallel path.
 
-`ddgs` (the successor to `duckduckgo_search`) is a metasearch aggregator: it can
+`ddgs` is a metasearch aggregator: it can
 query DuckDuckGo, Google, Bing, Brave, Mojeek, Yahoo and more behind one API,
 none of which need an API key.  DuckDuckGo alone rate-limits aggressively from
 cloud / shared IPs (issue #231: ``web_search`` showed ❌ while the run still
@@ -140,12 +140,9 @@ class WebSearchTool(BaseTool):
 
     @classmethod
     def check_available(cls) -> bool:
-        """Available only if ddgs or duckduckgo_search is installed."""
+        """Available only if ddgs is installed."""
         try:
-            try:
-                import ddgs  # noqa: F401
-            except ImportError:
-                import duckduckgo_search  # noqa: F401
+            import ddgs  # noqa: F401
             return True
         except ImportError:
             return False
@@ -239,31 +236,14 @@ class WebSearchTool(BaseTool):
         try:
             from ddgs import DDGS
 
-            supports_backend = True
         except ImportError:
-            try:
-                from duckduckgo_search import DDGS  # legacy package, no engine selection
-            except ImportError:
-                payload = {
-                    "status": "error",
-                    "error": "Web search package not installed. Run: pip install ddgs",
-                }
-                return json.dumps(payload, ensure_ascii=False)
-            supports_backend = False
+            return json.dumps({"status": "error", "error": "Install ddgs to enable web search."})
 
         last_error: Exception | None = None
         for attempt in range(1, _MAX_ATTEMPTS + 1):
             try:
                 with DDGS() as client:
-                    if supports_backend:
-                        raw = list(client.text(query, max_results=max_results, backend=backends))
-                    else:
-                        raw = list(client.text(query, max_results=max_results))
-            except TypeError as exc:
-                # Older ddgs/duckduckgo_search without the backend kwarg.
-                last_error = exc
-                supports_backend = False
-                continue
+                    raw = list(client.text(query, max_results=max_results, backend=backends))
             except Exception as exc:  # noqa: BLE001 — surface a clean error to the agent
                 # An empty aggregator answer says nothing about the fallback
                 # sources. Treat its exception and an empty list identically.
@@ -296,7 +276,7 @@ class WebSearchTool(BaseTool):
             payload = {
                 "status": "ok",
                 "query": query,
-                "backends": backends if supports_backend else "duckduckgo",
+                "backends": backends,
                 "results": results,
             }
             payload = with_security_warnings(
@@ -340,7 +320,7 @@ class WebSearchTool(BaseTool):
                 {
                     "status": "ok",
                     "query": query,
-                    "backends": backends if supports_backend else "duckduckgo",
+                    "backends": backends,
                     "results": [],
                     "note": "No results found after trying the enabled search sources.",
                 },
@@ -350,7 +330,7 @@ class WebSearchTool(BaseTool):
             "status": "error",
             "error": (
                 f"Web search failed after {attempt} ddgs attempts "
-                f"(backends: {backends if supports_backend else 'duckduckgo'}): {last_error or 'no results'}. "
+                f"(backends: {backends}): {last_error or 'no results'}. "
                 f"CN fallbacks (sogou, bing_cn): {'; '.join(fb_errors) or fb_err}. "
                 "Retry shortly, set VIBE_TRADING_SEARCH_BACKENDS to a different engine list, "
                 "set VIBE_TRADING_SEARCH_BING_FALLBACK=0 to disable CN fallback, or read a "

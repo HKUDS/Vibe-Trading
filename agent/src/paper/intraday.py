@@ -9,10 +9,8 @@ from .booking import book, finish
 from .calendar import READY_DELAY
 from .fill import decide
 from .matching.data_5m import MAX_FIVE_MINUTE_SYMBOLS, fetch_five_minute
-from .matching.rules import CN_A_LOT_SHARES
-from .matching.schema import DEFAULT_ORDER_VOLUME_RATIO, Order
+from .matching.schema import Order
 from .matching.session_5m import match_bars
-from .matching.volume_policy import executable_qty, limit_bar_cap
 from .prices import instrument_from_row, previous_close
 
 
@@ -74,23 +72,20 @@ def match_session(ledger, account, current, orders, data, frames):
 
     def eligible(oid, instant):
         row = by_id[oid]
-        if not remaining[oid]:
+        if not remaining[oid] or oid in blocked:
             return False
         if row["cancel_requested_at"] and datetime.fromisoformat(row["cancel_requested_at"]) <= instant:
             return False
         return row["source"] == "strategy" or datetime.fromisoformat(row["submitted_at"]) <= instant - timedelta(minutes=5)
 
+    blocked = set()
     reasons = {}
-    capacity = {}
-    for instant, oid, bar, price in match_bars(timeline, requests, eligible):
+    for instant, oid, liquidity, price in match_bars(timeline, requests, eligible):
         row = by_id[oid]
         symbol = row["symbol"]
         if price is None:
             reasons[oid] = "limit_not_reached"
             continue
-        key = instant, symbol
-        if key not in capacity:
-            capacity[key] = limit_bar_cap(bar["volume"], DEFAULT_ORDER_VOLUME_RATIO, CN_A_LOT_SHARES)
         prior, reference = references[symbol]
         decision = decide(
             instrument_from_row(row),
@@ -102,15 +97,17 @@ def match_session(ledger, account, current, orders, data, frames):
             reference_close=reference,
         )
         if decision.reason:
+            if requests[oid].limit is None and decision.reason in {"limit_up", "limit_down"}:
+                blocked.add(oid)
             reasons[oid] = decision.reason
             continue
-        qty = executable_qty(remaining[oid], capacity[key])
+        qty = liquidity.quantity(remaining[oid])
         if not qty:
             reasons[oid] = "volume_cap"
             continue
         if book(ledger, account, dict(row, qty=qty), day, instant, price, "tushare:5m"):
             remaining[oid] -= qty
-            capacity[key] -= qty
+            liquidity.remaining -= qty
         else:
             # The shared booking function has already recorded the rejection.
             remaining[oid] = 0

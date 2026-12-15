@@ -32,7 +32,7 @@ from src.utils.media_decode import (
     FileSizeExceeded,
     save_base64_data_url,
 )
-from src.channelsui.cli_apps_api import normalize_cli_app_mentions
+from src.channelsui.mentions import normalize_mentions
 from src.channelsui.forking import handle_webui_fork_chat
 from src.channelsui.gateway_services import GatewayServices
 from src.channelsui.http_utils import (
@@ -44,7 +44,6 @@ from src.channelsui.http_utils import (
 from src.channelsui.http_utils import (
     query_first as _query_first,
 )
-from src.channelsui.mcp_presets_api import normalize_mcp_preset_mentions
 from src.channelsui.transcription_ws import webui_transcription_event
 from src.channelsui.websocket_logging import websockets_server_logger
 
@@ -758,21 +757,14 @@ class WebSocketChannel(BaseChannel):
                 turn_id = envelope.get("turn_id")
                 if isinstance(turn_id, str) and turn_id:
                     metadata["turn_id"] = turn_id
-            cli_apps = normalize_cli_app_mentions(envelope.get("cli_apps"))
+            cli_apps = normalize_mentions(envelope.get("cli_apps"))
             if cli_apps:
                 metadata["cli_apps"] = cli_apps
-            mcp_presets = normalize_mcp_preset_mentions(envelope.get("mcp_presets"))
+            mcp_presets = normalize_mentions(envelope.get("mcp_presets"))
             if mcp_presets:
                 metadata["mcp_presets"] = mcp_presets
             metadata[WORKSPACE_SCOPE_METADATA_KEY] = scope.metadata()
             self._workspaces.persist_scope(cid, scope)
-            image_generation = envelope.get("image_generation")
-            if isinstance(image_generation, dict) and image_generation.get("enabled") is True:
-                aspect_ratio = image_generation.get("aspect_ratio")
-                metadata["image_generation"] = {
-                    "enabled": True,
-                    "aspect_ratio": aspect_ratio if isinstance(aspect_ratio, str) else None,
-                }
             await self._handle_message(
                 sender_id=client_id,
                 chat_id=cid,
