@@ -6,7 +6,6 @@
 
 from typing import Dict, List
 
-import numpy as np
 import pandas as pd
 
 
@@ -98,38 +97,13 @@ class SignalEngine:
 
 
 if __name__ == "__main__":
-    from src.data_gateway.reads import public_http_get
-
-    def _fetch_okx(inst_id: str, bar: str = "1D", limit: int = 300) -> pd.DataFrame:
-        """从 OKX API 获取 K 线数据。
-
-        Args:
-            inst_id: 交易对标识，如 "BTC-USDT"。
-            bar: K 线周期。
-            limit: 获取根数。
-
-        Returns:
-            OHLCV DataFrame。
-        """
-        resp = public_http_get(
-            "https://www.okx.com/api/v5/market/candles",
-            params={"instId": inst_id, "bar": bar, "limit": str(limit)},
-        )
-        candles = resp.json()["data"]
-        columns = ["ts", "open", "high", "low", "close", "vol", "volCcy", "volCcyQuote", "confirm"]
-        df = pd.DataFrame(reversed(candles), columns=columns)
-        df["ts"] = pd.to_datetime(df["ts"].astype("int64"), unit="ms")
-        df = df.set_index("ts")
-        for col in ["open", "high", "low", "close"]:
-            df[col] = df[col].astype(float)
-        df["volume"] = df["vol"].astype(float)
-        return df
+    from src.data_gateway.example_bars import fetch_okx
 
     symbols = ["BTC-USDT", "ETH-USDT"]
     data_map = {}
     for sym in symbols:
         print(f"Fetching {sym} ...")
-        data_map[sym] = _fetch_okx(sym, bar="1D", limit=300)
+        data_map[sym] = fetch_okx(sym, bar="1D", limit=300)
 
     engine = SignalEngine(
         bullish_months=[1, 2, 3, 10, 11, 12],

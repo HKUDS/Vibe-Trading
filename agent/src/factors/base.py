@@ -579,3 +579,124 @@ def factor_residuals(returns: pd.DataFrame, factors: list[pd.DataFrame], window:
             if rank == x.shape[1]:
                 output.iloc[end - 1, col] = observed_y[-1] - observed_x[-1] @ coefficients
     return output
+
+
+def ind_neutralize(x: pd.DataFrame, panel: dict) -> pd.DataFrame:
+    """Industry/sector neutralize: subtract the row-wise sector group mean.
+
+    If panel has a 'sector' DataFrame (same shape as close), subtract the
+    per-sector cross-sectional mean per row. If absent, degrade to global
+    cross-sectional demean (subtract row mean). This is a degraded fallback
+    relative to the paper's industry/subindustry neutralization.
+
+    Args:
+        x: Wide input panel.
+        panel: Input data with optional aligned sector labels.
+
+    Returns:
+        Sector-relative values on the original axes.
+    """
+    sector_df = panel.get("sector")
+    if sector_df is None:
+        row_mean = x.mean(axis=1, skipna=True)
+        return x.sub(row_mean, axis=0)
+    # Per-row group demean. Iterate rows; numpy-fast enough for small panels.
+    arr = x.to_numpy(dtype=np.float64, na_value=np.nan).copy()
+    sec_arr = sector_df.to_numpy()
+    n_rows = arr.shape[0]
+    for i in range(n_rows):
+        row = arr[i]
+        sec_row = sec_arr[i]
+        for tag in pd.unique(sec_row):
+            mask = sec_row == tag
+            vals = row[mask]
+            finite = vals[~np.isnan(vals)]
+            if finite.size == 0:
+                continue
+            mean = finite.mean()
+            row[mask] = vals - mean
+        arr[i] = row
+    return pd.DataFrame(arr, index=x.index, columns=x.columns)
+
+
+def where_ternary(cond, a, b):
+    """Vectorised ternary `(cond ? a : b)` returning a DataFrame.
+
+    Args:
+        cond: Boolean selection mask. Callers mask missing inputs separately.
+        a: Scalar or panel for true cells.
+        b: Scalar or panel for false cells.
+
+    Returns:
+        Selected values with non-finite results replaced by NaN.
+    """
+    if isinstance(a, (int, float)):
+        a_arr = np.full_like(cond.to_numpy(dtype=np.float64), float(a))
+    else:
+        a_arr = a.to_numpy(dtype=np.float64, na_value=np.nan)
+    if isinstance(b, (int, float)):
+        b_arr = np.full_like(cond.to_numpy(dtype=np.float64), float(b))
+    else:
+        b_arr = b.to_numpy(dtype=np.float64, na_value=np.nan)
+    cond_arr = cond.to_numpy(dtype=bool, na_value=False) if hasattr(cond, "to_numpy") else np.asarray(cond, dtype=bool)
+    out = np.where(cond_arr, a_arr, b_arr)
+    out = np.where(np.isfinite(out), out, np.nan)
+    idx = cond.index if hasattr(cond, "index") else a.index
+    cols = cond.columns if hasattr(cond, "columns") else a.columns
+    return pd.DataFrame(out, index=idx, columns=cols)
+
+
+def rolling_sum(df: pd.DataFrame, n: int) -> pd.DataFrame:
+    """Compute a rolling sum.
+
+    Args:
+        df: Wide input panel.
+        n: Window length in rows.
+
+    Returns:
+        Per-column sum with NaN for incomplete windows.
+    """
+    return df.rolling(window=n, min_periods=n).sum()
+
+
+def delay(df: pd.DataFrame, n: int) -> pd.DataFrame:
+    """Lag observations by a positive number of rows.
+
+    Args:
+        df: Wide input panel.
+        n: Number of prior rows.
+
+    Returns:
+        The lagged panel.
+
+    Raises:
+        ValueError: The lag is not positive.
+    """
+    if n < 1:
+        raise ValueError("delay requires n >= 1 (lookahead ban)")
+    return df.shift(n)
+
+
+def make_one(ref: pd.DataFrame) -> pd.DataFrame:
+    """Build a constant panel.
+
+    Args:
+        ref: Panel providing the axes.
+
+    Returns:
+        A panel of ones with the same index and columns.
+    """
+    return pd.DataFrame(1.0, index=ref.index, columns=ref.columns)
+
+
+def rolling_prod(df: pd.DataFrame, n: int) -> pd.DataFrame:
+    """Compute a rolling product.
+
+    Args:
+        df: Wide input panel.
+        n: Window length in rows.
+
+    Returns:
+        Per-column product with NaN for incomplete windows.
+    """
+    return df.rolling(window=n, min_periods=n).apply(np.prod, raw=True)

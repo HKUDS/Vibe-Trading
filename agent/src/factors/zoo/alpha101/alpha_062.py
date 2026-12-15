@@ -20,6 +20,7 @@ from src.factors.base import (
     delta,
     observed_over,
     rank,
+    rolling_sum,
     safe_div,
     scale,
     signed_power,
@@ -52,11 +53,6 @@ __alpha_meta__ = {
 }
 
 
-def _rolling_sum(df: pd.DataFrame, n: int) -> pd.DataFrame:
-    """Rolling window sum; warmup -> NaN."""
-    return df.rolling(window=n, min_periods=n).sum()
-
-
 def compute(panel: dict) -> pd.DataFrame:
     """Compute the alpha on the OHLCV+ panel and return a wide DataFrame."""
     open_ = panel["open"]
@@ -66,8 +62,6 @@ def compute(panel: dict) -> pd.DataFrame:
     vwap = panel["vwap"]
     adv20 = ts_mean(volume, 20)
 
-    # Helper aliases (local closures keep the file standalone & purity-safe).
-    rolling_sum = _rolling_sum
     lhs = rank(ts_corr(vwap, rolling_sum(adv20, 22), 10))
     inner = ((rank(open_) + rank(open_)) < (rank((high + low) / 2.0) + rank(high))).astype(float)
     rhs = rank(inner)

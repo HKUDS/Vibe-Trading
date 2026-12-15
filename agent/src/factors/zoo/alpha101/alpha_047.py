@@ -17,8 +17,11 @@ import pandas as pd
 
 from src.factors.base import (
     decay_linear,
+    delay,
     delta,
+    make_one,
     rank,
+    rolling_sum,
     safe_div,
     scale,
     signed_power,
@@ -51,23 +54,6 @@ __alpha_meta__ = {
 }
 
 
-def _rolling_sum(df: pd.DataFrame, n: int) -> pd.DataFrame:
-    """Rolling window sum; warmup -> NaN."""
-    return df.rolling(window=n, min_periods=n).sum()
-
-
-def _delay(df: pd.DataFrame, n: int) -> pd.DataFrame:
-    """Backward shift by n (lookahead-safe; n>=1 required)."""
-    if n < 1:
-        raise ValueError("delay requires n >= 1 (lookahead ban)")
-    return df.shift(n)
-
-
-def _make_one(ref: pd.DataFrame) -> pd.DataFrame:
-    """A DataFrame of 1.0 with the same shape/index/columns as ``ref``."""
-    return pd.DataFrame(1.0, index=ref.index, columns=ref.columns)
-
-
 def compute(panel: dict) -> pd.DataFrame:
     """Compute the alpha on the OHLCV+ panel and return a wide DataFrame."""
     close = panel["close"]
@@ -76,10 +62,6 @@ def compute(panel: dict) -> pd.DataFrame:
     vwap = panel["vwap"]
     adv20 = ts_mean(volume, 20)
 
-    # Helper aliases (local closures keep the file standalone & purity-safe).
-    rolling_sum = _rolling_sum
-    delay = _delay
-    make_one = _make_one
     t1 = safe_div(rank(safe_div(make_one(close), close)) * volume, adv20)
     t2 = safe_div(high * rank(high - close), rolling_sum(high, 5) / 5.0)
     out = t1 * t2 - rank(vwap - delay(vwap, 5))

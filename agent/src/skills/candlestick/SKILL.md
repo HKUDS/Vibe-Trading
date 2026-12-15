@@ -1,24 +1,22 @@
 ---
 name: candlestick
-description: "Signal engine for 15 classic candlestick patterns with a composite score. Use to backtest candlestick signals."
+description: "Signal engine for 13 directional candlestick patterns with a composite score. Use to backtest candlestick signals."
 category: strategy
 ---
 # Candlestick Pattern Recognition
 
 ## Purpose
 
-Identifies 15 classic candlestick patterns and generates trading signals:
+The example scores 13 directional patterns. Doji and spinning top are neutral and contribute no points.
 
-### Single-Candle Patterns (5)
+### Single-Candle Patterns (3)
 | Pattern | Signal | Description |
 |------|------|------|
 | Hammer | Bullish | Long lower shadow with a small body at the top |
 | Inverted Hammer | Bullish | Long upper shadow with a small body at the bottom |
 | Shooting Star | Bearish | Long upper shadow with a small body at the bottom (appears after an uptrend) |
-| Doji | Neutral | Open and close are nearly equal |
-| Spinning Top | Neutral | Small body with roughly equal upper and lower shadows |
 
-### Double-Candle Patterns (5)
+### Double-Candle Patterns (6)
 | Pattern | Signal |
 |------|------|
 | Bullish Engulfing | Bullish |
@@ -44,7 +42,6 @@ Bullish patterns score +1, bearish patterns score -1. Go long when the total sco
 
 | Parameter | Default | Description |
 |------|--------|------|
-| body_pct | 0.1 | Threshold for body-to-range ratio in a doji |
 | shadow_ratio | 2.0 | Ratio of shadow length to body length |
 
 ## Signal Convention

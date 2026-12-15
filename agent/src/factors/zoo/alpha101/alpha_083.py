@@ -17,8 +17,10 @@ import pandas as pd
 
 from src.factors.base import (
     decay_linear,
+    delay,
     delta,
     rank,
+    rolling_sum,
     safe_div,
     scale,
     signed_power,
@@ -51,18 +53,6 @@ __alpha_meta__ = {
 }
 
 
-def _rolling_sum(df: pd.DataFrame, n: int) -> pd.DataFrame:
-    """Rolling window sum; warmup -> NaN."""
-    return df.rolling(window=n, min_periods=n).sum()
-
-
-def _delay(df: pd.DataFrame, n: int) -> pd.DataFrame:
-    """Backward shift by n (lookahead-safe; n>=1 required)."""
-    if n < 1:
-        raise ValueError("delay requires n >= 1 (lookahead ban)")
-    return df.shift(n)
-
-
 def compute(panel: dict) -> pd.DataFrame:
     """Compute the alpha on the OHLCV+ panel and return a wide DataFrame."""
     close = panel["close"]
@@ -72,9 +62,6 @@ def compute(panel: dict) -> pd.DataFrame:
     vwap = panel["vwap"]
 
 
-    # Helper aliases (local closures keep the file standalone & purity-safe).
-    rolling_sum = _rolling_sum
-    delay = _delay
     rng_avg = safe_div((high - low), rolling_sum(close, 5) / 5.0)
     num = rank(delay(rng_avg, 2)) * rank(rank(volume))
     denom = safe_div(rng_avg, vwap - close)

@@ -14,12 +14,12 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Dict, Mapping, TypeVar
+from typing import Any, Mapping, TypeVar
 
 import pandas as pd
 
-from backtest.engines.china_a import _blocked_by_limit
 from backtest.engines._market_hooks import strip_local_prefix
+from backtest.engines.china_a import _blocked_by_limit
 from backtest.engines.futures_base import FuturesBaseEngine
 
 logger = logging.getLogger(__name__)
@@ -265,17 +265,6 @@ class GlobalFuturesEngine(FuturesBaseEngine):
                 default,
             )
         return default
-
-    def _engine_diagnostics(self) -> Dict[str, Any]:
-        """Report every table lookup this run priced on a generic default."""
-        if not self._pricing_defaults:
-            return {}
-        return {
-            "pricing_assumptions": [
-                {"product": product, "field": field, "value": value}
-                for (product, field), value in sorted(self._pricing_defaults.items())
-            ]
-        }
 
     def can_execute(self, symbol: str, direction: int, bar: pd.Series) -> bool:
         """Global futures: T+0, both directions, limit checks for equity index.

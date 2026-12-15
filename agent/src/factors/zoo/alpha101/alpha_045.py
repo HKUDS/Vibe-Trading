@@ -17,8 +17,10 @@ import pandas as pd
 
 from src.factors.base import (
     decay_linear,
+    delay,
     delta,
     rank,
+    rolling_sum,
     safe_div,
     scale,
     signed_power,
@@ -51,26 +53,11 @@ __alpha_meta__ = {
 }
 
 
-def _rolling_sum(df: pd.DataFrame, n: int) -> pd.DataFrame:
-    """Rolling window sum; warmup -> NaN."""
-    return df.rolling(window=n, min_periods=n).sum()
-
-
-def _delay(df: pd.DataFrame, n: int) -> pd.DataFrame:
-    """Backward shift by n (lookahead-safe; n>=1 required)."""
-    if n < 1:
-        raise ValueError("delay requires n >= 1 (lookahead ban)")
-    return df.shift(n)
-
-
 def compute(panel: dict) -> pd.DataFrame:
     """Compute the alpha on the OHLCV+ panel and return a wide DataFrame."""
     close = panel["close"]
     volume = panel["volume"]
 
 
-    # Helper aliases (local closures keep the file standalone & purity-safe).
-    rolling_sum = _rolling_sum
-    delay = _delay
     out = -1.0 * (rank(rolling_sum(delay(close, 5), 20) / 20.0) * ts_corr(close, volume, 2) * rank(ts_corr(rolling_sum(close, 5), rolling_sum(close, 20), 2)))
     return out

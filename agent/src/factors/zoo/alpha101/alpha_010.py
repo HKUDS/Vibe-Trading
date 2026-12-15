@@ -31,6 +31,7 @@ from src.factors.base import (
     ts_min,
     ts_rank,
     ts_std,
+    where_ternary,
 )
 
 ALPHA_ID = "alpha101_010"
@@ -51,34 +52,11 @@ __alpha_meta__ = {
 }
 
 
-def _where_ternary(cond, a, b):
-    """Vectorised ternary `(cond ? a : b)` returning a DataFrame.
-
-    ``cond`` is a boolean DataFrame; ``a`` / ``b`` may be DataFrame or scalar.
-    """
-    if isinstance(a, (int, float)):
-        a_arr = np.full_like(cond.to_numpy(dtype=np.float64), float(a))
-    else:
-        a_arr = a.to_numpy(dtype=np.float64, na_value=np.nan)
-    if isinstance(b, (int, float)):
-        b_arr = np.full_like(cond.to_numpy(dtype=np.float64), float(b))
-    else:
-        b_arr = b.to_numpy(dtype=np.float64, na_value=np.nan)
-    cond_arr = cond.to_numpy(dtype=bool, na_value=False) if hasattr(cond, "to_numpy") else np.asarray(cond, dtype=bool)
-    out = np.where(cond_arr, a_arr, b_arr)
-    out = np.where(np.isfinite(out), out, np.nan)
-    idx = cond.index if hasattr(cond, "index") else a.index
-    cols = cond.columns if hasattr(cond, "columns") else a.columns
-    return pd.DataFrame(out, index=idx, columns=cols)
-
-
 def compute(panel: dict) -> pd.DataFrame:
     """Compute the alpha on the OHLCV+ panel and return a wide DataFrame."""
     close = panel["close"]
 
 
-    # Helper aliases (local closures keep the file standalone & purity-safe).
-    where_ternary = _where_ternary
     d1 = delta(close, 1)
     min4 = ts_min(d1, 4)
     max4 = ts_max(d1, 4)

@@ -1,7 +1,7 @@
 """K线形态识别信号引擎。
 
-纯 pandas 向量化实现 15 种经典蜡烛图形态识别：
-- 单根形态 (5): 锤子线、倒锤子、射击之星、十字星、纺锤线
+纯 pandas 向量化计算 13 种有方向的蜡烛图信号。十字星和纺锤线不计分。
+- 单根形态 (3): 锤子线、倒锤子、射击之星
 - 双根形态 (6): 看涨/看跌吞没、看涨/看跌孕线、刺穿线、乌云盖顶
 - 三根形态 (4): 晨星、暮星、三白兵、三乌鸦
 
@@ -12,7 +12,6 @@ from typing import Dict
 
 import numpy as np
 import pandas as pd
-
 
 # ---------------------------------------------------------------------------
 # 向量化辅助函数
@@ -84,7 +83,6 @@ class SignalEngine:
     纯向量化实现，通过看涨/看跌形态评分生成综合交易信号。
 
     Attributes:
-        body_pct: 十字星判定阈值，实体占振幅比例。
         shadow_ratio: 影线与实体的长度比阈值。
     """
 
@@ -92,10 +90,9 @@ class SignalEngine:
         """初始化K线形态信号引擎。
 
         Args:
-            body_pct: 十字星实体/振幅比阈值，默认 0.1。
+            body_pct: 兼容旧策略参数，十字星不参与方向评分。
             shadow_ratio: 影线与实体长度比，默认 2.0。
         """
-        self.body_pct = body_pct
         self.shadow_ratio = shadow_ratio
 
     # -----------------------------------------------------------------------
@@ -166,54 +163,6 @@ class SignalEngine:
         uptrend = c.shift(1) > c.shift(2)
         cond = (us >= self.shadow_ratio * bd) & (ls < bd) & (bd > 0) & uptrend
         return -(cond.astype(int))
-
-    def _detect_doji(self, o: pd.Series, h: pd.Series,
-                     l: pd.Series, c: pd.Series) -> pd.Series:
-        """检测十字星（Doji）—— 中性（信号为0）。
-
-        条件：实体/振幅 < body_pct 且振幅 > 0。
-
-        Args:
-            o: 开盘价。
-            h: 最高价。
-            l: 最低价。
-            c: 收盘价。
-
-        Returns:
-            信号序列：始终为0（中性形态，不产生方向信号）。
-        """
-        bd = _body(o, c)
-        rng = _range(h, l)
-        safe_rng = rng.replace(0, np.nan)
-        cond = (bd / safe_rng < self.body_pct) & (rng > 0)
-        # 十字星为中性，不贡献方向分数
-        return pd.Series(0, index=o.index)
-
-    def _detect_spinning_top(self, o: pd.Series, h: pd.Series,
-                             l: pd.Series, c: pd.Series) -> pd.Series:
-        """检测纺锤线（Spinning Top）—— 中性（信号为0）。
-
-        条件：实体/振幅 < 0.3，上影线 > 实体，下影线 > 实体，且不是十字星。
-
-        Args:
-            o: 开盘价。
-            h: 最高价。
-            l: 最低价。
-            c: 收盘价。
-
-        Returns:
-            信号序列：始终为0（中性形态，不产生方向信号）。
-        """
-        bd = _body(o, c)
-        rng = _range(h, l)
-        safe_rng = rng.replace(0, np.nan)
-        us = _upper_shadow(o, c, h)
-        ls = _lower_shadow(o, c, l)
-        is_doji = (bd / safe_rng < self.body_pct) & (rng > 0)
-        cond = ((bd / safe_rng < 0.3) & (us > bd) & (ls > bd)
-                & (rng > 0) & ~is_doji)
-        # 纺锤线为中性，不贡献方向分数
-        return pd.Series(0, index=o.index)
 
     # -----------------------------------------------------------------------
     # 双根形态
@@ -505,8 +454,6 @@ class SignalEngine:
             scores["hammer"] = self._detect_hammer(o, h, l, c)
             scores["inv_hammer"] = self._detect_inverted_hammer(o, h, l, c)
             scores["shooting_star"] = self._detect_shooting_star(o, h, l, c)
-            scores["doji"] = self._detect_doji(o, h, l, c)
-            scores["spinning_top"] = self._detect_spinning_top(o, h, l, c)
 
             # 双根形态
             scores["engulfing"] = self._detect_engulfing(o, h, l, c)
@@ -532,43 +479,13 @@ class SignalEngine:
 # ---------------------------------------------------------------------------
 
 
-def _fetch_okx(inst_id: str, bar: str = "1D", limit: int = 300) -> pd.DataFrame:
-    """从 OKX 获取K线数据。
-
-    Args:
-        inst_id: 交易对，如 "BTC-USDT"。
-        bar: K线周期，默认 "1D"。
-        limit: 获取数量，默认 300。
-
-    Returns:
-        包含 open/high/low/close/volume 列的 DataFrame，index 为 datetime。
-
-    Raises:
-        KeyError: 当 API 返回格式异常时。
-    """
-    from src.data_gateway.reads import public_http_get
-
-    resp = public_http_get("https://www.okx.com/api/v5/market/candles", params={
-        "instId": inst_id, "bar": bar, "limit": str(limit)
-    })
-    candles = resp.json()["data"]
-    columns = ["ts", "open", "high", "low", "close",
-               "vol", "volCcy", "volCcyQuote", "confirm"]
-    df = pd.DataFrame(reversed(candles), columns=columns)
-    df["ts"] = pd.to_datetime(df["ts"].astype("int64"), unit="ms")
-    df = df.set_index("ts")
-    for col in ["open", "high", "low", "close"]:
-        df[col] = df[col].astype(float)
-    df["volume"] = df["vol"].astype(float)
-    return df
-
-
 if __name__ == "__main__":
+    from src.data_gateway.example_bars import fetch_okx
     symbols = ["BTC-USDT", "ETH-USDT", "SOL-USDT"]
     data_map = {}
     for sym in symbols:
         print(f"Fetching {sym} ...")
-        data_map[sym] = _fetch_okx(sym)
+        data_map[sym] = fetch_okx(sym)
 
     engine = SignalEngine()
     signals = engine.generate(data_map)

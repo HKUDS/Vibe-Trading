@@ -19,6 +19,7 @@ from src.factors.base import (
     decay_linear,
     delta,
     rank,
+    rolling_sum,
     safe_div,
     scale,
     signed_power,
@@ -31,6 +32,7 @@ from src.factors.base import (
     ts_min,
     ts_rank,
     ts_std,
+    where_ternary,
 )
 
 ALPHA_ID = "alpha101_023"
@@ -51,41 +53,12 @@ __alpha_meta__ = {
 }
 
 
-def _rolling_sum(df: pd.DataFrame, n: int) -> pd.DataFrame:
-    """Rolling window sum; warmup -> NaN."""
-    return df.rolling(window=n, min_periods=n).sum()
-
-
-def _where_ternary(cond, a, b):
-    """Vectorised ternary `(cond ? a : b)` returning a DataFrame.
-
-    ``cond`` is a boolean DataFrame; ``a`` / ``b`` may be DataFrame or scalar.
-    """
-    if isinstance(a, (int, float)):
-        a_arr = np.full_like(cond.to_numpy(dtype=np.float64), float(a))
-    else:
-        a_arr = a.to_numpy(dtype=np.float64, na_value=np.nan)
-    if isinstance(b, (int, float)):
-        b_arr = np.full_like(cond.to_numpy(dtype=np.float64), float(b))
-    else:
-        b_arr = b.to_numpy(dtype=np.float64, na_value=np.nan)
-    cond_arr = cond.to_numpy(dtype=bool, na_value=False) if hasattr(cond, "to_numpy") else np.asarray(cond, dtype=bool)
-    out = np.where(cond_arr, a_arr, b_arr)
-    out = np.where(np.isfinite(out), out, np.nan)
-    idx = cond.index if hasattr(cond, "index") else a.index
-    cols = cond.columns if hasattr(cond, "columns") else a.columns
-    return pd.DataFrame(out, index=idx, columns=cols)
-
-
 def compute(panel: dict) -> pd.DataFrame:
     """Compute the alpha on the OHLCV+ panel and return a wide DataFrame."""
     close = panel["close"]
     high = panel["high"]
 
 
-    # Helper aliases (local closures keep the file standalone & purity-safe).
-    rolling_sum = _rolling_sum
-    where_ternary = _where_ternary
     mh = rolling_sum(high, 20) / 20.0
     out = where_ternary(mh < high, -1.0 * delta(high, 2), 0.0 * close)
     # A NaN comparison is False, not NaN, so where_ternary's own

@@ -18,7 +18,9 @@ import pandas as pd
 from src.factors.base import (
     decay_linear,
     delta,
+    make_one,
     rank,
+    rolling_sum,
     safe_div,
     scale,
     signed_power,
@@ -51,25 +53,12 @@ __alpha_meta__ = {
 }
 
 
-def _rolling_sum(df: pd.DataFrame, n: int) -> pd.DataFrame:
-    """Rolling window sum; warmup -> NaN."""
-    return df.rolling(window=n, min_periods=n).sum()
-
-
-def _make_one(ref: pd.DataFrame) -> pd.DataFrame:
-    """A DataFrame of 1.0 with the same shape/index/columns as ``ref``."""
-    return pd.DataFrame(1.0, index=ref.index, columns=ref.columns)
-
-
 def compute(panel: dict) -> pd.DataFrame:
     """Compute the alpha on the OHLCV+ panel and return a wide DataFrame."""
     close = panel["close"]
 
 
     returns = close.pct_change(fill_method=None)
-    # Helper aliases (local closures keep the file standalone & purity-safe).
-    rolling_sum = _rolling_sum
-    make_one = _make_one
     # 'cap' (market cap) is not part of the standard panel; degrade to 1.0
     cap = make_one(close)
     num = rolling_sum(returns, 10)

@@ -18,7 +18,9 @@ import pandas as pd
 from src.factors.base import (
     decay_linear,
     delta,
+    ind_neutralize,
     rank,
+    rolling_sum,
     safe_div,
     scale,
     signed_power,
@@ -51,42 +53,6 @@ __alpha_meta__ = {
 }
 
 
-def _rolling_sum(df: pd.DataFrame, n: int) -> pd.DataFrame:
-    """Rolling window sum; warmup -> NaN."""
-    return df.rolling(window=n, min_periods=n).sum()
-
-
-def _ind_neutralize(x: pd.DataFrame, panel: dict) -> pd.DataFrame:
-    """Industry/sector neutralize: subtract the row-wise sector group mean.
-
-    If panel has a 'sector' DataFrame (same shape as close), subtract the
-    per-sector cross-sectional mean per row. If absent, degrade to global
-    cross-sectional demean (subtract row mean). This is a degraded fallback
-    relative to the paper's industry/subindustry neutralization; see notes.
-    """
-    sector_df = panel.get("sector")
-    if sector_df is None:
-        row_mean = x.mean(axis=1, skipna=True)
-        return x.sub(row_mean, axis=0)
-    # Per-row group demean. Iterate rows; numpy-fast enough for small panels.
-    arr = x.to_numpy(dtype=np.float64, na_value=np.nan).copy()
-    sec_arr = sector_df.to_numpy()
-    n_rows = arr.shape[0]
-    for i in range(n_rows):
-        row = arr[i]
-        sec_row = sec_arr[i]
-        for tag in pd.unique(sec_row):
-            mask = sec_row == tag
-            vals = row[mask]
-            finite = vals[~np.isnan(vals)]
-            if finite.size == 0:
-                continue
-            mean = finite.mean()
-            row[mask] = vals - mean
-        arr[i] = row
-    return pd.DataFrame(arr, index=x.index, columns=x.columns)
-
-
 def compute(panel: dict) -> pd.DataFrame:
     """Compute the alpha on the OHLCV+ panel and return a wide DataFrame."""
     close = panel["close"]
@@ -95,9 +61,6 @@ def compute(panel: dict) -> pd.DataFrame:
     vwap = panel["vwap"]
     adv180 = ts_mean(volume, 180)
 
-    # Helper aliases (local closures keep the file standalone & purity-safe).
-    rolling_sum = _rolling_sum
-    ind_neutralize = _ind_neutralize
     left = rank(decay_linear(delta(ind_neutralize(close, panel), 2), 8))
     mix = vwap * 0.318108 + open_ * (1.0 - 0.318108)
     right = rank(decay_linear(ts_corr(mix, rolling_sum(adv180, 37), 14), 12))

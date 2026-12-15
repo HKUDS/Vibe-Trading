@@ -60,3 +60,16 @@ class FuturesBaseEngine(BaseEngine):
         # which the caller's `size <= 0` guard would then reject outright.
         cm = self.get_contract_multiplier(symbol)
         return target_notional / (abs(price) * cm)
+
+
+    def _engine_diagnostics(self) -> dict[str, object]:
+        """Report every table lookup this run priced on a generic default."""
+        defaults = getattr(self, "_pricing_defaults", None)
+        if not defaults:
+            return {}
+        return {
+            "pricing_assumptions": [
+                {"product": product, "field": field, "value": value}
+                for (product, field), value in sorted(defaults.items())
+            ]
+        }
