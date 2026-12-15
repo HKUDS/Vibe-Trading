@@ -99,9 +99,10 @@ from defusedxml import ElementTree as DefusedET
 from backtest.loaders import sec_edgar_client
 from backtest.loaders._http import resolve_min_interval, throttled_get
 from backtest.loaders.eastmoney_client import get_json, resolve_secid
-from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
+from src.data_gateway.reads import public_data_read
 from src.tools._result_paging import fit_records
+from src.tools.report_cells import reported_float as _to_float
 
 logger = logging.getLogger(__name__)
 
@@ -702,16 +703,6 @@ def _iso_date(value: Any) -> str | None:
     if len(text) == 8 and text.isdigit():
         return f"{text[:4]}-{text[4:6]}-{text[6:]}"
     return text
-
-
-def _to_float(value: Any) -> float | None:
-    """Coerce a reported value to ``float``, or ``None`` when non-numeric."""
-    if value is None or value == "":
-        return None
-    try:
-        return float(str(value).replace(",", ""))
-    except (TypeError, ValueError):
-        return None
 
 
 def _parse_nport_holding(node: Any) -> dict[str, Any]:

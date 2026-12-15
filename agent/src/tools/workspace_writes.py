@@ -12,21 +12,7 @@ from pathlib import Path
 
 from src.tools.bash_tool import _workspace_files
 
-
 workspace_call_id: ContextVar[str] = ContextVar("workspace_call_id", default="")
-_RECEIPT_NAME = "workspace-writes.json"
-
-
-def workspace_write_receipt(thread: Path) -> Path:
-    """Locate the host's write receipt outside the tool workspace.
-
-    Args:
-        thread: Canonical node thread path.
-
-    Returns:
-        Sibling path for the write receipt.
-    """
-    return thread.with_name(_RECEIPT_NAME)
 
 
 class WorkspaceWrites:

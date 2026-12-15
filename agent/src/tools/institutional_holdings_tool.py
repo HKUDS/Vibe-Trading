@@ -111,18 +111,18 @@ from datetime import date, timedelta
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from backtest.loaders._http import throttled_get
-from backtest.loaders.sec_edgar_client import get_submissions
 
 # The SEC User-Agent and the throttle floor are deliberately imported from the
 # shared client rather than restated: one contact string, one rate limit, one
 # place to change them. Both are stable module-level helpers.
-from backtest.loaders.sec_edgar_client import _min_interval, _pad_cik, _user_agent
-from src.data_gateway.reads import public_data_read
+from backtest.loaders.sec_edgar_client import _min_interval, _pad_cik, _user_agent, get_submissions
 from src.agent.tools import BaseTool
-from src.tools._arguments import boolean_argument
 from src.config.accessor import get_env_config
 from src.config.limits import TOOL_RESULT_LIMIT
+from src.data_gateway.reads import public_data_read
+from src.tools._arguments import boolean_argument
 from src.tools._result_paging import fit_records
+from src.tools.report_cells import reported_float as _to_number
 
 logger = logging.getLogger(__name__)
 
@@ -1637,16 +1637,6 @@ def _fit_changes(changes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         # in a couple of rounds rather than one element at a time.
         kept = kept[: max(1, min(len(kept) - 1, int(len(kept) * budget / size)))]
     return kept
-
-
-def _to_number(value: Any) -> Optional[float]:
-    """Coerce a text field to ``float``, or ``None`` when absent/non-numeric."""
-    if value is None or value == "":
-        return None
-    try:
-        return float(str(value).replace(",", ""))
-    except (TypeError, ValueError):
-        return None
 
 
 def _to_bool(value: Any) -> Optional[bool]:

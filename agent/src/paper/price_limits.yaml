@@ -49,4 +49,3 @@ ipo:
 # SZSE's original 20% ETF list. New listings require periodic review.
 # https://docs.static.szse.cn/www/aboutus/trends/news/W020200821764606607644.pdf
 chinext_etfs: ["159804", "159810", "159814", "159908", "159915", "159948", "159949", "159952", "159955", "159956", "159957", "159958", "159964", "159966", "159967", "159971", "159977", "159991"]
-etf_gap_band: "0.20"

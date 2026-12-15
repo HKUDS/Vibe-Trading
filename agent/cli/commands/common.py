@@ -99,3 +99,22 @@ def _tool_policy() -> Any:
     from src.product.tool_policy import ToolPolicy
 
     return ToolPolicy.from_config(get_env_config())
+
+
+def queue_prompt(ctx: Any, prompt: str) -> bool:
+    """Queue a prompt for the next interactive turn.
+
+    Args:
+        ctx: Interactive command context, if available.
+        prompt: User request for the next turn.
+
+    Returns:
+        Whether the context accepted the request.
+    """
+    if ctx is None or not hasattr(ctx, "pending_prompt"):
+        return False
+    try:
+        ctx.pending_prompt = prompt
+        return True
+    except Exception:  # noqa: BLE001 — never crash the slash dispatch
+        return False

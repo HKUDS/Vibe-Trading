@@ -112,7 +112,7 @@ USER vibe
 # Default port
 EXPOSE 8899
 
-# Health check — hits /live (liveness probe; /health remains a legacy alias).
+# Health check — hits /live (liveness probe).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8899/live')" || exit 1
 

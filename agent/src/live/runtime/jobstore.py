@@ -32,6 +32,7 @@ from pathlib import Path
 
 from src.live.paths import broker_dir, live_root
 from src.live.runtime.scheduler import Job
+from src.scheduling.job_files import extract_jobs, fsync_dir
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +123,7 @@ class JobStore:
         try:
             raw = self.path.read_text(encoding="utf-8")
             envelope = json.loads(raw)
-            jobs_raw = self._extract_jobs(envelope)
+            jobs_raw = extract_jobs(envelope)
             return [self._job_from_dict(item) for item in jobs_raw]
         except (OSError, ValueError, KeyError, TypeError) as exc:
             quarantined = self._quarantine(str(exc))
@@ -158,7 +159,7 @@ class JobStore:
                     remaining = remaining[written:]
                 os.fsync(handle.fileno())
             os.replace(tmp, target)
-            self._fsync_dir(target.parent)
+            fsync_dir(target.parent)
         finally:
             tmp.unlink(missing_ok=True)
 
@@ -193,28 +194,6 @@ class JobStore:
             return self.path
 
     @staticmethod
-    def _fsync_dir(directory: Path) -> None:
-        """Fsync a directory fd so a contained ``os.replace`` is durable.
-
-        On platforms where opening a directory for fsync is unsupported (some
-        Windows builds), this is a best-effort no-op: ``os.replace`` is already
-        atomic there, only the rename's durability window differs.
-
-        Args:
-            directory: The directory whose entry was just renamed.
-        """
-        try:
-            dir_fd = os.open(directory, os.O_RDONLY)
-        except OSError:
-            return
-        try:
-            os.fsync(dir_fd)
-        except OSError:
-            logger.debug("parent-dir fsync unsupported on %s", directory, exc_info=True)
-        finally:
-            os.close(dir_fd)
-
-    @staticmethod
     def _envelope(jobs: list[Job]) -> dict[str, object]:
         """Wrap jobs in the versioned on-disk envelope.
 
@@ -228,28 +207,6 @@ class JobStore:
             "schema_version": _SCHEMA_VERSION,
             "jobs": [JobStore._job_to_dict(job) for job in jobs],
         }
-
-    @staticmethod
-    def _extract_jobs(envelope: object) -> list[dict]:
-        """Validate the envelope shape and return its raw job dicts.
-
-        Args:
-            envelope: The parsed top-level JSON value.
-
-        Returns:
-            The list of raw job dicts.
-
-        Raises:
-            ValueError: If the envelope shape is unrecognized.
-        """
-        if not isinstance(envelope, dict):
-            raise ValueError("store root is not a JSON object")
-        jobs = envelope.get("jobs")
-        if not isinstance(jobs, list):
-            raise ValueError("store 'jobs' is missing or not a list")
-        if not all(isinstance(item, dict) for item in jobs):
-            raise ValueError("store 'jobs' contains a non-object entry")
-        return jobs
 
     @staticmethod
     def _job_to_dict(job: Job) -> dict[str, object]:

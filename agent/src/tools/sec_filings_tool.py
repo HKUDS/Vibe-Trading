@@ -33,10 +33,11 @@ from backtest.loaders.sec_edgar_client import (
     get_primary_document,
     get_submissions,
 )
-from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
+from src.data_gateway.reads import public_data_read
 from src.tools._result_paging import fit_records
 from src.tools._sec_filing_text import extract_excerpts, item_number
+from src.tools.report_cells import optional_float as _to_number
 
 # Hard caps so a long filing history or metric series cannot bloat the payload.
 _MAX_LIMIT = 40
@@ -497,16 +498,6 @@ def _at(seq: Any, idx: int) -> Optional[str]:
         return None
     text = str(value).strip()
     return text or None
-
-
-def _to_number(value: Any) -> Optional[float]:
-    """Coerce a fact value to ``float``, or ``None`` when absent/non-numeric."""
-    if value is None or value == "":
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _error(message: str) -> str:

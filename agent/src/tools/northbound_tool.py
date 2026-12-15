@@ -19,9 +19,10 @@ import logging
 from typing import Any
 
 from backtest.loaders.eastmoney_client import get_json
-from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
+from src.data_gateway.reads import public_data_read
 from src.tools import tushare_fallbacks
+from src.tools.report_cells import optional_float as _coerce_float
 
 logger = logging.getLogger(__name__)
 
@@ -45,24 +46,6 @@ _REALTIME_FIELDS = "f1,f2,f3,f4,f51,f52,f54,f56"
 # inflow (units: 10k CNY as published by Eastmoney).
 _HISTORY_FIELDS1 = "f1,f3"
 _HISTORY_FIELDS2 = "f51,f52,f54"
-
-
-def _coerce_float(value: Any) -> float | None:
-    """Coerce a raw Eastmoney numeric cell to ``float`` or ``None``.
-
-    Args:
-        value: Raw value from the payload (number, numeric string, or sentinel).
-
-    Returns:
-        The parsed float, or ``None`` when the cell is missing or not numeric
-        (Eastmoney uses ``"-"`` for an absent figure).
-    """
-    if value in (None, "", "-"):
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _parse_realtime(payload: Any) -> dict[str, float | None]:

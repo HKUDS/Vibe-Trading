@@ -1,10 +1,10 @@
 """Daily local settlement. No chat client exists on the normal execution path."""
 
+import json
+import sqlite3
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
-import json
 from pathlib import Path
-import sqlite3
 from time import monotonic
 
 import yaml
@@ -80,7 +80,7 @@ def next_close(ledger, account, after):
     Returns:
         First eligible UTC settlement time.
     """
-    from .calendar import READY_DELAY, session, next_session
+    from .calendar import READY_DELAY, next_session, session
 
     markets = _markets(ledger, account)
     day = after.date()
@@ -286,7 +286,7 @@ def run_daily(*, now=None, diagnose=None, price_factory=None, selected=None, ai_
 
         selected = [item["id"].split(":", 1)[1] for item in snapshot()["tasks"]
                     if item["kind"] != "thesis" and item["enabled"]]
-    from .calendar import utc
+    from .calendar import utc, warn_coverage
     from .ledger import Ledger
     from .prices import Prices
 
@@ -299,8 +299,10 @@ def run_daily(*, now=None, diagnose=None, price_factory=None, selected=None, ai_
             if error.sqlite_errorcode != sqlite3.SQLITE_BUSY:
                 raise
             return dict(status="busy", calls=0, tokens=0)
+        as_of = utc(now or datetime.now(UTC))
+        warn_coverage(as_of)
         with Ledger.open(path) as ledger:
-            return _run(ledger, utc(now or datetime.now(UTC)), diagnose, (price_factory or Prices)(ledger), selected, ai_ids)
+            return _run(ledger, as_of, diagnose, (price_factory or Prices)(ledger), selected, ai_ids)
 
 
 if __name__ == "__main__":

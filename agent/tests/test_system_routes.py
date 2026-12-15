@@ -22,7 +22,6 @@ from fastapi.testclient import TestClient
 import api_server
 from src.api import system_routes
 
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -55,10 +54,9 @@ def test_live_returns_healthy(local_client: TestClient):
     assert body["service"] == "Vibe-Trading API"
 
 
-def test_health_is_backward_compatible_alias(local_client: TestClient):
+def test_health_alias_is_removed(local_client: TestClient):
     resp = local_client.get("/health")
-    assert resp.status_code == 200
-    assert resp.json()["status"] == "healthy"
+    assert resp.status_code == 404
 
 
 def test_ready_returns_200_when_provider_ready(
@@ -87,8 +85,8 @@ def test_ready_returns_503_when_provider_not_ready(
 
 def test_readiness_helper_real_missing_credential(monkeypatch: pytest.MonkeyPatch):
     """The un-mocked helper flags a configured provider with no credential."""
-    from src.providers import settings
     from src.config.accessor import reset_env_config
+    from src.providers import settings
 
     # Neutralize the .env reload inside _sync_provider_env so the test fully
     # controls the environment (otherwise a machine-local OPENAI_API_KEY leaks in).
@@ -242,7 +240,7 @@ def test_slow_analysis_does_not_block_other_api_requests(
             analysis = asyncio.create_task(client.get(path, params={"codes": "AAPL,SPY"}))
             try:
                 assert await asyncio.to_thread(started.wait, 2)
-                health = await client.get("/health")
+                health = await client.get("/live")
                 assert health.status_code == 200
                 assert not finished.is_set(), "Analysis blocked the API event loop"
             finally:

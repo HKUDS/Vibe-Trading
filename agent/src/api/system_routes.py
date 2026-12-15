@@ -259,11 +259,6 @@ def register_system_routes(
         """
         return _health_payload()
 
-    @app.get("/health", response_model=HealthResponse)
-    async def health_check():
-        """Backward-compatible alias for ``/live`` (legacy monitors)."""
-        return _health_payload()
-
     @app.get("/ready")
     async def readiness_probe():
         """Readiness: the configured LLM provider looks usable.
@@ -362,7 +357,7 @@ def register_system_routes(
             "service": "Vibe-Trading API",
             "version": _app_version,
             "docs": "/docs",
-            "health": "/health",
+            "health": "/live",
         }
 
     # --- API documentation ---

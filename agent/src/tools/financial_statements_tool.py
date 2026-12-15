@@ -29,13 +29,13 @@ import logging
 from datetime import date, timedelta
 from typing import Any
 
-from backtest.loaders import sec_frames
-from backtest.loaders import yahoo_client
+from backtest.loaders import sec_frames, yahoo_client
 from backtest.loaders.eastmoney_client import datacenter_rejection, get_json, resolve_secid
 from backtest.loaders.sec_edgar_client import cik_for, get_company_facts
-from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
+from src.data_gateway.reads import public_data_read
 from src.tools._result_paging import fit_records
+from src.tools.report_cells import optional_float as _to_number
 
 logger = logging.getLogger(__name__)
 
@@ -458,16 +458,6 @@ def _fetch_cvm_statement(code: str, *, statement: str, period: str) -> dict[str,
     )
     return {"periods": _cap_periods(ordered), "point_in_time": False,
             "basis": "latest stored CVM revisions"}
-
-
-def _to_number(value: Any) -> float | None:
-    """Coerce a numeric provider cell to float, preserving missing values."""
-    if value in (None, "", "-"):
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _pick_sec_unit(units: dict[str, Any]) -> tuple[str, list[Any]]:

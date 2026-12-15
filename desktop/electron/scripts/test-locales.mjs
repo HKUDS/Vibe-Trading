@@ -4,13 +4,18 @@ import {
   getDesktopMessages,
   getRendererLocale,
   resolveDesktopLocale,
-  supportedDesktopLocales,
 } from "../dist/locales.js";
 
 const english = getDesktopMessages("en");
 const expectedKeys = Object.keys(english).sort();
 
-assert.deepEqual(supportedDesktopLocales, ["en", "zh-CN", "ja", "ko", "ar"]);
+const supportedDesktopLocales = [
+  "en",
+  "zh-CN",
+  "ja",
+  "ko",
+  "ar",
+];
 for (const locale of supportedDesktopLocales) {
   const localeMessages = getDesktopMessages(locale);
   assert.deepEqual(Object.keys(localeMessages).sort(), expectedKeys, `${locale} message keys differ`);

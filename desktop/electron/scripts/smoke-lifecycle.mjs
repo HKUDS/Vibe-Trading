@@ -36,7 +36,7 @@ try {
   if (parsed.hostname !== "127.0.0.1") {
     throw new Error(`Expected a loopback backend, received ${parsed.origin}`);
   }
-  const health = await fetch(new URL("health", url), {
+  const health = await fetch(new URL("live", url), {
     headers: { Authorization: `Bearer ${apiAuthKey}` },
   });
   if (!health.ok) throw new Error(`Authenticated health returned HTTP ${health.status}`);

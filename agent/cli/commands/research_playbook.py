@@ -7,6 +7,8 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from cli.commands.common import queue_prompt
+
 _HELP_TOKENS = frozenset({"help", "-h", "--help", "?"})
 _LIST_TOKENS = frozenset({"list", "ls", "all"})
 _VAR_TOKEN_RE = re.compile(r"^([A-Za-z0-9_]+)=(.*)$")
@@ -303,17 +305,6 @@ def _job_summary(job: Any, slug: str) -> str:
 # Slash command: /playbook
 
 
-def _queue_prompt(ctx: Any, prompt: str) -> bool:
-    """Stash ``prompt`` on ``ctx.pending_prompt`` for the REPL loop to run."""
-    if ctx is None or not hasattr(ctx, "pending_prompt"):
-        return False
-    try:
-        ctx.pending_prompt = prompt
-        return True
-    except Exception:  # noqa: BLE001 — a stub context must not kill the REPL
-        return False
-
-
 def _slash_usage() -> None:
     """Print the ``/playbook`` usage block."""
     console = _console()
@@ -391,7 +382,7 @@ def run(ctx: Any = None, *args: str) -> int:
         except ValueError as exc:
             console.print(f"[bold red]{exc}[/bold red]")
             return 0
-        if _queue_prompt(ctx, prompt):
+        if queue_prompt(ctx, prompt):
             console.print(f"[dim]→ Running the {playbook.slug} playbook now.[/dim]")
             return 0
         console.print(f"[bold]{playbook.slug} — paste this prompt to run it:[/bold]")

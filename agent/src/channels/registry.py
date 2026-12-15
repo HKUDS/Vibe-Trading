@@ -9,8 +9,7 @@ import pkgutil
 from collections.abc import Mapping
 from dataclasses import dataclass
 from types import ModuleType
-from typing import Any
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from src.config.schema import ChannelsConfig
 
@@ -353,12 +352,3 @@ def discover_enabled(
         )
 
     return result
-
-
-def discover_all() -> dict[str, type[BaseChannel]]:
-    """Return all channels: built-in (pkgutil) merged with external (entry_points).
-
-    Built-in channels take priority — an external plugin cannot shadow a built-in name.
-    """
-    names = discover_channel_names()
-    return discover_enabled(set(names), _names=names, _include_all_external=True)

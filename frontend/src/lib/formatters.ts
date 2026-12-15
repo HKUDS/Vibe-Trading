@@ -36,10 +36,6 @@ const METRIC_LABELS_ZH: Record<string, string> = {
   information_ratio: "IR",
 };
 
-// Canonical metric key set (English labels). Kept exported so consumers and
-// tests have a stable label map; localized lookups go through getMetricLabel.
-export const METRIC_LABELS = METRIC_LABELS_EN;
-
 export function getMetricLabel(k: string): string {
   const lang = i18n.language;
   if (lang.startsWith('zh') && Object.prototype.hasOwnProperty.call(METRIC_LABELS_ZH, k)) {
@@ -83,11 +79,6 @@ export const DISPLAY_ORDER = [
   "calmar", "sortino", "profit_loss_ratio", "max_consecutive_loss",
   "benchmark_return", "excess_return", "information_ratio", "final_value", "avg_holding_days",
 ];
-
-export function formatTimestamp(ts: number): string {
-  const d = new Date(ts);
-  return `${d.getHours().toString().padStart(2, "0")}:${d.getMinutes().toString().padStart(2, "0")}`;
-}
 
 export function abbreviateNum(v: number): string {
   const abs = Math.abs(v);

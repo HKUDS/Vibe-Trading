@@ -51,14 +51,6 @@ export type DesktopRendererLocale = {
   >;
 };
 
-export const supportedDesktopLocales: readonly DesktopLocale[] = [
-  "en",
-  "zh-CN",
-  "ja",
-  "ko",
-  "ar",
-];
-
 const messages: Record<DesktopLocale, DesktopMessages> = {
   en: {
     startupFailureTitle: "Vibe-Trading Desktop failed to start",

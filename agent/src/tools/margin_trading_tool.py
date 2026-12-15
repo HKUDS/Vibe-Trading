@@ -19,9 +19,10 @@ import logging
 from typing import Any
 
 from backtest.loaders import eastmoney_client
-from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
+from src.data_gateway.reads import public_data_read
 from src.tools import tushare_fallbacks
+from src.tools.report_cells import optional_float as _to_float
 
 logger = logging.getLogger(__name__)
 
@@ -89,16 +90,6 @@ def _clamp_days(days: Any) -> int:
     if value <= 0:
         return _DEFAULT_DAYS
     return min(value, _MAX_DAYS)
-
-
-def _to_float(value: Any) -> float | None:
-    """Convert a raw cell to ``float``, returning ``None`` on missing/garbage."""
-    if value is None or value == "":
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _normalize_row(raw: dict[str, Any]) -> dict[str, Any]:

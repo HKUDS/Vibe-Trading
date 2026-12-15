@@ -12,6 +12,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from src.config.accessor import get_env_config
+from src.tools.report_cells import optional_float as _to_float
 
 _TUSHARE_TOKEN_PLACEHOLDERS = {"", "your-tushare-token"}
 
@@ -66,15 +67,6 @@ def _date_window(days: int) -> tuple[str, str]:
     # requested number of trading rows.
     start = end - timedelta(days=max(days * 3, 10))
     return start.strftime("%Y%m%d"), end.strftime("%Y%m%d")
-
-
-def _to_float(value: Any) -> float | None:
-    if value in (None, "", "-"):
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _net_amount(row: dict[str, Any], buy_key: str, sell_key: str) -> float | None:

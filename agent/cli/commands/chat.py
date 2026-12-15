@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-
 from typing import Any, Optional
 
 from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
 
+from cli.commands.common import queue_prompt
 from cli.theme import get_console
 
 
@@ -144,6 +144,7 @@ def cmd_compact(ctx: Any = None, *args: str) -> int:
         return 1
     try:
         import asyncio
+
         from cli.commands.common import run_with_session_service
         from cli.main import _session_store
 
@@ -180,8 +181,8 @@ def cmd_clear(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
         pass
     # Reuse startup stats so the redrawn banner shows the current counts.
     try:
-        from cli.ui.banner import print_banner
         from cli.main import _collect_banner_stats
+        from cli.ui.banner import print_banner
 
         print_banner(console, **_collect_banner_stats())
     except Exception:  # noqa: BLE001
@@ -196,17 +197,6 @@ def cmd_clear(ctx: Any = None, *args: str) -> int:  # noqa: ARG001
         except Exception:  # noqa: BLE001
             pass
     return 0
-
-
-def _queue_prompt(ctx: Any, prompt: str) -> bool:
-    """Stash ``prompt`` on ``ctx.pending_prompt`` for the loop to consume."""
-    if ctx is None or not hasattr(ctx, "pending_prompt"):
-        return False
-    try:
-        ctx.pending_prompt = prompt
-        return True
-    except Exception:  # noqa: BLE001 — never crash the slash dispatch
-        return False
 
 
 def cmd_journal(ctx: Any = None, *args: str) -> int:
@@ -233,7 +223,7 @@ def cmd_journal(ctx: Any = None, *args: str) -> int:
         return 0
 
     prompt = f"Analyze my trade journal at {path}"
-    if _queue_prompt(ctx, prompt):
+    if queue_prompt(ctx, prompt):
         console.print(Text(f"→ Running: {prompt}", style="dim"))
         return 0
     # Fallback when the context does not support queuing (legacy callers).
@@ -259,7 +249,7 @@ def cmd_shadow(ctx: Any = None, *args: str) -> int:
     else:
         prompt = "Review my saved personal strategies and existing shadow tracking results. Keep historical simulations separate from forward performance."
 
-    if _queue_prompt(ctx, prompt):
+    if queue_prompt(ctx, prompt):
         console.print(Text(f"→ Running: {prompt}", style="dim"))
         return 0
     console.print(Text(f'Type: "{prompt}"', style="bold"))

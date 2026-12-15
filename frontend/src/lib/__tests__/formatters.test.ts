@@ -3,10 +3,8 @@ import {
   getMetricLabel,
   formatMetricVal,
   metricSentiment,
-  formatTimestamp,
   abbreviateNum,
   DISPLAY_ORDER,
-  METRIC_LABELS,
 } from "../formatters";
 
 describe("getMetricLabel", () => {
@@ -130,18 +128,6 @@ describe("metricSentiment", () => {
   });
 });
 
-describe("formatTimestamp", () => {
-  it("formats timestamp as HH:MM with zero-padding", () => {
-    const d = new Date(2024, 0, 1, 9, 5);
-    expect(formatTimestamp(d.getTime())).toBe("09:05");
-  });
-
-  it("handles midnight", () => {
-    const d = new Date(2024, 0, 1, 0, 0);
-    expect(formatTimestamp(d.getTime())).toBe("00:00");
-  });
-});
-
 describe("abbreviateNum", () => {
   it("abbreviates billions", () => {
     expect(abbreviateNum(1_500_000_000)).toBe("1.5B");
@@ -161,10 +147,9 @@ describe("abbreviateNum", () => {
 });
 
 describe("DISPLAY_ORDER", () => {
-  it("contains all keys from METRIC_LABELS", () => {
-    const labelKeys = Object.keys(METRIC_LABELS);
-    for (const key of labelKeys) {
-      expect(DISPLAY_ORDER).toContain(key);
+  it("has a localized label for every display key", () => {
+    for (const key of DISPLAY_ORDER) {
+      expect(getMetricLabel(key)).not.toBe(key);
     }
   });
 });

@@ -18,8 +18,9 @@ import json
 from typing import Any
 
 from backtest.loaders.eastmoney_client import datacenter_rejection, get_json, resolve_secid
-from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
+from src.data_gateway.reads import public_data_read
+from src.tools.report_cells import optional_float as _to_number
 
 # Eastmoney datacenter report endpoint + the two shareholder-number reports:
 # the per-period detail report (one row per disclosure, what max_periods pages
@@ -289,16 +290,6 @@ def _clean_date(value: Any) -> str | None:
     if not isinstance(value, str) or not value.strip():
         return None
     return value.strip().split(" ", 1)[0]
-
-
-def _to_number(value: Any) -> float | None:
-    """Coerce a datacenter cell to ``float``, or ``None`` when absent/non-numeric."""
-    if value is None or value == "":
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _error(message: str) -> str:

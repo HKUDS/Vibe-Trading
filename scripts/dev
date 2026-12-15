@@ -147,7 +147,7 @@ wait_for_url() {
 
 service_url() {
   case "$1" in
-    backend) printf "http://127.0.0.1:%s/health" "$BACKEND_PORT" ;;
+    backend) printf "http://127.0.0.1:%s/live" "$BACKEND_PORT" ;;
     frontend) printf "http://127.0.0.1:%s" "$FRONTEND_PORT" ;;
     *) return 2 ;;
   esac

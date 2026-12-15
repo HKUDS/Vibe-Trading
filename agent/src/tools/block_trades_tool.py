@@ -21,8 +21,9 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from backtest.loaders.eastmoney_client import datacenter_rejection, get_json, resolve_secid
-from src.data_gateway.reads import public_data_read
 from src.agent.tools import BaseTool
+from src.data_gateway.reads import public_data_read
+from src.tools.report_cells import optional_float as _to_float
 from src.tools.trade_journal_parsers import _qualify_a_share
 
 logger = logging.getLogger(__name__)
@@ -109,23 +110,6 @@ def _date_filter(code: str, start: date, end: date) -> str:
         f"(TRADE_DATE>='{start.isoformat()}')"
         f"(TRADE_DATE<='{end.isoformat()}')"
     )
-
-
-def _to_float(value: Any) -> float | None:
-    """Best-effort float coercion that maps blanks/None to ``None``.
-
-    Args:
-        value: Raw report cell value.
-
-    Returns:
-        The float value, or ``None`` when the cell is empty or non-numeric.
-    """
-    if value is None or value == "":
-        return None
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
 
 
 def _normalize_record(raw: dict[str, Any]) -> dict[str, Any]:

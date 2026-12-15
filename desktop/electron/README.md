@@ -19,7 +19,7 @@ remaining signed Windows validation.
 - Generates a 256-bit authentication secret for each desktop process.
 - Adds the secret to same-origin renderer requests without exposing its value
   to page JavaScript.
-- Waits for the authenticated `/health` endpoint before loading the UI.
+- Waits for the authenticated `/live` endpoint before loading the UI.
 - Captures backend output in Electron's per-user log directory.
 - Reports startup failures and exposes retry and log-folder actions.
 - Requests authenticated graceful shutdown before asking the watchdog to

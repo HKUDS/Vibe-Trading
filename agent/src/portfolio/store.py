@@ -252,26 +252,6 @@ class PortfolioStore:
             }
         return None
 
-    def save_fx(self, base: str, quote: str, rate: str, fetched_at: str) -> None:
-        """Cache one FX rate so a later outage still has a usable number.
-
-        Args:
-            base: Base currency code, e.g. ``USD``.
-            quote: Quote currency code, e.g. ``CNY``.
-            rate: The rate, stored as text to avoid binary float drift.
-            fetched_at: ISO-8601 timestamp of the successful fetch.
-        """
-        with self._connect() as db:
-            db.execute(
-                """
-                INSERT INTO portfolio_fx_cache (base, quote, rate, fetched_at)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(base, quote) DO UPDATE SET
-                    rate = excluded.rate, fetched_at = excluded.fetched_at
-                """,
-                (base, quote, rate, fetched_at),
-            )
-
     def load_fx(self, base: str, quote: str) -> tuple[str, str] | None:
         """Read the last cached rate for one currency pair.
 

@@ -92,10 +92,6 @@ export function historyReply(end: Pick<ThreadDisplayItem, "summary" | "error">):
   return { content: end.summary || undefined, error: end.error || undefined };
 }
 
-export function emptyThreadView(): ThreadView {
-  return { loaded: false, cursor: 0, entries: [], liveAssistant: null, queued: [] };
-}
-
 function asNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }

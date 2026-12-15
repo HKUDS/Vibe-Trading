@@ -105,3 +105,11 @@ def test_explicit_tracking_does_not_seed_a_second_global_sweep(accounts, monkeyp
         assert store.get("system:paper-settle") is None
     finally:
         reset_env_config()
+
+
+def test_daily_checks_calendar_coverage(accounts, monkeypatch, caplog):
+    from src.paper import calendar
+
+    monkeypatch.setitem(calendar._CONFIG, "coverage_warning_days", 100_000)
+    daily.run_daily(now=START, selected=[])
+    assert "Paper calendar" in caplog.text

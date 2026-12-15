@@ -1,4 +1,4 @@
-import { buildTranscript, emptyThreadView, historyReply, type ThreadView } from "@/lib/threadItems";
+import { buildTranscript, historyReply, type ThreadView } from "@/lib/threadItems";
 import type { ThreadDisplayItem } from "@/lib/api";
 
 function item(partial: Partial<ThreadDisplayItem>): ThreadDisplayItem {
@@ -89,3 +89,7 @@ describe("saved paper receipts", () => {
     expect(rows.find((row) => row.type === "run_complete")?.paperAccountId).toBe(expected);
   });
 });
+
+function emptyThreadView(): ThreadView {
+  return { loaded: false, cursor: 0, entries: [], liveAssistant: null, queued: [] };
+}

@@ -270,7 +270,7 @@ export class BackendManager {
         }));
       }
       try {
-        const response = await fetch(new URL("health", this.baseUrl), {
+        const response = await fetch(new URL("live", this.baseUrl), {
           headers: { Authorization: `Bearer ${this.options.apiAuthKey}` },
           signal: AbortSignal.timeout(2_000),
         });

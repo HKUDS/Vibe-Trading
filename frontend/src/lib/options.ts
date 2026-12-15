@@ -650,21 +650,6 @@ export function bidAskSpreadPct(bid: number | null, ask: number | null): number 
   return ((ask - bid) / mid) * 100;
 }
 
-/** Index of the row whose strike is nearest to the reference spot (-1 when empty). */
-export function nearestStrikeIndex(rows: OptionsContractRow[], spot: number): number {
-  if (rows.length === 0 || !Number.isFinite(spot)) return -1;
-  let best = 0;
-  let bestDist = Math.abs(rows[0].strike - spot);
-  for (let i = 1; i < rows.length; i++) {
-    const dist = Math.abs(rows[i].strike - spot);
-    if (dist < bestDist) {
-      best = i;
-      bestDist = dist;
-    }
-  }
-  return best;
-}
-
 /** Localized label for the UTC calendar date encoded by a chain expiration. */
 export function expirationLabel(epochSeconds: number): string {
   return new Date(epochSeconds * 1000).toLocaleDateString(undefined, {

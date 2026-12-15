@@ -418,17 +418,6 @@ class VietnamEquityEngine(BaseEngine):
         # composite run splits them; see :func:`hose_can_execute`.
         return hose_can_execute(self, self, symbol, direction, bar)
 
-    def _is_settled(self, symbol: str) -> bool:
-        """Return whether *symbol*'s open position has cleared settlement.
-
-        Args:
-            symbol: Symbol whose position is being closed.
-
-        Returns:
-            True when the position may be sold on this bar.
-        """
-        return hose_settlement_ok(self, self, symbol)
-
     def _base_price(self, symbol: str, bar: pd.Series) -> Optional[float]:
         """Resolve this run's reference price (giá tham chiếu) for *symbol*.
 

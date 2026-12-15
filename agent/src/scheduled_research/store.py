@@ -5,17 +5,23 @@ Only the API lifespan owns research dispatch. Standalone workers own tracking on
 
 from __future__ import annotations
 
-import sqlite3
-from contextlib import closing, contextmanager
 import json
 import logging
 import os
+import sqlite3
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional
 
 from src.config.paths import get_runtime_root
-from src.scheduled_research.models import DeliveryStatus, ScheduledResearchJob, validate_schedule, validate_timezone_shape
+from src.scheduled_research.models import (
+    DeliveryStatus,
+    ScheduledResearchJob,
+    validate_schedule,
+    validate_timezone_shape,
+)
+from src.scheduling.job_files import extract_jobs, fsync_dir
 
 logger = logging.getLogger(__name__)
 
@@ -195,7 +201,7 @@ class ScheduledResearchJobStore:
             raw = self.path.read_text(encoding="utf-8")
         except FileNotFoundError:
             return {}
-        rows = self._extract_jobs(json.loads(raw))
+        rows = extract_jobs(json.loads(raw))
         jobs = (ScheduledResearchJob.from_dict(item) for item in rows)
         return {job.id: job for job in jobs}
 
@@ -231,7 +237,7 @@ class ScheduledResearchJobStore:
             os.close(fd)
 
         os.replace(tmp, target)
-        self._fsync_dir(target.parent)
+        fsync_dir(target.parent)
 
     def upsert(self, job: ScheduledResearchJob, *, validate: bool = True) -> None:
         """Insert or replace a job by id.
@@ -350,32 +356,8 @@ class ScheduledResearchJobStore:
         return quarantined
 
     @staticmethod
-    def _fsync_dir(directory: Path) -> None:
-        try:
-            dir_fd = os.open(directory, os.O_RDONLY)
-        except OSError:
-            return
-        try:
-            os.fsync(dir_fd)
-        except OSError:
-            logger.debug("parent-dir fsync unsupported on %s", directory, exc_info=True)
-        finally:
-            os.close(dir_fd)
-
-    @staticmethod
     def _envelope(jobs: Dict[str, ScheduledResearchJob]) -> dict:
         return {
             "schema_version": _SCHEMA_VERSION,
             "jobs": [j.to_dict() for j in jobs.values()],
         }
-
-    @staticmethod
-    def _extract_jobs(envelope: object) -> List[dict]:
-        if not isinstance(envelope, dict):
-            raise ValueError("store root is not a JSON object")
-        jobs = envelope.get("jobs")
-        if not isinstance(jobs, list):
-            raise ValueError("store 'jobs' is missing or not a list")
-        if not all(isinstance(item, dict) for item in jobs):
-            raise ValueError("store 'jobs' contains a non-object entry")
-        return jobs

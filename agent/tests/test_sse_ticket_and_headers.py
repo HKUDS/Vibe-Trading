@@ -136,7 +136,7 @@ def test_event_stream_still_accepts_bearer_header_for_non_browser_callers(
 
 
 def test_security_headers_present_on_response() -> None:
-    response = _local_client().get("/health")
+    response = _local_client().get("/live")
 
     assert response.headers.get("X-Content-Type-Options") == "nosniff"
     assert response.headers.get("X-Frame-Options") == "DENY"
@@ -161,7 +161,7 @@ def test_csp_report_only_opt_out(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("VIBE_TRADING_CSP_REPORT_ONLY", "1")
     reset_env_config()
     try:
-        response = _local_client().get("/health")
+        response = _local_client().get("/live")
         assert "default-src 'self'" in response.headers.get(
             "Content-Security-Policy-Report-Only", ""
         )
@@ -179,7 +179,7 @@ def test_docs_csp_allows_bundle_host_but_app_pages_do_not() -> None:
     assert "https://cdn.jsdelivr.net" in docs_csp
     assert "frame-ancestors 'none'" in docs_csp
 
-    app_csp = client.get("/health").headers.get("Content-Security-Policy", "")
+    app_csp = client.get("/live").headers.get("Content-Security-Policy", "")
     assert "cdn.jsdelivr.net" not in app_csp
     assert "'unsafe-inline'" not in app_csp.split("style-src")[0]
 

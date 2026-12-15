@@ -98,7 +98,7 @@ async function waitForReadyFile(filePath, timeoutMs, child, capturedOutput) {
 
 async function listenerAcceptsConnections(origin) {
   try {
-    await fetch(new URL("health", `${origin}/`), { signal: AbortSignal.timeout(1_000) });
+    await fetch(new URL("live", `${origin}/`), { signal: AbortSignal.timeout(1_000) });
     return true;
   } catch {
     return false;
