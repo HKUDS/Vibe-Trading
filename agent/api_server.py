@@ -34,11 +34,9 @@ for _s in ("stdout", "stderr"):
 # ---------------------------------------------------------------------------
 
 from src.api.security import (  # noqa: F401, E402
-    _API_KEY,
-    _CORS_ORIGINS,
+    _get_cors_origins,
     _DEFAULT_CORS_ORIGINS,
     _DEFAULT_LOOPBACK_HOSTS,
-    _EXTRA_LOOPBACK_HOSTS,
     _SAFE_BROWSER_METHODS,
     _apply_security_headers,
     _auth_credential_from_header_or_query,
@@ -69,6 +67,9 @@ from src.api.security import (  # noqa: F401, E402
     require_local_or_auth,
     require_settings_write_auth,
 )
+
+_API_KEY = _configured_api_key()
+
 
 from src.api.models import (  # noqa: F401, E402
     Artifact,
@@ -191,7 +192,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=_CORS_ORIGINS,
+    allow_origins=_get_cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

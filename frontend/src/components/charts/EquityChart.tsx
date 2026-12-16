@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import i18n from "@/i18n";
 import type { EquityPoint } from "@/lib/api";
-import { getChartTheme } from "@/lib/chart-theme";
+import { crosshairTooltip, getChartTheme } from "@/lib/chart-theme";
 import { abbreviateNum } from "@/lib/formatters";
 import { escapeHtml } from "@/lib/escapeHtml";
 import { useChartLifecycle } from "@/hooks/useChartLifecycle";
@@ -31,11 +31,7 @@ export function EquityChart({ data, height = 300, drawdownZones }: Props) {
     return {
       backgroundColor: "transparent",
       tooltip: {
-        trigger: "axis",
-        axisPointer: { type: "cross" },
-        backgroundColor: t.tooltipBg,
-        borderColor: t.tooltipBorder,
-        textStyle: { color: t.tooltipText, fontSize: 11 },
+        ...crosshairTooltip(t),
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         formatter: (params: any) => {
           if (!Array.isArray(params) || !params.length) return "";

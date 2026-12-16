@@ -110,6 +110,24 @@ def _trace_fields_from_runtime(kwargs: dict[str, Any], *, roots: FileRoots) -> t
     return run_id, artifact_path, artifact_hash
 
 
+def _session_parameter() -> dict[str, str]:
+    return {
+        "type": "string",
+        "description": "Optional session id. Omit when the host runtime injected the current session.",
+    }
+
+
+def _goal_write_parameters() -> dict[str, dict[str, str]]:
+    return {
+        "session_id": _session_parameter(),
+        "goal_id": {"type": "string", "description": "Optional goal id. Defaults to the current goal."},
+        "expected_goal_id": {
+            "type": "string",
+            "description": "Optional stale-write guard. Defaults to goal_id.",
+        },
+    }
+
+
 class _GoalToolBase(FileBoundTool, BaseTool):
     """Shared helpers for local goal tools."""
 
@@ -163,10 +181,7 @@ class StartResearchGoalTool(_GoalToolBase):
     parameters = {
         "type": "object",
         "properties": {
-            "session_id": {
-                "type": "string",
-                "description": "Optional session id. Omit when the host runtime injected the current session.",
-            },
+            "session_id": _session_parameter(),
             "objective": {
                 "type": "string",
                 "description": "Research-only goal objective.",
@@ -240,15 +255,7 @@ class UpdateResearchGoalStatusTool(_GoalToolBase):
     parameters = {
         "type": "object",
         "properties": {
-            "session_id": {
-                "type": "string",
-                "description": "Optional session id. Omit when the host runtime injected the current session.",
-            },
-            "goal_id": {"type": "string", "description": "Optional goal id. Defaults to the current goal."},
-            "expected_goal_id": {
-                "type": "string",
-                "description": "Optional stale-write guard. Defaults to goal_id.",
-            },
+            **_goal_write_parameters(),
             "status": {
                 "type": "string",
                 "enum": [status.value for status in GoalStatus],
@@ -339,15 +346,7 @@ class UpdateResearchGoalTool(_GoalToolBase):
     parameters = {
         "type": "object",
         "properties": {
-            "session_id": {
-                "type": "string",
-                "description": "Optional session id. Omit when the host runtime injected the current session.",
-            },
-            "goal_id": {"type": "string", "description": "Optional goal id. Defaults to the current goal."},
-            "expected_goal_id": {
-                "type": "string",
-                "description": "Optional stale-write guard. Defaults to goal_id.",
-            },
+            **_goal_write_parameters(),
             "objective": {"type": "string", "description": "Replacement research objective."},
             "ui_summary": {"type": "string", "description": "Replacement compact display summary."},
         },
@@ -403,10 +402,7 @@ class GetResearchGoalTool(_GoalToolBase):
     parameters = {
         "type": "object",
         "properties": {
-            "session_id": {
-                "type": "string",
-                "description": "Optional session id. Omit when the host runtime injected the current session.",
-            },
+            "session_id": _session_parameter(),
         },
         "required": [],
     }
@@ -448,15 +444,7 @@ class AddGoalEvidenceTool(_GoalToolBase):
     parameters = {
         "type": "object",
         "properties": {
-            "session_id": {
-                "type": "string",
-                "description": "Optional session id. Omit when the host runtime injected the current session.",
-            },
-            "goal_id": {"type": "string", "description": "Optional goal id. Defaults to the current goal."},
-            "expected_goal_id": {
-                "type": "string",
-                "description": "Optional stale-write guard. Defaults to goal_id.",
-            },
+            **_goal_write_parameters(),
             "criterion_id": {"type": "string", "description": "Criterion id to satisfy."},
             "criterion_index": {
                 "type": "integer",

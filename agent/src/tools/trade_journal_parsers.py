@@ -372,7 +372,7 @@ def parse_tonghuashun(df: pd.DataFrame) -> list[TradeRecord]:
             amount = _dividend_amount(row, amount)
         fee = _to_float(row.get("手续费")) + _to_float(row.get("印花税")) + _to_float(row.get("过户费"))
         records.append(TradeRecord(
-            datetime=_ths_datetime(row.get("成交时间", "")),
+            datetime=_datetime_cell(row.get("成交时间", ""), ths=True),
             symbol=_qualify_a_share(raw_code),
             name=str(row.get("证券名称", "")).strip(),
             side=side,
@@ -383,34 +383,6 @@ def parse_tonghuashun(df: pd.DataFrame) -> list[TradeRecord]:
             market="china_a",
         ))
     return records
-
-
-def _ths_datetime(val: Any) -> str:
-    """Normalize 成交时间; Excel serial floats become ISO datetime."""
-    if val is None or (isinstance(val, float) and pd.isna(val)):
-        return ""
-    # iterrows yields numpy integer/float scalars; bare pd.to_datetime(int) is ns-epoch.
-    if pd.api.types.is_number(val) and not isinstance(val, (bool,)):
-        ts = pd.to_datetime(float(val), unit="D", origin="1899-12-30", errors="coerce")
-        if pd.notna(ts):
-            return ts.strftime("%Y-%m-%d %H:%M:%S")
-    # load_dataframe uses dtype=str; Excel serials arrive as "44927" / "44927.5".
-    text = str(val).strip()
-    if text and not any(ch in text for ch in "/-:"):
-        try:
-            serial = float(text)
-        except ValueError:
-            serial = None
-        else:
-            # Civil day serials; YYYYMMDD ints are >= 19_000_001.
-            if 1.0 <= serial < 100_000.0:
-                ts = pd.to_datetime(serial, unit="D", origin="1899-12-30", errors="coerce")
-                if pd.notna(ts):
-                    return ts.strftime("%Y-%m-%d %H:%M:%S")
-    ts = pd.to_datetime(val, errors="coerce")
-    if pd.notna(ts):
-        return ts.strftime("%Y-%m-%d %H:%M:%S")
-    return text
 
 
 def parse_eastmoney(df: pd.DataFrame) -> list[TradeRecord]:
@@ -630,14 +602,14 @@ def parse_generic(df: pd.DataFrame) -> list[TradeRecord]:
             continue
         if dt_col:
             raw_dt = row.get(dt_col, "")
-            dt = _generic_datetime_cell(raw_dt)
+            dt = _datetime_cell(raw_dt)
         elif date_col and time_col:
             dt = _generic_split_datetime(row.get(date_col), row.get(time_col))
         elif date_col:
             raw_dt = row.get(date_col, "")
-            dt = _generic_datetime_cell(raw_dt)
+            dt = _datetime_cell(raw_dt)
         elif time_col:
-            dt = _generic_datetime_cell(row.get(time_col))
+            dt = _datetime_cell(row.get(time_col))
         else:
             dt = ""
         symbol = str(row.get(sym_col, "")).strip() if sym_col else ""
@@ -666,7 +638,7 @@ def parse_generic(df: pd.DataFrame) -> list[TradeRecord]:
 
 def _generic_split_datetime(date_val: Any, time_val: Any) -> str:
     """Combine a generic date with a clock string or Excel day fraction."""
-    date = _generic_datetime_cell(date_val)
+    date = _datetime_cell(date_val)
     day = pd.to_datetime(date, errors="coerce")
     # Never let a clock alone replace a missing/invalid date with today.
     if pd.isna(day) or time_val is None or pd.isna(time_val):
@@ -681,16 +653,16 @@ def _generic_split_datetime(date_val: Any, time_val: Any) -> str:
     if fraction is not None and 0 <= fraction < 1:
         combined = day.normalize() + pd.to_timedelta(fraction, unit="D")
         return combined.strftime("%Y-%m-%d %H:%M:%S")
-    return _generic_datetime_cell(f"{day:%Y-%m-%d} {time}")
+    return _datetime_cell(f"{day:%Y-%m-%d} {time}")
 
 
-def _generic_datetime_cell(val: Any) -> str:
-    """Normalize a generic datetime/date cell; Excel serials become ISO datetime."""
+def _datetime_cell(val: Any, *, ths: bool = False) -> str:
+    """THS accepts unrestricted numeric Excel dates. Text serials stay bounded."""
     if val is None or (isinstance(val, float) and pd.isna(val)):
         return ""
     if pd.api.types.is_number(val) and not isinstance(val, (bool,)):
         serial = float(val)
-        if 1.0 <= serial < 100_000.0:
+        if ths or 1.0 <= serial < 100_000.0:
             ts = pd.to_datetime(serial, unit="D", origin="1899-12-30", errors="coerce")
             if pd.notna(ts):
                 return ts.strftime("%Y-%m-%d %H:%M:%S")

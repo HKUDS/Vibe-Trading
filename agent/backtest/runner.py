@@ -1628,7 +1628,7 @@ def _run_with_signal(
     else:
         annualisation_warnings: list[str] = []
         bars_per_year = _annualisation_bars(
-            interval, source, data_map, codes, warnings=annualisation_warnings
+            interval, data_map, codes, warnings=annualisation_warnings
         )
         if annualisation_warnings:
             config["_run_card_annualisation_warning"] = annualisation_warnings[0]
@@ -1725,7 +1725,6 @@ def _observed_spacing(data_map: dict, codes: List[str]) -> float | None:
 
 def _annualisation_bars(
     interval: str,
-    source: str,
     data_map: dict,
     codes: List[str],
     warnings: list[str] | None = None,
@@ -1758,7 +1757,6 @@ def _annualisation_bars(
 
     Args:
         interval: Bar size the caller declared.
-        source: Original loader label, retained for callers.
         data_map: Fetched ``code -> frame`` map.
         codes: The instrument codes.
         warnings: When given, a mismatch report is appended here as well as

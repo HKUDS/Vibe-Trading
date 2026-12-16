@@ -831,3 +831,21 @@ def test_cli_rejects_duplicate_playbook_id(cli_store):
     first = cli_store.get("existing").to_dict()
     assert _run_cli([*args, "--utc"]) != 0
     assert cli_store.get("existing").to_dict() == first
+
+
+def test_cli_protected_pdf_uses_shared_delivery_guard(cli_store, configured_destinations, monkeypatch):
+    from src.scheduled_research import service
+
+    args = [
+        "playbook", "create", SAMPLE, "--id", "private-mail",
+        "--delivery-target-ref", "research", "--delivery-format", "pdf", "--protect-pdf",
+    ]
+    monkeypatch.setattr(service, "email_pdf_password_configured", lambda: False)
+    assert _run_cli(args) == 1
+    assert cli_store.load() == {}
+
+    monkeypatch.setattr(service, "email_pdf_password_configured", lambda: True)
+    assert _run_cli(args) == 0
+    job = cli_store.get("private-mail")
+    assert job.protect_pdf and job.delivery_format == "pdf"
+    assert job.delivery_target_ref == "research"

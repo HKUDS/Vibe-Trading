@@ -18,9 +18,8 @@ from src.channels.bus.queue import MessageBus
 from src.channels import dingtalk_media, dingtalk_probe
 from src.channels.base import BaseChannel
 from src.channels.dingtalk_probe import build_http_transport as _build_http_transport
-from src.channels.utils import safe_filename
+from src.channels.utils import safe_filename, validate_url_target
 from pydantic import BaseModel
-from src.security.network import validate_resolved_url, validate_url_target
 
 DINGTALK_MAX_REMOTE_MEDIA_BYTES = 20 * 1024 * 1024
 DINGTALK_MAX_REMOTE_MEDIA_REDIRECTS = 3
@@ -402,7 +401,7 @@ class DingTalkChannel(BaseChannel):
                 current_url = media_ref
                 for _ in range(DINGTALK_MAX_REMOTE_MEDIA_REDIRECTS + 1):
                     async with stream("GET", current_url, follow_redirects=False) as resp:
-                        final_ok, final_err = validate_resolved_url(str(resp.url))
+                        final_ok, final_err = validate_url_target(str(resp.url))
                         if not final_ok:
                             self.logger.warning(
                                 "remote media redirect blocked ref=%s final=%s reason=%s",
@@ -445,7 +444,7 @@ class DingTalkChannel(BaseChannel):
             current_url = media_ref
             for _ in range(DINGTALK_MAX_REMOTE_MEDIA_REDIRECTS + 1):
                 resp = await self._http.get(current_url, follow_redirects=False)
-                final_ok, final_err = validate_resolved_url(str(getattr(resp, "url", current_url)))
+                final_ok, final_err = validate_url_target(str(getattr(resp, "url", current_url)))
                 if not final_ok:
                     self.logger.warning(
                         "remote media redirect blocked ref=%s final=%s reason=%s",

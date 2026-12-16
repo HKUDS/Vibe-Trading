@@ -2510,11 +2510,7 @@ export interface LiveRunnerLiveness {
   last_tick_age_seconds?: number | null;
 }
 
-export interface LiveBrokerAuthStatus {
-  broker: string;
-  oauth_token_present: boolean;
-  is_live_broker: boolean;
-  /** Optional during rolling upgrades from OAuth-only runtime responses. */
+interface BrokerConnectionStatus {
   profile_id?: string | null;
   transport?: string | null;
   connection_state?: string | null;
@@ -2529,20 +2525,14 @@ export interface LiveBrokerAuthStatus {
   error?: string | null;
 }
 
-export interface ConnectorVerifyResponse {
+export interface LiveBrokerAuthStatus extends BrokerConnectionStatus {
+  broker: string;
+  oauth_token_present: boolean;
+  is_live_broker: boolean;
+}
+
+export interface ConnectorVerifyResponse extends BrokerConnectionStatus {
   status?: string;
-  profile_id?: string | null;
-  transport?: string | null;
-  connection_state?: string | null;
-  configured?: boolean | null;
-  credential_source?: string | null;
-  sdk_installed?: boolean | null;
-  last_checked_at?: string | null;
-  environment_identity?: string | null;
-  readonly?: boolean | null;
-  capabilities?: string[] | null;
-  error_code?: string | null;
-  error?: string | null;
   [key: string]: unknown;
 }
 
@@ -2696,16 +2686,6 @@ export interface ThreadPage {
   has_more: boolean;
   /** Highest seq in the thread; the event stream continues live from it. */
   cursor: number;
-}
-
-export interface ToolTrailItem {
-  tool: string;
-  status: "running" | "ok" | "error";
-  arguments?: Record<string, string>;
-  elapsed_ms?: number;
-  preview?: string;
-  call_id?: string;
-  timestamp?: number;
 }
 
 export interface PaperPosition { symbol: string; qty: number; avg_cost: number | string }

@@ -23,15 +23,6 @@ _DEGENERATE_DISPERSION_ATOL = 1e-12
 
 # ─── Annualisation factor mapping ───
 
-# Compatibility for callers with only a provider name. Instrument-aware paths
-# use _market_bars_per_year directly. No independent source-specific bar table.
-_SOURCE_MARKETS = {
-    **dict.fromkeys(("tushare", "akshare", "futu", "baostock", "tencent", "eastmoney", "sina", "gildata"), "a_share"),
-    **dict.fromkeys(("yfinance", "yahoo", "finnhub", "alphavantage", "tiingo", "fmp", "longbridge", "local"), "us_equity"),
-    **dict.fromkeys(("okx", "ccxt", "binance", "nobitex", "wallex"), "crypto"),
-    "mt5": "forex", "india_broker": "india_equity", "pykrx": "kr_equity", "b3_cotahist": "br_equity",
-}
-
 # Weekly and monthly bars count calendar periods, whatever the market's
 # trading days: every week and every month holds one bar (#1479).
 _CALENDAR_BARS_PER_YEAR = {"1W": 52, "1M": 12}
@@ -68,37 +59,6 @@ def _market_bars_per_year(interval: str, market: str) -> int:
     days, minutes = _annual_sessions(market)
     width = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "1H": 60, "4H": 240}.get(token)
     return days if width is None else days * ((minutes + width - 1) // width)
-
-
-def calc_bars_per_year(interval: str = "1D", source: str = "tushare") -> int:
-    """Number of bars per year for annualisation.
-
-    Args:
-        interval: Bar size (1m / 5m / 15m / 30m / 1H / 4H / 1D / 1W / 1M),
-            case-insensitive like loaders accept (``1h`` → ``1H``, ``4h`` →
-            ``4H``, ``1d`` → ``1D``) except ``1M``, which is a month.
-        source: Data source (any VALID_SOURCES entry). Defaults to 252 days, 1 bar/day
-            when source is missing from the table.
-
-    Returns:
-        Bars per year.
-    """
-    market = _SOURCE_MARKETS.get(str(source or "").strip().lower())
-    if market is None:
-        return _CALENDAR_BARS_PER_YEAR.get(_normalize_interval(interval), 252)
-    return _market_bars_per_year(interval, market)
-
-
-def trading_days_per_year(source: str | None) -> int:
-    """Trading days a year for a data source, 252 when the source is unknown.
-
-    Args:
-        source: Data source name; aliases resolve like ``calc_bars_per_year``.
-
-    Returns:
-        Trading days per year.
-    """
-    return calc_bars_per_year("1D", source or "")
 
 
 def effective_bars_per_year(index: Any, default: int = 252) -> int:

@@ -63,3 +63,33 @@ export function getChartTheme() {
   _cacheKey = key;
   return _cache;
 }
+
+export function crosshairTooltip(t: ReturnType<typeof getChartTheme>) {
+  return {
+    trigger: "axis" as const,
+    axisPointer: { type: "cross" as const },
+    backgroundColor: t.tooltipBg,
+    borderColor: t.tooltipBorder,
+    textStyle: { color: t.tooltipText, fontSize: 11 },
+  };
+}
+
+export function chartLegendAndToolbox(t: ReturnType<typeof getChartTheme>, labels: string[]) {
+  return {
+    legend: {
+      data: labels,
+      textStyle: { color: t.textColor, fontSize: 11 },
+      right: 60,
+      top: 4,
+    },
+    toolbox: {
+      feature: {
+        saveAsImage: { title: "Save" },
+        restore: { title: "Reset" },
+      },
+      right: 8,
+      top: 0,
+      iconStyle: { borderColor: t.textColor },
+    },
+  };
+}

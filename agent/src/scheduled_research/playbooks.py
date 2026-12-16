@@ -205,17 +205,7 @@ class ResearchPlaybook:
         job_config: Dict[str, Any] = dict(config or {})
         job_config.setdefault("playbook", self.slug)
 
-        from src.channels.targets import resolve_delivery_target
-
-        target = resolve_delivery_target(delivery_target_ref) if delivery_target_ref else None
-        if delivery_format not in (None, "html", "pdf"):
-            raise ValueError("delivery_format must be 'html', 'pdf', or null")
-        if delivery_format is not None and (target is None or target.channel != "email"):
-            raise ValueError("delivery_format is supported only for email delivery")
-        if protect_pdf and (delivery_format != "pdf" or target is None or target.channel != "email"):
-            raise ValueError("protect_pdf requires PDF email delivery")
-
-        return ScheduledResearchJob(
+        job = ScheduledResearchJob(
             id=job_id or f"playbook-{self.slug}-{uuid.uuid4().hex[:8]}",
             prompt=self.render(variables),
             schedule=resolved_schedule,
@@ -227,13 +217,17 @@ class ResearchPlaybook:
             title=self.name,
             source_type="playbook",
             playbook_slug=self.slug,
-            delivery_channel=target.channel if target else None,
-            delivery_target=target.target if target else None,
-            delivery_target_ref=target.ref if target else None,
-            delivery_target_label=target.label if target else None,
-            delivery_format=delivery_format,
-            protect_pdf=protect_pdf,
         )
+        if delivery_target_ref or delivery_format is not None or protect_pdf:
+            from src.scheduled_research.service import _configure_job
+
+            _configure_job(job, None, {
+                "mode": "configured" if delivery_target_ref else "in_app",
+                "target_ref": delivery_target_ref,
+                "format": delivery_format,
+                "protect_pdf": protect_pdf,
+            })
+        return job
 
     def to_dict(self, include_body: bool = False) -> Dict[str, Any]:
         """Return a JSON-serializable catalogue record.

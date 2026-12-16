@@ -126,16 +126,17 @@ def test_invalid_saved_settings_use_existing_errors(
 
 
 @pytest.mark.parametrize(
-    "run_config, annualisation",
+    "run_config, bars",
     [
-        ({"source": "okx", "interval": "1H", "codes": ["BTC-USDT"]}, "interval"),
-        ({"source": "tushare", "interval": "1D", "codes": ["000001.SZ"]}, "interval"),
-        ({"source": "auto", "interval": "1D", "codes": ["000001.SZ", "BTC-USDT"]}, "calendar"),
+        ({"source": "okx", "interval": "1H", "codes": ["BTC-USDT"]}, 365 * 24),
+        ({"source": "local", "interval": "1H", "codes": ["BTC-USDT"]}, 365 * 24),
+        ({"source": "auto", "interval": "1H", "codes": ["000001.SZ"]}, 252 * 4),
+        ({"source": "yfinance", "interval": "1H", "codes": ["000001.SZ"]}, 252 * 4),
+        ({"source": "tushare", "interval": "1D", "codes": ["000001.SZ"]}, 252),
+        ({"source": "auto", "interval": "1D", "codes": ["000001.SZ", "BTC-USDT"]}, None),
     ],
 )
-def test_main_annualises_like_the_saved_run(tmp_path: Path, capsys, run_config, annualisation) -> None:
-    from backtest.metrics import calc_bars_per_year
-
+def test_main_annualises_like_the_saved_run(tmp_path: Path, capsys, run_config, bars) -> None:
     settings = {
         "monte_carlo": {"n_simulations": 5, "seed": 1},
         "bootstrap": {"n_bootstrap": 5, "seed": 2},
@@ -147,11 +148,6 @@ def test_main_annualises_like_the_saved_run(tmp_path: Path, capsys, run_config, 
         equity = pd.read_csv(tmp_path / "artifacts/equity.csv", index_col=0)
         equity.index = pd.date_range("2026-01-01", periods=len(equity), freq="h")
         equity.to_csv(tmp_path / "artifacts/equity.csv")
-    if annualisation == "calendar":
-        bars = None
-    else:
-        bars = calc_bars_per_year(run_config["interval"], run_config["source"])
-
     actual = validation.main(tmp_path)
     capsys.readouterr()
 

@@ -43,15 +43,6 @@ def get_runtime_subdir(name: str) -> Path:
     return p
 
 
-def validate_resolved_url(url: str, *, allow_loopback: bool = False) -> tuple[bool, str]:
-    """Validate a URL then resolve and check its IP addresses.
-
-    Thin wrapper around :func:`validate_url_target` for callers that want
-    the same behavior under a legacy name.
-    """
-    return validate_url_target(url, allow_loopback=allow_loopback)
-
-
 def is_path_within(path: str | Path, root: str | Path) -> bool:
     """Check whether *path* resides within *root* directory."""
     try:

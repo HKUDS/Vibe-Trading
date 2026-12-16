@@ -135,6 +135,18 @@ def _origin_target(session_id: str | None) -> tuple[str, str, str | None, str]:
     return channel, target, None, "当前会话"
 
 
+def _validate_job_id(job_id: str | None) -> None:
+    """Reject reserved or unaddressable user-supplied job IDs."""
+    if job_id is not None:
+        if is_system_job_id(job_id):
+            raise ValueError(
+                f"job id {job_id!r} is reserved for protected system jobs; "
+                "the 'system:' prefix cannot be authored"
+            )
+        if not is_safe_job_id(job_id):
+            raise ValueError(JOB_ID_RULE_MESSAGE)
+
+
 def build_job_from_draft(
     draft: Mapping[str, Any],
     *,
@@ -144,14 +156,7 @@ def build_job_from_draft(
     """Validate the public draft and build a persisted-model job."""
     now = int(time.time() * 1000) if now_ms is None else now_ms
     draft_id = str(draft.get("id") or "") or None
-    if draft_id is not None:
-        if is_system_job_id(draft_id):
-            raise ValueError(
-                f"job id {draft_id!r} is reserved for protected system jobs; "
-                "the 'system:' prefix cannot be authored"
-            )
-        if not is_safe_job_id(draft_id):
-            raise ValueError(JOB_ID_RULE_MESSAGE)
+    _validate_job_id(draft_id)
     title = str(draft.get("title") or "").strip()
     if not title:
         raise ValueError("title is required")

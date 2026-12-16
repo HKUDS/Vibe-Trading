@@ -17,7 +17,7 @@ from backtest import runner
 from backtest.benchmark import _fetch_benchmark
 from backtest.engines._market_hooks import _interval_span_hours
 from backtest.loaders.base import resample_bars, source_interval
-from backtest.metrics import calc_bars_per_year
+from backtest.metrics import _market_bars_per_year
 from src.api.attribution_core import _attribution_bars_per_year
 from src.market_data import fetch_market_data
 
@@ -177,14 +177,14 @@ class TestFetchPaths:
 
 
 class TestAnnualisation:
-    @pytest.mark.parametrize("source", ["tushare", "yahoo", "okx", "mt5"])
-    def test_a_week_and_a_month_are_calendar_counts(self, source):
-        assert calc_bars_per_year("1W", source) == 52
-        assert calc_bars_per_year("1w", source) == 52
-        assert calc_bars_per_year("1M", source) == 12
+    @pytest.mark.parametrize("market", ["a_share", "us_equity", "crypto", "forex"])
+    def test_a_week_and_a_month_are_calendar_counts(self, market):
+        assert _market_bars_per_year("1W", market) == 52
+        assert _market_bars_per_year("1w", market) == 52
+        assert _market_bars_per_year("1M", market) == 12
 
     def test_a_minute_is_still_a_minute(self):
-        assert calc_bars_per_year("1m", "yahoo") == 252 * 390
+        assert _market_bars_per_year("1m", "us_equity") == 252 * 390
 
     def test_the_funding_span_of_a_period_bar(self):
         assert _interval_span_hours("1W") == 168.0
