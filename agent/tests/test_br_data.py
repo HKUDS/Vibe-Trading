@@ -491,7 +491,7 @@ def _run_due_internal_job(tmp_path, monkeypatch, fake_run_sync):
     assert set(report.seeded) == {BR_JOB_ID}
     jobs = store.load()
     jobs[BR_JOB_ID].next_run_at = 1200  # make it due for the tick below
-    store.save(jobs)
+    assert store.update_current(jobs[BR_JOB_ID])
 
     # Fake the callable behind the PRODUCTION registry key (auto-restored);
     # resolution still goes through the real allowlist dict.

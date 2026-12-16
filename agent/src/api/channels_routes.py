@@ -11,6 +11,7 @@ from fastapi import Depends, FastAPI
 from pydantic import BaseModel
 
 from src.api import state
+from src.api._compat import _api_host
 
 
 # ---------------------------------------------------------------------------
@@ -39,9 +40,7 @@ async def _start_channel_runtime():
 
 async def _stop_channel_runtime() -> None:
     """Stop the IM channel runtime if it was initialized."""
-    import sys as _sys
-
-    host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+    host = _api_host()
     if host._channel_runtime is None:
         return
     await host._channel_runtime.stop()
@@ -64,9 +63,7 @@ def register_channels_routes(
     ``sys.modules`` when not passed explicitly.
     """
     # Resolve host dependencies via sys.modules fallback
-    import sys as _sys
-
-    host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+    host = _api_host()
 
     if host is None:
         raise RuntimeError(

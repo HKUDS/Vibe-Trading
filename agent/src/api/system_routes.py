@@ -30,6 +30,8 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 
+from src.api._compat import _api_host
+
 logger = logging.getLogger(__name__)
 
 
@@ -178,9 +180,7 @@ def register_system_routes(
     when not passed explicitly.
     """
     # Resolve host dependencies via sys.modules fallback
-    import sys as _sys
-
-    host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+    host = _api_host()
 
     if host is None:
         raise RuntimeError(
@@ -196,7 +196,7 @@ def register_system_routes(
 
     def _get_terminate_process():
         """Late-access _terminate_current_process for test monkeypatch compat."""
-        h = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+        h = _api_host()
         if h is not None:
             fn = getattr(h, "_terminate_current_process", None)
             if fn is not None:

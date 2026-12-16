@@ -23,150 +23,22 @@ _DEGENERATE_DISPERSION_ATOL = 1e-12
 
 # ─── Annualisation factor mapping ───
 
-# Futu uses the equity approximation of 252 trading days and 240 minutes per session.
-_TRADING_DAYS = {
-    # existing
-    "tushare": 252, "yfinance": 252, "okx": 365, "akshare": 252, "ccxt": 365,
-    "futu": 252, "mt5": 260,
-    # crypto
-    "binance": 365,
-    # Iranian crypto exchanges (24/7 markets, same annualisation as okx/ccxt)
-    "nobitex": 365, "wallex": 365,
-    # A-share equity
-    "baostock": 252, "tencent": 252, "eastmoney": 252, "sina": 252,
-    "gildata": 252,
-    # US / international equity
-    "yahoo": 252, "finnhub": 252, "alphavantage": 252, "tiingo": 252,
-    "fmp": 252, "longbridge": 252,
-    # resampling sources (local files / paid data — interval depends on source
-    # data granularity; model as US equity session as a conservative default)
-    "local": 252,
-    # Indian equity
-    "india_broker": 252,
-    # Korean equity (KRX)
-    "pykrx": 252,
-    # Brazilian equity (B3)
-    "b3_cotahist": 252,
-}
-# mt5 is a forex/CFD feed: 24x5 sessions → 260 trading days, 24h intraday bars.
-# US equity (yfinance-style): 6.5h sessions → 390 1m bars/day.
-# A-share equity (tushare-style): 4.0h sessions → 240 1m bars/day.
-# Crypto (okx/ccxt-style): 24h sessions → 1440 1m bars/day.
-# Indian equity: 6.25h sessions → 375 1m bars/day.
-# Korean equity (pykrx): 6.5h sessions → 390 1m bars/day. The loader itself
-# serves daily bars only, so the intraday rows exist to keep the table complete
-# (and correct if KRX intraday ever arrives under this key), not because pykrx
-# can return them.
-_BARS_PER_DAY = {
-    #  --- US/international equity (6.5h session) ---
-    "1m":  {"yfinance": 390, "yahoo": 390, "finnhub": 390, "alphavantage": 390,
-            "tiingo": 390, "fmp": 390, "longbridge": 390,
-            "local": 390,
-            # A-share equity (4.0h session)
-            "tushare": 240, "gildata": 240, "akshare": 240, "baostock": 240, "tencent": 240,
-            "eastmoney": 240, "sina": 240, "futu": 240,
-            # crypto (24h)
-            "okx": 1440, "ccxt": 1440, "binance": 1440,
-            "nobitex": 1440, "wallex": 1440,
-            # forex/CFD (24h intraday)
-            "mt5": 1440,
-            # Indian equity (6.25h session)
-            "india_broker": 375,
-            # Korean equity (6.5h session, 09:00-15:30 KST)
-            "pykrx": 390,
-            # Brazilian equity (B3, 7h session 10:00-17:00 BRT; daily-only loader)
-            "b3_cotahist": 420,
-            },
-    "5m":  {"yfinance": 78,  "yahoo": 78,  "finnhub": 78,  "alphavantage": 78,
-            "tiingo": 78,  "fmp": 78,  "longbridge": 78,
-            "local": 78,
-            "tushare": 48, "gildata": 48,  "akshare": 48,  "baostock": 48,  "tencent": 48,
-            "eastmoney": 48,  "sina": 48,  "futu": 48,
-            "okx": 288,  "ccxt": 288,  "binance": 288,
-            "nobitex": 288,  "wallex": 288,
-            "mt5": 288,
-            "india_broker": 75,
-            "pykrx": 78,
-            # Brazilian equity (B3, 7h session 10:00-17:00 BRT; daily-only loader)
-            "b3_cotahist": 84,
-            },
-    "15m": {"yfinance": 26,  "yahoo": 26,  "finnhub": 26,  "alphavantage": 26,
-            "tiingo": 26,  "fmp": 26,  "longbridge": 26,
-            "local": 26,
-            "tushare": 16, "gildata": 16,  "akshare": 16,  "baostock": 16,  "tencent": 16,
-            "eastmoney": 16,  "sina": 16,  "futu": 16,
-            "okx": 96,   "ccxt": 96,   "binance": 96,
-            "nobitex": 96,   "wallex": 96,
-            "mt5": 96,
-            "india_broker": 25,
-            "pykrx": 26,
-            # Brazilian equity (B3, 7h session 10:00-17:00 BRT; daily-only loader)
-            "b3_cotahist": 28,
-            },
-    "30m": {"yfinance": 13,  "yahoo": 13,  "finnhub": 13,  "alphavantage": 13,
-            "tiingo": 13,  "fmp": 13,  "longbridge": 13,
-            "local": 13,
-            "tushare": 8, "gildata": 8,   "akshare": 8,   "baostock": 8,   "tencent": 8,
-            "eastmoney": 8,   "sina": 8,   "futu": 8,
-            "okx": 48,   "ccxt": 48,   "binance": 48,
-            "nobitex": 48,   "wallex": 48,
-            "mt5": 48,
-            "india_broker": 13,
-            "pykrx": 13,
-            # Brazilian equity (B3, 7h session 10:00-17:00 BRT; daily-only loader)
-            "b3_cotahist": 14,
-            },
-    "1H":  {"yfinance": 7,   "yahoo": 7,   "finnhub": 7,   "alphavantage": 7,
-            "tiingo": 7,   "fmp": 7,   "longbridge": 7,
-            "local": 7,
-            "tushare": 4, "gildata": 4,   "akshare": 4,   "baostock": 4,   "tencent": 4,
-            "eastmoney": 4,   "sina": 4,   "futu": 4,
-            "okx": 24,   "ccxt": 24,   "binance": 24,
-            "nobitex": 24,   "wallex": 24,
-            "mt5": 24,
-            "india_broker": 7,
-            "pykrx": 7,
-            # Brazilian equity (B3, 7h session 10:00-17:00 BRT; daily-only loader)
-            "b3_cotahist": 7,
-            },
-    "4H":  {"yfinance": 2,   "yahoo": 2,   "finnhub": 2,   "alphavantage": 2,
-            "tiingo": 2,   "fmp": 2,   "longbridge": 2,
-            "local": 2,
-            "tushare": 1,   "gildata": 1,  "akshare": 1,   "baostock": 1,   "tencent": 1,
-            "eastmoney": 1,   "sina": 1,   "futu": 1,
-            "okx": 6,    "ccxt": 6,    "binance": 6,
-            "nobitex": 6,    "wallex": 6,
-            "mt5": 6,
-            "india_broker": 2,
-            "pykrx": 2,
-            # Brazilian equity (B3, 7h session 10:00-17:00 BRT; daily-only loader)
-            "b3_cotahist": 2,
-            },
-    "1D":  {"yfinance": 1,   "yahoo": 1,   "finnhub": 1,   "alphavantage": 1,
-            "tiingo": 1,   "fmp": 1,   "longbridge": 1,
-            "local": 1,
-            "tushare": 1,   "gildata": 1,  "akshare": 1,   "baostock": 1,   "tencent": 1,
-            "eastmoney": 1,   "sina": 1,   "futu": 1,
-            "okx": 1,    "ccxt": 1,    "binance": 1,
-            "nobitex": 1,    "wallex": 1,
-            "mt5": 1,
-            "india_broker": 1,
-            "pykrx": 1,
-            # Brazilian equity (B3, 7h session 10:00-17:00 BRT; daily-only loader)
-            "b3_cotahist": 1,
-            },
+# Compatibility for callers with only a provider name. Instrument-aware paths
+# use _market_bars_per_year directly. No independent source-specific bar table.
+_SOURCE_MARKETS = {
+    **dict.fromkeys(("tushare", "akshare", "futu", "baostock", "tencent", "eastmoney", "sina", "gildata"), "a_share"),
+    **dict.fromkeys(("yfinance", "yahoo", "finnhub", "alphavantage", "tiingo", "fmp", "longbridge", "local"), "us_equity"),
+    **dict.fromkeys(("okx", "ccxt", "binance", "nobitex", "wallex"), "crypto"),
+    "mt5": "forex", "india_broker": "india_equity", "pykrx": "kr_equity", "b3_cotahist": "br_equity",
 }
 
 # Weekly and monthly bars count calendar periods, whatever the market's
 # trading days: every week and every month holds one bar (#1479).
 _CALENDAR_BARS_PER_YEAR = {"1W": 52, "1M": 12}
 
-# Runner/loaders also emit these aliases; map them onto the table keys above.
-_SOURCE_ALIASES = {"yahoo": "yfinance", "binance": "ccxt"}
-
 
 def _normalize_interval(interval: str) -> str:
-    """Map project interval tokens onto ``_BARS_PER_DAY`` keys.
+    """Normalize project interval tokens for annualisation.
 
     Minute bars stay lowercase (``1m``); hour/day use the uppercase keys the
     table already stores (``1H`` / ``4H`` / ``1D``). Loaders accept both cases
@@ -186,6 +58,18 @@ def _normalize_interval(interval: str) -> str:
     return token
 
 
+def _market_bars_per_year(interval: str, market: str) -> int:
+    """Count bars using market sessions, including a partial final intraday bar."""
+    from src.data_gateway.calendars import _annual_sessions
+
+    token = _normalize_interval(interval)
+    if token in _CALENDAR_BARS_PER_YEAR:
+        return _CALENDAR_BARS_PER_YEAR[token]
+    days, minutes = _annual_sessions(market)
+    width = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "1H": 60, "4H": 240}.get(token)
+    return days if width is None else days * ((minutes + width - 1) // width)
+
+
 def calc_bars_per_year(interval: str = "1D", source: str = "tushare") -> int:
     """Number of bars per year for annualisation.
 
@@ -199,14 +83,10 @@ def calc_bars_per_year(interval: str = "1D", source: str = "tushare") -> int:
     Returns:
         Bars per year.
     """
-    interval_key = _normalize_interval(interval)
-    if interval_key in _CALENDAR_BARS_PER_YEAR:
-        return _CALENDAR_BARS_PER_YEAR[interval_key]
-    source_key = str(source or "").strip().lower()
-    source_key = _SOURCE_ALIASES.get(source_key, source_key)
-    trading_days = _TRADING_DAYS.get(source_key, 252)
-    bars_per_day = _BARS_PER_DAY.get(interval_key, {}).get(source_key, 1)
-    return trading_days * bars_per_day
+    market = _SOURCE_MARKETS.get(str(source or "").strip().lower())
+    if market is None:
+        return _CALENDAR_BARS_PER_YEAR.get(_normalize_interval(interval), 252)
+    return _market_bars_per_year(interval, market)
 
 
 def trading_days_per_year(source: str | None) -> int:
@@ -218,8 +98,7 @@ def trading_days_per_year(source: str | None) -> int:
     Returns:
         Trading days per year.
     """
-    key = str(source or "").strip().lower()
-    return _TRADING_DAYS.get(_SOURCE_ALIASES.get(key, key), 252)
+    return calc_bars_per_year("1D", source or "")
 
 
 def effective_bars_per_year(index: Any, default: int = 252) -> int:

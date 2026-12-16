@@ -48,7 +48,7 @@ from backtest.metrics import (
     calc_metrics,
     entry_returns,
     period_returns,
-    trading_days_per_year,
+    _market_bars_per_year,
 )
 from backtest.models import EquitySnapshot, FillRecord, Position, TradeRecord
 from backtest.rebalance_mask import (
@@ -1266,9 +1266,12 @@ class BaseEngine(ABC):
 
         # 6. Metrics
         realized_turnover = calc_fill_turnover_series(self.fill_records, equity_series)
-        # The runner states the trading days of the source it resolved; a
-        # direct caller falls back to the configured source (#2483).
-        trading_days = config.get("_run_card_trading_days") or trading_days_per_year(source)
+        from backtest.engines._market_hooks import _detect_market
+
+        trading_days = config.get("_run_card_trading_days")
+        if not trading_days:
+            markets = {_detect_market(code) for code in basket_codes}
+            trading_days = _market_bars_per_year("1D", next(iter(markets))) if len(markets) == 1 else 365
         m = calc_metrics(
             equity_series,
             self.trades,

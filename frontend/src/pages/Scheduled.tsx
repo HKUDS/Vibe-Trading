@@ -6,6 +6,7 @@ import { Link, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { CalendarClock, FolderKanban, Loader2, Pencil, Plus, Save, Trash2, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { StatusPill } from "@/components/StatusPill";
 import { api, request, ApiError, type ChannelAdapterStatus, type ProjectSummary, type ScheduledRun } from "@/lib/api";
 import {
   describeCadence,
@@ -77,22 +78,6 @@ function formatInZone(epochMs: number, zone: string, locale: string): string {
   }
 }
 
-function StatusPill({ label, tone }: { label: string; tone: "success" | "danger" | "warning" | "neutral" }) {
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center rounded px-2 py-0.5 text-xs font-medium",
-        tone === "success" && "bg-success/10 text-success",
-        tone === "danger" && "bg-danger/10 text-danger",
-        tone === "warning" && "bg-warning/10 text-warning",
-        tone === "neutral" && "bg-muted text-muted-foreground",
-      )}
-    >
-      {label}
-    </span>
-  );
-}
-
 export function Scheduled() {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
@@ -112,8 +97,9 @@ export function Scheduled() {
   }, [job, created, found]);
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<ScheduledRun | null>(null);
+  const [editing, setEditing] = useState<ScheduledRun | null>(null);
+  const editingId = editing?.id;
   const [channelStatus, setChannelStatus] = useState<Record<string, ChannelAdapterStatus>>({});
   const [channelLoadError, setChannelLoadError] = useState(false);
 
@@ -243,7 +229,7 @@ export function Scheduled() {
   }
 
   function resetComposer() {
-    setEditingId(null);
+    setEditing(null);
     setPrompt("");
     setMode("time");
     setTime("09:00");
@@ -262,7 +248,7 @@ export function Scheduled() {
   function beginEdit(run: ScheduledRun) {
     const cadence = describeCadence(run.schedule);
     setPendingDelete(null);
-    setEditingId(run.id);
+    setEditing(run);
     setPrompt(run.prompt);
     setTimezone(displayZone(run));
     setDeliveryChannel(run.delivery_channel ?? "");
@@ -322,8 +308,8 @@ export function Scheduled() {
         // On edit, null removes the project; an unchanged id leaves the job's note in place.
         project_id: projectId || null,
       };
-      if (editingId) {
-        await api.updateScheduledRun(editingId, payload);
+      if (editing) {
+        await api.updateScheduledRun(editing.id, payload, editing.revision);
       } else {
         await api.createScheduledRun(payload);
       }
@@ -336,10 +322,10 @@ export function Scheduled() {
     }
   }
 
-  async function handleConfirmedDelete(id: string) {
+  async function handleConfirmedDelete({ id, revision }: ScheduledRun) {
     setPendingDelete(null);
     try {
-      await api.deleteScheduledRun(id);
+      await api.deleteScheduledRun(id, revision);
       if (editingId === id) resetComposer();
       await refresh();
     } catch (error) {
@@ -946,7 +932,7 @@ export function Scheduled() {
                     )}
                   </div>
                   {run.source_type!=="system"&&<div className="flex flex-wrap items-center gap-1.5">
-                    {!["expired","cancelled","running"].includes(run.status)&&<ResearchControls id={run.id} paused={run.paused} failed={run.status==="failed"} refresh={refresh} />}
+                    {!["expired","cancelled","running"].includes(run.status)&&<ResearchControls id={run.id} revision={run.revision} paused={run.paused} failed={run.status==="failed"} refresh={refresh} />}
                     <button
                       type="button"
                       onClick={() => beginEdit(run)}
@@ -962,7 +948,7 @@ export function Scheduled() {
                       <Pencil className="h-3.5 w-3.5" aria-hidden />
                       {t("scheduled.edit")}
                     </button>
-                    {pendingDelete === run.id ? (
+                    {pendingDelete?.id === run.id && pendingDelete.revision === run.revision ? (
                       <>
                         {/* Cancel first so an accidental double-click disarms instead of destroying. */}
                         <button
@@ -974,7 +960,7 @@ export function Scheduled() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => void handleConfirmedDelete(run.id)}
+                          onClick={() => void handleConfirmedDelete(pendingDelete)}
                           aria-label={t("scheduled.confirmDeleteAria", { prompt: run.prompt })}
                           className="inline-flex items-center gap-1.5 rounded-md border border-danger bg-danger/10 px-2.5 py-1.5 text-xs text-danger transition"
                         >
@@ -985,7 +971,7 @@ export function Scheduled() {
                     ) : (
                       <button
                         type="button"
-                        onClick={() => setPendingDelete(run.id)}
+                        onClick={() => setPendingDelete(run)}
                         aria-label={t("scheduled.deleteAria", { prompt: run.prompt })}
                         className="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs text-muted-foreground transition hover:bg-muted"
                       >

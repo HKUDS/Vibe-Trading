@@ -49,6 +49,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from src.api._compat import _api_host
 from src.quantlib.options import bs_greeks
 from src.quantlib.volatility import diagnose_iv_surface, implied_volatility_surface
 from src.tools.options_chain_tool import OptionsChainTool
@@ -267,9 +268,7 @@ def register_options_routes(
     ``sys.modules``. Prefer the explicit form in new call sites.
     """
     if require_auth is None:
-        import sys as _sys
-
-        host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+        host = _api_host()
         if host is None:  # pragma: no cover — only triggers on weird import setups
             raise RuntimeError(
                 "register_options_routes: api_server module not in sys.modules; "

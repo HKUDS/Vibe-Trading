@@ -17,10 +17,9 @@ from typing import Any, Callable, Mapping
 
 import pandas as pd
 
-from backtest.loaders.base import is_intraday_interval
-from backtest.metrics import calc_bars_per_year
-from backtest.runner import _detect_source
-from backtest.risk_xray import MIN_HISTORY_DAYS, PERIODS_PER_YEAR, compute_risk_xray
+from backtest.metrics import _market_bars_per_year
+from backtest.engines._market_hooks import _detect_market
+from backtest.risk_xray import MIN_HISTORY_DAYS, compute_risk_xray
 from src.agent.tools import BaseTool
 from src.market_data import fetch_market_data
 
@@ -158,7 +157,7 @@ class PortfolioRiskXrayTool(BaseTool):
         closes, observed = self._price_panel(raw, symbols)
         unresolved = raw.get("_unresolved") if isinstance(raw, Mapping) else None
         periods_per_year = self._periods_per_year(
-            interval, source, raw, list(closes.columns)
+            interval, list(closes.columns)
         )
         report = compute_risk_xray(
             closes, weights, periods_per_year=periods_per_year, observed=observed
@@ -211,42 +210,9 @@ class PortfolioRiskXrayTool(BaseTool):
         return weights, excluded
 
     @staticmethod
-    def _periods_per_year(
-        interval: str, source: str, raw: Any, symbols: list[str]
-    ) -> int | None:
-        """Return the annualization factor for the served bars.
-
-        Weekly and monthly bars count calendar periods and daily bars keep the
-        252-day convention. Intraday bars count a session's bars, which differ
-        by market (78 five-minute bars on a US session, 48 on an A-share one),
-        so they use the per-source table the backtest runner annualizes with,
-        keyed by the source that actually served each symbol.
-
-        Args:
-            interval: Requested bar interval.
-            source: Requested source, ``"auto"`` for the fallback chain.
-            raw: Fetch envelope; its ``_provenance`` names each serving source.
-            symbols: Symbols that returned prices.
-
-        Returns:
-            Bars per year, or ``None`` when the symbols' sessions hold
-            different bar counts, which annualizes from the observed span like
-            a cross-market backtest.
-        """
-        token = interval.strip()
-        if token == "1M" or token.lower() == "1w":
-            return calc_bars_per_year(token)
-        if not is_intraday_interval(token):
-            return PERIODS_PER_YEAR
-        provenance = raw.get("_provenance") if isinstance(raw, Mapping) else None
-        provenance = provenance if isinstance(provenance, Mapping) else {}
-        counts = set()
-        for symbol in symbols:
-            entry = provenance.get(symbol)
-            served = entry.get("source") if isinstance(entry, Mapping) else None
-            if not served:
-                served = source if source != "auto" else _detect_source(symbol)
-            counts.add(calc_bars_per_year(token, served))
+    def _periods_per_year(interval: str, symbols: list[str]) -> int | None:
+        """Use the same market calendar as backtests, or elapsed time for mixed sessions."""
+        counts = {_market_bars_per_year(interval, _detect_market(symbol)) for symbol in symbols}
         return counts.pop() if len(counts) == 1 else None
 
     @staticmethod

@@ -118,3 +118,11 @@ def queue_prompt(ctx: Any, prompt: str) -> bool:
         return True
     except Exception:  # noqa: BLE001 — never crash the slash dispatch
         return False
+
+
+def _dispatch_slash(group, handlers, ctx, command, *args) -> int:
+    handler = handlers.get(command)
+    if handler is None:
+        get_console().print(Text(f"Unknown {group} command: /{command}", style="bold red"))
+        return 1
+    return handler(ctx, *args)

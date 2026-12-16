@@ -409,3 +409,28 @@ class TestLegacyTimezoneValues:
         assert jobs["good"].timezone is None
         assert store_path.exists()  # not quarantined
         assert not list(tmp_path.glob("*.corrupt-*"))
+
+
+def test_concurrent_creation_has_one_winner(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from src.scheduled_research.store import DuplicateJobError
+
+    ready = Barrier(2)
+    path = tmp_path / "jobs.db"
+
+    def create(prompt):
+        job = _make_job("same-id")
+        job.prompt = prompt
+        ready.wait(timeout=10)
+        try:
+            ScheduledResearchJobStore(path).create(job)
+        except DuplicateJobError:
+            return None
+        return prompt
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(create, ["first", "second"]))
+    winners = [value for value in results if value is not None]
+    assert winners == [ScheduledResearchJobStore(path).get("same-id").prompt]

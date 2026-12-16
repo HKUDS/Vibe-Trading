@@ -187,16 +187,11 @@ def build_job_from_playbook(
 
 
 def _persist(job: Any) -> Optional[str]:
-    """Save a job, refusing to replace an existing task when attaching a project."""
-    from src.scheduled_research.store import ScheduledResearchJobStore
+    """Insert ``job`` into the shared store. Returns an error message or None."""
+    from src.scheduled_research.store import default_store
 
     try:
-        store = ScheduledResearchJobStore()
-        if job.project_id:
-            if not store.insert_new(job):
-                return "Task ID already exists. Choose a new ID or edit the existing task in Automations."
-        else:
-            store.upsert(job)
+        default_store().create(job)
     except Exception as exc:  # noqa: BLE001 — surfaced as one line, never a traceback
         return f"{type(exc).__name__}: {exc}"
     return None
@@ -205,9 +200,9 @@ def _persist(job: Any) -> Optional[str]:
 def _scheduler_enabled() -> bool:
     """Return whether the background executor is switched on for this install."""
     try:
-        from src.config.accessor import get_env_config
+        from src.scheduled_research.executor import scheduler_enabled_from_env
 
-        return bool(get_env_config().agent_tuning.vibe_trading_enable_scheduler)
+        return scheduler_enabled_from_env()
     except Exception:  # noqa: BLE001 — a config problem must not break the print
         return False
 

@@ -732,3 +732,20 @@ def test_cli_turn_with_an_unusable_session_model_fails_without_raising(server_se
     assert result["status"] == "failed"
     assert "groq has no credentials" in result["reason"]
     assert "/model clear" in result["content"]
+
+
+def test_model_display_failure_does_not_print_provider_exception(monkeypatch):
+    from io import StringIO
+    from rich.console import Console
+    from cli.commands import chat, providers
+
+    output = StringIO()
+    monkeypatch.setattr(chat, "_resolve_console", lambda: Console(file=output))
+
+    def fail():
+        raise RuntimeError("private diagnostic")
+
+    monkeypatch.setattr(providers, "_show_settings", fail)
+    assert chat.run() == 1
+    assert "provider configuration" in output.getvalue()
+    assert "private diagnostic" not in output.getvalue()

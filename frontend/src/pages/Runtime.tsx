@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { api, type LiveBrokerStatus, type LiveMandateLimits, type LiveStatus } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { StatusPill } from "@/components/StatusPill";
 
 const RUNTIME_POLL_INTERVAL_MS = 15_000;
 const RUNTIME_CLOCK_INTERVAL_MS = 1_000;
@@ -538,22 +539,6 @@ function KeyValue({ label, value }: { label: string; value: string }) {
       <div className="text-[11px] uppercase text-muted-foreground">{label}</div>
       <div className="font-mono text-sm">{value || "-"}</div>
     </div>
-  );
-}
-
-function StatusPill({ label, tone }: { label: string; tone: "success" | "danger" | "warning" | "neutral" }) {
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center rounded px-2 py-0.5 text-xs font-medium",
-        tone === "success" && "bg-success/10 text-success",
-        tone === "danger" && "bg-danger/10 text-danger",
-        tone === "warning" && "bg-warning/10 text-warning",
-        tone === "neutral" && "bg-muted text-muted-foreground",
-      )}
-    >
-      {label}
-    </span>
   );
 }
 

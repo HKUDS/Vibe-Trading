@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import contextmanager
 from datetime import UTC, datetime, time, timedelta
+import hashlib
 import json
 import logging
 import os
@@ -38,7 +39,9 @@ def _now():
 
 def enabled():
     """Return whether this host accepts automatic work, respecting explicit opt-out."""
-    return get_env_config().agent_tuning.vibe_trading_enable_scheduler
+    from src.scheduled_research.executor import scheduler_enabled_from_env
+
+    return scheduler_enabled_from_env()
 
 
 def _paper_allowed():
@@ -185,14 +188,21 @@ def snapshot(task_id=None, *, offset=0, limit=-1):
     return dict(hosts=hosts, tasks=tasks, total=total, allowed=enabled(), paper_allowed=_paper_allowed())
 
 
-def change_research(store, key, action, *, inspected=None):
+def _task_revision(task):
+    # Host heartbeats, due time and run history may change during review.
+    fields = ("id", "kind", "label", "enabled", "ai", "details")
+    data = json.dumps([task[k] for k in fields], sort_keys=True)
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def change_research(store, key, action, *, expected_revision=None):
     """Pause or resume a user-authored research task.
 
     Args:
         store: Research job store.
         key: User job ID.
         action: Pause, resume or retry.
-        inspected: Reviewed job snapshot for a conditional proposal write.
+        expected_revision: Stored job reviewed by the user.
 
     Returns:
         Updated job.
@@ -202,10 +212,11 @@ def change_research(store, key, action, *, inspected=None):
     """
     from src.notifications.briefings import active as active_briefing
     from src.scheduled_research.models import JobStatus
+    from src.scheduled_research.store import _job_revision
     from src.scheduling.system_jobs import is_safe_job_id
     from src.scheduling.triggers import next_due
 
-    job = store.get(key) if inspected is None else inspected
+    job = store.get(key)
     if (
         not job or job.id != key
         or not is_safe_job_id(key)
@@ -214,6 +225,8 @@ def change_research(store, key, action, *, inspected=None):
         or action not in ("pause", "resume", "retry")
     ):
         raise ValueError("invalid_action")
+    if expected_revision is not None and expected_revision != _job_revision(job):
+        raise ValueError("Task changed. Request a new proposal.")
     if (
         job.status in (JobStatus.RUNNING, JobStatus.EXPIRED, JobStatus.CANCELLED)
         or active_briefing(job)
@@ -231,12 +244,13 @@ def change_research(store, key, action, *, inspected=None):
     return job
 
 
-def control(key, action):
+def control(key, action, *, expected_revision=None):
     """Persist a user action without waiting for market data.
 
     Args:
         key: Automation key.
         action: Pause, resume, request one check, or change diagnosis consent.
+        expected_revision: Optional reviewed task version.
 
     Raises:
         ValueError: Unknown target, unsupported action or unavailable worker.
@@ -244,7 +258,7 @@ def control(key, action):
     if not key.startswith(("paper:", "thesis:")):
         from src.scheduled_research.service import default_store
 
-        change_research(default_store(), key, action)
+        change_research(default_store(), key, action, expected_revision=expected_revision)
         return
     items = snapshot(key)["tasks"]
     if not items:
@@ -262,6 +276,11 @@ def control(key, action):
     if action == "check" and not item["host"]:
         raise ValueError("offline")
     with _db() as db:
+        if expected_revision is not None:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM tasks WHERE id=? AND present", (key,)).fetchone()
+            if not row or _task_revision(dict(row, details=json.loads(row["details"]))) != expected_revision:
+                raise ValueError("Task changed. Request a new proposal.")
         condition = " AND (owner IS NULL OR expires<=?)" if action == "check" else ""
         db.execute(
             "UPDATE tasks SET " + changes[action] + " WHERE id=? AND present" + condition,

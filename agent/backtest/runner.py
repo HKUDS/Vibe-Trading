@@ -54,7 +54,6 @@ from backtest.engines._market_hooks import (  # noqa: F401  (re-exported)
     _detect_market,
     _detect_submarket,
     _is_china_futures,
-    hk_counter_currency,
     matched_market,
     strip_local_prefix,
 )
@@ -1140,7 +1139,7 @@ _MARKET_TO_SOURCE = {
 
 
 def _detect_source(code: str) -> str:
-    """Infer legacy source name from symbol (back-compat for metrics/engine).
+    """Infer a source label only when loader provenance was not recorded.
 
     Args:
         code: Ticker / symbol string.
@@ -1872,7 +1871,6 @@ def _run_with_signal(
     signal_engine = make_signal()
 
     # Annualization bars
-    effective_source = _detect_primary_source(codes, source)
     # Cross-market: use calendar-day annualization (bars_per_year=None)
     market_types = {_detect_market(c) for c in codes}
     if len(market_types) > 1:
@@ -1880,14 +1878,16 @@ def _run_with_signal(
     else:
         annualisation_warnings: list[str] = []
         bars_per_year = _annualisation_bars(
-            interval, effective_source, data_map, codes, warnings=annualisation_warnings
+            interval, source, data_map, codes, warnings=annualisation_warnings
         )
         if annualisation_warnings:
             config["_run_card_annualisation_warning"] = annualisation_warnings[0]
     config["_run_card_bars_per_year"] = bars_per_year
-    from backtest.metrics import trading_days_per_year
+    from backtest.metrics import _market_bars_per_year
 
-    config["_run_card_trading_days"] = trading_days_per_year(effective_source)
+    config["_run_card_trading_days"] = (
+        _market_bars_per_year("1D", next(iter(market_types))) if len(market_types) == 1 else 365
+    )
 
     # Every source has already been fetched, sanitized, and enriched above.
     # Reuse that exact snapshot so provider costs and run-card provenance stay
@@ -1907,7 +1907,7 @@ def _run_with_signal(
     if config.get("engine", "daily") == "options":
         from backtest.engines.options_portfolio import run_options_backtest
         return run_options_backtest(config, loader, signal_engine, run_dir, bars_per_year=bars_per_year)
-    market_engine = _create_market_engine(effective_source, config, codes)
+    market_engine = _create_market_engine(source, config, codes)
     return market_engine.run_backtest(config, loader, signal_engine, run_dir, bars_per_year=bars_per_year)
 
 
@@ -1998,8 +1998,8 @@ def _annualisation_bars(
     hour for hourly bars regardless of session length or 24x7 trading.
 
     On a mismatch the count still comes from
-    :func:`~backtest.metrics.calc_bars_per_year` -- looked up with the interval
-    the spacing actually matches -- so the per-source trading-day table keeps
+    :func:`~backtest.metrics._market_bars_per_year` -- looked up with the interval
+    the spacing actually matches -- so the market session calendar keeps
     producing the number and a run card never picks up a window-dependent one.
     A weekly or monthly file declared ``1D`` matches ``1W`` / ``1M`` (52 / 12).
     Bars spaced wider than daily that match no supported interval (a quarterly
@@ -2008,7 +2008,7 @@ def _annualisation_bars(
 
     Args:
         interval: Bar size the caller declared.
-        source: Primary source name, for the per-source trading-day table.
+        source: Original loader label, retained for callers.
         data_map: Fetched ``code -> frame`` map.
         codes: The instrument codes.
         warnings: When given, a mismatch report is appended here as well as
@@ -2019,14 +2019,16 @@ def _annualisation_bars(
         spacing matches when the two disagree; or the calendar count of a
         spacing wider than every supported interval.
     """
-    from backtest.metrics import _normalize_interval, calc_bars_per_year
+    from backtest.metrics import _normalize_interval, _market_bars_per_year
+
+    market = _detect_market(codes[0])
 
     def _report(message: str) -> None:
         logger.warning("%s", message)
         if warnings is not None:
             warnings.append(message)
 
-    declared = calc_bars_per_year(interval, source)
+    declared = _market_bars_per_year(interval, market)
     declared_spacing = _INTERVAL_SECONDS.get(_normalize_interval(interval))
     observed = _observed_spacing(data_map, codes)
     if declared_spacing is None or observed is None:
@@ -2061,7 +2063,7 @@ def _annualisation_bars(
         )
         return declared
 
-    resolved = calc_bars_per_year(matched, source)
+    resolved = _market_bars_per_year(matched, market)
     _report(
         f"interval={interval} declares bars spaced {declared_spacing:.0f}s but the served "
         f"data is spaced {observed:.0f}s; annualising as {matched} ({resolved} bars/year) "
@@ -2084,171 +2086,15 @@ def _create_market_engine(source: str, config: dict, codes: List[str]):
 
 
 def _select_market_engine(source: str, config: dict, codes: List[str]):
-    """Create the appropriate market engine based on data source and market type.
+    """Select rules by instrument. The source argument is retained for callers."""
+    from backtest.engines.composite import CompositeEngine, _build_rule_engines, _rule_key
 
-    Routing priority:
-      1. Detect market type from symbol patterns (futures, forex, etc.)
-      2. Fall back to source-based routing (okx->crypto, tushare->china_a, etc.)
-
-    Args:
-        source: Data source (okx/ccxt/tushare/akshare/yfinance).
-        config: Backtest configuration.
-        codes: Instrument codes.
-
-    Returns:
-        BaseEngine subclass instance.
-    """
-    # Detect dominant market type from codes
-    markets = {_detect_market(c) for c in codes} if codes else set()
-
-    if "jp_equity" in markets:
-        raise ValueError("Japanese backtest execution rules are not implemented; market data is available")
-    if "europe_equity" in markets:
-        raise ValueError(
-            "European backtest execution rules are not implemented; market data is available"
-        )
-
-    # The Hong Kong pool books in HKD. HKEX numbers its RMB and USD counters
-    # in their own code ranges, and no source in the hk_equity chain but Yahoo
-    # declares a currency, so the code decides before any engine prices them.
-    foreign_counters = sorted(
-        f"{c} ({hk_counter_currency(c)})"
-        for c in codes
-        if _detect_market(c) == "hk_equity" and hk_counter_currency(c) not in (None, "HKD")
-    )
-    if foreign_counters:
-        raise ValueError(
-            "Hong Kong backtests book in HKD, but these codes are HKEX counters traded "
-            f"in another currency: {', '.join(foreign_counters)}. Use the HKD-traded "
-            "counter of the same security instead."
-        )
-
-    # Cross-market -> CompositeEngine
-    if len(markets) > 1:
-        from backtest.engines.composite import CompositeEngine
+    if not codes:
+        raise ValueError("Market execution requires at least one instrument")
+    keys = {_rule_key(code) for code in codes}
+    if len(keys) > 1:
         return CompositeEngine(config, codes)
-
-    # Futures routing (Wave 2)
-    if "futures" in markets:
-        # Distinguish China vs global futures by exchange suffix
-        if any(_is_china_futures(c) for c in codes):
-            from backtest.engines.china_futures import ChinaFuturesEngine
-            return ChinaFuturesEngine(config)
-        from backtest.engines.global_futures import GlobalFuturesEngine
-        return GlobalFuturesEngine(config)
-
-    # Forex routing (Wave 2)
-    if "forex" in markets:
-        from backtest.engines.forex import ForexEngine
-        return ForexEngine(config)
-
-    # India equity routing — must precede source-based routing because India's
-    # effective source is ``yahoo``, which has no Wave-1 branch and would
-    # otherwise fall through to the crypto default.
-    if "india_equity" in markets:
-        from backtest.engines.india_equity import IndiaEquityEngine
-        return IndiaEquityEngine(config)
-
-    # Korea equity routing — same reason as India: its effective source
-    # (``pykrx``) has no Wave-1 branch and would fall through to the default.
-    if "kr_equity" in markets:
-        from backtest.engines.korea_equity import KoreaEquityEngine
-        return KoreaEquityEngine(config)
-
-    # Vietnam equity routing — same reason as India and Korea: its effective
-    # source (``yahoo``) has no Wave-1 branch and would fall through to the
-    # default.
-    if "vietnam_equity" in markets:
-        from backtest.engines.vietnam_equity import VietnamEquityEngine
-        return VietnamEquityEngine(config)
-    # Taiwan equity routing — same reason as India, Korea and Vietnam: its
-    # effective source (``yahoo``) has no Wave-1 branch and would fall through
-    # to the default.
-    if "taiwan_equity" in markets:
-        from backtest.engines.taiwan_equity import TaiwanEquityEngine
-        return TaiwanEquityEngine(config)
-    # Brazil (B3) routing — same reason as India: ``yahoo`` has no Wave-1
-    # branch and would otherwise fall through to the crypto default.
-    if "br_equity" in markets:
-        from backtest.engines.brazil_equity import BrazilEquityEngine
-        return BrazilEquityEngine(config)
-    # Argentina (BYMA) routing — same reason as India. The engine itself
-    # fails closed without declared instrument metadata (share/CEDEAR, quote
-    # currency, lot, tick and dated CEDEAR ratios), reporting observed-session
-    # settlement as an approximation rather than an official calendar,
-    # rather than applying US/crypto lot, settlement or shorting defaults.
-    if "ar_equity" in markets:
-        from backtest.engines.argentina_equity import ArgentinaEquityEngine
-        return ArgentinaEquityEngine(config)
-
-    # Index symbols (^SPX, ^FTSE, ...) — priced like a US/global-listed
-    # instrument (GlobalEquityEngine, US rules) and never the China/crypto
-    # default the source-based fallback would pick.
-    if "index" in markets:
-        from backtest.engines.global_equity import GlobalEquityEngine
-        return GlobalEquityEngine(config, market=_detect_submarket(codes))
-
-    # Original routing (Wave 1)
-    if source in ("okx", "ccxt"):
-        from backtest.engines.crypto import CryptoEngine
-        return CryptoEngine(config)
-    elif source in ("tushare", "akshare"):
-        if markets & {"us_equity", "hk_equity", "ca_equity", "uk_equity"}:
-            from backtest.engines.global_equity import GlobalEquityEngine
-            market = _detect_submarket(codes)
-            return GlobalEquityEngine(config, market=market)
-        from backtest.engines.china_a import ChinaAEngine
-        return ChinaAEngine(config)
-    elif source == "yfinance":
-        # yfinance serves crypto pairs (BTC-USDT, BTC-USD) next to equities,
-        # so route on the instrument market here too. Handing crypto to
-        # GlobalEquityEngine applies zero-commission equity rules while the
-        # CryptoEngine fee keys (taker_rate/maker_rate/slippage) sit ignored
-        # in the config, and nothing warns.
-        if "crypto" in markets:
-            from backtest.engines.crypto import CryptoEngine
-            return CryptoEngine(config)
-        from backtest.engines.global_equity import GlobalEquityEngine
-        market = _detect_submarket(codes)
-        return GlobalEquityEngine(config, market=market)
-    else:
-        # Sources without a dedicated branch (local, tencent, ...):
-        # follow the instrument market rather than the loader name, so e.g. a
-        # local AAPL.US dataset gets US-equity execution rules instead of crypto.
-        if markets & {"us_equity", "hk_equity", "ca_equity", "uk_equity"}:
-            from backtest.engines.global_equity import GlobalEquityEngine
-            market = _detect_submarket(codes)
-            return GlobalEquityEngine(config, market=market)
-        # A-shares need the same treatment. Every branchless source that serves
-        # them -- local, tencent, eastmoney, baostock, sina -- used to
-        # land here and fall through to the crypto default, which applies none
-        # of the A-share rules (stamp tax, T+1, price limits, 100-share lots)
-        # and does charge an 8-hourly perpetual funding fee against the
-        # position. The run still succeeds, which is what makes it dangerous.
-        if "a_share" in markets:
-            from backtest.engines.china_a import ChinaAEngine
-            return ChinaAEngine(config)
-        from backtest.engines.crypto import CryptoEngine
-        return CryptoEngine(config)
-
-
-def _detect_primary_source(codes: List[str], source: str) -> str:
-    """Pick primary source for annualization (e.g. bars per year).
-
-    Args:
-        codes: All symbols.
-        source: Config ``source`` field.
-
-    Returns:
-        Dominant source name.
-    """
-    if source != "auto":
-        return source
-    groups = _group_codes_by_source(codes)
-    if len(groups) == 1:
-        return list(groups.keys())[0]
-    # Mixed: use the source with the most symbols
-    return max(groups, key=lambda s: len(groups[s]))
+    return _build_rule_engines(config, codes)[keys.pop()]
 
 
 def _fetch_auto(codes: List[str], config: dict, interval: str = "1D") -> dict:

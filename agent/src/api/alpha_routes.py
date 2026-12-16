@@ -48,6 +48,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
+from src.api._compat import _api_host
 from src.factors.cost_replay import CostScenario
 
 logger = logging.getLogger(__name__)
@@ -428,9 +429,7 @@ def register_alpha_routes(
     ``sys.modules``. Prefer the explicit form in new call sites.
     """
     if require_auth is None or require_event_stream_auth is None:
-        import sys as _sys
-
-        host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+        host = _api_host()
         if host is None:  # pragma: no cover — only triggers on weird import setups
             raise RuntimeError(
                 "register_alpha_routes: api_server module not in sys.modules; "

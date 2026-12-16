@@ -841,7 +841,7 @@ def test_equity_documents_and_news_replay_without_live_tools(
     from src.config.accessor import get_env_config
     from src.config.limits import TOOL_RESULT_LIMIT
     from src.desk.definitions import load_definition, load_role_card
-    from src.desk.lead import _role_tools
+    from src.desk.playbook import _role_binding
     from src.product.tool_policy import ToolPolicy
     from src.tools.sec_filings_tool import SecFilingsTool
     from src.tools.stock_news_tool import StockNewsTool
@@ -867,7 +867,7 @@ def test_equity_documents_and_news_replay_without_live_tools(
     role = load_role_card(desk_node.role_ref.role_id)
     mode = next(mode for mode in role.modes if mode.name == (seat_mode or desk_node.mode))
     matched_tools = {"get_sec_filings", "get_stock_news"}
-    role_tools = _role_tools(role, mode)
+    role_tools = set(_role_binding(role, mode).tools)
     assert {"get_financial_statements", "get_sec_filings"} <= role_tools
     assert role_tools & matched_tools <= frozen.handlers.keys()
     step_id = f"{desk_id}_{seat_mode}" if seat_mode else desk_id

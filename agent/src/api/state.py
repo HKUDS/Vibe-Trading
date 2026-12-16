@@ -34,14 +34,9 @@ def _get_session_service():
     """Lazy-init session service when ENABLE_SESSION_RUNTIME=true."""
     global _session_service
 
-    import sys as _sys
-    _host = _sys.modules.get("api_server")
-    if _host is not None and hasattr(_host, "_session_service"):
-        host_val = getattr(_host, "_session_service")
-        if host_val is not None:
-            return host_val
-    elif _session_service is not None:
-        return _session_service
+    host_val = _host_attr("_session_service", _session_service)
+    if host_val is not None:
+        return host_val
 
     if not get_env_config().api.enable_session_runtime:
         return None

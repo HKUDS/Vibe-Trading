@@ -33,7 +33,6 @@ from src.utils.media_decode import (
     save_base64_data_url,
 )
 from src.channelsui.mentions import normalize_mentions
-from src.channelsui.forking import handle_webui_fork_chat
 from src.channelsui.gateway_services import GatewayServices
 from src.channelsui.http_utils import (
     normalize_config_path as _normalize_config_path,
@@ -44,7 +43,6 @@ from src.channelsui.http_utils import (
 from src.channelsui.http_utils import (
     query_first as _query_first,
 )
-from src.channelsui.transcription_ws import webui_transcription_event
 from src.channelsui.websocket_logging import websockets_server_logger
 
 
@@ -663,7 +661,7 @@ class WebSocketChannel(BaseChannel):
             await self._hydrate_after_subscribe(new_id)
             return
         if t == "fork_chat":
-            await handle_webui_fork_chat(self, connection, envelope)
+            await self._send_event(connection, "error", detail="fork_chat is not available in this runtime")
             return
         if t == "attach":
             cid = envelope.get("chat_id")
@@ -692,8 +690,7 @@ class WebSocketChannel(BaseChannel):
             )
             return
         if t == "transcribe_audio":
-            event, payload = await webui_transcription_event(envelope)
-            await self._send_event(connection, event, **payload)
+            await self._send_event(connection, "error", detail="audio transcription is not configured")
             return
         if t == "message":
             cid = envelope.get("chat_id")
@@ -872,11 +869,10 @@ class WebSocketChannel(BaseChannel):
             )
             return
         text = msg.content
-        wire_text = self._media.rewrite_local_markdown_images(text)
         payload: dict[str, Any] = {
             "event": "message",
             "chat_id": msg.chat_id,
-            "text": wire_text,
+            "text": text,
         }
         if msg.media:
             payload["media"] = msg.media
@@ -998,10 +994,7 @@ class WebSocketChannel(BaseChannel):
             buffered = self._stream_text_buffers.pop(stream_key, [])
             if delta:
                 buffered.append(delta)
-            full_text = "".join(buffered)
-            rewritten = self._media.rewrite_local_markdown_images(full_text)
-            if delta or rewritten != full_text:
-                body["text"] = rewritten
+                body["text"] = "".join(buffered)
         else:
             body = {
                 "event": "delta",

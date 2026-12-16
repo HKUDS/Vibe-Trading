@@ -78,15 +78,6 @@ class TaskRecord:
     detached: bool = False
     updated_at: float = field(default_factory=time.time)
 
-    @property
-    def is_live(self) -> bool:
-        return self.status in LIVE_STATUSES
-
-    @property
-    def is_terminal(self) -> bool:
-        return self.status in TERMINAL_STATUSES
-
-
 def _preview(value: object) -> str:
     """Bound and redact one untrusted field before it reaches disk."""
     return redact_text(str(value or ""))[:MAX_PREVIEW_CHARS]

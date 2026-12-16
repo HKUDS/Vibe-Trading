@@ -1,4 +1,14 @@
 {
+  "annualisation": {
+    "default_days": 252,
+    "days": {"crypto": 365, "forex": 260},
+    "default_minutes": 390,
+    "minutes": {
+      "a_share": 240, "crypto": 1440, "forex": 1440, "india_equity": 375,
+      "br_equity": 420, "hk_equity": 330, "uk_equity": 510, "taiwan_equity": 270,
+      "vietnam_equity": 255, "futures": 240
+    }
+  },
   "markets": {
     "us_equity": "XNYS",
     "hk_equity": "XHKG",

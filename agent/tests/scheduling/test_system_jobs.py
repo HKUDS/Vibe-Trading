@@ -81,7 +81,7 @@ def _mutate_row(store: ScheduledResearchJobStore, job_id: str, **changes: object
     job = jobs[job_id]
     for key, value in changes.items():
         setattr(job, key, value)
-    store.save(jobs)
+    assert store.update_current(job, validate=False)
 
 
 # ---------------------------------------------------------------------------

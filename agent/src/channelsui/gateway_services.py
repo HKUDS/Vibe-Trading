@@ -135,10 +135,6 @@ class SimpleHttpRouter:
 class MediaService:
     """Media staging helpers for WebSocket payloads."""
 
-    def rewrite_local_markdown_images(self, text: str) -> str:
-        """Return text unchanged until an HTTP media server is configured."""
-        return text
-
     def sign_or_stage_media_path(self, path: Path) -> dict[str, str] | None:
         """Return metadata for a local media path when it exists."""
         try:

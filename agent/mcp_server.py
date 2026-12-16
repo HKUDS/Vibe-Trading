@@ -85,7 +85,6 @@ from pydantic import BeforeValidator
 from cli._version import __version__ as APP_VERSION
 from src.market_data import (
     DEFAULT_MAX_ROWS,
-    detect_source,
     get_loader,
 )
 from src.factors.research_contract import RESEARCH_MODES, RESEARCH_STAGES
@@ -2038,10 +2037,6 @@ def desk_runs(action: Literal["list", "status", "read", "cancel", "retry", "resu
 # ---------------------------------------------------------------------------
 
 
-def _detect_source(code: str) -> str:
-    return detect_source(code)
-
-
 def _get_loader(source: str):
     """Get loader class via registry with fallback support."""
     return get_loader(source)
@@ -3077,18 +3072,7 @@ def reap_stale_runs() -> str:
     Returns:
         JSON list of reaped run IDs (empty when nothing was stale).
     """
-    from src.run_store.models import RunStatus
-
-    store = _get_swarm_store()
-    reaped = []
-    for run in store.list_runs(limit=sys.maxsize):
-        if run.status != RunStatus.running:
-            continue
-        directory = store.run_dir(run.id)
-        if directory.is_symlink() or (run.kind == "desk" and not (directory / "lead.json").is_file()):
-            continue
-        if store.reconcile_run(run, write=True).status != RunStatus.running:
-            reaped.append(run.id)
+    reaped = _get_swarm_store().reap_stale_running_runs()
     return json.dumps({"reaped": reaped}, ensure_ascii=False, indent=2)
 
 

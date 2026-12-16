@@ -26,7 +26,7 @@ import pandas as pd
 
 from backtest.loaders._symbol_utils import _is_etf_listed
 from backtest.loaders.tushare import (
-    TUSHARE_TOKEN_PLACEHOLDERS,
+    _build_api,
     _call_with_backoff,
     _is_index,
 )
@@ -79,24 +79,6 @@ def _is_cn_equity(code: str) -> bool:
     return not (_is_etf_listed(code) or _is_index(code))
 
 
-def _build_api() -> Any:
-    """Build a Tushare pro API client from the configured token.
-
-    Raises:
-        RuntimeError: If ``TUSHARE_TOKEN`` is unset or a placeholder.
-    """
-    import tushare as ts
-
-    from src.config.accessor import get_env_config
-
-    token = get_env_config().data.tushare_token.strip()
-    if token in TUSHARE_TOKEN_PLACEHOLDERS:
-        raise RuntimeError(
-            "TUSHARE_TOKEN not configured; required for val:* valuation columns"
-        )
-    return ts.pro_api(token)
-
-
 def _resolve_tushare_api(api: Any | None) -> Any | None:
     """Return an injectable API unchanged; build from token or None.
 
@@ -108,7 +90,7 @@ def _resolve_tushare_api(api: Any | None) -> Any | None:
     if api is not None:
         return api
     try:
-        return _build_api()
+        return _build_api("val:* valuation columns")
     except Exception as exc:  # noqa: BLE001 - missing token falls back, never raises
         logger.info("tushare unavailable for val:* (%s); trying baostock fallback", exc)
         return None

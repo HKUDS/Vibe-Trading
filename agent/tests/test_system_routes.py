@@ -288,3 +288,19 @@ def test_update_rejects_malformed_upstream_payload(local_client, monkeypatch, pa
     result = local_client.get("/api/system/update")
     assert result.status_code == 503
     assert result.json() == {"detail": "Could not check for updates. Try again later."}
+
+
+def test_host_alias_is_resolved_at_call_time(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from src.api import _compat
+
+    observed = []
+    alias = SimpleNamespace(_validate_path_param=lambda *args: observed.append(args))
+    monkeypatch.setitem(sys.modules, "agent.api_server", alias)
+    assert _compat._api_host() is api_server
+    monkeypatch.delitem(sys.modules, "api_server")
+    _compat._host_validate_path_param("run_1", "run")
+    assert observed == [("run_1", "run")]
+    _compat.set_host_attr("setting", 3)
+    assert _compat.host_attr("setting", None) == alias.setting == 3

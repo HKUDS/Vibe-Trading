@@ -660,3 +660,37 @@ class TestBareThreeDigitZceFutures:
     def test_other_bare_shapes_stay_out_of_this_rule(self, code: str) -> None:
         """Non-ZCE futures, single-letter products, and equities stay out."""
         assert _detect_market(code) != "futures"
+
+
+def test_yfinance_a_shares_use_china_rules(monkeypatch):
+    import pandas as pd
+    from backtest.engines.china_a import ChinaAEngine
+    from backtest.loaders import yfinance_loader
+    from backtest.runner import BacktestConfigSchema, FileRoots, fetch_data_map, _create_market_engine
+    from src.config.accessor import get_env_config
+
+    bars = pd.DataFrame(
+        {"Open": [10., 11.], "High": [11., 12.], "Low": [9., 10.],
+         "Close": [10., 11.], "Volume": [10000, 11000]},
+        index=pd.date_range("2026-12-01", periods=2, name="Date"),
+    )
+    monkeypatch.setattr(yfinance_loader, "_download_history", lambda *args: bars.copy())
+    for code in ("000001.SZ", "600519.SS"):
+        config = BacktestConfigSchema(
+            codes=[code], source="yfinance", start_date="2026-12-01",
+            end_date="2026-12-02", initial_cash=100000,
+        ).model_dump()
+        loaded = fetch_data_map(config, roots=FileRoots.from_config(get_env_config().api))
+        assert len(loaded.data_map[code]) == 2
+        assert isinstance(_create_market_engine(loaded.source, config, loaded.codes), ChinaAEngine)
+
+
+def test_composite_requires_matching_rules():
+    import pytest
+    from backtest.engines.composite import CompositeEngine
+    from backtest.engines.taiwan_equity import TaiwanEquityEngine
+
+    engine = CompositeEngine({}, ["AAPL.US", "2330.TW"])
+    assert isinstance(engine._rule_for("2330.TW"), TaiwanEquityEngine)
+    with pytest.raises(ValueError, match="No execution rules"):
+        engine._rule_for("unexpected")

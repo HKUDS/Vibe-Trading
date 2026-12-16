@@ -1,3 +1,4 @@
+import { attributionAxes } from "./attributionAxes";
 import { useRef } from "react";
 import i18n from "@/i18n";
 import type { AttributionRollingPoint } from "@/lib/api";
@@ -40,28 +41,7 @@ export function RollingBetaAlphaChart({ data, height = 280 }: Props) {
             + `<br/>${alphaLabel}: <b>${(point.alpha_annualized * 100).toFixed(2)}%</b>`;
         },
       },
-      legend: {
-        data: [betaLabel, alphaLabel],
-        textStyle: { color: t.textColor, fontSize: 11 },
-        right: 60,
-        top: 4,
-      },
-      toolbox: {
-        feature: {
-          saveAsImage: { title: "Save" },
-          restore: { title: "Reset" },
-        },
-        right: 8,
-        top: 0,
-        iconStyle: { borderColor: t.textColor },
-      },
-      grid: { left: 8, right: 8, top: 36, bottom: 8, containLabel: true },
-      xAxis: {
-        type: "category",
-        data: dates,
-        axisLine: { lineStyle: { color: t.axisColor } },
-        axisLabel: { color: t.textColor, fontSize: 10 },
-      },
+      ...attributionAxes(t, dates, [betaLabel, alphaLabel]),
       yAxis: [
         {
           type: "value",

@@ -19,7 +19,7 @@ from src.scheduled_research.models import (
     validate_timezone_shape,
 )
 from src.scheduled_research.playbooks import get_playbook
-from src.scheduled_research.store import ScheduledResearchJobStore
+from src.scheduled_research.store import default_store as default_store
 from src.scheduling.system_jobs import JOB_ID_RULE_MESSAGE, is_safe_job_id, is_system_job_id
 
 
@@ -188,12 +188,13 @@ def build_job_from_draft(
         raise ValueError("delivery must be an object")
 
     source_type = str(source.get("kind") or "prompt")
-    playbook_slug = None
-    config: dict[str, Any] = {}
+    job_id = draft_id or f"sr-{uuid.uuid4().hex[:12]}"
+    expression = str(schedule_spec.get("expression") or "").strip()
     if source_type == "prompt":
         prompt = str(source.get("prompt") or "").strip()
         if not prompt:
             raise ValueError("source.prompt is required")
+        job = _prompt_job(job_id, title, prompt, expression, schedule_spec.get("timezone"), now)
     elif source_type == "playbook":
         playbook_slug = str(source.get("playbook_slug") or "").strip()
         if not playbook_slug:
@@ -202,31 +203,55 @@ def build_job_from_draft(
         variables = source.get("variables") or {}
         if not isinstance(variables, Mapping):
             raise ValueError("source.variables must be an object")
-        prompt = playbook.render(variables)
-        config["playbook"] = playbook_slug
+        # Missing timezone inherits the template. An explicit null requests UTC.
+        overrides = {"timezone": schedule_spec["timezone"]} if "timezone" in schedule_spec else {}
+        job = playbook.to_job(
+            job_id=job_id, schedule=expression, variables=variables, now_ms=now, **overrides,
+        )
+        job.title = title
     else:
         raise ValueError("source.kind must be 'prompt' or 'playbook'")
 
-    expression = str(schedule_spec.get("expression") or "").strip()
-    timezone = schedule_spec.get("timezone")
+    job.project_id = draft.get("project_id")
+    check_review_project(job.project_id)
+    return _configure_job(job, _parse_end_at(draft.get("end_at")), delivery_spec, session_id=session_id)
+
+
+def _prompt_job(job_id, title, prompt, expression, timezone, now, *, next_run_at=None, config=None):
+    """Validate cadence and choose the first trigger for both authoring surfaces."""
     validate_schedule(expression)
-    if is_interval_schedule(expression):
+    interval = is_interval_schedule(expression)
+    if interval:
         validate_timezone_shape(timezone)
     else:
         validate_timezone(timezone)
-    next_run_at = now
-    if timezone is not None and not is_interval_schedule(expression):
-        next_run_at = next_due(expression, now, timezone)
+    if next_run_at is None:
+        next_run_at = next_due(expression, now, timezone) if timezone is not None and not interval else now
+    return ScheduledResearchJob(
+        id=job_id, title=title, prompt=prompt, schedule=expression, timezone=timezone,
+        next_run_at=next_run_at, created_at=now, status=JobStatus.PENDING, config=config or {},
+    )
 
-    end_at = _parse_end_at(draft.get("end_at"))
+
+def _configure_job(job, end_at, delivery_spec, *, session_id=None, direct=None, password_check=None):
+    """Apply expiry and delivery rules. Only HTTP callers may supply a direct address."""
+    now = job.created_at
     if end_at is not None and end_at <= now:
         raise ValueError("end_at must be in the future")
-    if end_at is not None and next_run_at > end_at:
+    if end_at is not None and job.next_run_at > end_at:
         raise ValueError("the first scheduled run occurs after end_at")
 
     mode = str(delivery_spec.get("mode") or "in_app")
     delivery_channel = delivery_target = target_ref = target_label = None
-    if mode == "configured":
+    if direct is not None:
+        delivery_channel, delivery_target = direct
+        delivery_channel = (delivery_channel or "").strip() or None
+        delivery_target = (delivery_target or "").strip() or None
+        if not delivery_channel:
+            delivery_target = None
+        elif not delivery_target:
+            raise ValueError("delivery_target is required when delivery_channel is set")
+    elif mode == "configured":
         target_ref = str(delivery_spec.get("target_ref") or "").strip()
         if not target_ref:
             raise ValueError("delivery.target_ref is required for configured delivery")
@@ -250,39 +275,14 @@ def build_job_from_draft(
         raise ValueError("delivery.format is supported only for email delivery")
     if protect_pdf and delivery_format != "pdf":
         raise ValueError("delivery.protect_pdf requires PDF email delivery")
-    if protect_pdf and not email_pdf_password_configured():
+    if protect_pdf and not (password_check or email_pdf_password_configured)():
         raise ValueError("PDF protection requested but no PDF password is configured")
 
-    project_id = draft.get("project_id")
-    check_review_project(project_id)
-    return ScheduledResearchJob(
-        project_id=project_id,
-        id=draft_id or f"sr-{uuid.uuid4().hex[:12]}",
-        title=title,
-        prompt=prompt,
-        source_type=source_type,
-        playbook_slug=playbook_slug,
-        schedule=expression,
-        timezone=timezone,
-        next_run_at=next_run_at,
-        end_at=end_at,
-        status=JobStatus.PENDING,
-        created_at=now,
-        config=config,
-        delivery_channel=delivery_channel,
-        delivery_target=delivery_target,
-        delivery_target_ref=target_ref,
-        delivery_target_label=target_label,
-        delivery_format=delivery_format,
-        protect_pdf=protect_pdf,
-    )
-
-
-def default_store() -> ScheduledResearchJobStore:
-    """Return the API singleton when available so every surface shares state."""
-    try:
-        from src.api.scheduled_routes import _get_scheduled_research_store
-
-        return _get_scheduled_research_store()
-    except Exception:
-        return ScheduledResearchJobStore()
+    job.end_at = end_at
+    job.delivery_channel = delivery_channel
+    job.delivery_target = delivery_target
+    job.delivery_target_ref = target_ref
+    job.delivery_target_label = target_label
+    job.delivery_format = delivery_format
+    job.protect_pdf = protect_pdf
+    return job

@@ -6,7 +6,7 @@ import json
 from typing import Any
 
 from src.agent.tools import BaseTool, FileBoundTool
-from src.tools.path_utils import FileRoots, allowed_write_roots, resolve_safe_path
+from src.tools.path_utils import FileRoots, _resolve_write_path
 from src.tools.redaction import redact_internal_paths
 
 
@@ -90,13 +90,7 @@ class WriteFileTool(FileBoundTool, BaseTool):
         run_dir = kwargs.get("run_dir")
 
         try:
-            resolved = resolve_safe_path(
-                file_path=file_path,
-                run_dir=run_dir,
-                allowed_roots=allowed_write_roots(roots=self.roots),
-                roots=self.roots,
-                purpose="write",
-            )
+            resolved = _resolve_write_path(file_path, run_dir, self.roots)
         except ValueError as exc:
             return json.dumps(
                 {

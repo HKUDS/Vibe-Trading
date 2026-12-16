@@ -159,17 +159,9 @@ class TestBarsPerYear:
     def test_no_intraday_source_falls_to_default(self) -> None:
         """Every entry in VALID_SOURCES must have a trading-days lookup."""
         from backtest.loaders.registry import VALID_SOURCES
-        from backtest.metrics import _TRADING_DAYS, _BARS_PER_DAY
+        from backtest.metrics import _SOURCE_MARKETS
 
-        # A source is "covered" if it has an entry in _TRADING_DAYS AND in at
-        # least one _BARS_PER_DAY interval layer.  Both tables must be kept in
-        # sync when new loaders are registered.
-        trading_covered = set(_TRADING_DAYS)
-        bars_covered = set()
-        for interval_layer in _BARS_PER_DAY.values():
-            bars_covered |= set(interval_layer)
-        covered = trading_covered & bars_covered
-
+        covered = set(_SOURCE_MARKETS)
         unregistered = (VALID_SOURCES - {"auto"}) - covered
         assert not unregistered, (
             f"sources missing annualisation entries: {sorted(unregistered)}"
@@ -179,7 +171,7 @@ class TestBarsPerYear:
             bp = calc_bars_per_year("1D", src)
             assert bp > 0, f"source {src!r} 1D returned {bp}"
             bp_1m = calc_bars_per_year("1m", src)
-            assert bp_1m > 0, f"source {src!r} 1m returned {bp_1m}"
+            assert bp_1m > bp, f"source {src!r} 1m returned {bp_1m}"
 
     def test_lowercase_hour_matches_uppercase(self) -> None:
         # Loaders accept 1h/4h after interval-map fixes; annualisation must too.

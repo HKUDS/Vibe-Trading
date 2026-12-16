@@ -177,7 +177,7 @@ class TestEnvConfigDefaults:
 
     def test_agent_tuning_defaults(self) -> None:
         c = EnvConfig()
-        assert c.agent_tuning.token_threshold == 40000
+        assert not hasattr(c.agent_tuning, "token_threshold")
         assert c.agent_tuning.vibe_trading_agent_max_iterations == 50
         assert c.agent_tuning.vt_heartbeat_interval_s == 3.0
         assert c.agent_tuning.vt_reasoning_delta_min_interval_s == 1.0
@@ -231,10 +231,10 @@ class TestEnvConfigTypeCoercion:
         c = EnvConfig()
         assert c.llm.timeout_seconds == 120
 
-    def test_invalid_token_threshold_falls_back_to_default(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_deprecated_token_threshold_is_ignored(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("TOKEN_THRESHOLD", "abc")
         c = EnvConfig()
-        assert c.agent_tuning.token_threshold == 40000
+        assert not hasattr(c.agent_tuning, "token_threshold")
 
     @pytest.mark.parametrize("value", ["not_a_number", "", "1.5", "NaN", "Infinity"])
     def test_invalid_optional_int_falls_back_to_default(self, monkeypatch: pytest.MonkeyPatch, value: str) -> None:

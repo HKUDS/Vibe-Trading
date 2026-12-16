@@ -25,7 +25,6 @@ import asyncio
 import inspect
 import math
 import logging
-import sys as _sys
 import time
 import threading
 from datetime import datetime, timezone
@@ -34,6 +33,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from fastapi import Depends, FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from src.api._compat import _api_host
 from src.trading.verification import (
     _CREDENTIAL_SOURCES, _ENVIRONMENT_IDENTITIES, _CONNECTION_STATES, _ERROR_CODES,
     _closed_vocabulary, _canonical_utc_timestamp, _verification_scope, diagnostic_summary,
@@ -297,16 +297,6 @@ class LiveRunnerUnavailable(RuntimeError):
 
 
 # ============================================================================
-# Host resolution — shared deps and monkeypatched symbols
-# ============================================================================
-
-
-def _host() -> Any:
-    """Return the host ``api_server`` module for shared deps and monkeypatched symbols."""
-    return _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
-
-
-# ============================================================================
 # Helper functions
 # ============================================================================
 
@@ -321,7 +311,7 @@ def _emit_live_event(session_id: Optional[str], event_type: str, data: Dict[str,
     if not session_id:
         return
     try:
-        svc = _host()._get_session_service()
+        svc = _api_host()._get_session_service()
         if svc and svc.get_session(session_id):
             svc.event_bus.emit(session_id, event_type, data)
     except Exception:  # pragma: no cover - relay is non-blocking by contract
@@ -382,7 +372,7 @@ def _live_account_choices(broker: str) -> List[Dict[str, Any]]:
     accounts_tool = runner_tool_name(broker, "accounts")
     if accounts_tool is None:
         raise ValueError(f"{broker} does not list accounts")
-    adapter = _host()._live_broker_adapter(broker)
+    adapter = _api_host()._live_broker_adapter(broker)
     choices = runner_account_choices(broker, adapter.call_tool(accounts_tool, {}))
     if choices is None:
         raise ValueError(f"{broker} does not list accounts")
@@ -399,7 +389,7 @@ def _fetch_broker_ceilings(broker: str, account_ref: str = "") -> Optional[Dict[
     # Its account summary cannot attest to the selected SDK account.
     if broker in SDK_ACCOUNT_BROKERS:
         return None
-    h = _host()
+    h = _api_host()
     try:
         adapter = h._live_broker_adapter(broker)
     except LiveRunnerUnavailable:
@@ -524,7 +514,7 @@ def _active_mandate_state(broker: str) -> Optional[ActiveMandateState]:
 
 def _runner_liveness_state(broker: str) -> RunnerLivenessState:
     """Build the runner-liveness snapshot for a broker (SPEC §7.5 contract)."""
-    task = _host()._runner_tasks.get(broker)
+    task = _api_host()._runner_tasks.get(broker)
     alive = task is not None and not task.done()
     tick: Optional[float] = None
     age: Optional[float] = None
@@ -643,7 +633,7 @@ def _build_live_runner(broker: str) -> Any:
     Raises:
         LiveRunnerUnavailable: When the broker channel is not configured.
     """
-    h = _host()
+    h = _api_host()
 
     # _runner_factory is monkeypatched on host by tests
     factory = getattr(h, "_runner_factory", None)
@@ -947,7 +937,7 @@ async def _cancel_runner_task(task: Any) -> None:
 
 async def _stop_live_runners() -> None:
     """Await all registered live drivers before API shutdown completes."""
-    tasks = _host()._runner_tasks
+    tasks = _api_host()._runner_tasks
     registered = list(tasks.items())
     results = await asyncio.gather(
         *(_cancel_runner_task(task) for _, task in registered), return_exceptions=True
@@ -975,7 +965,7 @@ def register_live_routes(
     require_auth: AuthDep | None = None,
 ) -> None:
     """Mount the live-trading routes onto ``app``."""
-    h = _host()
+    h = _api_host()
     if h is None:
         raise RuntimeError(
             "register_live_routes: api_server module not in sys.modules; "
@@ -986,7 +976,7 @@ def register_live_routes(
         require_auth = h.require_auth
 
     # All route handlers resolve monkeypatched symbols from host at call time
-    # via ``_host()`` so that ``monkeypatch.setattr(api_server, ...)`` works.
+    # via ``_api_host()`` so that ``monkeypatch.setattr(api_server, ...)`` works.
 
     @app.post("/mandate/commit", dependencies=[Depends(require_auth)])
     async def commit_mandate_endpoint(payload: CommitMandateRequest):
@@ -1012,7 +1002,7 @@ def register_live_routes(
                     detail=f"choose the {payload.broker} account this mandate may trade",
                 )
             try:
-                choices = await asyncio.to_thread(_host()._live_account_choices, payload.broker)
+                choices = await asyncio.to_thread(_api_host()._live_account_choices, payload.broker)
             except LiveRunnerUnavailable as exc:
                 raise HTTPException(status_code=503, detail=str(exc)) from exc
             except (RuntimeError, ValueError) as exc:
@@ -1027,7 +1017,7 @@ def register_live_routes(
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        broker_ceilings = await asyncio.to_thread(_host()._fetch_broker_ceilings, payload.broker, account_ref)
+        broker_ceilings = await asyncio.to_thread(_api_host()._fetch_broker_ceilings, payload.broker, account_ref)
         if scoped_mcp and broker_ceilings is None:
             raise HTTPException(
                 status_code=503,
@@ -1057,8 +1047,8 @@ def register_live_routes(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-        _host()._emit_live_event(payload.session_id, "mandate.committed", result)
-        _host()._emit_live_event(
+        _api_host()._emit_live_event(payload.session_id, "mandate.committed", result)
+        _api_host()._emit_live_event(
             payload.session_id,
             "live.action",
             {"kind": "mandate_committed", "broker": result["broker"], "mandate_id": result["mandate_id"]},
@@ -1075,7 +1065,7 @@ def register_live_routes(
             return {"status": "ok", "broker": key, "account_selection_required": False, "accounts": []}
         try:
             choices = await asyncio.get_running_loop().run_in_executor(
-                None, lambda: _host()._live_account_choices(key)
+                None, lambda: _api_host()._live_account_choices(key)
             )
         except LiveRunnerUnavailable as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -1097,8 +1087,8 @@ def register_live_routes(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         result = {"halted": True, "broker": payload.broker, "reason": payload.reason, "sentinel": str(path)}
-        _host()._emit_live_event(payload.session_id, "live.halted", result)
-        _host()._emit_live_event(
+        _api_host()._emit_live_event(payload.session_id, "live.halted", result)
+        _api_host()._emit_live_event(
             payload.session_id,
             "live.action",
             {"kind": "halt_tripped", "broker": payload.broker, "reason": payload.reason},
@@ -1116,8 +1106,8 @@ def register_live_routes(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         result = {"halted": False, "broker": payload.broker, "cleared": cleared}
-        _host()._emit_live_event(payload.session_id, "live.resumed", result)
-        _host()._emit_live_event(
+        _api_host()._emit_live_event(payload.session_id, "live.resumed", result)
+        _api_host()._emit_live_event(
             payload.session_id,
             "live.action",
             {"kind": "halt_cleared", "broker": payload.broker, "cleared": cleared},
@@ -1147,7 +1137,7 @@ def register_live_routes(
             brokers = all_brokers
 
         known = set(_known_live_brokers())
-        h = _host()
+        h = _api_host()
         statuses: List[LiveBrokerStatus] = []
         for key in brokers:
             # Determine transport type and select the live broker_sdk profile from
@@ -1336,7 +1326,7 @@ def register_live_routes(
         and read account data. Only status metadata is returned.  The result is cached for at most
         15 seconds to avoid hammering the SDK; ``force=true`` bypasses the cache.
         """
-        h = _host()
+        h = _api_host()
 
         # Validate the profile exists and is a live broker_sdk connector
         try:
@@ -1383,7 +1373,7 @@ def register_live_routes(
     ):
         """Save operator settings while stopped; spending history is retained."""
         store = runner_settings_store(broker)
-        task = _host()._runner_tasks.get(broker.strip().lower())
+        task = _api_host()._runner_tasks.get(broker.strip().lower())
         if task is not None and not task.done():
             raise HTTPException(status_code=409, detail="stop the runner before changing its settings")
         store.save_settings(payload)
@@ -1405,7 +1395,7 @@ def register_live_routes(
                 detail=f"live runner is not supported for {broker}",
             )
 
-        h = _host()
+        h = _api_host()
         tasks = h._runner_tasks
 
         existing = tasks.get(broker)
@@ -1457,7 +1447,7 @@ def register_live_routes(
                 detail=f"live runner is not supported for {broker}",
             )
 
-        h = _host()
+        h = _api_host()
         tasks = h._runner_tasks
         task = tasks.get(broker)
         if task is None or task.done():

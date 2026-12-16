@@ -380,3 +380,80 @@ def test_sqlite_retarget_between_confirmation_check_and_write_is_not_lost(tmp_pa
         with pytest.raises(proposals.ProposalError):
             proposals.commit_proposal(preview["proposal_id"])
         assert store.get(job.id).project_id == "prj_000000000002" and not store.get(job.id).paused
+
+
+def test_proposal_cannot_replace_job_created_before_confirmation(tmp_path, monkeypatch):
+    import pytest
+
+    from src.scheduled_research import proposals
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    monkeypatch.setattr(proposals, "scheduler_status", lambda: {"executable": True})
+    draft = {**_draft(), "id": "collision", "end_at": None}
+    proposal = proposals.propose_create(draft)
+    store = ScheduledResearchJobStore()
+    store.create(build_job_from_draft({**draft, "title": "Existing"}))
+    before = store.get("collision").to_dict()
+    with pytest.raises(proposals.ProposalError, match="already exists"):
+        proposals.commit_proposal(proposal["proposal_id"])
+    assert store.get("collision").to_dict() == before
+
+
+def test_confirmation_binds_reviewed_job(tmp_path, monkeypatch):
+    import pytest
+    from src.scheduled_research import proposals
+    from src.scheduled_research.playbooks import get_playbook
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    monkeypatch.setattr(proposals, "scheduler_status", lambda: {"executable": True})
+    store = proposals.default_store()
+    for action in ("pause", "resume", "cancel"):
+        def propose():
+            if action == "cancel":
+                return proposals.propose_cancel(action)["proposal_id"]
+            return proposals.propose_control(action, action)["proposal_id"]
+
+        store.create(get_playbook("premarket-brief").to_job(job_id=action))
+        old = store.get(action)
+        pending = propose()
+        store.delete(action)
+        replacement = get_playbook("portfolio-checkup").to_job(job_id=action)
+        replacement.paused = action == "resume"
+        store.create(replacement)
+        before = store.get(action).to_dict()
+        with pytest.raises(proposals.ProposalError, match="new proposal"):
+            proposals.commit_proposal(pending)
+        assert not store.delete(action, expected=old)
+        assert store.get(action).to_dict() == before
+        fresh = propose()
+        assert proposals.commit_proposal(fresh)["status"] == "committed"
+        assert proposals.commit_proposal(fresh)["status"] == "committed"
+        if action == "cancel":
+            assert store.get(action) is None
+        else:
+            assert store.get(action).paused == (action == "pause")
+
+
+def test_old_or_recreated_job_requires_new_confirmation(tmp_path, monkeypatch):
+    import pytest
+    from src.scheduled_research import proposals
+    from src.scheduled_research.playbooks import get_playbook
+
+    monkeypatch.setenv("VIBE_TRADING_HOME", str(tmp_path))
+    monkeypatch.setattr(proposals, "scheduler_status", lambda: {"executable": True})
+    store = proposals.default_store()
+    job = get_playbook("premarket-brief").to_job(job_id="same")
+    store.create(job)
+    pending = proposals.propose_cancel(job.id)["proposal_id"]
+    store.delete(job.id)
+    store.create(job)
+    with pytest.raises(proposals.ProposalError, match="new proposal"):
+        proposals.commit_proposal(pending)
+
+    legacy = proposals.propose_control(job.id, "pause")["proposal_id"]
+    payload = proposals._read(legacy)
+    payload.pop("job_revision")
+    proposals._write(proposals._path(legacy), payload)
+    with pytest.raises(proposals.ProposalError, match="new proposal"):
+        proposals.commit_proposal(legacy)
+    assert store.get(job.id).to_dict() == job.to_dict()

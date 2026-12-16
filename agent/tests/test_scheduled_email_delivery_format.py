@@ -6,14 +6,13 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api_server
-from src.api import scheduled_routes
 from src.scheduled_research.store import ScheduledResearchJobStore
 
 
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     store = ScheduledResearchJobStore(path=tmp_path / "scheduled_jobs.json")
-    monkeypatch.setattr(scheduled_routes, "_scheduled_research_store", store)
+    monkeypatch.setattr("src.scheduled_research.store._default_store_path", lambda: store.path)
     monkeypatch.delenv("API_AUTH_KEY", raising=False)
     monkeypatch.setattr(api_server, "_API_KEY", "")
     return TestClient(api_server.app, client=("127.0.0.1", 50000))

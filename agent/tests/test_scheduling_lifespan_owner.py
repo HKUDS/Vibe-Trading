@@ -53,7 +53,7 @@ _BR_JOB_ID = "system:br-data-sync"
 def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ScheduledResearchJobStore:
     """Isolate the module singletons onto a temp store with no executor."""
     isolated = ScheduledResearchJobStore(path=tmp_path / "scheduled_jobs.json")
-    monkeypatch.setattr(scheduled_routes, "_scheduled_research_store", isolated)
+    monkeypatch.setattr("src.scheduled_research.store._default_store_path", lambda: isolated.path)
     monkeypatch.setattr(scheduled_routes, "_scheduled_research_executor", None)
     return isolated
 

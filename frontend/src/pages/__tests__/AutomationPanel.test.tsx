@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { vi, expect, it } from "vitest";
-import { AutomationPanel } from "../AutomationPanel";
+import { AutomationPanel, ResearchControls } from "../AutomationPanel";
 import { request } from "@/lib/api";
 
 vi.mock("@/lib/api", () => ({ request: vi.fn() }));
@@ -11,6 +11,7 @@ vi.mock("react-i18next", () => ({
 
 const task = {
   id: "paper:one",
+  revision: "reviewed",
   kind: "paper",
   label: "First account",
   enabled: 1,
@@ -44,7 +45,7 @@ it("shows first-run status, then pauses without promising another date", async (
   expect(await screen.findByText("automation.resume")).toBeVisible();
   expect(screen.getByText("—")).toBeVisible();
   expect(request).toHaveBeenCalledWith(
-    "/api/automations?key=paper%3Aone&action=pause",
+    "/api/automations?key=paper%3Aone&action=pause&revision=reviewed",
     { method: "POST" },
   );
 });
@@ -80,4 +81,17 @@ it("keeps thesis review dates visible and excludes AI diagnosis", async () => {
   expect(screen.getByRole("cell", { name: "+1%" })).toBeVisible();
   expect(screen.getByText(/3M/)).toBeVisible();
   expect(screen.queryByRole("checkbox")).toBeNull();
+});
+
+
+it("sends the reviewed revision when controlling research", async () => {
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  vi.mocked(request).mockResolvedValueOnce({});
+  render(<ResearchControls id="daily" revision="reviewed" failed={false} refresh={refresh} />);
+  fireEvent.click(screen.getByText("automation.pause"));
+  await waitFor(() => expect(refresh).toHaveBeenCalled());
+  expect(request).toHaveBeenCalledWith(
+    "/scheduled-runs/daily/automation?action=pause&revision=reviewed",
+    { method: "POST" },
+  );
 });

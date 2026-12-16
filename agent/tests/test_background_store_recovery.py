@@ -186,7 +186,8 @@ class TestStore:
         assert record.status == "running"
         assert record.started_at == 10.0
         assert record.duration_seconds == 2.5
-        assert record.is_live and not record.is_terminal
+        assert record.status in store_mod.LIVE_STATUSES
+        assert record.status not in store_mod.TERMINAL_STATUSES
 
 
 class TestManagerWiring:

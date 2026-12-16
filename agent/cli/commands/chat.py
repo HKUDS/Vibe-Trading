@@ -8,7 +8,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
 
-from cli.commands.common import queue_prompt
+from cli.commands.common import _dispatch_slash, queue_prompt
 from cli.theme import get_console
 
 
@@ -91,15 +91,9 @@ def cmd_model(ctx: Any = None, *args: str) -> int:
         from cli.commands.providers import _show_settings
 
         _show_settings()
-    except Exception as exc:  # noqa: BLE001 — legacy may be absent on partial install
-        from src.config.accessor import get_env_config
-
-        cfg = get_env_config()
-        provider = cfg.llm.langchain_provider or "(not set)"
-        model = cfg.llm.langchain_model_name or "(not set)"
-        console.print(Text(f"Provider: {provider}", style="bold"))
-        console.print(Text(f"Model:    {model}", style="bold"))
-        console.print(Text(f"(legacy _show_settings unavailable: {exc})", style="dim"))
+    except Exception:
+        console.print(Text("Unable to read model settings. Check your provider configuration.", style="bold red"))
+        return 1
 
     try:
         from src.session.model_selection import effective_model_selection
@@ -223,16 +217,11 @@ def cmd_journal(ctx: Any = None, *args: str) -> int:
         return 0
 
     prompt = f"Analyze my trade journal at {path}"
-    if queue_prompt(ctx, prompt):
-        console.print(Text(f"→ Running: {prompt}", style="dim"))
-        return 0
-    # Fallback when the context does not support queuing (legacy callers).
-    console.print(Text(f'Type: "{prompt}"', style="bold"))
-    return 0
+    return _queue_or_print(ctx, prompt, console)
 
 
 def cmd_shadow(ctx: Any = None, *args: str) -> int:
-    """Queue a Shadow Account agent turn.
+    """Queue a personal strategy import or review of historical tracking results.
 
     Args:
         ctx: Optional interactive context accepting a pending prompt.
@@ -249,6 +238,10 @@ def cmd_shadow(ctx: Any = None, *args: str) -> int:
     else:
         prompt = "Review my saved personal strategies and existing shadow tracking results. Keep historical simulations separate from forward performance."
 
+    return _queue_or_print(ctx, prompt, console)
+
+
+def _queue_or_print(ctx: Any, prompt: str, console: Console) -> int:
     if queue_prompt(ctx, prompt):
         console.print(Text(f"→ Running: {prompt}", style="dim"))
         return 0
@@ -349,12 +342,7 @@ def run(ctx: Any = None, command: str = "model", *args: str) -> int:
     Returns:
         Handler exit status, or one for an unknown command.
     """
-    handler = _DISPATCH.get(command)
-    if handler is None:
-        console = _resolve_console()
-        console.print(Text(f"Unknown chat command: /{command}", style="bold red"))
-        return 1
-    return handler(ctx, *args)
+    return _dispatch_slash("chat", _DISPATCH, ctx, command, *args)
 
 
 __all__ = [

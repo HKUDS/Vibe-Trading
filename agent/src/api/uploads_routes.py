@@ -14,6 +14,7 @@ from typing import Any, Awaitable, Callable
 from fastapi import Depends, FastAPI, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
+from src.api._compat import _api_host, host_attr
 from src.config.paths import get_runtime_root, get_uploads_dir
 
 # ---------------------------------------------------------------------------
@@ -91,35 +92,13 @@ def register_uploads_routes(
     ``sys.modules``. Prefer the explicit form in new call sites.
     """
     if require_auth is None:
-        import sys as _sys
-
-        host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+        host = _api_host()
         if host is None:  # pragma: no cover - only triggers on unusual import setups
             raise RuntimeError(
                 "register_uploads_routes: api_server module not in sys.modules; "
                 "pass require_auth explicitly"
             )
         require_auth = host.require_auth
-
-    # Resolve host attributes at call time so existing tests and operator
-    # overrides like ``monkeypatch.setattr(api_server, "UPLOADS_DIR", ...)`` work.
-    def _host_uploads_dir() -> Path:
-        import sys as _sys
-
-        host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
-        return host.UPLOADS_DIR if host else UPLOADS_DIR
-
-    def _host_max_upload_size() -> int:
-        import sys as _sys
-
-        host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
-        return host.MAX_UPLOAD_SIZE if host else MAX_UPLOAD_SIZE
-
-    def _host_chunk_size() -> int:
-        import sys as _sys
-
-        host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
-        return host._UPLOAD_CHUNK_SIZE if host else _UPLOAD_CHUNK_SIZE
 
     @app.get("/api/reports/{report_id}", dependencies=[Depends(require_auth)])
     async def get_generated_report(report_id: str):
@@ -178,9 +157,9 @@ def register_uploads_routes(
                 detail="This file type is not allowed for upload.",
             )
 
-        uploads_dir = _host_uploads_dir()
-        max_size = _host_max_upload_size()
-        chunk_size = _host_chunk_size()
+        uploads_dir = host_attr("UPLOADS_DIR", UPLOADS_DIR)
+        max_size = host_attr("MAX_UPLOAD_SIZE", MAX_UPLOAD_SIZE)
+        chunk_size = host_attr("_UPLOAD_CHUNK_SIZE", _UPLOAD_CHUNK_SIZE)
 
         safe_name = f"{uuid.uuid4().hex}{ext}"
         dest = uploads_dir / safe_name

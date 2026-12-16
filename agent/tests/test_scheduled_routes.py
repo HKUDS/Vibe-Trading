@@ -34,7 +34,7 @@ from src.scheduled_research.store import ScheduledResearchJobStore
 def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ScheduledResearchJobStore:
     """Isolate the module-level store singleton onto a temp file."""
     isolated = ScheduledResearchJobStore(path=tmp_path / "scheduled_jobs.json")
-    monkeypatch.setattr(scheduled_routes, "_scheduled_research_store", isolated)
+    monkeypatch.setattr("src.scheduled_research.store._default_store_path", lambda: isolated.path)
     return isolated
 
 
@@ -803,7 +803,9 @@ def test_retargeting_invalidates_pending_project_write_even_if_changed_back(clie
     job = _seed(store, project_id=a, project_note_id="note_000000000001",
                 delivery=DeliveryRecord(session_id="s1", project_id=a, briefing_sha256="a"*64),
                 run_history=[dict(session_id="s1", project_filing="pending", filing_retry_at=100)])
-    assert "briefing_sha256" not in scheduled_routes._job_to_response(job).model_dump_json()
+    response = scheduled_routes._job_to_response(job)
+    assert response.revision == scheduled_routes._job_to_response(store.get(job.id)).revision
+    assert "briefing_sha256" not in response.model_dump_json()
     for target in (b, a):
         response = client.patch(f"/scheduled-runs/{job.id}", json={"project_id": target})
         assert response.status_code == 200
@@ -811,3 +813,42 @@ def test_retargeting_invalidates_pending_project_write_even_if_changed_back(clie
         assert saved.project_id == target and saved.project_note_id is None
         assert saved.delivery.session_id == "s1" and saved.delivery.project_id is None
         assert saved.run_history == [dict(session_id="s1", project_filing="cancelled")]
+
+
+@pytest.mark.parametrize("state", ["running", "sending", "paused", "pending"])
+def test_create_cannot_replace_existing_job(client, store, state):
+    job = _seed(
+        store,
+        status=JobStatus.RUNNING if state == "running" else JobStatus.PENDING,
+        paused=state == "paused",
+        delivery=DeliveryRecord(
+            status=DeliveryStatus.SENDING if state == "sending" else DeliveryStatus.NONE,
+            session_id="prior-run",
+        ),
+        run_history=[{"at": 1_700_000_000_000, "result": "completed"}],
+    )
+    before = store.get(job.id).to_dict()
+    for path, fields in [
+        ("/scheduled-runs", {"prompt": "replacement", "schedule": "60000"}),
+        ("/scheduled-runs/playbooks/premarket-brief", {}),
+    ]:
+        response = client.post(path, json={"id": job.id, **fields})
+        assert response.status_code == 409, response.text
+        assert store.get(job.id).to_dict() == before
+
+
+def test_reviewed_revision_guards_edit_and_delete(client, store):
+    job = _seed(store)
+    path = f"/scheduled-runs/{job.id}"
+    old = client.get(path).json()["revision"]
+    store.delete(job.id)
+    store.create(job)
+    for method in ("patch", "delete"):
+        kwargs = {"json": {"title": "stale"}} if method == "patch" else {}
+        assert client.request(method, path, params={"revision": old}, **kwargs).status_code == 409
+        assert store.get(job.id).title == job.title
+    current = client.get(path).json()["revision"]
+    updated = client.patch(path, params={"revision": current}, json={"title": "updated"})
+    assert updated.status_code == 200
+    assert client.delete(path, params={"revision": current}).status_code == 409
+    assert client.delete(path, params={"revision": updated.json()["revision"]}).status_code == 204

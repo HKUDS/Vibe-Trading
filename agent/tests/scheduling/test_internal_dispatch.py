@@ -341,9 +341,7 @@ def test_internal_job_deleted_while_running_is_not_resurrected(
         )
         await executor.tick(1500)
         assert await asyncio.to_thread(stuck.started.wait, 5)
-        jobs = store.load()
-        jobs.pop("doomed")
-        store.save(jobs)  # user DELETE while the run is in flight
+        assert store.delete("doomed")  # user DELETE while the run is in flight
         stuck.release.set()
         await _drain(executor)
 
@@ -501,7 +499,7 @@ def test_production_singleton_routes_internal_jobs_through_registry(
     from src.api import scheduled_routes
 
     isolated = ScheduledResearchJobStore(path=tmp_path / "prod_jobs.json")
-    monkeypatch.setattr(scheduled_routes, "_scheduled_research_store", isolated)
+    monkeypatch.setattr("src.scheduled_research.store._default_store_path", lambda: isolated.path)
     monkeypatch.setattr(scheduled_routes, "_scheduled_research_executor", None)
 
     calls: list[str] = []

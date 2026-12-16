@@ -84,26 +84,22 @@ def test_sweep_does_not_roll_back_a_job_the_tick_fired_during_a_send(
 ) -> None:
     """Job b fires while job a's briefing is on the wire; b must fire only once."""
     store = ScheduledResearchJobStore(tmp_path / "jobs.json")
-    store.save(
-        {
-            "a": _job(
-                "a",
-                delivery_channel="telegram",
-                delivery_target="chat",
-                delivery=_pending_delivery("a", "SA"),
-            ),
-            "b": _job(
-                "b",
-                created_at=2,
-                next_run_at=NOW - 1000,
-                delivery=DeliveryRecord(
-                    status=DeliveryStatus.NONE,
-                    session_id="SB1",
-                    updated_at=NOW - HOUR_MS,
-                ),
-            ),
-        }
-    )
+    store.create(_job(
+        "a",
+        delivery_channel="telegram",
+        delivery_target="chat",
+        delivery=_pending_delivery("a", "SA"),
+    ))
+    store.create(_job(
+        "b",
+        created_at=2,
+        next_run_at=NOW - 1000,
+        delivery=DeliveryRecord(
+            status=DeliveryStatus.NONE,
+            session_id="SB1",
+            updated_at=NOW - HOUR_MS,
+        ),
+    ))
     dispatched: list[str] = []
 
     async def dispatch(job):
@@ -133,16 +129,12 @@ def test_sweep_keeps_an_edit_made_to_the_job_while_its_briefing_was_sent(
     tmp_path: Path,
 ) -> None:
     store = ScheduledResearchJobStore(tmp_path / "jobs.json")
-    store.save(
-        {
-            "a": _job(
-                "a",
-                delivery_channel="telegram",
-                delivery_target="chat",
-                delivery=_pending_delivery("a", "SA"),
-            )
-        }
-    )
+    store.create(_job(
+        "a",
+        delivery_channel="telegram",
+        delivery_target="chat",
+        delivery=_pending_delivery("a", "SA"),
+    ))
 
     async def scenario() -> None:
         sender = _BlockingSender()
@@ -168,12 +160,10 @@ def test_sweep_keeps_an_edit_made_to_the_job_while_its_briefing_was_sent(
 
 def test_late_send_result_does_not_replace_a_new_claim_for_the_same_delivery(tmp_path):
     store = ScheduledResearchJobStore(tmp_path / "jobs.json")
-    store.save({
-        "a": _job(
-            "a", delivery_channel="telegram", delivery_target="chat",
-            delivery=_pending_delivery("a", "SA"),
-        )
-    })
+    store.create(_job(
+        "a", delivery_channel="telegram", delivery_target="chat",
+        delivery=_pending_delivery("a", "SA"),
+    ))
 
     async def scenario() -> None:
         first_sender = _BlockingSender()
@@ -197,13 +187,11 @@ def test_late_send_result_does_not_replace_a_new_claim_for_the_same_delivery(tmp
 
 def test_each_send_gets_a_fresh_lease_after_a_slow_delivery(tmp_path):
     store = ScheduledResearchJobStore(tmp_path / "jobs.json")
-    store.save({
-        job_id: _job(
+    for job_id in ("a", "b"):
+        store.create(_job(
             job_id, delivery_channel="telegram", delivery_target=job_id,
             delivery=_pending_delivery(job_id, f"S{job_id}"),
-        )
-        for job_id in ("a", "b")
-    })
+        ))
 
     async def scenario() -> None:
         now = NOW
@@ -232,7 +220,8 @@ def test_each_send_gets_a_fresh_lease_after_a_slow_delivery(tmp_path):
 
 def test_idle_sweep_loads_the_catalog_once(tmp_path, monkeypatch):
     store = ScheduledResearchJobStore(tmp_path / "jobs.json")
-    store.save({job_id: _job(job_id) for job_id in ("a", "b", "c")})
+    for job_id in ("a", "b", "c"):
+        store.create(_job(job_id))
     original_load = store.load
     loads = []
 
@@ -249,25 +238,19 @@ def test_sweep_does_not_resurrect_a_job_deleted_while_its_briefing_was_sent(
     tmp_path: Path,
 ) -> None:
     store = ScheduledResearchJobStore(tmp_path / "jobs.json")
-    store.save(
-        {
-            "a": _job(
-                "a",
-                delivery_channel="telegram",
-                delivery_target="chat",
-                delivery=_pending_delivery("a", "SA"),
-            )
-        }
-    )
+    store.create(_job(
+        "a",
+        delivery_channel="telegram",
+        delivery_target="chat",
+        delivery=_pending_delivery("a", "SA"),
+    ))
 
     async def scenario() -> None:
         sender = _BlockingSender()
         executor = _executor(store, sender)
         sweep = asyncio.create_task(executor.sweep_deliveries())
         await sender.started.wait()
-        jobs = store.load()  # e.g. DELETE /scheduled-runs/a
-        del jobs["a"]
-        store.save(jobs)
+        assert store.delete("a")
         sender.release.set()
         await sweep
 
@@ -279,23 +262,19 @@ def test_failed_briefing_read_does_not_revert_an_edit_made_during_an_earlier_sen
     tmp_path: Path,
 ) -> None:
     store = ScheduledResearchJobStore(tmp_path / "jobs.json")
-    store.save(
-        {
-            "a": _job(
-                "a",
-                delivery_channel="telegram",
-                delivery_target="chat",
-                delivery=_pending_delivery("a", "SA"),
-            ),
-            "c": _job(
-                "c",
-                created_at=3,
-                delivery_channel="telegram",
-                delivery_target="chat",
-                delivery=_pending_delivery("c", "SC"),
-            ),
-        }
-    )
+    store.create(_job(
+        "a",
+        delivery_channel="telegram",
+        delivery_target="chat",
+        delivery=_pending_delivery("a", "SA"),
+    ))
+    store.create(_job(
+        "c",
+        created_at=3,
+        delivery_channel="telegram",
+        delivery_target="chat",
+        delivery=_pending_delivery("c", "SC"),
+    ))
 
     def reader(session_id):
         if session_id == "SC":

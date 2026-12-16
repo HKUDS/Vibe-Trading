@@ -1089,7 +1089,7 @@ class SwarmStore:
 
         reaped: list[str] = []
         for entry in self.base_dir.iterdir():
-            if entry.name == exclude_run_id or not entry.is_dir():
+            if entry.name == exclude_run_id or entry.is_symlink() or not entry.is_dir():
                 continue
             run = self.load_run(entry.name)
             if run is None or run.status != RunStatus.running:

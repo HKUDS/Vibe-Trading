@@ -5,8 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from src.channels.utils import validate_url_target
-
 
 def normalize_config_path(path: str | Path) -> str:
     """Normalize an HTTP/WebSocket route path.
@@ -37,8 +35,3 @@ def query_first(qs: dict[str, list[str]], key: str) -> str | None:
     """Return the first value for *key* in a query string dict."""
     values = qs.get(key, [])
     return values[0] if values else None
-
-
-def parse_and_validate_url(url: str, *, allow_loopback: bool = False) -> tuple[bool, str]:
-    """Validate a URL target before a channel-side fetch."""
-    return validate_url_target(url, allow_loopback=allow_loopback)

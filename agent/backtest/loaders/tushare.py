@@ -148,6 +148,18 @@ logger = logging.getLogger(__name__)
 TUSHARE_TOKEN_PLACEHOLDERS = {"", "your-tushare-token"}
 
 
+def _build_api(purpose: str) -> Any:
+    """Build a client for a feature that requires a configured token."""
+    from src.config.accessor import get_env_config
+
+    token = get_env_config().data.tushare_token.strip()
+    if token in TUSHARE_TOKEN_PLACEHOLDERS:
+        raise RuntimeError(f"TUSHARE_TOKEN not configured; required for {purpose}")
+    import tushare as ts
+
+    return ts.pro_api(token)
+
+
 def _is_index(code: str) -> bool:
     """Detect A-share index symbols (000xxx.SH, 000300.SH, 399xxx.SZ)."""
     upper = code.upper()
