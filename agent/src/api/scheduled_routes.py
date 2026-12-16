@@ -6,7 +6,6 @@ Mounted by ``agent/api_server.py`` via ``register_scheduled_routes(app, ...)``.
 from __future__ import annotations
 
 import logging
-import sys as _sys
 import time
 import uuid
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, List, Literal, Optional
@@ -15,6 +14,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from starlette.responses import Response
 
+from src.api._compat import _api_host, _host_validate_path_param
 from src.config.accessor import get_env_config
 from src.scheduled_research.models import contains_pdf_password
 from src.scheduled_research.store import DuplicateJobError, default_store as _get_scheduled_research_store
@@ -63,7 +63,7 @@ async def _dispatch_scheduled_research_job(job) -> Optional[str]:
         The session id the attempt was enqueued into, which is what lets the
         delivery outbox find the briefing once the run actually finishes.
     """
-    host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+    host = _api_host()
     svc = host._get_session_service()
     if not svc:
         raise RuntimeError("Session runtime not enabled")
@@ -105,7 +105,7 @@ def _read_scheduled_briefing(session_id: str) -> Optional[tuple[str, str]]:
     Returns:
         The status and text, or ``None`` while the run is still in flight.
     """
-    host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+    host = _api_host()
     svc = host._get_session_service() if host else None
     if not svc:
         return None
@@ -150,7 +150,7 @@ async def _send_scheduled_briefing(
     """
     from src.channels.bus.events import OutboundMessage
 
-    host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+    host = _api_host()
     manager = getattr(host, "_channel_manager", None) if host else None
     if manager is None:
         raise RuntimeError("channel runtime is not running")
@@ -170,7 +170,7 @@ async def _send_scheduled_briefing(
 
 
 def _research_tokens(session_id: str) -> int | None:
-    host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+    host = _api_host()
     service = host._get_session_service()
     # Each firing creates a fresh session. Later interactive follow-ups do
     # not count against that firing.
@@ -223,7 +223,7 @@ async def _stop_scheduled_research_on_shutdown() -> None:
     from src.api.channels_routes import _stop_channel_runtime
     from src.api.live_routes import _stop_live_runners
 
-    host = _sys.modules.get("api_server")
+    host = _api_host()
     try:
         await getattr(host, "_stop_live_runners", _stop_live_runners)()
     finally:
@@ -526,7 +526,7 @@ def register_scheduled_routes(
     Resolves ``require_auth`` from the host ``api_server`` module via
     ``sys.modules`` when not passed explicitly.
     """
-    host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+    host = _api_host()
 
     if host is None:
         raise RuntimeError(
@@ -536,10 +536,6 @@ def register_scheduled_routes(
 
     if require_auth is None:
         require_auth = host.require_auth
-
-    def _host_validate_path_param(value: str, kind: str) -> None:
-        h = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
-        h._validate_path_param(value, kind)
 
     from src.api.automation_routes import register_automation_routes
 

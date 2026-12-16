@@ -17,6 +17,7 @@ from backtest.engines._market_hooks import (
     _detect_market,
     _interval_span_hours,
     _is_china_futures,
+    hk_counter_currency,
     _liquidation_mark,
     _normalize_symbol,
     code_currency,
@@ -26,9 +27,21 @@ from backtest.engines._market_hooks import (
 )
 
 
+_EQUITY_REGIONS = {
+    "us_equity": "us", "hk_equity": "hk", "ca_equity": "ca", "uk_equity": "uk", "index": "us",
+}
+
+
+def _rule_key(symbol: str) -> str:
+    market = _detect_market(symbol)
+    if market == "futures":
+        return "china_futures" if _is_china_futures(symbol) else "global_futures"
+    return market
+
+
 def _build_rule_engines(config: dict, codes: List[str]) -> Dict[str, BaseEngine]:
     """Instantiate one sub-engine per market type detected in codes."""
-    markets = {_detect_market(c) for c in codes}
+    markets = {_rule_key(c) for c in codes}
     engines: Dict[str, BaseEngine] = {}
 
     if "jp_equity" in markets:
@@ -38,54 +51,57 @@ def _build_rule_engines(config: dict, codes: List[str]) -> Dict[str, BaseEngine]
             "European backtest execution rules are not implemented; market data is available"
         )
 
+    foreign_counters = sorted(
+        f"{c} ({hk_counter_currency(c)})"
+        for c in codes
+        if _detect_market(c) == "hk_equity" and hk_counter_currency(c) not in (None, "HKD")
+    )
+    if foreign_counters:
+        raise ValueError(
+            "Hong Kong backtests book in HKD, but these codes are HKEX counters traded "
+            f"in another currency: {', '.join(foreign_counters)}. Use the HKD-traded "
+            "counter of the same security instead."
+        )
+
     for market in markets:
         if market == "a_share":
             from backtest.engines.china_a import ChinaAEngine
-            engines["a_share"] = ChinaAEngine(config)
-        elif market == "us_equity":
+            engines[market] = ChinaAEngine(config)
+        elif market in _EQUITY_REGIONS:
             from backtest.engines.global_equity import GlobalEquityEngine
-            engines["us_equity"] = GlobalEquityEngine(config, market="us")
-        elif market == "hk_equity":
-            from backtest.engines.global_equity import GlobalEquityEngine
-            engines["hk_equity"] = GlobalEquityEngine(config, market="hk")
+            engines[market] = GlobalEquityEngine(config, market=_EQUITY_REGIONS[market])
         elif market == "india_equity":
             from backtest.engines.india_equity import IndiaEquityEngine
-            engines["india_equity"] = IndiaEquityEngine(config)
+            engines[market] = IndiaEquityEngine(config)
         elif market == "kr_equity":
             from backtest.engines.korea_equity import KoreaEquityEngine
-            engines["kr_equity"] = KoreaEquityEngine(config)
+            engines[market] = KoreaEquityEngine(config)
         elif market == "vietnam_equity":
             from backtest.engines.vietnam_equity import VietnamEquityEngine
-            engines["vietnam_equity"] = VietnamEquityEngine(config)
+            engines[market] = VietnamEquityEngine(config)
         elif market == "ar_equity":
             from backtest.engines.argentina_equity import ArgentinaEquityEngine
-            engines["ar_equity"] = ArgentinaEquityEngine(config)
+            engines[market] = ArgentinaEquityEngine(config)
         elif market == "br_equity":
             from backtest.engines.brazil_equity import BrazilEquityEngine
-            engines["br_equity"] = BrazilEquityEngine(config)
-        elif market == "ca_equity":
-            from backtest.engines.global_equity import GlobalEquityEngine
-            engines["ca_equity"] = GlobalEquityEngine(config, market="ca")
-        elif market == "uk_equity":
-            from backtest.engines.global_equity import GlobalEquityEngine
-            engines["uk_equity"] = GlobalEquityEngine(config, market="uk")
+            engines[market] = BrazilEquityEngine(config)
         elif market == "crypto":
             from backtest.engines.crypto import CryptoEngine
-            engines["crypto"] = CryptoEngine(config)
-        elif market == "index":
-            from backtest.engines.global_equity import GlobalEquityEngine
-            engines["index"] = GlobalEquityEngine(config, market="us")
+            engines[market] = CryptoEngine(config)
         elif market == "forex":
             from backtest.engines.forex import ForexEngine
-            engines["forex"] = ForexEngine(config)
-        elif market == "futures":
-            futures_codes = [c for c in codes if _detect_market(c) == "futures"]
-            if any(_is_china_futures(c) for c in futures_codes):
-                from backtest.engines.china_futures import ChinaFuturesEngine
-                engines["china_futures"] = ChinaFuturesEngine(config)
-            if any(not _is_china_futures(c) for c in futures_codes):
-                from backtest.engines.global_futures import GlobalFuturesEngine
-                engines["global_futures"] = GlobalFuturesEngine(config)
+            engines[market] = ForexEngine(config)
+        elif market == "taiwan_equity":
+            from backtest.engines.taiwan_equity import TaiwanEquityEngine
+            engines[market] = TaiwanEquityEngine(config)
+        elif market == "china_futures":
+            from backtest.engines.china_futures import ChinaFuturesEngine
+            engines[market] = ChinaFuturesEngine(config)
+        elif market == "global_futures":
+            from backtest.engines.global_futures import GlobalFuturesEngine
+            engines[market] = GlobalFuturesEngine(config)
+        else:
+            raise ValueError(f"No execution rules for market {market!r}")
 
     return engines
 
@@ -139,7 +155,7 @@ class CompositeEngine(BaseEngine):
         super().__init__(config)
 
         # Build symbol -> market mapping
-        self._symbol_market: Dict[str, str] = {c: _detect_market(c) for c in codes}
+        self._symbol_market: Dict[str, str] = {c: _rule_key(c) for c in codes}
 
         # BYMA buying power, sell eligibility and terminal liquidation read the
         # whole pool's fill ledger against one ARS settlement calendar; another
@@ -223,15 +239,16 @@ class CompositeEngine(BaseEngine):
 
     def _rule_for(self, symbol: str) -> BaseEngine:
         """Get the sub-engine that provides rules for this symbol."""
-        market = self._symbol_market.get(symbol, "a_share")
-        if market == "futures":
-            market = "china_futures" if _is_china_futures(symbol) else "global_futures"
-        engine = self._rule_engines.get(market)
-        if engine is None:
-            if not self._rule_engines:
-                raise ValueError("No sub-engines available for composite backtest")
-            engine = next(iter(self._rule_engines.values()))
-        return engine
+        if not self._rule_engines:
+            raise ValueError("No sub-engines available for composite backtest")
+        if not symbol and len(self._rule_engines) == 1:
+            # Standalone sizing and fee queries may have no active instrument.
+            (only_rule,) = self._rule_engines.values()
+            return only_rule
+        market = self._symbol_market.get(symbol)
+        if market not in self._rule_engines:
+            raise ValueError(f"No execution rules for symbol {symbol!r}")
+        return self._rule_engines[market]
 
     # ── BYMA state/rules hooks (pool ledger evaluated by the rule book) ──
 
@@ -264,42 +281,22 @@ class CompositeEngine(BaseEngine):
     # ── Stateless method dispatch ──
 
     def can_execute(self, symbol: str, direction: int, bar: pd.Series) -> bool:
-        """Market-rule check with state/rules split helpers for HOSE, A-share, India."""
-        market = self._symbol_market.get(symbol, "a_share")
-
-        # HOSE, A-share and India all read run state a stateless rule book
-        # does not have: positions for T+1/T+2 and the close panel for the
-        # band reference price. Each market's module-level helper takes the
-        # composite as the state side and the sub-engine as the parameter
-        # side, so the shared state is what the rules are evaluated against.
+        """Apply market rules using the composite's positions and price panel."""
+        sub = self._rule_for(symbol)
+        market = self._symbol_market[symbol]
         if market == "vietnam_equity":
-            sub = self._rule_engines.get("vietnam_equity")
-            if sub is not None:
-                from backtest.engines.vietnam_equity import hose_can_execute
-
-                return hose_can_execute(self, sub, symbol, direction, bar)
-
-        if market == "a_share":
-            sub = self._rule_engines.get("a_share")
-            if sub is not None:
-                from backtest.engines.china_a import china_a_can_execute
-
-                return china_a_can_execute(self, sub, symbol, direction, bar)
-
-        if market == "india_equity":
-            sub = self._rule_engines.get("india_equity")
-            if sub is not None:
-                from backtest.engines.india_equity import india_can_execute
-
-                return india_can_execute(self, sub, symbol, direction, bar)
-
-        if market == "ar_equity" and self._ar_rules is not None:
-            from backtest.engines.argentina_equity import argentina_can_execute
-
-            return argentina_can_execute(self, self._ar_rules, symbol, direction, bar)
-
-        # Delegate remaining checks (price limits, short-sell block, etc.)
-        return self._rule_for(symbol).can_execute(symbol, direction, bar)
+            from backtest.engines.vietnam_equity import hose_can_execute as check
+        elif market == "a_share":
+            from backtest.engines.china_a import china_a_can_execute as check
+        elif market == "india_equity":
+            from backtest.engines.india_equity import india_can_execute as check
+        elif market == "taiwan_equity":
+            from backtest.engines.taiwan_equity import tw_can_execute as check
+        elif market == "ar_equity":
+            from backtest.engines.argentina_equity import argentina_can_execute as check
+        else:
+            return sub.can_execute(symbol, direction, bar)
+        return check(self, sub, symbol, direction, bar)
 
     def round_size(self, raw_size: float, price: float) -> float:
         """Delegate to active symbol's sub-engine."""
@@ -348,6 +345,8 @@ class CompositeEngine(BaseEngine):
         return self._rule_for(symbol)._calc_raw_size(symbol, target_notional, price)
 
     def _leverage_for_symbol(self, symbol: str) -> float:
+        if symbol not in self._symbol_market:
+            return super()._leverage_for_symbol(symbol)
         return self._rule_for(symbol)._leverage_for_symbol(symbol)
 
     # ── Stateful hooks (implemented directly, NO delegation) ──

@@ -10,6 +10,8 @@ from typing import Any, Awaitable, Callable
 from fastapi import Depends, FastAPI
 from pydantic import BaseModel
 
+from src.api._compat import _api_host
+
 
 # ---------------------------------------------------------------------------
 # Pydantic models (defined locally -- NO shared modules, per maintainer rule)
@@ -29,9 +31,7 @@ class ChannelPairingCommandRequest(BaseModel):
 
 async def _start_channel_runtime():
     """Start the IM channel runtime."""
-    import sys as _sys
-
-    host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+    host = _api_host()
     runtime = host._get_channel_runtime()
     await runtime.start(start_manager=True)
     return runtime
@@ -39,9 +39,7 @@ async def _start_channel_runtime():
 
 async def _stop_channel_runtime() -> None:
     """Stop the IM channel runtime if it was initialized."""
-    import sys as _sys
-
-    host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+    host = _api_host()
     if host._channel_runtime is None:
         return
     await host._channel_runtime.stop()
@@ -64,9 +62,7 @@ def register_channels_routes(
     ``sys.modules`` when not passed explicitly.
     """
     # Resolve host dependencies via sys.modules fallback
-    import sys as _sys
-
-    host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+    host = _api_host()
 
     if host is None:
         raise RuntimeError(
@@ -80,7 +76,7 @@ def register_channels_routes(
     # Late-access closure for monkeypatch compatibility
     def _get_channel_runtime():
         """Late-access _get_channel_runtime for test monkeypatch compat."""
-        h = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+        h = _api_host()
         return h._get_channel_runtime()
 
     # --- Routes ---

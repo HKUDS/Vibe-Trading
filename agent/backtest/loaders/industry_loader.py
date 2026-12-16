@@ -48,7 +48,7 @@ import numpy as np
 import pandas as pd
 
 from backtest.loaders.tushare import (
-    TUSHARE_TOKEN_PLACEHOLDERS,
+    _build_api,
     _call_with_backoff,
 )
 
@@ -88,24 +88,6 @@ def validate_industry_params(level: str, src: str) -> str:
     if not isinstance(src, str) or not src.strip():
         raise ValueError(f"src must be a non-empty string, got {src!r}")
     return _LEVEL_NAME_COLUMN[level]
-
-
-def _build_api() -> Any:
-    """Build a Tushare pro API client from the configured token.
-
-    Raises:
-        RuntimeError: If ``TUSHARE_TOKEN`` is unset or a placeholder.
-    """
-    import tushare as ts
-
-    from src.config.accessor import get_env_config
-
-    token = get_env_config().data.tushare_token.strip()
-    if token in TUSHARE_TOKEN_PLACEHOLDERS:
-        raise RuntimeError(
-            "TUSHARE_TOKEN not configured; required for industry classification"
-        )
-    return ts.pro_api(token)
 
 
 def _fetch_membership_part(api: Any, src: str, is_new: str) -> pd.DataFrame | None:
@@ -203,7 +185,7 @@ def load_industry_frame_with_coverage(
     logger.debug("industry frame requested for %s..%s (%d symbols)", start, end, len(columns))
 
     if api is None:
-        api = _build_api()
+        api = _build_api("industry classification")
     try:
         membership = _fetch_membership(api, src)
     except Exception as exc:  # noqa: BLE001 - degrade, never crash the caller

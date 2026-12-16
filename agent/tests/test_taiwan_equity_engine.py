@@ -585,3 +585,12 @@ class TestRunBacktest:
 
         assert engine.fill_records, "the buy should go through once the stock leaves the limit"
         assert engine.fill_records[0].bar_idx > 1
+
+
+def test_composite_checks_taiwan_band_against_shared_panel():
+    from backtest.engines.composite import CompositeEngine
+
+    engine = CompositeEngine({"price_limit": 0.05, "slippage": 0.0}, [STOCK, "AAPL.US"])
+    _with_close_panel(engine, STOCK, [100.0, 100.0], bar_idx=1)
+    assert engine.can_execute(STOCK, 1, _bar(105.0)) is False
+    assert engine.can_execute(STOCK, 1, _bar(104.5)) is True

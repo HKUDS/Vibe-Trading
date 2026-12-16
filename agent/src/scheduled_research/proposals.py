@@ -122,6 +122,8 @@ def propose_create(
 
 
 def propose_cancel(job_id: str, *, session_id: str | None = None) -> dict[str, Any]:
+    from src.scheduling.automation import _job_revision
+
     job = default_store().get(job_id)
     if job is None:
         raise ProposalError(f"scheduled research job {job_id!r} was not found")
@@ -135,6 +137,7 @@ def propose_cancel(job_id: str, *, session_id: str | None = None) -> dict[str, A
         "created_at": now,
         "expires_at": now + _TTL_MS,
         "job_id": job_id,
+        "job_revision": _job_revision(job),
         "job": public_job(job),
     }
     _write(_path(payload["proposal_id"]), payload)
@@ -155,7 +158,7 @@ def propose_control(job_id: str, operation: str, *, session_id: str | None = Non
     Raises:
         ProposalError: Unknown target or operation.
     """
-    from src.scheduling.automation import snapshot
+    from src.scheduling.automation import _job_revision, _task_revision, snapshot
 
     if operation not in ("pause", "resume", "check"):
         raise ProposalError("unsupported operation")
@@ -163,16 +166,19 @@ def propose_control(job_id: str, operation: str, *, session_id: str | None = Non
         items = snapshot(job_id)["tasks"]
         if not items:
             raise ProposalError("unknown automation")
+        revision = _task_revision(items[0])
         job = {"id": job_id, "title": items[0]["label"] + " · " + job_id}
     else:
         target = default_store().get(job_id)
         if not target or operation == "check":
             raise ProposalError("unknown or unsupported research operation")
         _ensure_not_system_job(job_id, target.source_type, operation)
+        revision = _job_revision(target)
         job = public_job(target)
     now = int(time.time() * 1000)
     payload = dict(proposal_id=f"srp_{uuid.uuid4().hex}", operation=operation, status="pending",
-                   session_id=session_id, created_at=now, expires_at=now + _TTL_MS, job_id=job_id, job=job)
+                   session_id=session_id, created_at=now, expires_at=now + _TTL_MS, job_id=job_id, job=job,
+                   job_revision=revision)
     _write(_path(payload["proposal_id"]), payload)
     return public_proposal(payload)
 
@@ -252,7 +258,14 @@ def commit_proposal(proposal_id: str) -> dict[str, Any]:
             from src.scheduling.automation import control
             key = payload["job_id"]
             try:
-                control(key, payload["operation"])
+                revision = payload.get("job_revision")
+                if not revision:
+                    raise ProposalError("Missing task version. Request a new proposal.")
+                if key.startswith(("paper:", "thesis:")):
+                    control(key, payload["operation"], expected_revision=revision)
+                else:
+                    from src.scheduling.automation import change_research
+                    change_research(store, key, payload["operation"], expected_revision=revision)
             except ValueError as exc:
                 raise ProposalError(str(exc)) from exc
             payload["committed_job_id"] = key
@@ -261,8 +274,13 @@ def commit_proposal(proposal_id: str) -> dict[str, Any]:
             if target is not None:
                 _ensure_not_system_job(target.id, target.source_type, "cancelled")
             _ensure_not_system_job(payload["job_id"], None, "cancelled")
-            if not store.delete(payload["job_id"]):
+            from src.scheduling.automation import _job_revision
+            if target is None:
                 raise ProposalError("scheduled research job no longer exists")
+            if payload.get("job_revision") != _job_revision(target) or not store.delete(
+                target.id, expected=target
+            ):
+                raise ProposalError("Task changed. Request a new proposal.")
             payload["committed_job_id"] = payload["job_id"]
         else:
             raise ProposalError("unsupported proposal operation")

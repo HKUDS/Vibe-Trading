@@ -12,18 +12,13 @@ Market rules (exchange-level, CFFEX / SHFE / DCE / ZCE / INE / GFEX):
 
 from __future__ import annotations
 
-import logging
 import re
-from typing import Any, Dict, Mapping, TypeVar
+from typing import Any, Dict
 
 import pandas as pd
 
 from backtest.engines.china_a import _blocked_by_limit
 from backtest.engines.futures_base import FuturesBaseEngine
-
-logger = logging.getLogger(__name__)
-
-_T = TypeVar("_T")
 
 
 # ── Contract multiplier lookup ──
@@ -171,6 +166,8 @@ class ChinaFuturesEngine(FuturesBaseEngine):
     #: looked up. Recording, not changing: every number stays what it was.
     _pricing_defaults: Dict[tuple[str, str], Any]
 
+    _pricing_region = "China"
+
     def __init__(self, config: dict):
         self._pricing_defaults = {}
         # Derive leverage from margin rate of first code, or use config override
@@ -192,45 +189,6 @@ class ChinaFuturesEngine(FuturesBaseEngine):
         self.slippage_rate: float = config.get("slippage", 0.0005)
         self._margin_rate_override = margin_override if margin_override else None
         self._commission_override = config.get("commission_override")
-
-    def _priced(
-        self,
-        table: Mapping[str, _T],
-        product: str,
-        default: _T,
-        field: str,
-    ) -> _T:
-        """Look a product up, recording the miss when it falls back.
-
-        A product absent from one of the tables is priced on a generic
-        constant that looks exactly like data in the output. This returns the
-        same value the plain ``table.get(product, default)`` returned before
-        and additionally remembers the miss, so the run can state which of its
-        numbers were assumed.
-
-        Args:
-            table: One of the product tables in this module.
-            product: Product code as ``_extract_product`` spells it.
-            default: The generic constant used when the product is absent.
-            field: Name of the field, as reported in ``pricing_assumptions``.
-
-        Returns:
-            The table entry, or ``default`` when the product is not listed.
-        """
-        if product in table:
-            return table[product]
-        key = (product, field)
-        if key not in self._pricing_defaults:
-            self._pricing_defaults[key] = default
-            logger.warning(
-                "China futures product %r has no %s entry; pricing it on the "
-                "generic default %r. The backtest reports this under "
-                "pricing_assumptions.",
-                product,
-                field,
-                default,
-            )
-        return default
 
     def can_execute(self, symbol: str, direction: int, bar: pd.Series) -> bool:
         """China futures: T+0, both directions, price-limit enforced.

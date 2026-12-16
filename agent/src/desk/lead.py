@@ -462,10 +462,6 @@ def _ledger(directory: Path, cutoff: datetime | None, grants: dict[str, bool] | 
     )
 
 
-def _role_tools(card: RoleCard, mode: RoleMode | None) -> set[str]:
-    return set(_role_binding(card, mode).tools)
-
-
 # Only explicit role allowlists can request these additional tools. The lead
 # and unrelated specialists do not inherit capabilities from a legacy role.
 _LEGACY_MODULES = {

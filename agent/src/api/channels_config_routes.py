@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import sys as _sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Any, Awaitable, Callable
@@ -29,6 +28,7 @@ from typing import Any, Awaitable, Callable
 from fastapi import Depends, FastAPI, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from src.api._compat import _api_host
 from src.api import state as _state
 from src.channels import config as _channels_config
 from src.channels.bus.events import OutboundMessage
@@ -110,11 +110,6 @@ class ChannelTestRequest(BaseModel):
 # ---------------------------------------------------------------------------
 # Helpers (host state resolved via sys.modules, late-access for monkeypatch)
 # ---------------------------------------------------------------------------
-
-
-def _host():
-    """Return the ``api_server`` host module for late-access attribute reads."""
-    return _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
 
 
 def _known_channel_names() -> set[str]:
@@ -238,7 +233,7 @@ def _supports_connection_test(name: str) -> bool:
 
 def _live_status(name: str) -> dict[str, Any]:
     """Return the running manager's status entry for *name* ({} if no runtime)."""
-    runtime = getattr(_host(), "_channel_runtime", None)
+    runtime = getattr(_api_host(), "_channel_runtime", None)
     if runtime is None:
         return {}
     live = (runtime.status().get("channels") or {}).get(name)
@@ -412,7 +407,7 @@ async def _hot_apply(
     best-effort notice to the channel's last chat, so a disruption that was
     previously log-only becomes an explained one (#1625).
     """
-    host = _host()
+    host = _api_host()
     runtime = getattr(host, "_channel_runtime", None)
     if runtime is None:
         return "deferred", None
@@ -524,7 +519,7 @@ async def _apply_update(name: str, payload: ChannelConfigUpdateRequest) -> dict[
         after.update(instance.config.model_dump(by_alias=True, exclude=computed))
     changed = {key for key in before.keys() | after.keys() if before.get(key) != after.get(key)}
     noop_keys = cls.hot_reload_noop_keys | _MANAGER_OVERRIDE_KEYS
-    runtime = getattr(_host(), "_channel_runtime", None)
+    runtime = getattr(_api_host(), "_channel_runtime", None)
     if (
         changed <= noop_keys
         and runtime is not None
@@ -613,7 +608,7 @@ def register_channels_config_routes(
     ``sys.modules`` when not passed explicitly (same idiom as
     ``channels_routes`` / ``settings_routes``).
     """
-    host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+    host = _api_host()
 
     if host is None:
         raise RuntimeError(

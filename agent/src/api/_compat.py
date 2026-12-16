@@ -11,9 +11,18 @@ import sys
 from typing import Any
 
 
+def _api_host() -> Any:
+    """Resolve the running host lazily for either supported import path."""
+    return sys.modules.get("api_server") or sys.modules.get("agent.api_server")
+
+
+def _host_validate_path_param(value: str, kind: str) -> None:
+    _api_host()._validate_path_param(value, kind)
+
+
 def host_attr(name: str, fallback: Any) -> Any:
     """Read a compatibility attribute from ``api_server`` when present."""
-    host = sys.modules.get("api_server")
+    host = _api_host()
     if host is not None and hasattr(host, name):
         return getattr(host, name)
     return fallback
@@ -21,6 +30,6 @@ def host_attr(name: str, fallback: Any) -> Any:
 
 def set_host_attr(name: str, value: Any) -> None:
     """Write a compatibility attribute onto ``api_server`` when present."""
-    host = sys.modules.get("api_server")
+    host = _api_host()
     if host is not None:
         setattr(host, name, value)

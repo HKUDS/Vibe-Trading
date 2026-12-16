@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import re
-import sys
-
 from fastapi import FastAPI, Request
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from src.api._compat import _api_host
 from src.api.goal_routes import register_goal_routes
 from src.api.session_actions import register_session_actions, register_session_submissions
 from src.api.session_reads import register_session_reads
@@ -35,7 +34,7 @@ def register_sessions_routes(app: FastAPI) -> None:
             )
         return await request_validation_exception_handler(request, exc)
 
-    host = sys.modules.get("api_server") or sys.modules.get("agent.api_server")
+    host = _api_host()
     if host is None:
         raise RuntimeError(
             "register_sessions_routes: api_server module not in sys.modules; "

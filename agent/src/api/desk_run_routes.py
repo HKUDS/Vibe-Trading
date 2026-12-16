@@ -13,6 +13,8 @@ from typing import Any, Awaitable, Callable
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
+from src.api._compat import _api_host, _host_validate_path_param
+
 
 def _recover_lead_archives() -> None:
     _get_run_store().recover_desk_runs()
@@ -42,9 +44,7 @@ def register_desk_run_routes(
     Resolves ``require_auth`` and ``require_event_stream_auth`` from the host
     ``api_server`` module via ``sys.modules`` when not passed explicitly.
     """
-    import sys as _sys
-
-    host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+    host = _api_host()
     if host is None:
         raise RuntimeError(
             "register_desk_run_routes: api_server module not in sys.modules; "
@@ -65,10 +65,6 @@ def register_desk_run_routes(
             yield state
 
     app.router.lifespan_context = lifespan_with_desk_recovery
-
-    def _host_validate_path_param(value: str, kind: str) -> None:
-        h = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
-        h._validate_path_param(value, kind)
 
     # --- Routes ---
 

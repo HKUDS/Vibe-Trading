@@ -9,13 +9,13 @@ import asyncio
 import importlib.util
 import logging
 import os
-import sys as _sys
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, status
 from pydantic import BaseModel, Field
 
+from src.api._compat import _api_host
 from src.config.accessor import get_env_value, reset_env_config
 from src.config.gildata_features import FEATURES_ENV, GildataFeature, selected_features
 from src.providers.settings import ModelOptions, SettingsStore
@@ -156,29 +156,13 @@ GILDATA_TOKEN_PLACEHOLDERS = {"", "your-gildata-token"}
 
 
 # ---------------------------------------------------------------------------
-# Host access helpers (late-binding for test monkeypatch compat)
-# ---------------------------------------------------------------------------
-
-
-def _host():
-    """Return the ``api_server`` module for late-access attribute reads.
-
-    Tests monkeypatch ``ENV_PATH``, ``ENV_EXAMPLE_PATH``, ``_baostock_supported``
-    and ``_baostock_installed`` directly on the ``api_server`` module; every
-    function that reads these symbols goes through ``_host()`` so monkeypatched
-    values take effect.
-    """
-    return _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
-
-
-# ---------------------------------------------------------------------------
 # Settings-exclusive helpers
 # ---------------------------------------------------------------------------
 
 
 def _baostock_supported() -> bool:
     """Check whether the project has a BaoStock loader implementation."""
-    host = _host()
+    host = _api_host()
     agent_dir = host.AGENT_DIR if host is not None else _AGENT_DIR
     loader_dir = agent_dir / "backtest" / "loaders"
     return any((loader_dir / name).exists() for name in ("baostock.py", "baostock_loader.py"))
@@ -190,7 +174,7 @@ def _baostock_installed() -> bool:
 
 
 def _settings_store() -> SettingsStore:
-    host = _host()
+    host = _api_host()
     return SettingsStore(host.ENV_PATH, getattr(host, "LEGACY_ENV_PATH", _AGENT_DIR / ".env"), host.ENV_EXAMPLE_PATH)
 
 
@@ -203,7 +187,7 @@ def _build_llm_settings_response(
     values: Optional[Dict[str, str]] = None,
 ) -> LLMSettingsResponse:
     """Build the public settings payload from dotenv values."""
-    host = _host()
+    host = _api_host()
     env_values = values if values is not None else _settings_store().read()
     provider_name = env_values.get("LANGCHAIN_PROVIDER", "openai").strip().lower()
     provider = LLM_PROVIDER_BY_NAME.get(provider_name, LLM_PROVIDER_BY_NAME["openai"])
@@ -308,7 +292,7 @@ def _build_data_source_settings_response(
     values: Optional[Dict[str, str]] = None,
 ) -> DataSourceSettingsResponse:
     """Build the public data source settings payload."""
-    host = _host()
+    host = _api_host()
     env_values = values if values is not None else _settings_store().read()
     token = env_values.get("TUSHARE_TOKEN", "")
     token_configured = host._is_configured_secret(token, TUSHARE_TOKEN_PLACEHOLDERS)
@@ -361,7 +345,7 @@ def register_settings_routes(
     require_settings_write_auth: AuthDep | None = None,
 ) -> None:
     """Mount the settings routes onto ``app``."""
-    host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+    host = _api_host()
 
     if host is None:
         raise RuntimeError(
@@ -394,7 +378,7 @@ def register_settings_routes(
     )
     async def update_llm_settings(payload: UpdateLLMSettingsRequest):
         """Persist project-local LLM settings and update the running process."""
-        host_ref = _host()
+        host_ref = _api_host()
         try:
             provider, model_name, reasoning_effort = check_provider_choice(
                 payload.provider, payload.model_name, payload.reasoning_effort
@@ -501,7 +485,7 @@ def register_settings_routes(
             }
             if not requested_base_url or base_url in trusted_base_urls:
                 saved_key = current_values.get(provider.api_key_env, "").strip()
-                if _host()._is_configured_secret(saved_key, LLM_API_KEY_PLACEHOLDERS):
+                if _api_host()._is_configured_secret(saved_key, LLM_API_KEY_PLACEHOLDERS):
                     api_key = saved_key
         discovery_values = dict(current_values)
         exported_disable_proxy = get_env_value("VIBE_TRADING_DISABLE_HTTP_PROXY")
@@ -531,7 +515,7 @@ def register_settings_routes(
     )
     async def update_data_source_settings(payload: UpdateDataSourceSettingsRequest):
         """Persist project-local data source credentials and update the running process."""
-        host_ref = _host()
+        host_ref = _api_host()
         current_values = _settings_store().read()
         updates: Dict[str, str] = {}
 

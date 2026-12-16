@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import uuid
 from contextlib import closing, contextmanager
 from functools import lru_cache
 from pathlib import Path
@@ -30,6 +31,12 @@ def _default_store_path() -> Path:
     :func:`src.config.paths.get_runtime_root`.
     """
     return get_runtime_root() / "scheduled_research" / _STORE_FILENAME
+
+
+def _encode(job: ScheduledResearchJob) -> str:
+    # Distinguish even a byte-identical delete/recreate within one clock tick.
+    # This token lives only in SQLite. Legacy rows remain valid CAS snapshots.
+    return json.dumps({**job.to_dict(), "_revision": uuid.uuid4().hex}, ensure_ascii=False)
 
 
 class DuplicateJobError(ValueError):
@@ -128,7 +135,7 @@ class ScheduledResearchJobStore:
         if validate:
             validate_schedule(job.schedule)
             validate_timezone_shape(job.timezone)
-        raw = json.dumps(job.to_dict(), ensure_ascii=False)
+        raw = _encode(job)
         with self._connection() as db:
             changed = db.execute(
                 "UPDATE jobs SET row=? WHERE id=? AND row=?",
@@ -141,7 +148,7 @@ class ScheduledResearchJobStore:
     @staticmethod
     def _put(db, job):
         db.execute("INSERT OR REPLACE INTO jobs VALUES(?,?)",
-                   (job.id, json.dumps(job.to_dict(), ensure_ascii=False)))
+                   (job.id, _encode(job)))
 
     # ------------------------------------------------------------------
     # Public API
@@ -188,7 +195,7 @@ class ScheduledResearchJobStore:
         with self._connection() as db:
             inserted = db.execute(
                 "INSERT INTO jobs(id, row) VALUES (?, ?) ON CONFLICT(id) DO NOTHING",
-                (job.id, json.dumps(job.to_dict(), ensure_ascii=False)),
+                (job.id, _encode(job)),
             ).rowcount
             if not inserted:
                 raise DuplicateJobError(
@@ -251,17 +258,23 @@ class ScheduledResearchJobStore:
         jobs.sort(key=lambda j: j.created_at, reverse=True)
         return jobs[:limit]
 
-    def delete(self, job_id: str) -> bool:
+    def delete(self, job_id: str, *, expected: ScheduledResearchJob | None = None) -> bool:
         """Remove a job by id.
 
         Args:
             job_id: Identifier of the job to remove.
+            expected: If supplied, require this exact stored revision.
 
         Returns:
             ``True`` when the job was found and removed; ``False`` when it was
-            not in the store.
+            missing or had changed.
         """
         with self._connection() as db:
+            if expected is not None:
+                return bool(db.execute(
+                    "DELETE FROM jobs WHERE id=? AND row=?",
+                    (job_id, getattr(expected, "_stored_row", None)),
+                ).rowcount)
             return bool(db.execute("DELETE FROM jobs WHERE id=?", (job_id,)).rowcount)
 
 

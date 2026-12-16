@@ -15,6 +15,8 @@ from typing import Any, Awaitable, Callable
 
 from fastapi import Depends, FastAPI
 
+from src.api._compat import _api_host
+
 AuthDep = Callable[..., Awaitable[Any] | Any]
 
 
@@ -31,9 +33,7 @@ def register_auth_routes(
             ``sys.modules`` (matches the other ``register_*_routes`` helpers).
     """
     if require_auth is None:
-        import sys as _sys
-
-        host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+        host = _api_host()
         if host is None:  # pragma: no cover — only triggers on weird import setups
             raise RuntimeError(
                 "register_auth_routes: api_server module not in sys.modules; "

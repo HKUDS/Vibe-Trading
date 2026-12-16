@@ -21,6 +21,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
+from src.api._compat import _api_host, _host_validate_path_param
 from src.api.run_artifacts import (
     EQUITY_CURVE_MAX_POINTS,
     build_run_preview,
@@ -691,9 +692,7 @@ def _build_response_from_run_dir(
     chart_symbols_out: Optional[List[str]] = None,
 ):
     """Build a run response from a persisted run directory."""
-    import sys as _sys
-
-    host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+    host = _api_host()
     RunResponse = host.RunResponse
     RAGSelection = host.RAGSelection
     Artifact = host.Artifact
@@ -853,9 +852,7 @@ def register_runs_routes(
     Resolves ``require_auth`` from the host ``api_server`` module via
     ``sys.modules`` when not passed explicitly.
     """
-    import sys as _sys
-
-    host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+    host = _api_host()
     if host is None:
         raise RuntimeError(
             "register_runs_routes: api_server module not in sys.modules; "
@@ -864,15 +861,6 @@ def register_runs_routes(
 
     if require_auth is None:
         require_auth = host.require_auth
-
-    # Late-access closures for shared host symbols (monkeypatch-safe)
-    def _host_validate_path_param(value: str, kind: str) -> None:
-        h = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
-        return h._validate_path_param(value, kind)
-
-    def _host_RUNS_DIR() -> Path:
-        h = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
-        return h.RUNS_DIR
 
     # Pydantic models for response_model (resolved at registration time)
     RunResponse = host.RunResponse
@@ -891,7 +879,7 @@ def register_runs_routes(
             Map filename -> source text.
         """
         _host_validate_path_param(run_id, "run_id")
-        run_dir = _host_RUNS_DIR() / run_id / "code"
+        run_dir = _api_host().RUNS_DIR / run_id / "code"
         if not run_dir.exists():
             raise HTTPException(status_code=404, detail=f"Code directory for run {run_id} not found")
         result = {}
@@ -912,7 +900,7 @@ def register_runs_routes(
             Object with pine script content and exists flag.
         """
         _host_validate_path_param(run_id, "run_id")
-        pine_path = _host_RUNS_DIR() / run_id / "artifacts" / "strategy.pine"
+        pine_path = _api_host().RUNS_DIR / run_id / "artifacts" / "strategy.pine"
         if not pine_path.exists():
             return {"exists": False, "content": None}
         return {
@@ -932,7 +920,7 @@ def register_runs_routes(
             :func:`src.api.run_artifacts.build_run_preview`.
         """
         _host_validate_path_param(run_id, "run_id")
-        run_dir = _host_RUNS_DIR() / run_id
+        run_dir = _api_host().RUNS_DIR / run_id
         if not run_dir.exists():
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail=f"Run {run_id} not found"
@@ -951,7 +939,7 @@ def register_runs_routes(
             pairwise IC correlation matrix (null when not computable).
         """
         _host_validate_path_param(run_id, "run_id")
-        run_dir = _host_RUNS_DIR() / run_id
+        run_dir = _api_host().RUNS_DIR / run_id
         if not run_dir.exists():
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -990,7 +978,7 @@ def register_runs_routes(
         _host_validate_path_param(run_id, "run_id")
         if chart_payload not in (None, "summary"):
             raise HTTPException(status_code=400, detail="invalid chart_payload")
-        run_dir = _host_RUNS_DIR() / run_id
+        run_dir = _api_host().RUNS_DIR / run_id
 
         if not run_dir.exists():
             raise HTTPException(
@@ -1027,7 +1015,7 @@ def register_runs_routes(
             HTTPException: 404 when the run directory does not exist.
         """
         _host_validate_path_param(run_id, "run_id")
-        run_dir = _host_RUNS_DIR() / run_id
+        run_dir = _api_host().RUNS_DIR / run_id
 
         if not run_dir.exists():
             raise HTTPException(
@@ -1045,7 +1033,7 @@ def register_runs_routes(
         from src.ui_services import load_run_context
 
         limit = min(max(1, limit), 100)
-        runs_dir = _host_RUNS_DIR()
+        runs_dir = _api_host().RUNS_DIR
 
         if not runs_dir.exists():
             return []

@@ -66,6 +66,13 @@ def test_websocket_only_buffers_active_streams_and_preserves_turn_metadata(tmp_p
         gateway = build_gateway_services(workspace_path=tmp_path)
         channel = WebSocketChannel({"allow_from": ["client"]}, bus, gateway=gateway)
         client, peer = Client(), Client()
+        for kind, detail in (
+            ("fork_chat", "fork_chat is not available in this runtime"),
+            ("transcribe_audio", "audio transcription is not configured"),
+        ):
+            await channel._dispatch_envelope(client, "client", {"type": kind, "chat_id": "one"})
+            assert client.frames[-1]["event"] == "error"
+            assert client.frames[-1]["detail"] == detail
         for path, event in ((tmp_path / "research", "session_updated"), (tmp_path.parent, "error")):
             await channel._dispatch_envelope(client, "client", {
                 "type": "set_workspace_scope", "chat_id": "one", "workspace_scope": {"root": str(path)},

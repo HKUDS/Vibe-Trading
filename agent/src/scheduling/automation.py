@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import contextmanager
 from datetime import UTC, datetime, time, timedelta
+import hashlib
 import json
 import logging
 import os
@@ -185,13 +186,25 @@ def snapshot(task_id=None, *, offset=0, limit=-1):
     return dict(hosts=hosts, tasks=tasks, total=total, allowed=enabled(), paper_allowed=_paper_allowed())
 
 
-def change_research(store, key, action):
+def _job_revision(job):
+    return hashlib.sha256(job._stored_row.encode()).hexdigest()
+
+
+def _task_revision(task):
+    # Host heartbeats, due time and run history may change during review.
+    fields = ("id", "kind", "label", "enabled", "ai", "details")
+    data = json.dumps([task[k] for k in fields], sort_keys=True)
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def change_research(store, key, action, *, expected_revision=None):
     """Pause or resume a user-authored research task.
 
     Args:
         store: Research job store.
         key: User job ID.
         action: Pause, resume or retry.
+        expected_revision: Stored job reviewed by the user.
 
     Returns:
         Updated job.
@@ -212,6 +225,8 @@ def change_research(store, key, action):
         or action not in ("pause", "resume", "retry")
     ):
         raise ValueError("invalid_action")
+    if expected_revision is not None and expected_revision != _job_revision(job):
+        raise ValueError("Task changed. Request a new proposal.")
     if (
         job.status in (JobStatus.RUNNING, JobStatus.EXPIRED, JobStatus.CANCELLED)
         or job.delivery.status == DeliveryStatus.SENDING
@@ -229,12 +244,13 @@ def change_research(store, key, action):
     return job
 
 
-def control(key, action):
+def control(key, action, *, expected_revision=None):
     """Persist a user action without waiting for market data.
 
     Args:
         key: Automation key.
         action: Pause, resume, request one check, or change diagnosis consent.
+        expected_revision: Optional reviewed task version.
 
     Raises:
         ValueError: Unknown target, unsupported action or unavailable worker.
@@ -242,7 +258,7 @@ def control(key, action):
     if not key.startswith(("paper:", "thesis:")):
         from src.scheduled_research.service import default_store
 
-        change_research(default_store(), key, action)
+        change_research(default_store(), key, action, expected_revision=expected_revision)
         return
     items = snapshot(key)["tasks"]
     if not items:
@@ -260,6 +276,11 @@ def control(key, action):
     if action == "check" and not item["host"]:
         raise ValueError("offline")
     with _db() as db:
+        if expected_revision is not None:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM tasks WHERE id=? AND present", (key,)).fetchone()
+            if not row or _task_revision(dict(row, details=json.loads(row["details"]))) != expected_revision:
+                raise ValueError("Task changed. Request a new proposal.")
         condition = " AND (owner IS NULL OR expires<=?)" if action == "check" else ""
         db.execute(
             "UPDATE tasks SET " + changes[action] + " WHERE id=? AND present" + condition,

@@ -16,12 +16,12 @@ registration slice.
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from fastapi import Depends, FastAPI, HTTPException, status
 from fastapi.concurrency import run_in_threadpool
 
+from src.api._compat import _api_host, _host_validate_path_param
 from src.api.attribution_core import _attribution_round_values, _build_attribution_payload
 
 logger = logging.getLogger(__name__)
@@ -50,9 +50,7 @@ def register_attribution_routes(
         RuntimeError: When the host module is absent from ``sys.modules`` and
             no explicit dependency was passed.
     """
-    import sys as _sys
-
-    host = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
+    host = _api_host()
     if host is None:
         raise RuntimeError(
             "register_attribution_routes: api_server module not in sys.modules; "
@@ -61,15 +59,6 @@ def register_attribution_routes(
 
     if require_auth is None:
         require_auth = host.require_auth
-
-    # Late-access closures for shared host symbols (monkeypatch-safe)
-    def _host_validate_path_param(value: str, kind: str) -> None:
-        h = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
-        return h._validate_path_param(value, kind)
-
-    def _host_RUNS_DIR() -> Path:
-        h = _sys.modules.get("api_server") or _sys.modules.get("agent.api_server")
-        return h.RUNS_DIR
 
     @app.get("/runs/{run_id}/attribution", dependencies=[Depends(require_auth)])
     async def get_run_attribution(run_id: str):
@@ -90,7 +79,7 @@ def register_attribution_routes(
                 run directory does not exist.
         """
         _host_validate_path_param(run_id, "run_id")
-        run_dir = _host_RUNS_DIR() / run_id
+        run_dir = _api_host().RUNS_DIR / run_id
         if not run_dir.exists():
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,

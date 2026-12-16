@@ -382,3 +382,12 @@ def test_unconfirmed_run_releases_old_outbox_on_explicit_resume(home):
     now = runtime.change_research(store, "job", "resume").next_run_at
     asyncio.run(executor.tick(now))
     assert sent == ["1"] and reads == ["0", "0", "1"]
+
+
+def test_paper_control_rejects_changed_task(home):
+    key = account(home)
+    proposal = proposals.propose_control(key, "pause")
+    runtime.control(key, "ai_on")
+    with pytest.raises(proposals.ProposalError, match="new proposal"):
+        proposals.commit_proposal(proposal["proposal_id"])
+    assert runtime.snapshot(key)["tasks"][0]["enabled"]

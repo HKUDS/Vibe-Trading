@@ -10,6 +10,7 @@ from typing import Any
 from rich.console import Console
 from rich.text import Text
 
+from cli.commands.common import _dispatch_slash
 from cli.theme import get_console
 
 
@@ -192,12 +193,7 @@ def run(ctx: Any = None, command: str = "history", *args: str) -> int:
     Returns:
         Handler exit status, or one for an unknown command.
     """
-    handler = _DISPATCH.get(command)
-    if handler is None:
-        console = _resolve_console()
-        console.print(Text(f"Unknown session command: /{command}", style="bold red"))
-        return 1
-    return handler(ctx, *args)
+    return _dispatch_slash("session", _DISPATCH, ctx, command, *args)
 
 
 __all__ = ["run", "cmd_history", "cmd_search", "cmd_export", "cmd_fork"]
