@@ -21,10 +21,10 @@ from src.session.compaction_ops import KEEP_RECENT, COLLAPSE_PRESERVE_RECENT, CO
 from src.session.context_budget import estimate_tokens
 from src.product.tool_results import _is_tool_success, _archive_backtest_result
 from src.tools._arguments import normalize_tool_run_dir
-from src.agent.tuning import _token_threshold, _llm_timeout_seconds, _stall_timeout_seconds
+from src.agent.tuning import _llm_timeout_seconds, _stall_timeout_seconds
 
 
-MICROCOMPACT_THRESHOLD = int(_token_threshold() * 0.5)
+MICROCOMPACT_THRESHOLD = 20_000  # Synthetic boundary for the helper tests only.
 
 def _apply_microcompact_gate(messages: list, called_ok: set | None = None) -> None:
     """Mirror AgentRuntime layer-1 gate (``loop.py`` ~572-573)."""

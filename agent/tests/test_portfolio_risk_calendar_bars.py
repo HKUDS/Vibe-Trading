@@ -77,14 +77,14 @@ def test_five_minute_us_bars_annualize_by_the_session_bar_count() -> None:
     assert volatility["downside_deviation_annualized"] == pytest.approx(0.099136, abs=5e-7)
 
 
-def test_intraday_factor_follows_the_serving_source() -> None:
+def test_intraday_factor_follows_market_despite_serving_source() -> None:
     records = _alternating_five_minute_records("2025-03-03 01:30")
 
     def fetch(**kwargs):
         assert kwargs["include_provenance"] is True
         return {
             "600519.SH": records, "AAPL.US": records,
-            "_provenance": {"600519.SH": {"source": "tencent"}, "AAPL.US": {"source": "yahoo"}},
+            "_provenance": {"600519.SH": {"source": "yahoo"}, "AAPL.US": {"source": "yahoo"}},
         }
 
     tool = PortfolioRiskXrayTool(data_fetcher=fetch)

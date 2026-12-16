@@ -196,14 +196,14 @@ class TestSingleMarketAnnualisationChecksTheServedData:
         from backtest.runner import _annualisation_bars
 
         data = self._frame(self._session(days=5, per_day=7, freq="1h"))
-        declared = calc_bars_per_year("1H", "yahoo")
+        declared = calc_bars_per_year("1H", "tushare")
         assert _annualisation_bars("1H", "yahoo", data, ["600519.SH"]) == declared
 
     def test_one_session_of_minute_bars_keeps_the_declared_count(self):
         from backtest.runner import _annualisation_bars
 
         data = self._frame(self._session(days=1, per_day=390, freq="1min"))
-        declared = calc_bars_per_year("1m", "yahoo")
+        declared = calc_bars_per_year("1m", "tushare")
         assert _annualisation_bars("1m", "yahoo", data, ["600519.SH"]) == declared
 
     # --- session shapes that a spacing measurement must tolerate ---
@@ -345,7 +345,7 @@ class TestSingleMarketAnnualisationChecksTheServedData:
         with caplog.at_level("WARNING", logger="backtest.runner"):
             resolved = _annualisation_bars("1m", "yahoo", data, ["600519.SH"])
 
-        assert resolved == calc_bars_per_year("1m", "yahoo")
+        assert resolved == calc_bars_per_year("1m", "tushare")
         assert any("matches no supported interval" in r.getMessage() for r in caplog.records)
 
     # --- properties the code relies on, each pinned against its mutation ---
@@ -355,21 +355,21 @@ class TestSingleMarketAnnualisationChecksTheServedData:
         from backtest.runner import _annualisation_bars
 
         data = self._frame(self._session(days=5, per_day=7, freq="1h"))
-        assert _annualisation_bars("30m", "yahoo", data, ["600519.SH"]) == calc_bars_per_year("1H", "yahoo")
+        assert _annualisation_bars("30m", "yahoo", data, ["600519.SH"]) == calc_bars_per_year("1H", "tushare")
 
     def test_four_hour_bars_declared_1h_switch_to_the_four_hour_count(self):
         """A 4x mismatch must switch too: the gate is 1.5, not a larger number."""
         from backtest.runner import _annualisation_bars
 
         data = self._frame(self._session(days=5, per_day=2, freq="4h"))
-        assert _annualisation_bars("1H", "yahoo", data, ["600519.SH"]) == calc_bars_per_year("4H", "yahoo")
+        assert _annualisation_bars("1H", "yahoo", data, ["600519.SH"]) == calc_bars_per_year("4H", "tushare")
 
     def test_spacing_inside_the_tolerance_keeps_the_declaration(self):
         """Bars 72 minutes apart declared 1H sit at ratio 1.2: not a mismatch."""
         from backtest.runner import _annualisation_bars
 
         data = self._frame(self._session(days=5, per_day=5, freq="72min"))
-        assert _annualisation_bars("1H", "yahoo", data, ["600519.SH"]) == calc_bars_per_year("1H", "yahoo")
+        assert _annualisation_bars("1H", "yahoo", data, ["600519.SH"]) == calc_bars_per_year("1H", "tushare")
 
     def test_spacing_near_a_neighbouring_interval_resolves_to_it(self):
         """Bars 72 minutes apart declared 30m are a mismatch (ratio 2.4) whose
@@ -378,21 +378,21 @@ class TestSingleMarketAnnualisationChecksTheServedData:
         from backtest.runner import _annualisation_bars
 
         data = self._frame(self._session(days=5, per_day=5, freq="72min"))
-        assert _annualisation_bars("30m", "yahoo", data, ["600519.SH"]) == calc_bars_per_year("1H", "yahoo")
+        assert _annualisation_bars("30m", "yahoo", data, ["600519.SH"]) == calc_bars_per_year("1H", "tushare")
 
     def test_bars_finer_than_declared_switch_as_well(self):
         """The gate is two-sided: hourly bars declared 1D annualise as 1H."""
         from backtest.runner import _annualisation_bars
 
         data = self._frame(self._session(days=5, per_day=7, freq="1h"))
-        assert _annualisation_bars("1D", "yahoo", data, ["600519.SH"]) == calc_bars_per_year("1H", "yahoo")
+        assert _annualisation_bars("1D", "yahoo", data, ["600519.SH"]) == calc_bars_per_year("1H", "tushare")
 
     def test_three_bars_are_too_few_to_overrule_the_declaration(self):
         """Two differences cannot outvote one gap, so the declaration stands."""
         from backtest.runner import _annualisation_bars
 
         data = self._frame(pd.bdate_range("2026-09-08", periods=3))
-        assert _annualisation_bars("1H", "yahoo", data, ["600519.SH"]) == calc_bars_per_year("1H", "yahoo")
+        assert _annualisation_bars("1H", "yahoo", data, ["600519.SH"]) == calc_bars_per_year("1H", "tushare")
 
     def test_only_price_frames_are_measured_even_when_a_panel_is_longer(self):
         """A longer injected panel must not win the measurement by length."""
@@ -441,3 +441,13 @@ class TestSingleMarketAnnualisationChecksTheServedData:
             _annualisation_bars("1H", "tushare", data, ["600519.SH"])
 
         assert any("1H" in r.getMessage() for r in caplog.records)
+
+
+def test_market_annualisation_does_not_depend_on_loader():
+    from backtest.runner import _annualisation_bars
+
+    frame = pd.DataFrame({"close": range(20)}, index=pd.date_range("2026-01-05 09:30", periods=20, freq="5min"))
+    for code, expected in (("000001.SZ", 48 * 252), ("BTC-USDT", 288 * 365), ("AAPL.US", 78 * 252)):
+        for source in ("auto", "local", "yfinance"):
+            assert _annualisation_bars("5m", source, {code: frame}, [code]) == expected
+            assert _annualisation_bars("1H", source, {code: frame}, [code]) == expected

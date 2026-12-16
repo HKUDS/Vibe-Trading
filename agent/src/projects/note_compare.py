@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import difflib
-import json
 from collections import Counter
 from itertools import islice
 from typing import Any
 
 from .models import NoteRevision
+from .store import canonical_json
 
 _MAX_DIFF_LINES = 400
 _METADATA_FIELDS = (
@@ -23,16 +23,6 @@ _METADATA_FIELDS = (
     "session_id",
     "run_id",
 )
-
-
-def _canonical_json(value: object) -> str:
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    )
 
 
 def _revision_summary(revision: NoteRevision) -> dict[str, Any]:
@@ -124,7 +114,7 @@ def _ordered_unmatched(
     remaining = unmatched.copy()
     result: list[dict[str, Any]] = []
     for item in evidence:
-        key = _canonical_json(item)
+        key = canonical_json(item)
         if remaining[key] > 0:
             result.append(item)
             remaining[key] -= 1
@@ -135,8 +125,8 @@ def _evidence_comparison(
     from_revision: NoteRevision,
     to_revision: NoteRevision,
 ) -> dict[str, Any]:
-    from_sequence = tuple(_canonical_json(item) for item in from_revision.evidence)
-    to_sequence = tuple(_canonical_json(item) for item in to_revision.evidence)
+    from_sequence = tuple(canonical_json(item) for item in from_revision.evidence)
+    to_sequence = tuple(canonical_json(item) for item in to_revision.evidence)
     from_counts = Counter(from_sequence)
     to_counts = Counter(to_sequence)
     added = _ordered_unmatched(to_revision.evidence, to_counts - from_counts)

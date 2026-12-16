@@ -938,13 +938,13 @@ export const api = {
   listScheduledRuns: (signal?: AbortSignal) => request<ScheduledRun[]>("/scheduled-runs", { signal }),
   createScheduledRun: (body: CreateScheduledRunRequest) =>
     request<ScheduledRun>("/scheduled-runs", { method: "POST", body: JSON.stringify(body) }),
-  updateScheduledRun: (id: string, body: UpdateScheduledRunRequest) =>
-    request<ScheduledRun>(`/scheduled-runs/${encodeURIComponent(id)}`, {
+  updateScheduledRun: (id: string, body: UpdateScheduledRunRequest, revision: string) =>
+    request<ScheduledRun>(`/scheduled-runs/${encodeURIComponent(id)}?revision=${encodeURIComponent(revision)}`, {
       method: "PATCH",
       body: JSON.stringify(body),
     }),
-  deleteScheduledRun: (id: string) =>
-    request<void>(`/scheduled-runs/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  deleteScheduledRun: (id: string, revision: string) =>
+    request<void>(`/scheduled-runs/${encodeURIComponent(id)}?revision=${encodeURIComponent(revision)}`, { method: "DELETE" }),
   commitScheduledResearchProposal: (proposalId: string) =>
     request<ScheduledResearchProposal>(
       `/scheduled-runs/proposals/${encodeURIComponent(proposalId)}/commit`,
@@ -1240,6 +1240,7 @@ export interface VerdictRecord {
 }
 
 export interface ScheduledRun {
+  revision: string;
   paused?: boolean;
   execution_result?: string | null;
   run_history?: {at:number;result:string;session_id:string|null;tokens:number|null}[];

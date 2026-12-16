@@ -39,7 +39,9 @@ def _now():
 
 def enabled():
     """Return whether this host accepts automatic work, respecting explicit opt-out."""
-    return get_env_config().agent_tuning.vibe_trading_enable_scheduler
+    from src.scheduled_research.executor import scheduler_enabled_from_env
+
+    return scheduler_enabled_from_env()
 
 
 def _paper_allowed():
@@ -186,10 +188,6 @@ def snapshot(task_id=None, *, offset=0, limit=-1):
     return dict(hosts=hosts, tasks=tasks, total=total, allowed=enabled(), paper_allowed=_paper_allowed())
 
 
-def _job_revision(job):
-    return hashlib.sha256(job._stored_row.encode()).hexdigest()
-
-
 def _task_revision(task):
     # Host heartbeats, due time and run history may change during review.
     fields = ("id", "kind", "label", "enabled", "ai", "details")
@@ -212,6 +210,7 @@ def change_research(store, key, action, *, expected_revision=None):
     Raises:
         ValueError: Protected, missing or active task.
     """
+    from src.scheduled_research.store import _job_revision
     from src.scheduled_research.models import JobStatus, DeliveryStatus
     from src.scheduling.system_jobs import is_safe_job_id
     from src.scheduling.triggers import next_due

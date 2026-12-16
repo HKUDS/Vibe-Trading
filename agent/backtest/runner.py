@@ -940,7 +940,7 @@ _MARKET_TO_SOURCE = {
 
 
 def _detect_source(code: str) -> str:
-    """Infer legacy source name from symbol (back-compat for metrics/engine).
+    """Infer a source label only when loader provenance was not recorded.
 
     Args:
         code: Ticker / symbol string.
@@ -1621,7 +1621,6 @@ def _run_with_signal(
     signal_engine = make_signal()
 
     # Annualization bars
-    effective_source = _detect_primary_source(codes, source)
     # Cross-market: use calendar-day annualization (bars_per_year=None)
     market_types = {_detect_market(c) for c in codes}
     if len(market_types) > 1:
@@ -1629,14 +1628,16 @@ def _run_with_signal(
     else:
         annualisation_warnings: list[str] = []
         bars_per_year = _annualisation_bars(
-            interval, effective_source, data_map, codes, warnings=annualisation_warnings
+            interval, source, data_map, codes, warnings=annualisation_warnings
         )
         if annualisation_warnings:
             config["_run_card_annualisation_warning"] = annualisation_warnings[0]
     config["_run_card_bars_per_year"] = bars_per_year
-    from backtest.metrics import trading_days_per_year
+    from backtest.metrics import _market_bars_per_year
 
-    config["_run_card_trading_days"] = trading_days_per_year(effective_source)
+    config["_run_card_trading_days"] = (
+        _market_bars_per_year("1D", next(iter(market_types))) if len(market_types) == 1 else 365
+    )
 
     # Every source has already been fetched, sanitized, and enriched above.
     # Reuse that exact snapshot so provider costs and run-card provenance stay
@@ -1656,7 +1657,7 @@ def _run_with_signal(
     if config.get("engine", "daily") == "options":
         from backtest.engines.options_portfolio import run_options_backtest
         return run_options_backtest(config, loader, signal_engine, run_dir, bars_per_year=bars_per_year)
-    market_engine = _create_market_engine(effective_source, config, codes)
+    market_engine = _create_market_engine(source, config, codes)
     return market_engine.run_backtest(config, loader, signal_engine, run_dir, bars_per_year=bars_per_year)
 
 
@@ -1747,8 +1748,8 @@ def _annualisation_bars(
     hour for hourly bars regardless of session length or 24x7 trading.
 
     On a mismatch the count still comes from
-    :func:`~backtest.metrics.calc_bars_per_year` -- looked up with the interval
-    the spacing actually matches -- so the per-source trading-day table keeps
+    :func:`~backtest.metrics._market_bars_per_year` -- looked up with the interval
+    the spacing actually matches -- so the market session calendar keeps
     producing the number and a run card never picks up a window-dependent one.
     A weekly or monthly file declared ``1D`` matches ``1W`` / ``1M`` (52 / 12).
     Bars spaced wider than daily that match no supported interval (a quarterly
@@ -1757,7 +1758,7 @@ def _annualisation_bars(
 
     Args:
         interval: Bar size the caller declared.
-        source: Primary source name, for the per-source trading-day table.
+        source: Original loader label, retained for callers.
         data_map: Fetched ``code -> frame`` map.
         codes: The instrument codes.
         warnings: When given, a mismatch report is appended here as well as
@@ -1768,14 +1769,16 @@ def _annualisation_bars(
         spacing matches when the two disagree; or the calendar count of a
         spacing wider than every supported interval.
     """
-    from backtest.metrics import _normalize_interval, calc_bars_per_year
+    from backtest.metrics import _normalize_interval, _market_bars_per_year
+
+    market = _detect_market(codes[0])
 
     def _report(message: str) -> None:
         logger.warning("%s", message)
         if warnings is not None:
             warnings.append(message)
 
-    declared = calc_bars_per_year(interval, source)
+    declared = _market_bars_per_year(interval, market)
     declared_spacing = _INTERVAL_SECONDS.get(_normalize_interval(interval))
     observed = _observed_spacing(data_map, codes)
     if declared_spacing is None or observed is None:
@@ -1810,7 +1813,7 @@ def _annualisation_bars(
         )
         return declared
 
-    resolved = calc_bars_per_year(matched, source)
+    resolved = _market_bars_per_year(matched, market)
     _report(
         f"interval={interval} declares bars spaced {declared_spacing:.0f}s but the served "
         f"data is spaced {observed:.0f}s; annualising as {matched} ({resolved} bars/year) "
@@ -1842,25 +1845,6 @@ def _select_market_engine(source: str, config: dict, codes: List[str]):
     if len(keys) > 1:
         return CompositeEngine(config, codes)
     return _build_rule_engines(config, codes)[keys.pop()]
-
-
-def _detect_primary_source(codes: List[str], source: str) -> str:
-    """Pick primary source for annualization (e.g. bars per year).
-
-    Args:
-        codes: All symbols.
-        source: Config ``source`` field.
-
-    Returns:
-        Dominant source name.
-    """
-    if source != "auto":
-        return source
-    groups = _group_codes_by_source(codes)
-    if len(groups) == 1:
-        return list(groups.keys())[0]
-    # Mixed: use the source with the most symbols
-    return max(groups, key=lambda s: len(groups[s]))
 
 
 def _fetch_auto(codes: List[str], config: dict, interval: str = "1D") -> dict:

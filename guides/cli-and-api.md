@@ -341,7 +341,9 @@ vibe-trading serve --port 8899
 | `GET` | `/scheduled-runs` | List scheduled jobs |
 | `GET` | `/scheduled-runs/status` | Executor state and configured delivery targets |
 | `GET` | `/scheduled-runs/{job_id}` | Read one scheduled job |
-| `DELETE` | `/scheduled-runs/{job_id}` | Cancel a scheduled job |
+| `PATCH` | `/scheduled-runs/{job_id}` | Edit a job. Pass the reviewed job’s `revision` as a query parameter to reject stale edits with HTTP 409. |
+| `DELETE` | `/scheduled-runs/{job_id}` | Cancel a job. Use `?revision=…` from the list or detail response to protect against ID reuse. |
+| `POST` | `/scheduled-runs/{job_id}/automation` | Set `action` to `pause`, `resume` or `retry` and pass the reviewed `revision`. After a conflict, reload and review the job before retrying. |
 | `POST` | `/scheduled-runs/proposals/{proposal_id}/commit` | Confirm an agent-proposed create/cancel |
 | `POST` | `/scheduled-runs/proposals/{proposal_id}/discard` | Discard an agent proposal |
 | `GET` | `/scheduled-runs/playbooks` | List the research templates |

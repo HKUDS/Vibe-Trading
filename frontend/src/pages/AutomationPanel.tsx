@@ -5,6 +5,7 @@ import { request } from "@/lib/api";
 
 interface Task {
   id: string;
+  revision: string;
   kind: "paper" | "shadow" | "thesis";
   label: string;
   enabled: number;
@@ -126,7 +127,7 @@ export function AutomationPanel({
         if (reply.status !== "settled") throw new Error(reply.status);
       } else
         await request(
-          "/api/automations?" + new URLSearchParams({ key: task.id, action }),
+          "/api/automations?" + new URLSearchParams({ key: task.id, action, revision: task.revision }),
           { method: "POST" },
         );
       refresh((n) => n + 1);
@@ -438,11 +439,13 @@ export function AutomationPanel({
 
 export function ResearchControls({
   id,
+  revision,
   paused,
   failed,
   refresh,
 }: {
   id: string;
+  revision: string;
   paused?: boolean;
   failed: boolean;
   refresh: () => Promise<void>;
@@ -456,8 +459,8 @@ export function ResearchControls({
       await request(
         "/scheduled-runs/" +
           encodeURIComponent(id) +
-          "/automation?action=" +
-          (paused ? "resume" : failed ? "retry" : "pause"),
+          "/automation?" +
+          new URLSearchParams({ action: paused ? "resume" : failed ? "retry" : "pause", revision }),
         { method: "POST" },
       );
       setError(false);

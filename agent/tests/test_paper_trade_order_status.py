@@ -18,6 +18,7 @@ from decimal import Decimal
 
 import pytest
 
+from tests.paper_snapshot import replay_snapshot
 from src.paper.matching.order_lifecycle import (
     STATUS_CANCELED,
     STATUS_FILLED,
@@ -27,7 +28,6 @@ from src.paper.matching.order_lifecycle import (
     OrderLifecycleError,
     OrderRequest,
     assign_ids,
-    replay_snapshot,
 )
 
 D = Decimal

@@ -21,10 +21,6 @@ def _setting(override_name: str, config_name: str, *, nonnegative: bool = False)
     return getattr(get_env_config().agent_tuning, config_name)
 
 
-def _token_threshold() -> int:
-    return _setting("TOKEN_THRESHOLD", "token_threshold")
-
-
 def _heartbeat_interval_s() -> float:
     return _setting("HEARTBEAT_INTERVAL_S", "vt_heartbeat_interval_s")
 

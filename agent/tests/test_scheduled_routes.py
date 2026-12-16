@@ -773,3 +773,20 @@ def test_create_cannot_replace_existing_job(client, store, state):
         response = client.post(path, json={"id": job.id, **fields})
         assert response.status_code == 409, response.text
         assert store.get(job.id).to_dict() == before
+
+
+def test_reviewed_revision_guards_edit_and_delete(client, store):
+    job = _seed(store)
+    path = f"/scheduled-runs/{job.id}"
+    old = client.get(path).json()["revision"]
+    store.delete(job.id)
+    store.create(job)
+    for method in ("patch", "delete"):
+        kwargs = {"json": {"title": "stale"}} if method == "patch" else {}
+        assert client.request(method, path, params={"revision": old}, **kwargs).status_code == 409
+        assert store.get(job.id).title == job.title
+    current = client.get(path).json()["revision"]
+    updated = client.patch(path, params={"revision": current}, json={"title": "updated"})
+    assert updated.status_code == 200
+    assert client.delete(path, params={"revision": current}).status_code == 409
+    assert client.delete(path, params={"revision": updated.json()["revision"]}).status_code == 204

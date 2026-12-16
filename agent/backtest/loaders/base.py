@@ -1270,3 +1270,20 @@ class DataLoaderProtocol(Protocol):
             Mapping ``{symbol: DataFrame(trade_date, open, high, low, close, volume)}``.
         """
         ...
+
+
+def _fetch_cached_batch(source, codes, interval, start_date, end_date, fetch_one, log):
+    """Cache each instrument independently and continue on a single source failure."""
+    result = {}
+    for code in codes:
+        try:
+            frame = cached_loader_fetch(
+                source=source, symbol=code, timeframe=interval,
+                start_date=start_date, end_date=end_date, fields=None,
+                fetch=lambda code=code: fetch_one(code, start_date, end_date),
+            )
+            if frame is not None and not frame.empty:
+                result[code] = frame
+        except Exception as exc:
+            log.warning("%s failed for %s: %s", source, code, exc)
+    return result

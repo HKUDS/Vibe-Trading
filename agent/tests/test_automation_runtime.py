@@ -196,12 +196,15 @@ def test_status_endpoint_cannot_bypass_write_auth(home):
 
     app.dependency_overrides[require_settings_write_auth] = refuse
     client = TestClient(app)
-    assert client.get("/api/automations").json()["total"] == 1
-    params = {"key": key, "action": "ai_on"}
+    state = client.get("/api/automations").json()
+    assert state["total"] == 1
+    params = {"key": key, "action": "ai_on", "revision": state["tasks"][0]["revision"]}
     assert client.post("/api/automations", params=params).status_code == 403
     assert runtime.snapshot(key)["tasks"][0]["ai"] == 0
     app.dependency_overrides[require_settings_write_auth] = lambda: None
     assert client.post("/api/automations", params=params).status_code == 202
+    assert client.post("/api/automations", params={**params, "action": "pause"}).status_code == 409
+    assert runtime.snapshot(key)["tasks"][0]["enabled"]
     assert runtime.snapshot(key)["tasks"][0]["ai"] == 1
 
 

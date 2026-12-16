@@ -193,9 +193,9 @@ def _persist(job: Any) -> Optional[str]:
 def _scheduler_enabled() -> bool:
     """Return whether the background executor is switched on for this install."""
     try:
-        from src.config.accessor import get_env_config
+        from src.scheduled_research.executor import scheduler_enabled_from_env
 
-        return bool(get_env_config().agent_tuning.vibe_trading_enable_scheduler)
+        return scheduler_enabled_from_env()
     except Exception:  # noqa: BLE001 — a config problem must not break the print
         return False
 

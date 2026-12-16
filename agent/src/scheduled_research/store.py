@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import uuid
@@ -31,6 +32,11 @@ def _default_store_path() -> Path:
     :func:`src.config.paths.get_runtime_root`.
     """
     return get_runtime_root() / "scheduled_research" / _STORE_FILENAME
+
+
+def _job_revision(job: ScheduledResearchJob) -> str:
+    """Opaque version of the exact SQLite snapshot, including legacy rows."""
+    return hashlib.sha256(job._stored_row.encode()).hexdigest()
 
 
 def _encode(job: ScheduledResearchJob) -> str:
@@ -192,15 +198,18 @@ class ScheduledResearchJobStore:
         """
         validate_schedule(job.schedule)
         validate_timezone_shape(job.timezone)
+        raw = _encode(job)
         with self._connection() as db:
             inserted = db.execute(
                 "INSERT INTO jobs(id, row) VALUES (?, ?) ON CONFLICT(id) DO NOTHING",
-                (job.id, _encode(job)),
+                (job.id, raw),
             ).rowcount
             if not inserted:
                 raise DuplicateJobError(
                     f"Job {job.id!r} already exists. Choose another ID or edit the existing job."
                 )
+
+        job._stored_row = raw
 
     def upsert(self, job: ScheduledResearchJob, *, validate: bool = True) -> None:
         """Write a trusted system job during reconciliation.

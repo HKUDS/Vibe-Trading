@@ -27,7 +27,7 @@ from typing import Dict, List, Optional
 import pandas as pd
 
 from backtest.loaders._http import resolve_min_interval, throttled_get_json
-from backtest.loaders.base import cached_loader_fetch, validate_date_range
+from backtest.loaders.base import _fetch_cached_batch, validate_date_range
 from backtest.loaders.registry import register
 
 logger = logging.getLogger(__name__)
@@ -147,25 +147,10 @@ class DataLoader:
             logger.warning("alphavantage skipped: %s not set", _API_KEY_ENV)
             return {}
 
-        result: Dict[str, pd.DataFrame] = {}
-        for code in codes:
-            try:
-                df = cached_loader_fetch(
-                    source=self.name,
-                    symbol=code,
-                    timeframe=interval,
-                    start_date=start_date,
-                    end_date=end_date,
-                    fields=None,
-                    fetch=lambda code=code: self._fetch_one(
-                        code, start_date, end_date, api_key
-                    ),
-                )
-                if df is not None and not df.empty:
-                    result[code] = df
-            except Exception as exc:  # noqa: BLE001 - one bad symbol must not abort the batch
-                logger.warning("alphavantage failed for %s: %s", code, exc)
-        return result
+        return _fetch_cached_batch(
+            self.name, codes, interval, start_date, end_date,
+            lambda code, start, end: self._fetch_one(code, start, end, api_key), logger,
+        )
 
     def _fetch_one(
         self, code: str, start_date: str, end_date: str, api_key: str,

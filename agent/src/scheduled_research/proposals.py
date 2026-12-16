@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from src.config.paths import get_runtime_root
-from src.scheduled_research.store import DuplicateJobError
+from src.scheduled_research.store import DuplicateJobError, _job_revision
 from src.scheduled_research.service import (
     build_job_from_draft,
     default_store,
@@ -122,8 +122,6 @@ def propose_create(
 
 
 def propose_cancel(job_id: str, *, session_id: str | None = None) -> dict[str, Any]:
-    from src.scheduling.automation import _job_revision
-
     job = default_store().get(job_id)
     if job is None:
         raise ProposalError(f"scheduled research job {job_id!r} was not found")
@@ -158,7 +156,7 @@ def propose_control(job_id: str, operation: str, *, session_id: str | None = Non
     Raises:
         ProposalError: Unknown target or operation.
     """
-    from src.scheduling.automation import _job_revision, _task_revision, snapshot
+    from src.scheduling.automation import _task_revision, snapshot
 
     if operation not in ("pause", "resume", "check"):
         raise ProposalError("unsupported operation")
@@ -274,7 +272,6 @@ def commit_proposal(proposal_id: str) -> dict[str, Any]:
             if target is not None:
                 _ensure_not_system_job(target.id, target.source_type, "cancelled")
             _ensure_not_system_job(payload["job_id"], None, "cancelled")
-            from src.scheduling.automation import _job_revision
             if target is None:
                 raise ProposalError("scheduled research job no longer exists")
             if payload.get("job_revision") != _job_revision(target) or not store.delete(

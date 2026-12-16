@@ -95,6 +95,18 @@ describe("api request helper", () => {
     vi.resetModules();
   });
 
+  it("binds edits and deletes to the reviewed schedule revision", async () => {
+    const send = vi.fn()
+      .mockResolvedValueOnce(Response.json({}))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", send);
+    const { api } = await loadApiModule();
+    await api.updateScheduledRun("job", { title: "edited" }, "before");
+    await api.deleteScheduledRun("job", "after");
+    expect(send).toHaveBeenCalledWith(expect.stringMatching(/scheduled-runs\/job\?revision=before$/), expect.objectContaining({ method: "PATCH" }));
+    expect(send).toHaveBeenCalledWith(expect.stringMatching(/scheduled-runs\/job\?revision=after$/), expect.objectContaining({ method: "DELETE" }));
+  });
+
   it("rejects non-JSON responses with a descriptive error", async () => {
     vi.stubGlobal(
       "fetch",

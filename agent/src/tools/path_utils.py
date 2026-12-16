@@ -519,3 +519,11 @@ def safe_run_id(run_id: str, *, roots: FileRoots) -> Path:
         f"run_id {run_id!r} was not found under allowed run roots.\n"
         f"{_describe_roots(roots)}"
     )
+
+
+def _resolve_write_path(file_path: str, run_dir: str | None, roots: FileRoots) -> Path:
+    """Apply the same workspace and write-root policy to edits and new files."""
+    return resolve_safe_path(
+        file_path=file_path, run_dir=run_dir, allowed_roots=allowed_write_roots(roots=roots),
+        roots=roots, purpose="write",
+    )

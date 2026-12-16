@@ -17,7 +17,7 @@ from starlette.responses import Response
 from src.api._compat import _api_host, _host_validate_path_param
 from src.config.accessor import get_env_config
 from src.scheduled_research.models import contains_pdf_password
-from src.scheduled_research.store import DuplicateJobError, default_store as _get_scheduled_research_store
+from src.scheduled_research.store import DuplicateJobError, _job_revision, default_store as _get_scheduled_research_store
 
 if TYPE_CHECKING:
     from src.scheduled_research.models import ScheduledResearchJob
@@ -412,6 +412,7 @@ class CreateRunFromPlaybookRequest(BaseModel):
 class ScheduledRunResponse(BaseModel):
     """API response for a single scheduled job."""
 
+    revision: str
     paused: bool = False
     execution_result: Optional[str] = None
     run_history: list[dict[str, Any]] = Field(default_factory=list)
@@ -494,6 +495,7 @@ def _job_to_response(job: ScheduledResearchJob) -> "ScheduledRunResponse":
     last_verdict = payload.pop("last_verdict", None)
     return ScheduledRunResponse(
         **payload,
+        revision=_job_revision(job),
         last_verdict=last_verdict,
         delivery_status=delivery.get("status", "none"),
         delivery_error=delivery.get("error"),
@@ -501,6 +503,26 @@ def _job_to_response(job: ScheduledResearchJob) -> "ScheduledRunResponse":
         delivery_attempts=delivery.get("attempts", 0),
         delivery_provider_message_id=delivery.get("provider_message_id"),
     )
+
+
+def _check_revision(job, revision):
+    # Legacy API callers may omit the precondition. Web always sends it.
+    if revision is not None and revision != _job_revision(job):
+        raise HTTPException(status_code=409, detail="Task changed. Refresh and review it before retrying.")
+
+
+def _configure_created_job(job, request):
+    from src.scheduled_research.service import _configure_job
+
+    ref = request.delivery_target_ref
+    direct = None
+    if not ref and isinstance(request, CreateScheduledRunRequest):
+        direct = (request.delivery_channel, request.delivery_target)
+    _configure_job(job, request.end_at, {
+        "mode": "configured" if ref else "in_app", "target_ref": ref,
+        "format": request.delivery_format, "protect_pdf": request.protect_pdf,
+    }, direct=direct, password_check=_email_pdf_password_configured)
+    job.project_id = _checked_project_target(request.project_id)
 
 
 def _email_pdf_password_configured() -> bool:
@@ -556,114 +578,20 @@ def register_scheduled_routes(
         The job is persisted immediately. No execution is triggered.
         """
         from src.api.scheduled_guards import ensure_authorable_job_id
-        from src.scheduled_research.executor import next_due
-        from src.scheduled_research.models import (
-            JobStatus,
-            ScheduledResearchJob,
-            is_interval_schedule,
-            validate_schedule,
-            validate_timezone,
-            validate_timezone_shape,
-        )
+        from src.scheduled_research.service import _prompt_job
 
         ensure_authorable_job_id(request.id)
         if contains_pdf_password(request.config):
             raise HTTPException(status_code=422, detail="config must not include pdf_password")
-
         try:
-            validate_schedule(request.schedule)
-            # Interval schedules ignore the timezone, and the executor
-            # deliberately skips resolving it for them so an interval job keeps
-            # advancing on a host whose timezone database lacks the key. The
-            # create path follows the same rule: only a cron schedule, whose
-            # evaluation actually needs the zone, resolves it. Both forms still
-            # reject a blank value.
-            if is_interval_schedule(request.schedule):
-                validate_timezone_shape(request.timezone)
-            else:
-                validate_timezone(request.timezone)
+            job = _prompt_job(
+                request.id or str(uuid.uuid4()), request.title or "", request.prompt,
+                request.schedule, request.timezone, int(time.time() * 1000),
+                next_run_at=request.next_run_at, config=request.config,
+            )
+            _configure_created_job(job, request)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-        now_ms = int(time.time() * 1000)
-        next_run_at = request.next_run_at
-        if next_run_at is None:
-            next_run_at = now_ms
-            if request.timezone is not None and not is_interval_schedule(request.schedule):
-                # A timezone-carrying cron job's contract is the authored wall
-                # clock, so its first fire is the first authored occurrence —
-                # not the creation moment. Interval jobs and timezone-less
-                # jobs keep the pre-existing immediate-first-fire default.
-                try:
-                    next_run_at = next_due(request.schedule, now_ms, request.timezone)
-                except ValueError as exc:
-                    raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-        if request.end_at is not None:
-            if request.end_at <= now_ms:
-                raise HTTPException(status_code=422, detail="end_at must be in the future")
-            if next_run_at > request.end_at:
-                raise HTTPException(
-                    status_code=422, detail="the first scheduled run occurs after end_at"
-                )
-
-        delivery_channel = request.delivery_channel
-        delivery_target = request.delivery_target
-        delivery_target_label = None
-        if request.delivery_target_ref:
-            from src.channels.targets import resolve_delivery_target
-
-            try:
-                resolved_target = resolve_delivery_target(request.delivery_target_ref)
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-            delivery_channel = resolved_target.channel
-            delivery_target = resolved_target.target
-            delivery_target_label = resolved_target.label
-        delivery_channel = (delivery_channel or "").strip() or None
-        delivery_target = (delivery_target or "").strip() or None
-        if delivery_channel is None:
-            delivery_target = None
-        elif delivery_target is None:
-            raise HTTPException(
-                status_code=422,
-                detail="delivery_target is required when delivery_channel is set",
-            )
-
-        if request.delivery_format is not None and delivery_channel != "email":
-            raise HTTPException(
-                status_code=422,
-                detail="delivery_format is supported only for email delivery",
-            )
-        if request.protect_pdf and request.delivery_format != "pdf":
-            raise HTTPException(status_code=422, detail="protect_pdf requires PDF email delivery")
-        if request.protect_pdf and delivery_channel != "email":
-            raise HTTPException(status_code=422, detail="protect_pdf requires Email delivery")
-        if request.protect_pdf and not _email_pdf_password_configured():
-            raise HTTPException(
-                status_code=422,
-                detail="PDF protection requested but no PDF password is configured",
-            )
-
-        job = ScheduledResearchJob(
-            id=request.id or str(uuid.uuid4()),
-            title=request.title or "",
-            prompt=request.prompt,
-            schedule=request.schedule,
-            next_run_at=next_run_at,
-            status=JobStatus.PENDING,
-            created_at=now_ms,
-            config=request.config,
-            timezone=request.timezone,
-            end_at=request.end_at,
-            delivery_channel=delivery_channel,
-            delivery_target=delivery_target,
-            delivery_target_ref=request.delivery_target_ref,
-            delivery_target_label=delivery_target_label,
-            delivery_format=request.delivery_format,
-            protect_pdf=request.protect_pdf,
-            project_id=_checked_project_target(request.project_id),
-        )
         _create_job(job)
         return _job_to_response(job)
 
@@ -729,6 +657,7 @@ def register_scheduled_routes(
     async def update_scheduled_run(
         job_id: str,
         request: UpdateScheduledRunRequest,
+        revision: str | None = None,
     ) -> ScheduledRunResponse:
         """Update future configuration without deleting the job or its history."""
         from src.api.scheduled_guards import guard_system_job_mutation
@@ -751,6 +680,7 @@ def register_scheduled_routes(
                 status_code=404, detail=f"scheduled run {job_id} not found"
             )
         guard_system_job_mutation(job.id, job.source_type)
+        _check_revision(job, revision)
         if job.status == JobStatus.RUNNING or job.delivery.status == DeliveryStatus.SENDING:
             raise HTTPException(
                 status_code=409,
@@ -925,14 +855,19 @@ def register_scheduled_routes(
         status_code=status.HTTP_204_NO_CONTENT,
         dependencies=[Depends(require_auth)],
     )
-    async def delete_scheduled_run(job_id: str) -> Response:
+    async def delete_scheduled_run(job_id: str, revision: str | None = None) -> Response:
         """Cancel (delete) a scheduled research job by id."""
         from src.api.scheduled_guards import guard_system_job_deletion
 
         _host_validate_path_param(job_id, "job_id")
         guard_system_job_deletion(job_id)
-        removed = _get_scheduled_research_store().delete(job_id)
-        if not removed:
+        store = _get_scheduled_research_store()
+        job = store.get(job_id)
+        if job is not None:
+            _check_revision(job, revision)
+            if not store.delete(job_id, expected=job):
+                raise HTTPException(status_code=409, detail="Task changed. Refresh and review it before retrying.")
+        else:
             raise HTTPException(
                 status_code=404, detail=f"scheduled run {job_id} not found"
             )
@@ -1040,31 +975,11 @@ def register_scheduled_routes(
                 variables=request.variables,
                 config=request.config,
                 next_run_at=request.next_run_at,
-                delivery_target_ref=request.delivery_target_ref,
-                delivery_format=request.delivery_format,
-                protect_pdf=request.protect_pdf,
                 **kwargs,
             )
+            _configure_created_job(job, request)
         except ValueError as exc:
-            # Covers PlaybookError (undeclared/oversized variable) and the
-            # schedule / timezone / cron-window failures, all ValueError.
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-        if job.protect_pdf and not _email_pdf_password_configured():
-            raise HTTPException(
-                status_code=422,
-                detail="PDF protection requested but no PDF password is configured",
-            )
-        job.project_id = _checked_project_target(request.project_id)
-
-        now_ms = int(time.time() * 1000)
-        if request.end_at is not None:
-            if request.end_at <= now_ms or job.next_run_at > request.end_at:
-                raise HTTPException(
-                    status_code=422,
-                    detail="end_at must be in the future and after the first run",
-                )
-            job.end_at = request.end_at
         job.title = request.title or playbook.name
         _create_job(job)
         return _job_to_response(job)

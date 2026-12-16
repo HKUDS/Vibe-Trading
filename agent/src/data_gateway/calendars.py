@@ -8,6 +8,15 @@ from pathlib import Path
 _POLICY = json.loads(Path(__file__).with_name("calendars.json").read_text())
 
 
+def _annual_sessions(market: str) -> tuple[int, int]:
+    """Return convention days per year and trading minutes per regular session."""
+    policy = _POLICY["annualisation"]
+    return (
+        policy["days"].get(market, policy["default_days"]),
+        policy["minutes"].get(market, policy["default_minutes"]),
+    )
+
+
 class CalendarCoverageError(ValueError):
     """Observed timestamps do not match the requested exchange grid."""
 

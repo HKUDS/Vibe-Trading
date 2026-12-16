@@ -593,13 +593,12 @@ def _saved_bars_per_year(config: Dict[str, Any], equity: pd.Series, run_dir: Pat
     codes = [code for code in config.get("codes") or [] if isinstance(code, str) and code]
     if not codes:
         return 252
-    from backtest.runner import _annualisation_bars, _detect_market, _detect_primary_source
+    from backtest.runner import _annualisation_bars, _detect_market
 
     if len({_detect_market(code) for code in codes}) > 1:
         return None
-    source = _detect_primary_source(codes, config.get("source", "tushare"))
     return _annualisation_bars(
-        config.get("interval", "1D"), source, {"equity": equity.to_frame()}, ["equity"]
+        config.get("interval", "1D"), config.get("source", "auto"), {codes[0]: equity.to_frame()}, codes
     )
 
 

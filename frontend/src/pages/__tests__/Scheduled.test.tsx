@@ -34,6 +34,7 @@ const mocked = api as unknown as {
 function run(overrides: Partial<ScheduledRun> = {}): ScheduledRun {
   return {
     id: "auckland-scan",
+    revision: "reviewed",
     prompt: "pre-open scan of NZX names",
     title: "",
     source_type: "prompt",
@@ -245,6 +246,7 @@ describe("Scheduled page", () => {
           delivery_channel: "email",
           delivery_target: "new@example.com",
         }),
+        "reviewed",
       ),
     );
     expect(mocked.createScheduledRun).not.toHaveBeenCalled();
@@ -323,7 +325,7 @@ describe("Scheduled page", () => {
     fireEvent.click(screen.getByRole("button", { name: /Delete scheduled run/ }));
     fireEvent.click(screen.getByRole("button", { name: /Confirm deleting/ }));
     await waitFor(() =>
-      expect(mocked.deleteScheduledRun).toHaveBeenCalledWith("auckland-scan"),
+      expect(mocked.deleteScheduledRun).toHaveBeenCalledWith("auckland-scan", "reviewed"),
     );
   });
 
@@ -521,7 +523,7 @@ describe("email format editing", () => {
     expect(screen.getByLabelText("Email report format")).toHaveValue("pdf");
     fireEvent.change(screen.getByLabelText("Email report format"), { target: { value: "html" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(mocked.updateScheduledRun).toHaveBeenCalledWith("auckland-scan", expect.objectContaining({ delivery_format: "html" })));
+    await waitFor(() => expect(mocked.updateScheduledRun).toHaveBeenCalledWith("auckland-scan", expect.objectContaining({ delivery_format: "html" }), "reviewed"));
     const channel = screen.getByLabelText("Delivery channel");
     await waitFor(() => expect(channel).toHaveValue(""));
     fireEvent.change(channel, { target: { value: "email" } });
@@ -572,7 +574,7 @@ describe("email format editing", () => {
     fireEvent.change(picker, { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(mocked.updateScheduledRun).toHaveBeenCalledWith(
-      "auckland-scan", expect.objectContaining({ project_id: null }),
+      "auckland-scan", expect.objectContaining({ project_id: null }), "reviewed",
     ));
   });
 });
