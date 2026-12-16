@@ -82,6 +82,7 @@ _AVAILABILITY_FLAGS: dict[str, tuple[str, ...]] = {
     "feishu": ("FEISHU_AVAILABLE",),
     "msteams": ("MSTEAMS_AVAILABLE",),
     "qq": ("QQ_AVAILABLE",),
+    "telegram": ("TELEGRAM_AVAILABLE",),
     "wecom": ("WECOM_AVAILABLE",),
 }
 

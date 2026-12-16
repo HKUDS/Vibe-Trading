@@ -13,18 +13,6 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 from pydantic import Field, field_validator, model_validator
-from telegram import (
-    BotCommand,
-    InlineKeyboardButton,
-    InlineKeyboardMarkup,
-    ReactionTypeEmoji,
-    ReplyParameters,
-    Update,
-)
-from telegram.error import BadRequest, NetworkError, TimedOut
-from telegram.ext import Application, CallbackQueryHandler, ContextTypes, MessageHandler, filters
-from telegram.request import HTTPXRequest
-
 from src.channels.bus.events import DeliveryReceipt, OutboundMessage
 from src.channels.bus.queue import MessageBus
 from src.channels.base import BaseChannel
@@ -33,6 +21,26 @@ from src.channels.utils import get_media_dir
 from pydantic import BaseModel
 from src.channels.utils import validate_url_target
 from src.channels.utils import split_message
+
+try:
+    from telegram import (
+        BotCommand,
+        InlineKeyboardButton,
+        InlineKeyboardMarkup,
+        ReactionTypeEmoji,
+        ReplyParameters,
+        Update,
+    )
+    from telegram.error import BadRequest, NetworkError, TimedOut
+    from telegram.ext import Application, CallbackQueryHandler, ContextTypes, MessageHandler, filters
+    from telegram.request import HTTPXRequest
+except ModuleNotFoundError as exc:
+    if exc.name != "telegram":
+        raise
+    # Keep configuration and destination metadata readable in a base install.
+    TELEGRAM_AVAILABLE = False
+else:
+    TELEGRAM_AVAILABLE = True
 
 TELEGRAM_MAX_MESSAGE_LEN = 4000  # Telegram message character limit
 # Telegram's actual API limit is 4096; we split raw markdown at 4000 as a
@@ -464,7 +472,7 @@ class TelegramChannel(BaseChannel):
         BotCommand("dream_log", "Show the latest Dream memory change"),
         BotCommand("dream_restore", "Restore Dream memory to an earlier version"),
         BotCommand("help", "Show available commands"),
-    ]
+    ] if TELEGRAM_AVAILABLE else []
 
     # Regex for slash commands routed to AgentRuntime via ``_forward_command``.
     # Hyphenated ``dream-*`` commands stay on a separate handler (below).
@@ -526,6 +534,8 @@ class TelegramChannel(BaseChannel):
 
     async def start(self) -> None:
         """Start the Telegram bot."""
+        if not TELEGRAM_AVAILABLE:
+            raise RuntimeError("Telegram dependencies not installed. Run: pip install 'vibe-trading-ai[telegram]'")
         if not self.config.token:
             self.logger.error("bot token not configured")
             return

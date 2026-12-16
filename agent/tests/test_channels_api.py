@@ -197,3 +197,28 @@ for name, sdk in (("discord", "discord"), ("matrix", "nio")):
         cwd=tmp_path,
         check=True,
     )
+
+
+def test_missing_telegram_sdk_keeps_metadata_without_enabling_delivery(monkeypatch):
+    import asyncio
+    import importlib.util
+    import sys
+
+    import pytest
+
+    from src.channels.registry import inspect_channel
+
+    monkeypatch.setitem(sys.modules, "telegram", None)
+    spec = importlib.util.find_spec("src.channels.telegram")
+    adapter = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, adapter)
+    spec.loader.exec_module(adapter)
+
+    status = inspect_channel("telegram")
+    assert not status.available
+    assert status.delivery_target_label == "Telegram chat"
+    assert status.delivery_target_kind == "chat"
+    assert "vibe-trading-ai[telegram]" in status.install_hint
+    channel = adapter.TelegramChannel({"enabled": True}, bus=None)
+    with pytest.raises(RuntimeError, match="dependencies not installed"):
+        asyncio.run(channel.start())

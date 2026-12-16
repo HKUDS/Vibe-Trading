@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -531,7 +530,7 @@ def test_only_the_live_environment_is_accepted():
 
 
 def test_vault_connection_supplies_host_and_key_and_cli_renders_books(
-    monkeypatch, capsys
+    tmp_path, monkeypatch, capsys
 ):
     from cli.commands import connectors
     from src.trading import connections
@@ -542,14 +541,9 @@ def test_vault_connection_supplies_host_and_key_and_cli_renders_books(
             assert set(fields) == {"host_url", "api_key"}
             return {"host_url": HOST, "api_key": KEY}
 
-    monkeypatch.setattr(
-        connections,
-        "ConnectionStore",
-        lambda: SimpleNamespace(
-            get=lambda _: SimpleNamespace(profile_id=PROFILE, id="openalgo-main"),
-            credentials=Vault(),
-        ),
-    )
+    store = connections.ConnectionStore(tmp_path / "connections.json", credential_store=Vault())
+    store.create("openalgo-main", PROFILE, "openalgo")
+    monkeypatch.setattr(connections, "ConnectionStore", lambda: store)
     _replay(
         monkeypatch,
         {

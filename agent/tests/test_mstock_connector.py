@@ -129,8 +129,7 @@ def test_missing_credentials_make_no_network_call(monkeypatch):
         sdk.MStockConfig.from_mapping({"environment": "paper"})
 
 
-def test_cli_reads_use_named_vault_connection_and_render_raw_books(monkeypatch, capsys):
-    from types import SimpleNamespace
+def test_cli_reads_use_named_vault_connection_and_render_raw_books(tmp_path, monkeypatch, capsys):
     from src.trading import connections
 
     class Vault:
@@ -139,13 +138,9 @@ def test_cli_reads_use_named_vault_connection_and_render_raw_books(monkeypatch, 
             assert set(fields) == {"api_key", "access_token"}
             return {"api_key": "vault-key", "access_token": "vault-token"}
 
-    monkeypatch.setattr(
-        connections,
-        "ConnectionStore",
-        lambda: SimpleNamespace(
-            get=lambda _: SimpleNamespace(profile_id=PROFILE, id="mstock-main"), credentials=Vault()
-        ),
-    )
+    store = connections.ConnectionStore(tmp_path / "connections.json", credential_store=Vault())
+    store.create("mstock-main", PROFILE, "mstock")
+    monkeypatch.setattr(connections, "ConnectionStore", lambda: store)
 
     def handle(request):
         assert request.headers["Authorization"] == "Bearer vault-token"
